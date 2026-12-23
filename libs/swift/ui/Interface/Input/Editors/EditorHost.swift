@@ -5,17 +5,9 @@ public import Foundation
 public import SwiftUI
 internal import os
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor final class EditorTextController: NSObject, NSTextViewDelegate, NSTextContentStorageDelegate, @preconcurrency NSTextStorageDelegate {
-    // --- [STATE]
-
-    let scrollView: EditorViewport
-    private var textView: EditorTextView { scrollView.textView }
-    private let contentStorage: NSTextContentStorage
-    private let layoutManager: NSTextLayoutManager
-    private let gutterView: CodeLineGutterView
-
     private struct MountedPresentation {
         let host: EditorHost
         var version: EditorDocumentVersion
@@ -68,36 +60,22 @@ internal import os
         }
     }
 
+    let scrollView: EditorViewport
+    private let contentStorage: NSTextContentStorage
+    private let layoutManager: NSTextLayoutManager
+    private let gutterView: CodeLineGutterView
+
     private var mounted: MountedPresentation?
     private var pendingEditor: EditorHost?
     private var updatePhase: Phase?
     private var nativeEdit = NativeEdit.clean
     private var lastPublishedTransaction: (version: EditorDocumentVersion, id: UUID)?
-    private var editor: EditorHost? { mounted?.host }
-
-    private var phase: Phase {
-        updatePhase ?? mounted.map { presentation in
-            let outsideInput: Phase =
-                switch nativeEdit {
-                case .clean, .proposed: .ready(presentation)
-                case .uncommitted: .pendingEdit(presentation)
-                }
-            return isEditingTransaction ? .nativeInput(presentation) : outsideInput
-        } ?? .unmounted
-    }
-
     private var writingToolsActive = false
     private var nativeFolds = Set<Range<Int>>()
     private var parking = EditorParkingState()
     private let highlighting = EditorHighlighting()
     private var pendingRendering = RangeSet<Int>()
-    private var configuration: CodeEditorConfiguration { mounted?.configuration ?? CodeEditorConfiguration() }
-    private var fontContext: Font.Context? { mounted?.fontContext }
     private var fallbackObserver: (any NSObjectProtocol)?
-
-    private var documentStorage: NSTextStorage? { textView.textLayoutManager == nil ? unsafe textView.textStorage : contentStorage.textStorage }
-
-    // --- [LIFECYCLE]
 
     override init() {
         contentStorage = NSTextContentStorage()
@@ -117,6 +95,41 @@ internal import os
         case nil: break
         }
     }
+
+    private var textView: EditorTextView { scrollView.textView }
+    private var editor: EditorHost? { mounted?.host }
+
+    private var phase: Phase {
+        updatePhase ?? mounted.map { presentation in
+            let outsideInput: Phase =
+                switch nativeEdit {
+                case .clean, .proposed: .ready(presentation)
+                case .uncommitted: .pendingEdit(presentation)
+                }
+            return isEditingTransaction ? .nativeInput(presentation) : outsideInput
+        } ?? .unmounted
+    }
+
+    private var configuration: CodeEditorConfiguration { mounted?.configuration ?? CodeEditorConfiguration() }
+    private var fontContext: Font.Context? { mounted?.fontContext }
+
+    private var documentStorage: NSTextStorage? { textView.textLayoutManager == nil ? unsafe textView.textStorage : contentStorage.textStorage }
+
+    private var isEditingTransaction: Bool { textView.isHandlingInput || textView.hasMarkedText() || writingToolsActive }
+
+    private var activeLine: Int? {
+        let range = textView.selectedRange()
+        return configuration.highlightsCurrentLine && range.location != NSNotFound ? gutterView.lineIndex.lineIndex(atUTF16Offset: range.location) : nil
+    }
+
+    private func offsets(of range: NSTextRange) -> Range<Int>? {
+        let start = contentStorage.documentRange.location
+        let lower = contentStorage.offset(from: start, to: range.location)
+        let upper = contentStorage.offset(from: start, to: range.endLocation)
+        return lower >= 0 && upper > lower && upper <= gutterView.lineIndex.utf16Length ? lower..<upper : nil
+    }
+
+    // --- [LIFECYCLE]
 
     private func configureTextKit() {
         contentStorage.delegate = self
@@ -188,8 +201,6 @@ internal import os
     }
 
     // --- [SYNCHRONIZATION]
-
-    private var isEditingTransaction: Bool { textView.isHandlingInput || textView.hasMarkedText() || writingToolsActive }
 
     func sync(_ requested: EditorHost) {
         switch phase {
@@ -434,7 +445,65 @@ internal import os
 
     private func settleViewport() { (updatePhase == nil && !isEditingTransaction && !parking.isParked ? scrollView : nil)?.settle(find: mounted?.find?.active) }
 
+    private func refreshMarkdownLayout() {
+        let ready = !isEditingTransaction && !parking.isParked && highlighting.takeMarkdownLayout()
+        (ready ? layoutManager : nil)?.invalidateLayout(for: contentStorage.documentRange)
+    }
+
+    func textContentManager(_: NSTextContentManager, shouldEnumerate element: NSTextElement, options _: NSTextContentManager.EnumerationOptions) -> Bool {
+        element.elementRange.flatMap(offsets).map { range in !nativeFolds.contains { fold in fold.lowerBound <= range.lowerBound && fold.upperBound >= range.upperBound } } ?? true
+    }
+
+    func textContentStorage(_ content: NSTextContentStorage, textParagraphWith range: NSRange) -> NSTextParagraph? {
+        let state = (editor, content.textStorage, fontContext)
+        switch state {
+        case (let host?, let storage?, let fontContext?) where range.upperBound <= storage.length:
+            let attributed = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: range))
+            let font: Font =
+                switch host.mode {
+                case .code: .system(size: configuration.fontSize, design: .monospaced)
+                case .markdown: host.theme.typography.body
+                }
+            let plain = gutterView.resolvedTheme.flatMap { NSColor(cgColor: $0[.plain].cgColor) } ?? .labelColor
+            let whole = NSRange(location: 0, length: attributed.length)
+            let paragraph = textView.defaultParagraphStyle ?? NSParagraphStyle.default
+            switch host.document.content {
+            case .source:
+                attributed.addAttributes([.font: font.resolve(in: fontContext).ctFont as NSFont, .foregroundColor: plain, .paragraphStyle: paragraph], range: whole)
+                let runs = highlighting.markdownRuns
+                let start = runs.partitioningIndex { run in run.range.upperBound > range.location }
+                runs[start...].prefix { run in run.range.location < range.upperBound }.forEach { run in
+                    let intersection = NSIntersectionRange(range, run.range)
+                    let header = run.level.map { host.theme.typography.font(for: [Typography.Role.title, .title2, .title3, .headline][min(max(1, $0), 4) - 1]) }
+                    let styled = (header ?? font).formatted(run.intent).resolve(in: fontContext).ctFont as NSFont
+                    let local = NSRange(location: intersection.location - range.location, length: intersection.length)
+                    attributed.addAttribute(.font, value: styled, range: local)
+                    switch run.intent.intersection(.strikethrough) {
+                    case .strikethrough: attributed.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: local)
+                    default: break
+                    }
+                    switch run.target {
+                    case let target?: attributed.addAttribute(.link, value: target.url, range: local)
+                    case nil: break
+                    }
+                    switch run.role.flatMap({ role in gutterView.resolvedTheme.flatMap { NSColor(cgColor: $0[role].cgColor) } }) {
+                    case let color?: attributed.addAttribute(.foregroundColor, value: color, range: local)
+                    case nil: break
+                    }
+                }
+            case .attributed: break
+            }
+            return NSTextParagraph(attributedString: attributed)
+        default: return nil
+        }
+    }
+
     // --- [RENDERING]
+
+    private func invalidateSyntax() {
+        pendingRendering = RangeSet(0..<gutterView.lineIndex.utf16Length)
+        flushPendingRenderingInViewport()
+    }
 
     private func flushPendingRenderingInViewport() {
         switch !pendingRendering.isEmpty && !isEditingTransaction && parking.requestRestyle() ? textView.textLayoutManager?.textViewportLayoutController : nil {
@@ -448,21 +517,6 @@ internal import os
         }
     }
 
-    private func refreshMarkdownLayout() {
-        let ready = !isEditingTransaction && !parking.isParked && highlighting.takeMarkdownLayout()
-        (ready ? layoutManager : nil)?.invalidateLayout(for: contentStorage.documentRange)
-    }
-
-    private var activeLine: Int? {
-        let range = textView.selectedRange()
-        return configuration.highlightsCurrentLine && range.location != NSNotFound ? gutterView.lineIndex.lineIndex(atUTF16Offset: range.location) : nil
-    }
-
-    private func invalidateSyntax() {
-        pendingRendering = RangeSet(0..<gutterView.lineIndex.utf16Length)
-        flushPendingRenderingInViewport()
-    }
-
     private func invalidatePendingRendering(in range: NSTextRange) {
         let ready = !pendingRendering.isEmpty && !isEditingTransaction && parking.requestRestyle()
         switch ready ? offsets(of: range) : nil {
@@ -471,13 +525,6 @@ internal import os
             layoutManager.invalidateRenderingAttributes(for: range)
         default: break
         }
-    }
-
-    private func offsets(of range: NSTextRange) -> Range<Int>? {
-        let start = contentStorage.documentRange.location
-        let lower = contentStorage.offset(from: start, to: range.location)
-        let upper = contentStorage.offset(from: start, to: range.endLocation)
-        return lower >= 0 && upper > lower && upper <= gutterView.lineIndex.utf16Length ? lower..<upper : nil
     }
 
     private func validateRenderingAttributes(_ fragment: NSTextLayoutFragment) {
@@ -519,7 +566,7 @@ internal import os
 
     private func refreshGutter() { (parking.requestGutterRefresh() ? gutterView : nil)?.needsDisplay = true }
 
-    // --- [DELEGATE]
+    // --- [EDITING]
 
     func textViewWritingToolsWillBegin(_: NSTextView) {
         writingToolsActive = true
@@ -630,6 +677,8 @@ internal import os
         }
     }
 
+    // --- [SELECTION]
+
     func textViewDidChangeSelection(_: Notification) {
         switch phase {
         case .ready(let installation):
@@ -655,6 +704,16 @@ internal import os
         }
     }
 
+    // --- [INPUT]
+
+    func textView(_ view: NSTextView, doCommandBy command: Selector) -> Bool {
+        switch command {
+        case #selector(NSResponder.insertTab(_:)) where view.selectedRanges.count > 1 || view.selectedRange().length > 0: perform(.indentLines)
+        case #selector(NSResponder.insertBacktab(_:)): perform(.outdentLines)
+        default: false
+        }
+    }
+
     private func perform(_ command: CodeEditingCommand) -> Bool {
         let mutatesText: Bool =
             switch command {
@@ -669,62 +728,6 @@ internal import os
             mount(current)
             return true
         default: return false
-        }
-    }
-
-    func textView(_ view: NSTextView, doCommandBy command: Selector) -> Bool {
-        switch command {
-        case #selector(NSResponder.insertTab(_:)) where view.selectedRanges.count > 1 || view.selectedRange().length > 0: perform(.indentLines)
-        case #selector(NSResponder.insertBacktab(_:)): perform(.outdentLines)
-        default: false
-        }
-    }
-
-    func textContentManager(_: NSTextContentManager, shouldEnumerate element: NSTextElement, options _: NSTextContentManager.EnumerationOptions) -> Bool {
-        element.elementRange.flatMap(offsets).map { range in !nativeFolds.contains { fold in fold.lowerBound <= range.lowerBound && fold.upperBound >= range.upperBound } } ?? true
-    }
-
-    func textContentStorage(_ content: NSTextContentStorage, textParagraphWith range: NSRange) -> NSTextParagraph? {
-        let state = (editor, content.textStorage, fontContext)
-        switch state {
-        case (let host?, let storage?, let fontContext?) where range.upperBound <= storage.length:
-            let attributed = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: range))
-            let font: Font =
-                switch host.mode {
-                case .code: .system(size: configuration.fontSize, design: .monospaced)
-                case .markdown: host.theme.typography.body
-                }
-            let plain = gutterView.resolvedTheme.flatMap { NSColor(cgColor: $0[.plain].cgColor) } ?? .labelColor
-            let whole = NSRange(location: 0, length: attributed.length)
-            let paragraph = textView.defaultParagraphStyle ?? NSParagraphStyle.default
-            switch host.document.content {
-            case .source:
-                attributed.addAttributes([.font: font.resolve(in: fontContext).ctFont as NSFont, .foregroundColor: plain, .paragraphStyle: paragraph], range: whole)
-                let runs = highlighting.markdownRuns
-                let start = runs.partitioningIndex { run in run.range.upperBound > range.location }
-                runs[start...].prefix { run in run.range.location < range.upperBound }.forEach { run in
-                    let intersection = NSIntersectionRange(range, run.range)
-                    let header = run.level.map { host.theme.typography.font(for: [Typography.Role.title, .title2, .title3, .headline][min(max(1, $0), 4) - 1]) }
-                    let styled = (header ?? font).formatted(run.intent).resolve(in: fontContext).ctFont as NSFont
-                    let local = NSRange(location: intersection.location - range.location, length: intersection.length)
-                    attributed.addAttribute(.font, value: styled, range: local)
-                    switch run.intent.intersection(.strikethrough) {
-                    case .strikethrough: attributed.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: local)
-                    default: break
-                    }
-                    switch run.target {
-                    case let target?: attributed.addAttribute(.link, value: target.url, range: local)
-                    case nil: break
-                    }
-                    switch run.role.flatMap({ role in gutterView.resolvedTheme.flatMap { NSColor(cgColor: $0[role].cgColor) } }) {
-                    case let color?: attributed.addAttribute(.foregroundColor, value: color, range: local)
-                    case nil: break
-                    }
-                }
-            case .attributed: break
-            }
-            return NSTextParagraph(attributedString: attributed)
-        default: return nil
         }
     }
 

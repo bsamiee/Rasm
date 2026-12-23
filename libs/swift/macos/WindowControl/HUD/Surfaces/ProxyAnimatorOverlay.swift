@@ -25,8 +25,6 @@ enum ProxyAnimatorStrategy {
     case hybrid(ServerConnection)
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 struct ProxyAnimationItem: Identifiable, Equatable {
     let id: CGWindowID
     var proxy: WindowProxyInstanceInput
@@ -61,8 +59,6 @@ struct ProxyAnimationItem: Identifiable, Equatable {
         return placed
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor final class ProxyAnimatorController {
     private let style: WindowProxyStyle
@@ -176,12 +172,6 @@ struct ProxyAnimationItem: Identifiable, Equatable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Float { fileprivate var saturated: Self { isFinite ? simd_clamp(self, 0, 1) : 1 } }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 private struct ProxyAnimatorOverlayView: View {
     @Environment(\.motionPolicy) private var motionPolicy
 
@@ -198,3 +188,7 @@ private struct ProxyAnimatorOverlayView: View {
         }.allowsHitTesting(false)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Float { fileprivate var saturated: Self { isFinite ? simd_clamp(self, 0, 1) : 1 } }

@@ -5,7 +5,7 @@ internal import Testing
 
 @testable internal import Interface
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct EditorsTests {
     @MainActor @Test func editingCommandsWaitForCompositionInAnotherPane() {
@@ -24,6 +24,63 @@ struct EditorsTests {
         document.undoManager.undo()
         expectNoDifference(document.content, .source("first\nsecond"))
         expectNoDifference(composing.selectedRanges, [NSRange(6..<12)])
+    }
+
+    @Test func editorParkingDefersAndFlushesRestyleAndGutterWork() {
+        var parking = EditorParkingState()
+        let immediateRestyle = parking.requestRestyle()
+        let immediateGutter = parking.requestGutterRefresh()
+        #expect(immediateRestyle)
+        #expect(immediateGutter)
+
+        let parkedFlush = parking.setParked(true)
+        #expect(!parkedFlush.flushRestyle && !parkedFlush.flushGutter)
+        let deferredRestyle = parking.requestRestyle()
+        let deferredGutter = parking.requestGutterRefresh()
+        #expect(!deferredRestyle)
+        #expect(!deferredGutter)
+        #expect(parking.needsRestyle && parking.needsGutterRefresh)
+
+        let unparkedFlush = parking.setParked(false)
+        #expect(unparkedFlush.flushRestyle && unparkedFlush.flushGutter)
+        #expect(!parking.needsRestyle && !parking.needsGutterRefresh)
+    }
+
+    @Test func findQuerySearchesStepsAndReplacesDeterministically() {
+        let text = "Foo foo foobar foo"
+        var wholeWord = FindQuery(pattern: "foo", options: [.wholeWord, .wrapAround])
+        wholeWord.search(text)
+        expectNoDifference(wholeWord.patternError == nil, true)
+        expectNoDifference(wholeWord.matches.count, 3)
+
+        var caseSensitive = FindQuery(pattern: "Foo", options: [.caseSensitive])
+        caseSensitive.search(text)
+        expectNoDifference(caseSensitive.matches.count, 1)
+
+        var invalidRegex = FindQuery(pattern: "[unterminated", options: [.regularExpression])
+        invalidRegex.search(text)
+        let hasPatternError = invalidRegex.patternError?.reason.is(\.invalidPattern) == true
+        #expect(hasPatternError)
+        #expect(invalidRegex.matches.isEmpty)
+
+        wholeWord.step(by: -1)
+        expectNoDifference(wholeWord.activeIndex, 2)
+        wholeWord.step(by: 1)
+        expectNoDifference(wholeWord.activeIndex, 0)
+        wholeWord.step(by: -1)
+        expectNoDifference(wholeWord.activeIndex, 2)
+
+        var clamped = FindQuery(pattern: "foo", options: [.wholeWord])
+        clamped.search(text)
+        clamped.step(by: -1)
+        clamped.step(by: 1)
+        expectNoDifference(clamped.activeIndex, 2)
+
+        var replacement = FindQuery(pattern: "v(\\d+)", replacement: "r$1", options: [.regularExpression])
+        var versions = "v1 v23"
+        let replaced = replacement.replace(in: &versions, scope: .all)
+        expectNoDifference(versions, "r1 r23")
+        expectNoDifference(replaced.count, 2)
     }
 
     @Test func selectionOnlyReplacementCannotReuseWholeDocumentMatches() {
@@ -125,62 +182,5 @@ struct EditorsTests {
         let rebuilt = CodeSyntaxSnapshot(source: adjacent.source, spans: adjacent.renderingSpans)
         let differs = rebuilt != adjacent
         #expect(differs)
-    }
-
-    @Test func editorParkingDefersAndFlushesRestyleAndGutterWork() {
-        var parking = EditorParkingState()
-        let immediateRestyle = parking.requestRestyle()
-        let immediateGutter = parking.requestGutterRefresh()
-        #expect(immediateRestyle)
-        #expect(immediateGutter)
-
-        let parkedFlush = parking.setParked(true)
-        #expect(!parkedFlush.flushRestyle && !parkedFlush.flushGutter)
-        let deferredRestyle = parking.requestRestyle()
-        let deferredGutter = parking.requestGutterRefresh()
-        #expect(!deferredRestyle)
-        #expect(!deferredGutter)
-        #expect(parking.needsRestyle && parking.needsGutterRefresh)
-
-        let unparkedFlush = parking.setParked(false)
-        #expect(unparkedFlush.flushRestyle && unparkedFlush.flushGutter)
-        #expect(!parking.needsRestyle && !parking.needsGutterRefresh)
-    }
-
-    @Test func findQuerySearchesStepsAndReplacesDeterministically() {
-        let text = "Foo foo foobar foo"
-        var wholeWord = FindQuery(pattern: "foo", options: [.wholeWord, .wrapAround])
-        wholeWord.search(text)
-        expectNoDifference(wholeWord.patternError == nil, true)
-        expectNoDifference(wholeWord.matches.count, 3)
-
-        var caseSensitive = FindQuery(pattern: "Foo", options: [.caseSensitive])
-        caseSensitive.search(text)
-        expectNoDifference(caseSensitive.matches.count, 1)
-
-        var invalidRegex = FindQuery(pattern: "[unterminated", options: [.regularExpression])
-        invalidRegex.search(text)
-        let hasPatternError = invalidRegex.patternError?.reason.is(\.invalidPattern) == true
-        #expect(hasPatternError)
-        #expect(invalidRegex.matches.isEmpty)
-
-        wholeWord.step(by: -1)
-        expectNoDifference(wholeWord.activeIndex, 2)
-        wholeWord.step(by: 1)
-        expectNoDifference(wholeWord.activeIndex, 0)
-        wholeWord.step(by: -1)
-        expectNoDifference(wholeWord.activeIndex, 2)
-
-        var clamped = FindQuery(pattern: "foo", options: [.wholeWord])
-        clamped.search(text)
-        clamped.step(by: -1)
-        clamped.step(by: 1)
-        expectNoDifference(clamped.activeIndex, 2)
-
-        var replacement = FindQuery(pattern: "v(\\d+)", replacement: "r$1", options: [.regularExpression])
-        var versions = "v1 v23"
-        let replaced = replacement.replace(in: &versions, scope: .all)
-        expectNoDifference(versions, "r1 r23")
-        expectNoDifference(replaced.count, 2)
     }
 }

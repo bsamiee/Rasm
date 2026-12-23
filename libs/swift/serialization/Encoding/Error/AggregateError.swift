@@ -1,6 +1,6 @@
 public import Foundation
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct AggregateError<Element: Sendable>: Error {
     public let first: Element

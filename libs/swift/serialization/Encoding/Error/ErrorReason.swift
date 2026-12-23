@@ -20,7 +20,5 @@ extension ErrorReason {
     static func formatted(_ wire: (label: String, words: String, values: [String])) -> String { wire.values.isEmpty ? wire.words : "\(wire.words) \(wire.values.joined(separator: ", "))" }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 @attached(extension, conformances: ErrorReason, Equatable, Sendable, names: named(errorTag), named(caseName), named(wireCase), named(underlyingErrors)) public macro ErrorReason(tag: String? = nil) =
     #externalMacro(module: "EncodingMacros", type: "ErrorReasonMacro")

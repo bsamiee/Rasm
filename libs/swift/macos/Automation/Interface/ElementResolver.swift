@@ -14,6 +14,20 @@ internal import WindowServer
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AXUIElement {
+    func failure(_ error: AXError) -> AutomationError { AutomationError(error, process: process) { status in AutomationError(.accessibility(status)) } }
+
+    func answered<Value>(_ answer: AXError, _ value: Value?) throws(AutomationError) -> Value? {
+        switch answer {
+        case .success: value
+        case let absent where absent.isAbsent: nil
+        case let refused: throw failure(refused)
+        }
+    }
+
+    static func listed(_ payload: CFTypeRef?) -> [AXUIElement] {
+        (payload as? [AnyObject]).map { items in items.compactMap(Self.decode) } ?? payload.flatMap(Self.decode).map { element in [element] } ?? []
+    }
+
     // --- [IDENTITY]
 
     var isRemoteWebContent: Bool { actualProcess.map { answering in answering != process } ?? false }
@@ -38,7 +52,7 @@ extension AXUIElement {
         }
     }
 
-    // --- [READS]
+    // --- [READING]
 
     func element(requesting request: AXElementRequest = .standard) throws(AutomationError) -> (element: AccessibilityElement, handles: [AXUIElement]) {
         let read = snapshot(requesting: request)
@@ -94,18 +108,6 @@ extension AXUIElement {
     func offers(_ action: NSAccessibility.Action) throws(AutomationError) -> Bool {
         let read = actions()
         return try answered(read.answer, read.actions)?.contains(action) == true
-    }
-
-    func settable(_ attribute: NSAccessibility.Attribute) throws(AutomationError) -> Bool {
-        let status = isSettable(attribute)
-        return try answered(status.answer, status.settable) ?? false
-    }
-
-    func becomeMain() throws(AutomationError) -> AXError {
-        switch try (value(.main)?.bool, settable(.main)) {
-        case (true?, _), (_, false): .success
-        case (_, true): writeAttribute(.main, value: true as NSNumber)
-        }
     }
 
     // --- [TEXT]
@@ -172,28 +174,24 @@ extension AXUIElement {
         } ?? ([], [])
     }
 
-    // --- [WRITES]
+    // --- [WRITING]
+
+    func settable(_ attribute: NSAccessibility.Attribute) throws(AutomationError) -> Bool {
+        let status = isSettable(attribute)
+        return try answered(status.answer, status.settable) ?? false
+    }
+
+    func becomeMain() throws(AutomationError) -> AXError {
+        switch try (value(.main)?.bool, settable(.main)) {
+        case (true?, _), (_, false): .success
+        case (_, true): writeAttribute(.main, value: true as NSNumber)
+        }
+    }
 
     func scroll(to goal: Double) throws(AutomationError) -> Double? {
         switch writeAttribute(.value, value: goal as NSNumber) {
         case .success: try value(.value)?.number
         case let answer: throw .init(answer, process: process, call: .action)
         }
-    }
-
-    // --- [FAILURES]
-
-    func failure(_ error: AXError) -> AutomationError { AutomationError(error, process: process) { status in AutomationError(.accessibility(status)) } }
-
-    func answered<Value>(_ answer: AXError, _ value: Value?) throws(AutomationError) -> Value? {
-        switch answer {
-        case .success: value
-        case let absent where absent.isAbsent: nil
-        case let refused: throw failure(refused)
-        }
-    }
-
-    static func listed(_ payload: CFTypeRef?) -> [AXUIElement] {
-        (payload as? [AnyObject]).map { items in items.compactMap(Self.decode) } ?? payload.flatMap(Self.decode).map { element in [element] } ?? []
     }
 }

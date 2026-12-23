@@ -4,16 +4,9 @@ internal import Testing
 
 @testable internal import Processes
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct ResourceUsageTests {
-    private static func makeTimebaseTicks(for duration: Duration) -> UInt64 {
-        var info = mach_timebase_info_data_t()
-        _ = unsafe mach_timebase_info(&info)
-        let nanos = UInt64(duration.components.seconds) * 1_000_000_000 + UInt64(duration.components.attoseconds / 1_000_000_000)
-        return nanos * UInt64(info.denom) / UInt64(info.numer)
-    }
-
     @Test func comparesMeaningfulKernelFieldsRatherThanReservedBytes() {
         let instance = ProcessInstance(pid: 99, started: 1_000)
         let instant = SuspendingClock().systemEpoch
@@ -29,6 +22,13 @@ struct ResourceUsageTests {
         var task = proc_taskinfo()
         task.pti_policy = 1
         #expect(baseline != ResourceUsage(instance: instance, usage: rusage_info_current(), task: task, descriptors: 3, at: instant))
+    }
+
+    private static func makeTimebaseTicks(for duration: Duration) -> UInt64 {
+        var info = mach_timebase_info_data_t()
+        _ = unsafe mach_timebase_info(&info)
+        let nanos = UInt64(duration.components.seconds) * 1_000_000_000 + UInt64(duration.components.attoseconds / 1_000_000_000)
+        return nanos * UInt64(info.denom) / UInt64(info.numer)
     }
 
     @Test func classifiesIntervalCausesDeterministicallyFromCounters() {

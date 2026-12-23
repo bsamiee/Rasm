@@ -1,7 +1,7 @@
 internal import EffectsLayout
 public import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ViewportCamera: Sendable {
     public let clipFromWorld: simd_float4x4
@@ -70,5 +70,7 @@ public struct ViewportPlane: Sendable {
 
     var uniforms: ViewPlaneRecord { .init(origin: origin, across: xAxis, up: yAxis) }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SIMD4 where Scalar == Float { fileprivate var xyz: SIMD3<Float> { SIMD3(x, y, z) } }

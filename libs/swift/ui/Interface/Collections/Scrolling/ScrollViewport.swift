@@ -14,11 +14,46 @@ public enum ScrollTargetOffset: Equatable, Sendable {
     case rect(CGRect)
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+public final class ScrollToken: Sendable {
+    package struct Request: Sendable {
+        package let target: ScrollTargetOffset
+        let motion: MotionScale.Token
+    }
+
+    private let request = Mutex<(generation: UInt64, request: Request?)>((0, nil))
+    private let observers = Mutex<[UUID: @MainActor @Sendable () -> Void]>([:])
+
+    public init() {}
+
+    public var currentGeneration: UInt64 { request.withLock { pending in pending.generation } }
+
+    public func scrollTo(_ target: ScrollTargetOffset, motion: MotionScale.Token = .instant) {
+        request.withLock { pending in
+            pending.generation &+= 1
+            pending.request = Request(target: target, motion: motion)
+        }
+        let activeObservers = observers.withLock { entries in Array(entries.values) }
+        _ = activeObservers.isEmpty ? nil : Task { @MainActor in activeObservers.forEach { $0() } }
+    }
+
+    package func consume(lastObserved: inout UInt64) -> Request? {
+        request.withLock { pending in
+            let request = pending.generation == lastObserved ? nil : pending.request
+            lastObserved = pending.generation
+            return request
+        }
+    }
+
+    func addObserver(_ handler: @escaping @MainActor @Sendable () -> Void) -> UUID {
+        let id = UUID()
+        observers.withLock { entries in entries[id] = handler }
+        return id
+    }
+
+    func removeObserver(_ id: UUID) { observers.withLock { entries in _ = entries.removeValue(forKey: id) } }
+}
 
 public struct ScrollPrefetchState<Generation: Equatable & Sendable, Cursor: Hashable & Sendable>: Equatable, Sendable {
-    // --- [TYPES]
-
     public struct Request: Equatable, Sendable {
         public let attachment: UInt
         public let generation: Generation
@@ -31,8 +66,6 @@ public struct ScrollPrefetchState<Generation: Equatable & Sendable, Cursor: Hash
         }
     }
 
-    // --- [STATE]
-
     public private(set) var attachment: UInt = 0
     public private(set) var nearEdges: Set<Edge> = []
     public private(set) var activeRequest: Request?
@@ -42,8 +75,6 @@ public struct ScrollPrefetchState<Generation: Equatable & Sendable, Cursor: Hash
     public init() {}
 
     public var isNear: Bool { !nearEdges.isEmpty }
-
-    // --- [TRANSITIONS]
 
     public mutating func setNear(_ near: Bool, edge: Edge, attachment: UInt) {
         let updated = near ? nearEdges.union([edge]) : nearEdges.subtracting([edge])
@@ -100,101 +131,6 @@ public struct ScrollPrefetchState<Generation: Equatable & Sendable, Cursor: Hash
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-public final class ScrollToken: Sendable {
-    package struct Request: Sendable {
-        package let target: ScrollTargetOffset
-        let motion: MotionScale.Token
-    }
-
-    private let request = Mutex<(generation: UInt64, request: Request?)>((0, nil))
-    private let observers = Mutex<[UUID: @MainActor @Sendable () -> Void]>([:])
-
-    public init() {}
-
-    public var currentGeneration: UInt64 { request.withLock { pending in pending.generation } }
-
-    public func scrollTo(_ target: ScrollTargetOffset, motion: MotionScale.Token = .instant) {
-        request.withLock { pending in
-            pending.generation &+= 1
-            pending.request = Request(target: target, motion: motion)
-        }
-        let activeObservers = observers.withLock { entries in Array(entries.values) }
-        _ = activeObservers.isEmpty ? nil : Task { @MainActor in activeObservers.forEach { $0() } }
-    }
-
-    package func consume(lastObserved: inout UInt64) -> Request? {
-        request.withLock { pending in
-            let request = pending.generation == lastObserved ? nil : pending.request
-            lastObserved = pending.generation
-            return request
-        }
-    }
-
-    func addObserver(_ handler: @escaping @MainActor @Sendable () -> Void) -> UUID {
-        let id = UUID()
-        observers.withLock { entries in entries[id] = handler }
-        return id
-    }
-
-    func removeObserver(_ id: UUID) { observers.withLock { entries in _ = entries.removeValue(forKey: id) } }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ScrollGeometry {
-    public func isNear(_ edge: Edge, within screens: CGFloat, layoutDirection: LayoutDirection = .leftToRight) -> Bool {
-        let visible = visibleRect
-        let (remaining, axisLength): (CGFloat, CGFloat) =
-            switch (edge, layoutDirection) {
-            case (.top, _): (visible.minY, visible.height)
-            case (.bottom, _): (contentSize.height - visible.maxY, visible.height)
-            case (.leading, .leftToRight), (.trailing, .rightToLeft): (visible.minX, visible.width)
-            case (.trailing, .leftToRight), (.leading, .rightToLeft): (contentSize.width - visible.maxX, visible.width)
-            @unknown default: (.infinity, 0)
-            }
-        return axisLength > 0 && axisLength.isFinite && remaining.isFinite && screens.isFinite && remaining / axisLength <= max(0, screens)
-    }
-}
-
-extension View {
-    public func fittedScrollHeight(maxHeight: CGFloat? = nil) -> some View { FittedScrollHeightLayout(maxHeight: maxHeight) { self } }
-
-    public func scrollPrefetch<Generation: Equatable & Sendable, Cursor: Hashable & Sendable, Page, Failure: Error>(
-        next: @escaping @MainActor () -> (generation: Generation, cursor: Cursor?), toward edge: Edge = .bottom, within screens: CGFloat = 2, isLoading: @escaping @MainActor () -> Bool = { false },
-        load: @escaping @MainActor (Cursor) async throws(Failure) -> Page, apply: @escaping @MainActor (Cursor, Result<Page, Failure>) -> Void
-    ) -> some View { modifier(ScrollPrefetchModifier(next: next, edges: [edge], screens: screens, isLoading: isLoading, load: load, apply: apply)) }
-
-    public func scrollPrefetch<Generation: Equatable & Sendable, Cursor: Hashable & Sendable, Page, Failure: Error>(
-        next: @escaping @MainActor () -> (generation: Generation, cursor: Cursor?), toward edges: Set<Edge>, within screens: CGFloat = 2, isLoading: @escaping @MainActor () -> Bool = { false },
-        load: @escaping @MainActor (Cursor) async throws(Failure) -> Page, apply: @escaping @MainActor (Cursor, Result<Page, Failure>) -> Void
-    ) -> some View { modifier(ScrollPrefetchModifier(next: next, edges: edges, screens: screens, isLoading: isLoading, load: load, apply: apply)) }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-private struct FittedScrollHeightLayout: Layout {
-    let maxHeight: CGFloat?
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
-        switch subviews.first {
-        case let subview?:
-            let width = proposal.width
-            let ideal = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
-            let resolvedWidth = width ?? (ideal.width.isFinite ? ideal.width : 0)
-            let resolvedIdeal = ideal.height.isFinite ? max(0, ideal.height) : 0
-            let limit = [maxHeight, proposal.height].compactMap { value in value.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } }.min()
-            return CGSize(width: max(0, resolvedWidth), height: limit.map { min(resolvedIdeal, $0) } ?? resolvedIdeal)
-        case nil: return .zero
-        }
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
-    }
-}
-
 private struct ScrollPrefetchModifier<Generation: Equatable & Sendable, Cursor: Hashable & Sendable, Page, Failure: Error>: ViewModifier {
     private struct ProximitySnapshot: Equatable, Sendable {
         let attachment: UInt
@@ -216,6 +152,31 @@ private struct ScrollPrefetchModifier<Generation: Equatable & Sendable, Cursor: 
     @Environment(\.layoutDirection) private var direction
     @State private var state = ScrollPrefetchState<Generation, Cursor>()
     @State private var flight = Flight.idle
+
+    func body(content: Content) -> some View {
+        let attachment = state.attachment
+        let snapshot = next()
+        let candidate = state.candidate(generation: snapshot.generation, cursor: snapshot.cursor, isLoading: isLoading())
+        return content.onScrollGeometryChange(for: ProximitySnapshot.self) { geometry in
+            let active = Set(edges.filter { edge in geometry.isNear(edge, within: screens, layoutDirection: direction) })
+            return ProximitySnapshot(attachment: attachment, nearEdges: active)
+        } action: { _, measured in
+            state.setNearEdges(measured.nearEdges, attachment: measured.attachment)
+        }.task(id: candidate) {
+            switch (Task.isCancelled, candidate) {
+            case (false, let request?): await prefetch(request)
+            default: break
+            }
+        }.onDisappear {
+            state.invalidateOnDisappear()
+            switch flight {
+            case .loading(let waiting):
+                flight = .loading(waiting: nil)
+                waiting?.finish()
+            case .idle: break
+            }
+        }
+    }
 
     private func prefetch(_ request: ScrollPrefetchState<Generation, Cursor>.Request) async {
         switch flight {
@@ -263,29 +224,56 @@ private struct ScrollPrefetchModifier<Generation: Equatable & Sendable, Cursor: 
         case .idle: break
         }
     }
+}
 
-    func body(content: Content) -> some View {
-        let attachment = state.attachment
-        let snapshot = next()
-        let candidate = state.candidate(generation: snapshot.generation, cursor: snapshot.cursor, isLoading: isLoading())
-        return content.onScrollGeometryChange(for: ProximitySnapshot.self) { geometry in
-            let active = Set(edges.filter { edge in geometry.isNear(edge, within: screens, layoutDirection: direction) })
-            return ProximitySnapshot(attachment: attachment, nearEdges: active)
-        } action: { _, measured in
-            state.setNearEdges(measured.nearEdges, attachment: measured.attachment)
-        }.task(id: candidate) {
-            switch (Task.isCancelled, candidate) {
-            case (false, let request?): await prefetch(request)
-            default: break
-            }
-        }.onDisappear {
-            state.invalidateOnDisappear()
-            switch flight {
-            case .loading(let waiting):
-                flight = .loading(waiting: nil)
-                waiting?.finish()
-            case .idle: break
-            }
+private struct FittedScrollHeightLayout: Layout {
+    let maxHeight: CGFloat?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        switch subviews.first {
+        case let subview?:
+            let width = proposal.width
+            let ideal = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            let resolvedWidth = width ?? (ideal.width.isFinite ? ideal.width : 0)
+            let resolvedIdeal = ideal.height.isFinite ? max(0, ideal.height) : 0
+            let limit = [maxHeight, proposal.height].compactMap { value in value.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } }.min()
+            return CGSize(width: max(0, resolvedWidth), height: limit.map { min(resolvedIdeal, $0) } ?? resolvedIdeal)
+        case nil: return .zero
         }
     }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ScrollGeometry {
+    public func isNear(_ edge: Edge, within screens: CGFloat, layoutDirection: LayoutDirection = .leftToRight) -> Bool {
+        let visible = visibleRect
+        let (remaining, axisLength): (CGFloat, CGFloat) =
+            switch (edge, layoutDirection) {
+            case (.top, _): (visible.minY, visible.height)
+            case (.bottom, _): (contentSize.height - visible.maxY, visible.height)
+            case (.leading, .leftToRight), (.trailing, .rightToLeft): (visible.minX, visible.width)
+            case (.trailing, .leftToRight), (.leading, .rightToLeft): (contentSize.width - visible.maxX, visible.width)
+            @unknown default: (.infinity, 0)
+            }
+        return axisLength > 0 && axisLength.isFinite && remaining.isFinite && screens.isFinite && remaining / axisLength <= max(0, screens)
+    }
+}
+
+extension View {
+    public func fittedScrollHeight(maxHeight: CGFloat? = nil) -> some View { FittedScrollHeightLayout(maxHeight: maxHeight) { self } }
+
+    public func scrollPrefetch<Generation: Equatable & Sendable, Cursor: Hashable & Sendable, Page, Failure: Error>(
+        next: @escaping @MainActor () -> (generation: Generation, cursor: Cursor?), toward edge: Edge = .bottom, within screens: CGFloat = 2, isLoading: @escaping @MainActor () -> Bool = { false },
+        load: @escaping @MainActor (Cursor) async throws(Failure) -> Page, apply: @escaping @MainActor (Cursor, Result<Page, Failure>) -> Void
+    ) -> some View { modifier(ScrollPrefetchModifier(next: next, edges: [edge], screens: screens, isLoading: isLoading, load: load, apply: apply)) }
+
+    public func scrollPrefetch<Generation: Equatable & Sendable, Cursor: Hashable & Sendable, Page, Failure: Error>(
+        next: @escaping @MainActor () -> (generation: Generation, cursor: Cursor?), toward edges: Set<Edge>, within screens: CGFloat = 2, isLoading: @escaping @MainActor () -> Bool = { false },
+        load: @escaping @MainActor (Cursor) async throws(Failure) -> Page, apply: @escaping @MainActor (Cursor, Result<Page, Failure>) -> Void
+    ) -> some View { modifier(ScrollPrefetchModifier(next: next, edges: edges, screens: screens, isLoading: isLoading, load: load, apply: apply)) }
 }

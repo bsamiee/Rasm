@@ -5,7 +5,7 @@ internal import Processes
 internal import Subprocess
 internal import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 nonisolated struct ColabLogin: ProviderLogin {
     private struct Document: Decodable {
@@ -53,11 +53,7 @@ nonisolated struct ColabUsageReport: Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 actor ColabClient: ProviderClient {
-    // --- [STATE]
-
     nonisolated static let provider: Provider = .colab
     private static let usageLimit: Duration = .seconds(30)
     private static let signInLimit: Duration = .seconds(300)

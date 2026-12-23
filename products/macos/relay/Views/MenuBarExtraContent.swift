@@ -8,7 +8,7 @@ internal import OrderedCollections
 internal import Processes
 internal import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct RelayPopoverMetrics: Equatable, Sendable {
     static let standard = Self()
@@ -17,25 +17,6 @@ struct RelayPopoverMetrics: Equatable, Sendable {
 
     init(preferredWidth: CGFloat = 384) { self.preferredWidth = preferredWidth.isFinite && preferredWidth > 0 ? preferredWidth : 384 }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry var relayPopoverMetrics: RelayPopoverMetrics = .standard }
-
-extension Provider {
-    var symbol: ImageResource {
-        switch self {
-        case .claude: .claude
-        case .openAI: .openAI
-        case .antigravity: .antigravity
-        case .colab: .colab
-        }
-    }
-}
-
-extension AccountError { var presentation: String { [cause.errorDescription, recoverySuggestion].compactMap(\.self).joined(separator: ". ") } }
-
-// --- [VIEWS] ---------------------------------------------------------------------------
 
 private struct AddAccountMenu: View {
     let store: AccountStore
@@ -126,6 +107,8 @@ struct MenuBarExtraContent: View {
         }
     }
 
+    private var loading: some View { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, theme.spacing.item) }
+
     @ContentBuilder private func accounts(_ store: Result<AccountStore, ProcessError>?, at now: Date, signInObservedAt: Date) -> some View {
         switch store {
         case .success(let store):
@@ -138,8 +121,6 @@ struct MenuBarExtraContent: View {
         case .failure(let error): ContentUnavailableView("Relay Could Not Start", systemImage: "exclamationmark.triangle", description: Text(error.localizedDescription))
         }
     }
-
-    private var loading: some View { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, theme.spacing.item) }
 }
 
 private struct ProviderTabs: View {
@@ -264,35 +245,6 @@ struct AccountCard: View {
     var signInObservedAt: Date?
     let remove: () -> Void
 
-    private func note(for signIn: SignInCause?) -> String? {
-        let parts: [String?] =
-            switch (signIn, model.usage.usage) {
-            case (.expired(let expiry), _): ["Sign-in expired \(expiry.formatted(.monthDay))"]
-            case (.missing, _) where model.provider == .openAI && !model.isActive: ["Sign in here to refresh this account"]
-            case (.missing, _): ["Signed out"]
-            case (.ended, _): ["Signed out by \(model.provider.tool)"]
-            case (.otherAccount, _): ["Signed in to another account"]
-            case (nil, _) where model.failure?.operation == .activate: [model.failure?.cause.presentation]
-            case (nil, nil): [model.running?.kind == .refresh ? "Checking usage…" : model.failure?.cause.presentation ?? "Usage unavailable"]
-            case (nil, let reading?): usageNotes(reading)
-            }
-        let text = parts.compactMap(\.self)
-        return text.isEmpty ? nil : text.joined(separator: readingSeparator)
-    }
-
-    private func usageNotes(_ reading: AccountUsage) -> [String?] {
-        let stale = model.usage.is(\.stale)
-        let reported = reading.reportedRestriction?.label
-        let prior = (stale ? reported : nil) ?? reading.retainedRestriction?.label
-        let unavailable = reading.windows.keys.allSatisfy { reading.retainedWindows.contains($0) }
-        return [
-            stale ? nil : reported, prior.map { "Last report showed \($0.lowercased())" },
-            stale ? reading.unlimitedSpend.map { "Last reported spend \($0.formattedAmount)" } : reading.unlimitedSpend?.label, reading.balance?.activityNote(in: locale),
-            unavailable && reported == nil && reading.unlimitedSpend == nil && reading.balance == nil ? "Usage unavailable" : nil, reading.retainedWindows.isEmpty ? nil : "Previous meters shown",
-            stale ? "Updated \(reading.observedAt.formatted(.relative(presentation: .named)))" : nil
-        ]
-    }
-
     var body: some View {
         let role = MeterStyle.labelRole(for: controlSize)
         let account = model.account
@@ -350,6 +302,35 @@ struct AccountCard: View {
         }.contentShape(.interaction, .rect).contextMenu { AccountMenuItems(store: store, model: model, remove: remove) }.accessibilityElement(children: .contain)
     }
 
+    private func note(for signIn: SignInCause?) -> String? {
+        let parts: [String?] =
+            switch (signIn, model.usage.usage) {
+            case (.expired(let expiry), _): ["Sign-in expired \(expiry.formatted(.monthDay))"]
+            case (.missing, _) where model.provider == .openAI && !model.isActive: ["Sign in here to refresh this account"]
+            case (.missing, _): ["Signed out"]
+            case (.ended, _): ["Signed out by \(model.provider.tool)"]
+            case (.otherAccount, _): ["Signed in to another account"]
+            case (nil, _) where model.failure?.operation == .activate: [model.failure?.cause.presentation]
+            case (nil, nil): [model.running?.kind == .refresh ? "Checking usage…" : model.failure?.cause.presentation ?? "Usage unavailable"]
+            case (nil, let reading?): usageNotes(reading)
+            }
+        let text = parts.compactMap(\.self)
+        return text.isEmpty ? nil : text.joined(separator: readingSeparator)
+    }
+
+    private func usageNotes(_ reading: AccountUsage) -> [String?] {
+        let stale = model.usage.is(\.stale)
+        let reported = reading.reportedRestriction?.label
+        let prior = (stale ? reported : nil) ?? reading.retainedRestriction?.label
+        let unavailable = reading.windows.keys.allSatisfy { reading.retainedWindows.contains($0) }
+        return [
+            stale ? nil : reported, prior.map { "Last report showed \($0.lowercased())" },
+            stale ? reading.unlimitedSpend.map { "Last reported spend \($0.formattedAmount)" } : reading.unlimitedSpend?.label, reading.balance?.activityNote(in: locale),
+            unavailable && reported == nil && reading.unlimitedSpend == nil && reading.balance == nil ? "Usage unavailable" : nil, reading.retainedWindows.isEmpty ? nil : "Previous meters shown",
+            stale ? "Updated \(reading.observedAt.formatted(.relative(presentation: .named)))" : nil
+        ]
+    }
+
     private func providerGlyph(for account: Text, needsLogin: Bool, operationStatus: Text?) -> some View {
         let extent = metrics.minimumDimension
         let size = max(0, extent - 2 * metrics.padding.height)
@@ -405,3 +386,20 @@ struct AccountCard: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry var relayPopoverMetrics: RelayPopoverMetrics = .standard }
+
+extension Provider {
+    var symbol: ImageResource {
+        switch self {
+        case .claude: .claude
+        case .openAI: .openAI
+        case .antigravity: .antigravity
+        case .colab: .colab
+        }
+    }
+}
+
+extension AccountError { var presentation: String { [cause.errorDescription, recoverySuggestion].compactMap(\.self).joined(separator: ". ") } }

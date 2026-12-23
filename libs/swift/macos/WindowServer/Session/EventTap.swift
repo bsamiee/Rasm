@@ -3,13 +3,13 @@ internal import Concurrency
 package import CoreGraphics
 internal import Synchronization
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 private let tapHandlers = CallbackRegistry<@Sendable (CGEventType, CGEvent) -> CGEvent?>()
 
-package final class EventTap: Sendable {
-    // --- [STATE]
+// --- [TYPES] ---------------------------------------------------------------------------
 
+package final class EventTap: Sendable {
     private struct Live: ~Copyable {
         let port: CFMachPort
         let source: RunLoopSource
@@ -20,20 +20,6 @@ package final class EventTap: Sendable {
     }
 
     private let live: Mutex<Live?>
-
-    package var isEnabled: Bool {
-        get { live.withLock { live in (live?.port).map(CGEvent.tapIsEnabled(tap:)) ?? false } }
-        set {
-            live.withLock { live in
-                switch live?.port {
-                case let port?: CGEvent.tapEnable(tap: port, enable: newValue)
-                case nil: ()
-                }
-            }
-        }
-    }
-
-    // --- [INITIALIZATION]
 
     package init(
         location: CGEventTapLocation, eventsOfInterest: CGEventMask, placement: CGEventTapPlacement = .headInsertEventTap, options: CGEventTapOptions = .defaultTap,
@@ -62,7 +48,17 @@ package final class EventTap: Sendable {
         live = Mutex(Live(port: port, source: source, registration: registration, thread: thread))
     }
 
-    // --- [CONTROL]
+    package var isEnabled: Bool {
+        get { live.withLock { live in (live?.port).map(CGEvent.tapIsEnabled(tap:)) ?? false } }
+        set {
+            live.withLock { live in
+                switch live?.port {
+                case let port?: CGEvent.tapEnable(tap: port, enable: newValue)
+                case nil: ()
+                }
+            }
+        }
+    }
 
     package func invalidate() { _ = live.withLock { live in live.take() } }
 }

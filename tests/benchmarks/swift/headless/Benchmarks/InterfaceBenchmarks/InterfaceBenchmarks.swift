@@ -3,13 +3,11 @@ internal import BenchmarkSupport
 internal import Foundation
 internal import Interface
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private let frameTimes: [TimeInterval] = (1...240).map { frame in Double(frame) / 120 }
 private let targets: [Double] = frameTimes.map { time in 640 * sin(time * 2.4) + 180 * sin(time * 9.1) }
 private let presets: [(label: String, parameters: SecondOrderDynamicsParameters)] = [("snappy", .snappy), ("smooth", .smooth), ("bouncy", .bouncy)]
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func overlayEvents(overlays: Int) -> [OverlayEvent] {
     let lanes = OverlayLane.allCases

@@ -4,11 +4,9 @@ public import Foundation
 internal import Synchronization
 internal import System
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public final class RotatingFile: Sendable {
-    // --- [CONFIGURATION]
-
     public struct Policy: Equatable, Sendable {
         public var size: UInt
         public var age: Duration
@@ -20,8 +18,6 @@ public final class RotatingFile: Sendable {
             self.backups = backups
         }
     }
-
-    // --- [STATE]
 
     private enum AppendOutcome {
         case written
@@ -42,8 +38,6 @@ public final class RotatingFile: Sendable {
         self.url = url
         self.policy = policy
     }
-
-    // --- [OPERATIONS]
 
     public var urls: [URL] { stride(from: policy.backups, through: 0, by: -1).map(file) }
 

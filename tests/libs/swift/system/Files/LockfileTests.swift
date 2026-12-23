@@ -8,11 +8,11 @@ import System
 import TestSupport
 import Testing
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private struct WorkError: Error, Equatable {}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryDirectory, .timeLimit(.minutes(1))) struct LockfileTests {
     @Test func heartbeatFailureStillReleasesTheLocksItUpdated() async throws {

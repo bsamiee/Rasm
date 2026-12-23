@@ -17,8 +17,6 @@ public enum FlowLineSizing: Hashable, Sendable {
 
 private enum FlowLineBreakKey: LayoutValueKey { static var defaultValue: Bool { false } }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 private struct FlowMeasurement: Sendable {
     let breadth: CGFloat
     let depth: CGFloat
@@ -38,15 +36,7 @@ private struct FlowArrangement: Sendable {
     let placements: [FlowPlacement]
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension View { public func flowLineBreak(_ beginsLine: Bool = true) -> some View { layoutValue(key: FlowLineBreakKey.self, value: beginsLine) } }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct FlowLayout: Layout, Equatable {
-    // --- [CACHE]
-
     public struct CacheData: Sendable {
         fileprivate let layout: FlowLayout
         fileprivate let ideal: [FlowMeasurement]
@@ -55,7 +45,42 @@ public struct FlowLayout: Layout, Equatable {
         fileprivate var arrangement: FlowArrangement?
     }
 
-    // --- [CONFIGURATION]
+    public struct Vertical: Layout {
+        private let flow: FlowLayout
+
+        public init(
+            horizontalAlignment: HorizontalAlignment = .center, verticalAlignment: VerticalAlignment = .top, spacing: CGFloat? = nil, lineSpacing: CGFloat? = nil,
+            lineBreaking: FlowLineBreaking = .greedy, lineSizing: FlowLineSizing = .natural
+        ) {
+            flow = FlowLayout(
+                axis: .vertical, horizontalAlignment: horizontalAlignment, verticalAlignment: verticalAlignment, spacing: spacing, lineSpacing: lineSpacing, lineBreaking: lineBreaking,
+                lineSizing: lineSizing)
+        }
+
+        public static var layoutProperties: LayoutProperties {
+            var properties = LayoutProperties()
+            properties.stackOrientation = .vertical
+            return properties
+        }
+
+        public func makeCache(subviews: Subviews) -> CacheData { flow.makeCache(subviews: subviews) }
+
+        public func updateCache(_ cache: inout CacheData, subviews: Subviews) { flow.updateCache(&cache, subviews: subviews) }
+
+        public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGSize { flow.sizeThatFits(proposal: proposal, subviews: subviews, cache: &cache) }
+
+        public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) {
+            flow.placeSubviews(in: bounds, proposal: proposal, subviews: subviews, cache: &cache)
+        }
+
+        public func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGFloat? {
+            flow.explicitAlignment(of: guide, in: bounds, proposal: proposal, subviews: subviews, cache: &cache)
+        }
+
+        public func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGFloat? {
+            flow.explicitAlignment(of: guide, in: bounds, proposal: proposal, subviews: subviews, cache: &cache)
+        }
+    }
 
     public let horizontalAlignment: HorizontalAlignment
     public let verticalAlignment: VerticalAlignment
@@ -65,12 +90,6 @@ public struct FlowLayout: Layout, Equatable {
     public let lineSizing: FlowLineSizing
 
     private let axis: Axis
-
-    public static var layoutProperties: LayoutProperties {
-        var properties = LayoutProperties()
-        properties.stackOrientation = .horizontal
-        return properties
-    }
 
     public init(
         horizontalAlignment: HorizontalAlignment = .leading, verticalAlignment: VerticalAlignment = .center, spacing: CGFloat? = nil, lineSpacing: CGFloat? = nil,
@@ -92,6 +111,14 @@ public struct FlowLayout: Layout, Equatable {
         self.lineBreaking = lineBreaking
         self.lineSizing = lineSizing
     }
+
+    public static var layoutProperties: LayoutProperties {
+        var properties = LayoutProperties()
+        properties.stackOrientation = .horizontal
+        return properties
+    }
+
+    private var breadthKey: KeyPath<CGSize, CGFloat> { axis == .horizontal ? \.width : \.height }
 
     // --- [LAYOUT]
 
@@ -130,24 +157,6 @@ public struct FlowLayout: Layout, Equatable {
         return zip(subviews, arrangement.placements).lazy.map { view, placement in read(view.dimensions(in: placement.proposal)).map { offset + coordinate(placement.origin) + $0 } }
     }
 
-    // --- [MEASUREMENT]
-
-    private var breadthKey: KeyPath<CGSize, CGFloat> { axis == .horizontal ? \.width : \.height }
-
-    private func proposed(breadth: CGFloat?, depth: CGFloat?) -> ProposedViewSize {
-        axis == .horizontal ? ProposedViewSize(width: breadth, height: depth) : ProposedViewSize(width: depth, height: breadth)
-    }
-
-    private func measure(_ view: LayoutSubview, in proposal: ProposedViewSize) -> FlowMeasurement {
-        let dimensions = view.dimensions(in: proposal)
-        return switch axis {
-        case .horizontal:
-            FlowMeasurement(breadth: dimensions.width, depth: dimensions.height, breadthGuide: dimensions[explicit: horizontalAlignment], depthGuide: dimensions[verticalAlignment], proposal: proposal)
-        case .vertical:
-            FlowMeasurement(breadth: dimensions.height, depth: dimensions.width, breadthGuide: dimensions[explicit: verticalAlignment], depthGuide: dimensions[horizontalAlignment], proposal: proposal)
-        }
-    }
-
     private func leadingOffset(for arrangement: FlowArrangement, in bounds: CGRect) -> CGPoint {
         let slack = max(0, bounds.size[keyPath: breadthKey] - arrangement.size[keyPath: breadthKey])
         return switch (axis, horizontalAlignment, verticalAlignment) {
@@ -159,6 +168,8 @@ public struct FlowLayout: Layout, Equatable {
         }
     }
 
+    // --- [ARRANGEMENT]
+
     private func arrange(in proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> FlowArrangement {
         let normalized = ProposedViewSize(
             width: proposal.width.flatMap { value in value.isFinite ? max(0, value) : nil }, height: proposal.height.flatMap { value in value.isFinite ? max(0, value) : nil })
@@ -167,8 +178,6 @@ public struct FlowLayout: Layout, Equatable {
         cache.arrangement = arrangement
         return arrangement
     }
-
-    // --- [PLACEMENT]
 
     private func flow(in proposal: ProposedViewSize, subviews: Subviews, cache: CacheData) -> FlowArrangement {
         let available = (axis == .horizontal ? proposal.width : proposal.height) ?? .infinity
@@ -258,6 +267,20 @@ public struct FlowLayout: Layout, Equatable {
         return Dictionary(uniqueKeysWithValues: additions)
     }
 
+    private func measure(_ view: LayoutSubview, in proposal: ProposedViewSize) -> FlowMeasurement {
+        let dimensions = view.dimensions(in: proposal)
+        return switch axis {
+        case .horizontal:
+            FlowMeasurement(breadth: dimensions.width, depth: dimensions.height, breadthGuide: dimensions[explicit: horizontalAlignment], depthGuide: dimensions[verticalAlignment], proposal: proposal)
+        case .vertical:
+            FlowMeasurement(breadth: dimensions.height, depth: dimensions.width, breadthGuide: dimensions[explicit: verticalAlignment], depthGuide: dimensions[horizontalAlignment], proposal: proposal)
+        }
+    }
+
+    private func proposed(breadth: CGFloat?, depth: CGFloat?) -> ProposedViewSize {
+        axis == .horizontal ? ProposedViewSize(width: breadth, height: depth) : ProposedViewSize(width: depth, height: breadth)
+    }
+
     // --- [LINE_BREAKS]
 
     private func lineRanges(_ indices: Range<Int>, available: CGFloat, breadthOf: @escaping (Range<Int>) -> CGFloat) -> [Range<Int>] {
@@ -297,43 +320,8 @@ public struct FlowLayout: Layout, Equatable {
                 return line
             })
     }
-
-    // --- [VERTICAL]
-
-    public struct Vertical: Layout {
-        private let flow: FlowLayout
-
-        public static var layoutProperties: LayoutProperties {
-            var properties = LayoutProperties()
-            properties.stackOrientation = .vertical
-            return properties
-        }
-
-        public init(
-            horizontalAlignment: HorizontalAlignment = .center, verticalAlignment: VerticalAlignment = .top, spacing: CGFloat? = nil, lineSpacing: CGFloat? = nil,
-            lineBreaking: FlowLineBreaking = .greedy, lineSizing: FlowLineSizing = .natural
-        ) {
-            flow = FlowLayout(
-                axis: .vertical, horizontalAlignment: horizontalAlignment, verticalAlignment: verticalAlignment, spacing: spacing, lineSpacing: lineSpacing, lineBreaking: lineBreaking,
-                lineSizing: lineSizing)
-        }
-
-        public func makeCache(subviews: Subviews) -> CacheData { flow.makeCache(subviews: subviews) }
-
-        public func updateCache(_ cache: inout CacheData, subviews: Subviews) { flow.updateCache(&cache, subviews: subviews) }
-
-        public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGSize { flow.sizeThatFits(proposal: proposal, subviews: subviews, cache: &cache) }
-
-        public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) {
-            flow.placeSubviews(in: bounds, proposal: proposal, subviews: subviews, cache: &cache)
-        }
-
-        public func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGFloat? {
-            flow.explicitAlignment(of: guide, in: bounds, proposal: proposal, subviews: subviews, cache: &cache)
-        }
-
-        public func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGFloat? {
-            flow.explicitAlignment(of: guide, in: bounds, proposal: proposal, subviews: subviews, cache: &cache)
-        }
-    }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension View { public func flowLineBreak(_ beginsLine: Bool = true) -> some View { layoutValue(key: FlowLineBreakKey.self, value: beginsLine) } }

@@ -23,8 +23,6 @@ public enum GraphNodeState: Equatable, Hashable, CaseIterable, Sendable {
     var isSelectedState: Bool { self == .selected || self == .inSelection }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct GraphNode<ContextMenuContent: View>: View {
     @Environment(\.graphStyle) private var graphStyle
     @Environment(\.theme) private var theme

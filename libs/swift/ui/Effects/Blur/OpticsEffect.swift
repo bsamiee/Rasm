@@ -24,8 +24,6 @@ internal enum OpticsFunction: String, EffectFunction {
     var usage: Shader.UsageType { .layerEffect }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct Aperture: Hashable, Sendable {
     public let blades: Int
     public let rotation: Angle
@@ -85,6 +83,8 @@ public enum OpticsEffect: DrawnEffect {
         case .velocityMotionBlur(.authored, _, _), .adaptiveSharpen, .bilateral, .diffractionPSF, .chromaticFringe: []
         }
     }
+
+    // --- [ENCODING]
 
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
@@ -328,6 +328,8 @@ public enum OpticsEffect: DrawnEffect {
             return decimated + gathered.flatMap(\.self) + [resolved]
         }
     }
+
+    // --- [DRAWING]
 
     public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
         let scale = Float(budget.sampleScale)

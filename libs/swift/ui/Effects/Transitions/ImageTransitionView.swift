@@ -4,7 +4,7 @@ public import Interface
 @unsafe @preconcurrency internal import QuartzCore
 public import SwiftUI
 
-// --- [STATE] ---------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ImageTransitionState<Key: Hashable & Sendable, Source: Sendable>: Sendable {
     public struct Active: Sendable {
@@ -86,8 +86,6 @@ public struct ImageTransitionState<Key: Hashable & Sendable, Source: Sendable>: 
         }
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct ImageTransitionView<Key: Hashable & Sendable, Source: Sendable, Content: View>: View {
     private var policy = EffectPolicy()
@@ -179,12 +177,6 @@ extension ImageTransitionView where Source == Image, Content == Image {
     }
 }
 
-extension ImageTransition: Transition {
-    @MainActor public func body(content: Content, phase: TransitionPhase) -> some View {
-        content.modifier(AnimatedTransition(transition: self, animatableData: phase.isIdentity ? 0 : 1)).environment(\.surfaceEffectColors, authoredColors)
-    }
-}
-
 private nonisolated struct AnimatedTransition: ViewModifier, Animatable {
     @Environment(\.surfaceEffectContext) private var context
     var policy = EffectPolicy()
@@ -206,5 +198,13 @@ private nonisolated struct AnimatedTransition: ViewModifier, Animatable {
             let pass = enabled ? transition.pass(in: proxy.size, progress: CGFloat(progress), destination: nil, context: context, budget: budget) : .disabled
             return view.applying(pass, isEnabled: enabled)
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ImageTransition: Transition {
+    @MainActor public func body(content: Content, phase: TransitionPhase) -> some View {
+        content.modifier(AnimatedTransition(transition: self, animatableData: phase.isIdentity ? 0 : 1)).environment(\.surfaceEffectColors, authoredColors)
     }
 }

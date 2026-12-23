@@ -4,15 +4,22 @@ internal import Foundation
 internal import PropertyBased
 internal import Testing
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+private func refusals<Value>(_ result: Result<Value, AggregateError<SampleError>>) -> [String] {
+    switch result {
+    case .success: []
+    case .failure(let error): error.errors.map(\.field)
+    }
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private struct SampleError: Error, Equatable, LocalizedError {
     let field: String
 
     var errorDescription: String? { "Refused \(field)" }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 private let rows = zip(Gen.frequency((2, Gen.always([Int]())), (1, Gen.int(in: 0...9).array(of: 1...3))), Gen.int(in: -99...99))
 
@@ -27,12 +34,7 @@ private func outcome(_ row: (refused: [Int], value: Int)) -> Result<Int, Aggrega
         ?? .success(row.value)
 }
 
-private func refusals<Value>(_ result: Result<Value, AggregateError<SampleError>>) -> [String] {
-    switch result {
-    case .success: []
-    case .failure(let error): error.errors.map(\.field)
-    }
-}
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct AccumulationTests {
     @Test func combinesEveryFailureInArgumentOrderElseEverySuccess() async {

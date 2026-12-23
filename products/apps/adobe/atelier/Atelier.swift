@@ -2,10 +2,10 @@ internal import Applications
 internal import Automation
 internal import Foundation
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 @main enum Atelier {
-    // --- [DEFINITIONS]
+    @MainActor static func main() { AutomationServer.main(configuration: .init(cachedDefinition: cachedDefinition)) }
 
     @Sendable private static func cachedDefinition(of installation: Installation) -> URL? {
         switch installation.version?.split(separator: ".").prefix(2) {
@@ -20,8 +20,4 @@ internal import Foundation
         default: return nil
         }
     }
-
-    // --- [ENTRY]
-
-    @MainActor static func main() { AutomationServer.main(configuration: .init(cachedDefinition: cachedDefinition)) }
 }

@@ -5,7 +5,7 @@ public import Foundation
 public import Metal
 public import Tagged
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @ErrorStorage public struct RenderingError: DomainError, Equatable {
     @CasePathable @ErrorReason public enum Reason: Equatable {
@@ -98,8 +98,6 @@ public import Tagged
         case parameters
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RenderingError {
     package static func bridging<Value: ~Copyable, Failure: Error>(as reason: (NSError) -> Reason, _ body: () throws(Failure) -> Value) throws(Self) -> Value {

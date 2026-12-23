@@ -18,6 +18,8 @@ public enum TabletPointingDevice: Hashable, CaseIterable, Sendable {
     case cursor
     case eraser
 
+    public static let inkingDevices = Set(allCases.filter(\.isInkingCapable))
+
     public init(_ deviceType: NSEvent.PointingDeviceType) {
         switch deviceType {
         case .pen: self = .pen
@@ -29,14 +31,9 @@ public enum TabletPointingDevice: Hashable, CaseIterable, Sendable {
     }
 
     public var isInkingCapable: Bool { self != .cursor }
-    public static let inkingDevices = Set(allCases.filter(\.isInkingCapable))
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct TabletProximity: Equatable, Sendable {
-    // --- [TOOL]
-
     public struct Tool: Equatable, Sendable {
         public let deviceType: TabletPointingDevice
         public let capabilityMask: Int
@@ -58,8 +55,6 @@ public struct TabletProximity: Equatable, Sendable {
                 && (systemTabletID == other.systemTabletID || systemTabletID == nil || other.systemTabletID == nil)
         }
     }
-
-    // --- [OBSERVATION]
 
     public let deviceID: Int
     public let isEntering: Bool
@@ -137,8 +132,6 @@ public struct TabletSample: Equatable, Sendable {
     public let tabletPosition: SIMD3<Int>?
     public let penButtons: NSEvent.ButtonMask
 
-    public var deviceType: TabletPointingDevice { tool?.deviceType ?? .unknown }
-
     public init?(
         source: TabletPointerSource, location: CGPoint, timestamp: TimeInterval, tool: TabletProximity.Tool? = nil, pressure: CGFloat = 1, tilt: CGPoint = .zero, azimuthVector: CGPoint = .zero,
         rotation: CGFloat = 0, tangentialPressure: CGFloat = 0, tabletPosition: SIMD3<Int>? = nil, penButtons: NSEvent.ButtonMask = []
@@ -171,8 +164,6 @@ public struct TabletSample: Equatable, Sendable {
             self.penButtons = penButtons
         }
     }
-
-    // --- [APPKIT]
 
     @MainActor public init?(event: NSEvent, in view: NSView, source: TabletPointerSource, tool: TabletProximity.Tool? = nil, lastSample: Self? = nil) {
         switch (source, event.type, event.pointerSubtype) {
@@ -215,13 +206,11 @@ public struct TabletSample: Equatable, Sendable {
         default: return nil
         }
     }
+
+    public var deviceType: TabletPointingDevice { tool?.deviceType ?? .unknown }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor public final class TabletInputView: NSView {
-    // --- [STATE]
-
     private enum Delivery { case observed, handled }
     private enum Ingress { case monitor, responder }
 
@@ -232,14 +221,6 @@ public struct TabletSample: Equatable, Sendable {
             case .some where oldValue != isTransparentToHitTesting: cancelActiveStroke()
             default: break
             }
-        }
-    }
-
-    public var acceptedDevices: Set<TabletPointingDevice> {
-        get { proximityTracker.acceptedDevices }
-        set {
-            proximityTracker.acceptedDevices = newValue
-            reconcileInput()
         }
     }
 
@@ -262,9 +243,17 @@ public struct TabletSample: Equatable, Sendable {
         mouseMoves = nil
     }
 
-    // --- [GEOMETRY]
+    public var acceptedDevices: Set<TabletPointingDevice> {
+        get { proximityTracker.acceptedDevices }
+        set {
+            proximityTracker.acceptedDevices = newValue
+            reconcileInput()
+        }
+    }
 
     public override var isFlipped: Bool { true }
+
+    // --- [HIT_TESTING]
 
     public override func hitTest(_ point: NSPoint) -> NSView? { isInputEnabled && !isTransparentToHitTesting ? super.hitTest(point) : nil }
 
@@ -279,7 +268,7 @@ public struct TabletSample: Equatable, Sendable {
         }
     }
 
-    // --- [LIFECYCLE]
+    // --- [OBSERVATION]
 
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
         (newWindow === (unsafe window) ? nil : self).map { view in
@@ -396,14 +385,6 @@ public struct TabletSample: Equatable, Sendable {
         }
     }
 
-    private func consumeTabletPoint(_ event: NSEvent) -> Delivery {
-        switch (routedTabletEvent, unsafe window) {
-        case (let routed?, _) where routed.event === event: return routed.delivery
-        case (_, let window?) where !isTransparentToHitTesting: return receiveTabletPoint(event, in: window)
-        default: return .observed
-        }
-    }
-
     public override func mouseDown(with event: NSEvent) { dispatch(event, otherwise: super.mouseDown(with:)) }
     public override func mouseDragged(with event: NSEvent) { dispatch(event, otherwise: super.mouseDragged(with:)) }
     public override func mouseUp(with event: NSEvent) { dispatch(event, otherwise: super.mouseUp(with:)) }
@@ -423,6 +404,14 @@ public struct TabletSample: Equatable, Sendable {
         }
     }
 
+    private func consumeTabletPoint(_ event: NSEvent) -> Delivery {
+        switch (routedTabletEvent, unsafe window) {
+        case (let routed?, _) where routed.event === event: return routed.delivery
+        case (_, let window?) where !isTransparentToHitTesting: return receiveTabletPoint(event, in: window)
+        default: return .observed
+        }
+    }
+
     public override func mouseMoved(with event: NSEvent) {
         switch event.pointerSubtype {
         case .tabletPoint: _ = consumeTabletPoint(event)
@@ -439,19 +428,32 @@ public struct TabletSample: Equatable, Sendable {
         super.tabletProximity(with: event)
     }
 
+    private func receiveProximity(_ proximity: TabletProximity, report: Bool) {
+        let previous = proximityTracker.observations[proximity.deviceID]
+        let allowed = proximityTracker.receive(proximity)
+        let current = proximityTracker.observations[proximity.deviceID]
+        switch current {
+        case let observation? where observation == proximity && observation != previous:
+            switch previous {
+            case let prior? where observation.isEntering && allowed && prior.tool.deviceType == observation.tool.deviceType && prior.tool.matches(observation.tool): break
+            default:
+                tabletContacts.removeValue(forKey: observation.deviceID)
+                switch lastSample?.source {
+                case .tablet(let device) where device == observation.deviceID: cancelActiveStroke()
+                default: break
+                }
+            }
+            (report ? onProximity : nil)?(observation)
+        default: break
+        }
+    }
+
     public override func mouseCancelled(with event: NSEvent) {
         cancelActiveStroke()
         super.mouseCancelled(with: event)
     }
 
-    public func cancelActiveStroke() {
-        switch lastSample.take() {
-        case .some: onSample?(.cancelled, nil)
-        case nil: break
-        }
-    }
-
-    // --- [MOUSE]
+    // --- [STROKES]
 
     private func receiveMouse(_ event: NSEvent, via ingress: Ingress) -> Delivery {
         switch unsafe window {
@@ -484,28 +486,6 @@ public struct TabletSample: Equatable, Sendable {
             }
             return .handled
         default: return .observed
-        }
-    }
-
-    // --- [TABLET]
-
-    private func receiveProximity(_ proximity: TabletProximity, report: Bool) {
-        let previous = proximityTracker.observations[proximity.deviceID]
-        let allowed = proximityTracker.receive(proximity)
-        let current = proximityTracker.observations[proximity.deviceID]
-        switch current {
-        case let observation? where observation == proximity && observation != previous:
-            switch previous {
-            case let prior? where observation.isEntering && allowed && prior.tool.deviceType == observation.tool.deviceType && prior.tool.matches(observation.tool): break
-            default:
-                tabletContacts.removeValue(forKey: observation.deviceID)
-                switch lastSample?.source {
-                case .tablet(let device) where device == observation.deviceID: cancelActiveStroke()
-                default: break
-                }
-            }
-            (report ? onProximity : nil)?(observation)
-        default: break
         }
     }
 
@@ -564,33 +544,14 @@ public struct TabletSample: Equatable, Sendable {
         case nil: break
         }
     }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension NSEvent {
-    fileprivate var pointerSubtype: EventSubtype? {
-        switch type {
-        case .tabletPoint: .tabletPoint
-        case .tabletProximity: .tabletProximity
-        case .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseDragged, .rightMouseUp, .otherMouseDown, .otherMouseDragged, .otherMouseUp: subtype
-        default: nil
+    public func cancelActiveStroke() {
+        switch lastSample.take() {
+        case .some: onSample?(.cancelled, nil)
+        case nil: break
         }
     }
-
-    fileprivate var tabletPressure: CGFloat { type == .mouseMoved ? 0 : CGFloat(pressure) }
 }
-
-extension View {
-    public func onTabletInput(
-        isEnabled: Bool = true, acceptedDevices: Set<TabletPointingDevice> = TabletPointingDevice.inkingDevices, onProximity: (@MainActor (TabletProximity) -> Void)? = nil,
-        onHover: (@MainActor (TabletSample) -> Void)? = nil, onSample: @escaping @MainActor (TabletSample.Phase, TabletSample?) -> Void
-    ) -> some View {
-        overlay { TabletInputRepresentable(isEnabled: isEnabled, acceptedDevices: acceptedDevices, onProximity: onProximity, onHover: onHover, onSample: onSample).accessibilityHidden(true) }
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct TabletInputRepresentable: NSViewRepresentable {
     let isEnabled: Bool
@@ -621,5 +582,29 @@ private struct TabletInputRepresentable: NSViewRepresentable {
         view.onProximity = nil
         view.onHover = nil
         view.onSample = nil
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension NSEvent {
+    fileprivate var pointerSubtype: EventSubtype? {
+        switch type {
+        case .tabletPoint: .tabletPoint
+        case .tabletProximity: .tabletProximity
+        case .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseDragged, .rightMouseUp, .otherMouseDown, .otherMouseDragged, .otherMouseUp: subtype
+        default: nil
+        }
+    }
+
+    fileprivate var tabletPressure: CGFloat { type == .mouseMoved ? 0 : CGFloat(pressure) }
+}
+
+extension View {
+    public func onTabletInput(
+        isEnabled: Bool = true, acceptedDevices: Set<TabletPointingDevice> = TabletPointingDevice.inkingDevices, onProximity: (@MainActor (TabletProximity) -> Void)? = nil,
+        onHover: (@MainActor (TabletSample) -> Void)? = nil, onSample: @escaping @MainActor (TabletSample.Phase, TabletSample?) -> Void
+    ) -> some View {
+        overlay { TabletInputRepresentable(isEnabled: isEnabled, acceptedDevices: acceptedDevices, onProximity: onProximity, onHover: onHover, onSample: onSample).accessibilityHidden(true) }
     }
 }

@@ -2,11 +2,9 @@ package import Foundation
 package import LocalAuthentication
 package import Security
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package enum KeychainStore: Hashable, Sendable {
-    // --- [TYPES]
-
     package enum Accessibility: CaseIterable, Hashable, Sendable {
         case whenUnlocked
         case afterFirstUnlock
@@ -115,12 +113,8 @@ package enum KeychainStore: Hashable, Sendable {
         }
     }
 
-    // --- [STATE]
-
     case dataProtection(accessGroup: String? = nil, synchronizable: Bool = false)
     case fileBased
-
-    // --- [OPERATIONS]
 
     package func read(_ item: Item, context: LAContext? = nil) throws(ApplicationError) -> Data? {
         try matching(item.attributes, [kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne], context: context)

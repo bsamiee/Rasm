@@ -31,8 +31,6 @@ public enum BoardDirection: Hashable, CaseIterable, Sendable {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct BoardColumn<ID: Hashable & Sendable, Card: Identifiable>: Identifiable where Card.ID: Sendable {
     public let id: ID
     public var title: Text
@@ -52,8 +50,6 @@ public struct BoardColumn<ID: Hashable & Sendable, Card: Identifiable>: Identifi
 extension BoardColumn: Sendable where Card: Sendable {}
 
 public struct BoardSnapshot<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: Sendable {
-    // --- [LOCATION]
-
     public struct Location: Hashable, Sendable {
         public let column: Int
         public let row: Int
@@ -74,12 +70,8 @@ public struct BoardSnapshot<ID: Hashable & Sendable, Card: Identifiable> where C
         public var changesOrder: Bool { sources.enumerated().contains { offset, source in source.column != destination.column || source.row != destination.row + offset } }
     }
 
-    // --- [STATE]
-
     public private(set) var columns: IdentifiedArrayOf<BoardColumn<ID, Card>>
     private var locations: TreeDictionary<Card.ID, Location>
-
-    public var cardLocations: [Card.ID: Location] { Dictionary(uniqueKeysWithValues: locations.lazy.map { ($0.key, $0.value) }) }
 
     public init?(_ columns: [BoardColumn<ID, Card>]) {
         let identified = IdentifiedArray(columns, uniquingIDsWith: { first, _ in first })
@@ -93,7 +85,9 @@ public struct BoardSnapshot<ID: Hashable & Sendable, Card: Identifiable> where C
         }
     }
 
-    // --- [QUERIES]
+    // --- [LOCATIONS]
+
+    public var cardLocations: [Card.ID: Location] { Dictionary(uniqueKeysWithValues: locations.lazy.map { ($0.key, $0.value) }) }
 
     public func location(of cardID: Card.ID) -> Location? { locations[cardID] }
 
@@ -123,6 +117,8 @@ public struct BoardSnapshot<ID: Hashable & Sendable, Card: Identifiable> where C
         }
     }
 
+    // --- [PLACEMENT]
+
     public func destination(_ direction: BoardDirection, for cardID: Card.ID) -> ReorderDifference<Card.ID, ID>.Destination? {
         locations[cardID].flatMap { source in
             let sourceCount = columns[source.column].cards.count
@@ -144,8 +140,6 @@ public struct BoardSnapshot<ID: Hashable & Sendable, Card: Identifiable> where C
             }
         }
     }
-
-    // --- [TRANSITIONS]
 
     func plan(_ direction: BoardDirection, moving cardID: Card.ID, allows: (Card, ID, ID) -> Bool) -> Move? { destination(direction, for: cardID).flatMap { plan([cardID], to: $0, allows: allows) } }
 

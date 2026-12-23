@@ -4,7 +4,7 @@ public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 internal import ShadingLayout
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ColorCube: Equatable, Sendable {
     public let size: Int
@@ -279,6 +279,25 @@ public enum ImageColorStep: Sendable {
         }
     }
 
+    private static func channelCurve(_ layout: ChannelCurveParameters, table: ImageColorTable) throws(RenderingError) -> ImageRecord {
+        let length = Int(layout.length)
+        let valid =
+            switch layout.flags.rawValue {
+            case ChannelCurveFlags.halfDomain.rawValue: table.count == Int(UInt16.max) + 1
+            case ChannelCurveFlags.inverted.rawValue:
+                length >= 2 && length == table.count
+                    && [layout.red, layout.green, layout.blue].allSatisfy { (span: MonotonicSpan) in
+                        let start = Int(span.start)
+                        let end = Int(span.end)
+                        return start >= 0 && end > start && end < length
+                    }
+            case 0: length >= 2 && length == table.count
+            default: false
+            }
+        try RenderingError.require(valid, .parameters)
+        return ImageRecord(layout, attaching: [(\.table, table.texture)])
+    }
+
     private static func varying<T: BitwiseCopyable>(
         _ layout: T, _ number: VaryingParameters, _ field: WritableKeyPath<T, TextureTableHandle>, _ coverage: (any MTLTexture)?
     ) throws(RenderingError) -> ImageRecord {
@@ -311,24 +330,5 @@ public enum ImageColorStep: Sendable {
 
     private static func hatches(_ geometry: HatchGeometry, pitch: Float) -> Bool {
         pitch.isFinite && pitch >= 0 && geometry.turn.isFinite && geometry.phase.isFinite && (0...1).contains(geometry.duty) && geometry.filterWidth >= 0
-    }
-
-    private static func channelCurve(_ layout: ChannelCurveParameters, table: ImageColorTable) throws(RenderingError) -> ImageRecord {
-        let length = Int(layout.length)
-        let valid =
-            switch layout.flags.rawValue {
-            case ChannelCurveFlags.halfDomain.rawValue: table.count == Int(UInt16.max) + 1
-            case ChannelCurveFlags.inverted.rawValue:
-                length >= 2 && length == table.count
-                    && [layout.red, layout.green, layout.blue].allSatisfy { (span: MonotonicSpan) in
-                        let start = Int(span.start)
-                        let end = Int(span.end)
-                        return start >= 0 && end > start && end < length
-                    }
-            case 0: length >= 2 && length == table.count
-            default: false
-            }
-        try RenderingError.require(valid, .parameters)
-        return ImageRecord(layout, attaching: [(\.table, table.texture)])
     }
 }

@@ -12,13 +12,7 @@ internal import ServiceLifecycle
 internal import Subprocess
 internal import SwiftUI
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-public enum RelayApp {
-    public static func main() -> Never { AppLifecycle.main(scopes: [Self.self], registering: { _ in [.mainApp] }, observability: .process(logRetention: .seconds(45 * 86_400)), { [MenuBar()] }) }
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor @Observable private final class MenuBar: Service {
     private var store: Result<AccountStore, ProcessError>?
@@ -94,4 +88,10 @@ public enum RelayApp {
             }
         }
     }
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+public enum RelayApp {
+    public static func main() -> Never { AppLifecycle.main(scopes: [Self.self], registering: { _ in [.mainApp] }, observability: .process(logRetention: .seconds(45 * 86_400)), { [MenuBar()] }) }
 }

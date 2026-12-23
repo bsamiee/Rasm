@@ -1,4 +1,4 @@
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ResultStream<Element: Sendable, Failure: Error>: AsyncSequence, Sendable {
     public struct Iterator: AsyncIteratorProtocol, ~Sendable {

@@ -20,11 +20,7 @@ enum DragInput: Sendable {
     case cancel
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct DragMonitorPolicy: Codable, Equatable, Sendable {
-    // --- [SETTINGS]
-
     public static let `default` = Self()
 
     public var snapMode = SnapMode.edgeAndCorner
@@ -47,8 +43,6 @@ public struct DragMonitorPolicy: Codable, Equatable, Sendable {
         resizeEdgeTolerance = max(0, resizeEdgeTolerance)
         dragThreshold = max(0, dragThreshold)
     }
-
-    // --- [CLASSIFICATION]
 
     func press(_ tap: TapEventSample, in environment: DragEnvironmentSnapshot) -> DragSample? {
         let (cursor, reach) = (tap.location, max(0, resizeEdgeTolerance))
@@ -129,8 +123,6 @@ struct DragSample: Equatable, Sendable {
 }
 
 struct DragMonitor: Sendable {
-    // --- [DRAG]
-
     private struct Drag: Sendable {
         let origin: DragSample
         let latest: DragSample
@@ -236,14 +228,10 @@ struct DragMonitor: Sendable {
         }
     }
 
-    // --- [STATE]
-
     private var drag: Drag?
     private var spanButtonHeld = false
 
     var isDragging: Bool { drag?.targets != nil }
-
-    // --- [TRANSITIONS]
 
     func capturesSpanButton(_ change: MouseButton.Change?, policy: DragMonitorPolicy) -> Bool {
         switch change {

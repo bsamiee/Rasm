@@ -4,7 +4,7 @@ internal import EffectsLayout
 public import Rendering
 public import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct VisualizationRamp: Sendable {
     public let stops: [SIMD4<Float>]
@@ -15,110 +15,6 @@ public struct VisualizationRamp: Sendable {
     }
 
     internal var count: UInt32 { UInt32(stops.count) }
-}
-
-public enum RasterVisualization: Sendable {
-    public enum Axis: UInt32, Sendable {
-        case horizontal
-        case vertical
-    }
-
-    public enum Comparison: Equatable, Sendable {
-        case split(location: Float, along: Axis)
-        case blink(showSecond: Bool)
-        case perceptual(tolerance: Float, gain: Float, alignmentRadius: UInt8)
-        case signedLightness(tolerance: Float, gain: Float, alignmentRadius: UInt8)
-
-        internal var traits: (mode: ComparisonMode, axis: UInt32, radius: UInt32, style: SIMD4<Float>) {
-            switch self {
-            case .split(let divider, let axis): (.split, axis.rawValue, 0, SIMD4(RasterVisualization.unit(divider), 0, 0, 0))
-            case .blink(let second): (.blink, 0, 0, SIMD4(0, second ? 1 : 0, 0, 0))
-            case .perceptual(let tolerance, let gain, let radius): (.perceptual, 0, UInt32(radius), SIMD4(0, 0, max(0, tolerance), max(0, gain)))
-            case .signedLightness(let tolerance, let gain, let radius): (.signedLightness, 0, UInt32(radius), SIMD4(0, 0, max(0, tolerance), max(0, gain)))
-            }
-        }
-    }
-
-    public struct TerrainLight: Sendable {
-        public let toward: SIMD3<Float>
-        public let weight: Float
-
-        public init(toward: SIMD3<Float>, weight: Float = 1) {
-            let peak = simd_reduce_max(simd_abs(toward))
-            precondition(toward.indices.allSatisfy { toward[$0].isFinite } && peak > 0 && weight.isFinite && weight >= 0)
-            self.toward = simd_precise_normalize(toward / peak)
-            self.weight = weight
-        }
-    }
-
-    public enum Direction: Sendable {
-        case vectors
-        case axes
-    }
-
-    // --- [IMAGES]
-
-    public static func compare(
-        _ reference: any MTLTexture, with candidate: any MTLTexture, into target: any MTLTexture, mode: Comparison, ramp: VisualizationRamp, alignment: simd_float3x3 = matrix_identity_float3x3
-    ) throws(RenderingError) -> Pass {
-        try target.validateWrite(inputs: [reference, candidate], matchingSize: false)
-        let traits = mode.traits
-        let linear = SIMD4(alignment[0].x, alignment[1].x, alignment[0].y, alignment[1].y)
-        let shift = SIMD4(alignment[2], 0)
-        let setup = ImageComparisonRecord(transform: linear, style: traits.style, shift: shift)
-        return EffectLibrary.pass(
-            "image_compare", textures: [target, reference, candidate],
-            buffers: [.value(setup), .array(ramp.stops, accesses: []), .value(SIMD4(traits.mode.rawValue, ramp.count, traits.radius, traits.axis))])
-    }
-
-    // --- [SCALAR_FIELDS]
-
-    public static func heatCells(
-        _ values: any MTLTexture, into target: any MTLTexture, domain: ClosedRange<Float>, ramp: VisualizationRamp, gap: Float = 0, cornerRadius: Float = 0, smoothing: Float = 0, levels: UInt16 = 0,
-        missing: SIMD4<Float> = .zero, hatch: SIMD4<Float> = .zero, hatchPitch: Float = 8, hatchAngle: Float = .pi / 4, hatchWidth: Float = 2, hatchPhase: Float = 0
-    ) throws(RenderingError) -> Pass {
-        try target.validateWrite(inputs: [values], matchingSize: false)
-        let scale = try Self.scale(domain)
-        let diagonal = Float.pi / 4
-        let config = HeatCellsRecord(
-            missing: missing, hatch: hatch, domain: scale, gap: max(0, gap), corner_radius: max(0, cornerRadius), smoothing: unit(smoothing), levels: UInt32(levels), hatch_pitch: max(1, hatchPitch),
-            hatch_angle: hatchAngle.isFinite ? hatchAngle.truncatingRemainder(dividingBy: 2 * .pi) - diagonal : 0, hatch_width: hatchWidth.isFinite ? max(0, hatchWidth) : 0,
-            hatch_phase: hatchPhase.isFinite ? hatchPhase.truncatingRemainder(dividingBy: 1) : 0)
-        return EffectLibrary.pass("heat_cells", textures: [target, values], buffers: [.value(config), .array(ramp.stops, accesses: []), .value(ramp.count)])
-    }
-
-    public static func hillshade(
-        _ terrain: any MTLTexture, into target: any MTLTexture, cellSize: SIMD2<Float>, exaggeration: Float, lights: [TerrainLight], ramp: VisualizationRamp, ambient: Float = 0.25, strength: Float = 1
-    ) throws(RenderingError) -> Pass {
-        try target.validateWrite(inputs: [terrain], matchingSize: false)
-        try RenderingError.require(cellSize.x.isFinite && cellSize.y.isFinite && cellSize.x > 0 && cellSize.y > 0 && exaggeration.isFinite && exaggeration >= 0, .parameters)
-        let slopeScale = exaggeration / cellSize
-        try RenderingError.require(slopeScale.x.isFinite && slopeScale.y.isFinite, .parameters)
-        let peak = lights.lazy.map(\.weight).max() ?? 0
-        let sources = peak > 0 ? lights.map { light in SIMD4(light.toward, light.weight / peak) } : [.zero]
-        return EffectLibrary.pass(
-            "hillshade", textures: [target, terrain],
-            buffers: [
-                .value(SIMD4(slopeScale.x, slopeScale.y, RasterVisualization.unit(strength), RasterVisualization.unit(ambient))), .array(ramp.stops, accesses: []), .array(sources, accesses: []),
-                .value(SIMD2(ramp.count, peak > 0 ? UInt32(clamping: lights.count) : 0))
-            ])
-    }
-
-    // --- [VECTOR_FIELDS]
-
-    public static func lineConvolution(
-        _ vectors: any MTLTexture, into target: any MTLTexture, direction: Direction, ramp: VisualizationRamp, magnitude: ClosedRange<Float>, length: Float, noiseScale: Float, steps: UInt8 = 16,
-        phase: Float = 0, contrast: Float = 1, tintVariation: Float = 0.5, seed: UInt32 = 0
-    ) throws(RenderingError) -> Pass {
-        try target.validateWrite(inputs: [vectors], matchingSize: false)
-        let scale = try RasterVisualization.scale(magnitude)
-        let settings = LineConvolutionRecord(
-            config: SIMD4(max(0.5, noiseScale), max(0, length), phase.isFinite ? phase.truncatingRemainder(dividingBy: 1) : 0, max(0, contrast)),
-            range: SIMD4(scale.x, scale.y, RasterVisualization.unit(tintVariation), 0))
-        return EffectLibrary.pass(
-            "line_convolution", textures: [target, vectors],
-            buffers: [.value(settings), .array(ramp.stops, accesses: []), .value(SIMD4(ramp.count, max(1, UInt32(steps)), direction == .axes ? 1 : 0, seed))])
-    }
 }
 
 public struct SpectrogramRing: Sendable {
@@ -177,6 +73,104 @@ public struct SpectrogramRing: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+public enum RasterVisualization: Sendable {
+    public enum Axis: UInt32, Sendable {
+        case horizontal
+        case vertical
+    }
+
+    public enum Comparison: Equatable, Sendable {
+        case split(location: Float, along: Axis)
+        case blink(showSecond: Bool)
+        case perceptual(tolerance: Float, gain: Float, alignmentRadius: UInt8)
+        case signedLightness(tolerance: Float, gain: Float, alignmentRadius: UInt8)
+
+        internal var traits: (mode: ComparisonMode, axis: UInt32, radius: UInt32, style: SIMD4<Float>) {
+            switch self {
+            case .split(let divider, let axis): (.split, axis.rawValue, 0, SIMD4(RasterVisualization.unit(divider), 0, 0, 0))
+            case .blink(let second): (.blink, 0, 0, SIMD4(0, second ? 1 : 0, 0, 0))
+            case .perceptual(let tolerance, let gain, let radius): (.perceptual, 0, UInt32(radius), SIMD4(0, 0, max(0, tolerance), max(0, gain)))
+            case .signedLightness(let tolerance, let gain, let radius): (.signedLightness, 0, UInt32(radius), SIMD4(0, 0, max(0, tolerance), max(0, gain)))
+            }
+        }
+    }
+
+    public struct TerrainLight: Sendable {
+        public let toward: SIMD3<Float>
+        public let weight: Float
+
+        public init(toward: SIMD3<Float>, weight: Float = 1) {
+            let peak = simd_reduce_max(simd_abs(toward))
+            precondition(toward.indices.allSatisfy { toward[$0].isFinite } && peak > 0 && weight.isFinite && weight >= 0)
+            self.toward = simd_precise_normalize(toward / peak)
+            self.weight = weight
+        }
+    }
+
+    public enum Direction: Sendable {
+        case vectors
+        case axes
+    }
+
+    public static func compare(
+        _ reference: any MTLTexture, with candidate: any MTLTexture, into target: any MTLTexture, mode: Comparison, ramp: VisualizationRamp, alignment: simd_float3x3 = matrix_identity_float3x3
+    ) throws(RenderingError) -> Pass {
+        try target.validateWrite(inputs: [reference, candidate], matchingSize: false)
+        let traits = mode.traits
+        let linear = SIMD4(alignment[0].x, alignment[1].x, alignment[0].y, alignment[1].y)
+        let shift = SIMD4(alignment[2], 0)
+        let setup = ImageComparisonRecord(transform: linear, style: traits.style, shift: shift)
+        return EffectLibrary.pass(
+            "image_compare", textures: [target, reference, candidate],
+            buffers: [.value(setup), .array(ramp.stops, accesses: []), .value(SIMD4(traits.mode.rawValue, ramp.count, traits.radius, traits.axis))])
+    }
+
+    public static func heatCells(
+        _ values: any MTLTexture, into target: any MTLTexture, domain: ClosedRange<Float>, ramp: VisualizationRamp, gap: Float = 0, cornerRadius: Float = 0, smoothing: Float = 0, levels: UInt16 = 0,
+        missing: SIMD4<Float> = .zero, hatch: SIMD4<Float> = .zero, hatchPitch: Float = 8, hatchAngle: Float = .pi / 4, hatchWidth: Float = 2, hatchPhase: Float = 0
+    ) throws(RenderingError) -> Pass {
+        try target.validateWrite(inputs: [values], matchingSize: false)
+        let scale = try Self.scale(domain)
+        let diagonal = Float.pi / 4
+        let config = HeatCellsRecord(
+            missing: missing, hatch: hatch, domain: scale, gap: max(0, gap), corner_radius: max(0, cornerRadius), smoothing: unit(smoothing), levels: UInt32(levels), hatch_pitch: max(1, hatchPitch),
+            hatch_angle: hatchAngle.isFinite ? hatchAngle.truncatingRemainder(dividingBy: 2 * .pi) - diagonal : 0, hatch_width: hatchWidth.isFinite ? max(0, hatchWidth) : 0,
+            hatch_phase: hatchPhase.isFinite ? hatchPhase.truncatingRemainder(dividingBy: 1) : 0)
+        return EffectLibrary.pass("heat_cells", textures: [target, values], buffers: [.value(config), .array(ramp.stops, accesses: []), .value(ramp.count)])
+    }
+
+    public static func hillshade(
+        _ terrain: any MTLTexture, into target: any MTLTexture, cellSize: SIMD2<Float>, exaggeration: Float, lights: [TerrainLight], ramp: VisualizationRamp, ambient: Float = 0.25, strength: Float = 1
+    ) throws(RenderingError) -> Pass {
+        try target.validateWrite(inputs: [terrain], matchingSize: false)
+        try RenderingError.require(cellSize.x.isFinite && cellSize.y.isFinite && cellSize.x > 0 && cellSize.y > 0 && exaggeration.isFinite && exaggeration >= 0, .parameters)
+        let slopeScale = exaggeration / cellSize
+        try RenderingError.require(slopeScale.x.isFinite && slopeScale.y.isFinite, .parameters)
+        let peak = lights.lazy.map(\.weight).max() ?? 0
+        let sources = peak > 0 ? lights.map { light in SIMD4(light.toward, light.weight / peak) } : [.zero]
+        return EffectLibrary.pass(
+            "hillshade", textures: [target, terrain],
+            buffers: [
+                .value(SIMD4(slopeScale.x, slopeScale.y, RasterVisualization.unit(strength), RasterVisualization.unit(ambient))), .array(ramp.stops, accesses: []), .array(sources, accesses: []),
+                .value(SIMD2(ramp.count, peak > 0 ? UInt32(clamping: lights.count) : 0))
+            ])
+    }
+
+    public static func lineConvolution(
+        _ vectors: any MTLTexture, into target: any MTLTexture, direction: Direction, ramp: VisualizationRamp, magnitude: ClosedRange<Float>, length: Float, noiseScale: Float, steps: UInt8 = 16,
+        phase: Float = 0, contrast: Float = 1, tintVariation: Float = 0.5, seed: UInt32 = 0
+    ) throws(RenderingError) -> Pass {
+        try target.validateWrite(inputs: [vectors], matchingSize: false)
+        let scale = try RasterVisualization.scale(magnitude)
+        let settings = LineConvolutionRecord(
+            config: SIMD4(max(0.5, noiseScale), max(0, length), phase.isFinite ? phase.truncatingRemainder(dividingBy: 1) : 0, max(0, contrast)),
+            range: SIMD4(scale.x, scale.y, RasterVisualization.unit(tintVariation), 0))
+        return EffectLibrary.pass(
+            "line_convolution", textures: [target, vectors],
+            buffers: [.value(settings), .array(ramp.stops, accesses: []), .value(SIMD4(ramp.count, max(1, UInt32(steps)), direction == .axes ? 1 : 0, seed))])
+    }
+}
 
 extension RasterVisualization {
     static func grid(_ width: Int, _ height: Int = 1, _ depth: Int = 1) -> MTLSize { MTLSize(width: width, height: height, depth: depth) }

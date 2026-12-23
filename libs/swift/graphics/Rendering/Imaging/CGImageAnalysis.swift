@@ -4,11 +4,11 @@ public import CoreGraphics
 internal import CoreImage.CIFilterBuiltins
 internal import Foundation
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 private let rec709 = vImage_ARGBToYpCbCrMatrix.itu_R_709_2
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private struct RGBByteLayout {
     let weights: SIMD4<Float>
@@ -62,6 +62,18 @@ extension CIImage {
 }
 
 extension CGImage {
+    private func withPixelBytes<Value>(_ body: (RawSpan) -> Value?) -> Value? {
+        let (rowBytes, rowOverflow) = width.multipliedReportingOverflow(by: MemoryLayout<UInt32>.stride)
+        let (priorRowsBytes, priorOverflow) = (height - 1).multipliedReportingOverflow(by: bytesPerRow)
+        let (required, totalOverflow) = priorRowsBytes.addingReportingOverflow(rowBytes)
+        let bytes = !rowOverflow && !priorOverflow && !totalOverflow && bytesPerRow >= rowBytes && utType == nil ? dataProvider?.data : nil
+        return bytes.flatMap { data in
+            let size = CFDataGetLength(data)
+            let base = size >= required ? unsafe CFDataGetBytePtr(data) : nil
+            return unsafe base.flatMap { address in withExtendedLifetime(data) { body(unsafe RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: address, count: size))) } }
+        }
+    }
+
     // --- [SCALING]
 
     public func scaled(longestSide: Int, using context: CIContext? = nil) throws(RenderingError) -> CGImage {
@@ -94,7 +106,7 @@ extension CGImage {
         }
     }
 
-    // --- [DRAW_COMPARISON]
+    // --- [COMPARISON]
 
     public func drew(after first: CGImage, _ second: CGImage, using context: CIContext? = nil) throws(RenderingError) -> Bool {
         switch (first.width, first.height, second.width, second.height, self === second) {
@@ -255,20 +267,6 @@ extension CGImage {
                 }
             default: return 0
             }
-        }
-    }
-
-    // --- [BORROWING]
-
-    private func withPixelBytes<Value>(_ body: (RawSpan) -> Value?) -> Value? {
-        let (rowBytes, rowOverflow) = width.multipliedReportingOverflow(by: MemoryLayout<UInt32>.stride)
-        let (priorRowsBytes, priorOverflow) = (height - 1).multipliedReportingOverflow(by: bytesPerRow)
-        let (required, totalOverflow) = priorRowsBytes.addingReportingOverflow(rowBytes)
-        let bytes = !rowOverflow && !priorOverflow && !totalOverflow && bytesPerRow >= rowBytes && utType == nil ? dataProvider?.data : nil
-        return bytes.flatMap { data in
-            let size = CFDataGetLength(data)
-            let base = size >= required ? unsafe CFDataGetBytePtr(data) : nil
-            return unsafe base.flatMap { address in withExtendedLifetime(data) { body(unsafe RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: address, count: size))) } }
         }
     }
 }

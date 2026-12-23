@@ -33,8 +33,6 @@ public enum SyntaxHighlight: String, CaseIterable, Codable, CodingKeyRepresentab
     case diagnosticWarning
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 struct ResolvedSyntaxTheme: Equatable, Sendable {
     let canvas: PerceptualColor
     let gutterBackground: PerceptualColor

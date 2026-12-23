@@ -1,11 +1,9 @@
 private import Dispatch
 private import Synchronization
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public final class Broadcast<Element: Sendable>: Sendable {
-    // --- [STATE]
-
     private enum Source {
         case idle
         case starting(Set<UInt64>)

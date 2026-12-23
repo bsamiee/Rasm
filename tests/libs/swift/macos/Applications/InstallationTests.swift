@@ -5,7 +5,7 @@ import Foundation
 import TestSupport
 import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private func writePlist(_ dictionary: [String: Any], to url: URL) throws {
     let data = try PropertyListSerialization.data(fromPropertyList: dictionary, format: .xml, options: 0)

@@ -6,7 +6,7 @@ internal import Observation
 internal import Pointer
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct HoverDwell: Equatable, Hashable, Sendable {
     public static let immediate = Self(enterDelay: .zero, exitDelay: .zero)
@@ -22,8 +22,6 @@ public struct HoverDwell: Equatable, Hashable, Sendable {
 }
 
 public struct HoverIntentState: Equatable, Sendable {
-    // --- [TYPES]
-
     public enum Event: Equatable, Sendable {
         case pointerChanged(inside: Bool)
         case eligibilityChanged(allowed: Bool)
@@ -39,11 +37,17 @@ public struct HoverIntentState: Equatable, Sendable {
 
     private enum Engagement: Equatable, Sendable { case idle, entering, engaged, exiting }
 
-    // --- [STATE]
-
     public private(set) var isInside = false
     public private(set) var isAllowed: Bool
     private var engagement: Engagement = .idle
+
+    public init(isAllowed: Bool = true) { self.isAllowed = isAllowed }
+
+    private init(isInside: Bool, isAllowed: Bool, engagement: Engagement) {
+        self.isInside = isInside
+        self.isAllowed = isAllowed
+        self.engagement = engagement
+    }
 
     public var isEngaged: Bool { engagement == .engaged || engagement == .exiting }
 
@@ -53,16 +57,6 @@ public struct HoverIntentState: Equatable, Sendable {
         case .exiting: false
         case .idle, .engaged: nil
         }
-    }
-
-    public init(isAllowed: Bool = true) { self.isAllowed = isAllowed }
-
-    // --- [TRANSITIONS]
-
-    private init(isInside: Bool, isAllowed: Bool, engagement: Engagement) {
-        self.isInside = isInside
-        self.isAllowed = isAllowed
-        self.engagement = engagement
     }
 
     public func next(on event: Event, dwell: HoverDwell) -> Step {
@@ -98,14 +92,14 @@ public struct RestFilter: Equatable, Sendable {
     public private(set) var threshold: CGFloat
     public private(set) var origin: CGPoint?
 
-    public var isSuppressed: Bool { origin != nil }
-
     public init(threshold: CGFloat = 2) { self.init(threshold: threshold, origin: nil) }
 
     private init(threshold: CGFloat, origin: CGPoint?) {
         self.threshold = threshold.isFinite ? max(0, threshold) : 2
         self.origin = origin
     }
+
+    public var isSuppressed: Bool { origin != nil }
 
     public func evaluating(_ point: CGPoint) -> (accepted: Bool, next: Self) {
         switch (point.isFinite, origin) {
@@ -158,11 +152,7 @@ struct PointerHoverResponse {
     var isEmpty: Bool { intent == nil && rest == nil && sampling == nil && press?.changed == nil }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor private final class PointerHoverTracker {
-    // --- [STATE]
-
     private var bounds: CGRect = .zero
     private var response = PointerHoverResponse()
     private var allowed = false
@@ -267,7 +257,7 @@ struct PointerHoverResponse {
         }
     }
 
-    // --- [WINDOW]
+    // --- [OBSERVATION]
 
     private func attach(_ lit: Bool) {
         let host = lit ? Self.pointerEvent?.window : nil
@@ -306,7 +296,7 @@ struct PointerHoverResponse {
         receive(pointer, allowed: allowed, response: response)
     }
 
-    // --- [INTENT]
+    // --- [RESPONSES]
 
     private func advance(_ step: HoverIntentState.Step, _ intent: PointerHoverResponse.Intent) {
         machine = step.state
@@ -339,8 +329,6 @@ struct PointerHoverResponse {
         }
     }
 
-    // --- [REST]
-
     private func filter(_ location: CGPoint?, _ policy: PointerHoverResponse.Rest) {
         switch location {
         case let location?:
@@ -362,8 +350,6 @@ struct PointerHoverResponse {
             }
         }
     }
-
-    // --- [SAMPLES]
 
     private func sample(_ location: CGPoint?, at timestamp: TimeInterval?, _ sampling: PointerHoverResponse.Sampling) {
         switch (location, isPressed ? latest?.location : nil) {
@@ -401,6 +387,54 @@ struct PointerHoverResponse {
     }
 }
 
+struct PointerHoverModifier<Space: CoordinateSpaceProtocol, Outline: Shape>: ViewModifier {
+    private struct Gate: Equatable {
+        let allowed: Bool
+        let suppress: Bool
+        let channel: ObjectIdentifier?
+    }
+
+    let shape: Outline
+    let coordinateSpace: Space
+    let response: PointerHoverResponse
+    var isEnabled = true
+
+    @Environment(\.isEnabled) private var environmentEnabled
+    @Environment(\.suppressesPointerHover) private var suppressed
+    @State private var tracker = PointerHoverTracker()
+
+    @ContentBuilder func body(content: Content) -> some View {
+        let gate = Gate(allowed: isEnabled && environmentEnabled && !suppressed, suppress: response.rest?.suppress ?? false, channel: response.sampling?.channel.map(ObjectIdentifier.init))
+        let hovered = outlined(content).onContinuousHover(coordinateSpace: coordinateSpace) { phase in
+            switch phase {
+            case .active(let location): tracker.receive(location.isFinite ? location : nil, allowed: gate.allowed, response: response)
+            case .ended: tracker.receive(nil, allowed: gate.allowed, response: response)
+            }
+        }.background {
+            response.sampling?.channel.map { _ in
+                GeometryReader { proxy in SwiftUI.Color.clear.onChange(of: proxy.frame(in: coordinateSpace), initial: true) { _, frame in tracker.resize(frame.isFiniteNonEmpty ? frame : .zero) } }
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }.onChange(of: gate) { previous, current in tracker.regate(allowed: current.allowed, suppressChanged: previous.suppress != current.suppress, response: response) }.onDisappear {
+            tracker.disappear(response)
+        }
+        switch response.press {
+        case let press?:
+            hovered.pointerPress(coordinateSpace: coordinateSpace, isEnabled: gate.allowed && (response.sampling != nil || press.changed != nil)) { transition in
+                tracker.press(transition, contains: { point, bounds in bounds.contains(point) && (Outline.self == Rectangle.self || shape.path(in: bounds).contains(point)) }, response: response)
+            }
+        case nil: hovered
+        }
+    }
+
+    @ContentBuilder private func outlined(_ content: Content) -> some View {
+        switch Outline.self == Rectangle.self {
+        case true: content
+        case false: content.contentShape(.interaction, shape)
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues { @Entry public var suppressesPointerHover = false }
@@ -427,54 +461,4 @@ extension View {
     }
 
     public func suppressesPointerHover(_ suppressed: Bool = true) -> some View { transformEnvironment(\.suppressesPointerHover) { inherited in inherited = inherited || suppressed } }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-struct PointerHoverModifier<Space: CoordinateSpaceProtocol, Outline: Shape>: ViewModifier {
-    private struct Gate: Equatable {
-        let allowed: Bool
-        let suppress: Bool
-        let channel: ObjectIdentifier?
-    }
-
-    let shape: Outline
-    let coordinateSpace: Space
-    let response: PointerHoverResponse
-    var isEnabled = true
-
-    @Environment(\.isEnabled) private var environmentEnabled
-    @Environment(\.suppressesPointerHover) private var suppressed
-    @State private var tracker = PointerHoverTracker()
-
-    @ContentBuilder private func outlined(_ content: Content) -> some View {
-        switch Outline.self == Rectangle.self {
-        case true: content
-        case false: content.contentShape(.interaction, shape)
-        }
-    }
-
-    @ContentBuilder func body(content: Content) -> some View {
-        let gate = Gate(allowed: isEnabled && environmentEnabled && !suppressed, suppress: response.rest?.suppress ?? false, channel: response.sampling?.channel.map(ObjectIdentifier.init))
-        let hovered = outlined(content).onContinuousHover(coordinateSpace: coordinateSpace) { phase in
-            switch phase {
-            case .active(let location): tracker.receive(location.isFinite ? location : nil, allowed: gate.allowed, response: response)
-            case .ended: tracker.receive(nil, allowed: gate.allowed, response: response)
-            }
-        }.background {
-            response.sampling?.channel.map { _ in
-                GeometryReader { proxy in SwiftUI.Color.clear.onChange(of: proxy.frame(in: coordinateSpace), initial: true) { _, frame in tracker.resize(frame.isFiniteNonEmpty ? frame : .zero) } }
-                    .allowsHitTesting(false).accessibilityHidden(true)
-            }
-        }.onChange(of: gate) { previous, current in tracker.regate(allowed: current.allowed, suppressChanged: previous.suppress != current.suppress, response: response) }.onDisappear {
-            tracker.disappear(response)
-        }
-        switch response.press {
-        case let press?:
-            hovered.pointerPress(coordinateSpace: coordinateSpace, isEnabled: gate.allowed && (response.sampling != nil || press.changed != nil)) { transition in
-                tracker.press(transition, contains: { point, bounds in bounds.contains(point) && (Outline.self == Rectangle.self || shape.path(in: bounds).contains(point)) }, response: response)
-            }
-        case nil: hovered
-        }
-    }
 }

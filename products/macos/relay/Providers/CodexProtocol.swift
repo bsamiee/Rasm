@@ -3,11 +3,9 @@ internal import Encoding
 internal import Foundation
 internal import Hosting
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 nonisolated enum CodexProtocol {
-    // --- [JSON_RPC]
-
     enum Method: String, Sendable {
         case initialize
         case initialized
@@ -20,7 +18,7 @@ nonisolated enum CodexProtocol {
         case accountLogout = "account/logout"
     }
 
-    // --- [PRESENTATION]
+    static let authMode: String = "chatgpt"
 
     static func planLabel(_ plan: String) -> String? {
         let value = plan.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -36,8 +34,6 @@ nonisolated enum CodexProtocol {
     }
 
     // --- [REQUESTS]
-
-    static let authMode: String = "chatgpt"
 
     struct InitializeParams: Encodable, Sendable {
         struct ClientInfo: Encodable, Sendable {
@@ -63,6 +59,22 @@ nonisolated enum CodexProtocol {
     struct LoginCancelParams: Encodable, Sendable { let loginId: String }
 
     // --- [MESSAGES]
+
+    enum AuthCredentialsStore: String, Sendable { case file, keyring, auto, ephemeral }
+
+    struct EffectiveConfig: Decodable, Sendable {
+        struct Config: Decodable, Sendable {
+            enum CodingKeys: String, CodingKey {
+                case cliAuthCredentialsStore = "cli_auth_credentials_store"
+                case forcedChatgptWorkspaceId = "forced_chatgpt_workspace_id"
+            }
+
+            let cliAuthCredentialsStore: Lenient<AuthCredentialsStore>?
+            let forcedChatgptWorkspaceId: JSONValue?
+        }
+
+        let config: Config
+    }
 
     struct AccountRead: Decodable, Sendable {
         struct ProviderAccount: Decodable, Sendable {
@@ -119,8 +131,6 @@ nonisolated enum CodexProtocol {
     }
 
     struct RateLimitSnapshot: Decodable, Sendable {
-        static let codexLimitID: String = "codex"
-
         enum Reached: String, Sendable {
             case rateLimitReached = "rate_limit_reached"
             case workspaceOwnerCreditsDepleted = "workspace_owner_credits_depleted"
@@ -164,6 +174,8 @@ nonisolated enum CodexProtocol {
                 }
             }
         }
+
+        static let codexLimitID: String = "codex"
 
         let limitId: String?
         let limitName: AccountUsage.Reported<String>?
@@ -257,22 +269,6 @@ nonisolated enum CodexProtocol {
         let loginId: String?
         let success: Bool
         let error: String?
-    }
-
-    enum AuthCredentialsStore: String, Sendable { case file, keyring, auto, ephemeral }
-
-    struct EffectiveConfig: Decodable, Sendable {
-        struct Config: Decodable, Sendable {
-            enum CodingKeys: String, CodingKey {
-                case cliAuthCredentialsStore = "cli_auth_credentials_store"
-                case forcedChatgptWorkspaceId = "forced_chatgpt_workspace_id"
-            }
-
-            let cliAuthCredentialsStore: Lenient<AuthCredentialsStore>?
-            let forcedChatgptWorkspaceId: JSONValue?
-        }
-
-        let config: Config
     }
 }
 

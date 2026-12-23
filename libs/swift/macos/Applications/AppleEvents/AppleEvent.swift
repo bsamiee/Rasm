@@ -4,7 +4,7 @@ internal import Dispatch
 internal import Encoding
 package import Foundation
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 let appleEventQueue = DispatchConcurrentQueue(label: "Applications.AppleEvents")
 
@@ -39,6 +39,12 @@ extension NSAppleEventDescriptor {
 
     static func record(_ fields: some Sequence<(AEKeyword, NSAppleEventDescriptor)>, as type: DescType) -> NSAppleEventDescriptor? { Self.record().keyed(fields).coerce(toDescriptorType: type) }
 
+    private func keyed(_ fields: some Sequence<(AEKeyword, NSAppleEventDescriptor)>, attributes: some Sequence<(AEKeyword, NSAppleEventDescriptor)> = []) -> Self {
+        fields.forEach { keyword, descriptor in setDescriptor(descriptor, forKeyword: keyword) }
+        attributes.forEach { keyword, descriptor in setAttribute(descriptor, forKeyword: keyword) }
+        return self
+    }
+
     static func specifier(_ desired: DescType, form: AppleEventValue.KeyForm, key: NSAppleEventDescriptor, in container: NSAppleEventDescriptor) -> NSAppleEventDescriptor? {
         withExtendedLifetime((container, key)) { () -> NSAppleEventDescriptor? in
             switch unsafe (container.aeDesc?.pointee, key.aeDesc?.pointee) {
@@ -51,12 +57,6 @@ extension NSAppleEventDescriptor {
             case (nil, _), (_, nil): return nil
             }
         }
-    }
-
-    private func keyed(_ fields: some Sequence<(AEKeyword, NSAppleEventDescriptor)>, attributes: some Sequence<(AEKeyword, NSAppleEventDescriptor)> = []) -> Self {
-        fields.forEach { keyword, descriptor in setDescriptor(descriptor, forKeyword: keyword) }
-        attributes.forEach { keyword, descriptor in setAttribute(descriptor, forKeyword: keyword) }
-        return self
     }
 
     package static func send<Value: Sendable>(

@@ -10,13 +10,6 @@ public protocol ModuleError: CustomNSError, Encodable, LocalizedError, Sendable 
     var underlyingErrors: [any Error] { get }
 }
 
-public protocol DomainError: ModuleError { init(_ reason: Reason) }
-
-public protocol ClassifyingError: DomainError {
-    static func reason(classifying error: any Error) -> Reason
-    init(_ error: any Error)
-}
-
 private enum ModuleErrorCodingKeys: String, CodingKey {
     case tag = "_tag"
     case reason
@@ -26,8 +19,6 @@ private enum ModuleErrorCodingKeys: String, CodingKey {
 }
 
 extension ModuleError {
-    // --- [TEXT]
-
     public static var errorTag: String { Reason.errorTag }
 
     public static var errorDomain: String { errorTag }
@@ -39,8 +30,6 @@ extension ModuleError {
     public var underlyingErrors: [any Error] { reason.underlyingErrors }
 
     public var errorUserInfo: [String: Any] { EncodedError.userInfo(underlying: underlyingErrors) }
-
-    // --- [ENCODING]
 
     public func encode(to encoder: any Encoder) throws(EncodingError) { try EncodedError(error: self, causes: .nest).encode(to: encoder) }
 
@@ -57,13 +46,7 @@ extension ModuleError {
     }
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
-@attached(member, names: named(reason), named(init), named(errorDomain), named(errorDescription), named(recoverySuggestion), named(errorUserInfo)) @attached(memberAttribute)
-@attached(extension, conformances: Error, DomainError, ClassifyingError) public macro DomainError(tag: String? = nil) = #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")
-
-@attached(member, names: named(reason), named(init), named(errorDomain), named(errorDescription), named(recoverySuggestion), named(errorUserInfo)) public macro ErrorStorage() =
-    #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")
+public protocol DomainError: ModuleError { init(_ reason: Reason) }
 
 extension DomainError {
     public static func catching<Value: ~Copyable, Failure: Error>(as reason: (Failure) -> Reason, _ body: () throws(Failure) -> Value) throws(Self) -> Value {
@@ -75,6 +58,11 @@ extension DomainError {
     }
 }
 
+public protocol ClassifyingError: DomainError {
+    static func reason(classifying error: any Error) -> Reason
+    init(_ error: any Error)
+}
+
 extension ClassifyingError {
     public init(_ error: any Error) { self = error as? Self ?? Self(Self.reason(classifying: error)) }
 
@@ -82,3 +70,9 @@ extension ClassifyingError {
 
     public static func catching<Value: ~Copyable>(_ body: () async throws(any Error) -> Value) async throws(Self) -> Value { do { return try await body() } catch { throw Self(error) } }
 }
+
+@attached(member, names: named(reason), named(init), named(errorDomain), named(errorDescription), named(recoverySuggestion), named(errorUserInfo)) @attached(memberAttribute)
+@attached(extension, conformances: Error, DomainError, ClassifyingError) public macro DomainError(tag: String? = nil) = #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")
+
+@attached(member, names: named(reason), named(init), named(errorDomain), named(errorDescription), named(recoverySuggestion), named(errorUserInfo)) public macro ErrorStorage() =
+    #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")

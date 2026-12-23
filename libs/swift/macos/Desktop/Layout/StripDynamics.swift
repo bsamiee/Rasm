@@ -2,10 +2,10 @@ internal import Encoding
 internal import Foundation
 package import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct StripDynamicsPolicy: Hashable, Codable, Sendable {
-    // --- [PROPERTIES]
+    public static let standard = Self()
 
     public let response: Double
     public let dampingRatio: Double
@@ -14,10 +14,6 @@ public struct StripDynamicsPolicy: Hashable, Codable, Sendable {
     public let velocityHistoryWindow: Double
     public let overscrollLimit: Double
     public let overscrollRubberBandFactor: Double
-
-    // --- [INITIALIZATION]
-
-    public static let standard = Self()
 
     public init(
         response: Double? = nil, dampingRatio: Double? = nil, settlingThreshold: Double? = nil, decelerationRate: Double? = nil, velocityHistoryWindow: Double? = nil, overscrollLimit: Double? = nil,
@@ -40,11 +36,11 @@ public struct StripDynamicsPolicy: Hashable, Codable, Sendable {
             overscrollLimit: fields.decodeField(forKey: .overscrollLimit), overscrollRubberBandFactor: fields.decodeField(forKey: .overscrollRubberBandFactor))
     }
 
-    // --- [SPRING]
-
     public var angularFrequency: Double { 2 * .pi / response }
 
     private var spring: Spring { Spring(response: response, dampingRatio: dampingRatio) }
+
+    private var deceleration: DecelerationCurve { DecelerationCurve(rate: decelerationRate) }
 
     public func spring(displacement: Double, velocity: Double, at time: Double) -> (displacement: Double, velocity: Double) {
         let sample = spring.motionSample(from: displacement, to: 0, velocity: velocity, at: time)
@@ -67,18 +63,12 @@ public struct StripDynamicsPolicy: Hashable, Codable, Sendable {
         }.upper
     }
 
-    // --- [COAST]
-
-    private var deceleration: DecelerationCurve { DecelerationCurve(rate: decelerationRate) }
-
     public func coast(velocity: Double, at time: Double) -> (travel: Double, velocity: Double) {
         let curve = deceleration
         return (curve.displacement(velocity, at: time), curve.velocity(velocity, at: time))
     }
 
     public func coastDuration(velocity: Double, stopThreshold: Double = 0.5) -> Double { deceleration.duration(initialVelocity: velocity, stopThreshold: stopThreshold) }
-
-    // --- [OVERSCROLL]
 
     public func rubberBand(_ offset: Double, within range: ClosedRange<Double>) -> Double {
         let boundary = min(max(range.lowerBound, offset), range.upperBound)
@@ -88,8 +78,6 @@ public struct StripDynamicsPolicy: Hashable, Codable, Sendable {
 }
 
 public struct SwipeVelocityTracker: Hashable, Sendable {
-    // --- [PROPERTIES]
-
     public struct Sample: Hashable, Sendable {
         public let position: Double
         public let time: Double
@@ -97,8 +85,6 @@ public struct SwipeVelocityTracker: Hashable, Sendable {
 
     public let samples: [Sample]
     public let windowDuration: Double
-
-    // --- [SAMPLING]
 
     public var estimatedVelocity: Double {
         switch (samples.first, samples.last) {

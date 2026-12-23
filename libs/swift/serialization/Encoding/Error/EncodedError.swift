@@ -4,23 +4,11 @@ public import Foundation
 
 public protocol EncodableCause: Error, Encodable { func encode(to encoder: any Encoder, message: String) throws(EncodingError) }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct EncodedError: Encodable, Sendable {
     public enum CausePolicy: Equatable, Sendable {
         case hoist
         case nest
     }
-
-    public static func userInfo(underlying errors: [any Error]) -> [String: Any] {
-        switch errors.first {
-        case nil: [:]
-        case let error? where errors.count == 1: [NSUnderlyingErrorKey: error]
-        default: [NSMultipleUnderlyingErrorsKey: errors]
-        }
-    }
-
-    public static func userInfo(description: String) -> [String: Any] { [NSLocalizedDescriptionKey: description] }
 
     public struct Configuration: Equatable, Sendable {
         public var causes: CausePolicy
@@ -45,6 +33,13 @@ public struct EncodedError: Encodable, Sendable {
         public let parent: Int?
         public let depth: Int
 
+        fileprivate init(_ error: any Error, parent: Int?, depth: Int) {
+            original = error
+            bridged = .preservingCodingContext(error)
+            self.parent = parent
+            self.depth = depth
+        }
+
         public var underlyingErrors: [any Error] {
             switch original {
             case let failure as any ModuleError: return failure.underlyingErrors
@@ -54,13 +49,6 @@ public struct EncodedError: Encodable, Sendable {
                 let multiple = (info[NSMultipleUnderlyingErrorsKey] as? [Any] ?? []).compactMap { $0 as? any Error }
                 return [single].compactMap(\.self) + multiple
             }
-        }
-
-        fileprivate init(_ error: any Error, parent: Int?, depth: Int) {
-            original = error
-            bridged = .preservingCodingContext(error)
-            self.parent = parent
-            self.depth = depth
         }
 
         fileprivate func aliases(_ other: Self) -> Bool {
@@ -77,6 +65,16 @@ public struct EncodedError: Encodable, Sendable {
     }
 
     public init(error: any Error, causes: CausePolicy = .hoist, maximumDepth: Int = 2) { self.init(error: error, configuration: Configuration(causes: causes, maximumDepth: maximumDepth)) }
+
+    public static func userInfo(underlying errors: [any Error]) -> [String: Any] {
+        switch errors.first {
+        case nil: [:]
+        case let error? where errors.count == 1: [NSUnderlyingErrorKey: error]
+        default: [NSMultipleUnderlyingErrorsKey: errors]
+        }
+    }
+
+    public static func userInfo(description: String) -> [String: Any] { [NSLocalizedDescriptionKey: description] }
 
     public func causes(underlying: @escaping (Cause) -> [any Error] = \.underlyingErrors, stoppingAt matches: (any Error) -> Bool = { _ in false }) -> [Cause] {
         let root = Cause(error, parent: nil, depth: 0)

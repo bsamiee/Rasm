@@ -4,7 +4,7 @@ internal import ImageIO
 internal import NaturalLanguage
 internal import Vision
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct RecognitionQuad: Encodable, Equatable, Sendable {
     public let upperLeft: CGPoint

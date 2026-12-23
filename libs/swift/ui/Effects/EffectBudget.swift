@@ -3,7 +3,7 @@ public import Interface
 public import Observation
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct EffectPowerSnapshot: Equatable, Hashable, Sendable {
     public let thermalState: ProcessInfo.ThermalState
@@ -52,41 +52,9 @@ public struct EffectFrameDemand: Equatable, Hashable, Sendable {
 }
 
 public struct EffectBudget: Hashable, Sendable {
-    public private(set) var activity: RenderActivity
-    public let permitsShaders: Bool
-    public let maxBlurTaps: Int
-    public let sampleScale: Double
-    public let transitionDuration: TimeInterval
-    public let prefersTransitionCrossfade: Bool
-
-    public var isPaused: Bool { activity.isPaused }
-
-    public init(
-        activity: RenderActivity = .active, permitsShaders: Bool = true, maxBlurTaps: Int = 12, sampleScale: Double = 1, transitionDuration: TimeInterval = 0.28,
-        prefersTransitionCrossfade: Bool = false
-    ) {
-        self.activity = activity
-        self.permitsShaders = permitsShaders
-        self.maxBlurTaps = min(max(0, maxBlurTaps), 1 << Float.significandBitCount)
-        self.sampleScale = sampleScale.isFinite ? min(max(0, sampleScale), 1) : 0
-        self.transitionDuration = transitionDuration.isFinite ? max(0, transitionDuration) : 0
-        self.prefersTransitionCrossfade = !permitsShaders || prefersTransitionCrossfade
-    }
-
-    public static let full = Self()
-    public static let balanced = Self(activity: .throttled(hz: 60), maxBlurTaps: 6, sampleScale: 0.75, transitionDuration: 0.22)
-    public static let paused = Self(activity: .paused, maxBlurTaps: 6, sampleScale: 0.75, transitionDuration: MotionScale.reducedDuration)
-    public static let reduced = Self(activity: .paused, maxBlurTaps: 4, sampleScale: 0.5, transitionDuration: MotionScale.reducedDuration, prefersTransitionCrossfade: true)
-    public static let still = Self(activity: .paused, maxBlurTaps: 6, sampleScale: 0.75, transitionDuration: 0, prefersTransitionCrossfade: true)
-    public static let minimal = Self(activity: .paused, permitsShaders: false, maxBlurTaps: 0, sampleScale: 0, transitionDuration: 0)
-
-    public func with(activity: RenderActivity) -> Self {
-        var copy = self
-        copy.activity = activity
-        return copy
-    }
-
     public struct Configuration: Equatable, Hashable, Sendable {
+        public static let standard = Self()
+
         public var full: EffectBudget
         public var balanced: EffectBudget
         public var paused: EffectBudget
@@ -98,8 +66,6 @@ public struct EffectBudget: Hashable, Sendable {
         public var inactiveSceneActivity: RenderActivity
         public var preferredMaximumFrameRate: Int?
         public var respectsRendererCapabilities: Bool
-
-        public static let standard = Self()
 
         public init(
             full: EffectBudget = .full, balanced: EffectBudget = .balanced, paused: EffectBudget = .paused, reduced: EffectBudget = .reduced, still: EffectBudget = .still,
@@ -118,6 +84,40 @@ public struct EffectBudget: Hashable, Sendable {
             self.preferredMaximumFrameRate = preferredMaximumFrameRate.flatMap { hz in hz > 0 ? hz : nil }
             self.respectsRendererCapabilities = respectsRendererCapabilities
         }
+    }
+
+    public static let full = Self()
+    public static let balanced = Self(activity: .throttled(hz: 60), maxBlurTaps: 6, sampleScale: 0.75, transitionDuration: 0.22)
+    public static let paused = Self(activity: .paused, maxBlurTaps: 6, sampleScale: 0.75, transitionDuration: MotionScale.reducedDuration)
+    public static let reduced = Self(activity: .paused, maxBlurTaps: 4, sampleScale: 0.5, transitionDuration: MotionScale.reducedDuration, prefersTransitionCrossfade: true)
+    public static let still = Self(activity: .paused, maxBlurTaps: 6, sampleScale: 0.75, transitionDuration: 0, prefersTransitionCrossfade: true)
+    public static let minimal = Self(activity: .paused, permitsShaders: false, maxBlurTaps: 0, sampleScale: 0, transitionDuration: 0)
+
+    public private(set) var activity: RenderActivity
+    public let permitsShaders: Bool
+    public let maxBlurTaps: Int
+    public let sampleScale: Double
+    public let transitionDuration: TimeInterval
+    public let prefersTransitionCrossfade: Bool
+
+    public init(
+        activity: RenderActivity = .active, permitsShaders: Bool = true, maxBlurTaps: Int = 12, sampleScale: Double = 1, transitionDuration: TimeInterval = 0.28,
+        prefersTransitionCrossfade: Bool = false
+    ) {
+        self.activity = activity
+        self.permitsShaders = permitsShaders
+        self.maxBlurTaps = min(max(0, maxBlurTaps), 1 << Float.significandBitCount)
+        self.sampleScale = sampleScale.isFinite ? min(max(0, sampleScale), 1) : 0
+        self.transitionDuration = transitionDuration.isFinite ? max(0, transitionDuration) : 0
+        self.prefersTransitionCrossfade = !permitsShaders || prefersTransitionCrossfade
+    }
+
+    public var isPaused: Bool { activity.isPaused }
+
+    public func with(activity: RenderActivity) -> Self {
+        var copy = self
+        copy.activity = activity
+        return copy
     }
 
     public static func resolve(
@@ -160,8 +160,6 @@ public struct EffectBudget: Hashable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor @Observable public final class EffectEnvironmentMonitor {
     public static let shared = EffectEnvironmentMonitor()
 
@@ -170,8 +168,6 @@ public struct EffectBudget: Hashable, Sendable {
     public var activityOverride: RenderActivity?
 
     @ObservationIgnored private var observers: [NotificationCenter.ObservationToken] = []
-
-    public var power: EffectPowerSnapshot { EffectPowerSnapshot(thermalState: thermalState, isLowPowerModeEnabled: isLowPowerModeEnabled) }
 
     public init(
         observingSystem: Bool = true, thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState, isLowPowerModeEnabled: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled,
@@ -190,6 +186,8 @@ public struct EffectBudget: Hashable, Sendable {
 
     isolated deinit { observers = [] }
 
+    public var power: EffectPowerSnapshot { EffectPowerSnapshot(thermalState: thermalState, isLowPowerModeEnabled: isLowPowerModeEnabled) }
+
     public func refresh() {
         let nextThermal = ProcessInfo.processInfo.thermalState
         let nextLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -204,13 +202,6 @@ public struct EffectBudget: Hashable, Sendable {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-extension EnvironmentValues {
-    @Entry public var effectBudgets: EffectBudget.Configuration = .standard
-    @Entry public var effectEnvironmentMonitor: EffectEnvironmentMonitor?
-}
-
 private struct EffectHostingScopeModifier: ViewModifier {
     let budgets: EffectBudget.Configuration?
     let activityOverride: RenderActivity?
@@ -222,14 +213,6 @@ private struct EffectHostingScopeModifier: ViewModifier {
         case let configuration?: scoped.environment(\.effectBudgets, configuration)
         case nil: scoped
         }
-    }
-}
-
-extension View {
-    public func effectEnvironmentMonitor(_ monitor: EffectEnvironmentMonitor) -> some View { environment(\.effectEnvironmentMonitor, monitor) }
-
-    public func effectHostingScope(budgets: EffectBudget.Configuration? = nil, activityOverride: RenderActivity? = nil) -> some View {
-        modifier(EffectHostingScopeModifier(budgets: budgets, activityOverride: activityOverride))
     }
 }
 
@@ -261,5 +244,20 @@ struct EffectPolicy: DynamicProperty {
                 renderActivity: effectiveActivity, isVisible: isVisible, windowVisibility: windowVisibility, scenePhase: scenePhase, cadence: cadence, preferredFrameRate: preferredFrameRate,
                 motionPolicy: motion, reduceTransparency: reduceTransparency, reducedResourceUsage: reducedUsage, capabilities: capabilities, requiresInteractiveMetal: requiresInteractiveMetal),
             power: monitor.power, configuration: budgets)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues {
+    @Entry public var effectBudgets: EffectBudget.Configuration = .standard
+    @Entry public var effectEnvironmentMonitor: EffectEnvironmentMonitor?
+}
+
+extension View {
+    public func effectEnvironmentMonitor(_ monitor: EffectEnvironmentMonitor) -> some View { environment(\.effectEnvironmentMonitor, monitor) }
+
+    public func effectHostingScope(budgets: EffectBudget.Configuration? = nil, activityOverride: RenderActivity? = nil) -> some View {
+        modifier(EffectHostingScopeModifier(budgets: budgets, activityOverride: activityOverride))
     }
 }

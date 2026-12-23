@@ -4,7 +4,7 @@ internal import Files
 internal import Processes
 internal import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SystemLoad: Encodable, Sendable {
     public struct Interval: Encodable, Sendable {
@@ -20,6 +20,14 @@ public struct SystemLoad: Encodable, Sendable {
 
         private let ticks: [SIMD4<UInt64>]?
 
+        public init(start: SystemLoad, end: SystemLoad) {
+            self.start = start
+            self.end = end
+            ticks = start.processors.count == end.processors.count ? zip(start.processors, end.processors).map { earlier, later in SIMD4(truncatingIfNeeded: later &- earlier) } : nil
+        }
+
+        public init(since start: SystemLoad) throws(HostError) { try self.init(start: start, end: SystemLoad()) }
+
         public var processorIdle: Double? { ticks.flatMap { Self.idle($0.reduce(.zero, &+)) } }
         public var processorsIdle: [Double?] { ticks?.map(Self.idle) ?? end.processors.map { _ in nil } }
         public var vmStatistics: [String: Int64] {
@@ -30,14 +38,6 @@ public struct SystemLoad: Encodable, Sendable {
             let total: UInt64 = ticks.wrappedSum()
             return total == 0 ? nil : Double(ticks[Int(CPU_STATE_IDLE)]) / Double(total)
         }
-
-        public init(start: SystemLoad, end: SystemLoad) {
-            self.start = start
-            self.end = end
-            ticks = start.processors.count == end.processors.count ? zip(start.processors, end.processors).map { earlier, later in SIMD4(truncatingIfNeeded: later &- earlier) } : nil
-        }
-
-        public init(since start: SystemLoad) throws(HostError) { try self.init(start: start, end: SystemLoad()) }
 
         public func encode(to encoder: any Encoder) throws(EncodingError) {
             try EncodingError.converting(self, at: encoder.codingPath) {
@@ -92,8 +92,6 @@ public struct SystemLoad: Encodable, Sendable {
 
     private static func swapFields(of swap: xsw_usage) -> [String: UInt64] { Dictionary(uniqueKeysWithValues: swapDescriptors.map { key, read in (key, read(swap)) }) }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SystemLoad {
     public init() throws(HostError) {

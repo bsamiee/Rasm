@@ -1,6 +1,6 @@
 internal import OrderedCollections
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private struct CacheEntry<Value> {
     let value: Value
@@ -11,11 +11,11 @@ private struct CacheEntry<Value> {
 extension CacheEntry: Sendable where Value: Sendable {}
 
 public struct BoundedCache<Key: Hashable, Value> {
-    // --- [LIMITS]
-
     public let capacity: Int
     public let costLimit: Int?
     private let entryPolicy: (@Sendable (Key, Value) -> (cost: Int, pinned: Bool))?
+    private var entries: OrderedDictionary<Key, CacheEntry<Value>> = [:]
+    public private(set) var totalCost: UInt128 = .zero
 
     public init(capacity: Int, costLimit: Int? = nil, entryPolicy: (@Sendable (Key, Value) -> (cost: Int, pinned: Bool))? = nil) {
         self.capacity = max(1, capacity)
@@ -23,12 +23,22 @@ public struct BoundedCache<Key: Hashable, Value> {
         self.entryPolicy = entryPolicy
     }
 
-    // --- [LOOKUPS]
-
-    private var entries: OrderedDictionary<Key, CacheEntry<Value>> = [:]
-    public private(set) var totalCost: UInt128 = .zero
     public var count: Int { entries.count }
     public var isEmpty: Bool { entries.isEmpty }
+
+    private func entry(_ value: Value, forKey key: Key) -> CacheEntry<Value> {
+        let policy = entryPolicy?(key, value) ?? (cost: 1, pinned: false)
+        return CacheEntry(value: value, cost: UInt128(clamping: policy.cost), pinned: policy.pinned)
+    }
+
+    private mutating func markRecent(_ index: Int) {
+        switch index {
+        case (entries.count - 1): ()
+        default: entries.moveSubrange(index...index, to: entries.count)
+        }
+    }
+
+    // --- [LOOKUPS]
 
     public subscript(key: Key) -> Value? {
         get { entries[key]?.value }
@@ -86,18 +96,6 @@ public struct BoundedCache<Key: Hashable, Value> {
     }
 
     // --- [EVICTION]
-
-    private func entry(_ value: Value, forKey key: Key) -> CacheEntry<Value> {
-        let policy = entryPolicy?(key, value) ?? (cost: 1, pinned: false)
-        return CacheEntry(value: value, cost: UInt128(clamping: policy.cost), pinned: policy.pinned)
-    }
-
-    private mutating func markRecent(_ index: Int) {
-        switch index {
-        case (entries.count - 1): ()
-        default: entries.moveSubrange(index...index, to: entries.count)
-        }
-    }
 
     private mutating func evictOverflow(afterInserting key: Key) -> [(key: Key, value: Value)] {
         let excessCount = max(0, entries.count - capacity)

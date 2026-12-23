@@ -10,7 +10,25 @@ internal import SwiftUI
 internal import VectorLayout
 internal import simd
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private struct LumaProbe: Sendable {
+    let sensor: SurfaceLumaSensor
+    let textures: [any MTLTexture]
+    let sampling: SurfaceLumaSensor.Sampling
+}
+
+private struct PrepareProbe: Sendable {
+    let ring: FrameRing
+    let textures: [any MTLTexture]
+}
+
+private struct LiquidRow: Sendable {
+    let particles: Int
+    let cellSize: Int
+
+    static let all: [Self] = [Self(particles: 1_024, cellSize: 8), Self(particles: 4_096, cellSize: 8), Self(particles: 4_096, cellSize: 16)]
+}
 
 private let blurs: [(name: String, blur: BlurEffect)] = [
     ("gaussian", .gaussian(radius: 4)), ("gaussian", .gaussian(radius: 16)), ("dualKawase", .dualKawase(radius: 24, passes: 2)), ("dualKawase", .dualKawase(radius: 24, passes: 4)),
@@ -18,10 +36,27 @@ private let blurs: [(name: String, blur: BlurEffect)] = [
     ("spectralRainbow", .spectralRainbow(spread: 12))
 ]
 
+private func blurScale(_ blur: BlurEffect) -> String {
+    switch blur {
+    case .dualKawase(_, _, let passes, _): "p\(passes)"
+    case .gaussian(let radius, _, _, _), .backdrop(let radius, _, _, _, _, _): "r\(Int(radius))"
+    case .progressive(let radius, _): "r\(Int(radius.value))"
+    case .directional(_, let strength, _, _, _, _): "s\(Int(strength))"
+    case .spectralRainbow(let spread, _, _): "s\(Int(spread))"
+    }
+}
+
 private let glasses: KeyValuePairs<String, GlassEffect> = [
     "clearGlass": .clearGlass(frost: 0, material: .flint), "clearGlass": .clearGlass(frost: 12, material: .flint), "liquidLens": .liquidLens(thickness: 28, material: .crown),
     "enclosureBevel": .enclosureBevel(), "reliefSurface": .reliefSurface()
 ]
+
+private func glassWork(_ glass: GlassEffect) -> [String: String] {
+    switch glass {
+    case .clearGlass(_, _, _, _, _, _, _, _, _, let frost, _, _, _, _, _, _, _): ["frost": "\(Int(frost))"]
+    case .liquidLens, .enclosureBevel, .reliefSurface: [:]
+    }
+}
 
 private let ribProfiles: KeyValuePairs<String, RibProfile> = ["rounded": .rounded, "reeded": .reeded, "block": .block]
 
@@ -54,6 +89,16 @@ private let thresholds: KeyValuePairs<String, ColorGradeEffect.ThresholdMode> = 
 
 private let lutSize = 17
 
+private func warmCube() throws(RenderingError) -> ColorCube {
+    let step = 1 / Float(lutSize - 1)
+    return try ColorCube(
+        size: lutSize,
+        samples: (0..<(lutSize * lutSize * lutSize)).map { index in
+            let lattice = SIMD3(Float(index % lutSize), Float((index / lutSize) % lutSize), Float(index / (lutSize * lutSize))) * step
+            return simd_clamp(lattice * SIMD3(1.08, 1, 0.9) + SIMD3(0.02, 0, -0.02), SIMD3(repeating: 0), SIMD3(repeating: 1))
+        })
+}
+
 private let foils: KeyValuePairs<String, FoilPattern> = [
     "rainbow": .rainbow, "etched": .etched, "liquid": .liquid, "crackedIce": .crackedIce, "cosmos": .cosmos, "galaxy": .galaxy, "sunburst": .sunburst
 ]
@@ -64,55 +109,6 @@ private let finishCatalog: KeyValuePairs<[String: String], SurfaceFinishEffect> 
 ]
 
 private let learnedToneWeights: [Float] = (0..<110).map { index in 0.08 * sin(Float(index) * 0.37) + 0.02 }
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-private struct LumaProbe: Sendable {
-    let sensor: SurfaceLumaSensor
-    let textures: [any MTLTexture]
-    let sampling: SurfaceLumaSensor.Sampling
-}
-
-private struct PrepareProbe: Sendable {
-    let ring: FrameRing
-    let textures: [any MTLTexture]
-}
-
-private struct LiquidRow: Sendable {
-    let particles: Int
-    let cellSize: Int
-
-    static let all: [Self] = [Self(particles: 1_024, cellSize: 8), Self(particles: 4_096, cellSize: 8), Self(particles: 4_096, cellSize: 16)]
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-private func blurScale(_ blur: BlurEffect) -> String {
-    switch blur {
-    case .dualKawase(_, _, let passes, _): "p\(passes)"
-    case .gaussian(let radius, _, _, _), .backdrop(let radius, _, _, _, _, _): "r\(Int(radius))"
-    case .progressive(let radius, _): "r\(Int(radius.value))"
-    case .directional(_, let strength, _, _, _, _): "s\(Int(strength))"
-    case .spectralRainbow(let spread, _, _): "s\(Int(spread))"
-    }
-}
-
-private func glassWork(_ glass: GlassEffect) -> [String: String] {
-    switch glass {
-    case .clearGlass(_, _, _, _, _, _, _, _, _, let frost, _, _, _, _, _, _, _): ["frost": "\(Int(frost))"]
-    case .liquidLens, .enclosureBevel, .reliefSurface: [:]
-    }
-}
-
-private func warmCube() throws(RenderingError) -> ColorCube {
-    let step = 1 / Float(lutSize - 1)
-    return try ColorCube(
-        size: lutSize,
-        samples: (0..<(lutSize * lutSize * lutSize)).map { index in
-            let lattice = SIMD3(Float(index % lutSize), Float((index / lutSize) % lutSize), Float(index / (lutSize * lutSize))) * step
-            return simd_clamp(lattice * SIMD3(1.08, 1, 0.9) + SIMD3(0.02, 0, -0.02), SIMD3(repeating: 0), SIMD3(repeating: 1))
-        })
-}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

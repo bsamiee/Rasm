@@ -3,7 +3,7 @@ internal import EffectsLayout
 public import Rendering
 internal import simd
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum WeatherLayer: Sendable {
     public enum Kind: Equatable, Sendable {
@@ -56,8 +56,6 @@ public enum WeatherLayer: Sendable {
         }
     }
 
-    // --- [PRECIPITATION]
-
     public static func precipitation(
         _ kind: Kind, source: any MTLTexture, worldPosition: any MTLTexture, rayDirections: any MTLTexture, destination: any MTLTexture, camera: SIMD3<Float>, distance: ClosedRange<Float>,
         time: Float, into graph: inout PassGraph, flakeSpacing: Float = 0.3, amount: Varying = 0.35, wind: SIMD3<Float> = .zero, shutter: Float = 1.0 / 60, haze: Float = 0,
@@ -96,8 +94,6 @@ public enum WeatherLayer: Sendable {
         let effect = EffectLibrary.pass("weather_layer", textures: [destination, source, worldPosition, rayDirections], buffers: [.value(record)])
         try EffectLibrary.encode([effect], into: &graph)
     }
-
-    // --- [COVER]
 
     public static func cover(
         source: any MTLTexture, worldPosition: any MTLTexture, normals: any MTLTexture, skyExposure: any MTLTexture, destination: any MTLTexture, amount: Float, height: Float, feather: Float,

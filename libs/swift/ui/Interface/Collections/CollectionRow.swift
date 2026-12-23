@@ -2,7 +2,7 @@ internal import Algorithms
 internal import AppKit
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct CollectionRowInteraction {
     let isSelectable: Bool
@@ -11,14 +11,6 @@ struct CollectionRowInteraction {
     let activate: (@MainActor (NSEvent?) -> Void)?
     var hover: (suppress: Bool, perform: @MainActor (HoverPhase) -> Void)?
 }
-
-extension EnvironmentValues { @Entry var collectionRowInteraction: CollectionRowInteraction? }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension View { public func collectionRowAction() -> some View { modifier(CollectionRowAction()) } }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct CollectionRowAction: ViewModifier {
     @Environment(\.collectionRowInteraction) private var interaction
@@ -134,3 +126,9 @@ public struct CollectionRow<Leading: View, Trailing: View, Accessory: View>: Vie
         ).accessibilityElement(children: .contain)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry var collectionRowInteraction: CollectionRowInteraction? }
+
+extension View { public func collectionRowAction() -> some View { modifier(CollectionRowAction()) } }

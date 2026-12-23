@@ -7,11 +7,11 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum MetalSurfaceExecutionPolicy: Equatable, Hashable, Sendable {
-    public static let defaultStackSize = 8 * 1024 * 1024
-    public static let minimumStackSize = 512 * 1024
-
     case sharedRunLoop(maxTicksPerTurn: Int = 4)
     case dedicatedThread(stackSize: Int = MetalSurfaceExecutionPolicy.defaultStackSize)
+
+    public static let defaultStackSize = 8 * 1024 * 1024
+    public static let minimumStackSize = 512 * 1024
 
     internal var maxTicksPerTurn: Int {
         switch self {
@@ -60,8 +60,6 @@ public enum MetalSurfaceScheduling<State: Equatable & Sendable>: Sendable {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct MetalSurface<State: Equatable & Sendable>: View {
     @SwiftUI.State private var isInView = true
     private var host: MetalSurfaceHost<State>
@@ -100,6 +98,30 @@ public struct MetalSurface<State: Equatable & Sendable>: View {
             }
         }, @ViewBuilder _ content: @escaping (MetalSurfaceStatus) -> Fallback
     ) -> some View { MetalSurfaceFallbackView(surface: self, showsFallback: predicate, fallback: content) }
+}
+
+extension MetalSurface where State == EmptySurfaceState {
+    public init(
+        bundle: Bundle? = nil, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), revision: UInt64? = nil,
+        @PassBuilder passes: @escaping @MainActor @Sendable (Frame) throws(RenderingError) -> [Pass]
+    ) { self.init(scheduling: .reflected(bundle: bundle, passes: passes), configuration: configuration.with { $0.contentRevision = revision ?? $0.contentRevision }) }
+
+    public init(
+        configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), cadence: EffectPass.Cadence = .display, pipelines: Set<EffectLibrary.Pipeline> = [], revision: UInt64? = nil,
+        encoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(RenderingError) -> Void
+    ) {
+        let scheduling: MetalSurfaceScheduling<State> =
+            switch cadence {
+            case .display: .mainDisplayLink(encoder: encoder)
+            case .demand: .onDemand(encoder: encoder)
+            }
+        self.init(scheduling: scheduling, configuration: configuration.with { $0.contentRevision = revision ?? $0.contentRevision }, pipelines: pipelines)
+    }
+
+    public init(
+        configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), cadence: EffectPass.Cadence = .display, pipelines: Set<EffectLibrary.Pipeline> = [], revision: UInt64? = nil,
+        sessionEncoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget, ComputeEffectSession) throws(RenderingError) -> Void
+    ) { self.init(scheduling: .session(cadence: cadence, encoder: sessionEncoder), configuration: configuration.with { $0.contentRevision = revision ?? $0.contentRevision }, pipelines: pipelines) }
 }
 
 private struct MetalSurfaceFallbackView<State: Equatable & Sendable, Fallback: View>: View {
@@ -146,28 +168,4 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
     }
 
     static func dismantleNSView(_ nsView: MetalSurfaceView<State>, coordinator _: ()) { nsView.tearDown() }
-}
-
-extension MetalSurface where State == EmptySurfaceState {
-    public init(
-        bundle: Bundle? = nil, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), revision: UInt64? = nil,
-        @PassBuilder passes: @escaping @MainActor @Sendable (Frame) throws(RenderingError) -> [Pass]
-    ) { self.init(scheduling: .reflected(bundle: bundle, passes: passes), configuration: configuration.with { $0.contentRevision = revision ?? $0.contentRevision }) }
-
-    public init(
-        configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), cadence: EffectPass.Cadence = .display, pipelines: Set<EffectLibrary.Pipeline> = [], revision: UInt64? = nil,
-        encoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(RenderingError) -> Void
-    ) {
-        let scheduling: MetalSurfaceScheduling<State> =
-            switch cadence {
-            case .display: .mainDisplayLink(encoder: encoder)
-            case .demand: .onDemand(encoder: encoder)
-            }
-        self.init(scheduling: scheduling, configuration: configuration.with { $0.contentRevision = revision ?? $0.contentRevision }, pipelines: pipelines)
-    }
-
-    public init(
-        configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), cadence: EffectPass.Cadence = .display, pipelines: Set<EffectLibrary.Pipeline> = [], revision: UInt64? = nil,
-        sessionEncoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget, ComputeEffectSession) throws(RenderingError) -> Void
-    ) { self.init(scheduling: .session(cadence: cadence, encoder: sessionEncoder), configuration: configuration.with { $0.contentRevision = revision ?? $0.contentRevision }, pipelines: pipelines) }
 }

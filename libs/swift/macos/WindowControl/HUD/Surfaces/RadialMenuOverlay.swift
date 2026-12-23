@@ -8,7 +8,7 @@ internal import OverlayLayout
 internal import QuartzCore
 internal import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct RadialMenuSlotDescriptor: Codable, Hashable, Sendable {
     public var systemImage: String
@@ -18,9 +18,8 @@ public struct RadialMenuSlotDescriptor: Codable, Hashable, Sendable {
 }
 
 public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
-    // --- [STYLE]
-
     static let minimumSegments: UInt32 = 3
+
     public var size: CGSize
     public var cornerRadius: CGFloat
     public var thickness: CGFloat
@@ -59,8 +58,6 @@ public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
         self.isHidden = isHidden
     }
 
-    // --- [GEOMETRY]
-
     var clamped: Self {
         var value = self
         value.size = size.isPositiveFinite ? size : .zero
@@ -78,8 +75,6 @@ public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
         return CGSize(width: max(diameter, size.width), height: max(diameter, size.height))
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor final class RadialMenuOverlayController {
     private static let titles = Dictionary(WindowCommandEntity.catalog.map { entity in (entity.command, entity.title) }, uniquingKeysWith: { first, _ in first })
@@ -153,6 +148,94 @@ public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
             panel.dismiss(animated: false)
             panel.updateContent(nil)
         }
+    }
+}
+
+enum RadialIcon: Equatable {
+    case symbol(String)
+    case region(CGRect)
+
+    init(_ command: WindowCommand?) {
+        self =
+            switch command {
+            case .place(.region(let rect)): .region(rect)
+            case .paired(let primary, _): Self(primary)
+            case .place(.maximizeAxis(.horizontal)): .symbol("arrow.left.and.right")
+            case .place(.maximizeAxis(.vertical)): .symbol("arrow.up.and.down")
+            case .place(.move), .tileMove, .stripMove, .display, .space: .symbol("arrow.up.and.down.and.arrow.left.and.right")
+            case .undo, .initial: .symbol("arrow.uturn.backward")
+            case .zone, .zoneSpan, .zones, .editZones, .tileAll, .tileLayout: .symbol("square.grid.2x2")
+            case .switcherOpen, .switcherMove, .switcherAction: .symbol("macwindow.on.rectangle")
+            case .stash: .symbol("tray.and.arrow.down")
+            case .unstash: .symbol("tray.and.arrow.up")
+            case .system(.close), .system(.quit): .symbol("xmark")
+            case .system(.minimize), .system(.minimizeOthers), .system(.hide): .symbol("minus")
+            case .system(.fullscreen): .symbol("arrow.up.left.and.arrow.down.right")
+            case .place, .custom, .cycle, .snapEdge, .tileFocus, .tileSwap, .tilePromote, .tileToggleFloat, .tileBalance, .tileFlatten, .cascadeAll, .stripResize, .stripCenter, .stripToggleTabbed,
+                .stripConsume, .stripExpel, .workspace, nil:
+                .symbol("macwindow")
+            }
+    }
+}
+
+struct RadialMenuOverlayView: View {
+    @Environment(\.motionPolicy) private var motionPolicy
+    @Environment(\.theme) private var theme
+
+    let state: RadialState
+    let metrics: RadialMetrics
+    let selected: Bool
+    let title: String
+    let icon: RadialIcon
+    let configuration: RadialMenuConfiguration
+    let appeared: CFTimeInterval
+    let accent: AdaptiveColor?
+    let actionDiameter: CGFloat
+    let onTap: (@MainActor () -> Void)?
+
+    var body: some View {
+        let spatial = motionPolicy.permitsSpatialMotion
+        let spring = theme.motion.spring(for: .snappy)
+        ZStack {
+            HUDMetalCanvas(cadence: spatial ? .display : .demand, accent: accent) { viewport, context, budget in
+                let elapsed = context.frameTiming.map { max(0, $0.presentationTimestamp - appeared) } ?? context.time
+                let entry: Float? = (spatial && !budget.isPaused ? spring : nil).map { spring in
+                    let progress: Double = spring.value(target: 1, time: elapsed)
+                    return Float(min(1, max(0, progress)))
+                }
+                return [.radialMenu(state.uniforms(metrics: metrics, selected: selected, configuration: configuration, viewport: viewport, context: context, entry: entry))]
+            }.allowsHitTesting(false).accessibilityHidden(true)
+            switch onTap {
+            case let advance?:
+                Button(action: advance) { glyph.frame(width: actionDiameter, height: actionDiameter).contentShape(Circle()) }.buttonStyle(.plain).accessibilityLabel(Text("Advance Window Action"))
+                    .accessibilityValue(Text(title))
+            case nil: glyph.accessibilityLabel(Text(title)).allowsHitTesting(false)
+            }
+        }
+    }
+
+    @ViewBuilder private var glyph: some View {
+        let scale = min(theme.spacing.xl, metrics.outerRadius * 2)
+        let ratio = configuration.glyphScaleRatio
+        let centered = selected && state.currentSlot == nil
+        Group {
+            switch icon {
+            case .symbol(let name):
+                Image(systemName: name).font(.system(size: scale * ratio, weight: .semibold)).contentTransition(.symbolEffect(.replace)).symbolEffect(
+                    .drawOn, isActive: centered && motionPolicy.permitsSpatialMotion
+                ).accessibilityLabel(Text(title))
+            case .region(let region):
+                Canvas { context, size in
+                    let stroke = theme.spacing.xxs / 2
+                    let bounds = CGRect(origin: .zero, size: size).insetBy(dx: stroke, dy: stroke)
+                    let outline = Path(roundedRect: bounds, cornerRadius: theme.radii.control / 2)
+                    let rect = CGRect(
+                        x: bounds.minX + region.minX * bounds.width, y: bounds.minY + region.minY * bounds.height, width: region.width * bounds.width, height: region.height * bounds.height)
+                    context.fill(Path { $0.addRect(rect.intersection(bounds)) }, with: .foreground)
+                    context.stroke(outline, with: .foreground, lineWidth: stroke)
+                }.frame(width: scale, height: scale * ratio)
+            }
+        }.foregroundStyle(theme.colors.primary)
     }
 }
 
@@ -244,95 +327,5 @@ extension RadialState {
             rimIntensity: configuration.rimIntensity, rippleAmplitude: configuration.rippleAmplitude, hdrBoost: configuration.hdrBoost, entryScale: configuration.entryScale,
             ringIndex: UInt32(clamping: ringIndex), maxVisitedRing: UInt32(clamping: maxVisitedRing), segmentCount: segments, flags: flags, ringOrigin: Float(metrics.innerRadius),
             lighting: (configuration.lighting ?? .init()).abi(ambient: 0.5))
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-enum RadialIcon: Equatable {
-    case symbol(String)
-    case region(CGRect)
-
-    init(_ command: WindowCommand?) {
-        self =
-            switch command {
-            case .place(.region(let rect)): .region(rect)
-            case .paired(let primary, _): Self(primary)
-            case .place(.maximizeAxis(.horizontal)): .symbol("arrow.left.and.right")
-            case .place(.maximizeAxis(.vertical)): .symbol("arrow.up.and.down")
-            case .place(.move), .tileMove, .stripMove, .display, .space: .symbol("arrow.up.and.down.and.arrow.left.and.right")
-            case .undo, .initial: .symbol("arrow.uturn.backward")
-            case .zone, .zoneSpan, .zones, .editZones, .tileAll, .tileLayout: .symbol("square.grid.2x2")
-            case .switcherOpen, .switcherMove, .switcherAction: .symbol("macwindow.on.rectangle")
-            case .stash: .symbol("tray.and.arrow.down")
-            case .unstash: .symbol("tray.and.arrow.up")
-            case .system(.close), .system(.quit): .symbol("xmark")
-            case .system(.minimize), .system(.minimizeOthers), .system(.hide): .symbol("minus")
-            case .system(.fullscreen): .symbol("arrow.up.left.and.arrow.down.right")
-            case .place, .custom, .cycle, .snapEdge, .tileFocus, .tileSwap, .tilePromote, .tileToggleFloat, .tileBalance, .tileFlatten, .cascadeAll, .stripResize, .stripCenter, .stripToggleTabbed,
-                .stripConsume, .stripExpel, .workspace, nil:
-                .symbol("macwindow")
-            }
-    }
-}
-
-struct RadialMenuOverlayView: View {
-    @Environment(\.motionPolicy) private var motionPolicy
-    @Environment(\.theme) private var theme
-
-    let state: RadialState
-    let metrics: RadialMetrics
-    let selected: Bool
-    let title: String
-    let icon: RadialIcon
-    let configuration: RadialMenuConfiguration
-    let appeared: CFTimeInterval
-    let accent: AdaptiveColor?
-    let actionDiameter: CGFloat
-    let onTap: (@MainActor () -> Void)?
-
-    var body: some View {
-        let spatial = motionPolicy.permitsSpatialMotion
-        let spring = theme.motion.spring(for: .snappy)
-        ZStack {
-            HUDMetalCanvas(cadence: spatial ? .display : .demand, accent: accent) { viewport, context, budget in
-                let elapsed = context.frameTiming.map { max(0, $0.presentationTimestamp - appeared) } ?? context.time
-                let entry: Float? = (spatial && !budget.isPaused ? spring : nil).map { spring in
-                    let progress: Double = spring.value(target: 1, time: elapsed)
-                    return Float(min(1, max(0, progress)))
-                }
-                return [.radialMenu(state.uniforms(metrics: metrics, selected: selected, configuration: configuration, viewport: viewport, context: context, entry: entry))]
-            }.allowsHitTesting(false).accessibilityHidden(true)
-            switch onTap {
-            case let advance?:
-                Button(action: advance) { glyph.frame(width: actionDiameter, height: actionDiameter).contentShape(Circle()) }.buttonStyle(.plain).accessibilityLabel(Text("Advance Window Action"))
-                    .accessibilityValue(Text(title))
-            case nil: glyph.accessibilityLabel(Text(title)).allowsHitTesting(false)
-            }
-        }
-    }
-
-    @ViewBuilder private var glyph: some View {
-        let scale = min(theme.spacing.xl, metrics.outerRadius * 2)
-        let ratio = configuration.glyphScaleRatio
-        let centered = selected && state.currentSlot == nil
-        Group {
-            switch icon {
-            case .symbol(let name):
-                Image(systemName: name).font(.system(size: scale * ratio, weight: .semibold)).contentTransition(.symbolEffect(.replace)).symbolEffect(
-                    .drawOn, isActive: centered && motionPolicy.permitsSpatialMotion
-                ).accessibilityLabel(Text(title))
-            case .region(let region):
-                Canvas { context, size in
-                    let stroke = theme.spacing.xxs / 2
-                    let bounds = CGRect(origin: .zero, size: size).insetBy(dx: stroke, dy: stroke)
-                    let outline = Path(roundedRect: bounds, cornerRadius: theme.radii.control / 2)
-                    let rect = CGRect(
-                        x: bounds.minX + region.minX * bounds.width, y: bounds.minY + region.minY * bounds.height, width: region.width * bounds.width, height: region.height * bounds.height)
-                    context.fill(Path { $0.addRect(rect.intersection(bounds)) }, with: .foreground)
-                    context.stroke(outline, with: .foreground, lineWidth: stroke)
-                }.frame(width: scale, height: scale * ratio)
-            }
-        }.foregroundStyle(theme.colors.primary)
     }
 }

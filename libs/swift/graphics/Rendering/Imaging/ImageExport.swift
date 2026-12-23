@@ -6,7 +6,11 @@ public import ImageIO
 internal import System
 public import UniformTypeIdentifiers
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let supportedImageTypes = Set(CGImageDestinationCopyTypeIdentifiers() as? [String] ?? [])
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum StreamingPixelLayout: Sendable {
     case rgba8
@@ -111,7 +115,9 @@ public enum ImageEncodingRange: Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [RASTER_REVISIONS]
 
 public enum ImageStreamExporter: Sendable {
     public enum Metadata: ~Sendable {
@@ -169,8 +175,6 @@ public enum ImageStreamExporter: Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension RasterRevision {
     @concurrent public func preview(maximumPixelDimension: Int, in region: CGRect? = nil, layout: StreamingPixelLayout? = nil, colorSpace: CGColorSpace? = nil) async throws(RenderingError) -> CGImage
     {
@@ -195,7 +199,7 @@ extension RasterRevision {
     }
 }
 
-private let supportedImageTypes = Set(CGImageDestinationCopyTypeIdentifiers() as? [String] ?? [])
+// --- [IMAGE_DESTINATIONS]
 
 func withImageDestination(to url: URL, as type: UTType, count: Int, options: CFDictionary? = nil, _ write: (CGImageDestination, URL) throws(RenderingError) -> Void) throws(RenderingError) {
     let manager = FileManager.default

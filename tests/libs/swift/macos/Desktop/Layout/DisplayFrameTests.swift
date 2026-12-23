@@ -4,7 +4,7 @@ internal import Desktop
 internal import Tagged
 internal import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct DisplayFrameTests {
     @Test func wrappingStaysInTheSameRowOrColumnRegardlessOfEnumerationOrder() {
@@ -30,14 +30,6 @@ struct DisplayFrameTests {
         let spanning = CGRect(x: 1700, y: 100, width: 1400, height: 800)
         expectNoDifference(DisplayFrame.stackTarget(for: spanning, in: displays)?.id, 2)
         expectNoDifference(DisplayFrame.classifyOverlap(frame: CGRect(x: 100, y: 100, width: 400, height: 400), with: left.bounds), .inside)
-    }
-
-    @Test func appliesPaddingPolicyStageManagerStripClampAndNotchGate() {
-        let notched = DisplayFrame(
-            id: 1, bounds: CGRect(x: 0, y: 0, width: 1728, height: 1117), usableBounds: CGRect(x: 0, y: 38, width: 1728, height: 1079), diagonalInches: 16.2, isMain: true, isBuiltIn: true)
-        let policy = PaddingPolicy(outer: PaddingInsets(top: 10, bottom: 10, left: 12, right: 12), externalBar: 20, windowGap: 8, ignoreNotch: false, minimumDiagonalInches: 14)
-        let padded = notched.paddedBounds(using: policy, stageManager: (.left, 500))
-        expectNoDifference(padded, CGRect(x: 262, y: 68, width: 1454, height: 1039))
     }
 
     @Test func outerEdgeRoutingFollowsSourceRowNotAnUnrelatedExteriorDisplay() {
@@ -70,5 +62,13 @@ struct DisplayFrameTests {
 
         expectNoDifference(DisplayFrame.stackTarget(for: frame, in: [other, main])?.id, main.id)
         expectNoDifference(DisplayFrame.stackTarget(for: frame, in: [main, other], minimumOverlapFraction: 0.4)?.id, main.id)
+    }
+
+    @Test func appliesPaddingPolicyStageManagerStripClampAndNotchGate() {
+        let notched = DisplayFrame(
+            id: 1, bounds: CGRect(x: 0, y: 0, width: 1728, height: 1117), usableBounds: CGRect(x: 0, y: 38, width: 1728, height: 1079), diagonalInches: 16.2, isMain: true, isBuiltIn: true)
+        let policy = PaddingPolicy(outer: PaddingInsets(top: 10, bottom: 10, left: 12, right: 12), externalBar: 20, windowGap: 8, ignoreNotch: false, minimumDiagonalInches: 14)
+        let padded = notched.paddedBounds(using: policy, stageManager: (.left, 500))
+        expectNoDifference(padded, CGRect(x: 262, y: 68, width: 1454, height: 1039))
     }
 }

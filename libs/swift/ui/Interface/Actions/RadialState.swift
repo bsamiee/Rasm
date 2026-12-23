@@ -2,11 +2,9 @@ public import CoreGraphics
 internal import Desktop
 internal import Encoding
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct RadialMetrics: Hashable, Codable, Sendable {
-    // --- [PROPERTIES]
-
     public let outerRadius: Double
     public let innerRadius: Double
     public let deadzoneRadius: Double
@@ -20,8 +18,6 @@ public struct RadialMetrics: Hashable, Codable, Sendable {
     public let magnifyStepThreshold: Double
 
     public static let standard = Self()
-
-    // --- [INITIALIZATION]
 
     public init(
         outerRadius: Double? = nil, innerRadius: Double? = nil, deadzoneRadius: Double? = nil, commitRadius: Double? = nil, cancelRadius: Double? = nil, ringStepWidth: Double? = nil,
@@ -51,8 +47,6 @@ public struct RadialMetrics: Hashable, Codable, Sendable {
                 originCrossingDegrees: field(.originCrossingDegrees), swipeStepThreshold: field(.swipeStepThreshold), magnifyStepThreshold: field(.magnifyStepThreshold))
         }
     }
-
-    // --- [GEOMETRY]
 
     public func origin(for cursor: CGPoint, in bounds: CGRect, fitting size: CGSize = .zero) -> CGPoint {
         let (x, y) = (max(outerRadius, size.width / 2), max(outerRadius, size.height / 2))
@@ -84,8 +78,6 @@ public enum RadialOutcome: Hashable, Sendable {
 }
 
 public struct RadialState: Hashable, Sendable {
-    // --- [PROPERTIES]
-
     public let origin: CGPoint
     public let slotCount: Int
     public let lastAngleDegrees: Double?
@@ -97,10 +89,6 @@ public struct RadialState: Hashable, Sendable {
     public let accumulatedDelta: CGVector
     private let pointer: CGPoint?
     private var magnificationStep = 0
-
-    public var virtualPointer: CGPoint { CGPoint(x: origin.x + accumulatedDelta.dx, y: origin.y + accumulatedDelta.dy) }
-
-    // --- [INITIALIZATION]
 
     public init(
         origin: CGPoint, slotCount: Int = 8, lastAngleDegrees: Double? = nil, unwrappedAngleDegrees: Double = 0, currentSlot: Int? = nil, ringIndex: Int = 0, maxVisitedRing: Int = 0,
@@ -118,7 +106,7 @@ public struct RadialState: Hashable, Sendable {
         self.accumulatedDelta = accumulatedDelta
     }
 
-    // --- [TRACKING]
+    public var virtualPointer: CGPoint { CGPoint(x: origin.x + accumulatedDelta.dx, y: origin.y + accumulatedDelta.dy) }
 
     public func moving(to pointer: CGPoint, by movement: CGVector? = nil, metrics: RadialMetrics = .standard) -> (state: Self, outcome: RadialOutcome) {
         let previous = self.pointer ?? origin
@@ -190,8 +178,6 @@ public struct RadialState: Hashable, Sendable {
         next.magnificationStep = magnificationStep
         return next
     }
-
-    // --- [ANGLES]
 
     private static func degrees(of vector: CGVector) -> Double {
         let degrees = Double(atan2(vector.dx, -vector.dy)) * (180 / .pi)

@@ -7,7 +7,7 @@ internal import Testing
 
 @testable internal import Interface
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct WorkbenchTests {
     @Test func equalizingManyPanesPreservesEachPanesShare() {
@@ -16,20 +16,6 @@ struct WorkbenchTests {
         let frames = tree.equalized().normalizedFrames(in: CGRect(x: 0, y: 0, width: count * 100, height: 200))
         expectNoDifference(frames.count, count)
         #expect(frames.values.allSatisfy { abs($0.width - 100) < 1e-6 })
-    }
-
-    @Test func reopeningAHiddenTabRestoresItsGroupAndPreservesNavigation() throws {
-        let first = WorkbenchTab("Notes")
-        let second = WorkbenchTab("Preview", kind: .preview)
-        let tree = SplitTree(pane: 1).inserting(2, relativeTo: 1, placement: .bottom)
-        let layout = try #require(WorkbenchTabLayout(window: WorkbenchWindowState(tree), groups: [1: WorkbenchTabGroup(), 2: WorkbenchTabGroup([first, second])]))
-        let hidden = layout.replacingWindow(WorkbenchWindowState(tree.removing(2)))
-        let reopened = hidden.opening(second, in: 1)
-        expectNoDifference(reopened.window.activePane, 2)
-        expectNoDifference(reopened.window.tree.leaves, [1, 2])
-        expectNoDifference(reopened.groups[1]?.tabs, [])
-        expectNoDifference(reopened.groups[2]?.selected, second)
-        expectNoDifference(reopened.stepping(.back, in: 2)?.groups[2]?.selected, first)
     }
 
     @Test func splitTreeMutationsEqualizeZoomAndPreserveNormalizedArea() throws {
@@ -119,6 +105,20 @@ struct WorkbenchTests {
         #expect(top)
         #expect(bottom)
         #expect(center)
+    }
+
+    @Test func reopeningAHiddenTabRestoresItsGroupAndPreservesNavigation() throws {
+        let first = WorkbenchTab("Notes")
+        let second = WorkbenchTab("Preview", kind: .preview)
+        let tree = SplitTree(pane: 1).inserting(2, relativeTo: 1, placement: .bottom)
+        let layout = try #require(WorkbenchTabLayout(window: WorkbenchWindowState(tree), groups: [1: WorkbenchTabGroup(), 2: WorkbenchTabGroup([first, second])]))
+        let hidden = layout.replacingWindow(WorkbenchWindowState(tree.removing(2)))
+        let reopened = hidden.opening(second, in: 1)
+        expectNoDifference(reopened.window.activePane, 2)
+        expectNoDifference(reopened.window.tree.leaves, [1, 2])
+        expectNoDifference(reopened.groups[1]?.tabs, [])
+        expectNoDifference(reopened.groups[2]?.selected, second)
+        expectNoDifference(reopened.stepping(.back, in: 2)?.groups[2]?.selected, first)
     }
 
     @MainActor @Test func workbenchControllerRetainsLiveHostsWithoutLeakingStacksAndHonorsHooks() async throws {

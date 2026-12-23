@@ -5,7 +5,7 @@ public import ShadingLayout
 internal import Synchronization
 public import VectorLayout
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct VectorPaint: Sendable {
     public let tint: SIMD4<Float>
@@ -156,16 +156,16 @@ private final class VectorTileBuffers: Sendable {
 private final class VectorTiles: Hashable, Sendable {
     let grid: SIMD2<UInt32>
     let ranges: [VectorTileRange]
-
     let indexCount: UInt128
-    var tileCount: UInt64 { UInt64(grid.x) * UInt64(grid.y) }
-    var byteCount: UInt128 { UInt128(tileCount) * UInt128(MemoryLayout<VectorTileBin>.stride) + indexCount * UInt128(MemoryLayout<UInt32>.stride) }
 
     init(grid: SIMD2<UInt32>, ranges: [VectorTileRange]) {
         self.grid = grid
         self.ranges = ranges
         indexCount = max(1, ranges.reduce(UInt128.zero) { count, range in count + UInt128(UInt64(range.extent.x) * UInt64(range.extent.y)) })
     }
+
+    var tileCount: UInt64 { UInt64(grid.x) * UInt64(grid.y) }
+    var byteCount: UInt128 { UInt128(tileCount) * UInt128(MemoryLayout<VectorTileBin>.stride) + indexCount * UInt128(MemoryLayout<UInt32>.stride) }
 
     static func == (lhs: VectorTiles, rhs: VectorTiles) -> Bool {
         lhs === rhs || (lhs.grid == rhs.grid && lhs.ranges.elementsEqual(rhs.ranges) { left, right in left.first == right.first && left.extent == right.extent })
@@ -196,8 +196,6 @@ private final class VectorTiles: Hashable, Sendable {
         return VectorTileBuffers(bins: tileBinBuffer, indices: tilePrimitiveBuffer, pass: pass)
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 actor VectorPreparation {
     private let device: any MTLDevice

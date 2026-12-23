@@ -6,30 +6,7 @@ internal import Search
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private enum GroupKey: Hashable, Sendable {
-    case individual(SwitcherCandidate.Target)
-    case tab(pid: pid_t, bundleID: String, id: String)
-    case app(bundleID: String)
-    case process(pid_t)
-}
-
-enum SwitcherInteraction: Hashable, Sendable {
-    case query(String)
-    case columns(Int)
-    case profile(Int)
-    case search
-    case navigate(SwitcherNavigation)
-    case commit
-    case activate(SwitcherCandidate.Target)
-    case perform(SystemWindowCommand, on: SwitcherCandidate.Target)
-    case cancel
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct SwitcherFilter: Hashable, Codable, Sendable {
-    // --- [TYPES]
-
     public enum Condition: String, Codable, Sendable, CaseIterable {
         case activeApp
         case activeSpace
@@ -45,8 +22,6 @@ public struct SwitcherFilter: Hashable, Codable, Sendable {
         case app
     }
 
-    // --- [PROPERTIES]
-
     public var conditions: Set<Condition>
     public var grouping: Grouping
     public var excludedBundleIDs: Set<String>
@@ -58,16 +33,12 @@ public struct SwitcherFilter: Hashable, Codable, Sendable {
 }
 
 public struct SwitcherProfile: Hashable, Codable, Sendable {
-    // --- [TYPES]
-
     public enum Order: String, Codable, Sendable, CaseIterable {
         case recentlyUsed
         case spaceOrder
         case alphabetical
         case creationOrder
     }
-
-    // --- [PROPERTIES]
 
     public var slot: Int
     public var title: String
@@ -151,9 +122,26 @@ enum SwitcherCandidate: Identifiable, Equatable, Sendable {
     }
 }
 
-struct SwitcherState: Equatable, Sendable {
-    // --- [TYPES]
+enum SwitcherInteraction: Hashable, Sendable {
+    case query(String)
+    case columns(Int)
+    case profile(Int)
+    case search
+    case navigate(SwitcherNavigation)
+    case commit
+    case activate(SwitcherCandidate.Target)
+    case perform(SystemWindowCommand, on: SwitcherCandidate.Target)
+    case cancel
+}
 
+private enum GroupKey: Hashable, Sendable {
+    case individual(SwitcherCandidate.Target)
+    case tab(pid: pid_t, bundleID: String, id: String)
+    case app(bundleID: String)
+    case process(pid_t)
+}
+
+struct SwitcherState: Equatable, Sendable {
     struct Input: Equatable, Sendable {
         enum Focus: Equatable, Sendable {
             case navigation(SwitcherHold)
@@ -191,8 +179,6 @@ struct SwitcherState: Equatable, Sendable {
         case deliberate
     }
 
-    // --- [PROPERTIES]
-
     private(set) var input: Input
     let displayID: DisplayFrame.ID?
     let profile: SwitcherProfile
@@ -202,28 +188,6 @@ struct SwitcherState: Equatable, Sendable {
     var columns: Int
     private(set) var selectedIndex: Int
     private var choice: Choice
-
-    var id: UInt64 { input.session }
-    var items: [SwitcherCandidate] { groups.map(\.representative) }
-    var groupCounts: [SwitcherCandidate.ID: Int] { Dictionary(uniqueKeysWithValues: groups.map { group in (group.representative.id, group.count) }) }
-    var selectedCandidate: SwitcherCandidate? { groups.dropFirst(selectedIndex).first?.representative }
-
-    // --- [NAVIGATION]
-
-    consuming func searching() -> Self {
-        input = Input(session: id, focus: .search)
-        return self
-    }
-
-    consuming func navigating(_ step: SwitcherNavigation) -> Self {
-        selectedIndex = step.destination(from: selectedIndex, count: groups.count, columns: columns)
-        choice = .deliberate
-        return self
-    }
-
-    func candidate(_ target: SwitcherCandidate.Target) -> SwitcherCandidate? { matches.first { candidate in candidate.target == target } }
-
-    // --- [PROJECTION]
 
     init(_ profile: SwitcherProfile, query: String, input: Input, displayID: DisplayFrame.ID?, in desktop: DesktopState, previous: Self? = nil, starting direction: SwitcherNavigation? = nil) {
         let (filter, space, display) = (profile.filter, desktop.activeSpaceID, desktop.activeDisplayID)
@@ -283,4 +247,22 @@ struct SwitcherState: Equatable, Sendable {
         selectedIndex = initial.map { index in direction?.destination(from: index, count: groups.count, columns: columns) ?? index } ?? surviving ?? first
         choice = previous?.choice ?? .initial
     }
+
+    var id: UInt64 { input.session }
+    var items: [SwitcherCandidate] { groups.map(\.representative) }
+    var groupCounts: [SwitcherCandidate.ID: Int] { Dictionary(uniqueKeysWithValues: groups.map { group in (group.representative.id, group.count) }) }
+    var selectedCandidate: SwitcherCandidate? { groups.dropFirst(selectedIndex).first?.representative }
+
+    consuming func searching() -> Self {
+        input = Input(session: id, focus: .search)
+        return self
+    }
+
+    consuming func navigating(_ step: SwitcherNavigation) -> Self {
+        selectedIndex = step.destination(from: selectedIndex, count: groups.count, columns: columns)
+        choice = .deliberate
+        return self
+    }
+
+    func candidate(_ target: SwitcherCandidate.Target) -> SwitcherCandidate? { matches.first { candidate in candidate.target == target } }
 }

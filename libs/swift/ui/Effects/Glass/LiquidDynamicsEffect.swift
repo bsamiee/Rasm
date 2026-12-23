@@ -17,8 +17,6 @@ internal enum LiquidFunction: String, EffectFunction {
     var usage: Shader.UsageType { .layerEffect }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public enum LiquidDynamicsEffect: DrawnEffect {
     case organicLiquidGlass(
         morphSmoothness: CGFloat = 24, dropletScale: CGFloat = 0.28, shadowFeather: CGFloat = 12, refractionPixels: CGFloat = 10, tint: Color? = nil, tintOpacity: CGFloat = 0.1,
@@ -38,6 +36,16 @@ public enum LiquidDynamicsEffect: DrawnEffect {
         frequencyRatios: SIMD4<Float> = SIMD4(1, 1.4, 1.96, 2.744), seed: UInt32 = 1, turbulence: Float = 0.42, dispersion: Float = 0.055,
         directions: SIMD4<Double> = SIMD4(0, .pi * 0.43, .pi * 0.83, .pi * 1.48), weights: SIMD4<Float> = SIMD4(repeating: 1), rates: SIMD4<Double> = SIMD4(1, 1.27, 0.74, 1.52))
 
+    public var drivers: EffectDriver {
+        switch self {
+        case .organicLiquidGlass(_, _, _, _, _, _, let drift, let travel, _, _, _): drift != .zero && travel != 0 ? [.clock, .hover] : .hover
+        case .orbitingDrops(_, _, _, _, _, let drift, let rate, let density, _, _): (density.follows?.drivers ?? []).union(drift != 0 || rate != 0 ? .clock : [])
+        case .droplets(let drops, _, _, _, _, _, _): drops.drivers
+        case .volumetricJelly(_, _, _, _, _, _, _, let swell, let drift, _, _, _, _, _, _): swell != 0 && drift != .zero ? .clock : []
+        case .waterCaustics(_, let amplitude, _, let speed, _, _, _, _, _, _, _, let weights, let rates): amplitude != 0 && speed != 0 && weights != .zero && rates != .zero ? .clock : []
+        }
+    }
+
     public var authoredColors: Set<Color> {
         let colors: [Color?] =
             switch self {
@@ -48,16 +56,6 @@ public enum LiquidDynamicsEffect: DrawnEffect {
             case .waterCaustics(_, _, _, _, let tint, _, _, _, _, _, _, _, _): [tint]
             }
         return Set(colors.compactMap(\.self))
-    }
-
-    public var drivers: EffectDriver {
-        switch self {
-        case .organicLiquidGlass(_, _, _, _, _, _, let drift, let travel, _, _, _): drift != .zero && travel != 0 ? [.clock, .hover] : .hover
-        case .orbitingDrops(_, _, _, _, _, let drift, let rate, let density, _, _): (density.follows?.drivers ?? []).union(drift != 0 || rate != 0 ? .clock : [])
-        case .droplets(let drops, _, _, _, _, _, _): drops.drivers
-        case .volumetricJelly(_, _, _, _, _, _, _, let swell, let drift, _, _, _, _, _, _): swell != 0 && drift != .zero ? .clock : []
-        case .waterCaustics(_, let amplitude, _, let speed, _, _, _, _, _, _, _, let weights, let rates): amplitude != 0 && speed != 0 && weights != .zero && rates != .zero ? .clock : []
-        }
     }
 
     public var degradesOnReduceTransparency: Bool {

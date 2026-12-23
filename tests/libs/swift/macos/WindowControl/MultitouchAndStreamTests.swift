@@ -11,7 +11,7 @@ internal import Trackpad
 @testable internal import WindowControl
 @testable internal import WindowServer
 
-// --- [DOUBLES] -------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private final class TestMultitouchState: Sendable {
     struct State: Sendable {
@@ -70,8 +70,6 @@ private struct GestureProbe {
         }
     }
 }
-
-// --- [CONTACT_FIXTURES] ----------------------------------------------------------------
 
 private func makeTouches(positions: [(Double, Double)], state: MultitouchContact.State = .touching) -> [MultitouchContact] {
     positions.enumerated().map { index, point in MultitouchContact(pathID: Int32(index + 1), fingerID: Int32(index + 1), state: state, x: point.0, y: point.1) }

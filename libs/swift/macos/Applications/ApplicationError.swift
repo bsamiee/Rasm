@@ -10,7 +10,7 @@ public import Search
 internal import Security
 public import System
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @ErrorStorage public struct ApplicationError: ClassifyingError, Equatable {
     @CasePathable @ErrorReason public enum Reason: Equatable {
@@ -60,20 +60,6 @@ public import System
 
     private var native: NSError?
 
-    public var underlyingErrors: [any Error] { native.map { [$0] } ?? reason.underlyingErrors }
-
-    public static func reason(classifying error: any Error) -> Reason {
-        switch error {
-        case is CancellationError: .cancelled
-        case let value as SearchError: .unmatched(value)
-        case let value as FileError: .file(value)
-        case let value as ProcessError: .process(value)
-        case let value as ConstraintError: .constraint(value)
-        case let value as Errno: .system(value)
-        default: .foundation(error as NSError)
-        }
-    }
-
     public init(_ error: any Error) {
         let native = error as NSError
         switch (error as? Self, native.domain, Int32(exactly: native.code)) {
@@ -116,5 +102,19 @@ public import System
             }
         self.init(reason)
         native = reason.is(\.security) ? nil : error.map { failure in failure as NSError }
+    }
+
+    public var underlyingErrors: [any Error] { native.map { [$0] } ?? reason.underlyingErrors }
+
+    public static func reason(classifying error: any Error) -> Reason {
+        switch error {
+        case is CancellationError: .cancelled
+        case let value as SearchError: .unmatched(value)
+        case let value as FileError: .file(value)
+        case let value as ProcessError: .process(value)
+        case let value as ConstraintError: .constraint(value)
+        case let value as Errno: .system(value)
+        default: .foundation(error as NSError)
+        }
     }
 }

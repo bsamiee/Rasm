@@ -14,6 +14,13 @@ internal import WindowServer
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ActionStep.Delivery {
+    struct TextState: Equatable, Sendable {
+        let value: AttributeValue.Scalar?
+        let characters: Int?
+        let selection: Control.TextRange?
+        let marked: String?
+    }
+
     func acceptedOutcome(activation: ApplicationSession.ActivationState?, amid changes: AsyncStream<ApplicationSession.Message>) async -> ActionStep.StepOutcome {
         switch await Result(catching: { () async throws(AutomationError) in
             try await settling(
@@ -190,13 +197,6 @@ extension ActionStep.Delivery {
         let image = try await session.still(shot.source)
         return try AutomationError.catching(as: AutomationError.Reason.init) { () throws(RenderingError) in try image.drew(after: shot.first, shot.second) }
             ? ActionStep.StepOutcome.Evidence(ref: shot.source[case: \.element], change: .drawn) : nil
-    }
-
-    struct TextState: Equatable, Sendable {
-        let value: AttributeValue.Scalar?
-        let characters: Int?
-        let selection: Control.TextRange?
-        let marked: String?
     }
 
     func textState() async -> TextState? {

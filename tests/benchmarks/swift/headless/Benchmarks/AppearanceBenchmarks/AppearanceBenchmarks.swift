@@ -4,21 +4,17 @@ internal import Color
 internal import Encoding
 private import Foundation
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@ErrorStorage private struct AppearanceBenchmarkError: DomainError { @ErrorReason enum Reason { case color(ColorError) } }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private let brandSeeds = SchemeSeeds(
     light: PerceptualColor(oklchLightness: 0.88, chroma: 0.02, hue: 235), dark: PerceptualColor(oklchLightness: 0.22, chroma: 0.02, hue: 235),
     accent: PerceptualColor(oklchLightness: 0.58, chroma: 0.24, hue: 28), success: PerceptualColor(oklchLightness: 0.62, chroma: 0.20, hue: 145),
     warning: PerceptualColor(oklchLightness: 0.74, chroma: 0.19, hue: 82), danger: PerceptualColor(oklchLightness: 0.56, chroma: 0.24, hue: 22),
     info: PerceptualColor(oklchLightness: 0.60, chroma: 0.20, hue: 245))
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-@ErrorStorage private struct AppearanceBenchmarkError: DomainError { @ErrorReason enum Reason { case color(ColorError) } }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [FIXTURES]
 
 private func palette(_ count: Int, lightness: ClosedRange<Double>, chroma: ClosedRange<Double>, phase: Double) -> [PerceptualColor] {
     (0..<count).map { index in
@@ -33,7 +29,7 @@ private func pairs(_ count: Int) -> [(PerceptualColor, PerceptualColor)] {
     Array(zip(palette(count, lightness: 0.12...0.92, chroma: 0.02...0.26, phase: 0), palette(count, lightness: 0.08...0.96, chroma: 0.01...0.18, phase: 0.37)))
 }
 
-// --- [WORKLOADS]
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 private func solved(variant: SchemeVariant, contrast: SchemeContrast, gamut: ColorGamut) throws(AppearanceBenchmarkError) -> SolvedColorScheme {
     try AppearanceBenchmarkError.catching(as: AppearanceBenchmarkError.Reason.color) { () throws(ColorError) in

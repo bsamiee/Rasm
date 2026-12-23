@@ -5,7 +5,7 @@ internal import Rendering
 internal import Vision
 public import VisionRecognition
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct RecognizedText: Encodable, Hashable, Sendable {
     private enum CodingKeys: CodingKey {
@@ -67,8 +67,6 @@ public struct Recognition: Sendable {
     public let barcodes: [RecognizedBarcode]
     public let tables: [RecognizedTable]
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Recognition {
     static func recognize(in image: CGImage, frame: CGRect, language: Locale.Language, purpose: Purpose, policy: Policy = .standard) async throws(AutomationError) -> Self {

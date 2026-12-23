@@ -3,7 +3,7 @@ internal import EffectsLayout
 public import Rendering
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct OceanSurface: Equatable, Sendable {
     public struct SeaState: Equatable, Sendable {
@@ -105,6 +105,24 @@ public struct OceanSurface: Equatable, Sendable {
         return try Workspace(waveMaps: texture(layers: maps, on: device, label: "Ocean wave maps"), sea: sea, rows: texture(layers: maps, on: device, label: "Ocean Fourier rows"), foamMaps: foam)
     }
 
+    private func texture(layers: Int, on device: any MTLDevice, label: String, format: MTLPixelFormat = .rgba16Float) throws(RenderingError) -> any MTLTexture {
+        let n = sea.resolution
+        let valid =
+            (16...1024).contains(n) && n.nonzeroBitCount == 1 && sea.sizes.x > 0 && sea.sizes.x < sea.sizes.y && sea.sizes.y < sea.sizes.z && sea.sizes.z.isFinite && sea.minimumWindSpeed.isFinite
+            && sea.minimumWindSpeed > 0 && [sea.wind.x, sea.wind.y, sea.fetch, sea.depth, sea.peakEnhancement, sea.directionalSpread].allSatisfy(\.isFinite) && sea.peakEnhancement >= 1
+            && sea.directionalSpread >= 0 && (0...1).contains(sea.isotropicShare)
+        try RenderingError.require(valid, .parameters)
+        let descriptor = MTLTextureDescriptor()
+        descriptor.textureType = .type2DArray
+        descriptor.pixelFormat = format
+        descriptor.width = n
+        descriptor.height = n
+        descriptor.arrayLength = layers
+        descriptor.storageMode = .private
+        descriptor.usage = [.shaderRead, .shaderWrite]
+        return try device.texture(descriptor, label: label)
+    }
+
     @discardableResult public func evolve(
         _ spectrum: Spectrum, in workspace: Workspace, at time: Double, into graph: inout PassGraph, history: (texture: any MTLTexture, time: Double)? = nil
     ) throws(RenderingError) -> (any MTLTexture)? {
@@ -159,23 +177,5 @@ public struct OceanSurface: Equatable, Sendable {
         let buffers = [Pass.Argument.value(parameters)] + (sky.map { [.value($0.record)] } ?? [])
         let pass = EffectLibrary.pass(function, textures: [output, workspace.waveMaps, sky?.scattering, persistentFoam, sky?.optics.depth], buffers: buffers)
         try EffectLibrary.encode([pass], into: &graph)
-    }
-
-    private func texture(layers: Int, on device: any MTLDevice, label: String, format: MTLPixelFormat = .rgba16Float) throws(RenderingError) -> any MTLTexture {
-        let n = sea.resolution
-        let valid =
-            (16...1024).contains(n) && n.nonzeroBitCount == 1 && sea.sizes.x > 0 && sea.sizes.x < sea.sizes.y && sea.sizes.y < sea.sizes.z && sea.sizes.z.isFinite && sea.minimumWindSpeed.isFinite
-            && sea.minimumWindSpeed > 0 && [sea.wind.x, sea.wind.y, sea.fetch, sea.depth, sea.peakEnhancement, sea.directionalSpread].allSatisfy(\.isFinite) && sea.peakEnhancement >= 1
-            && sea.directionalSpread >= 0 && (0...1).contains(sea.isotropicShare)
-        try RenderingError.require(valid, .parameters)
-        let descriptor = MTLTextureDescriptor()
-        descriptor.textureType = .type2DArray
-        descriptor.pixelFormat = format
-        descriptor.width = n
-        descriptor.height = n
-        descriptor.arrayLength = layers
-        descriptor.storageMode = .private
-        descriptor.usage = [.shaderRead, .shaderWrite]
-        return try device.texture(descriptor, label: label)
     }
 }

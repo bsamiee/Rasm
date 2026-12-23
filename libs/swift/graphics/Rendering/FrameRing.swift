@@ -7,7 +7,7 @@ public import QuartzCore
 internal import Synchronization
 public import Tagged
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum RingDepth: Int, Sendable {
     case double = 2
@@ -103,11 +103,7 @@ struct FrameSlot: ~Copyable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public final class FrameRing: Sendable {
-    // --- [CONSTANTS]
-
     public struct Configuration: Equatable, Sendable {
         public var depth: RingDepth
         public var label: String
@@ -123,8 +119,6 @@ public final class FrameRing: Sendable {
             self.residency = residency
         }
     }
-
-    // --- [STATE]
 
     private struct Feedback {
         let start: CFTimeInterval
@@ -283,6 +277,12 @@ public final class FrameRing: Sendable {
         }
     }
 
+    private struct CompletionResolution {
+        let result: Deferred<Result<GPUCommitMetrics, RenderingError>>
+        let releasedSlot: SlotOffer
+        let outcome: Result<GPUCommitMetrics, RenderingError>
+    }
+
     public let device: any MTLDevice
     public let commandQueue: any MTL4CommandQueue
     private let completionEvent: any MTLSharedEvent
@@ -337,11 +337,11 @@ public final class FrameRing: Sendable {
         self.state = Mutex(ringState)
     }
 
-    // --- [ACQUISITION]
-
     public var inFlightCount: Int { state.withLock { held in held.inFlight.count } }
 
     public var faultedSubmissionID: GPUCommitMetrics.ID? { state.withLock { held in held.fault?.firstSubmission } }
+
+    // --- [ACQUISITION]
 
     func tryAcquireSlot() throws(RenderingError) -> FrameSlot? {
         var slot: FrameSlot? = try state.withLock { held throws(RenderingError) in
@@ -405,28 +405,6 @@ public final class FrameRing: Sendable {
             return held.offerSlot(slotIndex)
         }
         offer.resumeWaiter()
-    }
-
-    public func recoverFromFault() async throws(RenderingError) {
-        switch state.withLock({ $0.fault }) {
-        case let fault?:
-            try await RenderingError.catching(as: { (_: CancellationError) in .cancelled }, fault.recoveryReady.wait)
-            try submissions.withLock { tracker throws(RenderingError) in
-                try state.withLock { held throws(RenderingError) in
-                    switch (held.fault, held.fault?.terminalFailure) {
-                    case (let current?, _) where current.recoveryReady !== fault.recoveryReady: throw .init(.ringFaulted(current.firstSubmission))
-                    case (_, let failure?): throw failure
-                    case (.some, nil):
-                        tracker.discardHistory()
-                        history.removeAll()
-                        residency.flushPendingTransientReleases()
-                        held.fault = nil
-                    case (nil, nil): ()
-                    }
-                }
-            }
-        case nil: ()
-        }
     }
 
     // --- [SUBMISSION]
@@ -594,19 +572,13 @@ public final class FrameRing: Sendable {
         return GPUSubmission(id: ticket, owner: self, result: result)
     }
 
+    // --- [COMPLETION]
+
     public func awaitCompletion(_ submission: GPUSubmission) async throws(RenderingError) -> GPUCommitMetrics {
         switch ObjectIdentifier(submission.owner) {
         case ObjectIdentifier(self): try await submission.completion()
         default: throw .init(.unmet(.sameRing))
         }
-    }
-
-    // --- [COMPLETION]
-
-    private struct CompletionResolution {
-        let result: Deferred<Result<GPUCommitMetrics, RenderingError>>
-        let releasedSlot: SlotOffer
-        let outcome: Result<GPUCommitMetrics, RenderingError>
     }
 
     private func record(_ event: SubmissionEvent, for ticket: GPUCommitMetrics.ID) {
@@ -652,5 +624,27 @@ public final class FrameRing: Sendable {
             completion.result.resolve(completion.outcome)
         }
         batch.recoveryReady?.resolve(())
+    }
+
+    public func recoverFromFault() async throws(RenderingError) {
+        switch state.withLock({ $0.fault }) {
+        case let fault?:
+            try await RenderingError.catching(as: { (_: CancellationError) in .cancelled }, fault.recoveryReady.wait)
+            try submissions.withLock { tracker throws(RenderingError) in
+                try state.withLock { held throws(RenderingError) in
+                    switch (held.fault, held.fault?.terminalFailure) {
+                    case (let current?, _) where current.recoveryReady !== fault.recoveryReady: throw .init(.ringFaulted(current.firstSubmission))
+                    case (_, let failure?): throw failure
+                    case (.some, nil):
+                        tracker.discardHistory()
+                        history.removeAll()
+                        residency.flushPendingTransientReleases()
+                        held.fault = nil
+                    case (nil, nil): ()
+                    }
+                }
+            }
+        case nil: ()
+        }
     }
 }

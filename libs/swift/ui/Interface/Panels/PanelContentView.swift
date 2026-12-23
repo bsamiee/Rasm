@@ -2,7 +2,7 @@ public import AppKit
 private import QuartzCore
 internal import SwiftUI
 
-// --- [VIEWS] ---------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor final class SurfaceGlassView: NSGlassEffectView {
     private(set) var chrome: PanelChromeConfiguration
@@ -14,8 +14,6 @@ internal import SwiftUI
     private let outlineMask = CAShapeLayer()
     private var resolvedCapsuleSize: CGSize?
     private var shadowInvalidationTask: Task<Void, Never>?
-
-    override var cornerConfiguration: NSViewCornerConfiguration? { resolvedCornerConfiguration() }
 
     init(chrome: PanelChromeConfiguration, hosting content: NSView) {
         self.chrome = chrome
@@ -30,9 +28,24 @@ internal import SwiftUI
 
     isolated deinit { shadowInvalidationTask?.cancel() }
 
-    override func acceptsFirstMouse(for _: NSEvent?) -> Bool { acceptsFirstMouseClick }
+    override var cornerConfiguration: NSViewCornerConfiguration? { resolvedCornerConfiguration() }
 
-    override func hitTest(_ point: NSPoint) -> NSView? { allowsPanelHit(point, region: hitRegion) ? super.hitTest(point) : nil }
+    private func resolvedCornerConfiguration() -> NSViewCornerConfiguration {
+        let uniform: NSViewCornerRadius =
+            switch chrome.cornerPolicy {
+            case .themed, .concentric: .containerConcentric
+            case .concentricMinimum(let minimum): .containerConcentric(max(0, minimum))
+            case .fixed(let radius): .fixed(max(0, radius))
+            case .capsule(let maximum): .fixed(min(max(0, maximum ?? .infinity), min(bounds.width, bounds.height) * 0.5))
+            }
+        func corner(_ radius: CGFloat?) -> NSViewCornerRadius { radius.map { .fixed(max(0, $0)) } ?? uniform }
+        return switch (chrome.cornerPolicy, chrome.cornerRadii) {
+        case (.capsule(let maximum), nil): maximum.map { NSViewCornerConfiguration.capsule(maximumRadius: max(0, $0)) } ?? .capsule
+        case (_, nil): .uniformCorners(radius: uniform)
+        case (_, let radii?):
+            .corners(topLeftRadius: corner(radii.topLeft), topRightRadius: corner(radii.topRight), bottomLeftRadius: corner(radii.bottomLeft), bottomRightRadius: corner(radii.bottomRight))
+        }
+    }
 
     func apply(_ chrome: PanelChromeConfiguration) {
         self.chrome = chrome
@@ -46,6 +59,19 @@ internal import SwiftUI
         tintColor = chrome.tint.map { NSColor($0) }
         refreshCornerGeometry()
     }
+
+    func logicalCornerRadii() -> RectangleCornerRadii? {
+        effectiveCornerRadii.map { radii in
+            let rightToLeft = userInterfaceLayoutDirection == .rightToLeft
+            return RectangleCornerRadii(
+                topLeading: max(0, rightToLeft ? radii.topRight : radii.topLeft), bottomLeading: max(0, rightToLeft ? radii.bottomRight : radii.bottomLeft),
+                bottomTrailing: max(0, rightToLeft ? radii.bottomLeft : radii.bottomRight), topTrailing: max(0, rightToLeft ? radii.topLeft : radii.topRight))
+        }
+    }
+
+    override func acceptsFirstMouse(for _: NSEvent?) -> Bool { acceptsFirstMouseClick }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { allowsPanelHit(point, region: hitRegion) ? super.hitTest(point) : nil }
 
     override func layout() {
         super.layout()
@@ -68,37 +94,6 @@ internal import SwiftUI
         updateOutlineMask()
         onEffectiveCornerRadiiChange?(logicalCornerRadii())
         invalidateShadowOnNextTurn()
-    }
-
-    func logicalCornerRadii() -> RectangleCornerRadii? {
-        effectiveCornerRadii.map { radii in
-            let rightToLeft = userInterfaceLayoutDirection == .rightToLeft
-            return RectangleCornerRadii(
-                topLeading: max(0, rightToLeft ? radii.topRight : radii.topLeft), bottomLeading: max(0, rightToLeft ? radii.bottomRight : radii.bottomLeft),
-                bottomTrailing: max(0, rightToLeft ? radii.bottomLeft : radii.bottomRight), topTrailing: max(0, rightToLeft ? radii.topLeft : radii.topRight))
-        }
-    }
-
-    private func resolvedCornerConfiguration() -> NSViewCornerConfiguration {
-        let uniform: NSViewCornerRadius =
-            switch chrome.cornerPolicy {
-            case .themed, .concentric: .containerConcentric
-            case .concentricMinimum(let minimum): .containerConcentric(max(0, minimum))
-            case .fixed(let radius): .fixed(max(0, radius))
-            case .capsule(let maximum): .fixed(min(max(0, maximum ?? .infinity), min(bounds.width, bounds.height) * 0.5))
-            }
-        func corner(_ radius: CGFloat?) -> NSViewCornerRadius { radius.map { .fixed(max(0, $0)) } ?? uniform }
-        return switch (chrome.cornerPolicy, chrome.cornerRadii) {
-        case (.capsule(let maximum), nil): maximum.map { NSViewCornerConfiguration.capsule(maximumRadius: max(0, $0)) } ?? .capsule
-        case (_, nil): .uniformCorners(radius: uniform)
-        case (_, let radii?):
-            .corners(topLeftRadius: corner(radii.topLeft), topRightRadius: corner(radii.topRight), bottomLeftRadius: corner(radii.bottomLeft), bottomRightRadius: corner(radii.bottomRight))
-        }
-    }
-
-    func detachContent() {
-        onEffectiveCornerRadiiChange = nil
-        contentView = nil
     }
 
     private func updateOutlineMask() {
@@ -138,6 +133,11 @@ internal import SwiftUI
                 (unsafe self?.window)?.invalidateShadow()
             }
     }
+
+    func detachContent() {
+        onEffectiveCornerRadiiChange = nil
+        contentView = nil
+    }
 }
 
 @MainActor final class RegionHostingView<Content: View>: NSHostingView<Content> {
@@ -167,14 +167,6 @@ internal import SwiftUI
     required init?(coder _: NSCoder) { nil }
 
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point).flatMap { hit in hit === self ? nil : hit } }
-}
-
-extension NSView {
-    func topLeftPoint(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x - bounds.minX, y: isFlipped ? point.y - bounds.minY : bounds.maxY - point.y) }
-
-    fileprivate func allowsPanelHit(_ point: CGPoint, region: (@MainActor (CGPoint, CGRect) -> Bool)?) -> Bool {
-        region?(topLeftPoint(unsafe convert(point, from: superview)), CGRect(origin: .zero, size: bounds.size)) ?? true
-    }
 }
 
 @MainActor public final class DragInterceptingView: NSView {
@@ -238,5 +230,15 @@ extension NSView {
             onDragEnded?(current.sequence, accepted)
         default: break
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension NSView {
+    func topLeftPoint(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x - bounds.minX, y: isFlipped ? point.y - bounds.minY : bounds.maxY - point.y) }
+
+    fileprivate func allowsPanelHit(_ point: CGPoint, region: (@MainActor (CGPoint, CGRect) -> Bool)?) -> Bool {
+        region?(topLeftPoint(unsafe convert(point, from: superview)), CGRect(origin: .zero, size: bounds.size)) ?? true
     }
 }

@@ -5,7 +5,7 @@ public import Encoding
 public import Foundation
 public import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private enum AcquireOutcome {
     case acquired([Lock])
@@ -159,8 +159,6 @@ public struct Lockfile: Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 private struct Lock: Sendable {
     let url: URL
     let descriptor: FileDescriptor
@@ -176,17 +174,30 @@ private struct Lock: Sendable {
         }
     }
 
-    static func open(at url: URL, options: FileDescriptor.OpenOptions = []) throws(FileError) -> OwnedFileDescriptor? {
-        let descriptor: FileDescriptor? = try FileError.ifPresent(url) { try FileDescriptor.open(url.filePath, .readOnly, options: options.union([.directory, .noFollow, .closeOnExec])) }
-        return descriptor.map(OwnedFileDescriptor.init)
-    }
-
-    static func read(_ url: URL) throws(FileError) -> Stat? {
-        try FileError.ifPresent(url) { try url.filePath.stat(followTargetSymlink: false) }.map { (stat: Stat) throws(FileError) -> Stat in
-            switch stat.type {
-            case .directory: stat
-            default: throw .init(.lockLost(url))
+    private static func create(_ url: URL) throws(FileError) -> Self {
+        let location =
+            switch FilePath(url) {
+            case let path? where path.lastComponent?.kind == .regular: path
+            default: throw FileError(.invalidPath(url))
             }
+        let temporary = location.removingLastComponent().appending(".\(UUID().uuidString).lock")
+        let stage = temporary.url
+        _ = try FileError.catching(as: FileError.system(temporary)) { () throws(Errno) in
+            try fileCall { unsafe temporary.withPlatformString { path in unsafe mkdir(path, FilePermissions.ownerReadWriteExecute.rawValue) } }
+        }
+        do throws(FileError) {
+            let opened = try open(at: stage)
+            switch consume opened {
+            case nil: throw .init(.lockLost(stage))
+            case let owner?:
+                let stated = try FileError.catching(as: FileError.system(temporary)) { () throws(Errno) in try owner.descriptor.stat() }
+                do throws(Errno) { try temporary.rename(to: location, options: .exclusive) } catch { throw .init(error == .fileExists ? .alreadyLocked(url) : .system(error, at: location)) }
+                return Self(url: url, descriptor: owner.intoRaw(), inode: stated.inode, device: stated.deviceID, modified: Duration(stated.st_mtim))
+            }
+        } catch {
+            let primary = error
+            do throws(FileError) { try remove(stage) } catch { throw .combined(primary, error) }
+            throw primary
         }
     }
 
@@ -206,6 +217,22 @@ private struct Lock: Sendable {
             }
         }
     }
+
+    static func open(at url: URL, options: FileDescriptor.OpenOptions = []) throws(FileError) -> OwnedFileDescriptor? {
+        let descriptor: FileDescriptor? = try FileError.ifPresent(url) { try FileDescriptor.open(url.filePath, .readOnly, options: options.union([.directory, .noFollow, .closeOnExec])) }
+        return descriptor.map(OwnedFileDescriptor.init)
+    }
+
+    static func read(_ url: URL) throws(FileError) -> Stat? {
+        try FileError.ifPresent(url) { try url.filePath.stat(followTargetSymlink: false) }.map { (stat: Stat) throws(FileError) -> Stat in
+            switch stat.type {
+            case .directory: stat
+            default: throw .init(.lockLost(url))
+            }
+        }
+    }
+
+    private static func remove(_ url: URL) throws(FileError) { _ = try FileError.ifPresent(url) { try fileCall { unsafe url.filePath.withPlatformString { path in unsafe rmdir(path) } } } }
 
     func update() throws(FileError) -> Self {
         try coordinating { () throws(FileError) in
@@ -239,53 +266,14 @@ private struct Lock: Sendable {
             }
         }
     }
-
-    private static func create(_ url: URL) throws(FileError) -> Self {
-        let location =
-            switch FilePath(url) {
-            case let path? where path.lastComponent?.kind == .regular: path
-            default: throw FileError(.invalidPath(url))
-            }
-        let temporary = location.removingLastComponent().appending(".\(UUID().uuidString).lock")
-        let stage = temporary.url
-        _ = try FileError.catching(as: FileError.system(temporary)) { () throws(Errno) in
-            try fileCall { unsafe temporary.withPlatformString { path in unsafe mkdir(path, FilePermissions.ownerReadWriteExecute.rawValue) } }
-        }
-        do throws(FileError) {
-            let opened = try open(at: stage)
-            switch consume opened {
-            case nil: throw .init(.lockLost(stage))
-            case let owner?:
-                let stated = try FileError.catching(as: FileError.system(temporary)) { () throws(Errno) in try owner.descriptor.stat() }
-                do throws(Errno) { try temporary.rename(to: location, options: .exclusive) } catch { throw .init(error == .fileExists ? .alreadyLocked(url) : .system(error, at: location)) }
-                return Self(url: url, descriptor: owner.intoRaw(), inode: stated.inode, device: stated.deviceID, modified: Duration(stated.st_mtim))
-            }
-        } catch {
-            let primary = error
-            do throws(FileError) { try remove(stage) } catch { throw .combined(primary, error) }
-            throw primary
-        }
-    }
-
-    private static func remove(_ url: URL) throws(FileError) { _ = try FileError.ifPresent(url) { try fileCall { unsafe url.filePath.withPlatformString { path in unsafe rmdir(path) } } } }
 }
 
 private actor Holder {
-    // --- [STATE]
-
     private var locks: [Lock]
 
     init(_ locks: [Lock]) { self.locks = locks }
 
     deinit { _ = Lockfile.release(locks) }
-
-    func takeLocks() -> [Lock] {
-        let acquired = locks
-        locks = []
-        return acquired
-    }
-
-    // --- [HEARTBEAT]
 
     func heartbeat(every interval: Duration, clock: some Clock<Duration> & Sendable) async -> FileError? {
         await AsyncTimerSequence(interval: interval, clock: clock).compactMap { _ in await self.renew() }.first { _ in true }
@@ -298,5 +286,11 @@ private actor Holder {
                 return nil
             } catch { return error }
         }.first
+    }
+
+    func takeLocks() -> [Lock] {
+        let acquired = locks
+        locks = []
+        return acquired
     }
 }

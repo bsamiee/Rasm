@@ -8,6 +8,8 @@ public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [COMMANDS]
+
 @TaggedCodable public enum SpaceSelector: Hashable, Sendable {
     case next
     case previous
@@ -24,8 +26,6 @@ public enum SystemWindowCommand: String, Hashable, Codable, Sendable, CaseIterab
 }
 
 public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterable {
-    // --- [CASES]
-
     case next
     case previous
     case up
@@ -34,21 +34,6 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
     case right
     case first
     case last
-
-    // --- [QUERIES]
-
-    func destination(from index: Int, count: Int, columns: Int) -> Int {
-        let size = max(1, count)
-        let stride = min(size, max(1, columns))
-        return switch self {
-        case .down: min(size - 1, index + stride)
-        case .up: max(0, index - stride)
-        case .next, .right: (index + 1) % size
-        case .previous, .left: (index + size - 1) % size
-        case .first: 0
-        case .last: size - 1
-        }
-    }
 
     fileprivate var opposite: Self {
         switch self {
@@ -60,6 +45,19 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
         case .right: .left
         case .first: .last
         case .last: .first
+        }
+    }
+
+    func destination(from index: Int, count: Int, columns: Int) -> Int {
+        let size = max(1, count)
+        let stride = min(size, max(1, columns))
+        return switch self {
+        case .down: min(size - 1, index + stride)
+        case .up: max(0, index - stride)
+        case .next, .right: (index + 1) % size
+        case .previous, .left: (index + size - 1) % size
+        case .first: 0
+        case .last: size - 1
         }
     }
 }
@@ -97,18 +95,7 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
     }
 }
 
-extension CustomAnchor {
-    fileprivate var opposite: Self? {
-        let reflected = CGPoint(x: 1 - traits.unit.x, y: 1 - traits.unit.y)
-        return Self.allCases.first { anchor in anchor != self && anchor.traits.unit == reflected }
-    }
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 @TaggedCodable public indirect enum WindowCommand: Hashable, Sendable {
-    // --- [CASES]
-
     case place(action: WindowAction)
     case custom(name: String, placement: CustomPlacement)
     case cycle(id: String, steps: [Self], reverseOnShift: Bool)
@@ -146,19 +133,6 @@ extension CustomAnchor {
     case initial
     case paired(primary: Self, opposite: Self)
 
-    // --- [QUERIES]
-
-    public func requiresTargetWindow(shiftHeld: Bool = false) -> Bool {
-        switch self {
-        case .paired(let primary, let opposite): (shiftHeld ? opposite : primary).requiresTargetWindow()
-        case .workspace(.moveWindow): true
-        case .space, .unstash, .switcherMove, .switcherAction, .switcherOpen, .editZones, .zones, .workspace, .tileBalance, .tileFlatten, .tileLayout, .tileAll, .cascadeAll, .stripMove, .stripResize,
-            .stripCenter, .stripToggleTabbed, .stripConsume, .stripExpel:
-            false
-        case .place, .custom, .cycle, .snapEdge, .zone, .zoneSpan, .tileFocus, .tileSwap, .tileMove, .tilePromote, .tileToggleFloat, .display, .system, .stash, .undo, .initial: true
-        }
-    }
-
     public var opposite: Self? {
         switch self {
         case .place(let action): action.opposite.map { .place(action: $0) }
@@ -184,7 +158,20 @@ extension CustomAnchor {
             nil
         }
     }
+
+    public func requiresTargetWindow(shiftHeld: Bool = false) -> Bool {
+        switch self {
+        case .paired(let primary, let opposite): (shiftHeld ? opposite : primary).requiresTargetWindow()
+        case .workspace(.moveWindow): true
+        case .space, .unstash, .switcherMove, .switcherAction, .switcherOpen, .editZones, .zones, .workspace, .tileBalance, .tileFlatten, .tileLayout, .tileAll, .cascadeAll, .stripMove, .stripResize,
+            .stripCenter, .stripToggleTabbed, .stripConsume, .stripExpel:
+            false
+        case .place, .custom, .cycle, .snapEdge, .zone, .zoneSpan, .tileFocus, .tileSwap, .tileMove, .tilePromote, .tileToggleFloat, .display, .system, .stash, .undo, .initial: true
+        }
+    }
 }
+
+// --- [PLACEMENTS]
 
 public struct GridCell: Hashable, Codable, Sendable {
     public let columns: Int
@@ -202,8 +189,6 @@ public struct GridCell: Hashable, Codable, Sendable {
 }
 
 @TaggedCodable public enum PlacementPreset: Hashable, Sendable {
-    // --- [TYPES]
-
     public struct CatalogEntry: Hashable, Sendable {
         public let id: String
         public let title: String
@@ -211,8 +196,6 @@ public struct GridCell: Hashable, Codable, Sendable {
 
         public init(id: String, title: String, preset: PlacementPreset) { (self.id, self.title, self.preset) = (id, title, preset) }
     }
-
-    // --- [CASES]
 
     case grid(cell: GridCell)
     case maximize
@@ -223,8 +206,6 @@ public struct GridCell: Hashable, Codable, Sendable {
     case reasonableSize
     case fill
     case scale(axis: LayoutAxis, factor: Double)
-
-    // --- [PRESETS]
 
     public static let leftHalf: Self = .grid(cell: GridCell(columns: 2, rows: 1, column: 0))
     public static let rightHalf: Self = .grid(cell: GridCell(columns: 2, rows: 1, column: 1))
@@ -265,8 +246,6 @@ public struct GridCell: Hashable, Codable, Sendable {
     public static let halveWidth: Self = .scale(axis: .horizontal, factor: 0.5)
     public static let halveHeight: Self = .scale(axis: .vertical, factor: 0.5)
 
-    // --- [CATALOG]
-
     public static let catalog: [CatalogEntry] = {
         func entry(_ id: String, _ preset: Self, title: String? = nil) -> CatalogEntry { CatalogEntry(id: id, title: title ?? id.replacingOccurrences(of: "-", with: " ").capitalized, preset: preset) }
         func matrix(rows: [String], columns: [String], suffix: String, columnSpan: Int = 1) -> [CatalogEntry] {
@@ -303,14 +282,7 @@ public struct GridCell: Hashable, Codable, Sendable {
             ]
     }()
 
-    // --- [COMMAND]
-
     public var command: WindowCommand { .place(action: action) }
-
-    private static func insetRegion(margin: Double) -> CGRect {
-        let clamped = min(max(margin, 0), 0.45)
-        return CGRect(x: clamped, y: clamped, width: 1 - 2 * clamped, height: 1 - 2 * clamped)
-    }
 
     public var action: WindowAction {
         switch self {
@@ -325,42 +297,21 @@ public struct GridCell: Hashable, Codable, Sendable {
         case .scale(let axis, let factor): .scale(axes: [axis], factor: factor, minimum: nil)
         }
     }
-}
 
-extension WindowAction {
-    fileprivate var opposite: Self? {
-        switch self {
-        case .region(let rect): .region(rect: rect.reflected)
-        case .move(let delta): .move(delta: CGVector(dx: -delta.dx, dy: -delta.dy))
-        case .resize(let edges, let delta, let threshold): .resize(edges: edges, delta: CGVector(dx: -delta.dx, dy: -delta.dy), pinThreshold: threshold)
-        case .adjustSize(let axis, let delta, let threshold): .adjustSize(axis: axis, delta: -delta, pinThreshold: threshold)
-        case .scale(let axes, let factor, let minimum) where factor > 0: .scale(axes: axes, factor: 1 / factor, minimum: minimum)
-        case .proportional(let source, let target): .proportional(from: target, to: source)
-        case .custom(let placement): placement.opposite.map { .custom(placement: $0) }
-        case .aligned, .reasonableSize, .maximizeAxis, .scale, .fill: nil
-        }
+    private static func insetRegion(margin: Double) -> CGRect {
+        let clamped = min(max(margin, 0), 0.45)
+        return CGRect(x: clamped, y: clamped, width: 1 - 2 * clamped, height: 1 - 2 * clamped)
     }
 }
 
-extension CustomPlacement {
-    fileprivate var opposite: Self? {
-        switch positionMode {
-        case .anchor(let anchor): anchor.opposite.map { Self(positionMode: .anchor(anchor: $0), sizeMode: sizeMode, unit: unit) }
-        case .coordinates: nil
-        }
-    }
-}
+// --- [BINDINGS]
 
 public struct BindingLink<Trigger: Codable & Hashable & Sendable>: Identifiable, Codable, Hashable, Sendable {
-    // --- [PROPERTIES]
-
     public let id: UUID
     public let trigger: Trigger
     public let command: WindowCommand
     public let sequenceOriginID: UUID?
     public let allowsReservedShortcut: Bool
-
-    // --- [INITIALIZATION]
 
     public init(trigger: Trigger, command: WindowCommand, id: UUID = UUID(), sequenceOriginID: UUID? = nil, allowsReservedShortcut: Bool = false) {
         (self.id, self.trigger, self.command, self.sequenceOriginID, self.allowsReservedShortcut) = (id, trigger, command, sequenceOriginID, allowsReservedShortcut)
@@ -375,11 +326,7 @@ public struct BindingLink<Trigger: Codable & Hashable & Sendable>: Identifiable,
 }
 
 public struct BindingStore<Trigger: Codable & Hashable & Sendable>: Codable, Hashable, Sendable {
-    // --- [PROPERTIES]
-
     public let bindings: [BindingLink<Trigger>]
-
-    // --- [INITIALIZATION]
 
     public init(bindings: [BindingLink<Trigger>] = []) { self.bindings = bindings.uniqued(on: \.trigger) }
 
@@ -387,14 +334,14 @@ public struct BindingStore<Trigger: Codable & Hashable & Sendable>: Codable, Has
         try self.init(bindings: DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }.decodeField(forKey: .bindings))
     }
 
-    // --- [OPERATIONS]
-
     public func adding(_ binding: BindingLink<Trigger>) -> Self { Self(bindings: bindings.filter { link in link.trigger != binding.trigger } + [binding]) }
 
     public func removing(id: UUID) -> Self { Self(bindings: bindings.filter { link in link.id != id }) }
 
     public func link(for trigger: Trigger) -> BindingLink<Trigger>? { bindings.first { link in link.trigger == trigger } }
 }
+
+// --- [RULES]
 
 public struct RuleTarget: Hashable, Codable, Sendable {
     public let appBundleID: String
@@ -406,8 +353,6 @@ public struct RuleTarget: Hashable, Codable, Sendable {
 }
 
 public final class RulePattern: RawRepresentable, Hashable, Codable, Sendable {
-    // --- [PROPERTIES]
-
     public let rawValue: String
     private let expression: Mutex<Regex<AnyRegexOutput>>
 
@@ -419,8 +364,6 @@ public final class RulePattern: RawRepresentable, Hashable, Codable, Sendable {
         case .failure: return nil
         }
     }
-
-    // --- [MATCHING]
 
     func matches(_ text: String?) -> Bool { text.map { text in expression.withLock { regex in text.contains(regex) } } ?? false }
 }
@@ -447,8 +390,6 @@ public struct WindowRuleOutcome: Hashable, Codable, Sendable {
 }
 
 public struct WindowRule: Identifiable, Hashable, Codable, Sendable {
-    // --- [PROPERTIES]
-
     public let id: UUID
     public let outcome: WindowRuleOutcome
     public let appBundlePattern: RulePattern?
@@ -456,13 +397,9 @@ public struct WindowRule: Identifiable, Hashable, Codable, Sendable {
     public let rolePattern: RulePattern?
     public let subrolePattern: RulePattern?
 
-    // --- [INITIALIZATION]
-
     public init(
         outcome: WindowRuleOutcome, id: UUID = UUID(), appBundlePattern: RulePattern? = nil, titlePattern: RulePattern? = nil, rolePattern: RulePattern? = nil, subrolePattern: RulePattern? = nil
     ) { (self.id, self.outcome, self.appBundlePattern, self.titlePattern, self.rolePattern, self.subrolePattern) = (id, outcome, appBundlePattern, titlePattern, rolePattern, subrolePattern) }
-
-    // --- [MATCHING]
 
     public func matches(_ target: RuleTarget) -> Bool {
         (appBundlePattern?.matches(target.appBundleID) ?? true) && (titlePattern?.matches(target.title) ?? true) && (rolePattern?.matches(target.role) ?? true)
@@ -471,14 +408,10 @@ public struct WindowRule: Identifiable, Hashable, Codable, Sendable {
 }
 
 public struct RuleMatcher: Hashable, Codable, Sendable {
-    // --- [PROPERTIES]
-
     public let rules: [WindowRule]
     public let excludedApps: Set<String>
 
     public init(rules: [WindowRule] = [], excludedApps: Set<String> = []) { (self.rules, self.excludedApps) = (rules, excludedApps) }
-
-    // --- [MATCHING]
 
     public func matching(_ target: RuleTarget, since previous: RuleTarget? = nil) -> [WindowRule] {
         excludedApps.contains(target.appBundleID) ? [] : rules.filter { rule in rule.matches(target) && previous.map(rule.matches) != true }
@@ -486,6 +419,37 @@ public struct RuleMatcher: Hashable, Codable, Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension WindowAction {
+    fileprivate var opposite: Self? {
+        switch self {
+        case .region(let rect): .region(rect: rect.reflected)
+        case .move(let delta): .move(delta: CGVector(dx: -delta.dx, dy: -delta.dy))
+        case .resize(let edges, let delta, let threshold): .resize(edges: edges, delta: CGVector(dx: -delta.dx, dy: -delta.dy), pinThreshold: threshold)
+        case .adjustSize(let axis, let delta, let threshold): .adjustSize(axis: axis, delta: -delta, pinThreshold: threshold)
+        case .scale(let axes, let factor, let minimum) where factor > 0: .scale(axes: axes, factor: 1 / factor, minimum: minimum)
+        case .proportional(let source, let target): .proportional(from: target, to: source)
+        case .custom(let placement): placement.opposite.map { .custom(placement: $0) }
+        case .aligned, .reasonableSize, .maximizeAxis, .scale, .fill: nil
+        }
+    }
+}
+
+extension CustomPlacement {
+    fileprivate var opposite: Self? {
+        switch positionMode {
+        case .anchor(let anchor): anchor.opposite.map { Self(positionMode: .anchor(anchor: $0), sizeMode: sizeMode, unit: unit) }
+        case .coordinates: nil
+        }
+    }
+}
+
+extension CustomAnchor {
+    fileprivate var opposite: Self? {
+        let reflected = CGPoint(x: 1 - traits.unit.x, y: 1 - traits.unit.y)
+        return Self.allCases.first { anchor in anchor != self && anchor.traits.unit == reflected }
+    }
+}
 
 extension CGRect { fileprivate var reflected: Self { Self(x: (1 - maxX).nearestFraction, y: (1 - maxY).nearestFraction, width: width, height: height) } }
 

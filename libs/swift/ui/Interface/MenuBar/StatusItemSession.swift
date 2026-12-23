@@ -17,25 +17,6 @@ public enum StatusItemVisibility: Hashable, Sendable {
     case unknown
 }
 
-package enum StatusItemPreferenceKeys: Sendable {
-    public static func visibleKey(autosaveName: String) -> String { "NSStatusItem Visible \(autosaveName)" }
-
-    public static func visibleCCKey(autosaveName: String) -> String { "NSStatusItem VisibleCC \(autosaveName)" }
-
-    public static func preferredPositionKey(autosaveName: String) -> String { "NSStatusItem Preferred Position \(autosaveName)" }
-
-    public static func preservedValues(for autosaveName: String, in defaults: UserDefaults = .standard) -> [String: Any] {
-        Dictionary(
-            uniqueKeysWithValues: [visibleKey(autosaveName: autosaveName), visibleCCKey(autosaveName: autosaveName), preferredPositionKey(autosaveName: autosaveName)].compactMap { key in
-                defaults.object(forKey: key).map { value in (key, value) }
-            })
-    }
-
-    static func restore(_ values: [String: Any], into defaults: UserDefaults = .standard) { values.forEach { key, value in defaults.set(value, forKey: key) } }
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct StatusItemPresentation: Equatable, Sendable {
     public enum Artwork: Equatable, Sendable {
         case image(NSImage)
@@ -75,23 +56,13 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor @Observable public final class StatusItemSession<Content: View>: NSObject, @MainActor NSStatusItemExpandedInterfaceDelegate {
-    // --- [STATE]
-
     private enum PrimaryAction {
         case panel(SurfacePanel<Content>)
         case menu(NSMenu)
         case action(@MainActor () -> Void)
     }
 
-    public var isPresented: Bool { panel?.isPresented == true }
-    public var isPinned: Bool {
-        get { panel?.isPinned == true }
-        set { panel?.isPinned = newValue }
-    }
-    public var isMenuTracking: Bool { !trackingMenus.isEmpty }
     public var isEnabled = true {
         didSet {
             switch isEnabled == oldValue ? nil : isEnabled {
@@ -102,15 +73,6 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
     }
 
     public var contextMenu: NSMenu? { didSet { statusItem?.button.map(updateAccessibilityActions) } }
-
-    private var panel: SurfacePanel<Content>? {
-        switch primaryAction {
-        case .panel(let panel): panel
-        case .menu, .action: nil
-        }
-    }
-
-    private var contextMenuVerticalOffset: CGFloat { panel?.theme.panels.contextMenuVerticalOffset ?? PanelMetrics.standard.contextMenuVerticalOffset }
 
     private var statusItem: NSStatusItem?
     private let autosaveName: String
@@ -127,8 +89,6 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
     @ObservationIgnored private var activeContextMenu: NSMenu?
     private var trackingMenus: Set<NSMenu> = []
     @ObservationIgnored private var presentationTask: Task<Void, Never>?
-
-    // --- [LIFECYCLE]
 
     private init(autosaveName: String, length: CGFloat, defaults: UserDefaults, presentation: (@MainActor () -> StatusItemPresentation)?, primaryAction: PrimaryAction, contextMenu: NSMenu? = nil) {
         self.autosaveName = autosaveName
@@ -170,6 +130,26 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
 
     isolated deinit { tearDownSession() }
 
+    public var isPresented: Bool { panel?.isPresented == true }
+    public var isPinned: Bool {
+        get { panel?.isPinned == true }
+        set { panel?.isPinned = newValue }
+    }
+    public var isMenuTracking: Bool { !trackingMenus.isEmpty }
+
+    private var panel: SurfacePanel<Content>? {
+        switch primaryAction {
+        case .panel(let panel): panel
+        case .menu, .action: nil
+        }
+    }
+
+    private var contextMenuVerticalOffset: CGFloat { panel?.theme.panels.contextMenuVerticalOffset ?? PanelMetrics.standard.contextMenuVerticalOffset }
+
+    private var itemFrame: CGRect? { statusItem?.button.flatMap { button in (unsafe button.window).map { window in window.convertToScreen(button.convert(button.bounds, to: nil)) } } }
+
+    // --- [LIFECYCLE]
+
     public func install(_ initialPresentation: StatusItemPresentation = .init(), accessibilityLabel: LocalizedStringResource? = nil, installsEditMenu: Bool = true) {
         switch statusItem {
         case .some: break
@@ -201,6 +181,34 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
             observeStatusWindow()
             panel?.prepare { [weak self] in self?.statusItem.flatMap { item in item.isVisible ? item.button : nil } }
         }
+    }
+
+    private func installMonitors() {
+        clickMonitor = .local(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            switch self {
+            case let session? where session.itemContains(event) && !Self.isPrimaryClick(event): return session.showContextMenu() ? nil : event
+            case let session?:
+                session.closePanel(for: event)
+                return event
+            case nil: return event
+            }
+        }
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(of: NSApplication.shared, for: NSApplication.WillTerminateMessage.self) { [weak self] _ in self?.tearDownSession() },
+            center.addObserver(for: NSMenu.DidBeginTrackingMessage.self) { [weak self] message in
+                switch self {
+                case let owner? where owner.isEnabled && (message.menu === owner.statusItem?.menu || message.menu === owner.activeContextMenu): owner.trackingMenus.insert(message.menu)
+                default: break
+                }
+            },
+            center.addObserver(for: NSMenu.DidEndTrackingMessage.self) { [weak self] message in
+                switch self {
+                case let owner? where owner.trackingMenus.contains(message.menu): owner.trackingMenus.remove(message.menu)
+                default: break
+                }
+            }
+        ]
     }
 
     public func tearDownSession() {
@@ -252,8 +260,6 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
         }
     }
 
-    public func updateContent(_ content: Content) { panel?.updateContent(content) }
-
     public func updateTheme(_ theme: Theme) { panel?.theme = theme }
 
     public func setHighlight(_ highlighted: Bool) { statusItem?.button?.highlight(highlighted) }
@@ -288,6 +294,8 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
     public func togglePanel() { isPresented ? dismissPanel() : showPanel() }
 
     public func dismissPanel(animated: Bool = true) { panel?.dismiss(reason: .programmatic, animated: animated) }
+
+    public func updateContent(_ content: Content) { panel?.updateContent(content) }
 
     private func showPanel(unattributedInput: FocusInputEvent) {
         switch panel {
@@ -420,42 +428,29 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
 
     private static func isPrimaryClick(_ event: NSEvent) -> Bool { event.type == .leftMouseDown && (!event.modifierFlags.contains(.control) || event.modifierFlags.contains(.command)) }
 
-    private var itemFrame: CGRect? { statusItem?.button.flatMap { button in (unsafe button.window).map { window in window.convertToScreen(button.convert(button.bounds, to: nil)) } } }
-
     private func itemContains(_ event: NSEvent) -> Bool {
         (event.window == nil || event.window === (unsafe statusItem?.button?.window)) && itemFrame?.contains(PanelPlacementResolver.pointerLocation(of: event)) == true
-    }
-
-    private func installMonitors() {
-        clickMonitor = .local(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
-            switch self {
-            case let session? where session.itemContains(event) && !Self.isPrimaryClick(event): return session.showContextMenu() ? nil : event
-            case let session?:
-                session.closePanel(for: event)
-                return event
-            case nil: return event
-            }
-        }
-        let center = NotificationCenter.default
-        observers = [
-            center.addObserver(of: NSApplication.shared, for: NSApplication.WillTerminateMessage.self) { [weak self] _ in self?.tearDownSession() },
-            center.addObserver(for: NSMenu.DidBeginTrackingMessage.self) { [weak self] message in
-                switch self {
-                case let owner? where owner.isEnabled && (message.menu === owner.statusItem?.menu || message.menu === owner.activeContextMenu): owner.trackingMenus.insert(message.menu)
-                default: break
-                }
-            },
-            center.addObserver(for: NSMenu.DidEndTrackingMessage.self) { [weak self] message in
-                switch self {
-                case let owner? where owner.trackingMenus.contains(message.menu): owner.trackingMenus.remove(message.menu)
-                default: break
-                }
-            }
-        ]
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+package enum StatusItemPreferenceKeys: Sendable {
+    public static func visibleKey(autosaveName: String) -> String { "NSStatusItem Visible \(autosaveName)" }
+
+    public static func visibleCCKey(autosaveName: String) -> String { "NSStatusItem VisibleCC \(autosaveName)" }
+
+    public static func preferredPositionKey(autosaveName: String) -> String { "NSStatusItem Preferred Position \(autosaveName)" }
+
+    public static func preservedValues(for autosaveName: String, in defaults: UserDefaults = .standard) -> [String: Any] {
+        Dictionary(
+            uniqueKeysWithValues: [visibleKey(autosaveName: autosaveName), visibleCCKey(autosaveName: autosaveName), preferredPositionKey(autosaveName: autosaveName)].compactMap { key in
+                defaults.object(forKey: key).map { value in (key, value) }
+            })
+    }
+
+    static func restore(_ values: [String: Any], into defaults: UserDefaults = .standard) { values.forEach { key, value in defaults.set(value, forKey: key) } }
+}
 
 package enum StatusItemVisibilityProbe: Sendable {
     public static let defaultMenuBarHeight: CGFloat = 24

@@ -9,8 +9,6 @@ public enum CycleTransition: String, Codable, Sendable {
     case restart
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct CycleKey<WindowID: Hashable & Sendable, CycleID: Hashable & Sendable>: Hashable, Sendable {
     public let windowID: WindowID
     public let cycleID: CycleID
@@ -21,8 +19,6 @@ public struct CycleKey<WindowID: Hashable & Sendable, CycleID: Hashable & Sendab
 extension CycleKey: Codable where WindowID: Codable, CycleID: Codable {}
 
 public struct CycleProgressStore<WindowID: Hashable & Sendable, CycleID: Hashable & Sendable, Step: Hashable & Sendable, Origin: Hashable & Sendable>: Hashable, Sendable {
-    // --- [TYPES]
-
     public struct Cursor: Hashable, Sendable {
         public let step: Step
         public let index: Int
@@ -31,14 +27,10 @@ public struct CycleProgressStore<WindowID: Hashable & Sendable, CycleID: Hashabl
         public init(step: Step, index: Int, origin: Origin? = nil) { (self.step, self.index, self.origin) = (step, index, origin) }
     }
 
-    // --- [PROPERTIES]
-
     public private(set) var cursors: [CycleKey<WindowID, CycleID>: Cursor]
     private var origins: [WindowID: Origin] = [:]
 
     public init(cursors: [CycleKey<WindowID, CycleID>: Cursor] = [:]) { self.cursors = cursors }
-
-    // --- [OPERATIONS]
 
     public consuming func stepping(_ key: CycleKey<WindowID, CycleID>, through steps: [Step], transition: CycleTransition = .advance, origin: Origin? = nil) -> (store: Self, step: Step?) {
         let cursor = cursors[key]

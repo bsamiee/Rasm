@@ -13,20 +13,6 @@ private struct AlignedColumnWidthsKey: PreferenceKey {
     static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) { value.merge(nextValue(), uniquingKeysWith: max) }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry fileprivate var alignedColumnWidths: [Int: CGFloat]? }
-
-extension View {
-    public func alignedColumn(_ column: Int, alignment: HorizontalAlignment = .leading, sizing: AlignedColumnSizing = .fit) -> some View {
-        modifier(AlignedColumnWidthReporter(column: column, alignment: alignment, sizing: sizing))
-    }
-
-    public func alignedColumnGroup() -> some View { modifier(AlignedColumnGroupModifier()) }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 private struct AlignedColumnGroupModifier: ViewModifier {
     @State private var widths: [Int: CGFloat] = [:]
 
@@ -62,4 +48,16 @@ private struct AlignedColumnWidthReporter: ViewModifier {
         case (.flexible, _?): content.frame(minWidth: width, maxWidth: .infinity, alignment: frameAlignment)
         }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry fileprivate var alignedColumnWidths: [Int: CGFloat]? }
+
+extension View {
+    public func alignedColumn(_ column: Int, alignment: HorizontalAlignment = .leading, sizing: AlignedColumnSizing = .fit) -> some View {
+        modifier(AlignedColumnWidthReporter(column: column, alignment: alignment, sizing: sizing))
+    }
+
+    public func alignedColumnGroup() -> some View { modifier(AlignedColumnGroupModifier()) }
 }

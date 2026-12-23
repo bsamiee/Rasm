@@ -3,7 +3,7 @@ public import CoreGraphics
 internal import Desktop
 internal import Encoding
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct WindowFrameCapabilities: Equatable, Sendable {
     public let canMove: Bool
@@ -11,26 +11,22 @@ public struct WindowFrameCapabilities: Equatable, Sendable {
 }
 
 public struct WindowFrameChange: Codable, Equatable, Sendable {
-    // --- [TYPES]
-
     public enum Outcome: Equatable, Sendable {
         case unchanged
         case applied
         case constrained
     }
 
-    // --- [PROPERTIES]
-
     public let windowID: CGWindowID
     public let previous: CGRect
     public let requested: CGRect
     public let achieved: CGRect
 
-    public var outcome: Outcome { achieved != requested ? .constrained : achieved == previous ? .unchanged : .applied }
-
     public init(windowID: CGWindowID, previous: CGRect, requested: CGRect, achieved: CGRect) {
         (self.windowID, self.previous, self.requested, self.achieved) = (windowID, previous, requested, achieved)
     }
+
+    public var outcome: Outcome { achieved != requested ? .constrained : achieved == previous ? .unchanged : .applied }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

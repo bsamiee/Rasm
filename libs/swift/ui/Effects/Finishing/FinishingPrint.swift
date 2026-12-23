@@ -5,7 +5,7 @@ public import ShadingLayout
 public import SwiftUI
 internal import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct FinishingStructureTensor: Equatable, Sendable {
     public let coherence: Float
@@ -33,53 +33,6 @@ public struct FinishingStructureTensor: Equatable, Sendable {
         )
     }
 }
-
-public struct FinishingHatchLayer: Equatable, Sendable {
-    public let angle: Angle
-    public let spacing: Float
-    public let length: Float
-    public let pressure: Float
-    public let onset: Float
-    public let softness: Float
-    public let jitter: Float
-
-    public init(angle: Angle, spacing: Float, length: Float, pressure: Float, onset: Float, softness: Float, jitter: Float) throws(RenderingError) {
-        try RenderingError.require(
-            angle.radians.isFinite && [spacing, length, pressure, softness].allSatisfy { value in value.isFinite && value > 0 } && onset.isFinite && jitter.isFinite, .parameters)
-        self.angle = angle
-        self.spacing = max(1, spacing)
-        self.length = length
-        self.pressure = pressure
-        self.onset = simd_clamp(onset, 0, 1)
-        self.softness = softness
-        self.jitter = simd_clamp(jitter, 0, 1)
-    }
-
-    fileprivate var record: HatchLayerRecord { HatchLayerRecord(angle: angle.turned, spacing: spacing, length: length, pressure: pressure, onset: onset, softness: softness, jitter: jitter) }
-}
-
-public struct FinishingInkPlate: Equatable, Sendable {
-    public let color: SIMD3<Float>
-    public let screen: HalftoneSpot
-    public let angle: Angle
-    public let spacing: Float
-    public let offset: SIMD2<Float>
-
-    public init(color: SIMD3<Float>, screen: HalftoneSpot, angle: Angle, spacing: Float, offset: SIMD2<Float> = .zero) throws(RenderingError) {
-        try RenderingError.require(color.isFinite && color.min() >= 0 && angle.radians.isFinite && spacing.isFinite && spacing > 0 && offset.x.isFinite && offset.y.isFinite, .parameters)
-        self.color = color
-        self.screen = screen
-        self.angle = angle
-        self.spacing = spacing
-        self.offset = offset
-    }
-
-    fileprivate var record: InkPlateRecord { InkPlateRecord(color: color, offset: offset, angle: angle.turned, spacing: spacing, screen: screen) }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-// --- [INK]
 
 public struct FinishingContours: ComputeEffect, Equatable {
     public let lineWidth: Float
@@ -123,6 +76,30 @@ public struct FinishingContours: ComputeEffect, Equatable {
     }
 }
 
+public struct FinishingHatchLayer: Equatable, Sendable {
+    public let angle: Angle
+    public let spacing: Float
+    public let length: Float
+    public let pressure: Float
+    public let onset: Float
+    public let softness: Float
+    public let jitter: Float
+
+    public init(angle: Angle, spacing: Float, length: Float, pressure: Float, onset: Float, softness: Float, jitter: Float) throws(RenderingError) {
+        try RenderingError.require(
+            angle.radians.isFinite && [spacing, length, pressure, softness].allSatisfy { value in value.isFinite && value > 0 } && onset.isFinite && jitter.isFinite, .parameters)
+        self.angle = angle
+        self.spacing = max(1, spacing)
+        self.length = length
+        self.pressure = pressure
+        self.onset = simd_clamp(onset, 0, 1)
+        self.softness = softness
+        self.jitter = simd_clamp(jitter, 0, 1)
+    }
+
+    fileprivate var record: HatchLayerRecord { HatchLayerRecord(angle: angle.turned, spacing: spacing, length: length, pressure: pressure, onset: onset, softness: softness, jitter: jitter) }
+}
+
 public struct FinishingHatching: ComputeEffect, Equatable {
     public let layers: [FinishingHatchLayer]
     public let fallbackAngle: Angle
@@ -163,6 +140,25 @@ public struct FinishingHatching: ComputeEffect, Equatable {
     }
 }
 
+public struct FinishingInkPlate: Equatable, Sendable {
+    public let color: SIMD3<Float>
+    public let screen: HalftoneSpot
+    public let angle: Angle
+    public let spacing: Float
+    public let offset: SIMD2<Float>
+
+    public init(color: SIMD3<Float>, screen: HalftoneSpot, angle: Angle, spacing: Float, offset: SIMD2<Float> = .zero) throws(RenderingError) {
+        try RenderingError.require(color.isFinite && color.min() >= 0 && angle.radians.isFinite && spacing.isFinite && spacing > 0 && offset.x.isFinite && offset.y.isFinite, .parameters)
+        self.color = color
+        self.screen = screen
+        self.angle = angle
+        self.spacing = spacing
+        self.offset = offset
+    }
+
+    fileprivate var record: InkPlateRecord { InkPlateRecord(color: color, offset: offset, angle: angle.turned, spacing: spacing, screen: screen) }
+}
+
 public struct FinishingSpotInk: ComputeEffect, Equatable {
     public let plates: [FinishingInkPlate]
     public let paper: SIMD3<Float>
@@ -200,8 +196,6 @@ public struct FinishingSpotInk: ComputeEffect, Equatable {
         try EffectLibrary.encode([EffectLibrary.pass("spot_ink", textures: [destination, source], buffers: [.value(record), .array(plates.map(\.record))])], into: &graph)
     }
 }
-
-// --- [WATERCOLOR]
 
 public struct FinishingWatercolor: ComputeEffect {
     public let paperHeight: any MTLTexture

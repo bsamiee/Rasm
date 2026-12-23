@@ -1,7 +1,7 @@
 public import CoreGraphics
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct IsolineBands: InlineSurfaceEffect {
     public let interval: Float

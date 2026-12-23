@@ -1,7 +1,7 @@
 internal import Encoding
 public import Foundation
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct Bookmark: Equatable, Sendable {
     public enum Access: Sendable {

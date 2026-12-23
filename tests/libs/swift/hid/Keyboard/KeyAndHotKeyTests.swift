@@ -6,7 +6,7 @@ import Testing
 
 @testable import Keyboard
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct KeyAndHotKeyTests {
     @Test func keyCodableRoundTripsSpecialCharacterAndRawKeyCode() throws {

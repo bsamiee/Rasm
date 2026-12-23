@@ -4,9 +4,10 @@ internal import Desktop
 internal import Interface
 internal import Keyboard
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension DesktopState {
+
     // --- [STEERING]
 
     mutating func steerRadial(_ phase: InputTriggerPhase, at location: CGPoint, movement: CGVector?, modifiers: Set<Modifier>) -> [DesktopEffect] {
@@ -30,7 +31,11 @@ extension DesktopState {
         }
     }
 
-    // --- [GESTURE]
+    private mutating func stepRadial(by delta: CGVector = .zero, rings: Int = 0) -> [DesktopEffect] {
+        interactionMode[case: \.radial].map { radial in showRadial(radial.steering(by: delta, rings: rings, metrics: policy.radialMetrics)) } ?? []
+    }
+
+    // --- [LIFECYCLE]
 
     private mutating func beginRadial(at cursor: CGPoint) -> [DesktopEffect] {
         display(containing: cursor).map { (display: DisplayFrame) -> [DesktopEffect] in
@@ -75,10 +80,6 @@ extension DesktopState {
     }
 
     // --- [SELECTION]
-
-    private mutating func stepRadial(by delta: CGVector = .zero, rings: Int = 0) -> [DesktopEffect] {
-        interactionMode[case: \.radial].map { radial in showRadial(radial.steering(by: delta, rings: rings, metrics: policy.radialMetrics)) } ?? []
-    }
 
     mutating func showRadial(_ radial: RadialState) -> [DesktopEffect] {
         interactionMode = .radial(radial)

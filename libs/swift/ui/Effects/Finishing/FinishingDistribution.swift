@@ -4,15 +4,15 @@ public import Rendering
 public import SwiftUI
 internal import simd
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct FinishingColorMatch: ComputeEffect {
     public struct Configuration: Equatable, Sendable {
+        public static let standard = Self()
+
         public let histogramBins: Int
         public let maxSampleExtent: Int
         public let adaptation: Float
-
-        public static let standard = Self()
 
         public init(histogramBins: Int = 128, maxSampleExtent: Int = 64, adaptation: Float = 0.75) {
             self.histogramBins = max(2, histogramBins)
@@ -24,15 +24,12 @@ public struct FinishingColorMatch: ComputeEffect {
     public let lattice: any MTLTexture
     public let strength: Float
     public let protection: (any MTLTexture)?
-    public var size: Int { lattice.width }
 
     private init(lattice: any MTLTexture, strength: Float, protection: (any MTLTexture)?) {
         self.lattice = lattice
         self.strength = strength.isFinite ? simd_clamp(strength, 0, 1) : 1
         self.protection = protection
     }
-
-    public func applied(strength: Float, protection: (any MTLTexture)? = nil) -> Self { Self(lattice: lattice, strength: strength, protection: protection) }
 
     public static func fit(
         source: any MTLTexture, reference: any MTLTexture, rounds: UInt8, size: UInt8, session: ComputeEffectSession, into graph: inout PassGraph, seed: UInt32 = 0,
@@ -82,6 +79,10 @@ public struct FinishingColorMatch: ComputeEffect {
         return Self(lattice: lattice, strength: 1, protection: nil)
     }
 
+    public var size: Int { lattice.width }
+
+    public func applied(strength: Float, protection: (any MTLTexture)? = nil) -> Self { Self(lattice: lattice, strength: strength, protection: protection) }
+
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
@@ -105,8 +106,6 @@ public struct FinishingStipple: ComputeEffect, Equatable {
     public let densityPower: Float
     public let faintDotThreshold: Float
 
-    public var authoredColors: Set<Color> { [ink, paper] }
-
     public init(
         dotCount: Int, radius: ClosedRange<Float>, rounds: UInt8, ink: Color, paper: Color, seed: UInt32 = 0, jitter: Float = 0.7, relaxation: Float = 0.85, densityPower: Float = 1,
         faintDotThreshold: Float = 0.12
@@ -124,6 +123,8 @@ public struct FinishingStipple: ComputeEffect, Equatable {
         self.densityPower = densityPower
         self.faintDotThreshold = faintDotThreshold
     }
+
+    public var authoredColors: Set<Color> { [ink, paper] }
 
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph

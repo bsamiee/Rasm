@@ -39,8 +39,6 @@ extension DrawnEffect {
     { try draw(in: context.size(of: destination), context: context, budget: budget).encode(source: source, destination: destination, context: context, into: &graph, image: image) }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct EffectDraw: Sendable {
     private enum Unchanged: String, EffectFunction {
         case unchanged
@@ -78,11 +76,13 @@ public struct EffectDraw: Sendable {
         self.limit = limit
     }
 
+    private var shareImage: Bool { images.dropFirst().allSatisfy { $0 == images.first } }
+
     internal func limited(by limit: EffectLimit, at time: Double) -> Self {
         Self(function: function, record: record, colors: colors, images: images, reach: reach, limit: (limit.record(at: time), limit.coverage.picture?.image))
     }
 
-    // --- [VIEWS]
+    // --- [DRAWING]
 
     internal var shader: Shader {
         let palette = Self.destinationColorProbes + colors.map(EffectContext.color(inLinearDisplayP3:))
@@ -98,8 +98,6 @@ public struct EffectDraw: Sendable {
         return shader
     }
 
-    private var shareImage: Bool { images.dropFirst().allSatisfy { $0 == images.first } }
-
     public var inline: InlinePass {
         switch (function.usage, reach.width.isFinite && reach.height.isFinite && shareImage && (images.isEmpty || limit?.image == nil || images.first == limit?.image)) {
         case (_, false): .disabled
@@ -108,7 +106,7 @@ public struct EffectDraw: Sendable {
         }
     }
 
-    // --- [TEXTURES]
+    // --- [ENCODING]
 
     internal static func stored(_ color: SIMD4<Float>, in context: EffectContext, for format: MTLPixelFormat) -> SIMD4<Float> {
         let converted = EffectContext.convertLinearDisplayP3(color, to: context.destination.stored(in: format))

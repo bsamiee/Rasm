@@ -13,17 +13,13 @@ internal import Rendering
 @unsafe @preconcurrency internal import ScreenCaptureKit
 internal import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct CapturePlan: Sendable {
-    // --- [TYPES]
-
     enum Content: Sendable {
         case backingStore(CGWindowID)
         case regions([(filter: SCContentFilter, frame: CGRect)], fallbackDisplays: [SCDisplay] = [])
     }
-
-    // --- [PROPERTIES]
 
     static let imagingQueue: ImagingQueue? = MTLCreateSystemDefaultDevice().flatMap { device in
         Result { () throws(RenderingError) in try ImagingQueue(device: device, pressurePolicy: .automatic) }[case: \.success]
@@ -36,8 +32,6 @@ struct CapturePlan: Sendable {
     let connection: ServerConnection
     let ownerPID: pid_t
     let backingStoreWindow: CGWindowID?
-
-    // --- [OPERATIONS]
 
     static func shareable(onScreenWindowsOnly: Bool = true) async throws(AutomationError) -> SCShareableContent {
         try AutomationError.checkCancellation()

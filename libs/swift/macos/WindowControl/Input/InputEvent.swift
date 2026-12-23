@@ -25,21 +25,6 @@ enum SwitcherKeyEvent: Hashable, Sendable {
     case cancel(SwitcherHold)
 }
 
-extension SystemWindowCommand {
-    var switcherShortcut: (key: Character, modifiers: Set<Modifier>) {
-        switch self {
-        case .close: ("w", [.command])
-        case .minimize: ("m", [.command])
-        case .minimizeOthers: ("m", [.command, .option])
-        case .fullscreen: ("f", [.command])
-        case .hide: ("h", [.command])
-        case .quit: ("q", [.command])
-        }
-    }
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 struct SwitcherHold: Hashable, Sendable {
     let bindingID: UUID
     let shortcut: SystemShortcut
@@ -122,4 +107,19 @@ struct DragHoverEvent: Hashable, Sendable {
     case trackpadGesture(TrackpadGestureEvent)
     case dragHover(DragHoverEvent)
     case pointerMoved(location: CGPoint, timestamp: Duration)
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension SystemWindowCommand {
+    var switcherShortcut: (key: Character, modifiers: Set<Modifier>) {
+        switch self {
+        case .close: ("w", [.command])
+        case .minimize: ("m", [.command])
+        case .minimizeOthers: ("m", [.command, .option])
+        case .fullscreen: ("f", [.command])
+        case .hide: ("h", [.command])
+        case .quit: ("q", [.command])
+        }
+    }
 }

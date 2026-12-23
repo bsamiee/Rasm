@@ -9,11 +9,9 @@ internal import RegexBuilder
 internal import Tagged
 internal import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct InterfaceTree: Encodable, Sendable {
-    // --- [TYPES]
-
     @TaggedDecodable public enum ReadScope: Sendable {
         case application
         case container(ref: Int)
@@ -98,8 +96,6 @@ public struct InterfaceTree: Encodable, Sendable {
         case pointer
     }
 
-    // --- [PROPERTIES]
-
     public let sequence: Int
     public let containers: [Container]
     let located: [Int: AccessibilityElement.ID]
@@ -107,8 +103,6 @@ public struct InterfaceTree: Encodable, Sendable {
     var pointer: Pointer?
 
     public var controls: [Control] { containers.flatMap(\.controls) }
-
-    // --- [OPERATIONS]
 
     public func encode(to encoder: any Encoder) throws(EncodingError) {
         try EncodingError.converting(self, at: encoder.codingPath) {
@@ -120,8 +114,6 @@ public struct InterfaceTree: Encodable, Sendable {
         }
     }
 }
-
-// --- [INITIALIZATION] ------------------------------------------------------------------
 
 extension InterfaceTree {
     init(_ snapshot: AccessibilitySnapshot, sequence: Int, locale: Locale = .autoupdatingCurrent, pointer: Pointer? = nil, windowFrameTolerance: CGFloat = 2, ref intern: (Locator) -> Int) {

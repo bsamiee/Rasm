@@ -8,7 +8,7 @@ internal import Testing
 
 @testable internal import Interface
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private enum FormField: Hashable, Sendable {
     case name
@@ -33,7 +33,7 @@ private struct SampleRecord: Sendable {
     let archived: Bool
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct InputValidationAndFilteringTests {
     @Test func fieldValidationMergingAndRuleCombinatorsFollowPrecedence() {

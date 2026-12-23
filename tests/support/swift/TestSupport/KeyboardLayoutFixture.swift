@@ -3,6 +3,8 @@ internal import Carbon.HIToolbox
 internal import CoreServices.CarbonCore
 package import Foundation
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 package struct KeyboardLayoutFixture: Sendable {
     private enum Table: UInt8, CaseIterable, Sendable {
         case base
@@ -61,13 +63,6 @@ package struct KeyboardLayoutFixture: Sendable {
 
     package let data: Data
     private let damage: [(field: String, edit: (offset: Int, replacement: [UInt8]))]
-
-    package var corruptions: [(field: String, data: Data)] {
-        damage.map { field, edit in
-            let remaining = data.dropFirst(edit.offset + edit.replacement.count)
-            return (field, Data([data.prefix(edit.offset), Data(edit.replacement), remaining].joined()))
-        }
-    }
 
     package static let ansi: Self = {
         let mappings = rows.flatMap { row in
@@ -176,6 +171,13 @@ package struct KeyboardLayoutFixture: Sendable {
         ]
         return Self(data: data, damage: damage)
     }()
+
+    package var corruptions: [(field: String, data: Data)] {
+        damage.map { field, edit in
+            let remaining = data.dropFirst(edit.offset + edit.replacement.count)
+            return (field, Data([data.prefix(edit.offset), Data(edit.replacement), remaining].joined()))
+        }
+    }
 
     private static func position<Header, Field>(_ field: KeyPath<Header, Field>, at address: Int = 0) -> Int {
         switch MemoryLayout<Header>.offset(of: field) {

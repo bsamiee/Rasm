@@ -2,7 +2,7 @@
 public import Rendering
 internal import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct CubicTube: Equatable, Sendable {
     public var start: SIMD4<Float>
@@ -22,14 +22,10 @@ public struct CubicTube: Equatable, Sendable {
     fileprivate var controls: [SIMD4<Float>] { [start, startHandle, endHandle, end] }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public struct CurveTubeScene: Sendable {
     private let acceleration: any MTLAccelerationStructure
     private let points: any MTLBuffer
     private let colors: any MTLBuffer
-
-    // --- [BUILD]
 
     public static func build(_ curves: [CubicTube], using renderer: Renderer) async throws(RenderingError) -> Self {
         let device = renderer.device
@@ -58,8 +54,6 @@ public struct CurveTubeScene: Sendable {
         acceleration.label = "Curve.AccelerationStructure"
         return Self(acceleration: acceleration, points: points, colors: colors)
     }
-
-    // --- [TRACE]
 
     public func encode(
         origins: any MTLTexture, directions: any MTLTexture, destination: any MTLTexture, distances: ClosedRange<Float>, light: SIMD3<Float>, into graph: inout PassGraph, ambient: Float = 0.28

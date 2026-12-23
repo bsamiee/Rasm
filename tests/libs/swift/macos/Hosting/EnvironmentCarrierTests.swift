@@ -4,13 +4,13 @@ internal import InMemoryTracing
 internal import Instrumentation
 internal import Testing
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private let variables: [(key: String, variable: String)] = [
     (key: "traceparent", variable: "TRACEPARENT"), (key: "x-b3-traceid", variable: "X_B3_TRACEID"), (key: "2fa", variable: "_2FA"), (key: "", variable: "_")
 ]
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct EnvironmentCarrierTests {
     @Test func carriesASpanContextToAChildProcessEnvironmentAndBack() {

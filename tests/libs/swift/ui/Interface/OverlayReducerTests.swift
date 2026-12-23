@@ -11,7 +11,9 @@ internal import Testing
 
 @testable import Interface
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [PRIORITY]
 
 @Test func transientOverlaysRemainAboveBlockingSurfaces() {
     #expect(OverlayLane.toast.defaultBand > OverlayLane.sheet.defaultBand)
@@ -21,6 +23,71 @@ internal import Testing
     #expect(OverlayBand.tooltip > .hud)
     #expect(OverlayBand.notch > .tooltip)
 }
+
+@MainActor @Test func surfaceLeaseBlocksLowerPriorityAndPromotesOnRelease() async {
+    let controller = OverlayController(panelHost: .headless())
+    controller.attach(UUID(), active: true)
+
+    var lease: SurfaceLease? = controller.acquireSurfaceLease(lane: .hud, priority: 10)
+    let low = controller.present(OverlayDescriptor(lane: .hud, priority: 5, interaction: .passive)) { Text("Low") }
+    let high = controller.present(OverlayDescriptor(lane: .hud, priority: 10, interaction: .passive)) { Text("High") }
+
+    expectNoDifference(low.state, .queued)
+    expectNoDifference(high.state, .presented)
+
+    high.dismiss()
+    expectNoDifference(low.state, .queued)
+
+    lease.take()?.release()
+    expectNoDifference(low.state, .presented)
+
+    let blocked: OverlayHandle<Void>
+    do {
+        let ephemeral = controller.acquireSurfaceLease(lane: .notch, priority: 9)
+        blocked = controller.present(OverlayDescriptor(lane: .notch, priority: 5, interaction: .passive)) { Text("Blocked") }
+        expectNoDifference(blocked.state, .queued)
+        _ = ephemeral
+    }
+    await Task.yield()
+    expectNoDifference(blocked.state, .presented)
+}
+
+@MainActor @Test func priorityClaimsPreemptsLowerPriorityActiveEntry() {
+    let controller = OverlayController(panelHost: .headless())
+    controller.attach(UUID(), active: true)
+
+    let low = controller.present(OverlayDescriptor(lane: .toast, priority: 1, queue: .priorityClaims(capacity: 1))) { Text("Low") }
+    expectNoDifference(low.state, .presenting)
+
+    let high = controller.present(OverlayDescriptor(lane: .toast, priority: 10, queue: .priorityClaims(capacity: 1))) { Text("High") }
+    expectNoDifference(low.state, .finished(.replaced))
+    expectNoDifference(high.state, .presenting)
+}
+
+@MainActor @Test func priorityClaimsRespectsRefillDelayBeforePreemption() async {
+    let clock = TestClock()
+    let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
+    controller.attach(UUID(), active: true)
+    let queue: OverlayQueue = .priorityClaims(capacity: 2)
+
+    let first = controller.present(OverlayDescriptor(lane: .toast, priority: 5, refillDelay: .milliseconds(250), queue: queue)) { Text("First") }
+    let second = controller.present(OverlayDescriptor(lane: .toast, priority: 1, queue: queue)) { Text("Second") }
+    let waitingLow = controller.present(OverlayDescriptor(lane: .toast, priority: 0, queue: queue)) { Text("Waiting") }
+    expectNoDifference(waitingLow.state, .queued)
+
+    first.dismiss()
+    let third = controller.present(OverlayDescriptor(lane: .toast, priority: 100, queue: queue)) { Text("Third") }
+    expectNoDifference(third.state, .queued)
+    expectNoDifference(second.state, .presenting)
+
+    await clock.advance(by: .milliseconds(249))
+    expectNoDifference(third.state, .queued)
+
+    await clock.advance(by: .milliseconds(1))
+    expectNoDifference(third.state, .presenting)
+}
+
+// --- [DISMISSAL]
 
 @Test func overlayGestureEvaluatesDragAndWheelDismissWithAbandonedGestureReset() throws {
     let gestures = (OverlayGesture.dragDismiss(edge: .bottom, threshold: 40), OverlayGesture.dragDismiss(edge: .leading, threshold: 30), OverlayGesture.wheelDismiss(axis: .vertical, threshold: 44))
@@ -99,6 +166,61 @@ internal import Testing
     expectNoDifference(handle.state, .dismissing(.dismissed))
 }
 
+@MainActor @Test func presentationContextPassesGestureReasonToTheControllerVeto() async throws {
+    let clock = TestClock()
+    let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
+    let mountID = UUID()
+    controller.attach(mountID, active: true)
+    let reasons = Mutex<[OverlayCloseReason]>([])
+    let handle = controller.present(
+        OverlayDescriptor(
+            lane: .drawer,
+            closeVeto: { reason in
+                reasons.withLock { recorded in recorded.append(reason) }
+                return .refuse
+            })
+    ) { Text("Drawer") }
+    let foundEntry = controller.entry(for: handle.id)
+    let entry = try #require(foundEntry)
+    controller.install(entry, mountID: mountID)
+    controller.didPresent(entry, mountID: mountID)
+    let foundContext = controller.entry(for: handle.id)?.context
+    let context = try #require(foundContext)
+
+    context.dismiss(reason: .gesture)
+    expectNoDifference(handle.state, .awaitingCloseVeto(.gesture))
+    await clock.advance(by: .zero)
+
+    let recordedReasons = reasons.withLock { $0 }
+    expectNoDifference(recordedReasons, [.gesture])
+    expectNoDifference(handle.state, .presented)
+}
+
+@MainActor @Test func allowsInteractiveDismissalFalseBlocksEscapeAndBackdropTap() throws {
+    let controller = OverlayController(panelHost: .headless())
+    let mountID = UUID()
+    controller.attach(mountID, active: true)
+
+    let handle = controller.present(OverlayDescriptor(lane: .dialog, interaction: .modal(), allowsInteractiveDismissal: false, requiresTwoStageEscape: true)) { Text("Locked") }
+    let lookedUpEntry = controller.entry(for: handle.id)
+    let entry = try #require(lookedUpEntry)
+    controller.install(entry, mountID: mountID)
+    controller.didPresent(entry, mountID: mountID)
+
+    controller.handleEscape(mountID: mountID)
+    expectNoDifference(handle.state, .presented)
+    expectNoDifference(controller.entry(for: handle.id)?.context.isEscapeArmed, false)
+
+    controller.exit(entry, mountID: mountID, reason: .backdropTap)
+    controller.dismiss(id: handle.id, reason: .backdropTap)
+    expectNoDifference(handle.state, .presented)
+
+    handle.dismiss()
+    expectNoDifference(handle.state, .dismissing(.dismissed))
+}
+
+// --- [PANEL_HOSTS]
+
 @MainActor @Test func headlessPanelHostRoutesPanelAndNotchBackendsAndRePresentsOnVetoRefusal() async {
     let clock = TestClock()
     let presented = Mutex<[(UUID, PanelArchetype)]>([])
@@ -153,75 +275,7 @@ internal import Testing
     expectNoDifference(handle.state, .finished(.dismissed))
 }
 
-@MainActor @Test func presentationContextPassesGestureReasonToTheControllerVeto() async throws {
-    let clock = TestClock()
-    let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
-    let mountID = UUID()
-    controller.attach(mountID, active: true)
-    let reasons = Mutex<[OverlayCloseReason]>([])
-    let handle = controller.present(
-        OverlayDescriptor(
-            lane: .drawer,
-            closeVeto: { reason in
-                reasons.withLock { recorded in recorded.append(reason) }
-                return .refuse
-            })
-    ) { Text("Drawer") }
-    let foundEntry = controller.entry(for: handle.id)
-    let entry = try #require(foundEntry)
-    controller.install(entry, mountID: mountID)
-    controller.didPresent(entry, mountID: mountID)
-    let foundContext = controller.entry(for: handle.id)?.context
-    let context = try #require(foundContext)
-
-    context.dismiss(reason: .gesture)
-    expectNoDifference(handle.state, .awaitingCloseVeto(.gesture))
-    await clock.advance(by: .zero)
-
-    let recordedReasons = reasons.withLock { $0 }
-    expectNoDifference(recordedReasons, [.gesture])
-    expectNoDifference(handle.state, .presented)
-}
-
-@MainActor @Test func surfaceLeaseBlocksLowerPriorityAndPromotesOnRelease() async {
-    let controller = OverlayController(panelHost: .headless())
-    controller.attach(UUID(), active: true)
-
-    var lease: SurfaceLease? = controller.acquireSurfaceLease(lane: .hud, priority: 10)
-    let low = controller.present(OverlayDescriptor(lane: .hud, priority: 5, interaction: .passive)) { Text("Low") }
-    let high = controller.present(OverlayDescriptor(lane: .hud, priority: 10, interaction: .passive)) { Text("High") }
-
-    expectNoDifference(low.state, .queued)
-    expectNoDifference(high.state, .presented)
-
-    high.dismiss()
-    expectNoDifference(low.state, .queued)
-
-    lease.take()?.release()
-    expectNoDifference(low.state, .presented)
-
-    let blocked: OverlayHandle<Void>
-    do {
-        let ephemeral = controller.acquireSurfaceLease(lane: .notch, priority: 9)
-        blocked = controller.present(OverlayDescriptor(lane: .notch, priority: 5, interaction: .passive)) { Text("Blocked") }
-        expectNoDifference(blocked.state, .queued)
-        _ = ephemeral
-    }
-    await Task.yield()
-    expectNoDifference(blocked.state, .presented)
-}
-
-@MainActor @Test func priorityClaimsPreemptsLowerPriorityActiveEntry() {
-    let controller = OverlayController(panelHost: .headless())
-    controller.attach(UUID(), active: true)
-
-    let low = controller.present(OverlayDescriptor(lane: .toast, priority: 1, queue: .priorityClaims(capacity: 1))) { Text("Low") }
-    expectNoDifference(low.state, .presenting)
-
-    let high = controller.present(OverlayDescriptor(lane: .toast, priority: 10, queue: .priorityClaims(capacity: 1))) { Text("High") }
-    expectNoDifference(low.state, .finished(.replaced))
-    expectNoDifference(high.state, .presenting)
-}
+// --- [TIMING]
 
 @MainActor @Test func delayAndDebounceRespectTestClockAndSuspendTimeoutOnHoverAndSleep() async throws {
     let clock = TestClock()
@@ -294,6 +348,8 @@ internal import Testing
     expectNoDifference(handle.state, .dismissing(.timedOut))
 }
 
+// --- [OBSERVATION]
+
 @MainActor @Test func perLaneObservationIsolatesUnrelatedLanes() {
     let controller = OverlayController(panelHost: .headless())
     controller.attach(UUID(), active: true)
@@ -314,6 +370,45 @@ internal import Testing
     #expect(didChangeAfterToast)
 }
 
+@MainActor @Test func bandObservationAndDisarmEscapeAndCanvasClipWorkDeterministically() throws {
+    let controller = OverlayController(panelHost: .headless())
+    let mountID = UUID()
+    controller.attach(mountID, active: true)
+
+    let toastBandChanged = Atomic(false)
+    withObservationTracking {
+        _ = controller.entries(in: .toast)
+    } onChange: {
+        toastBandChanged.store(true, ordering: .relaxed)
+    }
+
+    _ = controller.present(OverlayDescriptor(lane: .hud, interaction: .passive)) { Text("HUD") }
+    let ignoredHUDChange = !toastBandChanged.load(ordering: .relaxed)
+    #expect(ignoredHUDChange)
+
+    let handle = controller.present(OverlayDescriptor(lane: .toast, requiresTwoStageEscape: true)) { Text("Toast") }
+    let lookedUpEntry = controller.entry(for: handle.id)
+    let entry = try #require(lookedUpEntry)
+    controller.install(entry, mountID: mountID)
+    controller.didPresent(entry, mountID: mountID)
+    let observedToastBandChange = toastBandChanged.load(ordering: .relaxed)
+    #expect(observedToastBandChange)
+
+    controller.handleEscape(mountID: mountID)
+    expectNoDifference(controller.entry(for: handle.id)?.context.isEscapeArmed, true)
+    controller.entry(for: handle.id)?.context.disarmEscape()
+    expectNoDifference(controller.entry(for: handle.id)?.context.isEscapeArmed, false)
+
+    let clampedSize = OverlayCanvasClip.clamp(CGSize(width: -5, height: 100_000))
+    let clampedInfinity = OverlayCanvasClip.clamp(CGSize(width: CGFloat.infinity, height: CGFloat.nan))
+    let clampedValue = OverlayCanvasClip.clamp(100_000 as CGFloat?)
+    let clampedNil = OverlayCanvasClip.clamp(nil as CGFloat?)
+    expectNoDifference(clampedSize, CGSize(width: 0, height: OverlayCanvasClip.maximumExtent))
+    expectNoDifference(clampedInfinity, CGSize(width: OverlayCanvasClip.maximumExtent, height: OverlayCanvasClip.maximumExtent))
+    expectNoDifference(clampedValue, OverlayCanvasClip.maximumExtent)
+    expectNoDifference(clampedNil, 0)
+}
+
 @MainActor @Test func presentResultCompletesWithTypedOutputAndPublishesSnapshot() async throws {
     let clock = TestClock()
     let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
@@ -326,52 +421,6 @@ internal import Testing
     handle.complete(42)
     let outcome = try await handle.waitUntilFinished()
     expectNoDifference(outcome, .completed(42))
-}
-
-@MainActor @Test func allowsInteractiveDismissalFalseBlocksEscapeAndBackdropTap() throws {
-    let controller = OverlayController(panelHost: .headless())
-    let mountID = UUID()
-    controller.attach(mountID, active: true)
-
-    let handle = controller.present(OverlayDescriptor(lane: .dialog, interaction: .modal(), allowsInteractiveDismissal: false, requiresTwoStageEscape: true)) { Text("Locked") }
-    let lookedUpEntry = controller.entry(for: handle.id)
-    let entry = try #require(lookedUpEntry)
-    controller.install(entry, mountID: mountID)
-    controller.didPresent(entry, mountID: mountID)
-
-    controller.handleEscape(mountID: mountID)
-    expectNoDifference(handle.state, .presented)
-    expectNoDifference(controller.entry(for: handle.id)?.context.isEscapeArmed, false)
-
-    controller.exit(entry, mountID: mountID, reason: .backdropTap)
-    controller.dismiss(id: handle.id, reason: .backdropTap)
-    expectNoDifference(handle.state, .presented)
-
-    handle.dismiss()
-    expectNoDifference(handle.state, .dismissing(.dismissed))
-}
-
-@MainActor @Test func priorityClaimsRespectsRefillDelayBeforePreemption() async {
-    let clock = TestClock()
-    let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
-    controller.attach(UUID(), active: true)
-    let queue: OverlayQueue = .priorityClaims(capacity: 2)
-
-    let first = controller.present(OverlayDescriptor(lane: .toast, priority: 5, refillDelay: .milliseconds(250), queue: queue)) { Text("First") }
-    let second = controller.present(OverlayDescriptor(lane: .toast, priority: 1, queue: queue)) { Text("Second") }
-    let waitingLow = controller.present(OverlayDescriptor(lane: .toast, priority: 0, queue: queue)) { Text("Waiting") }
-    expectNoDifference(waitingLow.state, .queued)
-
-    first.dismiss()
-    let third = controller.present(OverlayDescriptor(lane: .toast, priority: 100, queue: queue)) { Text("Third") }
-    expectNoDifference(third.state, .queued)
-    expectNoDifference(second.state, .presenting)
-
-    await clock.advance(by: .milliseconds(249))
-    expectNoDifference(third.state, .queued)
-
-    await clock.advance(by: .milliseconds(1))
-    expectNoDifference(third.state, .presenting)
 }
 
 @MainActor @Test func controllerEventsTracksVetoAndSuppressesPostInvalidateLeaseRelease() async throws {
@@ -419,43 +468,4 @@ internal import Testing
     #expect(hasAllowedVeto)
     #expect(hasInvalidated)
     #expect(!hasLeaseReleased)
-}
-
-@MainActor @Test func bandObservationAndDisarmEscapeAndCanvasClipWorkDeterministically() throws {
-    let controller = OverlayController(panelHost: .headless())
-    let mountID = UUID()
-    controller.attach(mountID, active: true)
-
-    let toastBandChanged = Atomic(false)
-    withObservationTracking {
-        _ = controller.entries(in: .toast)
-    } onChange: {
-        toastBandChanged.store(true, ordering: .relaxed)
-    }
-
-    _ = controller.present(OverlayDescriptor(lane: .hud, interaction: .passive)) { Text("HUD") }
-    let ignoredHUDChange = !toastBandChanged.load(ordering: .relaxed)
-    #expect(ignoredHUDChange)
-
-    let handle = controller.present(OverlayDescriptor(lane: .toast, requiresTwoStageEscape: true)) { Text("Toast") }
-    let lookedUpEntry = controller.entry(for: handle.id)
-    let entry = try #require(lookedUpEntry)
-    controller.install(entry, mountID: mountID)
-    controller.didPresent(entry, mountID: mountID)
-    let observedToastBandChange = toastBandChanged.load(ordering: .relaxed)
-    #expect(observedToastBandChange)
-
-    controller.handleEscape(mountID: mountID)
-    expectNoDifference(controller.entry(for: handle.id)?.context.isEscapeArmed, true)
-    controller.entry(for: handle.id)?.context.disarmEscape()
-    expectNoDifference(controller.entry(for: handle.id)?.context.isEscapeArmed, false)
-
-    let clampedSize = OverlayCanvasClip.clamp(CGSize(width: -5, height: 100_000))
-    let clampedInfinity = OverlayCanvasClip.clamp(CGSize(width: CGFloat.infinity, height: CGFloat.nan))
-    let clampedValue = OverlayCanvasClip.clamp(100_000 as CGFloat?)
-    let clampedNil = OverlayCanvasClip.clamp(nil as CGFloat?)
-    expectNoDifference(clampedSize, CGSize(width: 0, height: OverlayCanvasClip.maximumExtent))
-    expectNoDifference(clampedInfinity, CGSize(width: OverlayCanvasClip.maximumExtent, height: OverlayCanvasClip.maximumExtent))
-    expectNoDifference(clampedValue, OverlayCanvasClip.maximumExtent)
-    expectNoDifference(clampedNil, 0)
 }

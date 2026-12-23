@@ -9,7 +9,7 @@ internal import Testing
 
 @testable internal import Interface
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private struct SampleCard: Identifiable, Equatable, Sendable {
     let id: Int
@@ -23,7 +23,7 @@ private struct ListItem: Identifiable, Equatable, Sendable {
     let keywords: [String]
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct CollectionsTests {
     @Test func boardSnapshotRejectsDuplicateColumnsAndCards() {

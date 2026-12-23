@@ -4,7 +4,7 @@ public import Foundation
 internal import Rendering
 internal import Synchronization
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct GPUCircuitBreaker: Equatable, Sendable {
     public enum Phase: Equatable, Sendable {
@@ -85,6 +85,8 @@ struct SurfaceRenderClock: Sendable {
         return lastSubmission.map { previous in presentation - previous + tolerance >= interval } ?? true
     }
 
+    func admits(_ tick: SurfaceTick, configuration: MetalSurfaceConfiguration) -> Bool { admits(presentation: tick.presentation, configuration: configuration) }
+
     func advancing(
         presentation: CFTimeInterval, deadline: CFTimeInterval?, context: EffectContext, configuration: MetalSurfaceConfiguration, budget: EffectBudget, nominalInterval: TimeInterval? = nil
     ) -> (clock: Self, context: EffectContext) {
@@ -97,8 +99,6 @@ struct SurfaceRenderClock: Sendable {
         let timing = EffectContext.FrameTiming(presentationTimestamp: presentation, submissionDeadline: deadline, elapsed: step, nominalInterval: nominalInterval)
         return (clock, context.withTime(clock.elapsed, destination: configuration.attachmentColorSpace, frameTiming: timing))
     }
-
-    func admits(_ tick: SurfaceTick, configuration: MetalSurfaceConfiguration) -> Bool { admits(presentation: tick.presentation, configuration: configuration) }
 
     func advancing(
         to tick: SurfaceTick, context: EffectContext, configuration: MetalSurfaceConfiguration, budget: EffectBudget, nominalInterval: TimeInterval? = nil
@@ -152,6 +152,25 @@ struct SurfaceTick: Sendable {
     }
 }
 
+final class SurfaceAttempt: Sendable {
+    let generation: UInt64
+    let revision: UInt64
+    private let invalidated = Atomic(false)
+
+    init(generation: UInt64, revision: UInt64) { (self.generation, self.revision) = (generation, revision) }
+
+    var isValid: Bool { !invalidated.load(ordering: .acquiring) }
+
+    func invalidate() { invalidated.store(true, ordering: .releasing) }
+
+    func validate(_ tick: SurfaceTick, for presentation: MetalSurfaceConfiguration.Presentation, requests: SurfacePresentationRequests) throws(RenderingError) {
+        switch tick.deadline {
+        case let deadline where deadline > CACurrentMediaTime() && isValid && !Task.isCancelled && requests.needsFrame(for: presentation): ()
+        default: throw .init(.cancelled)
+        }
+    }
+}
+
 struct SurfaceDemand: Sendable {
     private(set) var revision: UInt64 = 0
     private var accepted: SurfaceAttempt?
@@ -171,35 +190,6 @@ struct SurfaceDemand: Sendable {
             accepted = nil
             return true
         case false: return false
-        }
-    }
-}
-
-struct SurfaceCompletion: Sendable {
-    let ticket: GPUSubmission
-    let ring: FrameRing
-    let session: ComputeEffectSession?
-    let attempt: SurfaceAttempt
-    let available: TimeInterval
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-final class SurfaceAttempt: Sendable {
-    let generation: UInt64
-    let revision: UInt64
-    private let invalidated = Atomic(false)
-
-    init(generation: UInt64, revision: UInt64) { (self.generation, self.revision) = (generation, revision) }
-
-    func invalidate() { invalidated.store(true, ordering: .releasing) }
-
-    var isValid: Bool { !invalidated.load(ordering: .acquiring) }
-
-    func validate(_ tick: SurfaceTick, for presentation: MetalSurfaceConfiguration.Presentation, requests: SurfacePresentationRequests) throws(RenderingError) {
-        switch tick.deadline {
-        case let deadline where deadline > CACurrentMediaTime() && isValid && !Task.isCancelled && requests.needsFrame(for: presentation): ()
-        default: throw .init(.cancelled)
         }
     }
 }
@@ -241,4 +231,12 @@ final class SurfacePresentationRequests: Sendable {
     }
 
     func reset() { state.withLock { $0.attempt = nil } }
+}
+
+struct SurfaceCompletion: Sendable {
+    let ticket: GPUSubmission
+    let ring: FrameRing
+    let session: ComputeEffectSession?
+    let attempt: SurfaceAttempt
+    let available: TimeInterval
 }

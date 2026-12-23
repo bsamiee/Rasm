@@ -7,7 +7,7 @@ internal import Testing
 
 @testable internal import Processes
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct ProcessInstanceTests {
     private static func makeSocket(kind: Int32, state: Int32, port: UInt16) -> socket_fdinfo {

@@ -5,11 +5,9 @@ public import Foundation
 public import Pointer
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct Drag: Equatable, Sendable {
-    // --- [TYPES]
-
     public enum Phase: Equatable, Hashable, Sendable {
         case idle
         case pending
@@ -95,18 +93,10 @@ public struct Drag: Equatable, Sendable {
         public let sample: Sample?
     }
 
-    // --- [STATE]
-
     public let configuration: Configuration
     public let phase: Phase
     private let latest: Sample?
     private let velocityFilter: PointerVelocityFilter
-
-    public var startLocation: CGPoint? { latest?.startLocation }
-    public var location: CGPoint? { latest?.location }
-    public var lockedAxis: Axis? { latest?.lockedAxis }
-    public var velocity: CGVector { phase == .cancelled ? .zero : latest?.velocity ?? .zero }
-    public var modifiers: EventModifiers { latest?.modifiers ?? [] }
 
     public init(configuration: Configuration = .init()) { self.init(configuration: configuration, phase: .idle, latest: nil, velocityFilter: .init()) }
 
@@ -117,7 +107,11 @@ public struct Drag: Equatable, Sendable {
         self.velocityFilter = velocityFilter
     }
 
-    // --- [TRANSITIONS]
+    public var startLocation: CGPoint? { latest?.startLocation }
+    public var location: CGPoint? { latest?.location }
+    public var lockedAxis: Axis? { latest?.lockedAxis }
+    public var velocity: CGVector { phase == .cancelled ? .zero : latest?.velocity ?? .zero }
+    public var modifiers: EventModifiers { latest?.modifiers ?? [] }
 
     public mutating func receive(_ event: Event) -> Transition? { receive(event, hasRecognized: false) }
 
@@ -199,12 +193,8 @@ public struct Drag: Equatable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 extension Drag {
     @MainActor public final class Session {
-        // --- [TYPES]
-
         public enum CoordinateMode: Equatable, Sendable {
             case viewLocal
             case window
@@ -219,8 +209,6 @@ extension Drag {
             case applicationResigned
         }
 
-        // --- [STATE]
-
         private struct Capture {
             weak var view: NSView?
             weak var window: NSWindow?
@@ -231,15 +219,14 @@ extension Drag {
 
         public private(set) var drag: Drag
         public private(set) var startTimestamp: TimeInterval = 0
-        public var isActive: Bool { capture != nil }
-        public var mouseNumber: Int64? { capture?.mouseNumber }
 
         private var capture: Capture?
         private var interruption: DragInterruption?
 
         public init(configuration: Configuration = .init()) { drag = Drag(configuration: configuration) }
 
-        // --- [CONTROL]
+        public var isActive: Bool { capture != nil }
+        public var mouseNumber: Int64? { capture?.mouseNumber }
 
         @discardableResult public func begin(
             with event: NSEvent, in view: NSView, coordinateMode: CoordinateMode = .screenQuartz, onTransition: @escaping @MainActor (Drag.Transition, ReleaseReason?) -> Void
@@ -291,6 +278,16 @@ extension Drag {
             }
         }
 
+        private func point(for event: NSEvent, in view: NSView, mode: CoordinateMode) -> CGPoint? {
+            let point: CGPoint? =
+                switch mode {
+                case .viewLocal: view.convert(event.locationInWindow, from: nil)
+                case .window: event.locationInWindow
+                case .screenQuartz: event.cgEvent?.location
+                }
+            return point.flatMap { candidate in candidate.isFinite ? candidate : nil }
+        }
+
         public func cancel(reason: ReleaseReason = .cancelled) {
             switch capture {
             case let capture?:
@@ -304,22 +301,10 @@ extension Drag {
             }
         }
 
-        // --- [LIFECYCLE]
-
         private func teardown() {
             capture = nil
             interruption = nil
             drag.reset()
-        }
-
-        private func point(for event: NSEvent, in view: NSView, mode: CoordinateMode) -> CGPoint? {
-            let point: CGPoint? =
-                switch mode {
-                case .viewLocal: view.convert(event.locationInWindow, from: nil)
-                case .window: event.locationInWindow
-                case .screenQuartz: event.cgEvent?.location
-                }
-            return point.flatMap { candidate in candidate.isFinite ? candidate : nil }
         }
     }
 }
@@ -467,24 +452,6 @@ extension Drag {
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension View {
-    public func pointerDrag(
-        _ configuration: Drag.Configuration = .init(), coordinateSpace: some CoordinateSpaceProtocol = .local, isEnabled: Bool = true, shouldBegin: (@MainActor (CGPoint) -> Bool)? = nil,
-        onTransition: @escaping @MainActor (Drag.Transition) -> Void
-    ) -> some View { modifier(PointerDragModifier(configuration: configuration, coordinateSpace: coordinateSpace, isEnabled: isEnabled, shouldBegin: shouldBegin, onTransition: onTransition)) }
-
-    func pointerPress(coordinateSpace: some CoordinateSpaceProtocol, isEnabled: Bool, onTransition: @escaping @MainActor (Drag.Transition) -> Void) -> some View {
-        modifier(
-            PointerDragModifier(
-                configuration: Drag.Configuration(minimumDistance: 0, cancelsOnEscape: false, allowsSimultaneousRecognition: true), coordinateSpace: coordinateSpace, isEnabled: isEnabled,
-                shouldBegin: { _ in !NSEvent.modifierFlags.contains(.control) }, onTransition: onTransition, reportsInteraction: false))
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier {
     @MainActor private final class Tracker {
@@ -667,4 +634,20 @@ private struct PointerDragGesture<Space: CoordinateSpaceProtocol>: NSGestureReco
     }
 
     func handleNSGestureRecognizerAction(_ recognizer: DragPanRecognizer, context: Context) { receive(recognizer, context.converter) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension View {
+    public func pointerDrag(
+        _ configuration: Drag.Configuration = .init(), coordinateSpace: some CoordinateSpaceProtocol = .local, isEnabled: Bool = true, shouldBegin: (@MainActor (CGPoint) -> Bool)? = nil,
+        onTransition: @escaping @MainActor (Drag.Transition) -> Void
+    ) -> some View { modifier(PointerDragModifier(configuration: configuration, coordinateSpace: coordinateSpace, isEnabled: isEnabled, shouldBegin: shouldBegin, onTransition: onTransition)) }
+
+    func pointerPress(coordinateSpace: some CoordinateSpaceProtocol, isEnabled: Bool, onTransition: @escaping @MainActor (Drag.Transition) -> Void) -> some View {
+        modifier(
+            PointerDragModifier(
+                configuration: Drag.Configuration(minimumDistance: 0, cancelsOnEscape: false, allowsSimultaneousRecognition: true), coordinateSpace: coordinateSpace, isEnabled: isEnabled,
+                shouldBegin: { _ in !NSEvent.modifierFlags.contains(.control) }, onTransition: onTransition, reportsInteraction: false))
+    }
 }

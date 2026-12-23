@@ -1,5 +1,5 @@
 internal import Automation
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 @main enum Rasad { @MainActor static func main() { AutomationServer.main() } }

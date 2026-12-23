@@ -40,8 +40,6 @@ public enum Transport: Sendable {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 struct Peer: Sendable {
     let lines: any AsyncSequence<Data, CodingError> & Sendable
     let write: @Sendable (Data) async throws(JSONRPCError) -> Void
@@ -50,13 +48,13 @@ struct Peer: Sendable {
 final class Descriptor: Sendable {
     private let owned: OwnedFileDescriptor
 
-    var descriptor: FileDescriptor { owned.descriptor }
-
     init(owning descriptor: consuming OwnedFileDescriptor) { owned = descriptor }
 
     convenience init(duplicating source: FileDescriptor) throws(Errno) {
         self.init(owning: OwnedFileDescriptor(FileDescriptor(rawValue: try fileCall { Darwin.fcntl(source.rawValue, F_DUPFD_CLOEXEC, 0) })))
     }
+
+    var descriptor: FileDescriptor { owned.descriptor }
 
     func withPeer<Value: Sendable>(reading input: FileDescriptor, maxLineBytes: Int, _ body: @Sendable (Peer) async throws(JSONRPCError) -> Value) async throws(JSONRPCError) -> Value {
         let queue = DispatchQueue(label: String(reflecting: Self.self))

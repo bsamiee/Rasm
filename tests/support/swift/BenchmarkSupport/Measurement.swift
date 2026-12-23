@@ -1,7 +1,7 @@
 public import Benchmark
 internal import Foundation
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum Measurement: String, CaseIterable, Sendable {
     case instructions, counted, timed

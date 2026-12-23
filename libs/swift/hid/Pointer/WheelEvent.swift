@@ -1,11 +1,9 @@
 public import AppKit
 public import Foundation
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct WheelEvent: Equatable, Sendable {
-    // --- [DELTA]
-
     public enum Unit: Equatable, Sendable {
         case points
         case lines
@@ -14,18 +12,6 @@ public struct WheelEvent: Equatable, Sendable {
     public let delta: CGVector
     public let unit: Unit
     public let isDirectionInvertedFromDevice: Bool
-
-    public var hasMotion: Bool { delta.dx.isFinite && delta.dy.isFinite && (delta.dx != 0 || delta.dy != 0) }
-
-    public func points(lineSize: CGSize) -> CGVector {
-        switch unit {
-        case .points: delta
-        case .lines: CGVector(dx: delta.dx * lineSize.width, dy: delta.dy * lineSize.height)
-        }
-    }
-
-    // --- [CONTEXT]
-
     public let timing: WheelTiming
     public let modifiers: NSEvent.ModifierFlags
     public let locationInWindow: CGPoint
@@ -49,10 +35,31 @@ public struct WheelEvent: Equatable, Sendable {
         default: return nil
         }
     }
+
+    public var hasMotion: Bool { delta.dx.isFinite && delta.dy.isFinite && (delta.dx != 0 || delta.dy != 0) }
+
+    public func points(lineSize: CGSize) -> CGVector {
+        switch unit {
+        case .points: delta
+        case .lines: CGVector(dx: delta.dx * lineSize.width, dy: delta.dy * lineSize.height)
+        }
+    }
 }
 
 public struct WheelTiming: Equatable, Sendable {
-    // --- [PHASES]
+    package enum Stage {
+        case ignored
+        case preview
+        case impulse
+        case begin
+        case update
+        case release
+        case cancel
+        case momentumBegin
+        case momentumUpdate
+        case momentumEnd
+        case momentumCancel
+    }
 
     public let direct: NSEvent.Phase
     public let momentum: NSEvent.Phase
@@ -67,22 +74,6 @@ public struct WheelTiming: Equatable, Sendable {
     public var phase: NSEvent.Phase { isMomentum ? momentum : direct }
     public var isMomentum: Bool { !momentum.isEmpty }
     public var startsSequence: Bool { stage == .impulse || stage == .begin }
-
-    // --- [DELIVERY]
-
-    package enum Stage {
-        case ignored
-        case preview
-        case impulse
-        case begin
-        case update
-        case release
-        case cancel
-        case momentumBegin
-        case momentumUpdate
-        case momentumEnd
-        case momentumCancel
-    }
 
     package var stage: Stage {
         switch phase {

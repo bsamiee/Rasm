@@ -3,7 +3,7 @@ internal import CustomDump
 internal import Synchronization
 internal import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct TurnQueueTests {
     @Test func serializesOperationsSharingAKeyInFIFOOrderWhileDistinctKeysRunConcurrently() async throws {

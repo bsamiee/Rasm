@@ -4,7 +4,7 @@ internal import Desktop
 internal import PropertyBased
 internal import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct ZoneAndTilingTests {
     @Test func computesGridMultiZoneSpanAndOverlappingZoneSelectionAlgorithms() {

@@ -2,7 +2,7 @@ internal import AsyncAlgorithms
 public import Foundation
 public import IOKit.ps
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct PowerSources: Equatable, Sendable {
     public struct Source: Equatable, Identifiable, Sendable {
@@ -111,8 +111,6 @@ extension PowerSources.Source {
         (description[key] as? Int).flatMap { minutes in (0...Int.max / 60).contains(minutes) ? .seconds(60 * minutes) : nil }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PowerSources {
     public init() throws(HostError) {

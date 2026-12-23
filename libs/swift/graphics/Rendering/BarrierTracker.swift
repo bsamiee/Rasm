@@ -1,6 +1,6 @@
 @unsafe @preconcurrency public import Metal
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct FencePool: ~Copyable, Sendable {
     private let device: any MTLDevice
@@ -8,8 +8,6 @@ public struct FencePool: ~Copyable, Sendable {
     private var nextIndex = 0
 
     public init(device: any MTLDevice) { self.device = device }
-
-    public mutating func reset() { nextIndex = 0 }
 
     public mutating func acquire() throws(RenderingError) -> any MTLFence {
         switch nextIndex {
@@ -24,19 +22,11 @@ public struct FencePool: ~Copyable, Sendable {
         nextIndex += 1
         return fence
     }
+
+    public mutating func reset() { nextIndex = 0 }
 }
 
 struct BarrierTracker {
-    static var renderStages: MTLStages { [.vertex, .fragment, .tile, .object, .mesh] }
-    static var computeStages: MTLStages { [.dispatch, .blit, .accelerationStructure] }
-    static var machineLearningStages: MTLStages { .machineLearning }
-
-    static func validate(_ used: MTLStages, stages: MTLStages) throws(RenderingError) { try RenderingError.require(stages.isSuperset(of: used), .encoderStages(stages)) }
-
-    static func validate(_ usages: [PassResourceUsage], stages: MTLStages) throws(RenderingError) {
-        try RenderingError.require(usages.allSatisfy { stages.isSuperset(of: $0.access.readStages.union($0.access.writeStages)) }, .encoderStages(stages))
-    }
-
     enum Source {
         case encoder
         case metalFX(any MTLFence)
@@ -184,6 +174,16 @@ struct BarrierTracker {
     private var history: [StorageIdentity: [StorageIdentity.Region: History]] = [:]
     private var ticket: UInt64 = 0
     private var completedThrough: UInt64 = 0
+
+    static var renderStages: MTLStages { [.vertex, .fragment, .tile, .object, .mesh] }
+    static var computeStages: MTLStages { [.dispatch, .blit, .accelerationStructure] }
+    static var machineLearningStages: MTLStages { .machineLearning }
+
+    static func validate(_ used: MTLStages, stages: MTLStages) throws(RenderingError) { try RenderingError.require(stages.isSuperset(of: used), .encoderStages(stages)) }
+
+    static func validate(_ usages: [PassResourceUsage], stages: MTLStages) throws(RenderingError) {
+        try RenderingError.require(usages.allSatisfy { stages.isSuperset(of: $0.access.readStages.union($0.access.writeStages)) }, .encoderStages(stages))
+    }
 
     mutating func beginSubmission(completedThrough completed: UInt64) {
         ticket += 1

@@ -3,7 +3,7 @@ internal import Foundation
 internal import SwiftUI
 internal import UniformTypeIdentifiers
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct ListDragItem<EntityID: Hashable & Sendable>: Identifiable, Sendable, Transferable {
     enum ID: Hashable, Sendable {
@@ -18,11 +18,7 @@ struct ListDragItem<EntityID: Hashable & Sendable>: Identifiable, Sendable, Tran
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 struct ListDropTarget<Item: Identifiable & Sendable>: ViewModifier where Item.ID: Sendable {
-    // --- [STATE]
-
     private enum Zone {
         case above
         case inside
@@ -37,8 +33,6 @@ struct ListDropTarget<Item: Identifiable & Sendable>: ViewModifier where Item.ID
     @Environment(\.theme) private var theme
     @Environment(\.effectiveColorSchemeContrast) private var colorSchemeContrast
     @State private var targeted: Zone?
-
-    // --- [DROP]
 
     func body(content: Content) -> some View {
         let indicatorWidth = theme.controls.focusRingWidth(for: colorSchemeContrast)

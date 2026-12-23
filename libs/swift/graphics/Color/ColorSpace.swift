@@ -4,6 +4,40 @@ internal import Encoding
 internal import Foundation
 internal import simd
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let powerlessThreshold: Double = 1e-5
+private let bisectionSteps: Int = 24
+private let wcagLuminanceOffset: Double = 0.05
+private let wcagForegroundCrossover = sqrt(wcagLuminanceOffset * (1 + wcagLuminanceOffset)) - wcagLuminanceOffset
+
+let d65WhiteXYZ = SIMD3<Double>(0.9504559270516716, 1.0, 1.0890577507598784)
+private let d50WhiteXYZ = SIMD3<Double>(0.9642956764295677, 1.0, 0.8251046025104602)
+let extendedLinearDisplayP3Space = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
+let extendedLinearSRGBSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+private let rec2020Transfer = (alpha: 1.09929682680944, beta: 0.018053968510807)
+
+private let xyzToOklabLMS = simd_double3x3(rows: [
+    SIMD3(0.819022437996703, 0.3619062600528904, -0.1288737815209879), SIMD3(0.0329836539323885, 0.9292868615863434, 0.0361446663506424),
+    SIMD3(0.0481771893596242, 0.2642395317527308, 0.6335478284694309)
+])
+
+private let oklabLMSToXYZ = xyzToOklabLMS.inverse
+
+private let oklabLMSToLab = simd_double3x3(rows: [
+    SIMD3(0.210454268309314, 0.7936177747023054, -0.0040720430116193), SIMD3(1.9779985324311684, -2.42859224204858, 0.450593709617411),
+    SIMD3(0.0259040424655478, 0.7827717124575296, -0.8086757549230774)
+])
+
+private let oklabToLMS = oklabLMSToLab.inverse
+
+private let bradfordD65ToD50 = simd_double3x3(rows: [
+    SIMD3(1.0479298208405488, 0.022946793341019088, -0.05019222954313557), SIMD3(0.029627815688159344, 0.990434484573249, -0.01707382502938514),
+    SIMD3(-0.009243058152591178, 0.015055144896577895, 0.7518742899580008)
+])
+
+private let bradfordD50ToD65 = bradfordD65ToD50.inverse
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ColorGamut: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
@@ -14,6 +48,209 @@ public enum ColorGamut: String, CaseIterable, Codable, CodingKeyRepresentable, H
     case proPhoto
 
     public static let d65Gamuts: [Self] = [.sRGB, .displayP3, .rec2020, .a98RGB]
+}
+
+extension ColorGamut {
+    private struct Basis: Sendable {
+        let toXYZ: simd_double3x3
+        let fromXYZ: simd_double3x3
+        let lmsToLinear: simd_double3x3
+
+        init(_ matrix: simd_double3x3) {
+            toXYZ = matrix
+            fromXYZ = matrix.inverse
+            lmsToLinear = fromXYZ * oklabLMSToXYZ
+        }
+    }
+
+    private static let sRGBBasis = Basis(
+        simd_double3x3(rows: [
+            SIMD3(0.4123907992659595, 0.35758433938387796, 0.1804807884018343), SIMD3(0.21263900587151036, 0.7151686787677559, 0.07219231536073371),
+            SIMD3(0.01933081871559185, 0.11919477979462599, 0.9505321522496606)
+        ]))
+    private static let p3Basis = Basis(
+        simd_double3x3(rows: [
+            SIMD3(0.48657094864821626, 0.26566769316909294, 0.1982172852343625), SIMD3(0.22897456406974884, 0.6917385218365062, 0.079286914093745), SIMD3(0.0, 0.045113381858902575, 1.0439443689009757)
+        ]))
+    private static let rec2020Basis = Basis(
+        simd_double3x3(rows: [
+            SIMD3(0.6369580483012913, 0.14461690358620838, 0.16888097516417205), SIMD3(0.26270021201126703, 0.677998071518871, 0.059301716469861945),
+            SIMD3(0.0, 0.028072693049087508, 1.0609850577107909)
+        ]))
+    private static let a98Basis = Basis(
+        simd_double3x3(rows: [
+            SIMD3(0.5766690429101308, 0.18555823790654627, 0.18822864623499472), SIMD3(0.29734497525053616, 0.627363566255466, 0.07529145849399789),
+            SIMD3(0.027031361386412378, 0.07068885253582714, 0.9913375368376389)
+        ]))
+    private static let proPhotoBasis = Basis(
+        bradfordD50ToD65
+            * simd_double3x3(rows: [
+                SIMD3(0.7977666449006423, 0.13518129740053308, 0.0313477341283922), SIMD3(0.2880748288194013, 0.711835234241873, 8.993693872564e-5), SIMD3(0.0, 0.0, 0.8251046025104602)
+            ]))
+
+    private var basis: Basis {
+        switch self {
+        case .sRGB: Self.sRGBBasis
+        case .displayP3: Self.p3Basis
+        case .rec2020: Self.rec2020Basis
+        case .a98RGB: Self.a98Basis
+        case .proPhoto: Self.proPhotoBasis
+        }
+    }
+
+    fileprivate var toXYZMatrix: simd_double3x3 { basis.toXYZ }
+    fileprivate var fromXYZMatrix: simd_double3x3 { basis.fromXYZ }
+    private var lmsToLinearMatrix: simd_double3x3 { basis.lmsToLinear }
+
+    public var oogChroma: Double {
+        switch self {
+        case .sRGB: 0.37
+        case .displayP3: 0.41
+        case .rec2020: 0.52
+        case .a98RGB: 0.42
+        case .proPhoto: 1.45
+        }
+    }
+
+    // --- [CONVERSIONS]
+
+    public func convertLinear(_ components: SIMD3<Double>, to destination: Self) -> SIMD3<Double> { self == destination ? components : destination.fromXYZMatrix * (toXYZMatrix * components) }
+
+    public func decodeTransfer(_ encoded: SIMD3<Double>) -> SIMD3<Double> {
+        switch self {
+        case .sRGB, .displayP3:
+            mapSIMD(encoded) { value in
+                let sign = value < 0 ? -1.0 : 1.0
+                let magnitude = abs(value)
+                return magnitude <= 0.04045 ? value / 12.92 : sign * pow((magnitude + 0.055) / 1.055, 2.4)
+            }
+        case .rec2020:
+            mapSIMD(encoded) { value in
+                let sign = value < 0 ? -1.0 : 1.0
+                let magnitude = abs(value)
+                return magnitude < rec2020Transfer.beta * 4.5 ? value / 4.5 : sign * pow((magnitude + rec2020Transfer.alpha - 1.0) / rec2020Transfer.alpha, 1.0 / 0.45)
+            }
+        case .a98RGB: mapSIMD(encoded) { value in (value < 0 ? -1.0 : 1.0) * pow(abs(value), 563.0 / 256.0) }
+        case .proPhoto:
+            mapSIMD(encoded) { value in
+                let sign = value < 0 ? -1.0 : 1.0
+                let magnitude = abs(value)
+                return magnitude <= 16.0 / 512.0 ? value / 16.0 : sign * pow(magnitude, 1.8)
+            }
+        }
+    }
+
+    public func encodeTransfer(_ linear: SIMD3<Double>) -> SIMD3<Double> {
+        switch self {
+        case .sRGB, .displayP3:
+            mapSIMD(linear) { value in
+                let sign = value < 0 ? -1.0 : 1.0
+                let magnitude = abs(value)
+                return magnitude > 0.0031308 ? sign * (1.055 * pow(magnitude, 1.0 / 2.4) - 0.055) : 12.92 * value
+            }
+        case .rec2020:
+            mapSIMD(linear) { value in
+                let sign = value < 0 ? -1.0 : 1.0
+                let magnitude = abs(value)
+                return magnitude > rec2020Transfer.beta ? sign * (rec2020Transfer.alpha * pow(magnitude, 0.45) - (rec2020Transfer.alpha - 1.0)) : 4.5 * value
+            }
+        case .a98RGB: mapSIMD(linear) { value in (value < 0 ? -1.0 : 1.0) * pow(abs(value), 256.0 / 563.0) }
+        case .proPhoto:
+            mapSIMD(linear) { value in
+                let sign = value < 0 ? -1.0 : 1.0
+                let magnitude = abs(value)
+                return magnitude >= 1.0 / 512.0 ? sign * pow(magnitude, 1.0 / 1.8) : 16.0 * value
+            }
+        }
+    }
+
+    // --- [BOUNDARY]
+
+    package func findCuspOKLCH(hueDegrees: Double) -> (lightness: Double, chroma: Double) {
+        let radians = hueDegrees * .pi / 180.0
+        let a = cos(radians)
+        let b = sin(radians)
+        let coeffs: [(threshold: SIMD2<Double>, poly: (Double, Double, Double, Double, Double), lms: SIMD3<Double>)]? =
+            switch self {
+            case .sRGB:
+                [
+                    (SIMD2(-1.8817030993265873, -0.8093650129914302), (1.19086277, 1.76576728, 0.59662641, 0.75515197, 0.56771245), lmsToLinearMatrix.row(0)),
+                    (SIMD2(1.8144407988010998, -1.194452667805235), (0.73956515, -0.45954404, 0.08285427, 0.12541073, -0.14503204), lmsToLinearMatrix.row(1)),
+                    (SIMD2(0.13110757611180954, 1.813339709266608), (1.35733652, -0.00915799, -1.1513021, -0.50559606, 0.00692167), lmsToLinearMatrix.row(2))
+                ]
+            case .displayP3:
+                [
+                    (SIMD2(-1.772343927512981, -0.8207587433674072), (1.1941401817282744, 1.7629811997119493, 0.5958599382477117, 0.7575999740542505, 0.5681684967813678), lmsToLinearMatrix.row(0)),
+                    (
+                        SIMD2(1.8031987175305495, -1.1932813966558915), (0.7395668192259771, -0.45954279991477065, 0.08285308768965816, 0.1254116495192955, -0.14503290744357106),
+                        lmsToLinearMatrix.row(1)
+                    ),
+                    (
+                        SIMD2(0.08970487824467532, 1.9032774657416107), (1.3650944117698118, -0.013962295571040945, -1.1452305089885595, -0.5025987876721942, 0.003174713114731378),
+                        lmsToLinearMatrix.row(2)
+                    )
+                ]
+            case .rec2020:
+                [
+                    (SIMD2(-1.3683489920695084, -0.4666477292401165), (1.2572444967331895, 1.715801757890085, 0.5648732965817461, 0.7950731608663721, 0.5871636339819248), lmsToLinearMatrix.row(0)),
+                    (SIMD2(2.0115079619342833, -2.0379095965347), (0.7408775472462948, -0.4586732968366297, 0.081829765825816, 0.12598704592707602, -0.14570327455009213), lmsToLinearMatrix.row(1)),
+                    (
+                        SIMD2(0.06454093208719812, 2.2970933629671704), (1.3692048443658147, -0.016466673486950332, -1.141978697647362, -0.5010647675396565, 0.001199059854416378),
+                        lmsToLinearMatrix.row(2)
+                    )
+                ]
+            case .a98RGB:
+                [
+                    (SIMD2(-1.591695414425798, -0.8395798483264373), (1.215470987494823, 1.7445423850069868, 0.5911924333317312, 0.774055974979685, 0.5710471573194968), lmsToLinearMatrix.row(0)),
+                    (SIMD2(1.8144407988011015, -1.1944526678052378), (0.73956515, -0.45954404, 0.08285427, 0.12541073, -0.14503204), lmsToLinearMatrix.row(1)),
+                    (SIMD2(-0.014529428934082126, 2.073564997814519), (1.35733652, -0.00915799, -1.1513021, -0.50559606, 0.00692167), lmsToLinearMatrix.row(2))
+                ]
+            case .proPhoto: nil
+            }
+        return coeffs.map { coeffs in
+            let ab = SIMD2(a, b)
+            let selected = coeffs.dropLast().first { coeff in simd_dot(coeff.threshold, ab) > 1.0 } ?? coeffs[2]
+            let (k0, k1, k2, k3, k4) = selected.poly
+            let satApprox = k0 + k1 * a + k2 * b + k3 * (a * a) + k4 * a * b
+            let slope = oklabToLMS * SIMD3(0.0, a, b)
+            let roots = SIMD3<Double>.one + slope * satApprox
+            let squared = roots * roots
+            let f = simd_dot(selected.lms, squared * roots)
+            let f1 = simd_dot(selected.lms, 3.0 * slope * squared)
+            let f2 = simd_dot(selected.lms, 6.0 * slope * slope * roots)
+            let sCusp = satApprox - (f * f1) / (f1 * f1 - 0.5 * f * f2)
+            let lmsRoot = oklabToLMS * SIMD3(1.0, sCusp * a, sCusp * b)
+            let rgbAtMax = lmsToLinearMatrix * (lmsRoot * lmsRoot * lmsRoot)
+            let lCusp = cbrt(1.0 / rgbAtMax.max())
+            return (lightness: lCusp, chroma: lCusp * sCusp)
+        } ?? bisectCusp(hueDegrees: hueDegrees)
+    }
+
+    private func bisectCusp(hueDegrees: Double) -> (lightness: Double, chroma: Double) {
+        let coarseStep = 1.0 / 65.0
+        let coarse = (1...64).map { step -> (lightness: Double, chroma: Double) in
+            let lightness = Double(step) * coarseStep
+            return (lightness, maximumChroma(lightness: lightness, hueDegrees: hueDegrees, steps: 20))
+        }
+        let best = coarse.max { lhs, rhs in lhs.chroma < rhs.chroma } ?? (0.5, 0.0)
+        let fineSpan = coarseStep * 2.0
+        let fineStart = max(best.lightness - coarseStep, 1e-4)
+        let fine = (0...16).map { step -> (lightness: Double, chroma: Double) in
+            let lightness = min(fineStart + (Double(step) / 16.0) * fineSpan, 1.0 - 1e-4)
+            return (lightness, maximumChroma(lightness: lightness, hueDegrees: hueDegrees, steps: 22))
+        }
+        return fine.max { lhs, rhs in lhs.chroma < rhs.chroma } ?? best
+    }
+
+    public func maximumChroma(lightness: Double, hueDegrees: Double, steps: Int = 20) -> Double { bisectChroma(lightness: lightness, hue: hueDegrees, high: oogChroma, steps: steps) }
+
+    fileprivate func bisectChroma(lightness: Double, hue: Double, high: Double, steps: Int = 20) -> Double {
+        (0..<max(steps, 0)).reduce((low: 0.0, high: high)) { bounds, _ in
+            let mid = (bounds.low + bounds.high) / 2.0
+            let inRange = PerceptualColor(oklchLightness: lightness, chroma: mid, hue: hue).inGamut(self, epsilon: 0)
+            return inRange ? (mid, bounds.high) : (bounds.low, mid)
+        }.low
+    }
 }
 
 public enum SchemeContrast: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
@@ -53,51 +290,11 @@ public enum LightnessPreference: String, CaseIterable, Codable, Hashable, Sendab
     case lighter
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let powerlessThreshold: Double = 1e-5
-private let bisectionSteps: Int = 24
-private let wcagLuminanceOffset: Double = 0.05
-private let wcagForegroundCrossover = sqrt(wcagLuminanceOffset * (1 + wcagLuminanceOffset)) - wcagLuminanceOffset
-
-let d65WhiteXYZ = SIMD3<Double>(0.9504559270516716, 1.0, 1.0890577507598784)
-private let d50WhiteXYZ = SIMD3<Double>(0.9642956764295677, 1.0, 0.8251046025104602)
-let extendedLinearDisplayP3Space = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
-let extendedLinearSRGBSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
-private let rec2020Transfer = (alpha: 1.09929682680944, beta: 0.018053968510807)
-
-private let xyzToOklabLMS = simd_double3x3(rows: [
-    SIMD3(0.819022437996703, 0.3619062600528904, -0.1288737815209879), SIMD3(0.0329836539323885, 0.9292868615863434, 0.0361446663506424),
-    SIMD3(0.0481771893596242, 0.2642395317527308, 0.6335478284694309)
-])
-
-private let oklabLMSToXYZ = xyzToOklabLMS.inverse
-
-private let oklabLMSToLab = simd_double3x3(rows: [
-    SIMD3(0.210454268309314, 0.7936177747023054, -0.0040720430116193), SIMD3(1.9779985324311684, -2.42859224204858, 0.450593709617411),
-    SIMD3(0.0259040424655478, 0.7827717124575296, -0.8086757549230774)
-])
-
-private let oklabToLMS = oklabLMSToLab.inverse
-
-private let bradfordD65ToD50 = simd_double3x3(rows: [
-    SIMD3(1.0479298208405488, 0.022946793341019088, -0.05019222954313557), SIMD3(0.029627815688159344, 0.990434484573249, -0.01707382502938514),
-    SIMD3(-0.009243058152591178, 0.015055144896577895, 0.7518742899580008)
-])
-
-private let bradfordD50ToD65 = bradfordD65ToD50.inverse
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct ContrastRequirement: Codable, Hashable, Sendable {
-    // --- [PRESETS]
-
     public static let body = Self(wcag21: 7.0, apca: 75.0)
     public static let text = Self(wcag21: 4.5, apca: 60.0)
     public static let large = Self(wcag21: 3.0, apca: 45.0)
     public static let ui = Self(wcag21: 3.0, apca: 30.0)
-
-    // --- [VALUES]
 
     public let wcag21: Double?
     public let apca: Double?
@@ -157,14 +354,12 @@ public struct OKLCHColor: Codable, Hashable, Sendable {
 }
 
 public struct PerceptualColor: Codable, Hashable, Sendable {
-    // --- [STANDARDS]
-
     public static let jnd: Double = 0.02
     public static let black = Self(gamut: .sRGB, linear: SIMD3(0, 0, 0))
     public static let white = Self(gamut: .sRGB, linear: SIMD3(1, 1, 1))
     public static let clear = Self(gamut: .sRGB, linear: SIMD3(0, 0, 0), alpha: 0)
-
-    // --- [STORAGE]
+    public static let rec709LuminanceWeights = SIMD3<Double>(0.2126, 0.7152, 0.0722)
+    public static let rec709LuminanceWeightsFloat = SIMD3<Float>(0.2126, 0.7152, 0.0722)
 
     public let xyz: SIMD3<Double>
     public let alpha: Double
@@ -238,15 +433,6 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
 
     // --- [CONVERSIONS]
 
-    public static let rec709LuminanceWeights = SIMD3<Double>(0.2126, 0.7152, 0.0722)
-    public static let rec709LuminanceWeightsFloat = SIMD3<Float>(0.2126, 0.7152, 0.0722)
-
-    public var luminance: Double { max(xyz.y, 0) }
-
-    public static func relativeLuminance(linearSRGB: SIMD3<Double>) -> Double { simd_dot(linearSRGB, rec709LuminanceWeights) }
-
-    public static func prefersLightForeground(linearSRGB: SIMD3<Double>) -> Bool { relativeLuminance(linearSRGB: simd_clamp(linearSRGB, .zero, .one)) <= wcagForegroundCrossover }
-
     public var oklab: SIMD3<Double> {
         let lms = xyzToOklabLMS * xyz
         let lmsRoot = SIMD3(cbrt(lms.x), cbrt(lms.y), cbrt(lms.z))
@@ -294,6 +480,8 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         return opacityByte == 255 ? "#\(r)\(g)\(b)" : "#\(r)\(g)\(b)\(hexByte(Double(opacityByte) / 255.0))"
     }
 
+    fileprivate var sdrLinearSRGB: SIMD3<Double> { simd_clamp(linear(.sRGB), .zero, .one) }
+
     // --- [GAMUT]
 
     public func inGamut(_ gamut: ColorGamut, epsilon: Double = 1e-6) -> Bool {
@@ -307,7 +495,7 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
 
     public func gamutMapped(to gamut: ColorGamut) -> Self { inGamut(gamut, epsilon: 0) ? self : withOKLCH(in: gamut) }
 
-    // --- [MIXING]
+    // --- [ADJUSTMENTS]
 
     public func withAlpha(_ opacity: Double) -> Self { Self(xyz: xyz, alpha: opacity, headroom: headroom) }
 
@@ -333,6 +521,8 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
                 return Self(gamut: targetGamut, linear: simd_clamp(mapped.linear(targetGamut), .zero, .one), alpha: alpha, headroom: headroom)
             }()
     }
+
+    // --- [MIXING]
 
     public func composited(over backdrop: Self? = nil) -> Self {
         backdrop.map { base in
@@ -371,68 +561,6 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         }
     }
 
-    // --- [MEASUREMENTS]
-
-    public func deltaE(to other: Self, method: ColorDifferenceMethod = .ok) -> Double {
-        switch method {
-        case .ok: simd_distance(oklab, other.oklab)
-        case .cie76: simd_distance(cieLab, other.cieLab)
-        case .cie2000: deltaE2000(to: other)
-        }
-    }
-
-    public func contrast(against background: Self, backing: Self? = nil, algorithm: ContrastAlgorithm = .wcag21, view: (Self) -> Self = \.self) -> Double? {
-        ContrastEvaluation(backdrops: [background], backing: backing, view: view).minimum(algorithm, for: self, view: view)
-    }
-
-    public func margin(against backdrops: [Self], requirement: ContrastRequirement, backing: Self? = nil, view: (Self) -> Self = \.self) -> Double {
-        ContrastEvaluation(backdrops: backdrops, backing: backing, view: view).margin(for: self, requirement: requirement, view: view)
-    }
-
-    public func meetsMinimum(against backdrops: [Self], requirement: ContrastRequirement, backing: Self? = nil, view: (Self) -> Self = \.self) -> Bool {
-        margin(against: backdrops, requirement: requirement, backing: backing, view: view) >= 1
-    }
-
-    // --- [SOLVING]
-
-    package static func solve(curve: (Double) -> Self, accepts: (Self) -> Bool, from start: Double, to end: Double, steps: Int = bisectionSteps) -> Self? {
-        switch curve(start) {
-        case let initial where accepts(initial): return initial
-        default:
-            let endpoint = curve(end)
-            return accepts(endpoint)
-                ? (0..<steps).reduce((pass: end, fail: start, best: endpoint)) { state, _ in
-                    let middle = (state.pass + state.fail) / 2.0
-                    let probe = curve(middle)
-                    return accepts(probe) ? (pass: middle, fail: state.fail, best: probe) : (pass: state.pass, fail: middle, best: state.best)
-                }.best : nil
-        }
-    }
-
-    public func withContrast(
-        against backdrops: [Self], requirement: ContrastRequirement, gamut: ColorGamut? = nil, prefer: LightnessPreference? = nil, backing: Self? = nil, view: (Self) -> Self = \.self
-    ) -> ContrastSolution {
-        let targetGamut = gamut ?? self.gamut ?? .sRGB
-        let evaluation = ContrastEvaluation(backdrops: backdrops, backing: backing, view: view)
-        switch gamut {
-        case nil where evaluation.margin(for: self, requirement: requirement, view: view) >= 1: return .solved(self)
-        default: ()
-        }
-        let initial = gamutMapped(to: targetGamut)
-        let start = min(max(initial.oklch.lightness, 0), 1)
-        let destinations: [Double] =
-            switch prefer {
-            case nil: [0, 1]
-            case .darker: [0]
-            case .lighter: [1]
-            }
-        return evaluation.solve(from: start, towards: destinations, landmarks: evaluation.lightnesses, requirement: requirement, view: view) { lightness in
-            lightness == start ? initial : withOKLCH(lightness: { _ in lightness }, in: targetGamut)
-        }
-    }
-
-    // --- [INTERNALS]
-
     private func combinedHeadroom(with other: Self, weightedByAlpha: Bool = true) -> Double? {
         switch (weightedByAlpha, alpha, other.alpha, headroom, other.headroom) {
         case (true, 0, 0, _, _): nil
@@ -443,7 +571,21 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         }
     }
 
-    fileprivate var sdrLinearSRGB: SIMD3<Double> { simd_clamp(linear(.sRGB), .zero, .one) }
+    // --- [MEASUREMENTS]
+
+    public var luminance: Double { max(xyz.y, 0) }
+
+    public static func relativeLuminance(linearSRGB: SIMD3<Double>) -> Double { simd_dot(linearSRGB, rec709LuminanceWeights) }
+
+    public static func prefersLightForeground(linearSRGB: SIMD3<Double>) -> Bool { relativeLuminance(linearSRGB: simd_clamp(linearSRGB, .zero, .one)) <= wcagForegroundCrossover }
+
+    public func deltaE(to other: Self, method: ColorDifferenceMethod = .ok) -> Double {
+        switch method {
+        case .ok: simd_distance(oklab, other.oklab)
+        case .cie76: simd_distance(cieLab, other.cieLab)
+        case .cie2000: deltaE2000(to: other)
+        }
+    }
 
     private var cieLab: SIMD3<Double> {
         let adapted = bradfordD65ToD50 * xyz
@@ -514,11 +656,59 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         let termH = deltaH / sH
         return sqrt(termL * termL + termC * termC + termH * termH + rT * termC * termH)
     }
+
+    public func contrast(against background: Self, backing: Self? = nil, algorithm: ContrastAlgorithm = .wcag21, view: (Self) -> Self = \.self) -> Double? {
+        ContrastEvaluation(backdrops: [background], backing: backing, view: view).minimum(algorithm, for: self, view: view)
+    }
+
+    public func margin(against backdrops: [Self], requirement: ContrastRequirement, backing: Self? = nil, view: (Self) -> Self = \.self) -> Double {
+        ContrastEvaluation(backdrops: backdrops, backing: backing, view: view).margin(for: self, requirement: requirement, view: view)
+    }
+
+    public func meetsMinimum(against backdrops: [Self], requirement: ContrastRequirement, backing: Self? = nil, view: (Self) -> Self = \.self) -> Bool {
+        margin(against: backdrops, requirement: requirement, backing: backing, view: view) >= 1
+    }
+
+    // --- [SOLVING]
+
+    package static func solve(curve: (Double) -> Self, accepts: (Self) -> Bool, from start: Double, to end: Double, steps: Int = bisectionSteps) -> Self? {
+        switch curve(start) {
+        case let initial where accepts(initial): return initial
+        default:
+            let endpoint = curve(end)
+            return accepts(endpoint)
+                ? (0..<steps).reduce((pass: end, fail: start, best: endpoint)) { state, _ in
+                    let middle = (state.pass + state.fail) / 2.0
+                    let probe = curve(middle)
+                    return accepts(probe) ? (pass: middle, fail: state.fail, best: probe) : (pass: state.pass, fail: middle, best: state.best)
+                }.best : nil
+        }
+    }
+
+    public func withContrast(
+        against backdrops: [Self], requirement: ContrastRequirement, gamut: ColorGamut? = nil, prefer: LightnessPreference? = nil, backing: Self? = nil, view: (Self) -> Self = \.self
+    ) -> ContrastSolution {
+        let targetGamut = gamut ?? self.gamut ?? .sRGB
+        let evaluation = ContrastEvaluation(backdrops: backdrops, backing: backing, view: view)
+        switch gamut {
+        case nil where evaluation.margin(for: self, requirement: requirement, view: view) >= 1: return .solved(self)
+        default: ()
+        }
+        let initial = gamutMapped(to: targetGamut)
+        let start = min(max(initial.oklch.lightness, 0), 1)
+        let destinations: [Double] =
+            switch prefer {
+            case nil: [0, 1]
+            case .darker: [0]
+            case .lighter: [1]
+            }
+        return evaluation.solve(from: start, towards: destinations, landmarks: evaluation.lightnesses, requirement: requirement, view: view) { lightness in
+            lightness == start ? initial : withOKLCH(lightness: { _ in lightness }, in: targetGamut)
+        }
+    }
 }
 
 struct ContrastEvaluation {
-    // --- [SURFACES]
-
     private struct Reading {
         let wcag: Double
         let apca: Double
@@ -561,13 +751,24 @@ struct ContrastEvaluation {
         static let unconstrained = Self(margin: .infinity, isLighter: nil)
     }
 
+    private struct Probe {
+        let point: Double
+        let color: PerceptualColor
+        let score: Score
+
+        var margin: Double { score.margin }
+    }
+
     private let surfaces: [(color: PerceptualColor, reading: Reading)]?
-    var lightnesses: [Double] { surfaces?.map(\.color.oklch.lightness) ?? [] }
 
     init(backdrops: [PerceptualColor], backing: PerceptualColor?, view: (PerceptualColor) -> PerceptualColor) {
         let rendered = backdrops.map { backdrop in backing.map { backdrop.composited(over: $0) } ?? backdrop }
         surfaces = rendered.allSatisfy { $0.alpha == 1 } ? rendered.map { color in (color, Reading(view(color))) } : nil
     }
+
+    var lightnesses: [Double] { surfaces?.map(\.color.oklch.lightness) ?? [] }
+
+    // --- [MEASUREMENTS]
 
     func minimum(_ algorithm: ContrastAlgorithm, for color: PerceptualColor, absolute: Bool = false, view: (PerceptualColor) -> PerceptualColor) -> Double? {
         reduce(from: .infinity, for: color, view: view) { lowest, foreground, background in
@@ -597,14 +798,6 @@ struct ContrastEvaluation {
     }
 
     // --- [SOLVING]
-
-    private struct Probe {
-        let point: Double
-        let color: PerceptualColor
-        let score: Score
-
-        var margin: Double { score.margin }
-    }
 
     func solve(
         from start: Double, towards destinations: [Double], landmarks: [Double], requirement: ContrastRequirement, view: (PerceptualColor) -> PerceptualColor, curve: (Double) -> PerceptualColor
@@ -662,205 +855,6 @@ struct ContrastEvaluation {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ColorGamut {
-    private struct Basis: Sendable {
-        let toXYZ: simd_double3x3
-        let fromXYZ: simd_double3x3
-        let lmsToLinear: simd_double3x3
-
-        init(_ matrix: simd_double3x3) {
-            toXYZ = matrix
-            fromXYZ = matrix.inverse
-            lmsToLinear = fromXYZ * oklabLMSToXYZ
-        }
-    }
-
-    private static let sRGBBasis = Basis(
-        simd_double3x3(rows: [
-            SIMD3(0.4123907992659595, 0.35758433938387796, 0.1804807884018343), SIMD3(0.21263900587151036, 0.7151686787677559, 0.07219231536073371),
-            SIMD3(0.01933081871559185, 0.11919477979462599, 0.9505321522496606)
-        ]))
-    private static let p3Basis = Basis(
-        simd_double3x3(rows: [
-            SIMD3(0.48657094864821626, 0.26566769316909294, 0.1982172852343625), SIMD3(0.22897456406974884, 0.6917385218365062, 0.079286914093745), SIMD3(0.0, 0.045113381858902575, 1.0439443689009757)
-        ]))
-    private static let rec2020Basis = Basis(
-        simd_double3x3(rows: [
-            SIMD3(0.6369580483012913, 0.14461690358620838, 0.16888097516417205), SIMD3(0.26270021201126703, 0.677998071518871, 0.059301716469861945),
-            SIMD3(0.0, 0.028072693049087508, 1.0609850577107909)
-        ]))
-    private static let a98Basis = Basis(
-        simd_double3x3(rows: [
-            SIMD3(0.5766690429101308, 0.18555823790654627, 0.18822864623499472), SIMD3(0.29734497525053616, 0.627363566255466, 0.07529145849399789),
-            SIMD3(0.027031361386412378, 0.07068885253582714, 0.9913375368376389)
-        ]))
-    private static let proPhotoBasis = Basis(
-        bradfordD50ToD65
-            * simd_double3x3(rows: [
-                SIMD3(0.7977666449006423, 0.13518129740053308, 0.0313477341283922), SIMD3(0.2880748288194013, 0.711835234241873, 8.993693872564e-5), SIMD3(0.0, 0.0, 0.8251046025104602)
-            ]))
-
-    private var basis: Basis {
-        switch self {
-        case .sRGB: Self.sRGBBasis
-        case .displayP3: Self.p3Basis
-        case .rec2020: Self.rec2020Basis
-        case .a98RGB: Self.a98Basis
-        case .proPhoto: Self.proPhotoBasis
-        }
-    }
-
-    fileprivate var toXYZMatrix: simd_double3x3 { basis.toXYZ }
-    fileprivate var fromXYZMatrix: simd_double3x3 { basis.fromXYZ }
-    private var lmsToLinearMatrix: simd_double3x3 { basis.lmsToLinear }
-
-    public func convertLinear(_ components: SIMD3<Double>, to destination: Self) -> SIMD3<Double> { self == destination ? components : destination.fromXYZMatrix * (toXYZMatrix * components) }
-
-    public func decodeTransfer(_ encoded: SIMD3<Double>) -> SIMD3<Double> {
-        switch self {
-        case .sRGB, .displayP3:
-            mapSIMD(encoded) { value in
-                let sign = value < 0 ? -1.0 : 1.0
-                let magnitude = abs(value)
-                return magnitude <= 0.04045 ? value / 12.92 : sign * pow((magnitude + 0.055) / 1.055, 2.4)
-            }
-        case .rec2020:
-            mapSIMD(encoded) { value in
-                let sign = value < 0 ? -1.0 : 1.0
-                let magnitude = abs(value)
-                return magnitude < rec2020Transfer.beta * 4.5 ? value / 4.5 : sign * pow((magnitude + rec2020Transfer.alpha - 1.0) / rec2020Transfer.alpha, 1.0 / 0.45)
-            }
-        case .a98RGB: mapSIMD(encoded) { value in (value < 0 ? -1.0 : 1.0) * pow(abs(value), 563.0 / 256.0) }
-        case .proPhoto:
-            mapSIMD(encoded) { value in
-                let sign = value < 0 ? -1.0 : 1.0
-                let magnitude = abs(value)
-                return magnitude <= 16.0 / 512.0 ? value / 16.0 : sign * pow(magnitude, 1.8)
-            }
-        }
-    }
-
-    public func encodeTransfer(_ linear: SIMD3<Double>) -> SIMD3<Double> {
-        switch self {
-        case .sRGB, .displayP3:
-            mapSIMD(linear) { value in
-                let sign = value < 0 ? -1.0 : 1.0
-                let magnitude = abs(value)
-                return magnitude > 0.0031308 ? sign * (1.055 * pow(magnitude, 1.0 / 2.4) - 0.055) : 12.92 * value
-            }
-        case .rec2020:
-            mapSIMD(linear) { value in
-                let sign = value < 0 ? -1.0 : 1.0
-                let magnitude = abs(value)
-                return magnitude > rec2020Transfer.beta ? sign * (rec2020Transfer.alpha * pow(magnitude, 0.45) - (rec2020Transfer.alpha - 1.0)) : 4.5 * value
-            }
-        case .a98RGB: mapSIMD(linear) { value in (value < 0 ? -1.0 : 1.0) * pow(abs(value), 256.0 / 563.0) }
-        case .proPhoto:
-            mapSIMD(linear) { value in
-                let sign = value < 0 ? -1.0 : 1.0
-                let magnitude = abs(value)
-                return magnitude >= 1.0 / 512.0 ? sign * pow(magnitude, 1.0 / 1.8) : 16.0 * value
-            }
-        }
-    }
-
-    public var oogChroma: Double {
-        switch self {
-        case .sRGB: 0.37
-        case .displayP3: 0.41
-        case .rec2020: 0.52
-        case .a98RGB: 0.42
-        case .proPhoto: 1.45
-        }
-    }
-
-    package func findCuspOKLCH(hueDegrees: Double) -> (lightness: Double, chroma: Double) {
-        let radians = hueDegrees * .pi / 180.0
-        let a = cos(radians)
-        let b = sin(radians)
-        let coeffs: [(threshold: SIMD2<Double>, poly: (Double, Double, Double, Double, Double), lms: SIMD3<Double>)]? =
-            switch self {
-            case .sRGB:
-                [
-                    (SIMD2(-1.8817030993265873, -0.8093650129914302), (1.19086277, 1.76576728, 0.59662641, 0.75515197, 0.56771245), lmsToLinearMatrix.row(0)),
-                    (SIMD2(1.8144407988010998, -1.194452667805235), (0.73956515, -0.45954404, 0.08285427, 0.12541073, -0.14503204), lmsToLinearMatrix.row(1)),
-                    (SIMD2(0.13110757611180954, 1.813339709266608), (1.35733652, -0.00915799, -1.1513021, -0.50559606, 0.00692167), lmsToLinearMatrix.row(2))
-                ]
-            case .displayP3:
-                [
-                    (SIMD2(-1.772343927512981, -0.8207587433674072), (1.1941401817282744, 1.7629811997119493, 0.5958599382477117, 0.7575999740542505, 0.5681684967813678), lmsToLinearMatrix.row(0)),
-                    (
-                        SIMD2(1.8031987175305495, -1.1932813966558915), (0.7395668192259771, -0.45954279991477065, 0.08285308768965816, 0.1254116495192955, -0.14503290744357106),
-                        lmsToLinearMatrix.row(1)
-                    ),
-                    (
-                        SIMD2(0.08970487824467532, 1.9032774657416107), (1.3650944117698118, -0.013962295571040945, -1.1452305089885595, -0.5025987876721942, 0.003174713114731378),
-                        lmsToLinearMatrix.row(2)
-                    )
-                ]
-            case .rec2020:
-                [
-                    (SIMD2(-1.3683489920695084, -0.4666477292401165), (1.2572444967331895, 1.715801757890085, 0.5648732965817461, 0.7950731608663721, 0.5871636339819248), lmsToLinearMatrix.row(0)),
-                    (SIMD2(2.0115079619342833, -2.0379095965347), (0.7408775472462948, -0.4586732968366297, 0.081829765825816, 0.12598704592707602, -0.14570327455009213), lmsToLinearMatrix.row(1)),
-                    (
-                        SIMD2(0.06454093208719812, 2.2970933629671704), (1.3692048443658147, -0.016466673486950332, -1.141978697647362, -0.5010647675396565, 0.001199059854416378),
-                        lmsToLinearMatrix.row(2)
-                    )
-                ]
-            case .a98RGB:
-                [
-                    (SIMD2(-1.591695414425798, -0.8395798483264373), (1.215470987494823, 1.7445423850069868, 0.5911924333317312, 0.774055974979685, 0.5710471573194968), lmsToLinearMatrix.row(0)),
-                    (SIMD2(1.8144407988011015, -1.1944526678052378), (0.73956515, -0.45954404, 0.08285427, 0.12541073, -0.14503204), lmsToLinearMatrix.row(1)),
-                    (SIMD2(-0.014529428934082126, 2.073564997814519), (1.35733652, -0.00915799, -1.1513021, -0.50559606, 0.00692167), lmsToLinearMatrix.row(2))
-                ]
-            case .proPhoto: nil
-            }
-        return coeffs.map { coeffs in
-            let ab = SIMD2(a, b)
-            let selected = coeffs.dropLast().first { coeff in simd_dot(coeff.threshold, ab) > 1.0 } ?? coeffs[2]
-            let (k0, k1, k2, k3, k4) = selected.poly
-            let satApprox = k0 + k1 * a + k2 * b + k3 * (a * a) + k4 * a * b
-            let slope = oklabToLMS * SIMD3(0.0, a, b)
-            let roots = SIMD3<Double>.one + slope * satApprox
-            let squared = roots * roots
-            let f = simd_dot(selected.lms, squared * roots)
-            let f1 = simd_dot(selected.lms, 3.0 * slope * squared)
-            let f2 = simd_dot(selected.lms, 6.0 * slope * slope * roots)
-            let sCusp = satApprox - (f * f1) / (f1 * f1 - 0.5 * f * f2)
-            let lmsRoot = oklabToLMS * SIMD3(1.0, sCusp * a, sCusp * b)
-            let rgbAtMax = lmsToLinearMatrix * (lmsRoot * lmsRoot * lmsRoot)
-            let lCusp = cbrt(1.0 / rgbAtMax.max())
-            return (lightness: lCusp, chroma: lCusp * sCusp)
-        } ?? bisectCusp(hueDegrees: hueDegrees)
-    }
-
-    public func maximumChroma(lightness: Double, hueDegrees: Double, steps: Int = 20) -> Double { bisectChroma(lightness: lightness, hue: hueDegrees, high: oogChroma, steps: steps) }
-
-    fileprivate func bisectChroma(lightness: Double, hue: Double, high: Double, steps: Int = 20) -> Double {
-        (0..<max(steps, 0)).reduce((low: 0.0, high: high)) { bounds, _ in
-            let mid = (bounds.low + bounds.high) / 2.0
-            let inRange = PerceptualColor(oklchLightness: lightness, chroma: mid, hue: hue).inGamut(self, epsilon: 0)
-            return inRange ? (mid, bounds.high) : (bounds.low, mid)
-        }.low
-    }
-
-    private func bisectCusp(hueDegrees: Double) -> (lightness: Double, chroma: Double) {
-        let coarseStep = 1.0 / 65.0
-        let coarse = (1...64).map { step -> (lightness: Double, chroma: Double) in
-            let lightness = Double(step) * coarseStep
-            return (lightness, maximumChroma(lightness: lightness, hueDegrees: hueDegrees, steps: 20))
-        }
-        let best = coarse.max { lhs, rhs in lhs.chroma < rhs.chroma } ?? (0.5, 0.0)
-        let fineSpan = coarseStep * 2.0
-        let fineStart = max(best.lightness - coarseStep, 1e-4)
-        let fine = (0...16).map { step -> (lightness: Double, chroma: Double) in
-            let lightness = min(fineStart + (Double(step) / 16.0) * fineSpan, 1.0 - 1e-4)
-            return (lightness, maximumChroma(lightness: lightness, hueDegrees: hueDegrees, steps: 22))
-        }
-        return fine.max { lhs, rhs in lhs.chroma < rhs.chroma } ?? best
-    }
-}
 
 extension simd_double3x3 {
     init(rows: [SIMD3<Double>]) { self.init(SIMD3(rows[0].x, rows[1].x, rows[2].x), SIMD3(rows[0].y, rows[1].y, rows[2].y), SIMD3(rows[0].z, rows[1].z, rows[2].z)) }

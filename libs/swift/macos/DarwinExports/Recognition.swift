@@ -7,11 +7,16 @@ internal import VisionRecognition
 internal import notify
 internal import os
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let recognitionQueue = DispatchSerialQueue(label: String(reflecting: RecognitionJob.self), qos: .userInitiated)
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private struct WireOutcome<Success: Encodable>: Encodable {
-    let result: Result<Success, DarwinExportsError>
     private enum CodingKeys: String, CodingKey { case error = "$error" }
+
+    let result: Result<Success, DarwinExportsError>
 
     func encode(to encoder: any Encoder) throws(EncodingError) {
         do {
@@ -26,8 +31,6 @@ private struct WireOutcome<Success: Encodable>: Encodable {
         } catch { throw error as? EncodingError ?? .invalidValue(self, .init(codingPath: encoder.codingPath, debugDescription: "", underlyingError: error)) }
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 private final class RecognitionJob: Sendable {
     enum State: Sendable {
@@ -49,7 +52,6 @@ private final class RecognitionJob: Sendable {
 
     private let state = OSAllocatedUnfairLock(initialState: State.pending)
     private let task: Task<Void, Never>
-    var outcome: State { state.withLock { $0 } }
 
     init(signal: @escaping @Sendable () -> Void, work: @escaping @Sendable () async -> String?) {
         task = Task.detached(executorPreference: recognitionQueue, priority: Task.currentPriority) { [state] in
@@ -60,6 +62,8 @@ private final class RecognitionJob: Sendable {
     }
 
     deinit { task.cancel() }
+
+    var outcome: State { state.withLock { $0 } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -119,9 +123,7 @@ private func startRecognition<Parameters: Decodable & Sendable, Outcome: Encodab
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-private let recognitionQueue = DispatchSerialQueue(label: String(reflecting: RecognitionJob.self), qos: .userInitiated)
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 @_cdecl("darwin_vision_document_recognize") @implementation public func recognizeDocument(
     _ image: CGImage, _ options: UnsafePointer<UInt8>, _ optionsCount: Int, _ result: UnsafeMutablePointer<CFString?>

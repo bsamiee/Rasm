@@ -3,11 +3,9 @@ internal import ConcurrencyExtras
 public import Rendering
 internal import Synchronization
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public final class ComputeEffectSession: Sendable {
-    // --- [TYPES]
-
     public enum ResidencyPolicy: Equatable, Hashable, Sendable {
         case resident
         case onDemand
@@ -87,12 +85,6 @@ public final class ComputeEffectSession: Sendable {
 
         fileprivate func seal() -> SubmissionRetentions { recorded.withLock { $0.take() ?? SubmissionRetentions() } }
     }
-
-    // --- [STATE]
-
-    public let device: any MTLDevice
-    private let storage: Storage
-    private let scope: [ConcurrencyExtras.AnyHashableSendable]
 
     private struct ResourceSlot: Hashable {
         let scope: [ConcurrencyExtras.AnyHashableSendable]
@@ -231,7 +223,9 @@ public final class ComputeEffectSession: Sendable {
         }
     }
 
-    // --- [INITIALIZATION]
+    public let device: any MTLDevice
+    private let storage: Storage
+    private let scope: [ConcurrencyExtras.AnyHashableSendable]
 
     public convenience init(device: any MTLDevice, residencyPolicy: ResidencyPolicy = .resident, initialCapacity: Int = 16, label: String = "Effects.ComputeSession") {
         self.init(device: device, storage: Storage(device: device, policy: residencyPolicy, initialCapacity: initialCapacity, label: label), scope: [])
@@ -249,6 +243,12 @@ public final class ComputeEffectSession: Sendable {
     }
 
     public func instance(_ id: some Hashable & Sendable) -> ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, scope: scope + [ConcurrencyExtras.AnyHashableSendable(id)]) }
+
+    private static func residentRoots(of allocations: some Sequence<any MTLAllocation>, device: any MTLDevice) throws(RenderingError) -> [any MTLAllocation] {
+        let roots = ResidencyLedger.roots(of: allocations)
+        try RenderingError.require(!roots.contains(where: { $0.owningDevice.map { $0 !== device } ?? false }), .sameDevice)
+        return roots
+    }
 
     // --- [RESIDENCY]
 
@@ -347,14 +347,6 @@ public final class ComputeEffectSession: Sendable {
         graph.retainAllocations(retentions)
     }
 
-    public func reset() {
-        storage.held.withLock { state in
-            (state.queue, state.revision) = scope.isEmpty ? (state.ring?.commandQueue, 0) : (state.queue, state.revision)
-            let removed = state.evict(scope: scope)
-            storage.applyResidencyDiff(in: &state, removing: removed)
-        }
-    }
-
     // --- [RESOURCES]
 
     public func resources<each Key: Hashable & Sendable, Value: Sendable>(
@@ -377,33 +369,6 @@ public final class ComputeEffectSession: Sendable {
             return (value, SubmissionRetentions(allocations: allocations(value)))
         }
     }
-
-    public func pyramid(
-        of effect: Any.Type, width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int, in graph: inout PassGraph
-    ) throws(RenderingError) -> (texture: any MTLTexture, levels: [any MTLTexture]) {
-        let count = min(max(levels, 1), max(1, Int.bitWidth - max(width, height).leadingZeroBitCount))
-        let pyramid = try resources(of: effect, for: (width, height, pixelFormat, count), in: graph) { allocator throws(RenderingError) in
-            try allocator.pyramid(width: width, height: height, pixelFormat: pixelFormat, levels: count)
-        }
-        graph.residency.retain(pyramid.texture)
-        return pyramid
-    }
-
-    public func makePyramid(width: Int, height: Int, pixelFormat: MTLPixelFormat, levels count: Int) throws(RenderingError) -> (texture: any MTLTexture, levels: [any MTLTexture]) {
-        try Self.allocatePyramid(on: device, width: width, height: height, pixelFormat: pixelFormat, levels: count)
-    }
-
-    public func makeTexture(
-        width: Int, height: Int, pixelFormat: MTLPixelFormat, label: String, depth: Int? = nil, slices: Int? = nil, levels: Int = 1, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
-    ) throws(RenderingError) -> any MTLTexture {
-        try Self.allocateTexture(on: device, width: width, height: height, pixelFormat: pixelFormat, label: label, depth: depth, slices: slices, levels: levels, usage: usage)
-    }
-
-    public func seedArguments(_ grids: MTLSize..., label: String, threadsPerThreadgroup: MTLSize? = nil) throws(RenderingError) -> any MTLBuffer {
-        try Self.allocateSeedArguments(on: device, grids: grids, label: label, threadsPerThreadgroup: threadsPerThreadgroup)
-    }
-
-    // --- [INTERNALS]
 
     private func cached<Value: Sendable>(
         of effect: Any.Type, signature: [ConcurrencyExtras.AnyHashableSendable], in graph: borrowing PassGraph, build: () throws(RenderingError) -> (value: Value, retentions: SubmissionRetentions)
@@ -462,10 +427,49 @@ public final class ComputeEffectSession: Sendable {
         return values
     }
 
-    private static func residentRoots(of allocations: some Sequence<any MTLAllocation>, device: any MTLDevice) throws(RenderingError) -> [any MTLAllocation] {
-        let roots = ResidencyLedger.roots(of: allocations)
-        try RenderingError.require(!roots.contains(where: { $0.owningDevice.map { $0 !== device } ?? false }), .sameDevice)
-        return roots
+    public func pyramid(
+        of effect: Any.Type, width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int, in graph: inout PassGraph
+    ) throws(RenderingError) -> (texture: any MTLTexture, levels: [any MTLTexture]) {
+        let count = min(max(levels, 1), max(1, Int.bitWidth - max(width, height).leadingZeroBitCount))
+        let pyramid = try resources(of: effect, for: (width, height, pixelFormat, count), in: graph) { allocator throws(RenderingError) in
+            try allocator.pyramid(width: width, height: height, pixelFormat: pixelFormat, levels: count)
+        }
+        graph.residency.retain(pyramid.texture)
+        return pyramid
+    }
+
+    public func reset() {
+        storage.held.withLock { state in
+            (state.queue, state.revision) = scope.isEmpty ? (state.ring?.commandQueue, 0) : (state.queue, state.revision)
+            let removed = state.evict(scope: scope)
+            storage.applyResidencyDiff(in: &state, removing: removed)
+        }
+    }
+
+    // --- [ALLOCATION]
+
+    public func makeTexture(
+        width: Int, height: Int, pixelFormat: MTLPixelFormat, label: String, depth: Int? = nil, slices: Int? = nil, levels: Int = 1, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
+    ) throws(RenderingError) -> any MTLTexture {
+        try Self.allocateTexture(on: device, width: width, height: height, pixelFormat: pixelFormat, label: label, depth: depth, slices: slices, levels: levels, usage: usage)
+    }
+
+    private static func allocateTexture(
+        on device: any MTLDevice, width: Int, height: Int, pixelFormat: MTLPixelFormat, label: String, depth: Int? = nil, slices: Int? = nil, levels: Int = 1,
+        usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
+    ) throws(RenderingError) -> any MTLTexture {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
+        descriptor.textureType = depth != nil ? .type3D : slices != nil ? .type2DArray : .type2D
+        descriptor.depth = depth ?? 1
+        descriptor.arrayLength = slices ?? 1
+        descriptor.mipmapLevelCount = levels
+        descriptor.usage = usage
+        descriptor.storageMode = .private
+        return try device.texture(descriptor, label: label)
+    }
+
+    public func makePyramid(width: Int, height: Int, pixelFormat: MTLPixelFormat, levels count: Int) throws(RenderingError) -> (texture: any MTLTexture, levels: [any MTLTexture]) {
+        try Self.allocatePyramid(on: device, width: width, height: height, pixelFormat: pixelFormat, levels: count)
     }
 
     private static func allocatePyramid(
@@ -481,18 +485,16 @@ public final class ComputeEffectSession: Sendable {
         return (texture: texture, levels: levels)
     }
 
-    private static func allocateTexture(
-        on device: any MTLDevice, width: Int, height: Int, pixelFormat: MTLPixelFormat, label: String, depth: Int? = nil, slices: Int? = nil, levels: Int = 1,
-        usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
-    ) throws(RenderingError) -> any MTLTexture {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
-        descriptor.textureType = depth != nil ? .type3D : slices != nil ? .type2DArray : .type2D
-        descriptor.depth = depth ?? 1
-        descriptor.arrayLength = slices ?? 1
-        descriptor.mipmapLevelCount = levels
-        descriptor.usage = usage
-        descriptor.storageMode = .private
-        return try device.texture(descriptor, label: label)
+    private static func created<Resource: MTLResource>(_ resource: Resource?, _ missing: RenderingError.Resource, label: String) throws(RenderingError) -> Resource {
+        resource?.label = label
+        return switch resource {
+        case let resource?: resource
+        case nil: throw RenderingError(.unavailable(missing))
+        }
+    }
+
+    public func seedArguments(_ grids: MTLSize..., label: String, threadsPerThreadgroup: MTLSize? = nil) throws(RenderingError) -> any MTLBuffer {
+        try Self.allocateSeedArguments(on: device, grids: grids, label: label, threadsPerThreadgroup: threadsPerThreadgroup)
     }
 
     private static func allocateSeedArguments(on device: any MTLDevice, grids: [MTLSize], label: String, threadsPerThreadgroup explicitGroup: MTLSize?) throws(RenderingError) -> any MTLBuffer {
@@ -517,14 +519,6 @@ public final class ComputeEffectSession: Sendable {
             return MTLDispatchThreadsIndirectArguments(threadsPerGrid: (width, height, depth), threadsPerThreadgroup: (UInt32(group.width), UInt32(group.height), UInt32(group.depth)))
         }
         return try device.buffer(copying: records.span, label: label)
-    }
-
-    private static func created<Resource: MTLResource>(_ resource: Resource?, _ missing: RenderingError.Resource, label: String) throws(RenderingError) -> Resource {
-        resource?.label = label
-        return switch resource {
-        case let resource?: resource
-        case nil: throw RenderingError(.unavailable(missing))
-        }
     }
 }
 

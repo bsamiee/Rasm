@@ -7,7 +7,7 @@ internal import OrderedCollections
 public import SwiftUI
 private import Synchronization
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ResolvedAppearance: Hashable, Sendable {
     public let colorScheme: ColorScheme
@@ -127,15 +127,18 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
         }
     }
 
+    public var swiftUIColor: SwiftUI.Color {
+        switch source {
+        case .native(let color): color
+        default: SwiftUI.Color(self)
+        }
+    }
+
     public func color(for colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> PerceptualColor {
         color(in: ResolvedAppearance(colorScheme: colorScheme, contrast: contrast).environmentValues)
     }
 
     public func color(for appearance: ResolvedAppearance) -> PerceptualColor { color(in: appearance.environmentValues) }
-
-    public func resolved(for colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> SwiftUI.Color.ResolvedHDR { color(for: colorScheme, contrast: contrast).resolved }
-
-    public func resolved(for appearance: ResolvedAppearance) -> SwiftUI.Color.ResolvedHDR { color(for: appearance).resolved }
 
     func color(in environment: EnvironmentValues) -> PerceptualColor {
         let appearance = ResolvedAppearance(environment: environment)
@@ -150,17 +153,14 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
         }
     }
 
+    public func resolved(for colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> SwiftUI.Color.ResolvedHDR { color(for: colorScheme, contrast: contrast).resolved }
+
+    public func resolved(for appearance: ResolvedAppearance) -> SwiftUI.Color.ResolvedHDR { color(for: appearance).resolved }
+
     public func resolve(in environment: EnvironmentValues) -> SwiftUI.Color.ResolvedHDR {
         switch source {
         case .native(let color): ResolvedAppearance(environment: environment).resolveHDR(color, in: environment)
         default: color(in: environment).resolved
-        }
-    }
-
-    public var swiftUIColor: SwiftUI.Color {
-        switch source {
-        case .native(let color): color
-        default: SwiftUI.Color(self)
         }
     }
 }
@@ -217,8 +217,6 @@ public struct ResolvedPalette: Equatable, Hashable, Sendable {
 }
 
 public struct Palette: Equatable, Hashable, Sendable {
-    // --- [ROLES]
-
     public enum Accent: Hashable, Sendable {
         case system
         case scheme
@@ -305,8 +303,6 @@ public struct Palette: Equatable, Hashable, Sendable {
         case wash(InteractionWash)
         case chart(Int)
     }
-
-    // --- [STORAGE]
 
     private enum HighContrast: Equatable, Sendable {
         case standard
@@ -402,11 +398,6 @@ public struct Palette: Equatable, Hashable, Sendable {
     var scopedAccent: AdaptiveColor?
     var systemColors: SystemColors?
 
-    private var inputs: Inputs {
-        get { storage.inputs }
-        set { storage = Storage(newValue) }
-    }
-
     private init(_ inputs: Inputs) { storage = Storage(inputs) }
 
     public init(
@@ -423,6 +414,11 @@ public struct Palette: Equatable, Hashable, Sendable {
         let standard = try SolvedColorScheme.solve(seeds: seeds, variant: variant, contrast: .standard, gamut: gamut)
         let high = try SolvedColorScheme.solve(seeds: seeds, variant: variant, contrast: .high, gamut: gamut)
         self.init(standardScheme: standard, highContrastScheme: high)
+    }
+
+    private var inputs: Inputs {
+        get { storage.inputs }
+        set { storage = Storage(newValue) }
     }
 
     public var standardScheme: SolvedColorScheme { inputs.standardScheme }
@@ -593,8 +589,6 @@ extension SchemeContrast {
 }
 
 extension PerceptualColor {
-    fileprivate func legible(on backdrop: Self, requirement: ContrastRequirement) -> Self { composited(over: backdrop).withContrast(against: [backdrop], requirement: requirement).color }
-
     public init(resolved: SwiftUI.Color.ResolvedHDR) {
         self.init(
             gamut: .sRGB, linear: SIMD3(Double(resolved.linearRed), Double(resolved.linearGreen), Double(resolved.linearBlue)), alpha: Double(resolved.opacity),
@@ -607,6 +601,8 @@ extension PerceptualColor {
     }
 
     public var swiftUIColor: SwiftUI.Color { SwiftUI.Color(resolved) }
+
+    fileprivate func legible(on backdrop: Self, requirement: ContrastRequirement) -> Self { composited(over: backdrop).withContrast(against: [backdrop], requirement: requirement).color }
 }
 
 extension ColorGradient {

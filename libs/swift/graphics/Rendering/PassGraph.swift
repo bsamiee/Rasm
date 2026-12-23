@@ -1,6 +1,8 @@
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public struct QueueEventWait: Sendable {
     public let event: any MTLSharedEvent
     public let value: UInt64
@@ -25,11 +27,7 @@ public struct QueueEventSignal: Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public struct PassGraph: ~Copyable, ~Sendable {
-    // --- [STATE]
-
     public let commandQueue: any MTL4CommandQueue
     public let commandBuffer: any MTL4CommandBuffer
     public var scratch: ScratchArena
@@ -39,7 +37,6 @@ public struct PassGraph: ~Copyable, ~Sendable {
     private var measurements: PassMeasurements?
     private var timestampHeap: (any MTL4CounterHeap)?
     let history: FrameHistory
-    package var historyRevision: UInt64 { history.revision }
     var submittedHistory: [ObjectIdentifier: @Sendable () -> Void] = [:]
     private var tracker: BarrierTracker
     private var fences: FencePool
@@ -58,13 +55,13 @@ public struct PassGraph: ~Copyable, ~Sendable {
         self.timestampHeap = timestampHeap
     }
 
-    // --- [BINDINGS]
+    package var historyRevision: UInt64 { history.revision }
+
+    // --- [RESOURCES]
 
     public mutating func argumentTable(buffers: [BufferBinding] = [], textures: [(any MTLTexture)?] = [], samplers: [(any MTLSamplerState)?] = []) throws(RenderingError) -> any MTL4ArgumentTable {
         try argumentTables.acquire(residency: &residency, buffers: buffers, textures: textures, samplers: samplers)
     }
-
-    // --- [PASSES]
 
     package mutating func prepare(_ resource: any MTLAllocation, onSubmission: @escaping @Sendable () -> Void, _ encode: (inout Self) throws(RenderingError) -> Void) throws(RenderingError) {
         let identity = ObjectIdentifier(resource)
@@ -75,6 +72,8 @@ public struct PassGraph: ~Copyable, ~Sendable {
             submittedHistory[identity] = onSubmission
         }
     }
+
+    // --- [PASSES]
 
     public mutating func renderPass<Value>(
         descriptor: MTL4RenderPassDescriptor, label: String? = nil, attachmentStages: MTLStages = .fragment, usages: [PassResourceUsage] = [],
@@ -167,29 +166,6 @@ public struct PassGraph: ~Copyable, ~Sendable {
         tracker.record(accesses, source: .metalFX(fence))
     }
 
-    public mutating func writeTimestamp(counterHeap: any MTL4CounterHeap, index: Int) {
-        residency.retain(counterHeap: counterHeap)
-        commandBuffer.writeTimestamp(counterHeap: counterHeap, index: index)
-    }
-
-    mutating func measurePasses(labels: [String]) throws(RenderingError) -> PassMeasurements {
-        let measurements = try PassMeasurements(labels: labels, device: commandQueue.device, reusing: timestampHeap)
-        timestampHeap = measurements.heap
-        self.measurements = measurements
-        return measurements
-    }
-
-    // --- [LIFECYCLE]
-
-    package func retainAllocations(_ retentions: SubmissionRetentions) { reservedAllocations.withLock { $0.allocations.append(contentsOf: retentions.allocations) } }
-
-    consuming func finish() -> FinishedPassGraph {
-        residency.retain(reservedAllocations.withLock { exchange(&$0, with: SubmissionRetentions()) }.allocations)
-        return FinishedPassGraph(
-            scratch: scratch, argumentTables: argumentTables, fences: fences, tracker: tracker, retentions: residency.finalize(), measurements: measurements, timestampHeap: timestampHeap,
-            submittedHistory: submittedHistory)
-    }
-
     private mutating func preparePass(
         _ usages: [PassResourceUsage], stages: MTLStages, effect: ObjectIdentifier? = nil
     ) throws(RenderingError) -> (BarrierTracker.Accesses, BarrierTracker.Dependencies) {
@@ -240,6 +216,31 @@ public struct PassGraph: ~Copyable, ~Sendable {
         case let failure?: throw failure
         case nil: return value
         }
+    }
+
+    // --- [TIMESTAMPS]
+
+    public mutating func writeTimestamp(counterHeap: any MTL4CounterHeap, index: Int) {
+        residency.retain(counterHeap: counterHeap)
+        commandBuffer.writeTimestamp(counterHeap: counterHeap, index: index)
+    }
+
+    mutating func measurePasses(labels: [String]) throws(RenderingError) -> PassMeasurements {
+        let measurements = try PassMeasurements(labels: labels, device: commandQueue.device, reusing: timestampHeap)
+        timestampHeap = measurements.heap
+        self.measurements = measurements
+        return measurements
+    }
+
+    // --- [SUBMISSION]
+
+    package func retainAllocations(_ retentions: SubmissionRetentions) { reservedAllocations.withLock { $0.allocations.append(contentsOf: retentions.allocations) } }
+
+    consuming func finish() -> FinishedPassGraph {
+        residency.retain(reservedAllocations.withLock { exchange(&$0, with: SubmissionRetentions()) }.allocations)
+        return FinishedPassGraph(
+            scratch: scratch, argumentTables: argumentTables, fences: fences, tracker: tracker, retentions: residency.finalize(), measurements: measurements, timestampHeap: timestampHeap,
+            submittedHistory: submittedHistory)
     }
 }
 

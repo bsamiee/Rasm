@@ -3,7 +3,7 @@ internal import Foundation
 internal import Observation
 internal import Rendering
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor @Observable final class HUDPipelineRegistry {
     struct RetryPolicy: Sendable {
@@ -93,6 +93,8 @@ internal import Rendering
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RenderingError.Reason {
     fileprivate var isRetryableHUDCompilationFailure: Bool {

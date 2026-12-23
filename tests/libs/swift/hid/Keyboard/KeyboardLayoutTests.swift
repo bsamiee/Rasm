@@ -8,7 +8,7 @@ import Keyboard
 import TestSupport
 import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct KeyboardLayoutTests {
     @Test func rejectsEveryTruncatedPrefix() {

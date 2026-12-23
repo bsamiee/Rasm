@@ -2,11 +2,11 @@ internal import Darwin
 internal import Synchronization
 public import System
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 private let processPolicyOwner = Mutex<UInt64?>(nil)
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum IOPolicy: Hashable, Sendable {
     public enum Scope: Hashable, Sendable {
@@ -77,8 +77,6 @@ public enum IOPolicy: Hashable, Sendable {
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension IOPolicy.Scope {
     fileprivate func withReservation<Value>(_ operation: () throws(Errno) -> Value) throws(Errno) -> Value {

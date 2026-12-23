@@ -7,7 +7,7 @@ internal import SwiftUI
 internal import VectorLayout
 internal import simd
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private let waveformForms: KeyValuePairs<String, ChartVisualization.WaveformStyle> = ["bars": .bars(width: 3, gap: 1), "envelope": .envelope]
 
@@ -35,8 +35,6 @@ private let terrainLights = [
     RasterVisualization.TerrainLight(toward: SIMD3(0.6, 0.5, 0.9), weight: 0.6), RasterVisualization.TerrainLight(toward: SIMD3(-0.5, 0.4, 0.8), weight: 0.25),
     RasterVisualization.TerrainLight(toward: SIMD3(0.1, -0.7, 0.7), weight: 0.15)
 ]
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func sampleGlyphOutlines(_ count: Int) -> [GlyphOutline] {
     (0..<count).map { index in

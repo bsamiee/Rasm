@@ -7,11 +7,9 @@ internal import Foundation
 internal import OrderedCollections
 internal import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ImagePalette: Equatable, Sendable {
-    // --- [SWATCHES]
-
     public struct Swatch: Equatable, Sendable {
         public let linearRGB: SIMD3<Float>
         public let weight: Float
@@ -33,14 +31,10 @@ public struct ImagePalette: Equatable, Sendable {
         fileprivate var dominance: (Float, Float, Float, Float) { (weight, linearRGB.x, linearRGB.y, linearRGB.z) }
     }
 
-    // --- [PROPERTIES]
-
     public let swatches: [Swatch]
     public let dominant: Swatch
     public let accent: Swatch
     public let secondaryAccent: Swatch?
-
-    // --- [EXTRACTION]
 
     public static func extract(from image: CIImage, count: Int = 5, context: CIContext? = nil) throws(RenderingError) -> Self? {
         switch image.extent {
@@ -57,11 +51,7 @@ public struct ImagePalette: Equatable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 private struct ImagePaletteExtractor: Sendable {
-    // --- [STORAGE]
-
     static let maximumDimension = 64
     private static let justNoticeableLabDeltaE: Float = 2
     private let space: CGColorSpace
@@ -74,7 +64,7 @@ private struct ImagePaletteExtractor: Sendable {
         }
     }
 
-    // --- [CLUSTERING]
+    // --- [SWATCHES]
 
     func palette(in image: CIImage, extent: CGRect, count: Int) throws(RenderingError) -> ImagePalette? {
         let maximum = CGFloat(Self.maximumDimension)
@@ -154,8 +144,6 @@ private struct ImagePaletteExtractor: Sendable {
     private func swatch(_ color: SIMD3<Float>, weight: Float) -> ImagePalette.Swatch? {
         weight.isFinite && weight > 0 && color.x.isFinite && color.y.isFinite && color.z.isFinite ? ImagePalette.Swatch(linearRGB: simd_clamp(color, .zero, .one), weight: weight) : nil
     }
-
-    // --- [ACCENTS]
 
     private func accented(_ swatches: [ImagePalette.Swatch]) throws(RenderingError) -> ImagePalette? {
         switch swatches.count {

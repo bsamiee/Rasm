@@ -4,7 +4,9 @@ public import Rendering
 public import SwiftUI
 internal import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [DEPTH]
 
 public struct FinishingDepth: Sendable {
     public enum Direction: Sendable {
@@ -88,10 +90,6 @@ public struct FinishingLight: Sendable {
         return RelightSourceRecord(location: location, radiance: radiance, angularRadius: angularRadius, shadowDistance: shadowDistance, rim: rim)
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-// --- [DEPTH]
 
 public struct FinishingRelight: ComputeEffect {
     public let depth: FinishingDepth

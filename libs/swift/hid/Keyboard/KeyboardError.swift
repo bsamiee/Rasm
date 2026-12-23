@@ -3,7 +3,7 @@ public import CoreGraphics
 internal import CoreServices.CarbonCore
 public import Encoding
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @ErrorStorage public struct KeyboardError: DomainError {
     @CasePathable @ErrorReason public enum Reason {

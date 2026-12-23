@@ -1,7 +1,7 @@
 public import CoreGraphics
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct GraphStyle: Equatable, Hashable, Sendable {
     public struct Node: Equatable, Hashable, Sendable {

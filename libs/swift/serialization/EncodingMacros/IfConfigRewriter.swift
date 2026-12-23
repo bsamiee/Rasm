@@ -3,7 +3,7 @@ internal import SwiftIfConfig
 internal import SwiftSyntax
 internal import SwiftSyntaxBuilder
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 enum ConditionalMember<Value> {
     case member(Value)

@@ -3,13 +3,11 @@ internal import Effects
 internal import Metal
 internal import Rendering
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private let sweptTaps = [8, 32]
 
 private let tileColumns = [8, 24]
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func transitions(_ resolution: Resolution) -> [(name: String, work: [String: String], transition: ImageTransition)] {
     let extent = CGSize(width: resolution.width, height: resolution.height)

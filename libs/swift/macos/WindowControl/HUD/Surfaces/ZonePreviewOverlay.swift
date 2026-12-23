@@ -27,9 +27,6 @@ public enum ZonePreviewOrigin: Codable, Equatable, Sendable {
 }
 
 public enum ZonePreviewCurve: Codable, Equatable, Sendable {
-    case spring(MotionScale.Token)
-    case timing(Timing, duration: TimeInterval = 0.22)
-
     public enum Timing: Codable, Equatable, Sendable {
         case linear
         case easeIn
@@ -54,6 +51,9 @@ public enum ZonePreviewCurve: Codable, Equatable, Sendable {
         }
     }
 
+    case spring(MotionScale.Token)
+    case timing(Timing, duration: TimeInterval = 0.22)
+
     func animation(in scale: MotionScale) -> Animation? {
         switch self {
         case .spring(let token): scale.animation(for: token)
@@ -62,11 +62,7 @@ public enum ZonePreviewCurve: Codable, Equatable, Sendable {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
-    // --- [STYLE]
-
     public enum Visibility: String, Codable, Equatable, Sendable {
         case always
         case snappingOnly
@@ -104,8 +100,6 @@ public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
 }
 
 public struct ZonePreviewSnapshot: Equatable, Sendable {
-    // --- [GEOMETRY]
-
     public let displayID: DisplayFrame.ID
     public let canvasBounds: CGRect
     public let zoneRects: [CGRect]
@@ -140,8 +134,6 @@ struct ZonePreviewEntrance {
     let frame: CGRect
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor public final class ZonePreviewOverlayController {
     public var configuration: ZonePreviewConfiguration { didSet { refresh() } }
     private let makePanel: @MainActor () -> SurfacePanelWindow
@@ -150,8 +142,6 @@ struct ZonePreviewEntrance {
     private var panels: [DisplayFrame.ID: SurfacePanel<ZonePreviewOverlayView?>] = [:]
     private var preview: (snapshot: ZonePreviewSnapshot, cursor: CGPoint?, accent: AdaptiveColor?)?
     private var entrance: ZonePreviewEntrance?
-
-    public var isVisible: Bool { panels.values.contains(where: \.isPresented) }
 
     public init(
         configuration: ZonePreviewConfiguration = ZonePreviewConfiguration(), makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
@@ -162,6 +152,8 @@ struct ZonePreviewEntrance {
         self.spaceBinder = spaceBinder
         self.presenter = presenter
     }
+
+    public var isVisible: Bool { panels.values.contains(where: \.isPresented) }
 
     public func makeSnapPresenter(
         cursorLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation }, window: @escaping @MainActor () -> NSWindow? = { nil }
@@ -188,15 +180,6 @@ struct ZonePreviewEntrance {
     func present(_ snapshot: ZonePreviewSnapshot, cursor: CGPoint?, accent: AdaptiveColor? = nil) {
         preview = (snapshot, cursor, accent)
         refresh()
-    }
-
-    public func dismiss(animated: Bool = false) {
-        preview = nil
-        entrance = nil
-        panels.values.forEach { panel in
-            panel.dismiss(animated: animated)
-            (animated ? nil : panel)?.updateContent(nil)
-        }
     }
 
     private func refresh() {
@@ -246,9 +229,16 @@ struct ZonePreviewEntrance {
             }
         }
     }
-}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+    public func dismiss(animated: Bool = false) {
+        preview = nil
+        entrance = nil
+        panels.values.forEach { panel in
+            panel.dismiss(animated: animated)
+            (animated ? nil : panel)?.updateContent(nil)
+        }
+    }
+}
 
 struct ZonePreviewOverlayView: View {
     @Environment(\.motionPolicy) private var motionPolicy

@@ -1,4 +1,4 @@
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package struct OneOrMany<Element: Decodable>: Decodable {
     package let elements: [Element]

@@ -8,7 +8,7 @@ internal import UniformTypeIdentifiers
 
 @testable internal import Interface
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct SymbolsTests {
     @Test(.temporaryDirectory) func fileIconCacheHierarchyAndLRU() async throws {

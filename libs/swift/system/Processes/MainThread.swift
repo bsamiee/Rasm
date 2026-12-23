@@ -1,7 +1,7 @@
 internal import Darwin
 public import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct MainThread: Sendable {
     public enum Status: String, Encodable, Sendable {

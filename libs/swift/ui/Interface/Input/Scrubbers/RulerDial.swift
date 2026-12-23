@@ -1,7 +1,7 @@
 public import Foundation
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct RulerDialMetrics: Codable, Hashable, Sendable {
     public static let standard = Self()
@@ -32,17 +32,7 @@ public struct RulerDialMetrics: Codable, Hashable, Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var rulerDialMetrics = RulerDialMetrics.standard }
-
-extension View { public func rulerDialMetrics(_ metrics: RulerDialMetrics) -> some View { environment(\.rulerDialMetrics, metrics) } }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct RulerDial: View {
-    // --- [STATE]
-
     private let title: LocalizedStringResource
     @Binding private var value: Double
     private let scale: NumericScale
@@ -85,8 +75,6 @@ public struct RulerDial: View {
     }
 
     private var tickSpacing: CGFloat { max(pixelLength, requestedSpacing ?? metrics.defaultTickSpacing ?? (theme.spacing.sm + theme.spacing.xxs)) }
-
-    // --- [BODY]
 
     public var body: some View {
         let shape = theme.surfaceShape(.control)
@@ -138,8 +126,6 @@ public struct RulerDial: View {
                     })
         }
     }
-
-    // --- [RENDERING]
 
     private func hapticMark(for value: Double) -> Double? { hapticPolicy.mark(for: value, on: scale, detent: closestMark(to: value)) }
 
@@ -212,3 +198,9 @@ public struct RulerDial: View {
         context.stroke(needle, with: .color(palette[isEnabled ? .accent : .disabled].swiftUIColor), lineWidth: metrics.needleWidthMultiplier * pixelLength)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var rulerDialMetrics = RulerDialMetrics.standard }
+
+extension View { public func rulerDialMetrics(_ metrics: RulerDialMetrics) -> some View { environment(\.rulerDialMetrics, metrics) } }

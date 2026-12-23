@@ -12,9 +12,12 @@ internal import simd
 
 @testable internal import Effects
 
-// --- [SUITE] ---------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct EffectsOracleTests {
+
+    // --- [PIPELINES]
+
     @Test(.tags(.metal)) func compilesSwiftUIEffects() async {
         let failures = await EffectLibrary.prewarm()
         failures.forEach { Issue.record($0) }
@@ -38,6 +41,26 @@ struct EffectsOracleTests {
         let ambiguous = Pass(pipeline: pipeline, bindings: [.texture(0): .texture(target), key: .texture(source), .texture(input.index): .texture(source)])
         await #expect(throws: RenderingError(.unmet(.argument(key)))) { _ = try await renderer.run([ambiguous]) }
     }
+
+    @Test(.tags(.metal), .metal4) func drawsWithStageLocalAndSharedBufferSlots() async throws {
+        let device = try MetalDevice.current
+        let renderer = try Renderer.shared(for: device)
+        let chart = try device.makeTexture(width: 12, height: 6)
+        let output = try device.makeTexture(width: chart.width, height: chart.height)
+        let half = SIMD2<Float>(0.5, 1)
+        let nodes: [ChartVisualization.TreemapNode] = [
+            .init(normalizedRegion: .init(minimum: .zero, extent: half), color: SIMD4(1, 0, 0, 1)), .init(normalizedRegion: .init(minimum: SIMD2(0.5, 0), extent: half), color: SIMD4(0, 1, 0, 1))
+        ]
+        let rasterization = Pass.Rasterization(scissor: MTLScissorRect(x: 2, y: 1, width: chart.width - 4, height: chart.height - 2))
+        let draw = try ChartVisualization.treemap(nodes, into: chart, height: 0, attenuation: 1, light: SIMD3(0, 0, 1), load: .clear, rasterization: rasterization)
+        let present = try ImagePresentation().pass(chart, into: output)
+        _ = try await renderer.run([draw, present])
+        expectNoDifference(try output.texel(3, 3), SIMD4<UInt8>(255, 0, 0, 255))
+        expectNoDifference(try output.texel(9, 3), SIMD4<UInt8>(0, 255, 0, 255))
+        expectNoDifference(try output.texel(1, 3), SIMD4<UInt8>.zero)
+    }
+
+    // --- [MATERIALS]
 
     @Test(.tags(.metal), .metal4) func bakedSatinRepeatsItsAuthoredCellsAcrossTheOrigin() async throws {
         let device = try MetalDevice.current
@@ -115,23 +138,7 @@ struct EffectsOracleTests {
         #expect(cut.y > smooth.y)
     }
 
-    @Test(.tags(.metal), .metal4) func drawsWithStageLocalAndSharedBufferSlots() async throws {
-        let device = try MetalDevice.current
-        let renderer = try Renderer.shared(for: device)
-        let chart = try device.makeTexture(width: 12, height: 6)
-        let output = try device.makeTexture(width: chart.width, height: chart.height)
-        let half = SIMD2<Float>(0.5, 1)
-        let nodes: [ChartVisualization.TreemapNode] = [
-            .init(normalizedRegion: .init(minimum: .zero, extent: half), color: SIMD4(1, 0, 0, 1)), .init(normalizedRegion: .init(minimum: SIMD2(0.5, 0), extent: half), color: SIMD4(0, 1, 0, 1))
-        ]
-        let rasterization = Pass.Rasterization(scissor: MTLScissorRect(x: 2, y: 1, width: chart.width - 4, height: chart.height - 2))
-        let draw = try ChartVisualization.treemap(nodes, into: chart, height: 0, attenuation: 1, light: SIMD3(0, 0, 1), load: .clear, rasterization: rasterization)
-        let present = try ImagePresentation().pass(chart, into: output)
-        _ = try await renderer.run([draw, present])
-        expectNoDifference(try output.texel(3, 3), SIMD4<UInt8>(255, 0, 0, 255))
-        expectNoDifference(try output.texel(9, 3), SIMD4<UInt8>(0, 255, 0, 255))
-        expectNoDifference(try output.texel(1, 3), SIMD4<UInt8>.zero)
-    }
+    // --- [TRANSITIONS]
 
     @Test(.tags(.metal), .metal4, arguments: [(CGFloat.zero, SIMD4<Float>(0.1084, 0, 0, 0.502)), (0.5, SIMD4(0.0542, 0, 0.5, 0.751)), (1, SIMD4(0, 0, 1, 1))])
     func reducedTransitionBlendsLinearPremultipliedPixels(_ progress: CGFloat, _ expected: SIMD4<Float>) async throws {
@@ -167,6 +174,8 @@ struct EffectsOracleTests {
         #expect(red ? pixel.x > pixel.z : pixel.z > pixel.x)
         expectNoDifference(pixel.w, Float(1 - progress))
     }
+
+    // --- [CHAINS]
 
     @EffectChain private static func layeredBackdrop(withRelief: Bool) -> EffectChain {
         EffectChain(BlurEffect.backdrop(radius: 14), id: "background")
@@ -205,6 +214,8 @@ struct EffectsOracleTests {
         let center = try output.texel(output.width / 2, output.height / 2)
         #expect(center.maximumDifference(from: expected) <= 1)
     }
+
+    // --- [BUDGETS]
 
     @Test(arguments: [(24, Float(24)), (120, 60)]) func resolvedBudgetCapsSurfaceCadence(_ requested: Int, _ expected: Float) {
         let budget = EffectBudget.resolve(renderActivity: .throttled(hz: requested), thermalState: .nominal, lowPowerMode: false)
@@ -254,6 +265,8 @@ struct EffectsOracleTests {
         #expect(recovered)
     }
 
+    // --- [LUMINANCE]
+
     @Test func lumaHysteresisDeadband() {
         var hysteresis = LumaHysteresis(initial: .dark)
         let step1 = hysteresis.update(luminance: 0.55) == .dark
@@ -291,6 +304,8 @@ struct EffectsOracleTests {
         let linear = try #require(try await sensor.measureLuminance(of: gray))
         #expect(abs(linear - 0.214) < 0.005)
     }
+
+    // --- [DISTANCE_FIELDS]
 
     private static func signedDistances(_ foreground: [Bool], width: Int) -> [Float] {
         let height = foreground.count / width

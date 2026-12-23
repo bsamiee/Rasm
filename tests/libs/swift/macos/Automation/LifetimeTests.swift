@@ -10,7 +10,7 @@ internal import Testing
 
 @testable internal import Automation
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct LifetimeTests {
     @Test func emitsWithheldExitAndStopsWhenNoCrashReportArrives() async {

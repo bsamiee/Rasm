@@ -3,7 +3,7 @@ internal import CustomDump
 internal import Interface
 internal import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct HoverAndRestTests {
     @Test func restSuppressesJitterWithinThresholdAndReleasesBeyondIt() {

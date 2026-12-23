@@ -3,7 +3,7 @@ public import ImagingLayout
 internal import ShadingLayout
 public import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct FilmCharacteristic: Sendable {
     public let parameters: FilmDensityParameters

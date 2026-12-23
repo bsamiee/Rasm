@@ -44,8 +44,6 @@ enum RangeBoundHandle: Hashable, CaseIterable, Sendable {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct ValueSliderMetrics: Codable, Hashable, Sendable {
     public static let standard = Self()
 
@@ -69,56 +67,7 @@ public struct ValueSliderMetrics: Codable, Hashable, Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var valueSliderMetrics = ValueSliderMetrics.standard }
-
-extension View { public func valueSliderMetrics(_ metrics: ValueSliderMetrics) -> some View { environment(\.valueSliderMetrics, metrics) } }
-
-enum RangeSliderMath: Sendable {
-    static func limits(_ current: ClosedRange<Double>, moving handle: RangeBoundHandle, scale: NumericScale, minimumSpan: Double) -> ClosedRange<Double> {
-        let span = min(minimumSpan.isNaN ? 0 : max(0, minimumSpan), scale.span ?? .greatestFiniteMagnitude)
-        switch handle {
-        case .lower:
-            let upper = scale.clamp(current.upperBound)
-            let edge = upper - span
-            let limit = upper - edge >= span ? edge : edge.nextDown
-            return -.infinity...limit
-        case .upper:
-            let lower = scale.clamp(current.lowerBound)
-            let edge = lower + span
-            let limit = edge - lower >= span ? edge : edge.nextUp
-            return limit...Double.infinity
-        }
-    }
-
-    static func updatedRange(
-        _ current: ClosedRange<Double>, moving handle: RangeBoundHandle, to candidate: Double, scale: NumericScale, minimumSpan: Double, snapping: Bool = true
-    ) -> ClosedRange<Double> {
-        let limits = limits(current, moving: handle, scale: scale, minimumSpan: minimumSpan)
-        let original = handle == .lower ? current.lowerBound : current.upperBound
-        let sign: FloatingPointSign = candidate < original ? .minus : .plus
-        return scale.project(candidate, within: limits, moving: sign, snapping: snapping).map { selected in
-            switch handle {
-            case .lower: selected...scale.clamp(current.upperBound)
-            case .upper: scale.clamp(current.lowerBound)...selected
-            }
-        } ?? current
-    }
-
-    static func nearestHandle(forFraction fraction: Double, in current: ClosedRange<Double>, scale: NumericScale) -> RangeBoundHandle {
-        let lowerFraction = scale.fraction(current.lowerBound) ?? 0
-        let upperFraction = scale.fraction(current.upperBound) ?? 1
-        let distances = (abs(fraction - lowerFraction), abs(fraction - upperFraction))
-        return distances.0 == distances.1 ? (fraction <= lowerFraction ? .lower : .upper) : (distances.0 < distances.1 ? .lower : .upper)
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct ValueSlider: View {
-    // --- [STATE]
-
     private enum EditingSource: Hashable {
         case scrub
         case field
@@ -178,8 +127,6 @@ public struct ValueSlider: View {
         self.hapticPolicy = hapticPolicy
     }
 
-    // --- [BODY]
-
     public var body: some View {
         Group {
             switch mode {
@@ -192,8 +139,6 @@ public struct ValueSlider: View {
             (wasEditing ? onEditingChanged : nil)?(false)
         }
     }
-
-    // --- [SINGLE_SLIDER]
 
     private func singleBody(binding: Binding<Double>, enabledBounds: ClosedRange<Double>?) -> some View {
         let direct = binding.trackingEdits(fieldEvents)
@@ -222,8 +167,6 @@ public struct ValueSlider: View {
             }
         }.disabled(!canEdit).onChange(of: canEdit) { _, editable in (editable ? nil : editingChanged)?(false, .track) }.accessibilityElement(children: .contain).accessibilityLabel(Text(title))
     }
-
-    // --- [RANGE_SLIDER]
 
     private func rangeBody(binding: Binding<ClosedRange<Double>>, minimumSpan: Double) -> some View {
         let lower = Text(verbatim: scale.formatted(binding.wrappedValue.lowerBound, as: format))
@@ -263,8 +206,6 @@ public struct ValueSlider: View {
         }.accessibilityElement(children: .contain).accessibilityLabel(Text(title))
     }
 
-    // --- [EDITS]
-
     private func editingChanged(_ began: Bool, from source: EditingSource) {
         let wasEditing = !editing.isEmpty
         editing = began ? editing.union([source]) : editing.subtracting([source])
@@ -281,6 +222,8 @@ struct SliderTrackGeometry {
 
     var travel: CGFloat { max(0, width - thumbDiameter) }
 
+    private var isMirrored: Bool { isReversed != (layoutDirection == .rightToLeft) }
+
     func position(at fraction: Double) -> CGFloat {
         let directed = isMirrored ? 1 - fraction : fraction
         return min(width, thumbDiameter) / 2 + CGFloat(directed) * travel
@@ -290,11 +233,27 @@ struct SliderTrackGeometry {
         let directed = travel > 0 ? min(max(Double((position - thumbDiameter / 2) / travel), 0), 1) : 0.5
         return isMirrored ? 1 - directed : directed
     }
-
-    private var isMirrored: Bool { isReversed != (layoutDirection == .rightToLeft) }
 }
 
 struct TrackSlider<Track: View>: View {
+    private struct Values: Equatable {
+        let lower: Double
+        let upper: Double
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.lower.bitPattern == rhs.lower.bitPattern && lhs.upper.bitPattern == rhs.upper.bitPattern }
+    }
+
+    private struct Edit {
+        var handle: RangeBoundHandle
+        let origin: Values
+        var expected: Values
+        var preview: Values
+        let start: CGFloat
+        let grabOffset: CGFloat?
+        var overlaps: Bool
+        var lastHapticMark: Double?
+    }
+
     let mode: ValueSliderMode
     let scale: NumericScale
     var format: FloatingPointFormatStyle<Double> = .number.precision(.fractionLength(0...2))
@@ -318,24 +277,6 @@ struct TrackSlider<Track: View>: View {
     @Environment(\.hapticGate) private var hapticGate
     @FocusState private var focusedHandle: RangeBoundHandle?
     @State private var active: Edit?
-
-    private struct Values: Equatable {
-        let lower: Double
-        let upper: Double
-
-        static func == (lhs: Self, rhs: Self) -> Bool { lhs.lower.bitPattern == rhs.lower.bitPattern && lhs.upper.bitPattern == rhs.upper.bitPattern }
-    }
-
-    private struct Edit {
-        var handle: RangeBoundHandle
-        let origin: Values
-        var expected: Values
-        var preview: Values
-        let start: CGFloat
-        let grabOffset: CGFloat?
-        var overlaps: Bool
-        var lastHapticMark: Double?
-    }
 
     init(
         mode: ValueSliderMode, scale: NumericScale, track: Track, format: FloatingPointFormatStyle<Double> = .number.precision(.fractionLength(0...2)), unit: Text? = nil, title: Text? = nil,
@@ -619,5 +560,50 @@ struct TrackSlider<Track: View>: View {
             onEditingChanged?(false)
         case nil: ()
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var valueSliderMetrics = ValueSliderMetrics.standard }
+
+extension View { public func valueSliderMetrics(_ metrics: ValueSliderMetrics) -> some View { environment(\.valueSliderMetrics, metrics) } }
+
+enum RangeSliderMath: Sendable {
+    static func limits(_ current: ClosedRange<Double>, moving handle: RangeBoundHandle, scale: NumericScale, minimumSpan: Double) -> ClosedRange<Double> {
+        let span = min(minimumSpan.isNaN ? 0 : max(0, minimumSpan), scale.span ?? .greatestFiniteMagnitude)
+        switch handle {
+        case .lower:
+            let upper = scale.clamp(current.upperBound)
+            let edge = upper - span
+            let limit = upper - edge >= span ? edge : edge.nextDown
+            return -.infinity...limit
+        case .upper:
+            let lower = scale.clamp(current.lowerBound)
+            let edge = lower + span
+            let limit = edge - lower >= span ? edge : edge.nextUp
+            return limit...Double.infinity
+        }
+    }
+
+    static func updatedRange(
+        _ current: ClosedRange<Double>, moving handle: RangeBoundHandle, to candidate: Double, scale: NumericScale, minimumSpan: Double, snapping: Bool = true
+    ) -> ClosedRange<Double> {
+        let limits = limits(current, moving: handle, scale: scale, minimumSpan: minimumSpan)
+        let original = handle == .lower ? current.lowerBound : current.upperBound
+        let sign: FloatingPointSign = candidate < original ? .minus : .plus
+        return scale.project(candidate, within: limits, moving: sign, snapping: snapping).map { selected in
+            switch handle {
+            case .lower: selected...scale.clamp(current.upperBound)
+            case .upper: scale.clamp(current.lowerBound)...selected
+            }
+        } ?? current
+    }
+
+    static func nearestHandle(forFraction fraction: Double, in current: ClosedRange<Double>, scale: NumericScale) -> RangeBoundHandle {
+        let lowerFraction = scale.fraction(current.lowerBound) ?? 0
+        let upperFraction = scale.fraction(current.upperBound) ?? 1
+        let distances = (abs(fraction - lowerFraction), abs(fraction - upperFraction))
+        return distances.0 == distances.1 ? (fraction <= lowerFraction ? .lower : .upper) : (distances.0 < distances.1 ? .lower : .upper)
     }
 }

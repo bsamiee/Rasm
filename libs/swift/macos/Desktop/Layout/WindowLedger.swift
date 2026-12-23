@@ -2,18 +2,14 @@ internal import Algorithms
 public import CoreGraphics
 internal import Encoding
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct LedgerEntry: Hashable, Codable, Sendable {
-    // --- [PROPERTIES]
-
     public fileprivate(set) var initialFrame: CGRect
     public fileprivate(set) var initialDisplayBounds: CGRect
     public fileprivate(set) var lastAppliedFrame: CGRect?
     public fileprivate(set) var undoStack: [CGRect] = []
     public fileprivate(set) var redoStack: [CGRect] = []
-
-    // --- [HISTORY]
 
     fileprivate consuming func keeping(_ depth: Int) -> Self {
         undoStack.push([], keeping: depth)
@@ -36,8 +32,6 @@ public struct LedgerEntry: Hashable, Codable, Sendable {
 }
 
 public struct WindowLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
-    // --- [PROPERTIES]
-
     public private(set) var entries: [WindowID: LedgerEntry]
     public let undoDepth: Int
 
@@ -45,8 +39,6 @@ public struct WindowLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
         let depth = max(0, undoDepth ?? 128)
         (self.entries, self.undoDepth) = (entries.mapValues { entry in entry.keeping(depth) }, depth)
     }
-
-    // --- [HISTORY]
 
     public consuming func recording(_ frame: CGRect, previousFrame: CGRect?, for windowID: WindowID, in display: DisplayFrame) -> Self {
         switch previousFrame {
@@ -83,8 +75,6 @@ public struct WindowLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
         entries[windowID] = nil
         return self
     }
-
-    // --- [DISPLAY_MAPPING]
 
     public func initialFrame(for windowID: WindowID, mappedTo display: DisplayFrame) -> CGRect? {
         entries[windowID].flatMap { entry in

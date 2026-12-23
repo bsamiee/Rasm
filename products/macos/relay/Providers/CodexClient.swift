@@ -12,7 +12,7 @@ internal import Processes
 internal import Subprocess
 internal import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private nonisolated struct CodexPackage: Decodable { let entrypoint: String }
 
@@ -25,12 +25,8 @@ nonisolated struct CodexProcess: ErrorFactFormattable, Sendable {
     func formattedFact() -> String? { terminal.map { terminal in "codex \(pid) on \(terminal)" } ?? "codex \(pid)" }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 actor CodexClient: ProviderClient {
     private enum LoginStorage { case unchecked, file }
-
-    // --- [STATE]
 
     nonisolated static let provider: Provider = .openAI
     private static let signInLimit: Duration = .seconds(300)
@@ -253,8 +249,6 @@ actor CodexClient: ProviderClient {
 
     // --- [SERVERS]
 
-    func shutdown() async { await withTaskCancellationShield { await Array(servers.keys).async.forEach { await stopServer($0) } } }
-
     private func resolveExecutable() async throws(AccountError) -> FilePath {
         let resolved: Result<FilePath, SubprocessError> = await Result(catching: { () async throws(SubprocessError) in
             try await Executable.name("codex").resolveExecutablePath(in: .custom(environment))
@@ -288,7 +282,7 @@ actor CodexClient: ProviderClient {
         default: await stopServer(home)
         }
         try home.createDirectory()
-        let invocation = invocation(["app-server"], executable: executable, home: home)
+        let invocation = invocation(["-c", "model_provider=\"openai\"", "app-server"], executable: executable, home: home)
         let ready = Deferred<Result<Connection<CodexProtocol.Method, AccountError>, AccountError>>()
         let task = Task(name: "codex app-server \(home.lastPathComponent)") { [logger] in
             let fields: Logger.Metadata = ["home": "\(home.path(percentEncoded: false), privacy: .private)", "executable": "\(executable.string, privacy: .private)"]
@@ -348,4 +342,6 @@ actor CodexClient: ProviderClient {
         case nil: break
         }
     }
+
+    func shutdown() async { await withTaskCancellationShield { await Array(servers.keys).async.forEach { await stopServer($0) } } }
 }

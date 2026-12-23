@@ -5,7 +5,7 @@ private import CoreText
 internal import Foundation
 public import SwiftUI
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 @MainActor private enum InstalledFontCatalog {
     static let all: [String] = NSFontManager.shared.availableFonts.sorted(using: .localizedStandard)
@@ -20,7 +20,7 @@ public import SwiftUI
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ThemeEditor<Preview: View>: View {
     @Environment(\.theme) private var inherited
@@ -42,6 +42,8 @@ public struct ThemeEditor<Preview: View>: View {
     }
 
     public init(_ session: ThemeEditorSession) where Preview == ThemePreview { self.init(session) { ThemePreview() } }
+
+    private var appearance: (ColorScheme, ColorSchemeContrast) { layer.traits ?? (systemScheme, systemContrast) }
 
     public var body: some View {
         let (scheme, contrast) = appearance
@@ -185,43 +187,10 @@ public struct ThemeEditor<Preview: View>: View {
         }
     }
 
-    private var appearance: (ColorScheme, ColorSchemeContrast) { layer.traits ?? (systemScheme, systemContrast) }
-
     private func colorPicker(_ title: LocalizedStringResource, selection: Binding<PerceptualColor>) -> some View {
         let (scheme, contrast) = appearance
         let resolvedAppearance = ResolvedAppearance(colorScheme: scheme, contrast: contrast)
         return ColorPicker(title, selection: Binding(get: { selection.wrappedValue.swiftUIColor }, set: { color in selection.wrappedValue = resolvedAppearance.resolvePerceptual(color) }))
-    }
-}
-
-extension SchemeVariant {
-    fileprivate var title: LocalizedStringResource {
-        switch self {
-        case .fidelity: "Fidelity"
-        case .tonal: "Tonal"
-        case .vibrant: "Vibrant"
-        case .monochrome: "Monochrome"
-        }
-    }
-}
-
-extension Typography.Role {
-    fileprivate var title: LocalizedStringResource {
-        switch self {
-        case .largeTitle: "Large Title"
-        case .title: "Title"
-        case .title2: "Title 2"
-        case .title3: "Title 3"
-        case .headline: "Headline"
-        case .subheadline: "Subheadline"
-        case .body: "Body"
-        case .callout: "Callout"
-        case .footnote: "Footnote"
-        case .caption: "Caption"
-        case .caption2: "Caption 2"
-        case .reading: "Reading"
-        case .code: "Code"
-        }
     }
 }
 
@@ -246,17 +215,7 @@ public struct ThemePreview: View {
     }
 }
 
-extension ThemeDocument.Appearance {
-    fileprivate var title: LocalizedStringResource {
-        switch self {
-        case .all: "All Appearances"
-        case .light: "Light"
-        case .dark: "Dark"
-        case .lightIncreasedContrast: "Light with Increased Contrast"
-        case .darkIncreasedContrast: "Dark with Increased Contrast"
-        }
-    }
-}
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Density {
     fileprivate var title: LocalizedStringResource {
@@ -290,6 +249,49 @@ extension Palette.Role {
         case .info: "Information"
         case .scrim: "Scrim"
         case .shadow: "Shadow"
+        }
+    }
+}
+
+extension SchemeVariant {
+    fileprivate var title: LocalizedStringResource {
+        switch self {
+        case .fidelity: "Fidelity"
+        case .tonal: "Tonal"
+        case .vibrant: "Vibrant"
+        case .monochrome: "Monochrome"
+        }
+    }
+}
+
+extension ThemeDocument.Appearance {
+    fileprivate var title: LocalizedStringResource {
+        switch self {
+        case .all: "All Appearances"
+        case .light: "Light"
+        case .dark: "Dark"
+        case .lightIncreasedContrast: "Light with Increased Contrast"
+        case .darkIncreasedContrast: "Dark with Increased Contrast"
+        }
+    }
+}
+
+extension Typography.Role {
+    fileprivate var title: LocalizedStringResource {
+        switch self {
+        case .largeTitle: "Large Title"
+        case .title: "Title"
+        case .title2: "Title 2"
+        case .title3: "Title 3"
+        case .headline: "Headline"
+        case .subheadline: "Subheadline"
+        case .body: "Body"
+        case .callout: "Callout"
+        case .footnote: "Footnote"
+        case .caption: "Caption"
+        case .caption2: "Caption 2"
+        case .reading: "Reading"
+        case .code: "Code"
         }
     }
 }

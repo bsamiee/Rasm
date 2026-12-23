@@ -14,6 +14,10 @@ package import Rendering
 @unsafe @preconcurrency package import ScreenCaptureKit
 internal import Synchronization
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let transientCaching: UInt32 = 2
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 package enum CaptureMethod: String, Codable, Sendable, CaseIterable {
@@ -23,19 +27,13 @@ package enum CaptureMethod: String, Codable, Sendable, CaseIterable {
 }
 
 package struct WindowCaptureOptions: OptionSet, Sendable {
+    package static let bestResolution = Self(rawValue: 1 << 8)
+    package static let ignoreGlobalClipShape = Self(rawValue: 1 << 11)
+
     package let rawValue: UInt32
 
     package init(rawValue: UInt32) { self.rawValue = rawValue }
-
-    package static let bestResolution = Self(rawValue: 1 << 8)
-    package static let ignoreGlobalClipShape = Self(rawValue: 1 << 11)
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let transientCaching: UInt32 = 2
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 package struct CapturedWindowFrame: Sendable {
     package let windowID: CGWindowID
@@ -49,24 +47,7 @@ package struct CapturedWindowFrame: Sendable {
     }
 }
 
-extension WindowServerError.Reason {
-    package var canRetryBackingStore: Bool {
-        switch self {
-        case .noBackingStore: true
-        case .attempts(let attempts): !attempts.isEmpty && attempts.allSatisfy(\.reason.canRetryBackingStore)
-        case .foundation(let error):
-            switch (error as? SCStreamError)?.code {
-            case .failedToStart, .failedApplicationConnectionInterrupted, .internalError, .noWindowList, .noCaptureSource, .notSupported: true
-            default: false
-            }
-        default: false
-        }
-    }
-}
-
 struct Shot: Sendable {
-    // --- [PROPERTIES]
-
     let scale: CGFloat?
     let longestSide: Int?
     let ignoreShadows: Bool
@@ -75,7 +56,14 @@ struct Shot: Sendable {
     var catalog: Result<SCShareableContent, WindowServerError>?
     var family: [WindowRecord] = []
 
-    // --- [CAPTURE]
+    static func shareable() async throws(WindowServerError) -> SCShareableContent {
+        try await WindowServerError.catching {
+            try Task.checkCancellation()
+            let content = await Result { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) }
+            try Task.checkCancellation()
+            return try content.get()
+        }
+    }
 
     func capture(windows ids: [CGWindowID], area: CGRect?) async throws(WindowServerError) -> (image: CGImage, bounds: CGRect) {
         let content =
@@ -118,15 +106,6 @@ struct Shot: Sendable {
         case (.some, let image?): image
         case (nil, _): throw .init(.absent)
         case (.some, nil): throw .init(.rendering(RenderingError(.renderFailed(nil))))
-        }
-    }
-
-    static func shareable() async throws(WindowServerError) -> SCShareableContent {
-        try await WindowServerError.catching {
-            try Task.checkCancellation()
-            let content = await Result { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) }
-            try Task.checkCancellation()
-            return try content.get()
         }
     }
 
@@ -211,13 +190,7 @@ struct Shot: Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 package struct WindowCaptureSource: Sendable {
-    let backingStore: @Sendable (_ windows: [CGWindowID], _ options: WindowCaptureOptions, _ connection: Int32) -> [CGImage]
-    let screenCaptureKit: @Sendable (_ windows: [CGWindowID], _ area: CGRect?, _ shot: Shot) async throws(WindowServerError) -> (image: CGImage, bounds: CGRect)
-    let markTransient: @Sendable (CGImage) -> Void
-
     package static let live = Self(
         backingStore: { windows, options, connection in
             ((unsafe SLSHWCaptureWindowList?(connection, windows, Int32(windows.count), options.rawValue)?.takeRetainedValue() as? [AnyObject]) ?? []).compactMap { item in
@@ -225,11 +198,13 @@ package struct WindowCaptureSource: Sendable {
             }
         }, screenCaptureKit: { windows, area, shot async throws(WindowServerError) in try await shot.capture(windows: windows, area: area) },
         markTransient: { image in _ = CGImageSetCachingFlags?(image, transientCaching) })
+
+    let backingStore: @Sendable (_ windows: [CGWindowID], _ options: WindowCaptureOptions, _ connection: Int32) -> [CGImage]
+    let screenCaptureKit: @Sendable (_ windows: [CGWindowID], _ area: CGRect?, _ shot: Shot) async throws(WindowServerError) -> (image: CGImage, bounds: CGRect)
+    let markTransient: @Sendable (CGImage) -> Void
 }
 
 private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
-    // --- [PROPERTIES]
-
     private enum Lifetime: Sendable {
         case running
         case ended(WindowServerError?)
@@ -240,33 +215,12 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
     private let sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)?
     private let output = AsyncStream<Result<StreamedWindowFrame, WindowServerError>>.makeStream(bufferingPolicy: .bufferingNewest(1))
 
-    var frames: ResultStream<StreamedWindowFrame, WindowServerError> { ResultStream(output.stream) }
-
     init(scope: StreamedWindowFrame.Scope, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)?) {
         receiver = StreamedWindowFrame.Receiver(scope: scope)
         self.sound = sound
     }
 
-    // --- [LIFETIME]
-
-    func disconnect(from stream: SCStream, types: [SCStreamOutputType], receiving: DispatchQueue) async -> [WindowServerError] {
-        let stopped: WindowServerError?
-        do {
-            try await (stream.isCapturing ? stream : nil)?.stopCapture()
-            stopped = nil
-        } catch let error as SCStreamError where error.code == .attemptToStopStreamState && !stream.isCapturing { stopped = nil } catch { stopped = .init(error) }
-        let detached = types.compactMap { type -> WindowServerError? in
-            do {
-                try stream.removeStreamOutput(self, type: type)
-                return nil
-            } catch { return .init(error) }
-        }
-        let ended = finish()
-        await withCheckedContinuation { (drained: CheckedContinuation<Void, Never>) in receiving.async { drained.resume() } }
-        return [stopped, ended].compactMap(\.self) + detached
-    }
-
-    // --- [DELEGATE]
+    var frames: ResultStream<StreamedWindowFrame, WindowServerError> { ResultStream(output.stream) }
 
     func stream(_: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
         let acceptsSamples = terminal.withLock { state in
@@ -312,17 +266,30 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
             }
         }
     }
+
+    func disconnect(from stream: SCStream, types: [SCStreamOutputType], receiving: DispatchQueue) async -> [WindowServerError] {
+        let stopped: WindowServerError?
+        do {
+            try await (stream.isCapturing ? stream : nil)?.stopCapture()
+            stopped = nil
+        } catch let error as SCStreamError where error.code == .attemptToStopStreamState && !stream.isCapturing { stopped = nil } catch { stopped = .init(error) }
+        let detached = types.compactMap { type -> WindowServerError? in
+            do {
+                try stream.removeStreamOutput(self, type: type)
+                return nil
+            } catch { return .init(error) }
+        }
+        let ended = finish()
+        await withCheckedContinuation { (drained: CheckedContinuation<Void, Never>) in receiving.async { drained.resume() } }
+        return [stopped, ended].compactMap(\.self) + detached
+    }
 }
 
 package struct CaptureService: Sendable {
-    // --- [TYPES]
-
     package struct Catalog: Sendable {
         let windows: [WindowRecord]
         let screen: Result<SCShareableContent, WindowServerError>?
     }
-
-    // --- [PROPERTIES]
 
     private static let sharedQueue = Result { () throws(RenderingError) -> ImagingQueue in try Renderer.shared.imageContext() }
 
@@ -410,6 +377,53 @@ package struct CaptureService: Sendable {
         try WindowServerError.catching(Task.checkCancellation)
         (marksTransient ? source.markTransient : nil)?(captured.image)
         return CapturedWindowFrame(windowID: windowID, image: captured.image, bounds: captured.bounds, children: captured.children)
+    }
+
+    private func backingStore(
+        _ ids: [CGWindowID], family: [WindowRecord], bounds: CGRect, viewport: CGRect, shot: Shot
+    ) throws(WindowServerError) -> (image: CGImage, bounds: CGRect, children: [CGWindowID]) {
+        switch (shot.ignoreShadows, shot.dynamicRange) {
+        case (true, .sdr): ()
+        default: throw .init(.refused)
+        }
+        try WindowServerError.check(viewport.isFiniteNonEmpty ? .success : .illegalArgument)
+        let shots = try connection.withQueryConnection { (query: Int32) throws(WindowServerError) -> [(id: CGWindowID, image: CGImage)] in
+            let knownOwners = Dictionary(family.map { ($0.id, $0.ownerPID) }, uniquingKeysWith: { first, _ in first })
+            let observed = knownOwners.isEmpty ? [] : connection.transport.windows(query, ids, []) ?? []
+            let actualOwners = Dictionary(observed.map { ($0.id, $0.ownerPID) }, uniquingKeysWith: { first, _ in first })
+            let confirmed = ids.filter { id in knownOwners[id].map { actualOwners[id] == $0 } ?? true }
+            switch confirmed.first {
+            case let root? where root == ids.first: ()
+            case .some, nil: throw .init(.absent)
+            }
+            let batch = source.backingStore(confirmed, backingStoreOptions, query)
+            return batch.count == confirmed.count
+                ? zip(confirmed, batch).map { id, image in (id, image) } : confirmed.flatMap { id in source.backingStore([id], backingStoreOptions, query).prefix(1).map { image in (id, image) } }
+        }
+        let root =
+            switch shots.first {
+            case let root? where root.id == ids.first: root.image
+            default: throw .init(.noBackingStore)
+            }
+        let rootFrame = family.first?.bounds ?? bounds
+        let backingScale = rootFrame.width > 0 ? CGFloat(root.width) / rootFrame.width : 1
+        let fitted =
+            switch fittedPixelSize(for: viewport, at: shot.scale ?? backingScale, longestSide: shot.longestSide) {
+            case let size?: size
+            case nil: throw WindowServerError(.illegalArgument)
+            }
+        let images = Dictionary(shots.dropFirst().map { ($0.id, $0.image) }, uniquingKeysWith: { first, _ in first })
+        let layers = [(image: root, frame: rootFrame)] + family.dropFirst().reversed().compactMap { window in images[window.id].map { (image: $0, frame: window.bounds) } }
+        let composed: CGImage =
+            switch composite(layers, in: viewport, scale: fitted.scale) {
+            case let image?: image
+            case nil: throw .init(.rendering(RenderingError(.renderFailed(nil))))
+            }
+        let alpha = try (rejectsTransparentBackingStore ? maximumAlpha(of: composed, using: imaging.ciContext) : 1)
+        return switch alpha {
+        case let alpha where alpha > 0: (composed, viewport, shots.dropFirst().map(\.id))
+        case _: throw .init(.noBackingStore)
+        }
     }
 
     @concurrent package func capture(
@@ -500,13 +514,6 @@ package struct CaptureService: Sendable {
         }
     }
 
-    package func makeImage(from frame: StreamedWindowFrame) throws(WindowServerError) -> CGImage {
-        let queue = try imaging
-        let image = try WindowServerError.catching(as: WindowServerError.Reason.rendering) { () throws(RenderingError) -> CGImage in try queue.createCGImage(from: frame.image) }
-        (marksTransient ? source.markTransient : nil)?(image)
-        return image
-    }
-
     private func texture(of surface: IOSurfaceRef, pixelFormat: MTLPixelFormat?) throws(WindowServerError) -> any MTLTexture {
         let queue = try imaging
         return try WindowServerError.catching(as: WindowServerError.Reason.rendering) { () throws(RenderingError) in try queue.makeTexture(from: surface, pixelFormat: pixelFormat) }
@@ -539,57 +546,30 @@ package struct CaptureService: Sendable {
         }
     }
 
-    // --- [BACKING_STORE]
-
-    private func backingStore(
-        _ ids: [CGWindowID], family: [WindowRecord], bounds: CGRect, viewport: CGRect, shot: Shot
-    ) throws(WindowServerError) -> (image: CGImage, bounds: CGRect, children: [CGWindowID]) {
-        switch (shot.ignoreShadows, shot.dynamicRange) {
-        case (true, .sdr): ()
-        default: throw .init(.refused)
-        }
-        try WindowServerError.check(viewport.isFiniteNonEmpty ? .success : .illegalArgument)
-        let shots = try connection.withQueryConnection { (query: Int32) throws(WindowServerError) -> [(id: CGWindowID, image: CGImage)] in
-            let knownOwners = Dictionary(family.map { ($0.id, $0.ownerPID) }, uniquingKeysWith: { first, _ in first })
-            let observed = knownOwners.isEmpty ? [] : connection.transport.windows(query, ids, []) ?? []
-            let actualOwners = Dictionary(observed.map { ($0.id, $0.ownerPID) }, uniquingKeysWith: { first, _ in first })
-            let confirmed = ids.filter { id in knownOwners[id].map { actualOwners[id] == $0 } ?? true }
-            switch confirmed.first {
-            case let root? where root == ids.first: ()
-            case .some, nil: throw .init(.absent)
-            }
-            let batch = source.backingStore(confirmed, backingStoreOptions, query)
-            return batch.count == confirmed.count
-                ? zip(confirmed, batch).map { id, image in (id, image) } : confirmed.flatMap { id in source.backingStore([id], backingStoreOptions, query).prefix(1).map { image in (id, image) } }
-        }
-        let root =
-            switch shots.first {
-            case let root? where root.id == ids.first: root.image
-            default: throw .init(.noBackingStore)
-            }
-        let rootFrame = family.first?.bounds ?? bounds
-        let backingScale = rootFrame.width > 0 ? CGFloat(root.width) / rootFrame.width : 1
-        let fitted =
-            switch fittedPixelSize(for: viewport, at: shot.scale ?? backingScale, longestSide: shot.longestSide) {
-            case let size?: size
-            case nil: throw WindowServerError(.illegalArgument)
-            }
-        let images = Dictionary(shots.dropFirst().map { ($0.id, $0.image) }, uniquingKeysWith: { first, _ in first })
-        let layers = [(image: root, frame: rootFrame)] + family.dropFirst().reversed().compactMap { window in images[window.id].map { (image: $0, frame: window.bounds) } }
-        let composed: CGImage =
-            switch composite(layers, in: viewport, scale: fitted.scale) {
-            case let image?: image
-            case nil: throw .init(.rendering(RenderingError(.renderFailed(nil))))
-            }
-        let alpha = try (rejectsTransparentBackingStore ? maximumAlpha(of: composed, using: imaging.ciContext) : 1)
-        return switch alpha {
-        case let alpha where alpha > 0: (composed, viewport, shots.dropFirst().map(\.id))
-        case _: throw .init(.noBackingStore)
-        }
+    package func makeImage(from frame: StreamedWindowFrame) throws(WindowServerError) -> CGImage {
+        let queue = try imaging
+        let image = try WindowServerError.catching(as: WindowServerError.Reason.rendering) { () throws(RenderingError) -> CGImage in try queue.createCGImage(from: frame.image) }
+        (marksTransient ? source.markTransient : nil)?(image)
+        return image
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension WindowServerError.Reason {
+    package var canRetryBackingStore: Bool {
+        switch self {
+        case .noBackingStore: true
+        case .attempts(let attempts): !attempts.isEmpty && attempts.allSatisfy(\.reason.canRetryBackingStore)
+        case .foundation(let error):
+            switch (error as? SCStreamError)?.code {
+            case .failedToStart, .failedApplicationConnectionInterrupted, .internalError, .noWindowList, .noCaptureSource, .notSupported: true
+            default: false
+            }
+        default: false
+        }
+    }
+}
 
 package func fittedPixelSize(for frame: CGRect, at scale: CGFloat, longestSide: Int?) -> (width: Int, height: Int, scale: CGFloat)? {
     let density = scale.isFinite && scale > 0 ? scale : 1

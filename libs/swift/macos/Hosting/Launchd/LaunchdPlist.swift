@@ -25,8 +25,6 @@ extension LaunchdDictionary {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 private struct LaunchdKey<Root> {
     let decode: @Sendable (inout Root, KeyedDecodingContainer<StringCodingKey>) throws(any Error) -> Void
     let encode: @Sendable (Root, inout KeyedEncodingContainer<StringCodingKey>) throws(any Error) -> Void
@@ -49,8 +47,6 @@ private struct LaunchdKey<Root> {
 }
 
 struct LaunchdPlist: Equatable, Sendable {
-    // --- [TYPES]
-
     enum SocketType: String, Codable, Sendable {
         case stream
         case dgram
@@ -176,8 +172,6 @@ struct LaunchdPlist: Equatable, Sendable {
         init() {}
     }
 
-    // --- [STATE]
-
     var label: String
     var disabled: Bool?
     var bundleProgram: String?
@@ -225,6 +219,28 @@ extension LaunchdPlist: LaunchdDictionary {
     fileprivate init() { self.init(label: "") }
 }
 
+extension LaunchdPlist {
+    init(data: Data) throws(HostingError) { self = try HostingError.catching { try PropertyListDecoder().decode(Self.self, from: data) } }
+
+    init(contentsOf url: URL) throws(HostingError) { self = try HostingError.catching(at: url) { try Self(data: Data(contentsOf: url)) } }
+
+    func resolveExecutable(in bundle: URL? = nil, isExecutable: (FilePath) -> Bool = { candidate in unsafe candidate.withPlatformString { path in unsafe access(path, X_OK) == 0 } }) -> FilePath? {
+        let stated = (bundleProgram ?? program ?? programArguments?.first).map { FilePath($0) }.flatMap { path in path.isEmpty ? nil : path }
+        return switch (bundleProgram, program, stated) {
+        case (_, _, nil): nil
+        case (.some, _, let path?) where path.isRelative:
+            bundle.flatMap { bundle in
+                let root = FilePath(bundle.path(percentEncoded: false)).lexicallyNormalized()
+                return root.lexicallyResolving(path).flatMap { candidate in candidate == root ? nil : candidate }
+            }
+        case (.some, _, _): nil
+        case (nil, _, let path?) where path.isAbsolute: path
+        case (nil, .some, _): nil
+        case (nil, nil, let path?): _PATH_STDPATH.split(separator: ":").lazy.map { directory in FilePath(String(directory)).appending(path.components) }.first(where: isExecutable)
+        }
+    }
+}
+
 extension LaunchdPlist.KeepAlive.Conditions: LaunchdDictionary {
     fileprivate static let keys: [LaunchdKey<Self>] = [
         .init(LAUNCH_JOBKEY_KEEPALIVE_SUCCESSFULEXIT, \.successfulExit), .init(LAUNCH_JOBKEY_KEEPALIVE_CRASHED, \.crashed), .init(LAUNCH_JOBKEY_KEEPALIVE_NETWORKSTATE, \.networkState),
@@ -246,28 +262,4 @@ extension LaunchdPlist.Socket: LaunchdDictionary {
         .init(LAUNCH_JOBSOCKETKEY_NODENAME, \.nodeName), .init(LAUNCH_JOBSOCKETKEY_SERVICENAME, \.serviceName), .init(LAUNCH_JOBSOCKETKEY_FAMILY, \.family),
         .init(LAUNCH_JOBSOCKETKEY_PROTOCOL, \.protocol), .init(LAUNCH_JOBSOCKETKEY_SECUREWITHKEY, \.secureWithKey)
     ]
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension LaunchdPlist {
-    init(data: Data) throws(HostingError) { self = try HostingError.catching { try PropertyListDecoder().decode(Self.self, from: data) } }
-
-    init(contentsOf url: URL) throws(HostingError) { self = try HostingError.catching(at: url) { try Self(data: Data(contentsOf: url)) } }
-
-    func resolveExecutable(in bundle: URL? = nil, isExecutable: (FilePath) -> Bool = { candidate in unsafe candidate.withPlatformString { path in unsafe access(path, X_OK) == 0 } }) -> FilePath? {
-        let stated = (bundleProgram ?? program ?? programArguments?.first).map { FilePath($0) }.flatMap { path in path.isEmpty ? nil : path }
-        return switch (bundleProgram, program, stated) {
-        case (_, _, nil): nil
-        case (.some, _, let path?) where path.isRelative:
-            bundle.flatMap { bundle in
-                let root = FilePath(bundle.path(percentEncoded: false)).lexicallyNormalized()
-                return root.lexicallyResolving(path).flatMap { candidate in candidate == root ? nil : candidate }
-            }
-        case (.some, _, _): nil
-        case (nil, _, let path?) where path.isAbsolute: path
-        case (nil, .some, _): nil
-        case (nil, nil, let path?): _PATH_STDPATH.split(separator: ":").lazy.map { directory in FilePath(String(directory)).appending(path.components) }.first(where: isExecutable)
-        }
-    }
 }

@@ -55,8 +55,6 @@ public struct OptionSetMacro: MemberMacro, ExtensionMacro, Sendable {
         return declaration.is(StructDeclSyntax.self) && !qualified.isEmpty ? [extensionDeclaration(of: type, conformingTo: qualified) {}] : []
     }
 
-    // --- [ANALYSIS]
-
     private static func rawValueType(in attribute: AttributeSyntax) throws(DiagnosticsError) -> TypeSyntax {
         let genericArgument: GenericArgumentSyntax.Argument? =
             switch attribute.attributeName.as(TypeSyntaxEnum.self) {

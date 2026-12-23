@@ -76,8 +76,6 @@ public enum SurfaceTier: Hashable, Sendable {
     case opaque(Palette.Role = .surface)
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct SurfaceConfiguration: Equatable, Sendable {
     public enum GlassRole: Hashable, Sendable {
         case panel
@@ -171,8 +169,6 @@ public struct SurfaceConfiguration: Equatable, Sendable {
     package func usesGlass(reduceTransparency: Bool) -> Bool { prefersGlass && !reduceTransparency }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 private struct SurfaceTierModifier<Outline: Shape>: ViewModifier {
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
@@ -239,6 +235,8 @@ private struct SurfaceTierModifier<Outline: Shape>: ViewModifier {
         }.contentShape([.interaction, .focusEffect], outline)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View {
     public func surface(_ tier: SurfaceTier, in outline: some Shape = ConcentricRectangle(), elevation: Elevation.Level? = nil) -> some View {

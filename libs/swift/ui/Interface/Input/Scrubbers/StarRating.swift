@@ -1,7 +1,7 @@
 public import Foundation
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct StarRatingScale: Equatable, Hashable, Sendable {
     public let maximum: Int
@@ -32,11 +32,7 @@ public struct StarRatingScale: Equatable, Hashable, Sendable {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct StarRating: View {
-    // --- [STATE]
-
     private enum Access {
         case editable
         case readOnly
@@ -81,18 +77,6 @@ public struct StarRating: View {
     private var isInteractive: Bool { access == .editable }
     private var displayedRating: Double { hoveredRating ?? scale.clamped(rating) }
 
-    private func rating(at location: CGFloat) -> Double {
-        let spacing = theme.spacing.xxs
-        let stride = symbolSize + spacing
-        let x = layoutDirection == .rightToLeft ? stripWidth - location : location
-        let index = max(0, (x + spacing / 2) / stride)
-        let cell = index.rounded(.down)
-        let offset = min(max((x - cell * stride) / symbolSize, 0), 1)
-        return scale.value(atNormalizedX: Double(cell + offset) / Double(scale.maximum), layoutDirection: .leftToRight)
-    }
-
-    // --- [BODY]
-
     @ViewBuilder public var body: some View {
         let current = scale.clamped(rating)
 
@@ -127,8 +111,6 @@ public struct StarRating: View {
         }
     }
 
-    // --- [RENDERING]
-
     private func starGlyph(for index: Int) -> some View {
         let fill = min(max(displayedRating - Double(index - 1), 0), 1)
         return Image(systemName: symbols.empty).resizable().scaledToFit().foregroundStyle(theme.colors[isEnabled ? .muted : .disabled]).accessibilityHidden(true).overlay {
@@ -137,8 +119,6 @@ public struct StarRating: View {
             }.accessibilityHidden(true)
         }.frame(width: symbolSize, height: symbolSize).motionAnimation(.micro, value: fill)
     }
-
-    // --- [EVENTS]
 
     private func handleDrag(_ transition: Drag.Transition) {
         switch (transition.phase, transition.sample) {
@@ -180,6 +160,16 @@ public struct StarRating: View {
         case .some, nil: ()
         }
         hoveredRating = nil
+    }
+
+    private func rating(at location: CGFloat) -> Double {
+        let spacing = theme.spacing.xxs
+        let stride = symbolSize + spacing
+        let x = layoutDirection == .rightToLeft ? stripWidth - location : location
+        let index = max(0, (x + spacing / 2) / stride)
+        let cell = index.rounded(.down)
+        let offset = min(max((x - cell * stride) / symbolSize, 0), 1)
+        return scale.value(atNormalizedX: Double(cell + offset) / Double(scale.maximum), layoutDirection: .leftToRight)
     }
 
     private func write(_ next: Double) {

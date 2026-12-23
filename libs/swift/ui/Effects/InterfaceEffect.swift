@@ -32,8 +32,6 @@ internal enum InterfaceFunction: String, EffectFunction {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct SurfaceRegion: Equatable, Sendable {
     public let frame: CGRect
     public let radii: RectangleCornerRadii
@@ -45,16 +43,16 @@ public struct SurfaceRegion: Equatable, Sendable {
 
     public init(_ frame: CGRect, radius: CGFloat) { self.init(frame, radii: .init(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius)) }
 
-    private func corners(isRTL: Bool) -> SIMD4<Float> {
-        let normal = SIMD4(Float(radii.topLeading), Float(radii.topTrailing), Float(radii.bottomLeading), Float(radii.bottomTrailing))
-        return isRTL ? SIMD4(normal.y, normal.x, normal.w, normal.z) : normal
-    }
+    fileprivate var isDrawable: Bool { !frame.isEmpty && !frame.isInfinite && frame.minX.isFinite && frame.minY.isFinite && frame.width.isFinite && frame.height.isFinite }
 
     fileprivate func record(isRTL: Bool, offset: CGPoint = .zero) -> RegionRecord {
         RegionRecord(rectangle: SIMD4(Float(frame.minX + offset.x), Float(frame.minY + offset.y), Float(frame.width), Float(frame.height)), radii: corners(isRTL: isRTL))
     }
 
-    fileprivate var isDrawable: Bool { !frame.isEmpty && !frame.isInfinite && frame.minX.isFinite && frame.minY.isFinite && frame.width.isFinite && frame.height.isFinite }
+    private func corners(isRTL: Bool) -> SIMD4<Float> {
+        let normal = SIMD4(Float(radii.topLeading), Float(radii.topTrailing), Float(radii.bottomLeading), Float(radii.bottomTrailing))
+        return isRTL ? SIMD4(normal.y, normal.x, normal.w, normal.z) : normal
+    }
 
     fileprivate func fillRadius(from press: CGPoint, progress: CGFloat, isRTL: Bool) -> CGFloat {
         let point = CGPoint(x: min(max(press.x, frame.minX), frame.maxX) - frame.minX, y: min(max(press.y, frame.minY), frame.maxY) - frame.minY)
@@ -210,6 +208,7 @@ public enum InterfaceEffect: DrawnEffect {
     public struct MergeRegion: Equatable, Sendable {
         public let shape: SurfaceRegion
         public let fill: Color?
+
         public init(_ shape: SurfaceRegion, fill: Color? = nil) {
             self.shape = shape
             self.fill = fill
@@ -311,8 +310,6 @@ public enum InterfaceEffect: DrawnEffect {
         case .pixelLoupe(_, _, _, _, let first, let second), .holdFill(_, _, _, let first, let second, _): [first, second]
         }
     }
-
-    // --- [DRAWING]
 
     public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
         let pixel = context.pixelLength

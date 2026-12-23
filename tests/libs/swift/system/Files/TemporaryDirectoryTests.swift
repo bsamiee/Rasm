@@ -5,7 +5,7 @@ internal import Foundation
 internal import TestSupport
 internal import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryDirectory) struct TemporaryDirectoryTests {
     @Test(arguments: [Data([0x28]), Data([0xD1])]) func eachCaseOwnsItsDirectoryAndPassesItToChildTasks(_ payload: Data) async throws {

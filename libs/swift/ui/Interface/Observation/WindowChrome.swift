@@ -1,8 +1,10 @@
 public import AppKit
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct WindowChromeConfiguration: Equatable, Sendable {
+    public static let clean = Self(titlebarAppearsTransparent: true, titleVisibility: .hidden, isMovableByWindowBackground: true)
+
     public var titlebarAppearsTransparent: Bool?
     public var titleVisibility: NSWindow.TitleVisibility?
     public var isMovableByWindowBackground: Bool?
@@ -13,8 +15,6 @@ public struct WindowChromeConfiguration: Equatable, Sendable {
     public var hasShadow: Bool?
     public var isOpaque: Bool?
     public var ignoresMouseEvents: Bool?
-
-    public static let clean = Self(titlebarAppearsTransparent: true, titleVisibility: .hidden, isMovableByWindowBackground: true)
 
     public init(
         titlebarAppearsTransparent: Bool? = nil, titleVisibility: NSWindow.TitleVisibility? = nil, isMovableByWindowBackground: Bool? = nil, allowsToolTipsWhenApplicationIsInactive: Bool? = nil,

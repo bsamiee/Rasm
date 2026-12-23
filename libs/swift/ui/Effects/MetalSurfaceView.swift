@@ -6,7 +6,7 @@ public import Interface
 @unsafe @preconcurrency public import QuartzCore
 public import Rendering
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private struct SurfaceDisplaySignature: Equatable, Sendable {
     let deviceID: UInt64
@@ -43,8 +43,6 @@ private struct SurfaceHostState: Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor public final class MetalSurfaceView<State: Equatable & Sendable>: NSView, CAMetalDisplayLinkDelegate {
     private enum Preparation {
         case pending(key: PreparationKey, task: Task<Void, Never>)
@@ -75,8 +73,6 @@ private struct SurfaceHostState: Sendable {
         case cleared(layer: UInt64)
         case statusChanged(background: UUID)
     }
-
-    // --- [STATE]
 
     private var configuration: MetalSurfaceConfiguration
     private var context: EffectContext
@@ -113,21 +109,6 @@ private struct SurfaceHostState: Sendable {
     public private(set) var capabilities: SurfaceCapabilities?
     public private(set) var status: MetalSurfaceStatus = .idle
 
-    public var lastPipelineError: RenderingError? {
-        switch background {
-        case let active?: active.delegate.lastError
-        case nil:
-            switch preparation {
-            case .failed(_, let error): error
-            default: pipelineError
-            }
-        }
-    }
-
-    public var currentCircuitBreaker: GPUCircuitBreaker { background?.delegate.currentCircuitBreaker ?? circuitBreaker }
-
-    // --- [INITIALIZATION]
-
     public init(
         scheduling: MetalSurfaceScheduling<State>, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), context: EffectContext = .idle, budget: EffectBudget = .full,
         renderActivity: RenderActivity = .active, pipelines: Set<EffectLibrary.Pipeline> = []
@@ -154,6 +135,81 @@ private struct SurfaceHostState: Sendable {
         onStatusChange = nil
         tearDown()
     }
+
+    public var lastPipelineError: RenderingError? {
+        switch background {
+        case let active?: active.delegate.lastError
+        case nil:
+            switch preparation {
+            case .failed(_, let error): error
+            default: pipelineError
+            }
+        }
+    }
+
+    public var currentCircuitBreaker: GPUCircuitBreaker { background?.delegate.currentCircuitBreaker ?? circuitBreaker }
+
+    private var isAttachedToWindow: Bool { !isHiddenOrHasHiddenAncestor && (unsafe window != nil) }
+
+    private var hasVisibleDrawable: Bool {
+        isAttachedToWindow && hostState.drawableSize.width > 0 && hostState.drawableSize.height > 0 && (unsafe window?.occlusionState.contains(.visible) == true)
+            && (unsafe window?.isMiniaturized == false)
+    }
+
+    private var canSubmit: Bool { hasVisibleDrawable && !renderActivity.isPaused && budget.permitsShaders && (!needsPreparation || prepared != nil) }
+
+    private var needsPreparation: Bool {
+        switch scheduling {
+        case .reflected, .onDemandPasses, .dedicatedPasses: true
+        case .mainDisplayLink, .onDemand, .session, .statefulSession, .dedicatedThread, .dedicatedSession: !pipelines.isEmpty
+        }
+    }
+
+    private var desiredPreparationKey: PreparationKey? {
+        switch (needsPreparation, frameRing?.device, metalLayer?.pixelFormat) {
+        case (true, let device?, let format?): PreparationKey(deviceID: device.registryID, pixelFormat: format, pipelines: pipelines)
+        default: nil
+        }
+    }
+
+    private var prepared: (renderer: Renderer, library: PipelineLibrary?)? {
+        switch (preparation, desiredPreparationKey) {
+        case (.ready(let key, let renderer, let library), let desired?) where key == desired: (renderer, library)
+        default: nil
+        }
+    }
+
+    private var drawableContext: EffectContext {
+        let scale = metalLayer?.contentsScale ?? 1
+        return context.withTime(context.time, pixelLength: 1 / scale)
+    }
+
+    private var cadence: EffectPass.Cadence { configuration.presentation.isOnRequest || budget.isPaused ? .demand : scheduling.requestedCadence }
+
+    private var desiredResidencyPolicy: ComputeEffectSession.ResidencyPolicy {
+        switch (canSubmit, cadence) {
+        case (false, _): .dormant
+        case (true, .demand): .onDemand
+        case (true, .display): .resident
+        }
+    }
+
+    private var playback: DisplayLinkLoop.Playback {
+        let range =
+            capabilities?.resolvedFrameRateRange(for: configuration, renderActivity: renderActivity, budget: budget)
+            ?? configuration.resolvedFrameRateRange(renderActivity: renderActivity, budget: budget)
+        let latency =
+            capabilities?.resolvedFrameLatency(for: configuration, cadence: cadence) ?? Float(cadence == .demand || configuration.presentsWithTransaction ? 1 : configuration.ringDepth.rawValue)
+        return .init(range: range, latency: latency)
+    }
+
+    private var nominalFrameInterval: TimeInterval? {
+        let range = playback.range
+        let rate = Double(range.preferred ?? range.maximum)
+        return rate > 0 ? 1 / rate : capabilities?.display.minimumRefreshInterval
+    }
+
+    // --- [LIFECYCLE]
 
     private func startScopedWorkers() {
         switch completionDrainTask {
@@ -197,27 +253,6 @@ private struct SurfaceHostState: Sendable {
         case .some: ()
         }
     }
-
-    private func stopScopedWorkers() {
-        completionContinuation?.finish()
-        completionContinuation = nil
-        completionDrainTask?.cancel()
-        completionDrainTask = nil
-        passContinuation?.finish()
-        passContinuation = nil
-        passWorkerTask?.cancel()
-        passWorkerTask = nil
-        presentationContinuation?.finish()
-        presentationContinuation = nil
-        presentationTask?.cancel()
-        presentationTask = nil
-        statusContinuation?.finish()
-        statusContinuation = nil
-        statusTask?.cancel()
-        statusTask = nil
-    }
-
-    // --- [LIFECYCLE]
 
     public func update(
         configuration: MetalSurfaceConfiguration, context: EffectContext, budget: EffectBudget, renderActivity: RenderActivity, scheduling: MetalSurfaceScheduling<State>,
@@ -265,6 +300,38 @@ private struct SurfaceHostState: Sendable {
         syncScheduling(invalidatingDemand: invalidatesDemand, invalidatingPresentation: signatureChanged || presentationChanged || preparationInputsChanged)
     }
 
+    private static func sameSchedulingKind(_ lhs: MetalSurfaceScheduling<State>, _ rhs: MetalSurfaceScheduling<State>) -> Bool {
+        switch (lhs, rhs) {
+        case (.mainDisplayLink, .mainDisplayLink), (.onDemand, .onDemand), (.session, .session), (.statefulSession, .statefulSession), (.dedicatedThread, .dedicatedThread),
+            (.dedicatedSession, .dedicatedSession), (.reflected, .reflected), (.onDemandPasses, .onDemandPasses), (.dedicatedPasses, .dedicatedPasses):
+            true
+        default: false
+        }
+    }
+
+    private static func contentChanged(previousScheduling: MetalSurfaceScheduling<State>, nextScheduling: MetalSurfaceScheduling<State>, previousRevision: UInt64?, nextRevision: UInt64?) -> Bool {
+        switch (previousRevision, nextRevision) {
+        case (let previous?, let next?): return previous != next
+        case (.some, nil), (nil, .some): return true
+        case (nil, nil):
+            let isOpaque = State.self == EmptySurfaceState.self
+            return switch (previousScheduling, nextScheduling) {
+            case (.onDemandPasses(let prev, let prevBundle, let prevRev?, _), .onDemandPasses(let next, let nextBundle, let nextRev?, _)):
+                prevRev != nextRev || prevBundle != nextBundle || prev != next
+            case (.onDemandPasses(let prev, let prevBundle, nil, _), .onDemandPasses(let next, let nextBundle, nil, _)): isOpaque || prevBundle != nextBundle || prev != next
+            case (.dedicatedPasses(_, let prev, let prevBundle, let prevCadence, let prevRev?, _), .dedicatedPasses(_, let next, let nextBundle, let nextCadence, let nextRev?, _)):
+                prevRev != nextRev || prevBundle != nextBundle || prev != next || prevCadence != nextCadence
+            case (.dedicatedPasses(_, let prev, let prevBundle, let prevCadence, nil, _), .dedicatedPasses(_, let next, let nextBundle, let nextCadence, nil, _)):
+                isOpaque || prevBundle != nextBundle || prev != next || prevCadence != nextCadence
+            case (.statefulSession(let prev, let prevCadence, _), .statefulSession(let next, let nextCadence, _)): isOpaque || prev != next || prevCadence != nextCadence
+            case (.dedicatedThread(_, let prev, _), .dedicatedThread(_, let next, _)): isOpaque || prev != next
+            case (.dedicatedSession(_, let prev, let prevCadence, _), .dedicatedSession(_, let next, let nextCadence, _)): isOpaque || prev != next || prevCadence != nextCadence
+            case (.session(let prevCadence, _), .session(let nextCadence, _)): isOpaque || prevCadence != nextCadence
+            default: true
+            }
+        }
+    }
+
     public func requestRedraw() {
         switch (cadence, scheduling.isBackground, preparation, pipelineError) {
         case (.display, _, _, _): ()
@@ -282,6 +349,27 @@ private struct SurfaceHostState: Sendable {
         releaseDrawableLayer()
         stopScopedWorkers()
     }
+
+    private func stopScopedWorkers() {
+        completionContinuation?.finish()
+        completionContinuation = nil
+        completionDrainTask?.cancel()
+        completionDrainTask = nil
+        passContinuation?.finish()
+        passContinuation = nil
+        passWorkerTask?.cancel()
+        passWorkerTask = nil
+        presentationContinuation?.finish()
+        presentationContinuation = nil
+        presentationTask?.cancel()
+        presentationTask = nil
+        statusContinuation?.finish()
+        statusContinuation = nil
+        statusTask?.cancel()
+        statusTask = nil
+    }
+
+    // --- [VIEW_EVENTS]
 
     public override func layout() {
         super.layout()
@@ -348,112 +436,7 @@ private struct SurfaceHostState: Sendable {
         syncScheduling(invalidatingDemand: true)
     }
 
-    public nonisolated func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
-        let origin = ObjectIdentifier(link)
-        let tick = SurfaceTick(update)
-        MainActor.assumeIsolated {
-            switch displayLink {
-            case let current? where ObjectIdentifier(current) == origin && !tick.isStale: processDisplayTick(tick)
-            default: ()
-            }
-        }
-    }
-
-    // --- [CLASSIFICATION]
-
-    private static func sameSchedulingKind(_ lhs: MetalSurfaceScheduling<State>, _ rhs: MetalSurfaceScheduling<State>) -> Bool {
-        switch (lhs, rhs) {
-        case (.mainDisplayLink, .mainDisplayLink), (.onDemand, .onDemand), (.session, .session), (.statefulSession, .statefulSession), (.dedicatedThread, .dedicatedThread),
-            (.dedicatedSession, .dedicatedSession), (.reflected, .reflected), (.onDemandPasses, .onDemandPasses), (.dedicatedPasses, .dedicatedPasses):
-            true
-        default: false
-        }
-    }
-
-    private static func contentChanged(previousScheduling: MetalSurfaceScheduling<State>, nextScheduling: MetalSurfaceScheduling<State>, previousRevision: UInt64?, nextRevision: UInt64?) -> Bool {
-        switch (previousRevision, nextRevision) {
-        case (let previous?, let next?): return previous != next
-        case (.some, nil), (nil, .some): return true
-        case (nil, nil):
-            let isOpaque = State.self == EmptySurfaceState.self
-            return switch (previousScheduling, nextScheduling) {
-            case (.onDemandPasses(let prev, let prevBundle, let prevRev?, _), .onDemandPasses(let next, let nextBundle, let nextRev?, _)):
-                prevRev != nextRev || prevBundle != nextBundle || prev != next
-            case (.onDemandPasses(let prev, let prevBundle, nil, _), .onDemandPasses(let next, let nextBundle, nil, _)): isOpaque || prevBundle != nextBundle || prev != next
-            case (.dedicatedPasses(_, let prev, let prevBundle, let prevCadence, let prevRev?, _), .dedicatedPasses(_, let next, let nextBundle, let nextCadence, let nextRev?, _)):
-                prevRev != nextRev || prevBundle != nextBundle || prev != next || prevCadence != nextCadence
-            case (.dedicatedPasses(_, let prev, let prevBundle, let prevCadence, nil, _), .dedicatedPasses(_, let next, let nextBundle, let nextCadence, nil, _)):
-                isOpaque || prevBundle != nextBundle || prev != next || prevCadence != nextCadence
-            case (.statefulSession(let prev, let prevCadence, _), .statefulSession(let next, let nextCadence, _)): isOpaque || prev != next || prevCadence != nextCadence
-            case (.dedicatedThread(_, let prev, _), .dedicatedThread(_, let next, _)): isOpaque || prev != next
-            case (.dedicatedSession(_, let prev, let prevCadence, _), .dedicatedSession(_, let next, let nextCadence, _)): isOpaque || prev != next || prevCadence != nextCadence
-            case (.session(let prevCadence, _), .session(let nextCadence, _)): isOpaque || prevCadence != nextCadence
-            default: true
-            }
-        }
-    }
-
-    // --- [RENDERING]
-
-    private var isAttachedToWindow: Bool { !isHiddenOrHasHiddenAncestor && (unsafe window != nil) }
-
-    private var hasVisibleDrawable: Bool {
-        isAttachedToWindow && hostState.drawableSize.width > 0 && hostState.drawableSize.height > 0 && (unsafe window?.occlusionState.contains(.visible) == true)
-            && (unsafe window?.isMiniaturized == false)
-    }
-
-    private var canSubmit: Bool { hasVisibleDrawable && !renderActivity.isPaused && budget.permitsShaders && (!needsPreparation || prepared != nil) }
-
-    private var needsPreparation: Bool {
-        switch scheduling {
-        case .reflected, .onDemandPasses, .dedicatedPasses: true
-        case .mainDisplayLink, .onDemand, .session, .statefulSession, .dedicatedThread, .dedicatedSession: !pipelines.isEmpty
-        }
-    }
-
-    private var desiredPreparationKey: PreparationKey? {
-        switch (needsPreparation, frameRing?.device, metalLayer?.pixelFormat) {
-        case (true, let device?, let format?): PreparationKey(deviceID: device.registryID, pixelFormat: format, pipelines: pipelines)
-        default: nil
-        }
-    }
-
-    private var prepared: (renderer: Renderer, library: PipelineLibrary?)? {
-        switch (preparation, desiredPreparationKey) {
-        case (.ready(let key, let renderer, let library), let desired?) where key == desired: (renderer, library)
-        default: nil
-        }
-    }
-
-    private var drawableContext: EffectContext {
-        let scale = metalLayer?.contentsScale ?? 1
-        return context.withTime(context.time, pixelLength: 1 / scale)
-    }
-
-    private var cadence: EffectPass.Cadence { configuration.presentation.isOnRequest || budget.isPaused ? .demand : scheduling.requestedCadence }
-
-    private var desiredResidencyPolicy: ComputeEffectSession.ResidencyPolicy {
-        switch (canSubmit, cadence) {
-        case (false, _): .dormant
-        case (true, .demand): .onDemand
-        case (true, .display): .resident
-        }
-    }
-
-    private var playback: DisplayLinkLoop.Playback {
-        let range =
-            capabilities?.resolvedFrameRateRange(for: configuration, renderActivity: renderActivity, budget: budget)
-            ?? configuration.resolvedFrameRateRange(renderActivity: renderActivity, budget: budget)
-        let latency =
-            capabilities?.resolvedFrameLatency(for: configuration, cadence: cadence) ?? Float(cadence == .demand || configuration.presentsWithTransaction ? 1 : configuration.ringDepth.rawValue)
-        return .init(range: range, latency: latency)
-    }
-
-    private var nominalFrameInterval: TimeInterval? {
-        let range = playback.range
-        let rate = Double(range.preferred ?? range.maximum)
-        return rate > 0 ? 1 / rate : capabilities?.display.minimumRefreshInterval
-    }
+    // --- [DRAWABLE]
 
     private func refreshDisplayCapabilities(invalidatingDemand: Bool = false) {
         let signatureChanged: Bool =
@@ -474,25 +457,330 @@ private struct SurfaceHostState: Sendable {
         syncScheduling(invalidatingPresentation: invalidatingDemand || signatureChanged)
     }
 
-    private func publishStatus() {
-        let next: MetalSurfaceStatus =
-            switch (frameRing, lastPipelineError, preparation, canSubmit, capabilities) {
-            case (nil, let error?, _, _, _): .unavailable(error)
-            case (_, let error?, _, _, _): .faulted(error)
-            case (_, nil, .pending, _, _): .preparing
-            case (.some, nil, _, true, let resolved?): .active(resolved)
-            case (.some, nil, _, false, _): .paused
-            default: .idle
+    private func mountDrawableLayer() {
+        let drawableLayer = CAMetalLayer()
+        metalLayer = drawableLayer
+        _ = configureLayer()
+        switch drawableLayer.device {
+        case let device?:
+            do throws(RenderingError) {
+                let ring = try FrameRing(device: device, depth: configuration.ringDepth, label: "Effects.MetalSurface")
+                try ring.residency.attachLayer(drawableLayer, to: ring.commandQueue, owner: self, evictable: false)
+                let session = try ComputeEffectSession(ring: ring, residencyPolicy: desiredResidencyPolicy, label: "Effects.MetalSurface.Session")
+                layer?.addSublayer(drawableLayer)
+                frameRing = ring
+                computeSession = session
+                pipelineError = nil
+            } catch { pipelineError = error }
+        case nil: pipelineError = .init(.metal4Unsupported)
+        }
+        publishStatus()
+    }
+
+    @discardableResult private func configureLayer() -> Bool {
+        switch metalLayer {
+        case let layer?:
+            let device = layer.device ?? layer.preferredDevice ?? MTLCreateSystemDefaultDevice()
+            layer.device = device
+            let resolvedCapabilities = device.map { SurfaceCapabilities(device: $0, screen: unsafe window?.screen) }
+            capabilities = resolvedCapabilities
+            let effectivePixels = resolvedCapabilities?.resolvedPixels(for: configuration.pixels) ?? configuration.pixels
+            let isFocused = unsafe window?.isKeyWindow ?? true
+            let dynamicRange =
+                resolvedCapabilities?.preferredDynamicRange(for: configuration.pixels, preference: configuration.dynamicRangePreference, budget: budget, isFocused: isFocused)
+                ?? (configuration.pixels.dynamicRange.isExtended ? .high : .standard)
+            let headroom = resolvedCapabilities?.resolvedHeadroom(for: configuration.pixels, dynamicRange: dynamicRange) ?? CGFloat(effectivePixels.dynamicRange.effectiveHeadroom)
+            let nextSignature = device.map { resolvedDevice in
+                SurfaceDisplaySignature(
+                    deviceID: resolvedDevice.registryID, pixelFormat: effectivePixels.drawablePixelFormat, colorSpace: effectivePixels.drawableColorSpace, dynamicRange: dynamicRange,
+                    headroom: headroom, drawableAccess: configuration.drawableAccess, presentsWithTransaction: configuration.presentsWithTransaction, ringDepth: configuration.ringDepth,
+                    contentsGravity: configuration.contentsGravity)
             }
-        switch status {
-        case next: ()
-        default:
-            status = next
-            statusContinuation?.yield(next)
+            let changed = hostState.displaySignature != nextSignature
+            (changed ? layer : nil).map { layer in
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.pixelFormat = effectivePixels.drawablePixelFormat
+                layer.colorspace = effectivePixels.drawableColorSpace.cgColorSpace
+                layer.wantsExtendedDynamicRangeContent = dynamicRange != .standard
+                layer.preferredDynamicRange = dynamicRange.layerDynamicRange
+                layer.contentsHeadroom = headroom
+                layer.toneMapMode = dynamicRange == .standard ? .automatic : .ifSupported
+                layer.presentsWithTransaction = configuration.presentsWithTransaction
+                layer.framebufferOnly = configuration.drawableAccess == .renderAttachment
+                layer.maximumDrawableCount = configuration.ringDepth.rawValue
+                layer.contentsGravity = configuration.contentsGravity ?? .resize
+                CATransaction.commit()
+                hostState.displaySignature = nextSignature
+            }
+            let resized = updateDrawableSize()
+            return changed || resized
+        case nil: return false
         }
     }
 
-    func emitCurrentStatus() { statusContinuation?.yield(status) }
+    @discardableResult private func updateDrawableSize(onResize: () -> Void = {}) -> Bool {
+        let scale = unsafe window?.backingScaleFactor ?? 1.0
+        let bounds = bounds
+        let pixels = CGSize(width: (bounds.width * scale).rounded(.up), height: (bounds.height * scale).rounded(.up))
+        switch (metalLayer, scale, pixels.width, pixels.height) {
+        case (let layer?, CGFloat.leastNonzeroMagnitude...CGFloat.greatestFiniteMagnitude, 0...CGFloat.greatestFiniteMagnitude, 0...CGFloat.greatestFiniteMagnitude)
+        where layer.frame != bounds || layer.contentsScale != scale || hostState.drawableSize != pixels:
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.frame = bounds
+            layer.contentsScale = scale
+            layer.drawableSize = pixels
+            CATransaction.commit()
+            hostState.drawableSize = pixels
+            onResize()
+            return true
+        default: return false
+        }
+    }
+
+    private func rebuildFrameRingIfMounted() {
+        switch (metalLayer, metalLayer?.device) {
+        case (let layer?, let device?):
+            stopScheduling()
+            detachRingResources(layer: layer)
+            do throws(RenderingError) {
+                let ring = try FrameRing(device: device, depth: configuration.ringDepth, label: "Effects.MetalSurface")
+                try ring.residency.attachLayer(layer, to: ring.commandQueue, owner: self, evictable: false)
+                let session = try ComputeEffectSession(ring: ring, residencyPolicy: desiredResidencyPolicy, label: "Effects.MetalSurface.Session")
+                frameRing = ring
+                computeSession = session
+                pipelineError = nil
+            } catch {
+                frameRing = nil
+                computeSession = nil
+                pipelineError = error
+            }
+            reconcilePreparation()
+            publishStatus()
+        default: ()
+        }
+    }
+
+    private func detachRingResources(layer: CAMetalLayer?) {
+        computeSession?.reset()
+        computeSession?.detachFromRing()
+        computeSession = nil
+        switch (frameRing, layer) {
+        case (let ring?, let layer?): ring.residency.detachLayer(layer, from: ring.commandQueue)
+        default: ()
+        }
+        frameRing = nil
+    }
+
+    private func activeSession(for ring: FrameRing) throws(RenderingError) -> ComputeEffectSession {
+        switch computeSession {
+        case let existing? where existing.device === ring.device: return existing
+        default:
+            let created = try ComputeEffectSession(ring: ring, residencyPolicy: desiredResidencyPolicy, label: "Effects.MetalSurface.Session")
+            computeSession = created
+            return created
+        }
+    }
+
+    private func releaseDrawableLayer() {
+        stopScheduling()
+        resetPreparation()
+        let currentLayer = metalLayer
+        detachRingResources(layer: currentLayer)
+        currentLayer?.removeFromSuperlayer()
+        metalLayer = nil
+        hostState.drawableSize = .zero
+        hostState.displaySignature = nil
+        requests.reset()
+        presentationGeneration &+= 1
+        switch lastPresentation.take() {
+        case .some: presentationContinuation?.yield(.cleared(layer: presentationGeneration))
+        case nil: ()
+        }
+        publishStatus()
+    }
+
+    // --- [PREPARATION]
+
+    private func reconcilePreparation() {
+        switch (preparation, desiredPreparationKey) {
+        case (let current?, let desired?) where current.key == desired: ()
+        case (.some, _): resetPreparation()
+        case (nil, _): ()
+        }
+    }
+
+    private func startPreparation() {
+        switch (desiredPreparationKey, preparation, frameRing) {
+        case (let key?, nil, let ring?):
+            let pipelines = key.pipelines
+            let format = key.pixelFormat
+            preparation = .pending(
+                key: key,
+                task: Task<Void, Never> { @MainActor [weak self, device = ring.device] in
+                    let result = await Result { () async throws(RenderingError) in try await EffectLibrary.prepare(pipelines, device: device, format: format) }
+                    switch (self, Task.isCancelled, result) {
+                    case (let surface?, false, .success(let prepared)) where surface.desiredPreparationKey == key:
+                        surface.preparation = .ready(key: key, renderer: prepared.renderer, library: prepared.library)
+                        surface.syncScheduling(invalidatingDemand: true)
+                    case (let surface?, false, .failure(let error)) where surface.desiredPreparationKey == key:
+                        surface.preparation = .failed(key: key, error: error)
+                        surface.publishStatus()
+                    default: ()
+                    }
+                })
+        default: ()
+        }
+    }
+
+    private func resetPreparation() {
+        switch preparation.take() {
+        case .pending(_, let task): task.cancel()
+        default: ()
+        }
+    }
+
+    // --- [SCHEDULING]
+
+    private func syncScheduling(invalidatingDemand: Bool = false, invalidatingPresentation: Bool = false) {
+        switch (metalLayer, budget.permitsShaders) {
+        case (nil, true) where isAttachedToWindow: mountDrawableLayer()
+        case (.some, false): releaseDrawableLayer()
+        default: ()
+        }
+        switch (preparation, invalidatingDemand || invalidatingPresentation) {
+        case (.failed, true): resetPreparation()
+        default: ()
+        }
+        reconcilePreparation()
+        startPreparation()
+        computeSession?.setResidencyPolicy(desiredResidencyPolicy)
+        func runBackground(stackSize: Int, state: State, program: BackgroundRenderSnapshot<State>.Program) {
+            syncBackgroundRunner(stackSize: stackSize, state: state, program: program, invalidatingFrame: invalidatingDemand, invalidatingPresentation: invalidatingPresentation)
+        }
+        switch scheduling {
+        case .mainDisplayLink, .session, .statefulSession, .reflected, .onDemand, .onDemandPasses:
+            stopBackgroundRunner()
+            switch (invalidatingPresentation, invalidatingDemand) {
+            case (true, _): hostState.advanceGeneration()
+            case (false, true): hostState.demand.invalidate()
+            case (false, false): ()
+            }
+            (canSubmit ? armMainDisplayLink : stopMainDisplayLink)()
+        case .dedicatedThread(let stackSize, let state, let encoder): runBackground(stackSize: stackSize, state: state, program: .direct(encoder))
+        case .dedicatedSession(let stackSize, let state, _, let encoder): runBackground(stackSize: stackSize, state: state, program: .session(encoder))
+        case .dedicatedPasses(let stackSize, let state, let bundle, _, _, let passes):
+            switch prepared?.renderer {
+            case let renderer?: runBackground(stackSize: stackSize, state: state, program: .passes(renderer, bundle, passes))
+            case nil: stopBackgroundRunner()
+            }
+        }
+        publishStatus()
+    }
+
+    private func armMainDisplayLink() {
+        let wantsFrame =
+            !scheduling.isBackground && canSubmit && hostState.encoding == nil && recovery == nil && (cadence == .display || hostState.demand.needsFrame)
+            && requests.needsFrame(for: configuration.presentation)
+        let full = frameRing.map { $0.inFlightCount >= configuration.ringDepth.rawValue } ?? true
+        hostState.waitingForCapacity = wantsFrame && full
+        let enabled = wantsFrame && !full
+        switch (displayLink, metalLayer) {
+        case (let link?, _): playback.apply(to: link, enabled: enabled)
+        case (nil, let layer?) where enabled:
+            let link = CAMetalDisplayLink(metalLayer: layer)
+            link.delegate = self
+            playback.apply(to: link)
+            displayLink = link
+            link.add(to: .main, forMode: .common)
+        default: ()
+        }
+    }
+
+    private func syncBackgroundRunner(stackSize: Int, state: State, program: BackgroundRenderSnapshot<State>.Program, invalidatingFrame: Bool, invalidatingPresentation: Bool) {
+        let mode = resolvedBackgroundMode(requestedStackSize: stackSize)
+        switch background {
+        case let active? where active.mode != mode: stopBackgroundRunner()
+        default: ()
+        }
+        let snapshot = BackgroundRenderSnapshot(
+            state: state, context: drawableContext, budget: budget, renderActivity: renderActivity, configuration: configuration, visibleExtent: canSubmit ? hostState.drawableSize : nil,
+            preparedLibrary: prepared?.library, cadence: cadence, nominalInterval: nominalFrameInterval, program: program, observePresentation: presentationObserver())
+        let playback = playback
+        switch (background, metalLayer, frameRing) {
+        case (let active?, _, _):
+            active.delegate.update(snapshot, invalidatingFrame: invalidatingFrame, invalidatingPresentation: invalidatingPresentation)
+            active.loop.update(id: active.id, playback: playback)
+        case (nil, let layer?, let ring?) where snapshot.isActive:
+            do throws(RenderingError) {
+                let session = try activeSession(for: ring)
+                let id = UUID()
+                let loop: DisplayLinkLoop =
+                    switch mode {
+                    case .sharedRunLoop: .shared
+                    case .dedicatedThread(let stack): DisplayLinkLoop(stackSize: stack)
+                    }
+                let handler = BackgroundRenderDelegate(id: id, snapshot: snapshot, frameRing: ring, session: session, requests: requests, scheduler: loop.scheduler) { [presentationContinuation] in
+                    presentationContinuation?.yield(.statusChanged(background: id))
+                }
+                let wake = loop.register(id: id, layer: layer, delegate: handler, playback: playback) { [weak handler] in handler?.needsDisplayTick() == true }
+                handler.setWakeAction(wake)
+                wake()
+                background = (id, handler, loop, mode)
+            } catch { pipelineError = error }
+        default: ()
+        }
+    }
+
+    private func resolvedBackgroundMode(requestedStackSize: Int) -> MetalSurfaceExecutionPolicy {
+        let clampedRequested = max(MetalSurfaceExecutionPolicy.minimumStackSize, requestedStackSize)
+        return switch configuration.executionPolicy {
+        case .dedicatedThread(let configuredStack): .dedicatedThread(stackSize: max(MetalSurfaceExecutionPolicy.minimumStackSize, max(configuredStack, clampedRequested)))
+        case .sharedRunLoop(let maxTicks):
+            clampedRequested == MetalSurfaceExecutionPolicy.defaultStackSize ? .sharedRunLoop(maxTicksPerTurn: max(1, maxTicks)) : .dedicatedThread(stackSize: clampedRequested)
+        }
+    }
+
+    private func stopScheduling() {
+        stopMainDisplayLink()
+        stopBackgroundRunner()
+        computeSession?.endResidency()
+    }
+
+    private func stopMainDisplayLink() {
+        hostState.advanceGeneration()
+        clock = clock.paused
+        recovery.take()?.task.cancel()
+        switch displayLink.take() {
+        case let link?:
+            link.isPaused = true
+            link.invalidate()
+        case nil: ()
+        }
+    }
+
+    private func stopBackgroundRunner() {
+        switch background.take() {
+        case let active?:
+            active.delegate.stop()
+            active.loop.unregister(id: active.id)
+        case nil: ()
+        }
+    }
+
+    // --- [SUBMISSION]
+
+    public nonisolated func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
+        let origin = ObjectIdentifier(link)
+        let tick = SurfaceTick(update)
+        MainActor.assumeIsolated {
+            switch displayLink {
+            case let current? where ObjectIdentifier(current) == origin && !tick.isStale: processDisplayTick(tick)
+            default: ()
+            }
+        }
+    }
 
     private func processDisplayTick(_ tick: SurfaceTick) {
         let cadence = cadence
@@ -551,359 +839,6 @@ private struct SurfaceHostState: Sendable {
         }
     }
 
-    private func activeSession(for ring: FrameRing) throws(RenderingError) -> ComputeEffectSession {
-        switch computeSession {
-        case let existing? where existing.device === ring.device: return existing
-        default:
-            let created = try ComputeEffectSession(ring: ring, residencyPolicy: desiredResidencyPolicy, label: "Effects.MetalSurface.Session")
-            computeSession = created
-            return created
-        }
-    }
-
-    @discardableResult private func configureLayer() -> Bool {
-        switch metalLayer {
-        case let layer?:
-            let device = layer.device ?? layer.preferredDevice ?? MTLCreateSystemDefaultDevice()
-            layer.device = device
-            let resolvedCapabilities = device.map { SurfaceCapabilities(device: $0, screen: unsafe window?.screen) }
-            capabilities = resolvedCapabilities
-            let effectivePixels = resolvedCapabilities?.resolvedPixels(for: configuration.pixels) ?? configuration.pixels
-            let isFocused = unsafe window?.isKeyWindow ?? true
-            let dynamicRange =
-                resolvedCapabilities?.preferredDynamicRange(for: configuration.pixels, preference: configuration.dynamicRangePreference, budget: budget, isFocused: isFocused)
-                ?? (configuration.pixels.dynamicRange.isExtended ? .high : .standard)
-            let headroom = resolvedCapabilities?.resolvedHeadroom(for: configuration.pixels, dynamicRange: dynamicRange) ?? CGFloat(effectivePixels.dynamicRange.effectiveHeadroom)
-            let nextSignature = device.map { resolvedDevice in
-                SurfaceDisplaySignature(
-                    deviceID: resolvedDevice.registryID, pixelFormat: effectivePixels.drawablePixelFormat, colorSpace: effectivePixels.drawableColorSpace, dynamicRange: dynamicRange,
-                    headroom: headroom, drawableAccess: configuration.drawableAccess, presentsWithTransaction: configuration.presentsWithTransaction, ringDepth: configuration.ringDepth,
-                    contentsGravity: configuration.contentsGravity)
-            }
-            let changed = hostState.displaySignature != nextSignature
-            (changed ? layer : nil).map { layer in
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                layer.pixelFormat = effectivePixels.drawablePixelFormat
-                layer.colorspace = effectivePixels.drawableColorSpace.cgColorSpace
-                layer.wantsExtendedDynamicRangeContent = dynamicRange != .standard
-                layer.preferredDynamicRange = dynamicRange.layerDynamicRange
-                layer.contentsHeadroom = headroom
-                layer.toneMapMode = dynamicRange == .standard ? .automatic : .ifSupported
-                layer.presentsWithTransaction = configuration.presentsWithTransaction
-                layer.framebufferOnly = configuration.drawableAccess == .renderAttachment
-                layer.maximumDrawableCount = configuration.ringDepth.rawValue
-                layer.contentsGravity = configuration.contentsGravity ?? .resize
-                CATransaction.commit()
-                hostState.displaySignature = nextSignature
-            }
-            let resized = updateDrawableSize()
-            return changed || resized
-        case nil: return false
-        }
-    }
-
-    private func rebuildFrameRingIfMounted() {
-        switch (metalLayer, metalLayer?.device) {
-        case (let layer?, let device?):
-            stopScheduling()
-            detachRingResources(layer: layer)
-            do throws(RenderingError) {
-                let ring = try FrameRing(device: device, depth: configuration.ringDepth, label: "Effects.MetalSurface")
-                try ring.residency.attachLayer(layer, to: ring.commandQueue, owner: self, evictable: false)
-                let session = try ComputeEffectSession(ring: ring, residencyPolicy: desiredResidencyPolicy, label: "Effects.MetalSurface.Session")
-                frameRing = ring
-                computeSession = session
-                pipelineError = nil
-            } catch {
-                frameRing = nil
-                computeSession = nil
-                pipelineError = error
-            }
-            reconcilePreparation()
-            publishStatus()
-        default: ()
-        }
-    }
-
-    private func detachRingResources(layer: CAMetalLayer?) {
-        computeSession?.reset()
-        computeSession?.detachFromRing()
-        computeSession = nil
-        switch (frameRing, layer) {
-        case (let ring?, let layer?): ring.residency.detachLayer(layer, from: ring.commandQueue)
-        default: ()
-        }
-        frameRing = nil
-    }
-
-    private func mountDrawableLayer() {
-        let drawableLayer = CAMetalLayer()
-        metalLayer = drawableLayer
-        _ = configureLayer()
-        switch drawableLayer.device {
-        case let device?:
-            do throws(RenderingError) {
-                let ring = try FrameRing(device: device, depth: configuration.ringDepth, label: "Effects.MetalSurface")
-                try ring.residency.attachLayer(drawableLayer, to: ring.commandQueue, owner: self, evictable: false)
-                let session = try ComputeEffectSession(ring: ring, residencyPolicy: desiredResidencyPolicy, label: "Effects.MetalSurface.Session")
-                layer?.addSublayer(drawableLayer)
-                frameRing = ring
-                computeSession = session
-                pipelineError = nil
-            } catch { pipelineError = error }
-        case nil: pipelineError = .init(.metal4Unsupported)
-        }
-        publishStatus()
-    }
-
-    private func releaseDrawableLayer() {
-        stopScheduling()
-        resetPreparation()
-        let currentLayer = metalLayer
-        detachRingResources(layer: currentLayer)
-        currentLayer?.removeFromSuperlayer()
-        metalLayer = nil
-        hostState.drawableSize = .zero
-        hostState.displaySignature = nil
-        requests.reset()
-        presentationGeneration &+= 1
-        switch lastPresentation.take() {
-        case .some: presentationContinuation?.yield(.cleared(layer: presentationGeneration))
-        case nil: ()
-        }
-        publishStatus()
-    }
-
-    @discardableResult private func updateDrawableSize(onResize: () -> Void = {}) -> Bool {
-        let scale = unsafe window?.backingScaleFactor ?? 1.0
-        let bounds = bounds
-        let pixels = CGSize(width: (bounds.width * scale).rounded(.up), height: (bounds.height * scale).rounded(.up))
-        switch (metalLayer, scale, pixels.width, pixels.height) {
-        case (let layer?, CGFloat.leastNonzeroMagnitude...CGFloat.greatestFiniteMagnitude, 0...CGFloat.greatestFiniteMagnitude, 0...CGFloat.greatestFiniteMagnitude)
-        where layer.frame != bounds || layer.contentsScale != scale || hostState.drawableSize != pixels:
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer.frame = bounds
-            layer.contentsScale = scale
-            layer.drawableSize = pixels
-            CATransaction.commit()
-            hostState.drawableSize = pixels
-            onResize()
-            return true
-        default: return false
-        }
-    }
-
-    private func syncScheduling(invalidatingDemand: Bool = false, invalidatingPresentation: Bool = false) {
-        switch (metalLayer, budget.permitsShaders) {
-        case (nil, true) where isAttachedToWindow: mountDrawableLayer()
-        case (.some, false): releaseDrawableLayer()
-        default: ()
-        }
-        switch (preparation, invalidatingDemand || invalidatingPresentation) {
-        case (.failed, true): resetPreparation()
-        default: ()
-        }
-        reconcilePreparation()
-        startPreparation()
-        computeSession?.setResidencyPolicy(desiredResidencyPolicy)
-        func runBackground(stackSize: Int, state: State, program: BackgroundRenderSnapshot<State>.Program) {
-            syncBackgroundRunner(stackSize: stackSize, state: state, program: program, invalidatingFrame: invalidatingDemand, invalidatingPresentation: invalidatingPresentation)
-        }
-        switch scheduling {
-        case .mainDisplayLink, .session, .statefulSession, .reflected, .onDemand, .onDemandPasses:
-            stopBackgroundRunner()
-            switch (invalidatingPresentation, invalidatingDemand) {
-            case (true, _): hostState.advanceGeneration()
-            case (false, true): hostState.demand.invalidate()
-            case (false, false): ()
-            }
-            (canSubmit ? armMainDisplayLink : stopMainDisplayLink)()
-        case .dedicatedThread(let stackSize, let state, let encoder): runBackground(stackSize: stackSize, state: state, program: .direct(encoder))
-        case .dedicatedSession(let stackSize, let state, _, let encoder): runBackground(stackSize: stackSize, state: state, program: .session(encoder))
-        case .dedicatedPasses(let stackSize, let state, let bundle, _, _, let passes):
-            switch prepared?.renderer {
-            case let renderer?: runBackground(stackSize: stackSize, state: state, program: .passes(renderer, bundle, passes))
-            case nil: stopBackgroundRunner()
-            }
-        }
-        publishStatus()
-    }
-
-    private func reconcilePreparation() {
-        switch (preparation, desiredPreparationKey) {
-        case (let current?, let desired?) where current.key == desired: ()
-        case (.some, _): resetPreparation()
-        case (nil, _): ()
-        }
-    }
-
-    private func startPreparation() {
-        switch (desiredPreparationKey, preparation, frameRing) {
-        case (let key?, nil, let ring?):
-            let pipelines = key.pipelines
-            let format = key.pixelFormat
-            preparation = .pending(
-                key: key,
-                task: Task<Void, Never> { @MainActor [weak self, device = ring.device] in
-                    let result = await Result { () async throws(RenderingError) in try await EffectLibrary.prepare(pipelines, device: device, format: format) }
-                    switch (self, Task.isCancelled, result) {
-                    case (let surface?, false, .success(let prepared)) where surface.desiredPreparationKey == key:
-                        surface.preparation = .ready(key: key, renderer: prepared.renderer, library: prepared.library)
-                        surface.syncScheduling(invalidatingDemand: true)
-                    case (let surface?, false, .failure(let error)) where surface.desiredPreparationKey == key:
-                        surface.preparation = .failed(key: key, error: error)
-                        surface.publishStatus()
-                    default: ()
-                    }
-                })
-        default: ()
-        }
-    }
-
-    private func resetPreparation() {
-        switch preparation.take() {
-        case .pending(_, let task): task.cancel()
-        default: ()
-        }
-    }
-
-    private func armMainDisplayLink() {
-        let wantsFrame =
-            !scheduling.isBackground && canSubmit && hostState.encoding == nil && recovery == nil && (cadence == .display || hostState.demand.needsFrame)
-            && requests.needsFrame(for: configuration.presentation)
-        let full = frameRing.map { $0.inFlightCount >= configuration.ringDepth.rawValue } ?? true
-        hostState.waitingForCapacity = wantsFrame && full
-        let enabled = wantsFrame && !full
-        switch (displayLink, metalLayer) {
-        case (let link?, _): playback.apply(to: link, enabled: enabled)
-        case (nil, let layer?) where enabled:
-            let link = CAMetalDisplayLink(metalLayer: layer)
-            link.delegate = self
-            playback.apply(to: link)
-            displayLink = link
-            link.add(to: .main, forMode: .common)
-        default: ()
-        }
-    }
-
-    private func resolvedBackgroundMode(requestedStackSize: Int) -> MetalSurfaceExecutionPolicy {
-        let clampedRequested = max(MetalSurfaceExecutionPolicy.minimumStackSize, requestedStackSize)
-        return switch configuration.executionPolicy {
-        case .dedicatedThread(let configuredStack): .dedicatedThread(stackSize: max(MetalSurfaceExecutionPolicy.minimumStackSize, max(configuredStack, clampedRequested)))
-        case .sharedRunLoop(let maxTicks):
-            clampedRequested == MetalSurfaceExecutionPolicy.defaultStackSize ? .sharedRunLoop(maxTicksPerTurn: max(1, maxTicks)) : .dedicatedThread(stackSize: clampedRequested)
-        }
-    }
-
-    private func syncBackgroundRunner(stackSize: Int, state: State, program: BackgroundRenderSnapshot<State>.Program, invalidatingFrame: Bool, invalidatingPresentation: Bool) {
-        let mode = resolvedBackgroundMode(requestedStackSize: stackSize)
-        switch background {
-        case let active? where active.mode != mode: stopBackgroundRunner()
-        default: ()
-        }
-        let snapshot = BackgroundRenderSnapshot(
-            state: state, context: drawableContext, budget: budget, renderActivity: renderActivity, configuration: configuration, visibleExtent: canSubmit ? hostState.drawableSize : nil,
-            preparedLibrary: prepared?.library, cadence: cadence, nominalInterval: nominalFrameInterval, program: program, observePresentation: presentationObserver())
-        let playback = playback
-        switch (background, metalLayer, frameRing) {
-        case (let active?, _, _):
-            active.delegate.update(snapshot, invalidatingFrame: invalidatingFrame, invalidatingPresentation: invalidatingPresentation)
-            active.loop.update(id: active.id, playback: playback)
-        case (nil, let layer?, let ring?) where snapshot.isActive:
-            do throws(RenderingError) {
-                let session = try activeSession(for: ring)
-                let id = UUID()
-                let loop: DisplayLinkLoop =
-                    switch mode {
-                    case .sharedRunLoop: .shared
-                    case .dedicatedThread(let stack): DisplayLinkLoop(stackSize: stack)
-                    }
-                let handler = BackgroundRenderDelegate(id: id, snapshot: snapshot, frameRing: ring, session: session, requests: requests, scheduler: loop.scheduler) { [presentationContinuation] in
-                    presentationContinuation?.yield(.statusChanged(background: id))
-                }
-                let wake = loop.register(id: id, layer: layer, delegate: handler, playback: playback) { [weak handler] in handler?.needsDisplayTick() == true }
-                handler.setWakeAction(wake)
-                wake()
-                background = (id, handler, loop, mode)
-            } catch { pipelineError = error }
-        default: ()
-        }
-    }
-
-    private func stopScheduling() {
-        stopMainDisplayLink()
-        stopBackgroundRunner()
-        computeSession?.endResidency()
-    }
-
-    private func stopMainDisplayLink() {
-        hostState.advanceGeneration()
-        clock = clock.paused
-        recovery.take()?.task.cancel()
-        switch displayLink.take() {
-        case let link?:
-            link.isPaused = true
-            link.invalidate()
-        case nil: ()
-        }
-    }
-
-    private func stopBackgroundRunner() {
-        switch background.take() {
-        case let active?:
-            active.delegate.stop()
-            active.loop.unregister(id: active.id)
-        case nil: ()
-        }
-    }
-
-    // --- [PRESENTATION]
-
-    private func presentationObserver() -> (@Sendable (State?, any CAMetalDrawable, SurfaceAttempt) -> Void)? {
-        let layer = presentationGeneration
-        switch presentationContinuation {
-        case let continuation? where cadence == .demand || onPresentation != nil:
-            return { @Sendable state, drawable, attempt in
-                drawable.addPresentedHandler { presented in
-                    continuation.yield(.presented(layer: layer, timestamp: presented.presentedTime, drawableID: presented.drawableID, state: state, attempt: attempt))
-                }
-            }
-        default: return nil
-        }
-    }
-
-    private func handlePresentationEvent(_ event: PresentationEvent) {
-        switch event {
-        case .statusChanged(let id) where background?.id == id: publishStatus()
-        case .cleared(let origin) where origin == presentationGeneration && lastPresentation == nil: onPresentation?(nil)
-        case .presented(let origin, let timestamp, let drawableID, let state, let attempt) where origin == presentationGeneration:
-            let order = (timestamp, drawableID)
-            switch timestamp {
-            case 0:
-                let request = requests.retry(attempt)
-                let main = hostState.demand.retry(attempt)
-                let worker = background?.delegate.retry(attempt) == true
-                switch (request, main, worker) {
-                case (false, false, false): ()
-                default: syncScheduling()
-                }
-            case let time where time > 0 && time.isFinite && lastPresentation.map({ $0.order < order }) != false:
-                let previous = lastPresentation?.state
-                lastPresentation = (order, state)
-                switch state {
-                case let presented? where presented != previous: onPresentation?(presented)
-                default: ()
-                }
-            default: ()
-            }
-        default: ()
-        }
-    }
-
-    // --- [SUBMISSION]
-
     private func submit(_ job: MainPassJob) throws(RenderingError) {
         switch (job.passes.isEmpty, job.configuration.emptyFrame) {
         case (true, .skip) where hostState.encoding === job.attempt:
@@ -951,6 +886,8 @@ private struct SurfaceHostState: Sendable {
         default: ()
         }
     }
+
+    // --- [COMPLETION]
 
     private func handleCompletion(_ result: Result<GPUCommitMetrics, RenderingError>, job: SurfaceCompletion) {
         switch result {
@@ -1023,6 +960,71 @@ private struct SurfaceHostState: Sendable {
         default: ()
         }
     }
+
+    // --- [PRESENTATION]
+
+    private func presentationObserver() -> (@Sendable (State?, any CAMetalDrawable, SurfaceAttempt) -> Void)? {
+        let layer = presentationGeneration
+        switch presentationContinuation {
+        case let continuation? where cadence == .demand || onPresentation != nil:
+            return { @Sendable state, drawable, attempt in
+                drawable.addPresentedHandler { presented in
+                    continuation.yield(.presented(layer: layer, timestamp: presented.presentedTime, drawableID: presented.drawableID, state: state, attempt: attempt))
+                }
+            }
+        default: return nil
+        }
+    }
+
+    private func handlePresentationEvent(_ event: PresentationEvent) {
+        switch event {
+        case .statusChanged(let id) where background?.id == id: publishStatus()
+        case .cleared(let origin) where origin == presentationGeneration && lastPresentation == nil: onPresentation?(nil)
+        case .presented(let origin, let timestamp, let drawableID, let state, let attempt) where origin == presentationGeneration:
+            let order = (timestamp, drawableID)
+            switch timestamp {
+            case 0:
+                let request = requests.retry(attempt)
+                let main = hostState.demand.retry(attempt)
+                let worker = background?.delegate.retry(attempt) == true
+                switch (request, main, worker) {
+                case (false, false, false): ()
+                default: syncScheduling()
+                }
+            case let time where time > 0 && time.isFinite && lastPresentation.map({ $0.order < order }) != false:
+                let previous = lastPresentation?.state
+                lastPresentation = (order, state)
+                switch state {
+                case let presented? where presented != previous: onPresentation?(presented)
+                default: ()
+                }
+            default: ()
+            }
+        default: ()
+        }
+    }
+
+    // --- [STATUS]
+
+    private func publishStatus() {
+        let next: MetalSurfaceStatus =
+            switch (frameRing, lastPipelineError, preparation, canSubmit, capabilities) {
+            case (nil, let error?, _, _, _): .unavailable(error)
+            case (_, let error?, _, _, _): .faulted(error)
+            case (_, nil, .pending, _, _): .preparing
+            case (.some, nil, _, true, let resolved?): .active(resolved)
+            case (.some, nil, _, false, _): .paused
+            default: .idle
+            }
+        switch status {
+        case next: ()
+        default:
+            status = next
+            statusContinuation?.yield(next)
+        }
+    }
+
+    func emitCurrentStatus() { statusContinuation?.yield(status) }
 }
 
 extension MetalSurfaceView where State == EmptySurfaceState {

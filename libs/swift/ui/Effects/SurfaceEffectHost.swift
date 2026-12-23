@@ -4,7 +4,7 @@ internal import Interface
 internal import QuartzCore
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct SurfaceEffectClock: Equatable, Sendable {
     private var elapsed: TimeInterval = 0
@@ -66,67 +66,6 @@ struct SurfaceEffectClock: Equatable, Sendable {
         lastSampleTimestamp = nil
         wasRunning = false
     }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension View {
-    public func surfaceEffect(_ effect: some SurfaceEffect, drivers: EffectDriver = [], isEnabled: Bool = true) -> some View { surfaceEffect(drivers: drivers, isEnabled: isEnabled) { effect } }
-
-    public func surfaceEffect(drivers: EffectDriver = [], isEnabled: Bool = true, @EffectChain _ effect: () -> EffectChain) -> some View {
-        let chain = effect()
-        return modifier(SurfaceEffectHostModifier(effect: chain, drivers: drivers, isEnabled: isEnabled, trigger: false, ripple: nil)).environment(\.surfaceEffectColors, chain.authoredColors)
-    }
-
-    public func surfaceEffectBackground<Source: View>(drivers: EffectDriver = [], isEnabled: Bool = true, @ViewBuilder source: () -> Source, @EffectChain _ effects: () -> EffectChain) -> some View {
-        let chain = effects()
-        return background { source().surfaceEffect(chain, drivers: drivers, isEnabled: isEnabled).allowsHitTesting(false).accessibilityHidden(true) }.surfaceInteractionScope()
-    }
-
-    public func surfaceEffectBackground(
-        frame: CGImage?, scale: CGFloat, sourceCropInPixels: CGRect? = nil, fallback: Material = .regular, drivers: EffectDriver = [], isEnabled: Bool = true, @EffectChain _ effects: () -> EffectChain
-    ) -> some View {
-        let cropped: CGImage? = frame.flatMap { image in
-            switch sourceCropInPixels {
-            case let crop?:
-                let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-                return !crop.isEmpty && bounds.contains(crop.integral) ? image.cropping(to: crop.integral) : nil
-            case nil: return image
-            }
-        }
-        let chain = effects()
-        return background {
-            Group {
-                switch (cropped, scale.isFinite && scale > 0, isEnabled) {
-                case (let image?, true, _):
-                    GeometryReader { proxy in Image(decorative: image, scale: scale).frame(width: proxy.size.width, height: proxy.size.height).clipped() }.surfaceEffect(
-                        chain, drivers: drivers, isEnabled: isEnabled)
-                case (_, _, true): Rectangle().fill(fallback)
-                default: EmptyView()
-                }
-            }.allowsHitTesting(false).accessibilityHidden(true)
-        }.surfaceInteractionScope()
-    }
-
-    public func rippleEffect(
-        trigger: some Equatable = false, at origin: UnitPoint = .center, onTap: Bool = true, isEnabled: Bool = true,
-        wave: @escaping (CGPoint, TimeInterval) -> WarpEffect.RippleWave = { point, start in WarpEffect.RippleWave(origin: point, startTime: start) }
-    ) -> some View { modifier(SurfaceEffectHostModifier(effect: EffectChain.buildBlock(), drivers: [], isEnabled: isEnabled, trigger: trigger, ripple: (origin, onTap, wave))) }
-}
-
-extension VisualEffect {
-    public func surfaceEffect(_ effect: some InlineSurfaceEffect, in proxy: GeometryProxy, context: EffectContext = .idle, budget: EffectBudget = .full, isEnabled: Bool = true) -> some VisualEffect {
-        let active = isEnabled && effect.isEnabled(context: context, budget: budget)
-        return applying(active ? effect.inlinePass(in: proxy.size, context: context, budget: budget) : .disabled, isEnabled: active)
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-extension EnvironmentValues {
-    @Entry var surfaceEffectColors: Set<Color> = []
-
-    var surfaceEffectContext: EffectContext { EffectContext(resolving: self, authoredColors: surfaceEffectColors) }
 }
 
 private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
@@ -244,5 +183,64 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
         case (true, let ripple?): waves = (waves + [ripple.wave(location, time)]).filter { wave in wave.lifetime?.contains(time) == true }
         default: ()
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues {
+    @Entry var surfaceEffectColors: Set<Color> = []
+
+    var surfaceEffectContext: EffectContext { EffectContext(resolving: self, authoredColors: surfaceEffectColors) }
+}
+
+extension View {
+    public func surfaceEffect(_ effect: some SurfaceEffect, drivers: EffectDriver = [], isEnabled: Bool = true) -> some View { surfaceEffect(drivers: drivers, isEnabled: isEnabled) { effect } }
+
+    public func surfaceEffect(drivers: EffectDriver = [], isEnabled: Bool = true, @EffectChain _ effect: () -> EffectChain) -> some View {
+        let chain = effect()
+        return modifier(SurfaceEffectHostModifier(effect: chain, drivers: drivers, isEnabled: isEnabled, trigger: false, ripple: nil)).environment(\.surfaceEffectColors, chain.authoredColors)
+    }
+
+    public func surfaceEffectBackground<Source: View>(drivers: EffectDriver = [], isEnabled: Bool = true, @ViewBuilder source: () -> Source, @EffectChain _ effects: () -> EffectChain) -> some View {
+        let chain = effects()
+        return background { source().surfaceEffect(chain, drivers: drivers, isEnabled: isEnabled).allowsHitTesting(false).accessibilityHidden(true) }.surfaceInteractionScope()
+    }
+
+    public func surfaceEffectBackground(
+        frame: CGImage?, scale: CGFloat, sourceCropInPixels: CGRect? = nil, fallback: Material = .regular, drivers: EffectDriver = [], isEnabled: Bool = true, @EffectChain _ effects: () -> EffectChain
+    ) -> some View {
+        let cropped: CGImage? = frame.flatMap { image in
+            switch sourceCropInPixels {
+            case let crop?:
+                let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+                return !crop.isEmpty && bounds.contains(crop.integral) ? image.cropping(to: crop.integral) : nil
+            case nil: return image
+            }
+        }
+        let chain = effects()
+        return background {
+            Group {
+                switch (cropped, scale.isFinite && scale > 0, isEnabled) {
+                case (let image?, true, _):
+                    GeometryReader { proxy in Image(decorative: image, scale: scale).frame(width: proxy.size.width, height: proxy.size.height).clipped() }.surfaceEffect(
+                        chain, drivers: drivers, isEnabled: isEnabled)
+                case (_, _, true): Rectangle().fill(fallback)
+                default: EmptyView()
+                }
+            }.allowsHitTesting(false).accessibilityHidden(true)
+        }.surfaceInteractionScope()
+    }
+
+    public func rippleEffect(
+        trigger: some Equatable = false, at origin: UnitPoint = .center, onTap: Bool = true, isEnabled: Bool = true,
+        wave: @escaping (CGPoint, TimeInterval) -> WarpEffect.RippleWave = { point, start in WarpEffect.RippleWave(origin: point, startTime: start) }
+    ) -> some View { modifier(SurfaceEffectHostModifier(effect: EffectChain.buildBlock(), drivers: [], isEnabled: isEnabled, trigger: trigger, ripple: (origin, onTap, wave))) }
+}
+
+extension VisualEffect {
+    public func surfaceEffect(_ effect: some InlineSurfaceEffect, in proxy: GeometryProxy, context: EffectContext = .idle, budget: EffectBudget = .full, isEnabled: Bool = true) -> some VisualEffect {
+        let active = isEnabled && effect.isEnabled(context: context, budget: budget)
+        return applying(active ? effect.inlinePass(in: proxy.size, context: context, budget: budget) : .disabled, isEnabled: active)
     }
 }

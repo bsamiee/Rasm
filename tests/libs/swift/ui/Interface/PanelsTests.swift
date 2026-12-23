@@ -6,7 +6,7 @@ internal import Testing
 
 @testable internal import Interface
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct PanelsTests {
     @MainActor @Test func panelPlacementReflectsLogicalEdgesAndConstrainsCursorToTheVisibleDisplay() throws {
@@ -20,68 +20,6 @@ struct PanelsTests {
         expectNoDifference(try frame(edge, in: .leftToRight), CGRect(x: -1592, y: 440, width: 300, height: 200))
         expectNoDifference(try frame(edge, in: .rightToLeft), CGRect(x: -308, y: 440, width: 300, height: 200))
         expectNoDifference(try frame(.cursor(at: CGPoint(x: -20, y: 120)), in: .rightToLeft), CGRect(x: -300, y: 80, width: 300, height: 200))
-    }
-
-    @Test func chromeMirrorsPhysicalCornersAndRetainsTheFallbackForUnspecifiedCorners() {
-        let chrome = PanelChromeConfiguration(cornerPolicy: .fixed(12), cornerRadii: SurfaceCornerRadii(topLeft: 4, topRight: 8, bottomRight: -1))
-        let left = chrome.resolvedCornerRadii(in: .system, direction: .leftToRight)
-        let right = chrome.resolvedCornerRadii(in: .system, direction: .rightToLeft)
-        expectNoDifference([left.topLeading, left.topTrailing, left.bottomLeading, left.bottomTrailing], [4, 8, 12, 0])
-        expectNoDifference([right.topLeading, right.topTrailing, right.bottomLeading, right.bottomTrailing], [8, 4, 0, 12])
-        #expect(!chrome.usesNativeGlass(in: .system, reduceTransparency: true))
-        let opaque = PanelChromeConfiguration(glassStyle: nil)
-        #expect(!opaque.usesNativeGlass(in: .system, reduceTransparency: false))
-    }
-
-    @Test func surfaceTransitionAndPixelAlignmentAreDeterministic() {
-        let reduced = SurfaceTransitionConfiguration.resolved(for: .reduced)
-        let disabled = SurfaceTransitionConfiguration.resolved(for: .disabled)
-        let standard = SurfaceTransitionConfiguration.resolved(for: .system)
-        expectNoDifference(reduced.openDuration, MotionScale.reducedDuration)
-        expectNoDifference(disabled.openDuration, 0)
-        #expect(standard.closedScale < 1)
-
-        let openingStart = standard.sample(phase: .opening, progress: 0)
-        let openingEnd = standard.sample(phase: .opening, progress: 1)
-        let closingEnd = standard.sample(phase: .closing, progress: 1)
-        expectNoDifference(openingStart.opacity, 0)
-        expectNoDifference(openingEnd.opacity, 1)
-        expectNoDifference(openingEnd.scale, 1)
-        expectNoDifference(closingEnd.opacity, 0)
-
-        let aligned = CGRect(x: 10.2, y: 20.7, width: 100.3, height: 50.6).pixelAligned(scale: 2)
-        expectNoDifference(aligned.minX, 10)
-        expectNoDifference(aligned.minY, 20.5)
-        expectNoDifference(aligned.maxX, 110.5)
-        expectNoDifference(aligned.maxY, 71.5)
-    }
-
-    @MainActor @Test func surfaceSleepGatePausesForLockSleepOcclusionAndFreezesTimeline() {
-        let gate = SurfaceSleepGate(initialState: .awake)
-        expectNoDifference(gate.activity, .active)
-
-        gate.setThrottleHz(30)
-        expectNoDifference(gate.activity, .throttled(hz: 30))
-
-        gate.setSession(.screenLocked)
-        expectNoDifference(gate.activity, .paused)
-
-        gate.setSession(.available)
-        expectNoDifference(gate.activity, .throttled(hz: 30))
-
-        gate.setSystemSleeping(true)
-        expectNoDifference(gate.activity, .paused)
-
-        gate.setSystemSleeping(false)
-        gate.setOccluded(true)
-        expectNoDifference(gate.activity, .paused)
-
-        let origin = Date(timeIntervalSince1970: 1_700_000_000)
-        let schedule = PausedTimelineSchedule(base: .periodic(from: origin, by: 1), isPaused: true)
-        let entries = Array(schedule.entries(from: origin, mode: .normal))
-        expectNoDifference(entries, [origin])
-
-        gate.performTeardown()
     }
 
     @MainActor @Test func panelPlacementFlipsOverflowingAnchorsAndHonorsNotchBleed() {
@@ -147,6 +85,68 @@ struct PanelsTests {
         interpolated.animatableData.interpolate(towards: convex.animatableData, amount: 0.75)
         expectNoDifference(interpolated.topCornerRadius, 10)
         expectNoDifference(interpolated.bottomCornerRadius, 23)
+    }
+
+    @Test func chromeMirrorsPhysicalCornersAndRetainsTheFallbackForUnspecifiedCorners() {
+        let chrome = PanelChromeConfiguration(cornerPolicy: .fixed(12), cornerRadii: SurfaceCornerRadii(topLeft: 4, topRight: 8, bottomRight: -1))
+        let left = chrome.resolvedCornerRadii(in: .system, direction: .leftToRight)
+        let right = chrome.resolvedCornerRadii(in: .system, direction: .rightToLeft)
+        expectNoDifference([left.topLeading, left.topTrailing, left.bottomLeading, left.bottomTrailing], [4, 8, 12, 0])
+        expectNoDifference([right.topLeading, right.topTrailing, right.bottomLeading, right.bottomTrailing], [8, 4, 0, 12])
+        #expect(!chrome.usesNativeGlass(in: .system, reduceTransparency: true))
+        let opaque = PanelChromeConfiguration(glassStyle: nil)
+        #expect(!opaque.usesNativeGlass(in: .system, reduceTransparency: false))
+    }
+
+    @Test func surfaceTransitionAndPixelAlignmentAreDeterministic() {
+        let reduced = SurfaceTransitionConfiguration.resolved(for: .reduced)
+        let disabled = SurfaceTransitionConfiguration.resolved(for: .disabled)
+        let standard = SurfaceTransitionConfiguration.resolved(for: .system)
+        expectNoDifference(reduced.openDuration, MotionScale.reducedDuration)
+        expectNoDifference(disabled.openDuration, 0)
+        #expect(standard.closedScale < 1)
+
+        let openingStart = standard.sample(phase: .opening, progress: 0)
+        let openingEnd = standard.sample(phase: .opening, progress: 1)
+        let closingEnd = standard.sample(phase: .closing, progress: 1)
+        expectNoDifference(openingStart.opacity, 0)
+        expectNoDifference(openingEnd.opacity, 1)
+        expectNoDifference(openingEnd.scale, 1)
+        expectNoDifference(closingEnd.opacity, 0)
+
+        let aligned = CGRect(x: 10.2, y: 20.7, width: 100.3, height: 50.6).pixelAligned(scale: 2)
+        expectNoDifference(aligned.minX, 10)
+        expectNoDifference(aligned.minY, 20.5)
+        expectNoDifference(aligned.maxX, 110.5)
+        expectNoDifference(aligned.maxY, 71.5)
+    }
+
+    @MainActor @Test func surfaceSleepGatePausesForLockSleepOcclusionAndFreezesTimeline() {
+        let gate = SurfaceSleepGate(initialState: .awake)
+        expectNoDifference(gate.activity, .active)
+
+        gate.setThrottleHz(30)
+        expectNoDifference(gate.activity, .throttled(hz: 30))
+
+        gate.setSession(.screenLocked)
+        expectNoDifference(gate.activity, .paused)
+
+        gate.setSession(.available)
+        expectNoDifference(gate.activity, .throttled(hz: 30))
+
+        gate.setSystemSleeping(true)
+        expectNoDifference(gate.activity, .paused)
+
+        gate.setSystemSleeping(false)
+        gate.setOccluded(true)
+        expectNoDifference(gate.activity, .paused)
+
+        let origin = Date(timeIntervalSince1970: 1_700_000_000)
+        let schedule = PausedTimelineSchedule(base: .periodic(from: origin, by: 1), isPaused: true)
+        let entries = Array(schedule.entries(from: origin, mode: .normal))
+        expectNoDifference(entries, [origin])
+
+        gate.performTeardown()
     }
 
     @MainActor @Test func headlessPanelsApplyPlacementRegionAndProfileChangesWithoutCreatingWindows() {

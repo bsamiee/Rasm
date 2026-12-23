@@ -1,6 +1,6 @@
 public import CasePaths
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @DomainError public struct CodingError {
     @CasePathable @dynamicMemberLookup public enum Reason {

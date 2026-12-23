@@ -13,27 +13,7 @@ internal import Testing
 
 @testable import Relay
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let identity = AppIdentity(configuration: .init(identifier: "app.rasm.relay.tests"), preferences: [:], environment: [:])
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-private struct WireUsage: Decodable, Sendable {
-    let windows: [RateLimitWindow]
-    let ordinaryUsageAllowed: Bool?
-    let observedAt: Date
-    let signInExpiresAt: Date?
-}
-
-private struct RenderedBand: Equatable, Sendable {
-    let minX: Int
-    let maxX: Int
-    let minY: Int
-    let maxY: Int
-
-    var width: Int { maxX - minX + 1 }
-}
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RGBA8Raster {
     fileprivate init(image: NSImage) throws {
@@ -81,9 +61,32 @@ extension RGBA8Raster {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private struct WireUsage: Decodable, Sendable {
+    let windows: [RateLimitWindow]
+    let ordinaryUsageAllowed: Bool?
+    let observedAt: Date
+    let signInExpiresAt: Date?
+}
+
+private struct RenderedBand: Equatable, Sendable {
+    let minX: Int
+    let maxX: Int
+    let minY: Int
+    let maxY: Int
+
+    var width: Int { maxX - minX + 1 }
+}
+
+private let identity = AppIdentity(configuration: .init(identifier: "app.rasm.relay.tests"), preferences: [:], environment: [:])
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct RelayAlignmentTests {
+
+    // --- [USAGE]
+
     @Test func accountUsageCodableRoundTripPreservesArrayWireFormatOrderAndReportedRestriction() throws {
         let epoch = Date.testEpoch
         let weekly = try RateLimitWindow(kind: .weekly, percent: 62, resetsAt: epoch.addingTimeInterval(3 * 86_400))
@@ -283,6 +286,8 @@ struct RelayAlignmentTests {
         #expect(hasFarText)
     }
 
+    // --- [RENDERING]
+
     @MainActor @Test func statusItemGlyphRendersTemplateMarkAndAttentionDotOnPixelGrid() throws {
         let renderer = StatusItemGlyphRenderer()
         let mark = NSImage(resource: .mark)
@@ -308,6 +313,15 @@ struct RelayAlignmentTests {
         expectNoDifference(plainPixels.alphaPixelCount(xRange: outerDotX, yRange: dotY), 0)
         let dottedAlphaCount = dottedPixels.alphaPixelCount(xRange: outerDotX, yRange: dotY) > 0
         #expect(dottedAlphaCount)
+    }
+
+    @MainActor private func makeAccountModel(provider: Provider, email: String, isActive: Bool, signIn: SignInCause?, windows: [RateLimitWindow], observedAt: Date) throws -> AccountModel {
+        let identity = try AccountIdentity(accountID: email, organizationID: nil, email: email, plan: "pro")
+        let account = Account(id: UUID(), provider: provider, identity: identity)
+        let usage = AccountUsage(windows: windows, ordinaryUsageAllowed: true, observedAt: observedAt, signInExpiresAt: nil)
+        let model = AccountModel(account: account, usage: signIn == nil ? .current(usage) : .stale(usage), signIn: signIn)
+        model.isActive = isActive
+        return model
     }
 
     @MainActor @Test func accountCardsAlignMeterBarsBitExactlyAcrossAllGlyphStates() throws {
@@ -442,14 +456,5 @@ struct RelayAlignmentTests {
         let size = ViewRendering().host(loadingView).bounds.size
         expectNoDifference(size.width, 384)
         #expect((1..<200).contains(size.height))
-    }
-
-    @MainActor private func makeAccountModel(provider: Provider, email: String, isActive: Bool, signIn: SignInCause?, windows: [RateLimitWindow], observedAt: Date) throws -> AccountModel {
-        let identity = try AccountIdentity(accountID: email, organizationID: nil, email: email, plan: "pro")
-        let account = Account(id: UUID(), provider: provider, identity: identity)
-        let usage = AccountUsage(windows: windows, ordinaryUsageAllowed: true, observedAt: observedAt, signInExpiresAt: nil)
-        let model = AccountModel(account: account, usage: signIn == nil ? .current(usage) : .stale(usage), signIn: signIn)
-        model.isActive = isActive
-        return model
     }
 }

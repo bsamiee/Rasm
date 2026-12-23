@@ -3,11 +3,7 @@ internal import AppKit
 internal import OrderedCollections
 public import SwiftUI
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-extension NSView {
-    func commandFrame(in window: NSWindow?) -> CGRect? { window.flatMap { window in (unsafe self.window) === window && !isHiddenOrHasHiddenAncestor ? convert(visibleRect, to: nil) : nil } }
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor private final class SupplementalCommandTarget: NSResponder {
     struct Registration {
@@ -56,6 +52,16 @@ extension NSView {
         }
     }
 
+    private func install(in window: NSWindow) {
+        let insertion = predecessor(in: window) == nil ? window : nil
+        insertion.map { window in
+            unsafe nextResponder = window.nextResponder
+            unsafe window.nextResponder = self
+        }
+    }
+
+    private func predecessor(in window: NSWindow) -> NSResponder? { sequence(first: window as NSResponder) { unsafe $0.nextResponder }.first { (unsafe $0.nextResponder) === self } }
+
     func unregister(_ view: NSView) {
         registrations.removeValue(forKey: ObjectIdentifier(view))
         (registrations.isEmpty ? close : nil)?()
@@ -88,16 +94,6 @@ extension NSView {
         }
     }
 
-    private func predecessor(in window: NSWindow) -> NSResponder? { sequence(first: window as NSResponder) { unsafe $0.nextResponder }.first { (unsafe $0.nextResponder) === self } }
-
-    private func install(in window: NSWindow) {
-        let insertion = predecessor(in: window) == nil ? window : nil
-        insertion.map { window in
-            unsafe nextResponder = window.nextResponder
-            unsafe window.nextResponder = self
-        }
-    }
-
     private func close() {
         window.map { window in
             unsafe predecessor(in: window)?.nextResponder = nextResponder
@@ -110,32 +106,7 @@ extension NSView {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension View {
-    public func supplementalCommandTarget(_ resolve: @escaping @MainActor (Selector, Any?) -> AnyObject?) -> some View {
-        background { SupplementalTargetProbe(resolve: resolve).allowsHitTesting(false).accessibilityHidden(true) }
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 private struct SupplementalTargetProbe: NSViewRepresentable {
-    let resolve: @MainActor (Selector, Any?) -> AnyObject?
-    @Environment(\.commandCenter) private var center
-    @Environment(\.commandScopeDepth) private var scopeDepth
-    @Environment(OverlayController.self) private var overlays: OverlayController?
-    @Environment(\.overlayContext) private var overlayContext
-
-    func makeNSView(context _: Context) -> Probe { Probe(frame: .zero) }
-
-    func updateNSView(_ view: Probe, context _: Context) {
-        let overlayID = overlayContext?.parentID(for: overlays)
-        view.configure(scopeDepth.map { depth in .init(view: view, center: center, overlayID: overlayID, depth: depth, resolve: resolve) })
-    }
-
-    static func dismantleNSView(_ view: Probe, coordinator _: Void) { view.configure(nil) }
-
     final class Probe: NSView {
         private var target: SupplementalCommandTarget?
         private var registration: SupplementalCommandTarget.Registration?
@@ -160,5 +131,32 @@ private struct SupplementalTargetProbe: NSViewRepresentable {
             target = proposed
             registration.map { proposed?.register($0) }
         }
+    }
+
+    let resolve: @MainActor (Selector, Any?) -> AnyObject?
+    @Environment(\.commandCenter) private var center
+    @Environment(\.commandScopeDepth) private var scopeDepth
+    @Environment(OverlayController.self) private var overlays: OverlayController?
+    @Environment(\.overlayContext) private var overlayContext
+
+    func makeNSView(context _: Context) -> Probe { Probe(frame: .zero) }
+
+    func updateNSView(_ view: Probe, context _: Context) {
+        let overlayID = overlayContext?.parentID(for: overlays)
+        view.configure(scopeDepth.map { depth in .init(view: view, center: center, overlayID: overlayID, depth: depth, resolve: resolve) })
+    }
+
+    static func dismantleNSView(_ view: Probe, coordinator _: Void) { view.configure(nil) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension NSView {
+    func commandFrame(in window: NSWindow?) -> CGRect? { window.flatMap { window in (unsafe self.window) === window && !isHiddenOrHasHiddenAncestor ? convert(visibleRect, to: nil) : nil } }
+}
+
+extension View {
+    public func supplementalCommandTarget(_ resolve: @escaping @MainActor (Selector, Any?) -> AnyObject?) -> some View {
+        background { SupplementalTargetProbe(resolve: resolve).allowsHitTesting(false).accessibilityHidden(true) }
     }
 }

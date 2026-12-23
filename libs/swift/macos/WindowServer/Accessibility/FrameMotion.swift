@@ -45,29 +45,23 @@ package enum FrameMotionPolicy: Hashable, Sendable {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 package struct FrameTiming: Equatable, Sendable {
     package let elapsed: Duration
     package let easedProgress: Double
     private let duration: Duration
 
+    fileprivate init(elapsed: Duration, duration: Duration, easedProgress: Double) { (self.elapsed, self.duration, self.easedProgress) = (elapsed, duration, easedProgress) }
+
     package var isFinal: Bool { elapsed >= duration }
     package var progress: Double { isFinal ? 1 : elapsed / duration }
-
-    fileprivate init(elapsed: Duration, duration: Duration, easedProgress: Double) { (self.elapsed, self.duration, self.easedProgress) = (elapsed, duration, easedProgress) }
 }
 
 package struct FrameMotion: Equatable, Sendable {
-    // --- [PROPERTIES]
-
     package let from: CGRect
     package let to: CGRect
     package let policy: FrameMotionPolicy
 
     package init(from: CGRect, to: CGRect, policy: FrameMotionPolicy = .eased()) { (self.from, self.to, self.policy) = (from, to, policy) }
-
-    // --- [INTERPOLATION]
 
     package func frame(atProgress progress: Double) -> CGRect { interpolated(at: policy.value(at: progress)) }
 
@@ -81,20 +75,12 @@ package struct FrameMotion: Equatable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 package final class FrameMotionCoordinator: Sendable {
-    // --- [STATE]
-
     private let running = Mutex<[CGWindowID: (token: UInt64, task: Task<Void, Never>)]>([:])
-
-    // --- [LIFECYCLE]
 
     package init() {}
 
     deinit { cancelAll() }
-
-    // --- [MOTION]
 
     @discardableResult package func start(
         windowID: CGWindowID, motion: FrameMotion, clock: some Clock<Duration> = ContinuousClock(), applyFrame: @escaping @Sendable (CGRect) async -> Void

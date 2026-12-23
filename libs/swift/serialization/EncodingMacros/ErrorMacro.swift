@@ -86,9 +86,9 @@ public struct DomainErrorMacro: MemberMacro, MemberAttributeMacro, ExtensionMacr
     }
 }
 
-public struct ErrorReasonMacro: ExtensionMacro, Sendable {
-    // --- [EXPANSION]
+private func statusCodeArgument(of attribute: AttributeSyntax) -> ExprSyntax? { attribute.arguments?.as(LabeledExprListSyntax.self)?.first.flatMap { $0.label == nil ? $0.expression : nil } }
 
+public struct ErrorReasonMacro: ExtensionMacro, Sendable {
     public static func expansion(
         of attribute: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
         in context: some MacroExpansionContext
@@ -170,7 +170,7 @@ public struct ErrorReasonMacro: ExtensionMacro, Sendable {
         return [reason] + conformances
     }
 
-    // --- [IDENTITY]
+    // --- [NAMES]
 
     private static func explicitTag(in attribute: AttributeSyntax) throws(DiagnosticsError) -> String? {
         switch attribute.argument(named: "tag") {
@@ -228,5 +228,3 @@ public struct ErrorReasonMacro: ExtensionMacro, Sendable {
         }
     }
 }
-
-private func statusCodeArgument(of attribute: AttributeSyntax) -> ExprSyntax? { attribute.arguments?.as(LabeledExprListSyntax.self)?.first.flatMap { $0.label == nil ? $0.expression : nil } }

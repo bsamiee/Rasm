@@ -6,15 +6,13 @@ internal import Synchronization
 internal import TestSupport
 internal import Testing
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 struct Refusal: Error, Equatable, LocalizedError {
     let field: String
 
     var errorDescription: String? { "Refused \(field)" }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func pending(_ value: Int, cancelled: AsyncStream<Int>.Continuation) -> @Sendable () async throws(Refusal) -> Int {
     { () async throws(Refusal) -> Int in
@@ -23,7 +21,12 @@ private func pending(_ value: Int, cancelled: AsyncStream<Int>.Continuation) -> 
     }
 }
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 @Suite(.timeLimit(.minutes(1))) struct RaceTests {
+
+    // --- [OUTCOMES]
+
     @Test func answersWithTheWorkFinishingBeforeTheTimeout() async throws {
         let value = try await Task.withTimeout(.seconds(5), expired: Refusal(field: "timeout"), clock: TestClock<Duration>()) { () async throws(Refusal) -> Int in 1 }
         expectNoDifference(value, 1)
@@ -65,6 +68,52 @@ private func pending(_ value: Int, cancelled: AsyncStream<Int>.Continuation) -> 
         expectNoDifference(start.duration(to: clock.now), .seconds(5))
         expectNoDifference(stops.withLock { $0 }, 1)
     }
+
+    @Test(arguments: [Result<Int, Refusal>.success(1), .failure(Refusal(field: "host"))]) func answersWithTheCallbackOutcomeBeforeTheTimeout(answered: Result<Int, Refusal>) async {
+        let outcome = await Result { () async throws(Refusal) -> Int in
+            try await Task.withTimeout(.seconds(5), expired: Refusal(field: "timeout"), cancelled: Refusal(field: "cancelled"), clock: TestClock<Duration>()) { answer in
+                answer(answered)
+                answer(.failure(Refusal(field: "duplicate")))
+                return nil
+            }
+        }
+        expectNoDifference(outcome, answered)
+    }
+
+    @Test func startsNoCallbackOnceTheCallerIsCancelled() async {
+        let (starts, started) = AsyncStream<Void>.makeStream()
+        let (ready, markReady) = AsyncStream<Void>.makeStream()
+        let caller = Task { () async -> Result<Int, Refusal> in
+            markReady.yield()
+            markReady.finish()
+            _ = await Result(catching: Task.waitForCancellation)
+            return await Result { () async throws(Refusal) -> Int in
+                try await Task.withTimeout(.seconds(5), expired: Refusal(field: "timeout"), cancelled: Refusal(field: "cancelled"), clock: TestClock<Duration>()) { _ in
+                    started.yield()
+                    return nil
+                }
+            }
+        }
+        _ = await ready.first { _ in true }
+        caller.cancel()
+        let outcome = await caller.value
+        started.finish()
+        let count = await starts.reduce(0) { count, _ in count + 1 }
+        expectNoDifference(outcome, .failure(Refusal(field: "cancelled")))
+        expectNoDifference(count, 0)
+    }
+
+    @Test(arguments: [(true, 1, 2), (false, 2, 1)]) func takesTheFirstOutcomeAndCancelsTheOther(workFinishesFirst: Bool, winner: Int, loser: Int) async throws {
+        let (interruptions, interrupted) = AsyncStream<Int>.makeStream()
+        let finished: @Sendable (Int) -> @Sendable () async throws(Refusal) -> Int = { value in { () async throws(Refusal) -> Int in value } }
+        let won = try await Task.race(workFinishesFirst ? finished(1) : pending(1, cancelled: interrupted), against: workFinishesFirst ? pending(2, cancelled: interrupted) : finished(2))
+        interrupted.finish()
+        let cancelled = await interruptions.reduce(into: [Int]()) { cancelled, value in cancelled.append(value) }
+        expectNoDifference(won, winner)
+        expectNoDifference(cancelled, [loser])
+    }
+
+    // --- [SLEEPS]
 
     @Test(arguments: [Duration.zero, .nanoseconds(-1)]) func reachedDeadlinesDoNotEnterTheWait(offset: Duration) async throws {
         let clock = ScheduledClock { delay in Issue.record("Entered the wait for a reached deadline with remaining duration \(delay)") }
@@ -148,49 +197,5 @@ private func pending(_ value: Int, cancelled: AsyncStream<Int>.Continuation) -> 
             try await group.waitForAll()
         }
         #expect(start.duration(to: clock.now) == late)
-    }
-
-    @Test(arguments: [Result<Int, Refusal>.success(1), .failure(Refusal(field: "host"))]) func answersWithTheCallbackOutcomeBeforeTheTimeout(answered: Result<Int, Refusal>) async {
-        let outcome = await Result { () async throws(Refusal) -> Int in
-            try await Task.withTimeout(.seconds(5), expired: Refusal(field: "timeout"), cancelled: Refusal(field: "cancelled"), clock: TestClock<Duration>()) { answer in
-                answer(answered)
-                answer(.failure(Refusal(field: "duplicate")))
-                return nil
-            }
-        }
-        expectNoDifference(outcome, answered)
-    }
-
-    @Test func startsNoCallbackOnceTheCallerIsCancelled() async {
-        let (starts, started) = AsyncStream<Void>.makeStream()
-        let (ready, markReady) = AsyncStream<Void>.makeStream()
-        let caller = Task { () async -> Result<Int, Refusal> in
-            markReady.yield()
-            markReady.finish()
-            _ = await Result(catching: Task.waitForCancellation)
-            return await Result { () async throws(Refusal) -> Int in
-                try await Task.withTimeout(.seconds(5), expired: Refusal(field: "timeout"), cancelled: Refusal(field: "cancelled"), clock: TestClock<Duration>()) { _ in
-                    started.yield()
-                    return nil
-                }
-            }
-        }
-        _ = await ready.first { _ in true }
-        caller.cancel()
-        let outcome = await caller.value
-        started.finish()
-        let count = await starts.reduce(0) { count, _ in count + 1 }
-        expectNoDifference(outcome, .failure(Refusal(field: "cancelled")))
-        expectNoDifference(count, 0)
-    }
-
-    @Test(arguments: [(true, 1, 2), (false, 2, 1)]) func takesTheFirstOutcomeAndCancelsTheOther(workFinishesFirst: Bool, winner: Int, loser: Int) async throws {
-        let (interruptions, interrupted) = AsyncStream<Int>.makeStream()
-        let finished: @Sendable (Int) -> @Sendable () async throws(Refusal) -> Int = { value in { () async throws(Refusal) -> Int in value } }
-        let won = try await Task.race(workFinishesFirst ? finished(1) : pending(1, cancelled: interrupted), against: workFinishesFirst ? pending(2, cancelled: interrupted) : finished(2))
-        interrupted.finish()
-        let cancelled = await interruptions.reduce(into: [Int]()) { cancelled, value in cancelled.append(value) }
-        expectNoDifference(won, winner)
-        expectNoDifference(cancelled, [loser])
     }
 }

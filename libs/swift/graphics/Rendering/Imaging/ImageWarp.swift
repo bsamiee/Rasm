@@ -4,7 +4,7 @@ public import ImagingLayout
 public import ShadingLayout
 internal import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ImageWarp: Sendable {
     public enum Displacement: Sendable {
@@ -134,6 +134,8 @@ public struct ImageWarp: Sendable {
         return (edges, ImageGPU.kernel("fitted_edges", into: edges, buffers: [.value(FittedProjectionEdges(lens: lens))]))
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LensDistortionParameters {
     public init(k1: Float, k2: Float, p1: Float, p2: Float, k3: Float) {

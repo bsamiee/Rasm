@@ -5,7 +5,7 @@ public import ImageIO
 package import System
 public import UniformTypeIdentifiers
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct AuxiliaryImageKind: Hashable, Sendable {
     public static let depth = Self(kCGImageAuxiliaryDataTypeDepth)
@@ -20,8 +20,10 @@ public struct AuxiliaryImageKind: Hashable, Sendable {
     public static let isoGainMap = Self(kCGImageAuxiliaryDataTypeISOGainMap)
 
     private let value: String
-    public var identifier: CFString { value as CFString }
+
     public init(_ identifier: CFString) { value = identifier as String }
+
+    public var identifier: CFString { value as CFString }
 }
 
 public struct ImageProperties: Equatable, Sendable {
@@ -36,16 +38,64 @@ public struct ImageProperties: Equatable, Sendable {
 }
 
 public enum ImageThumbnail: Equatable, Sendable {
-    case file(URL)
-    case data(Data)
-
     public enum Frames: Sendable {
         case primary
         case index(Int)
         case all
     }
 
-    // --- [OPERATIONS]
+    case file(URL)
+    case data(Data)
+
+    private var url: URL? {
+        switch self {
+        case .file(let url): url
+        case .data: nil
+        }
+    }
+
+    package var fileVersion: Stat? {
+        switch self {
+        case .file(let url):
+            FilePath(url).flatMap { path in
+                switch Result(catching: { try path.stat() }) {
+                case .success(let status):
+                    var revision = status
+                    revision.st_atim = status.st_mtim
+                    return revision
+                case .failure: return nil
+                }
+            }
+        default: nil
+        }
+    }
+
+    private func openSource() throws(RenderingError) -> CGImageSource {
+        let reading = [kCGImageSourceShouldCache: false] as CFDictionary
+        let source: CGImageSource? =
+            switch self {
+            case .file(let url): url.isFileURL ? CGImageSourceCreateWithURL(url as CFURL, reading) : nil
+            case .data(let data): CGImageSourceCreateWithData(data as CFData, reading)
+            }
+        return try read(source)
+    }
+
+    private func index(_ requestedIndex: Int?, in source: CGImageSource) throws(RenderingError) -> Int {
+        let resolved = requestedIndex ?? CGImageSourceGetPrimaryImageIndex(source)
+        return switch resolved {
+        case 0..<CGImageSourceGetCount(source): resolved
+        default: throw .init(.unmet(.parameters))
+        }
+    }
+
+    private func read<Value>(_ value: Value?) throws(RenderingError) -> Value {
+        switch value {
+        case let value?: value
+        case nil: throw .init(.unreadableImage(url))
+        }
+    }
+
+    // --- [METADATA]
 
     public func properties(at requestedIndex: Int? = nil) throws(RenderingError) -> ImageProperties {
         let source = try openSource()
@@ -66,6 +116,13 @@ public enum ImageThumbnail: Equatable, Sendable {
         try RenderingError.checkCancellation()
         return data
     }
+
+    private func properties(of source: CGImageSource, at index: Int) throws(RenderingError) -> ([CFString: Any], CGImagePropertyOrientation) {
+        let values = try read(CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any])
+        return (values, (values[kCGImagePropertyOrientation] as? UInt32).flatMap(CGImagePropertyOrientation.init(rawValue:)) ?? .up)
+    }
+
+    // --- [DECODING]
 
     @concurrent public func decode(maximumPixelDimension: Int, at requestedIndex: Int? = nil, range: DynamicRangeMode? = nil) async throws(RenderingError) -> CGImage {
         try RenderingError.require(maximumPixelDimension > 0, .parameters)
@@ -98,6 +155,15 @@ public enum ImageThumbnail: Equatable, Sendable {
         }
     }
 
+    private func decodeOptions(_ range: DynamicRangeMode?) -> [CFString: Any] {
+        var options: [CFString: Any] = [kCGImageSourceShouldCache: true, kCGImageSourceShouldCacheImmediately: true]
+        options[kCGImageSourceDecodeRequest] = range.map { $0.isExtended ? kCGImageSourceDecodeToHDR : kCGImageSourceDecodeToSDR }
+        options[kCGImageSourceShouldAllowFloat] = range.map(\.isExtended)
+        return options
+    }
+
+    // --- [ENCODING]
+
     public func writeOriginal(to url: URL, as type: UTType, frames: Frames = .primary) throws(RenderingError) {
         try RenderingError.checkCancellation()
         let source = try openSource()
@@ -124,68 +190,6 @@ public enum ImageThumbnail: Equatable, Sendable {
                 CGImageDestinationAddImageFromSource(destination, source, index, options)
             }
             try destination.finish()
-        }
-    }
-
-    // --- [IMAGE_SOURCE]
-
-    private var url: URL? {
-        switch self {
-        case .file(let url): url
-        case .data: nil
-        }
-    }
-
-    package var fileVersion: Stat? {
-        switch self {
-        case .file(let url):
-            FilePath(url).flatMap { path in
-                switch Result(catching: { try path.stat() }) {
-                case .success(let status):
-                    var revision = status
-                    revision.st_atim = status.st_mtim
-                    return revision
-                case .failure: return nil
-                }
-            }
-        default: nil
-        }
-    }
-
-    private func index(_ requestedIndex: Int?, in source: CGImageSource) throws(RenderingError) -> Int {
-        let resolved = requestedIndex ?? CGImageSourceGetPrimaryImageIndex(source)
-        return switch resolved {
-        case 0..<CGImageSourceGetCount(source): resolved
-        default: throw .init(.unmet(.parameters))
-        }
-    }
-
-    private func openSource() throws(RenderingError) -> CGImageSource {
-        let reading = [kCGImageSourceShouldCache: false] as CFDictionary
-        let source: CGImageSource? =
-            switch self {
-            case .file(let url): url.isFileURL ? CGImageSourceCreateWithURL(url as CFURL, reading) : nil
-            case .data(let data): CGImageSourceCreateWithData(data as CFData, reading)
-            }
-        return try read(source)
-    }
-
-    private func properties(of source: CGImageSource, at index: Int) throws(RenderingError) -> ([CFString: Any], CGImagePropertyOrientation) {
-        let values = try read(CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any])
-        return (values, (values[kCGImagePropertyOrientation] as? UInt32).flatMap(CGImagePropertyOrientation.init(rawValue:)) ?? .up)
-    }
-
-    private func decodeOptions(_ range: DynamicRangeMode?) -> [CFString: Any] {
-        var options: [CFString: Any] = [kCGImageSourceShouldCache: true, kCGImageSourceShouldCacheImmediately: true]
-        options[kCGImageSourceDecodeRequest] = range.map { $0.isExtended ? kCGImageSourceDecodeToHDR : kCGImageSourceDecodeToSDR }
-        options[kCGImageSourceShouldAllowFloat] = range.map(\.isExtended)
-        return options
-    }
-
-    private func read<Value>(_ value: Value?) throws(RenderingError) -> Value {
-        switch value {
-        case let value?: value
-        case nil: throw .init(.unreadableImage(url))
         }
     }
 }

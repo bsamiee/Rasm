@@ -3,11 +3,9 @@ internal import ConcurrencyExtras
 internal import Foundation
 public import SwiftUI
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct Carousel<Item: Identifiable, ItemContent: View>: View {
-    // --- [STATE]
-
     private struct Advance: Equatable {
         let from: Item.ID
         let to: Item.ID
@@ -47,8 +45,6 @@ public struct Carousel<Item: Identifiable, ItemContent: View>: View {
         self.advanceInterval = advanceInterval.flatMap { $0 > .zero ? $0 : nil }
         itemContent = content
     }
-
-    // --- [PAGING]
 
     public var body: some View {
         let (axes, cross): (Axis.Set, Axis) = axis == .horizontal ? (.horizontal, .vertical) : (.vertical, .horizontal)

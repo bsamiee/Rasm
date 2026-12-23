@@ -4,7 +4,7 @@ public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 internal import ShadingLayout
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum ImageEdges: Sendable {
     public enum Magnitude: Sendable {
@@ -145,20 +145,6 @@ public enum ImageContours: Sendable {
         return passes.flatMap(\.self)
     }
 
-    fileprivate static func ink(_ color: SIMD4<Float>, on device: any MTLDevice) throws(RenderingError) -> any MTLTexture {
-        try ImageGPU.table([color * SIMD4(color.w, color.w, color.w, 1)], on: device)
-    }
-
-    fileprivate static func flood(_ labels: [any MTLTexture], reach: Float) -> (labels: any MTLTexture, passes: [Pass]) {
-        let extent = Int(min(ceil(reach), Float(max(labels[0].width, labels[0].height))))
-        let levels = Int.bitWidth - max(0, extent - 1).leadingZeroBitCount
-        let steps = levels == 0 ? [] : (0..<levels).reversed().map { Int32(1 << $0) } + [1]
-        let passes = steps.enumerated().map { index, step in
-            ImageGPU.kernel("jump_flood", into: labels[(index + 1) % 2], reading: [labels[index % 2]], buffers: [.value(JumpFloodParameters(step: step))])
-        }
-        return (labels[steps.count % 2], passes)
-    }
-
     private static func mark(_ mark: Mark, depth: any MTLTexture, prior: any MTLTexture, into target: any MTLTexture, first: Bool) throws(RenderingError) -> Pass {
         let beginning: UInt32 = first ? 1 : 0
         switch mark {
@@ -178,5 +164,19 @@ public enum ImageContours: Sendable {
             let record = SilhouetteOutlineParameters(first: beginning, stepSquared: threshold * threshold, orthographic: orthographic ? 1 : 0)
             return ImageGPU.kernel("outlines_silhouette", into: target, reading: [depthGuide, depth, prior], buffers: [.value(record), ImageGPU.origin])
         }
+    }
+
+    fileprivate static func ink(_ color: SIMD4<Float>, on device: any MTLDevice) throws(RenderingError) -> any MTLTexture {
+        try ImageGPU.table([color * SIMD4(color.w, color.w, color.w, 1)], on: device)
+    }
+
+    fileprivate static func flood(_ labels: [any MTLTexture], reach: Float) -> (labels: any MTLTexture, passes: [Pass]) {
+        let extent = Int(min(ceil(reach), Float(max(labels[0].width, labels[0].height))))
+        let levels = Int.bitWidth - max(0, extent - 1).leadingZeroBitCount
+        let steps = levels == 0 ? [] : (0..<levels).reversed().map { Int32(1 << $0) } + [1]
+        let passes = steps.enumerated().map { index, step in
+            ImageGPU.kernel("jump_flood", into: labels[(index + 1) % 2], reading: [labels[index % 2]], buffers: [.value(JumpFloodParameters(step: step))])
+        }
+        return (labels[steps.count % 2], passes)
     }
 }

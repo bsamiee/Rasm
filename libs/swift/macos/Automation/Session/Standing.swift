@@ -8,7 +8,7 @@ internal import Encoding
 internal import Tagged
 internal import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Standing: Sendable {
     struct Pointer: Sendable {
@@ -32,8 +32,6 @@ struct Standing: Sendable {
     let front: pid_t?
     let keyFocus: pid_t?
     let stack: [WindowRecord]
-
-    // --- [QUERIES]
 
     func covered(in after: Self, by target: pid_t) -> [CGWindowID] {
         let stood: [CGWindowID: Int] = Dictionary(stack.indexed().map { rank, window in (window.id, rank) }) { first, _ in first }
@@ -84,13 +82,6 @@ struct Standing: Sendable {
             + (rekeyed ? [ActionStep.StepOutcome.Disturbance(invariant: .keyWindow, repaired: false)] : [])
     }
 }
-
-extension Set<ActionStep.StepOutcome.Disturbance.Invariant> {
-    static var foreground: Self { [.front, .keyFocus, .windowOrder] }
-    static var opening: Self { [.keyFocus] }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Standing {
     private static let motions: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
@@ -168,4 +159,11 @@ extension Standing {
             }
         }.get()
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Set<ActionStep.StepOutcome.Disturbance.Invariant> {
+    static var foreground: Self { [.front, .keyFocus, .windowOrder] }
+    static var opening: Self { [.keyFocus] }
 }

@@ -6,7 +6,7 @@ internal import Testing
 
 @testable internal import Interface
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct CommandsTests {
     @Test func physicalShortcutValidatesModifiersAndRoundTripsSystemShortcut() {
@@ -19,6 +19,20 @@ struct CommandsTests {
         expectNoDifference(physical.keyCodes, [system.keyCode])
         #expect(physical.modifiers.contains([.command, .shift]))
         expectNoDifference(physical.systemShortcut, system)
+    }
+
+    @Test func physicalKeysTracksPressReleaseAndFunctionTranslation() {
+        var keys = PhysicalKeys(modifiers: [.function])
+        let homeCode = UInt16(Key.Special.home.codes.key)
+        let leftCode = UInt16(Key.Special.left.codes.key)
+        let firstPress = keys.press(homeCode)
+        let duplicatePress = keys.press(homeCode)
+        #expect(firstPress)
+        #expect(!duplicatePress)
+        expectNoDifference(keys.keyCodes, [leftCode])
+        expectNoDifference(keys.hardwareKey(for: leftCode), homeCode)
+        keys.release(homeCode)
+        expectNoDifference(keys.keyCodes, [])
     }
 
     @Test func secondCommandKeyActivatesItsOwnBindingWithoutRepeatingTheGenericCommand() throws {
@@ -82,20 +96,6 @@ struct CommandsTests {
 
         let updatedRecent = inventory.recording("find", in: ["close", "find", "format"], limit: 2)
         expectNoDifference(updatedRecent, ["find", "close"])
-    }
-
-    @Test func physicalKeysTracksPressReleaseAndFunctionTranslation() {
-        var keys = PhysicalKeys(modifiers: [.function])
-        let homeCode = UInt16(Key.Special.home.codes.key)
-        let leftCode = UInt16(Key.Special.left.codes.key)
-        let firstPress = keys.press(homeCode)
-        let duplicatePress = keys.press(homeCode)
-        #expect(firstPress)
-        #expect(!duplicatePress)
-        expectNoDifference(keys.keyCodes, [leftCode])
-        expectNoDifference(keys.hardwareKey(for: leftCode), homeCode)
-        keys.release(homeCode)
-        expectNoDifference(keys.keyCodes, [])
     }
 
     @MainActor @Test func commandPerformRespectsEnabledFlag() async throws {

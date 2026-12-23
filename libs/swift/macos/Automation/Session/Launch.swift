@@ -12,7 +12,7 @@ internal import Search
 internal import Synchronization
 internal import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @CasePathable @TaggedEncodable public enum LaunchEvent: Sendable {
     case launched(instance: ApplicationIdentity, identifier: String, created: Bool, replacedOnDisk: Bool)

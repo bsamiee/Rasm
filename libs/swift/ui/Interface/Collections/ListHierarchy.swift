@@ -11,11 +11,7 @@ enum ListPlacementDirection: CaseIterable, Hashable {
     case indent
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 struct ListHierarchy<Item: Identifiable & Sendable> where Item.ID: Sendable {
-    // --- [TYPES]
-
     struct Row: Identifiable, Sendable {
         let item: Item
         let parent: Item.ID?
@@ -24,8 +20,6 @@ struct ListHierarchy<Item: Identifiable & Sendable> where Item.ID: Sendable {
         let isBranch: Bool
         var id: Item.ID { item.id }
     }
-
-    // --- [STORAGE]
 
     let rows: OrderedDictionary<Item.ID, Row>
     private let siblings: [Item.ID?: OrderedSet<Item.ID>]
@@ -53,7 +47,7 @@ struct ListHierarchy<Item: Identifiable & Sendable> where Item.ID: Sendable {
         siblings = Dictionary(grouping: rows.values, by: \.parent).mapValues { branch in OrderedSet(branch.map(\.id)) }
     }
 
-    // --- [VISIBILITY]
+    // --- [TRAVERSAL]
 
     func children(of parent: Item.ID?) -> OrderedSet<Item.ID> { siblings[parent] ?? [] }
 

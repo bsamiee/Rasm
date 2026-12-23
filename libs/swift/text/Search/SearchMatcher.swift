@@ -3,7 +3,7 @@ public import Foundation
 internal import HeapModule
 internal import NaturalLanguage
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SearchableCandidate: Equatable, Sendable {
     public let title: String
@@ -18,8 +18,6 @@ public struct SearchableCandidate: Equatable, Sendable {
 }
 
 public struct SearchMatcher: Sendable {
-    // --- [TYPES]
-
     public struct Policy: Equatable, Sendable {
         public enum Matching: Equatable, Sendable {
             case phrase
@@ -79,8 +77,6 @@ public struct SearchMatcher: Sendable {
         }
     }
 
-    // --- [QUERY]
-
     private let locale: Locale
     private let policy: Policy
     private let phrase: String
@@ -101,6 +97,33 @@ public struct SearchMatcher: Sendable {
     }
 
     public var isEmpty: Bool { phrase.isEmpty }
+
+    private static func normalize(_ source: String, locale: Locale, folding: String.CompareOptions, highlighting: Bool = false) -> Text {
+        !highlighting && source.utf8.allSatisfy { $0 < 128 }
+            ? Text(value: source.folding(options: folding, locale: locale).split(whereSeparator: \.isWhitespace).joined(separator: " "))
+            : source.indices.lazy.flatMap { start in
+                let range = start..<source.index(after: start)
+                return source[range].folding(options: folding, locale: locale).lazy.map { (character: $0, source: range) }
+            }.reduce(into: (text: Text(origins: highlighting ? [] : nil), offset: 0, whitespace: String.Index?.none)) { state, unit in
+                switch (unit.character.isWhitespace, state.whitespace) {
+                case (true, nil) where state.offset > 0: state.whitespace = unit.source.lowerBound
+                case (true, _): ()
+                case (false, let pending):
+                    switch pending {
+                    case let start?:
+                        state.text.value.append(" ")
+                        state.text.origins?.append((start..<unit.source.lowerBound, state.offset..<(state.offset + 1)))
+                        state.offset += 1
+                        state.whitespace = nil
+                    case nil: ()
+                    }
+                    state.text.value.append(unit.character)
+                    let next = state.offset + unit.character.utf16.count
+                    state.text.origins?.append((unit.source, state.offset..<next))
+                    state.offset = next
+                }
+            }.text
+    }
 
     // --- [RANKING]
 
@@ -278,34 +301,5 @@ public struct SearchMatcher: Sendable {
             }
         }
         return RangeSet(matches)
-    }
-
-    // --- [NORMALIZATION]
-
-    private static func normalize(_ source: String, locale: Locale, folding: String.CompareOptions, highlighting: Bool = false) -> Text {
-        !highlighting && source.utf8.allSatisfy { $0 < 128 }
-            ? Text(value: source.folding(options: folding, locale: locale).split(whereSeparator: \.isWhitespace).joined(separator: " "))
-            : source.indices.lazy.flatMap { start in
-                let range = start..<source.index(after: start)
-                return source[range].folding(options: folding, locale: locale).lazy.map { (character: $0, source: range) }
-            }.reduce(into: (text: Text(origins: highlighting ? [] : nil), offset: 0, whitespace: String.Index?.none)) { state, unit in
-                switch (unit.character.isWhitespace, state.whitespace) {
-                case (true, nil) where state.offset > 0: state.whitespace = unit.source.lowerBound
-                case (true, _): ()
-                case (false, let pending):
-                    switch pending {
-                    case let start?:
-                        state.text.value.append(" ")
-                        state.text.origins?.append((start..<unit.source.lowerBound, state.offset..<(state.offset + 1)))
-                        state.offset += 1
-                        state.whitespace = nil
-                    case nil: ()
-                    }
-                    state.text.value.append(unit.character)
-                    let next = state.offset + unit.character.utf16.count
-                    state.text.origins?.append((unit.source, state.offset..<next))
-                    state.offset = next
-                }
-            }.text
     }
 }

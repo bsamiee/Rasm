@@ -1,6 +1,6 @@
 @unsafe @preconcurrency public import Metal
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct TensorSlice: Sendable {
     public let tensor: any MTLTensor

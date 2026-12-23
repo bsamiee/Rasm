@@ -8,16 +8,9 @@ import PencilKit
 import TestSupport
 import Testing
 
-// --- [SUITE] ---------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor struct PaperMarkupTests {
-    private func pixels(of drawing: PKDrawing, in bounds: CGRect) throws -> Data {
-        let nsImage = drawing.image(from: bounds, scale: 1)
-        let cgImage = try #require(unsafe nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil))
-        let data = try #require(cgImage.dataProvider?.data)
-        return data as Data
-    }
-
     private let bounds = CGRect(x: 0, y: 0, width: 48, height: 32)
 
     private func ink() throws -> PKDrawing {
@@ -36,6 +29,13 @@ import Testing
         }
 
         return try PKDrawing(data: PKDrawing(strokes: strokes).dataRepresentation())
+    }
+
+    private func pixels(of drawing: PKDrawing, in bounds: CGRect) throws -> Data {
+        let nsImage = drawing.image(from: bounds, scale: 1)
+        let cgImage = try #require(unsafe nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let data = try #require(cgImage.dataProvider?.data)
+        return data as Data
     }
 
     @Test(.tags(.metal)) func paperMarkupPreservesPixels() async throws {

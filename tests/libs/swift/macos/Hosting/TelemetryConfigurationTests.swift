@@ -15,7 +15,7 @@ internal import struct os.OSSignposter
 
 @testable internal import Hosting
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct TelemetryConfigurationTests {
     @Test func configuresOTelSignalsAndPreferencesFallbacks() {

@@ -9,7 +9,11 @@ import Testing
 
 @testable import Applications
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+private func json(_ value: AppleEventValue) throws -> String? { String(bytes: try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(value), encoding: .utf8) }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private let dictionary = Result {
     try ScriptingDictionary(
@@ -43,15 +47,13 @@ private let integers: [(DescType, [UInt8], Double?)] = [
     (DescType(typeUInt64), [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80], 0x1p63), (DescType(typeUInt64), [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], nil)
 ]
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-private func json(_ value: AppleEventValue) throws -> String? { String(bytes: try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(value), encoding: .utf8) }
-
 private func makeProofFile() throws -> URL {
     let created = try #require(TemporaryDirectory.current).appending(component: "proof.pdf")
     try Data("A4".utf8).write(to: created)
     return URL(filePath: try #require(created.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath))
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct AppleEventValueTests {
     @Test func readsBackEveryScalarAndListItEncodesAsADescriptor() async throws {

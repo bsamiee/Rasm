@@ -1,7 +1,7 @@
 internal import Encoding
 internal import Foundation
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct CrashReportMonitor: Sendable {
     static let sinceKey = "crashReports.since"

@@ -10,7 +10,7 @@ internal import TestSupport
 internal import Testing
 internal import UniformTypeIdentifiers
 
-// --- [SUITES] --------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct ImagingUnitTests {
     @Test func configuresDrawableAndMapsHighlightsToRequestedHeadroom() throws {

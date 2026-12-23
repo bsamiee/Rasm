@@ -14,7 +14,7 @@ internal import WindowServer
 
 @testable internal import WindowControl
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private struct SocketReply<Result: Decodable>: Decodable {
     let id: Int
@@ -24,7 +24,8 @@ private struct SocketReply<Result: Decodable>: Decodable {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct ControlPlaneTests {
-    // --- [URL_ROUTER]
+
+    // --- [REQUESTS]
 
     @Test func urlRouterParsesInjectedSchemeCommandsTargetsAndQueries() throws {
         let router = { (text: String) throws in try WindowControlRequest(#require(URL(string: text)), scheme: "myapp-wm") }
@@ -89,7 +90,12 @@ private struct SocketReply<Result: Decodable>: Decodable {
         expectNoDifference(try WindowControlRequest(url, scheme: "desktop"), .execute(command: expected))
     }
 
-    // --- [KEYED_CODEC]
+    @Test func encodedPlacementPairRoutesThroughTheCommandURL() throws {
+        let command = WindowCommand.paired(primary: .place(action: .region(rect: WindowPlacement.leftHalf)), opposite: .place(action: .region(rect: WindowPlacement.rightHalf)))
+        let payload = String(decoding: try JSONEncoder().encode(command), as: UTF8.self)
+        let url = try #require(URL(string: "desktop://command")).appending(queryItems: [URLQueryItem(name: "command", value: payload)])
+        expectNoDifference(try WindowControlRequest(url, scheme: "desktop"), .execute(command: command))
+    }
 
     @Test(arguments: [
         (#"{"execute":{"command":{"_tag":"tileBalance"}}}"#, WindowControlRequest.execute(command: .tileBalance)), (#"{"query":{"kind":"windows"}}"#, .query(kind: .windows)),
@@ -99,7 +105,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
         expectNoDifference(request, expected)
     }
 
-    // --- [WINDOW_CONTROLLER_AND_SERVER]
+    // --- [CONTROLLER]
 
     @Test func windowControllerDispatchesEffectsAndSchedulesDebouncedStashReveal() async throws {
         let recordedFrames = Mutex<[FrameWriteRequest]>([])
@@ -165,6 +171,17 @@ private struct SocketReply<Result: Decodable>: Decodable {
         #expect(await controller.state.stash.entries.isEmpty)
     }
 
+    @Test func windowControllerExecutesAndSnapshotsDesktop() async throws {
+        let controller = WindowController(initialState: DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 88)]), effects: { _ in })
+
+        let summary = try await controller.execute(.place(action: .region(rect: WindowPlacement.leftHalf)))
+        expectNoDifference(summary.focusedWindowID, 88)
+
+        let snapshot = await controller.snapshot
+        expectNoDifference(snapshot.windows.map(\.id), [88])
+        expectNoDifference(snapshot.mode, .idle)
+    }
+
     @Test(.socketDirectory) func controlServerRejectsPeersOutsideConfiguredUID() async throws {
         let socketPath = FilePath(try #require(TemporaryDirectory.current).appending(component: "denied.sock").path(percentEncoded: false))
         let controller = WindowController(effects: { _ in })
@@ -204,16 +221,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
         }
     }
 
-    @Test func windowControllerExecutesAndSnapshotsDesktop() async throws {
-        let controller = WindowController(initialState: DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 88)]), effects: { _ in })
-
-        let summary = try await controller.execute(.place(action: .region(rect: WindowPlacement.leftHalf)))
-        expectNoDifference(summary.focusedWindowID, 88)
-
-        let snapshot = await controller.snapshot
-        expectNoDifference(snapshot.windows.map(\.id), [88])
-        expectNoDifference(snapshot.mode, .idle)
-    }
+    // --- [COMMANDS]
 
     @Test func windowCommandEntityQueryFiltersCatalogDeterministically() throws {
         let query = WindowCommandEntityQuery()
@@ -230,8 +238,6 @@ private struct SocketReply<Result: Decodable>: Decodable {
         expectNoDifference(byID.map(\.id), ["maximize", "right-sidebar", "fill", "undo"])
         expectNoDifference(try all.map { entity in try router(entity.id) }, all.map { entity in WindowControlRequest.execute(command: entity.command) })
     }
-
-    // --- [COMMANDS]
 
     private static let namedPresetCases: [(String, CGRect)] = [
         ("center-two-thirds", CGRect(x: 120, y: 0, width: 480, height: 600)), ("top-right-third", CGRect(x: 240, y: 0, width: 480, height: 300)),
@@ -264,13 +270,6 @@ private struct SocketReply<Result: Decodable>: Decodable {
         #expect(command.requiresTargetWindow())
         #expect(WindowCommand.paired(primary: command, opposite: .stripCenter).requiresTargetWindow())
         #expect(!WindowCommand.paired(primary: command, opposite: .stripCenter).requiresTargetWindow(shiftHeld: true))
-    }
-
-    @Test func encodedPlacementPairRoutesThroughTheCommandURL() throws {
-        let command = WindowCommand.paired(primary: .place(action: .region(rect: WindowPlacement.leftHalf)), opposite: .place(action: .region(rect: WindowPlacement.rightHalf)))
-        let payload = String(decoding: try JSONEncoder().encode(command), as: UTF8.self)
-        let url = try #require(URL(string: "desktop://command")).appending(queryItems: [URLQueryItem(name: "command", value: payload)])
-        expectNoDifference(try WindowControlRequest(url, scheme: "desktop"), .execute(command: command))
     }
 
     // --- [RULES]

@@ -9,6 +9,8 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [PASSES]
+
 public enum InlinePass: Sendable {
     case color(Shader)
     case distortion(Shader, maxSampleOffset: CGSize)
@@ -45,6 +47,25 @@ public enum EffectPass: Sendable {
         encode: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget, ComputeEffectSession) throws(RenderingError) -> Void)
 }
 
+internal struct ResolvedEffectPass: Identifiable, Sendable {
+    struct EffectKey: Hashable, Sendable {
+        let type: ObjectIdentifier
+        let scope: [ConcurrencyExtras.AnyHashableSendable]
+    }
+
+    struct ID: Hashable, Sendable {
+        let effect: EffectKey
+        let occurrence: Int
+        let passIndex: Int
+    }
+
+    let id: ID
+    let pass: EffectPass
+    let isEnabled: Bool
+}
+
+// --- [PROTOCOLS]
+
 public protocol Effect: Sendable {
     var drivers: EffectDriver { get }
     var authoredColors: Set<Color> { get }
@@ -73,24 +94,7 @@ extension SurfaceEffect { fileprivate func matches(_ other: any SurfaceEffect) -
 
 extension InlineSurfaceEffect { public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { [.inline { size in inlinePass(in: size, context: context, budget: budget) }] } }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-internal struct ResolvedEffectPass: Identifiable, Sendable {
-    struct EffectKey: Hashable, Sendable {
-        let type: ObjectIdentifier
-        let scope: [ConcurrencyExtras.AnyHashableSendable]
-    }
-
-    struct ID: Hashable, Sendable {
-        let effect: EffectKey
-        let occurrence: Int
-        let passIndex: Int
-    }
-
-    let id: ID
-    let pass: EffectPass
-    let isEnabled: Bool
-}
+// --- [CHAINS]
 
 @resultBuilder public struct EffectChain: SurfaceEffect {
     public struct Metadata: Equatable, Hashable, Sendable {
@@ -105,6 +109,26 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
 
     private let entries: [(effect: any SurfaceEffect, key: ResolvedEffectPass.EffectKey, occurrence: Int)]
     public let metadata: Metadata
+
+    public init(_ effect: some SurfaceEffect, id: some Hashable & Sendable) {
+        let key = ConcurrencyExtras.AnyHashableSendable(id)
+        self.init(Self.buildExpression(effect).entries.map { ($0.effect, .init(type: $0.key.type, scope: [key] + $0.key.scope)) })
+    }
+
+    private init(_ effects: [(effect: any SurfaceEffect, key: ResolvedEffectPass.EffectKey)]) {
+        let byKey = Dictionary(grouping: effects.indices) { effects[$0].key }
+        let occurrences = Dictionary(uniqueKeysWithValues: byKey.values.flatMap { $0.enumerated().map { ($0.element, $0.offset) } })
+        entries = effects.enumerated().map { offset, value in (value.effect, value.key, occurrences[offset, default: 0]) }
+        let allEffects = effects.map(\.effect)
+        let reducedEffects = allEffects.filter { !$0.degradesOnReduceTransparency }
+        let allClock = allEffects.filter { $0.drivers.contains(.clock) }
+        let reducedClock = reducedEffects.filter { $0.drivers.contains(.clock) }
+        metadata = Metadata(
+            drivers: EffectDriver(allEffects.lazy.map(\.drivers)), reducedTransparencyDrivers: EffectDriver(reducedEffects.lazy.map(\.drivers)),
+            authoredColors: Set(allEffects.lazy.flatMap(\.authoredColors)), degradesOnReduceTransparency: allEffects.contains(where: \.degradesOnReduceTransparency),
+            hasFiniteAnimations: allEffects.contains { $0 is any FiniteSurfaceEffect }, allClockEffectsAreFinite: !allClock.isEmpty && allClock.allSatisfy { $0 is any FiniteSurfaceEffect },
+            reducedTransparencyAllClockEffectsAreFinite: !reducedClock.isEmpty && reducedClock.allSatisfy { $0 is any FiniteSurfaceEffect })
+    }
 
     public var drivers: EffectDriver { metadata.drivers }
     public var authoredColors: Set<Color> { metadata.authoredColors }
@@ -144,28 +168,6 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.metadata == rhs.metadata && lhs.entries.elementsEqual(rhs.entries) { lhs, rhs in lhs.key == rhs.key && lhs.effect.matches(rhs.effect) } }
-
-    // --- [BUILDING]
-
-    public init(_ effect: some SurfaceEffect, id: some Hashable & Sendable) {
-        let key = ConcurrencyExtras.AnyHashableSendable(id)
-        self.init(Self.buildExpression(effect).entries.map { ($0.effect, .init(type: $0.key.type, scope: [key] + $0.key.scope)) })
-    }
-
-    private init(_ effects: [(effect: any SurfaceEffect, key: ResolvedEffectPass.EffectKey)]) {
-        let byKey = Dictionary(grouping: effects.indices) { effects[$0].key }
-        let occurrences = Dictionary(uniqueKeysWithValues: byKey.values.flatMap { $0.enumerated().map { ($0.element, $0.offset) } })
-        entries = effects.enumerated().map { offset, value in (value.effect, value.key, occurrences[offset, default: 0]) }
-        let allEffects = effects.map(\.effect)
-        let reducedEffects = allEffects.filter { !$0.degradesOnReduceTransparency }
-        let allClock = allEffects.filter { $0.drivers.contains(.clock) }
-        let reducedClock = reducedEffects.filter { $0.drivers.contains(.clock) }
-        metadata = Metadata(
-            drivers: EffectDriver(allEffects.lazy.map(\.drivers)), reducedTransparencyDrivers: EffectDriver(reducedEffects.lazy.map(\.drivers)),
-            authoredColors: Set(allEffects.lazy.flatMap(\.authoredColors)), degradesOnReduceTransparency: allEffects.contains(where: \.degradesOnReduceTransparency),
-            hasFiniteAnimations: allEffects.contains { $0 is any FiniteSurfaceEffect }, allClockEffectsAreFinite: !allClock.isEmpty && allClock.allSatisfy { $0 is any FiniteSurfaceEffect },
-            reducedTransparencyAllClockEffectsAreFinite: !reducedClock.isEmpty && reducedClock.allSatisfy { $0 is any FiniteSurfaceEffect })
-    }
 
     public static func buildExpression(_ chain: Self) -> Self { chain }
 
@@ -287,6 +289,8 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
     public static func buildLimitedAvailability(_ chain: Self) -> Self { chain }
 }
 
+// --- [EFFECTS]
+
 public struct ShaderEffect: InlineSurfaceEffect {
     public enum Kind: Equatable, Sendable {
         case color
@@ -367,6 +371,13 @@ extension SurfaceMotionEffect where Input == EmptyAnimatableData {
     }
 }
 
+private struct SurfaceMotionModifier: ViewModifier {
+    let effect: EffectChain
+    let isEnabled: Bool
+
+    func body(content: Content) -> some View { content.surfaceEffect(isEnabled: isEnabled) { effect } }
+}
+
 public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceEffect {
     public let input: Input
     public let start: Double
@@ -417,24 +428,7 @@ extension SurfaceKeyframeEffect where Input == EmptyAnimatableData {
     ) { self.init(input: EmptyAnimatableData(), initialValue: initialValue, start: start, plays: plays, effects: effects) { _ in keyframes() } }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension VisualEffect {
-    func applying(_ pass: InlinePass, isEnabled: Bool) -> some VisualEffect {
-        let configuration = pass.configuration
-        let (shader, reach, usage) = configuration ?? (EffectDraw.unchanged.shader, .zero, .colorEffect)
-        let radius: CGFloat =
-            switch pass {
-            case .gaussianBlur(let radius) where isEnabled: radius
-            case .gaussianBlur, .color, .distortion, .layer: 0
-            }
-        return colorEffect(shader, isEnabled: isEnabled && usage == .colorEffect && configuration != nil).distortionEffect(
-            shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .distortionEffect
-        ).layerEffect(shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .layerEffect).blur(radius: radius)
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [RENDERING]
 
 struct EffectPassModifier: ViewModifier {
     let chain: EffectChain
@@ -523,9 +517,19 @@ private struct InlinePassModifier: ViewModifier {
     }
 }
 
-private struct SurfaceMotionModifier: ViewModifier {
-    let effect: EffectChain
-    let isEnabled: Bool
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    func body(content: Content) -> some View { content.surfaceEffect(isEnabled: isEnabled) { effect } }
+extension VisualEffect {
+    func applying(_ pass: InlinePass, isEnabled: Bool) -> some VisualEffect {
+        let configuration = pass.configuration
+        let (shader, reach, usage) = configuration ?? (EffectDraw.unchanged.shader, .zero, .colorEffect)
+        let radius: CGFloat =
+            switch pass {
+            case .gaussianBlur(let radius) where isEnabled: radius
+            case .gaussianBlur, .color, .distortion, .layer: 0
+            }
+        return colorEffect(shader, isEnabled: isEnabled && usage == .colorEffect && configuration != nil).distortionEffect(
+            shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .distortionEffect
+        ).layerEffect(shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .layerEffect).blur(radius: radius)
+    }
 }

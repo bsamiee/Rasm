@@ -3,7 +3,7 @@ internal import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ImageConvolution: Sendable {
     public let size: SIMD2<Int32>
@@ -30,57 +30,25 @@ public struct ImageConvolution: Sendable {
         }
     }
 
-    public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try sweep(weights: target.device.buffer(copying: weights.span), into: target, reading: source)
-    }
-
-    public static func features(from source: any MTLTensor, weights: any MTLTensor, bias: any MTLTensor, negativeSlope: Float, into target: any MTLTensor) throws(RenderingError) -> Pass {
-        let tensors = [source, weights, bias, target]
-        try RenderingError.require(tensors.allSatisfy { $0.device === target.device }, .sameDevice)
-        try RenderingError.require(!tensors.dropLast().contains { StorageIdentity.overlaps($0, target) }, .disjointStorage)
-        try RenderingError.require(negativeSlope.isFinite && tensors.allSatisfy { $0.dataType == .float32 && $0.usage.contains(.compute) }, .parameters)
-        let input = source.dimensions.extents
-        let filter = weights.dimensions.extents
-        let output = target.dimensions.extents
-        let (width, height, kernel) = (Int(feature_width), Int(feature_height), Int(feature_kernel))
-        func count(_ extent: Int, _ block: Int) -> Int { 1 + (extent - 1) / block }
-        try RenderingError.require(tensors.allSatisfy { $0.dimensions.rank > 0 && $0.dimensions.extents.allSatisfy { (1...Int(Int32.max)).contains($0) } }, .parameters)
-        let channels = output[0]
-        try RenderingError.require(bias.dimensions.extents == [channels], .parameters)
-        let bands = count(channels, Int(feature_channels))
-        let (shader, groups): (String, MTLSize)
-        switch input.count {
-        case 2 where filter == [channels, input[0]] && output == [channels, input[1]]:
-            shader = "dense_features"
-            groups = MTLSize(width: bands, height: count(input[1], width * height), depth: 1)
-        case 4 where filter == [channels, input[0], kernel, kernel] && output == [channels, input[1] - kernel + 1, input[2] - kernel + 1, input[3]]:
-            try RenderingError.require(bands <= Int(Int32.max) / output[3], .parameters)
-            shader = "spatial_features"
-            groups = MTLSize(width: count(output[1], width), height: count(output[2], height), depth: bands * output[3])
-        default: throw .init(.unmet(.parameters))
-        }
-        return Pass(
-            shader, bindings: Pass.bindings(buffers: [.tensor(source), nil, .tensor(weights), .tensor(bias), .tensor(target), .value(negativeSlope)]), library: .rendering,
-            grid: .cooperative(groups, simdgroups: Int(feature_simdgroups)))
-    }
-
-    public static func adaptiveSharpen(
-        _ source: any MTLTexture, into target: any MTLTexture, luminance: SIMD3<Float>, amount: Float = 0.5, radius: Float = 1, contrast: ClosedRange<Float> = 0.2...0.85
-    ) throws(RenderingError) -> Pass {
-        try ImageGPU.match([source], target)
-        try RenderingError.require(
-            amount.isFinite && amount >= 0 && radius.isFinite && radius >= 0 && contrast.lowerBound >= 0 && contrast.upperBound.isFinite
-                && [luminance.x, luminance.y, luminance.z].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters)
-        let parameters = AdaptiveSharpenParameters(
-            luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound)
-        return ImageGPU.kernel("adaptive_sharpen", into: target, reading: [source], buffers: [.value(parameters)])
-    }
-
     var window: Convolution { Convolution(width: UInt32(size.x), height: UInt32(size.y), originX: origin.x, originY: origin.y, across: across, down: down) }
 
     var tile: MTLSize? {
         let (width, height) = size.x == 1 && size.y > 1 ? (8, 32) : (32, 8)
         return (width + Int(size.x) - 1) * (height + Int(size.y) - 1) <= 1_024 ? MTLSize(width: width, height: height, depth: 1) : nil
+    }
+
+    public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
+        try sweep(weights: target.device.buffer(copying: weights.span), into: target, reading: source)
+    }
+
+    func sweep(weights: any MTLBuffer, into target: any MTLTexture, reading source: any MTLTexture, function: String? = nil, parameters: Pass.Argument? = nil) throws(RenderingError) -> Pass {
+        try ImageGPU.requireDisjoint([source], from: target)
+        try RenderingError.require(Int(origin.x) + target.width + Int(size.x) - 1 <= Int(Int32.max) && Int(origin.y) + target.height + Int(size.y) - 1 <= Int(Int32.max), .parameters)
+        let group = tile
+        let extent = MTLSize(width: target.width, height: target.height, depth: 1)
+        return ImageGPU.kernel(
+            function ?? (group == nil ? "convolution" : "convolution_tiled"), into: target, reading: [source], buffers: [parameters ?? .value(window), ImageGPU.origin, .buffer(weights)],
+            grid: .threads(extent, threadsPerThreadgroup: group))
     }
 
     func sharesWindow(with other: Self) -> Bool { size == other.size && origin == other.origin && across == other.across && down == other.down }
@@ -111,13 +79,45 @@ public struct ImageConvolution: Sendable {
         }
     }
 
-    func sweep(weights: any MTLBuffer, into target: any MTLTexture, reading source: any MTLTexture, function: String? = nil, parameters: Pass.Argument? = nil) throws(RenderingError) -> Pass {
-        try ImageGPU.requireDisjoint([source], from: target)
-        try RenderingError.require(Int(origin.x) + target.width + Int(size.x) - 1 <= Int(Int32.max) && Int(origin.y) + target.height + Int(size.y) - 1 <= Int(Int32.max), .parameters)
-        let group = tile
-        let extent = MTLSize(width: target.width, height: target.height, depth: 1)
-        return ImageGPU.kernel(
-            function ?? (group == nil ? "convolution" : "convolution_tiled"), into: target, reading: [source], buffers: [parameters ?? .value(window), ImageGPU.origin, .buffer(weights)],
-            grid: .threads(extent, threadsPerThreadgroup: group))
+    public static func adaptiveSharpen(
+        _ source: any MTLTexture, into target: any MTLTexture, luminance: SIMD3<Float>, amount: Float = 0.5, radius: Float = 1, contrast: ClosedRange<Float> = 0.2...0.85
+    ) throws(RenderingError) -> Pass {
+        try ImageGPU.match([source], target)
+        try RenderingError.require(
+            amount.isFinite && amount >= 0 && radius.isFinite && radius >= 0 && contrast.lowerBound >= 0 && contrast.upperBound.isFinite
+                && [luminance.x, luminance.y, luminance.z].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters)
+        let parameters = AdaptiveSharpenParameters(
+            luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound)
+        return ImageGPU.kernel("adaptive_sharpen", into: target, reading: [source], buffers: [.value(parameters)])
+    }
+
+    public static func features(from source: any MTLTensor, weights: any MTLTensor, bias: any MTLTensor, negativeSlope: Float, into target: any MTLTensor) throws(RenderingError) -> Pass {
+        let tensors = [source, weights, bias, target]
+        try RenderingError.require(tensors.allSatisfy { $0.device === target.device }, .sameDevice)
+        try RenderingError.require(!tensors.dropLast().contains { StorageIdentity.overlaps($0, target) }, .disjointStorage)
+        try RenderingError.require(negativeSlope.isFinite && tensors.allSatisfy { $0.dataType == .float32 && $0.usage.contains(.compute) }, .parameters)
+        let input = source.dimensions.extents
+        let filter = weights.dimensions.extents
+        let output = target.dimensions.extents
+        let (width, height, kernel) = (Int(feature_width), Int(feature_height), Int(feature_kernel))
+        func count(_ extent: Int, _ block: Int) -> Int { 1 + (extent - 1) / block }
+        try RenderingError.require(tensors.allSatisfy { $0.dimensions.rank > 0 && $0.dimensions.extents.allSatisfy { (1...Int(Int32.max)).contains($0) } }, .parameters)
+        let channels = output[0]
+        try RenderingError.require(bias.dimensions.extents == [channels], .parameters)
+        let bands = count(channels, Int(feature_channels))
+        let (shader, groups): (String, MTLSize)
+        switch input.count {
+        case 2 where filter == [channels, input[0]] && output == [channels, input[1]]:
+            shader = "dense_features"
+            groups = MTLSize(width: bands, height: count(input[1], width * height), depth: 1)
+        case 4 where filter == [channels, input[0], kernel, kernel] && output == [channels, input[1] - kernel + 1, input[2] - kernel + 1, input[3]]:
+            try RenderingError.require(bands <= Int(Int32.max) / output[3], .parameters)
+            shader = "spatial_features"
+            groups = MTLSize(width: count(output[1], width), height: count(output[2], height), depth: bands * output[3])
+        default: throw .init(.unmet(.parameters))
+        }
+        return Pass(
+            shader, bindings: Pass.bindings(buffers: [.tensor(source), nil, .tensor(weights), .tensor(bias), .tensor(target), .value(negativeSlope)]), library: .rendering,
+            grid: .cooperative(groups, simdgroups: Int(feature_simdgroups)))
     }
 }

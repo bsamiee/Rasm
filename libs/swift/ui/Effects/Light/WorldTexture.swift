@@ -4,7 +4,7 @@ public import Rendering
 public import ShadingLayout
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct WorldTexture: Equatable, Sendable {
     public enum Map: Sendable {

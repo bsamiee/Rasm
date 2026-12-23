@@ -3,18 +3,18 @@ public import Foundation
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct TimestampSample: Equatable, Sendable {
     public let startTicks: UInt64
     public let endTicks: UInt64
 
-    public var elapsedTicks: UInt64 { endTicks >= startTicks ? endTicks - startTicks : 0 }
-
     public init(startTicks: UInt64, endTicks: UInt64) {
         self.startTicks = startTicks
         self.endTicks = endTicks
     }
+
+    public var elapsedTicks: UInt64 { endTicks >= startTicks ? endTicks - startTicks : 0 }
 
     public func duration(timestampFrequency: UInt64) -> Duration? {
         switch (timestampFrequency, endTicks) {
@@ -79,20 +79,12 @@ struct PassMeasurements: Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public struct TimestampPrimer: Sendable {
-    // --- [CONSTANTS]
-
     public static let functionName = "timestamp_primer"
-
-    // --- [STATE]
 
     public let pipeline: any MTLComputePipelineState
 
     public init(pipeline: any MTLComputePipelineState) { self.pipeline = pipeline }
-
-    // --- [OPERATIONS]
 
     public func prime(_ encoder: any MTL4ComputeCommandEncoder) {
         let singleThread = MTLSize(width: 1, height: 1, depth: 1)
@@ -115,8 +107,6 @@ public struct TimestampPrimer: Sendable {
 }
 
 public final class CounterHeapPool: Sendable {
-    // --- [CONSTANTS]
-
     public struct Configuration: Equatable, Sendable {
         public var slotsPerHeap: Int
         public var maxLiveHeaps: Int
@@ -128,8 +118,6 @@ public final class CounterHeapPool: Sendable {
             self.maxLiveHeaps = max(maxLiveHeaps, 1)
         }
     }
-
-    // --- [STATE]
 
     private struct State: ~Copyable {
         var available: [any MTL4CounterHeap] = []
@@ -149,8 +137,6 @@ public final class CounterHeapPool: Sendable {
         self.slotsPerHeap = configuration.slotsPerHeap
         self.liveHeapLimit = configuration.maxLiveHeaps
     }
-
-    // --- [POOLING]
 
     public var liveCount: Int { state.withLock { $0.liveCount } }
 

@@ -7,7 +7,7 @@ internal import Testing
 
 @testable internal import Canvas
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct ChartAndDiagramTests {
     @Test func relabelingDataDoesNotChangeThePlotSeriesOrJoinAcrossMissingSamples() {
@@ -21,6 +21,16 @@ struct ChartAndDiagramTests {
         expectNoDifference(Set(localized.observations.map(\.series)).count, 2)
         expectNoDifference(Set(localized.observations.map(\.run)).count, 3)
         expectNoDifference(localized.gaps.map(\.position), [0, 2])
+    }
+
+    @Test func barChartsReserveExplicitIDsEvenWhenEarlierSeriesHaveTheSameTitleOrID() {
+        let samples: [ChartSeries<Double>.Sample] = [.init(0, 10)]
+        let data = [ChartSeries("CPU", samples: samples), ChartSeries("CPU", samples: samples, id: 0), ChartSeries("CPU", samples: samples, id: 0)]
+        let chart = SeriesChartModel(data, style: .bars(axis: .horizontal), baseline: nil, showsExtrema: false)
+        let ids = chart.observations.map(\.series)
+        expectNoDifference(ids.dropFirst().first, 0)
+        expectNoDifference(Set(ids).count, data.count)
+        #expect(chart.verticalDomain)
     }
 
     @Test func heatmapPaletteCannotLoseEveryUsableColorAfterStyleEdits() {
@@ -60,16 +70,6 @@ struct ChartAndDiagramTests {
 
         let singleDay = try #require(ActivityCalendar(start...start, calendar: calendar))
         expectNoDifference(singleDay.weekCount, 1)
-    }
-
-    @Test func barChartsReserveExplicitIDsEvenWhenEarlierSeriesHaveTheSameTitleOrID() {
-        let samples: [ChartSeries<Double>.Sample] = [.init(0, 10)]
-        let data = [ChartSeries("CPU", samples: samples), ChartSeries("CPU", samples: samples, id: 0), ChartSeries("CPU", samples: samples, id: 0)]
-        let chart = SeriesChartModel(data, style: .bars(axis: .horizontal), baseline: nil, showsExtrema: false)
-        let ids = chart.observations.map(\.series)
-        expectNoDifference(ids.dropFirst().first, 0)
-        expectNoDifference(Set(ids).count, data.count)
-        #expect(chart.verticalDomain)
     }
 
     @Test func graphEdgeRoutingGeometry() {

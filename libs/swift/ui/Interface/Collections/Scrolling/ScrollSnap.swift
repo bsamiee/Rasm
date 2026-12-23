@@ -1,22 +1,16 @@
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ScrollSnapSolver: Equatable, Hashable, Sendable {
-    // --- [TYPES]
-
     public enum Mode: Equatable, Hashable, Sendable {
         case detents([CGFloat], magneticThreshold: CGFloat = 0)
         case stride(CGFloat, offset: CGFloat = 0)
         case magneticEdges(threshold: CGFloat)
     }
 
-    // --- [CONSTANTS]
-
     public static let defaultDecelerationRate: Double = 0.998
     public static let defaultMagneticThreshold: CGFloat = 24
-
-    // --- [STATE]
 
     public let mode: Mode
     public let decelerationRate: Double
@@ -25,8 +19,6 @@ public struct ScrollSnapSolver: Equatable, Hashable, Sendable {
         self.mode = mode
         self.decelerationRate = decelerationRate.isFinite && decelerationRate > 0 && decelerationRate < 1 ? decelerationRate : Self.defaultDecelerationRate
     }
-
-    // --- [RESOLUTION]
 
     public func projectedOffset(from offset: CGFloat, velocity: CGFloat) -> CGFloat {
         switch (offset.isFinite, velocity.isFinite && velocity != 0) {
@@ -59,18 +51,6 @@ public struct ScrollSnapSolver: Equatable, Hashable, Sendable {
         }
     }
 }
-
-extension RubberBand {
-    public func clampedOffset(for proposed: CGFloat, viewportLength: CGFloat, contentLength: CGFloat, allowsElasticity: Bool) -> CGFloat {
-        let valid = proposed.isFinite && viewportLength.isFinite && contentLength.isFinite ? proposed : nil
-        return valid.map { proposed in
-            let clamped = min(max(proposed, 0), max(0, contentLength - max(0, viewportLength)))
-            return allowsElasticity ? clamped + offset(for: proposed - clamped, dimension: viewportLength) : clamped
-        } ?? 0
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 extension ScrollSnapSolver {
     public func apply(to target: inout ScrollTarget, context: ScrollTargetBehaviorContext, axes: Axis.Set) {
@@ -111,6 +91,18 @@ public struct MagneticEdgeScrollTargetBehavior: ScrollTargetBehavior, Sendable {
     }
 
     public func updateTarget(_ target: inout ScrollTarget, context: TargetContext) { solver.apply(to: &target, context: context, axes: axes) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension RubberBand {
+    public func clampedOffset(for proposed: CGFloat, viewportLength: CGFloat, contentLength: CGFloat, allowsElasticity: Bool) -> CGFloat {
+        let valid = proposed.isFinite && viewportLength.isFinite && contentLength.isFinite ? proposed : nil
+        return valid.map { proposed in
+            let clamped = min(max(proposed, 0), max(0, contentLength - max(0, viewportLength)))
+            return allowsElasticity ? clamped + offset(for: proposed - clamped, dimension: viewportLength) : clamped
+        } ?? 0
+    }
 }
 
 extension ScrollTargetBehavior where Self == DetentScrollTargetBehavior {

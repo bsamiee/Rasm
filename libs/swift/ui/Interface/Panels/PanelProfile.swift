@@ -22,8 +22,6 @@ public enum PanelSizing: Equatable, Sendable {
     case tallest
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct SurfaceCornerRadii: Equatable, Sendable {
     public let topLeft: CGFloat?
     public let topRight: CGFloat?
@@ -58,13 +56,13 @@ public struct PanelChromeConfiguration: Equatable, Sendable {
         self.tint = tint
     }
 
+    var role: SurfaceConfiguration.GlassRole { glassStyle == .clear ? .clearPanel : .panel }
+
     func resolved(in theme: Theme) -> Self {
         Self(
             glassStyle: glassStyle, cornerPolicy: cornerPolicy.resolved(in: theme), cornerRadii: cornerRadii,
             interaction: interaction.isInteractive(in: theme.surface, isEnabled: true) ? .interactive : .passive, hasShadow: hasShadow, tint: tint)
     }
-
-    var role: SurfaceConfiguration.GlassRole { glassStyle == .clear ? .clearPanel : .panel }
 
     func usesNativeGlass(in theme: Theme, reduceTransparency: Bool) -> Bool { glassStyle != nil && theme.surface.usesGlass(reduceTransparency: reduceTransparency) && theme.surface.glass[role] == nil }
 
@@ -132,16 +130,6 @@ public struct PanelProfile: Equatable, Sendable {
         archetype: .notch, collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle], takesKeyOnPresentation: false, constrainToVisibleFrame: false,
         chrome: .init(glassStyle: nil, hasShadow: false))
 
-    public static func hudOverlay(
-        level: NSWindow.Level = .floating, glassStyle: NSGlassEffectView.Style? = nil, cornerPolicy: SurfaceCornerPolicy? = nil, interactive: Bool = false,
-        sharingType: NSWindow.SharingType = .readOnly
-    ) -> Self {
-        Self(
-            archetype: .hud, level: level, collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle], allowsKeyWindow: false, takesKeyOnPresentation: false,
-            usesFirstMouse: interactive, ignoresMouseEvents: !interactive, allowsInactiveToolTips: false, constrainToVisibleFrame: false, prefersMouseMovedEvents: interactive,
-            chrome: PanelChromeConfiguration(glassStyle: glassStyle, cornerPolicy: cornerPolicy ?? .fixed(0), hasShadow: false), dismissal: .manual, sharingType: sharingType)
-    }
-
     public let archetype: PanelArchetype
     public var level: NSWindow.Level = .popUpMenu
     public var collectionPolicy: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
@@ -164,6 +152,16 @@ public struct PanelProfile: Equatable, Sendable {
     public var sizing: PanelSizing = .fitted
     public var notchPresentation: NotchPresentation = .expanded
     public var sharingType: NSWindow.SharingType = .readOnly
+
+    public static func hudOverlay(
+        level: NSWindow.Level = .floating, glassStyle: NSGlassEffectView.Style? = nil, cornerPolicy: SurfaceCornerPolicy? = nil, interactive: Bool = false,
+        sharingType: NSWindow.SharingType = .readOnly
+    ) -> Self {
+        Self(
+            archetype: .hud, level: level, collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle], allowsKeyWindow: false, takesKeyOnPresentation: false,
+            usesFirstMouse: interactive, ignoresMouseEvents: !interactive, allowsInactiveToolTips: false, constrainToVisibleFrame: false, prefersMouseMovedEvents: interactive,
+            chrome: PanelChromeConfiguration(glassStyle: glassStyle, cornerPolicy: cornerPolicy ?? .fixed(0), hasShadow: false), dismissal: .manual, sharingType: sharingType)
+    }
 
     public var pinned: Self {
         var profile = self

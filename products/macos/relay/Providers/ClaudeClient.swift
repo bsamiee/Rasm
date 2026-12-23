@@ -11,7 +11,7 @@ internal import Processes
 internal import Subprocess
 internal import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private nonisolated struct ClaudeUsageReport: Decodable, Sendable {
     enum Meter: String, Sendable {
@@ -64,12 +64,10 @@ private nonisolated struct ClaudeStreamMessage: Decodable, Sendable {
     let response: Reply?
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 actor ClaudeClient: ProviderClient {
-    // --- [STATE]
-
     nonisolated static let provider: Provider = .claude
+    private static let output = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase)
+    private static let usageRequest: String = #"{"type":"control_request","request_id":"usage","request":{"subtype":"get_usage","skip_behaviors":true}}"# + "\n"
 
     var remembered: ClaudeCredential?
     private var lockedItems: [LoginStore: JSONDocument<ClaudeCredentialItem>?] = [:]
@@ -79,8 +77,6 @@ actor ClaudeClient: ProviderClient {
     private nonisolated let username: String
     private let children = TurnQueue<Provider>()
     private let logger = Logger(label: String(reflecting: ClaudeClient.self))
-
-    private static let output = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase)
 
     init(locations: FileLocations, environment: [Environment.Key: String]) {
         self.locations = locations
@@ -99,16 +95,6 @@ actor ClaudeClient: ProviderClient {
 
     // --- [STORES]
 
-    private func stored(in store: LoginStore) async throws(AccountError) -> StoredLogin<ClaudeCredential> {
-        let credentials = credentials(in: store)
-        let current = { @Sendable () async throws(AccountError) in try await credentials.login(in: credentials.readItem()) }
-        let stored = try await current()
-        switch stored {
-        case .ended(.missing, of: .some), .ended(.ended, of: .some): return try await ClaudeCredentialStore.withLock(directories: [credentials.directory], current)
-        case .held, .unidentified, .ended: return stored
-        }
-    }
-
     func read(_ store: LoginStore) async throws(AccountError) -> StoredLogin<ClaudeCredential> {
         switch lockedItems[store] {
         case let held?: return try credentials(in: store).login(in: held)
@@ -120,6 +106,16 @@ actor ClaudeClient: ProviderClient {
                 return try await stored(in: store)
             default: return current
             }
+        }
+    }
+
+    private func stored(in store: LoginStore) async throws(AccountError) -> StoredLogin<ClaudeCredential> {
+        let credentials = credentials(in: store)
+        let current = { @Sendable () async throws(AccountError) in try await credentials.login(in: credentials.readItem()) }
+        let stored = try await current()
+        switch stored {
+        case .ended(.missing, of: .some), .ended(.ended, of: .some): return try await ClaudeCredentialStore.withLock(directories: [credentials.directory], current)
+        case .held, .unidentified, .ended: return stored
         }
     }
 
@@ -197,7 +193,7 @@ actor ClaudeClient: ProviderClient {
         ]
     }
 
-    // --- [LAUNCH]
+    // --- [RECONCILIATION]
 
     func reconcile(_ accounts: [Account], movedFrom previous: URL?) async -> Bool {
         let moved = await Array((previous == nil ? [] : accounts).async.map { @Sendable [self] account in await moveStore(of: account, from: previous) }).allSatisfy(\.self)
@@ -309,14 +305,12 @@ actor ClaudeClient: ProviderClient {
         }
     }
 
-    // --- [CHILDREN]
-
-    private static let usageRequest: String = #"{"type":"control_request","request_id":"usage","request":{"subtype":"get_usage","skip_behaviors":true}}"# + "\n"
+    // --- [PROCESSES]
 
     private func report(from store: LoginStore, holding token: ClaudeOAuthToken?) async throws(AccountError) -> ClaudeUsageReport {
         func printed(within limit: Duration) async throws(AccountError) -> Data {
             try await run(
-                ["-p", "--safe-mode", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"], in: store, within: limit,
+                ["-p", "--safe-mode", "--setting-sources", "", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"], in: store, within: limit,
                 output: .data(limit: Configuration.outputByteLimit), input: .string(Self.usageRequest))
         }
         let output =

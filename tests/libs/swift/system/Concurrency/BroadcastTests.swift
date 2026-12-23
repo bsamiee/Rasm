@@ -2,7 +2,7 @@ internal import Concurrency
 internal import CustomDump
 internal import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct BroadcastTests {
     @Test func deliversToEachSubscriberAndEndsLateSubscribers() async {

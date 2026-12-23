@@ -2,7 +2,7 @@ internal import Darwin
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ImageParticles: Sendable {
     public struct Lattice: Sendable {

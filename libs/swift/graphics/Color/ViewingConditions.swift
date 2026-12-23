@@ -1,6 +1,16 @@
 internal import Encoding
 internal import simd
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let cat16Matrix = simd_double3x3(rows: [SIMD3(0.401288, 0.650173, -0.051461), SIMD3(-0.250268, 1.204414, 0.045854), SIMD3(-0.002079, 0.048952, 0.953127)])
+
+private let cat16InverseMatrix = cat16Matrix.inverse
+
+private let m1Matrix = simd_double3x3(rows: [SIMD3(460.0, 451.0, 288.0), SIMD3(460.0, -891.0, -261.0), SIMD3(460.0, -220.0, -6300.0)])
+
+private let hueQuadratureTable: [(angle: Double, eccentricity: Double, stop: Double)] = [(20.14, 0.8, 0.0), (90.0, 0.7, 100.0), (164.25, 1.0, 200.0), (237.53, 1.2, 300.0), (380.14, 0.8, 400.0)]
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum CAMModel: String, CaseIterable, Codable, Hashable, Sendable {
@@ -26,18 +36,6 @@ public enum SurroundKind: String, CaseIterable, Codable, Hashable, Sendable {
         }
     }
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let cat16Matrix = simd_double3x3(rows: [SIMD3(0.401288, 0.650173, -0.051461), SIMD3(-0.250268, 1.204414, 0.045854), SIMD3(-0.002079, 0.048952, 0.953127)])
-
-private let cat16InverseMatrix = cat16Matrix.inverse
-
-private let m1Matrix = simd_double3x3(rows: [SIMD3(460.0, 451.0, 288.0), SIMD3(460.0, -891.0, -261.0), SIMD3(460.0, -220.0, -6300.0)])
-
-private let hueQuadratureTable: [(angle: Double, eccentricity: Double, stop: Double)] = [(20.14, 0.8, 0.0), (90.0, 0.7, 100.0), (164.25, 1.0, 200.0), (237.53, 1.2, 300.0), (380.14, 0.8, 400.0)]
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 public struct CAMCorrelates: Codable, Hashable, Sendable {
     public let j: Double
@@ -90,11 +88,9 @@ public struct CAMInput: Codable, Hashable, Sendable {
 }
 
 public struct ViewingConditions: Codable, Hashable, Sendable {
-    // --- [PRESETS]
+    private enum CodingKeys: String, CodingKey { case white, adapting, background, surround, glare, adaptation }
 
     public static let srgb = Self(white: .white, luminance: 80.0, surround: (64.0 * 0.2) / .pi, glare: 0.01, background: PerceptualColor(gamut: .sRGB, linear: SIMD3(0.2, 0.2, 0.2)))
-
-    // --- [PROPERTIES]
 
     public let white: PerceptualColor
     public let adapting: Double
@@ -103,8 +99,6 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
     public let glare: Double
     public let adaptation: AdaptationMode
     private let environment: CAMEnvironment
-
-    private enum CodingKeys: String, CodingKey { case white, adapting, background, surround, glare, adaptation }
 
     public init(white: PerceptualColor, adapting: Double, background: Double, surround: Double, glare: Double, adaptation: AdaptationMode = .partial) {
         self.white = simd_reduce_min(cat16Matrix * white.xyz) > 0 ? white : .white
@@ -131,6 +125,8 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
         }
     }
 
+    public var sight: SightModel { SightModel(conditions: self) }
+
     public static func == (lhs: Self, rhs: Self) -> Bool {
         (lhs.white, lhs.adapting, lhs.background, lhs.surround, lhs.glare, lhs.adaptation) == (rhs.white, rhs.adapting, rhs.background, rhs.surround, rhs.glare, rhs.adaptation)
     }
@@ -143,8 +139,6 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
         hasher.combine(glare)
         hasher.combine(adaptation)
     }
-
-    // --- [CORRELATES]
 
     public func correlates(of color: PerceptualColor, model: CAMModel = .cam16) -> CAMCorrelates {
         let xyz100 = color.xyz * 100.0
@@ -163,8 +157,6 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
         return PerceptualColor(xyz: xyz100 / 100.0, alpha: 1.0)
     }
 
-    // --- [UNIFORM]
-
     public func ucs(of color: PerceptualColor) -> SIMD3<Double> {
         let cam = correlates(of: color)
         let c1 = 0.007
@@ -176,52 +168,7 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
     }
 
     public func difference(_ lhs: PerceptualColor, _ rhs: PerceptualColor) -> Double { simd_distance(ucs(of: lhs), ucs(of: rhs)) }
-
-    public var sight: SightModel { SightModel(conditions: self) }
 }
-
-public struct SightModel: Sendable {
-    public static let reference = Self(conditions: .srgb)
-
-    public let white: PerceptualColor
-    public let glare: Double
-
-    public init(conditions: ViewingConditions) {
-        self.white = conditions.white
-        self.glare = conditions.glare
-    }
-
-    public func seen(_ color: PerceptualColor) -> PerceptualColor { veil(color, ratio: glare / (1.0 + glare)) }
-
-    public func unseen(_ color: PerceptualColor) -> PerceptualColor { veil(color, ratio: -glare) }
-
-    public func view(_ color: PerceptualColor) -> PerceptualColor { Self.reference.unseen(seen(color)) }
-
-    public func distance(from source: PerceptualColor, to target: PerceptualColor, method: ColorDifferenceMethod = .ok) -> Double { seen(source).deltaE(to: seen(target), method: method) }
-
-    public func toward(_ source: PerceptualColor, _ target: PerceptualColor, step: Double) -> PerceptualColor {
-        let separation = distance(from: source, to: target)
-        let ratio = separation > 0 ? min(max(step / separation, 0), 1) : 0
-        return unseen(seen(source).mixed(with: seen(target), ratio: ratio))
-    }
-
-    public func wash(_ ink: PerceptualColor, minimumDistance: Double, over grounds: [PerceptualColor]) -> PerceptualColor {
-        let seenGrounds = grounds.map { ground in (ground: ground, seen: seen(ground)) }
-        return PerceptualColor.solve(
-            curve: { alpha in ink.withAlpha(alpha) },
-            accepts: { washed in seenGrounds.allSatisfy { pair in pair.seen.deltaE(to: seen(washed.composited(over: pair.ground)), method: .ok) >= minimumDistance } }, from: 0.0, to: 1.0)
-            ?? ink.withAlpha(1.0)
-    }
-
-    private func veil(_ color: PerceptualColor, ratio: Double) -> PerceptualColor {
-        let weights = (color: color.alpha * (1 - ratio), white: white.alpha * ratio)
-        let opacity = weights.color + weights.white
-        let premultiplied = color.xyz * weights.color + white.xyz * weights.white
-        return ratio == 0 ? color : PerceptualColor(xyz: opacity > 0 ? premultiplied / opacity : premultiplied, alpha: opacity, headroom: color.headroom)
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 private struct CAMEnvironment: Sendable {
     let c: Double
@@ -371,6 +318,49 @@ private struct CAMEnvironment: Sendable {
         return cat16InverseMatrix * rgb
     }
 }
+
+public struct SightModel: Sendable {
+    public static let reference = Self(conditions: .srgb)
+
+    public let white: PerceptualColor
+    public let glare: Double
+
+    public init(conditions: ViewingConditions) {
+        self.white = conditions.white
+        self.glare = conditions.glare
+    }
+
+    public func seen(_ color: PerceptualColor) -> PerceptualColor { veil(color, ratio: glare / (1.0 + glare)) }
+
+    public func unseen(_ color: PerceptualColor) -> PerceptualColor { veil(color, ratio: -glare) }
+
+    public func view(_ color: PerceptualColor) -> PerceptualColor { Self.reference.unseen(seen(color)) }
+
+    public func distance(from source: PerceptualColor, to target: PerceptualColor, method: ColorDifferenceMethod = .ok) -> Double { seen(source).deltaE(to: seen(target), method: method) }
+
+    public func toward(_ source: PerceptualColor, _ target: PerceptualColor, step: Double) -> PerceptualColor {
+        let separation = distance(from: source, to: target)
+        let ratio = separation > 0 ? min(max(step / separation, 0), 1) : 0
+        return unseen(seen(source).mixed(with: seen(target), ratio: ratio))
+    }
+
+    public func wash(_ ink: PerceptualColor, minimumDistance: Double, over grounds: [PerceptualColor]) -> PerceptualColor {
+        let seenGrounds = grounds.map { ground in (ground: ground, seen: seen(ground)) }
+        return PerceptualColor.solve(
+            curve: { alpha in ink.withAlpha(alpha) },
+            accepts: { washed in seenGrounds.allSatisfy { pair in pair.seen.deltaE(to: seen(washed.composited(over: pair.ground)), method: .ok) >= minimumDistance } }, from: 0.0, to: 1.0)
+            ?? ink.withAlpha(1.0)
+    }
+
+    private func veil(_ color: PerceptualColor, ratio: Double) -> PerceptualColor {
+        let weights = (color: color.alpha * (1 - ratio), white: white.alpha * ratio)
+        let opacity = weights.color + weights.white
+        let premultiplied = color.xyz * weights.color + white.xyz * weights.white
+        return ratio == 0 ? color : PerceptualColor(xyz: opacity > 0 ? premultiplied / opacity : premultiplied, alpha: opacity, headroom: color.headroom)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func signedPow(_ base: Double, _ exponent: Double) -> Double {
     let magnitude = pow(abs(base), exponent)

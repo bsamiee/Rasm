@@ -17,20 +17,18 @@ internal import Tracing
 
 internal import struct os.OSSignposter
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let unsupported: [String: Set<Substring>] = [
+    "OTEL_PROPAGATORS": ["baggage", "b3", "b3multi", "jaeger", "xray", "otTrace"], "OTEL_TRACES_SAMPLER": ["parentbased_jaeger_remote", "jaeger_remote", "xray"]
+]
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 private enum LogTarget: String, CaseIterable {
     case file
     case stderr
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let unsupported: [String: Set<Substring>] = [
-    "OTEL_PROPAGATORS": ["baggage", "b3", "b3multi", "jaeger", "xray", "otTrace"], "OTEL_TRACES_SAMPLER": ["parentbased_jaeger_remote", "jaeger_remote", "xray"]
-]
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 private struct Positive: ExpressibleByConfigInt {
     let configInt: Int
@@ -46,6 +44,7 @@ private struct Positive: ExpressibleByConfigInt {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 enum Telemetry {
+
     // --- [BOOTSTRAP]
 
     static func bootstrap(scopes: [Any.Type], identity: AppIdentity, logRetention: Duration, logging: AppLifecycle.LoggingConfiguration) -> ServiceGroup {

@@ -2,7 +2,7 @@ public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ImagePresentation: Sendable {
     public struct ColorMapping: Sendable {

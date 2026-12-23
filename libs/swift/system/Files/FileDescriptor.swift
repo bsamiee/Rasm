@@ -5,7 +5,7 @@ public import Foundation
 internal import Synchronization
 public import System
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct OwnedFileDescriptor: ~Copyable, Sendable {
     public let descriptor: FileDescriptor
@@ -48,8 +48,6 @@ public struct OwnedFileDescriptor: ~Copyable, Sendable {
 }
 
 private final class ChunkReader: Sendable {
-    // --- [STATE]
-
     private enum State {
         case inactive
         case suspended
@@ -71,8 +69,6 @@ private final class ChunkReader: Sendable {
     }
 
     deinit { stop() }
-
-    // --- [READING]
 
     func next() async -> Result<Data, Errno>? {
         await withCheckedContinuation { reply in
@@ -158,9 +154,25 @@ private final class ChunkReader: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension FileDescriptor {
-    // --- [OPTIONS]
+package func fileCall<Value: BinaryInteger>(retryingInterrupts retry: Bool = false, _ operation: () -> Value) throws(Errno) -> Value {
+    try withoutActuallyEscaping(operation) { operation throws(Errno) in
+        let terminal = sequence(state: ()) { _ -> Result<Value, Errno>? in
+            let status = operation()
+            return status >= 0 ? .success(status) : .failure(Errno(rawValue: errno))
+        }.first { outcome in
+            switch outcome {
+            case .failure(.interrupted): !retry
+            case .success, .failure: true
+            }
+        }
+        return switch terminal {
+        case let outcome?: try outcome.get()
+        case nil: preconditionFailure("The syscall must produce an outcome")
+        }
+    }
+}
 
+extension FileDescriptor {
     @OptionSet<UInt32> public struct CloneOptions {
         public static let noOwnerCopy = Self(rawValue: UInt32(CLONE_NOOWNERCOPY))
         public static let acl = Self(rawValue: UInt32(CLONE_ACL))
@@ -184,19 +196,9 @@ extension FileDescriptor {
         case exclusive
     }
 
-    // --- [ENTRIES]
-
-    public static func open(
-        _ path: FilePath, relativeTo directory: FileDescriptor, _ mode: AccessMode, options: OpenOptions = OpenOptions(), permissions: FilePermissions? = nil, retryOnInterrupt: Bool = true
-    ) throws(Errno) -> FileDescriptor {
-        switch permissions {
-        case nil where options.contains(.create): throw .invalidArgument
-        case let permissions:
-            try FileDescriptor(
-                rawValue: fileCall(retryingInterrupts: retryOnInterrupt) {
-                    unsafe path.withPlatformString { platformPath in unsafe openat(directory.rawValue, platformPath, mode.rawValue | options.rawValue, permissions?.rawValue ?? 0) }
-                })
-        }
+    enum LockAttempt: Sendable {
+        case acquired
+        case contended
     }
 
     public func path() throws(Errno) -> FilePath {
@@ -212,18 +214,31 @@ extension FileDescriptor {
 
     // --- [LIFETIME]
 
-    public func closing<Value, Failure: Error>(after operation: () throws(Failure) -> Value, mapClose: (Errno) -> Failure, combine: (Failure, Failure) -> Failure) throws(Failure) -> Value {
-        try OwnedFileDescriptor(self).closing({ _ throws(Failure) in try operation() }, mapClose: mapClose, combine: combine)
+    public static func open(
+        _ path: FilePath, relativeTo directory: FileDescriptor, _ mode: AccessMode, options: OpenOptions = OpenOptions(), permissions: FilePermissions? = nil, retryOnInterrupt: Bool = true
+    ) throws(Errno) -> FileDescriptor {
+        switch permissions {
+        case nil where options.contains(.create): throw .invalidArgument
+        case let permissions:
+            try FileDescriptor(
+                rawValue: fileCall(retryingInterrupts: retryOnInterrupt) {
+                    unsafe path.withPlatformString { platformPath in unsafe openat(directory.rawValue, platformPath, mode.rawValue | options.rawValue, permissions?.rawValue ?? 0) }
+                })
+        }
     }
-
-    // --- [READING]
-
-    public func closeTyped() throws(Errno) { _ = try fileCall { Darwin.close(rawValue) } }
 
     public func preventInheritance() throws(Errno) {
         let flags = try fileCall { fcntl(rawValue, F_GETFD) }
         _ = try fileCall { fcntl(rawValue, F_SETFD, flags | FD_CLOEXEC) }
     }
+
+    public func closing<Value, Failure: Error>(after operation: () throws(Failure) -> Value, mapClose: (Errno) -> Failure, combine: (Failure, Failure) -> Failure) throws(Failure) -> Value {
+        try OwnedFileDescriptor(self).closing({ _ throws(Failure) in try operation() }, mapClose: mapClose, combine: combine)
+    }
+
+    public func closeTyped() throws(Errno) { _ = try fileCall { Darwin.close(rawValue) } }
+
+    // --- [CONTENT]
 
     public func readData(fromAbsoluteOffset offset: Int64, length: Int) throws(Errno) -> Data {
         switch (offset, length) {
@@ -252,18 +267,27 @@ extension FileDescriptor {
         }
     }
 
-    // --- [TRANSFER]
-
     public func clone(to destination: FilePath, relativeTo directory: FileDescriptor? = nil, options: CloneOptions = []) throws(Errno) {
         _ = try fileCall { unsafe destination.withPlatformString { path in unsafe fclonefileat(rawValue, directory?.rawValue ?? AT_FDCWD, path, options.rawValue) } }
     }
 
-    // --- [LOCKING]
-
-    enum LockAttempt: Sendable {
-        case acquired
-        case contended
+    public static func synchronize(_ descriptors: some Collection<FileDescriptor>, _ flush: Flush) throws(Errno) {
+        let command: Int32 =
+            switch flush {
+            case .full: F_FULLFSYNC
+            case .barrier: F_BARRIERFSYNC
+            }
+        let devices: [DeviceID] = try descriptors.map { descriptor throws(Errno) in try descriptor.stat().deviceID }
+        let barriers: [DeviceID: FileDescriptor] = Dictionary(zip(devices, descriptors), uniquingKeysWith: { _, last in last })
+        let issued = Set(barriers.values)
+        try [false, true].reduce(Result<Void, Errno>.success(())) { phase, barrier in
+            descriptors.lazy.filter { issued.contains($0) == barrier }.reduce(phase) { result, descriptor in
+                result.flatMap { Result { () throws(Errno) in _ = try fileCall(retryingInterrupts: true) { barrier ? fcntl(descriptor.rawValue, command) : fsync(descriptor.rawValue) } } }
+            }
+        }.get()
     }
+
+    // --- [LOCKING]
 
     public func lock(_ kind: LockKind) async throws(Errno) {
         switch try tryLock(kind) {
@@ -283,8 +307,6 @@ extension FileDescriptor {
         _ = try (terminal ?? .failure(.canceled)).get()
     }
 
-    public func unlock() throws(Errno) { _ = try fileCall(retryingInterrupts: true) { flock(rawValue, LOCK_UN) } }
-
     func tryLock(_ kind: LockKind) throws(Errno) -> LockAttempt {
         let operation: Int32 =
             switch kind {
@@ -298,23 +320,7 @@ extension FileDescriptor {
         } catch where error == .wouldBlock { return .contended }
     }
 
-    // --- [SYNCHRONIZATION]
-
-    public static func synchronize(_ descriptors: some Collection<FileDescriptor>, _ flush: Flush) throws(Errno) {
-        let command: Int32 =
-            switch flush {
-            case .full: F_FULLFSYNC
-            case .barrier: F_BARRIERFSYNC
-            }
-        let devices: [DeviceID] = try descriptors.map { descriptor throws(Errno) in try descriptor.stat().deviceID }
-        let barriers: [DeviceID: FileDescriptor] = Dictionary(zip(devices, descriptors), uniquingKeysWith: { _, last in last })
-        let issued = Set(barriers.values)
-        try [false, true].reduce(Result<Void, Errno>.success(())) { phase, barrier in
-            descriptors.lazy.filter { issued.contains($0) == barrier }.reduce(phase) { result, descriptor in
-                result.flatMap { Result { () throws(Errno) in _ = try fileCall(retryingInterrupts: true) { barrier ? fcntl(descriptor.rawValue, command) : fsync(descriptor.rawValue) } } }
-            }
-        }.get()
-    }
+    public func unlock() throws(Errno) { _ = try fileCall(retryingInterrupts: true) { flock(rawValue, LOCK_UN) } }
 
     // --- [EXTENDED_ATTRIBUTES]
 
@@ -353,24 +359,6 @@ extension FileDescriptor {
                 bytes.count = filled
                 return bytes
             } catch where error == .outOfRange { return try unsafe sized(read) }
-        }
-    }
-}
-
-package func fileCall<Value: BinaryInteger>(retryingInterrupts retry: Bool = false, _ operation: () -> Value) throws(Errno) -> Value {
-    try withoutActuallyEscaping(operation) { operation throws(Errno) in
-        let terminal = sequence(state: ()) { _ -> Result<Value, Errno>? in
-            let status = operation()
-            return status >= 0 ? .success(status) : .failure(Errno(rawValue: errno))
-        }.first { outcome in
-            switch outcome {
-            case .failure(.interrupted): !retry
-            case .success, .failure: true
-            }
-        }
-        return switch terminal {
-        case let outcome?: try outcome.get()
-        case nil: preconditionFailure("The syscall must produce an outcome")
         }
     }
 }

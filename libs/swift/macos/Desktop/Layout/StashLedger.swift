@@ -1,19 +1,15 @@
 public import CoreGraphics
 internal import Encoding
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct StashPolicy: Hashable, Codable, Sendable {
-    // --- [PROPERTIES]
+    public static let standard = Self()
 
     public let maxPeekFraction: Double
     public let coexistenceGap: Double
     public let revealHysteresis: Double
     public let peekWidth: Double
-
-    public static let standard = Self()
-
-    // --- [INITIALIZATION]
 
     public init(maxPeekFraction: Double? = nil, coexistenceGap: Double? = nil, revealHysteresis: Double? = nil, peekWidth: Double? = nil) {
         self.maxPeekFraction = min(max(maxPeekFraction ?? 0.2, 0.01), 0.5)
@@ -42,8 +38,6 @@ public struct StashEntry<WindowID: Hashable & Sendable>: Hashable, Sendable {
 extension StashEntry: Codable where WindowID: Codable {}
 
 public struct StashLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
-    // --- [PROPERTIES]
-
     public package(set) var entries: [WindowID: StashEntry<WindowID>] = [:]
 
     public init() {}
@@ -74,6 +68,14 @@ public struct StashLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
         return self
     }
 
+    public func stashedFrame(for windowID: WindowID, in bounds: CGRect, policy: StashPolicy = .standard) -> CGRect? {
+        entries[windowID].map { (entry: StashEntry<WindowID>) -> CGRect in
+            let extent = entry.restoredFrame.facing(entry.edge).width
+            let peek = entry.isRevealed ? extent : min(max(1, entry.peekSize), bounds.facing(entry.edge).width * policy.maxPeekFraction, extent)
+            return CGRect(origin: DisplayFrame.clampedRect(entry.restoredFrame, to: bounds).origin, size: entry.restoredFrame.size).parked(beyond: entry.edge, of: bounds, peek: peek)
+        }
+    }
+
     // --- [REVEAL]
 
     public consuming func settingRevealed(_ revealed: Bool, for windowID: WindowID) -> Self {
@@ -85,16 +87,6 @@ public struct StashLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
         let reach = entries[windowID]?.isRevealed == true ? policy.revealHysteresis : 0
         let hovered = stashedFrame(for: windowID, in: bounds, policy: policy)?.insetBy(dx: -reach, dy: -reach).contains(cursor) == true
         return settingRevealed(hovered, for: windowID)
-    }
-
-    // --- [GEOMETRY]
-
-    public func stashedFrame(for windowID: WindowID, in bounds: CGRect, policy: StashPolicy = .standard) -> CGRect? {
-        entries[windowID].map { (entry: StashEntry<WindowID>) -> CGRect in
-            let extent = entry.restoredFrame.facing(entry.edge).width
-            let peek = entry.isRevealed ? extent : min(max(1, entry.peekSize), bounds.facing(entry.edge).width * policy.maxPeekFraction, extent)
-            return CGRect(origin: DisplayFrame.clampedRect(entry.restoredFrame, to: bounds).origin, size: entry.restoredFrame.size).parked(beyond: entry.edge, of: bounds, peek: peek)
-        }
     }
 }
 

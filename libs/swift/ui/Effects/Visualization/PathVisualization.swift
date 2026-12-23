@@ -6,7 +6,7 @@ public import Rendering
 internal import SwiftUI
 internal import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct PlotStroke: Sendable {
     public struct Point: Sendable {
@@ -22,8 +22,6 @@ public struct PlotStroke: Sendable {
 
     fileprivate let vertices: [SIMD4<Float>]
     fileprivate let bounds: SIMD4<Float>
-
-    public var length: Float { vertices.last?.w ?? 0 }
 
     public init(_ points: [Point]) { self.init(points, location: \.location) { point, _ in point.radius } }
 
@@ -72,7 +70,11 @@ public struct PlotStroke: Sendable {
                 return SIMD4(lowHalf: extent.low, highHalf: extent.high - extent.low)
             } ?? .zero
     }
+
+    public var length: Float { vertices.last?.w ?? 0 }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum PathVisualization: Sendable {
     public enum Treatment: Sendable {

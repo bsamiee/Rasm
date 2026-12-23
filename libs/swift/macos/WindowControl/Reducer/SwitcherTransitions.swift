@@ -5,6 +5,7 @@ internal import Tagged
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension DesktopState {
+
     // --- [SESSION]
 
     mutating func openSwitcher(slot: Int) -> [DesktopEffect] {
@@ -33,6 +34,18 @@ extension DesktopState {
             interactionMode = .idle
             return [.hideSwitcher]
         } ?? []
+    }
+
+    private func switcherProfile(_ slot: Int) -> SwitcherProfile? { policy.switcherProfiles.first { profile in profile.slot == slot } ?? policy.switcherProfiles.first }
+
+    private mutating func nextSwitcherInput(hold: SwitcherHold?) -> SwitcherState.Input {
+        switcherGeneration &+= 1
+        return SwitcherState.Input(session: switcherGeneration, focus: hold.map(SwitcherState.Input.Focus.navigation) ?? .search)
+    }
+
+    private mutating func show(_ next: SwitcherState, force: Bool = false) -> [DesktopEffect] {
+        let previous = exchange(&interactionMode, with: .switcher(next))
+        return !force && previous == .switcher(next) ? [] : [.presentSwitcher(next)]
     }
 
     // --- [INPUT]
@@ -90,7 +103,7 @@ extension DesktopState {
         }
     }
 
-    // --- [ACTION]
+    // --- [ACTIONS]
 
     mutating func performSwitcherAction(_ command: SystemWindowCommand) -> [DesktopEffect] { performSwitcherAction(command, on: interactionMode[case: \.switcher]?.selectedCandidate) }
 
@@ -162,19 +175,5 @@ extension DesktopState {
         }
             ?? (revealStash([(window.id, .revealed)]) + (layoutParkedWindows.contains(window.id) ? [.unparkWindow(windowID: window.id, targetSpaceID: key?.surface.spaceID ?? activeSpaceID)] : [])
                 + focus(window.id))
-    }
-
-    // --- [RESOLUTION]
-
-    private func switcherProfile(_ slot: Int) -> SwitcherProfile? { policy.switcherProfiles.first { profile in profile.slot == slot } ?? policy.switcherProfiles.first }
-
-    private mutating func nextSwitcherInput(hold: SwitcherHold?) -> SwitcherState.Input {
-        switcherGeneration &+= 1
-        return SwitcherState.Input(session: switcherGeneration, focus: hold.map(SwitcherState.Input.Focus.navigation) ?? .search)
-    }
-
-    private mutating func show(_ next: SwitcherState, force: Bool = false) -> [DesktopEffect] {
-        let previous = exchange(&interactionMode, with: .switcher(next))
-        return !force && previous == .switcher(next) ? [] : [.presentSwitcher(next)]
     }
 }

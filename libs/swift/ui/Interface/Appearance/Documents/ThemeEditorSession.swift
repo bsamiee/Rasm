@@ -5,7 +5,7 @@ public import Foundation
 internal import Observation
 public import SwiftUI
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor @Observable public final class ThemeEditorSession {
     public enum Source: Sendable {
@@ -21,8 +21,6 @@ public import SwiftUI
     }
 
     public private(set) var draft: ThemeDocument
-    public var preview: ThemeDocument.Resolved? { validation?[case: \.success] }
-    public var validationError: InterfaceError? { observationFailure ?? validation?[case: \.failure] }
     public let undoManager = UndoManager()
 
     private(set) var parentThemes: [ThemeDocument] = []
@@ -39,6 +37,8 @@ public import SwiftUI
         undoManager.groupsByEvent = false
     }
 
+    public var preview: ThemeDocument.Resolved? { validation?[case: \.success] }
+    public var validationError: InterfaceError? { observationFailure ?? validation?[case: \.failure] }
     public var hasChanges: Bool { draft != source.document }
     public var isSaving: Bool { saving != nil }
 
@@ -50,6 +50,19 @@ public import SwiftUI
         case (draft.id, _): restore(next, action: name)
         default: break
         }
+    }
+
+    private func restore(_ document: ThemeDocument, action: String?) {
+        let inverse = draft
+        let manualGroup = undoManager.isUndoing || undoManager.isRedoing ? nil : undoManager
+        manualGroup?.beginUndoGrouping()
+        undoManager.registerUndo(withTarget: self) { session in session.restore(inverse, action: action) }
+        switch action {
+        case let action?: undoManager.setActionName(action)
+        case nil: break
+        }
+        manualGroup?.endUndoGrouping()
+        draft = document
     }
 
     public func discardChanges() {
@@ -111,22 +124,7 @@ public import SwiftUI
         let savedResolution = catalog.entries[document.id]?.document == document ? catalog.resolutions[document.id] : nil
         return (savedResolution ?? Result { () throws(InterfaceError) in try document.resolve { id in catalog.entries[id]?.document } }, parents.sorted(using: order))
     }
-
-    private func restore(_ document: ThemeDocument, action: String?) {
-        let inverse = draft
-        let manualGroup = undoManager.isUndoing || undoManager.isRedoing ? nil : undoManager
-        manualGroup?.beginUndoGrouping()
-        undoManager.registerUndo(withTarget: self) { session in session.restore(inverse, action: action) }
-        switch action {
-        case let action?: undoManager.setActionName(action)
-        case nil: break
-        }
-        manualGroup?.endUndoGrouping()
-        draft = document
-    }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct ThemePreviewModifier: ViewModifier {
     let session: ThemeEditorSession
@@ -167,6 +165,8 @@ private struct StoredThemeModifier: ViewModifier {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View {
     public func themeDocument(_ session: ThemeEditorSession) -> some View { modifier(ThemePreviewModifier(session: session)) }

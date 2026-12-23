@@ -3,11 +3,7 @@ public import Foundation
 internal import OrderedCollections
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-extension ContainerValues { @Entry fileprivate var workbenchTabID: UUID? }
-
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor private final class WorkbenchTabMounts {
     @MainActor final class Mount {
@@ -27,33 +23,6 @@ extension ContainerValues { @Entry fileprivate var workbenchTabID: UUID? }
     private var hosts: OrderedDictionary<UUID, Mount> = [:]
     private(set) var preferredFocus: UUID?
 
-    func requestFocus(_ id: UUID, alreadySelected: Bool = false) {
-        preferredFocus = id
-        switch alreadySelected ? hosts[id]?.slot : nil {
-        case let slot?: slot.requestFocus { [weak self] in self?.resolveFocus(id) }
-        case nil: break
-        }
-    }
-
-    func resolveFocus(_ id: UUID) { preferredFocus = preferredFocus == id ? nil : preferredFocus }
-
-    func retain(_ ids: Set<UUID>) {
-        hosts.elements.forEach { id, mount in
-            switch ids.contains(id) ? nil as Mount? : mount {
-            case let retired?: retired.slot?.detach()
-            case nil: break
-            }
-        }
-        hosts.removeAll { id, _ in !ids.contains(id) }
-        preferredFocus = preferredFocus.flatMap { ids.contains($0) ? $0 : nil }
-    }
-
-    func pruneDetached(keeping active: Set<UUID>) {
-        let detached = hosts.elements.compactMap { id, mount in mount.slot == nil && !active.contains(id) ? id : nil }
-        let overflow = max(0, detached.count - Self.maximumDetachedHosts)
-        detached.prefix(overflow).forEach { id in hosts.removeValue(forKey: id) }
-    }
-
     func host(for id: UUID, content: ScopedHostedContent<Subview>) -> Mount {
         switch hosts.index(forKey: id) {
         case let index?:
@@ -68,6 +37,33 @@ extension ContainerValues { @Entry fileprivate var workbenchTabID: UUID? }
             return host
         }
     }
+
+    func pruneDetached(keeping active: Set<UUID>) {
+        let detached = hosts.elements.compactMap { id, mount in mount.slot == nil && !active.contains(id) ? id : nil }
+        let overflow = max(0, detached.count - Self.maximumDetachedHosts)
+        detached.prefix(overflow).forEach { id in hosts.removeValue(forKey: id) }
+    }
+
+    func retain(_ ids: Set<UUID>) {
+        hosts.elements.forEach { id, mount in
+            switch ids.contains(id) ? nil as Mount? : mount {
+            case let retired?: retired.slot?.detach()
+            case nil: break
+            }
+        }
+        hosts.removeAll { id, _ in !ids.contains(id) }
+        preferredFocus = preferredFocus.flatMap { ids.contains($0) ? $0 : nil }
+    }
+
+    func requestFocus(_ id: UUID, alreadySelected: Bool = false) {
+        preferredFocus = id
+        switch alreadySelected ? hosts[id]?.slot : nil {
+        case let slot?: slot.requestFocus { [weak self] in self?.resolveFocus(id) }
+        case nil: break
+        }
+    }
+
+    func resolveFocus(_ id: UUID) { preferredFocus = preferredFocus == id ? nil : preferredFocus }
 }
 
 @MainActor final class WorkbenchTabSlotView: NSView {
@@ -105,25 +101,6 @@ extension ContainerValues { @Entry fileprivate var workbenchTabID: UUID? }
         scheduleFocus()
     }
 
-    fileprivate func detach() {
-        focusTask.take()?.cancel()
-        switch host {
-        case let host?:
-            switch FocusRestoreStack.unwrapResponder((unsafe window)?.firstResponder) {
-            case let view? where view === host.view || view.isDescendant(of: host.view): host.responder = view
-            default: break
-            }
-            host.view.removeFromSuperview()
-            host.slot = nil
-        case nil: break
-        }
-        NSLayoutConstraint.deactivate(constraintsToHost)
-        constraintsToHost = []
-        host = nil
-        inheritsFocus = false
-        onFocus = nil
-    }
-
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         scheduleFocus()
@@ -132,13 +109,6 @@ extension ContainerValues { @Entry fileprivate var workbenchTabID: UUID? }
     override func layout() {
         super.layout()
         scheduleFocus()
-    }
-
-    func focusContent(in window: NSWindow) -> Bool {
-        host.map { mount in
-            FocusTrap.containsResponder(window.firstResponder, inside: mount.view) || FocusTrap.restoreResponder(mount.responder, inside: mount.view, in: window)
-                || FocusTrap.focusInitialTarget(inside: mount.view, in: window)
-        } ?? false
     }
 
     func scheduleFocus() {
@@ -158,22 +128,33 @@ extension ContainerValues { @Entry fileprivate var workbenchTabID: UUID? }
         default: break
         }
     }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    func focusContent(in window: NSWindow) -> Bool {
+        host.map { mount in
+            FocusTrap.containsResponder(window.firstResponder, inside: mount.view) || FocusTrap.restoreResponder(mount.responder, inside: mount.view, in: window)
+                || FocusTrap.focusInitialTarget(inside: mount.view, in: window)
+        } ?? false
+    }
 
-extension SplitPlacement {
-    fileprivate var title: LocalizedStringResource {
-        switch self {
-        case .leading: LocalizedStringResource("Split Leading", bundle: .module)
-        case .trailing: LocalizedStringResource("Split Trailing", bundle: .module)
-        case .top: LocalizedStringResource("Split Above", bundle: .module)
-        case .bottom: LocalizedStringResource("Split Below", bundle: .module)
+    fileprivate func detach() {
+        focusTask.take()?.cancel()
+        switch host {
+        case let host?:
+            switch FocusRestoreStack.unwrapResponder((unsafe window)?.firstResponder) {
+            case let view? where view === host.view || view.isDescendant(of: host.view): host.responder = view
+            default: break
+            }
+            host.view.removeFromSuperview()
+            host.slot = nil
+        case nil: break
         }
+        NSLayoutConstraint.deactivate(constraintsToHost)
+        constraintsToHost = []
+        host = nil
+        inheritsFocus = false
+        onFocus = nil
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct WorkbenchTabSlot: NSViewRepresentable {
     let id: UUID
@@ -205,8 +186,6 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         let anchor: UUID?
         let divider: UUID
     }
-
-    // --- [CONFIGURATION]
 
     @Binding private var layout: WorkbenchTabLayout<Pane, Document>
     private let title: (Pane) -> LocalizedStringResource
@@ -411,13 +390,52 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
 
     private func draggedTab(_ token: UUID?) -> UUID? { drag.flatMap { source in source.token == token && layout.owner(of: source.tab) != nil ? source.tab : nil } }
 
-    // --- [TRANSITIONS]
+    private func commands(in pane: Pane, group: WorkbenchTabGroup<Document>, panel: PanelDescriptor?) -> [Command] {
+        [
+            Command(
+                "interface.workbench.tabs.close", LocalizedStringResource("Close Tab", bundle: .module), systemImage: "xmark",
+                isEnabled: group.selected.map { tab in tab.kind != .pinned && panel?.isPinned != true && !closing.contains(tab.id) } ?? false
+            ) {
+                switch group.selected {
+                case let tab?: await close(tab.id, panel: panel)
+                case nil: break
+                }
+            }, Command("interface.workbench.tabs.back", LocalizedStringResource("Go Back in Tabs", bundle: .module), isEnabled: group.stepping(.back) != nil) { step(.back, in: pane) },
+            Command("interface.workbench.tabs.forward", LocalizedStringResource("Go Forward in Tabs", bundle: .module), isEnabled: group.stepping(.forward) != nil) { step(.forward, in: pane) },
+            Command("interface.workbench.tabs.previous", LocalizedStringResource("Previous Tab", bundle: .module), isEnabled: group.tabs.count > 1) {
+                switch FocusTrap.nextTarget(in: group.tabs.map(\.id), current: group.selected?.id, backward: true) {
+                case let id?: select(id, in: pane)
+                case nil: break
+                }
+            },
+            Command("interface.workbench.tabs.next", LocalizedStringResource("Next Tab", bundle: .module), isEnabled: group.tabs.count > 1) {
+                switch FocusTrap.nextTarget(in: group.tabs.map(\.id), current: group.selected?.id, backward: false) {
+                case let id?: select(id, in: pane)
+                case nil: break
+                }
+            }
+        ].map { $0.targeting(group.selected?.id) }
+    }
+
+    // --- [LAYOUT]
 
     private func select(_ id: UUID, in pane: Pane) {
         switch layout.groups[pane]?[id] {
         case .some:
             let next = layout.selecting(id, in: pane)
             mounts.requestFocus(id, alreadySelected: next == layout)
+            layout = next
+        case nil: break
+        }
+    }
+
+    private func step(_ direction: NavigationDirection, in pane: Pane) {
+        switch layout.stepping(direction, in: pane) {
+        case let next?:
+            switch next.groups[pane]?.selected {
+            case let tab?: mounts.requestFocus(tab.id)
+            case nil: break
+            }
             layout = next
         case nil: break
         }
@@ -484,43 +502,19 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         default: break
         }
     }
+}
 
-    private func commands(in pane: Pane, group: WorkbenchTabGroup<Document>, panel: PanelDescriptor?) -> [Command] {
-        [
-            Command(
-                "interface.workbench.tabs.close", LocalizedStringResource("Close Tab", bundle: .module), systemImage: "xmark",
-                isEnabled: group.selected.map { tab in tab.kind != .pinned && panel?.isPinned != true && !closing.contains(tab.id) } ?? false
-            ) {
-                switch group.selected {
-                case let tab?: await close(tab.id, panel: panel)
-                case nil: break
-                }
-            }, Command("interface.workbench.tabs.back", LocalizedStringResource("Go Back in Tabs", bundle: .module), isEnabled: group.stepping(.back) != nil) { step(.back, in: pane) },
-            Command("interface.workbench.tabs.forward", LocalizedStringResource("Go Forward in Tabs", bundle: .module), isEnabled: group.stepping(.forward) != nil) { step(.forward, in: pane) },
-            Command("interface.workbench.tabs.previous", LocalizedStringResource("Previous Tab", bundle: .module), isEnabled: group.tabs.count > 1) {
-                switch FocusTrap.nextTarget(in: group.tabs.map(\.id), current: group.selected?.id, backward: true) {
-                case let id?: select(id, in: pane)
-                case nil: break
-                }
-            },
-            Command("interface.workbench.tabs.next", LocalizedStringResource("Next Tab", bundle: .module), isEnabled: group.tabs.count > 1) {
-                switch FocusTrap.nextTarget(in: group.tabs.map(\.id), current: group.selected?.id, backward: false) {
-                case let id?: select(id, in: pane)
-                case nil: break
-                }
-            }
-        ].map { $0.targeting(group.selected?.id) }
-    }
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    private func step(_ direction: NavigationDirection, in pane: Pane) {
-        switch layout.stepping(direction, in: pane) {
-        case let next?:
-            switch next.groups[pane]?.selected {
-            case let tab?: mounts.requestFocus(tab.id)
-            case nil: break
-            }
-            layout = next
-        case nil: break
+extension ContainerValues { @Entry fileprivate var workbenchTabID: UUID? }
+
+extension SplitPlacement {
+    fileprivate var title: LocalizedStringResource {
+        switch self {
+        case .leading: LocalizedStringResource("Split Leading", bundle: .module)
+        case .trailing: LocalizedStringResource("Split Trailing", bundle: .module)
+        case .top: LocalizedStringResource("Split Above", bundle: .module)
+        case .bottom: LocalizedStringResource("Split Below", bundle: .module)
         }
     }
 }

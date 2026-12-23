@@ -3,7 +3,7 @@ public import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ViewportDrawing: Sendable {
     public struct Stroke: Sendable {

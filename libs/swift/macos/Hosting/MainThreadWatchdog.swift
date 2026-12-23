@@ -4,7 +4,7 @@ internal import Dispatch
 internal import Foundation
 internal import Synchronization
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct StackFrame: Hashable, Sendable, CustomStringConvertible {
     let image: String?
@@ -24,10 +24,10 @@ struct MainThreadStall: Equatable, Sendable {
     let latency: Duration
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 struct MainThreadWatchdog: Sendable {
-    // --- [STATE]
+    private static let queue = DispatchSerialQueue(label: String(reflecting: Self.self), qos: .userInitiated)
+    private static let pointerAuthenticationMask: UInt64 = 0x0000_7FFF_FFFF_FFFF
+    private static let maximumFrameLimit = 128
 
     private let configuration: AppLifecycle.WatchdogConfiguration
     private let mainThread: UInt32
@@ -42,12 +42,6 @@ struct MainThreadWatchdog: Sendable {
         self.sampler = sampler ?? { thread in Self.sampleThread(thread, maxFrames: configuration.maxFrames) }
         mainThread = pthread_main_np() == 1 ? unsafe pthread_mach_thread_np(pthread_self()) : 0
     }
-
-    // --- [MONITORING]
-
-    private static let queue = DispatchSerialQueue(label: String(reflecting: Self.self), qos: .userInitiated)
-    private static let pointerAuthenticationMask: UInt64 = 0x0000_7FFF_FFFF_FFFF
-    private static let maximumFrameLimit = 128
 
     func stalls<C: Clock<Duration> & Sendable>(clock: C = SuspendingClock()) -> AsyncStream<MainThreadStall> {
         let (stream, continuation) = AsyncStream.makeStream(of: MainThreadStall.self, bufferingPolicy: .bufferingNewest(configuration.sampleBufferCapacity))
@@ -75,10 +69,6 @@ struct MainThreadWatchdog: Sendable {
         continuation.onTermination = { _ in monitor.cancel() }
         return stream
     }
-
-    // --- [SAMPLING]
-
-    private static func stripPointerAuthentication(_ address: UInt64) -> UInt64 { address & pointerAuthenticationMask }
 
     private static func sampleThread(_ thread: UInt32, maxFrames: Int) -> [StackFrame] {
         #if arch(arm64)
@@ -132,4 +122,6 @@ struct MainThreadWatchdog: Sendable {
             []
         #endif
     }
+
+    private static func stripPointerAuthentication(_ address: UInt64) -> UInt64 { address & pointerAuthenticationMask }
 }

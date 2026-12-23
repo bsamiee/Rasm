@@ -2,7 +2,7 @@ public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 internal import ShadingLayout
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ImageKuwahara: Sendable {
     case sectors(radius: Float, uniformity: Float, sharpness: Float, eccentricity: Float, coverage: (any MTLTexture)? = nil, least: Float = 0, finish: KuwaharaFinishParameters = .init())
@@ -15,18 +15,6 @@ public enum ImageKuwahara: Sendable {
             return try Self.sectors(radius, uniformity, sharpness, eccentricity, coverage: coverage, least: least, finish: finish, from: source, into: target)
         case .quadrants(let radius, let finish): return try Self.quadrants(radius, finish: finish, from: source, into: target)
         }
-    }
-
-    public static func variedQuadrants(
-        from source: any MTLTexture, integral: any MTLTexture, squares: any MTLTexture, radius: Float, into target: any MTLTexture, coverage: (any MTLTexture)? = nil, least: Float = 0,
-        finish: KuwaharaFinishParameters = .init(), fractional: Bool = false
-    ) throws(RenderingError) -> Pass {
-        let reads = coverage.map { [$0] } ?? []
-        try ImageGPU.match([source, integral, squares], target)
-        try ImageGPU.requireDisjoint(reads, from: target)
-        try RenderingError.require(radius >= 0 && least.isFinite && max(radius, abs(radius * least)) <= Float(Int32.max / 2) && finish.isValid, .parameters)
-        let settings = ImageGPU.attach(KuwaharaQuadrantVariedParameters(reach: .init(coverage: .init(), value: radius, least: least), finish: finish), [(\.reach.coverage, coverage)])
-        return ImageGPU.kernel(fractional ? "kuwahara_quadrants_fractional" : "kuwahara_quadrants_varied", into: target, reading: [integral, squares, source], buffers: [.value(settings)], indirectReads: reads)
     }
 
     private static func sectors(
@@ -71,7 +59,21 @@ public enum ImageKuwahara: Sendable {
         let choose = ImageGPU.kernel("kuwahara_quadrants", into: target, reading: [means, squares, source], buffers: [.value(KuwaharaQuadrantParameters(reach: reach, finish: finish))])
         return [row, col, choose]
     }
+
+    public static func variedQuadrants(
+        from source: any MTLTexture, integral: any MTLTexture, squares: any MTLTexture, radius: Float, into target: any MTLTexture, coverage: (any MTLTexture)? = nil, least: Float = 0,
+        finish: KuwaharaFinishParameters = .init(), fractional: Bool = false
+    ) throws(RenderingError) -> Pass {
+        let reads = coverage.map { [$0] } ?? []
+        try ImageGPU.match([source, integral, squares], target)
+        try ImageGPU.requireDisjoint(reads, from: target)
+        try RenderingError.require(radius >= 0 && least.isFinite && max(radius, abs(radius * least)) <= Float(Int32.max / 2) && finish.isValid, .parameters)
+        let settings = ImageGPU.attach(KuwaharaQuadrantVariedParameters(reach: .init(coverage: .init(), value: radius, least: least), finish: finish), [(\.reach.coverage, coverage)])
+        return ImageGPU.kernel(fractional ? "kuwahara_quadrants_fractional" : "kuwahara_quadrants_varied", into: target, reading: [integral, squares, source], buffers: [.value(settings)], indirectReads: reads)
+    }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension KuwaharaFinishParameters {
     fileprivate var isValid: Bool {

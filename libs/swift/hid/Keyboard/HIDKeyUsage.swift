@@ -4,11 +4,9 @@ internal import Foundation
 internal import IOKit.hid
 internal import IOKit.hidsystem
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
-    // --- [USAGES]
-
     public static let escape = Self(.keyboardEscape)
     public static let capsLock = Self(.keyboardCapsLock)
     public static let f18 = Self(.keyboardF18)
@@ -19,8 +17,6 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
     private let page: UInt16
     private let usage: UInt16
 
-    public var hidUsage: HIDUsage { HIDUsage(page: page, usage: usage) }
-
     public init(_ usage: HIDUsage.KeyboardOrKeypadUsage) { (page, self.usage) = (HIDUsage.keyboardOrKeypad(usage).page, usage.rawValue) }
 
     public init?(hidUsage: HIDUsage) {
@@ -29,10 +25,6 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
         case nil: return nil
         }
     }
-
-    // --- [ENCODING]
-
-    public var rawValue: UInt64 { UInt64(page) << 32 | UInt64(usage) }
 
     public init?(rawValue: UInt64) {
         switch (UInt16(exactly: rawValue >> 32), UInt16(exactly: UInt32(truncatingIfNeeded: rawValue))) {
@@ -51,6 +43,10 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
         }
     }
 
+    public var hidUsage: HIDUsage { HIDUsage(page: page, usage: usage) }
+
+    public var rawValue: UInt64 { UInt64(page) << 32 | UInt64(usage) }
+
     public func encode(to encoder: any Encoder) throws(EncodingError) {
         try EncodingError.converting(rawValue, at: encoder.codingPath) {
             var value = encoder.singleValueContainer()
@@ -59,11 +55,9 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 @MainActor public enum UserKeyMappings {
-    // --- [SCOPE]
-
     public struct KeyboardService: Identifiable, Sendable {
         public struct ID: RawRepresentable, Hashable, Sendable {
             public let rawValue: UInt64
@@ -81,16 +75,6 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
         case keyboard(KeyboardService.ID)
     }
 
-    public static func keyboardServices() throws(KeyboardError) -> [KeyboardService] {
-        try keyboards(on: IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)).map { id, service in
-            KeyboardService(
-                id: id, productName: IOHIDServiceClientCopyProperty(service, kIOHIDProductKey as CFString) as? String,
-                transport: IOHIDServiceClientCopyProperty(service, kIOHIDTransportKey as CFString) as? String)
-        }.sorted(using: KeyPathComparator(\.id.rawValue))
-    }
-
-    // --- [MAPPINGS]
-
     public struct Change: Sendable {
         public let expected: [HIDKeyUsage]
         public let replacement: [HIDKeyUsage]
@@ -102,45 +86,6 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
         public let destinations: [HIDKeyUsage: [HIDKeyUsage]]
         public let hasPublishedProperty: Bool
     }
-
-    public static func snapshot(for sources: Set<HIDKeyUsage>, in scope: Scope = .session) throws(KeyboardError) -> Snapshot {
-        let current = try target(in: scope).read()
-        return Snapshot(destinations: try destinations(for: sources, in: current ?? []), hasPublishedProperty: current != nil)
-    }
-
-    public static func destinations(for sources: Set<HIDKeyUsage>, in scope: Scope = .session) throws(KeyboardError) -> [HIDKeyUsage: [HIDKeyUsage]] {
-        try snapshot(for: sources, in: scope).destinations
-    }
-
-    public static func replace(_ changes: [HIDKeyUsage: Change], in scope: Scope = .session) throws(KeyboardError) {
-        let target = try changes.isEmpty ? nil : target(in: scope)
-        switch target {
-        case let target?:
-            let entries = try target.read()
-            let current = try destinations(for: Set(changes.keys), in: entries ?? [])
-            let ordered = changes.sorted(using: KeyPathComparator(\.key.rawValue))
-            switch ordered.first(where: { source, change in current[source, default: []] != change.expected }) {
-            case (let source, _)?: throw .init(.mappingConflict(source))
-            case nil:
-                let edited = ordered.filter { _, change in change.expected != change.replacement }
-                switch edited.first {
-                case .some:
-                    let sources = Set(edited.map(\.key))
-                    let untouched = (entries ?? []).filter { !(source(of: $0).map(sources.contains) ?? false) }
-                    let replacement = edited.flatMap { source, change in change.replacement.map { [sourceKey: source.rawValue, destinationKey: $0.rawValue] } }
-                    try target.replace(entries, with: untouched + replacement)
-                case nil: ()
-                }
-            }
-        case nil: ()
-        }
-    }
-
-    // --- [IOKIT]
-
-    private static let property = kIOHIDUserKeyUsageMapKey as CFString
-    private static let sourceKey = kIOHIDKeyboardModifierMappingSrcKey
-    private static let destinationKey = kIOHIDKeyboardModifierMappingDstKey
 
     @MainActor private enum Target {
         case session(IOHIDEventSystemClient)
@@ -179,16 +124,16 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
         }
     }
 
-    private static func target(in scope: Scope) throws(KeyboardError) -> Target {
-        let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
-        return switch scope {
-        case .session: .session(client)
-        case .keyboard(let id):
-            switch try keyboards(on: client).first(where: { $0.id == id }) {
-            case let keyboard?: .keyboard(keyboard.service)
-            case nil: throw .init(.keyboardService(id))
-            }
-        }
+    private static let property = kIOHIDUserKeyUsageMapKey as CFString
+    private static let sourceKey = kIOHIDKeyboardModifierMappingSrcKey
+    private static let destinationKey = kIOHIDKeyboardModifierMappingDstKey
+
+    public static func keyboardServices() throws(KeyboardError) -> [KeyboardService] {
+        try keyboards(on: IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)).map { id, service in
+            KeyboardService(
+                id: id, productName: IOHIDServiceClientCopyProperty(service, kIOHIDProductKey as CFString) as? String,
+                transport: IOHIDServiceClientCopyProperty(service, kIOHIDTransportKey as CFString) as? String)
+        }.sorted(using: KeyPathComparator(\.id.rawValue))
     }
 
     private static func keyboards(on client: IOHIDEventSystemClient) throws(KeyboardError) -> [(id: KeyboardService.ID, service: IOHIDServiceClient)] {
@@ -201,6 +146,51 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
                 return keyboard ? id.map { (KeyboardService.ID(rawValue: $0), service) } : nil
             }
         case nil: throw .init(.keyboardServices)
+        }
+    }
+
+    public static func snapshot(for sources: Set<HIDKeyUsage>, in scope: Scope = .session) throws(KeyboardError) -> Snapshot {
+        let current = try target(in: scope).read()
+        return Snapshot(destinations: try destinations(for: sources, in: current ?? []), hasPublishedProperty: current != nil)
+    }
+
+    public static func destinations(for sources: Set<HIDKeyUsage>, in scope: Scope = .session) throws(KeyboardError) -> [HIDKeyUsage: [HIDKeyUsage]] {
+        try snapshot(for: sources, in: scope).destinations
+    }
+
+    public static func replace(_ changes: [HIDKeyUsage: Change], in scope: Scope = .session) throws(KeyboardError) {
+        let target = try changes.isEmpty ? nil : target(in: scope)
+        switch target {
+        case let target?:
+            let entries = try target.read()
+            let current = try destinations(for: Set(changes.keys), in: entries ?? [])
+            let ordered = changes.sorted(using: KeyPathComparator(\.key.rawValue))
+            switch ordered.first(where: { source, change in current[source, default: []] != change.expected }) {
+            case (let source, _)?: throw .init(.mappingConflict(source))
+            case nil:
+                let edited = ordered.filter { _, change in change.expected != change.replacement }
+                switch edited.first {
+                case .some:
+                    let sources = Set(edited.map(\.key))
+                    let untouched = (entries ?? []).filter { !(source(of: $0).map(sources.contains) ?? false) }
+                    let replacement = edited.flatMap { source, change in change.replacement.map { [sourceKey: source.rawValue, destinationKey: $0.rawValue] } }
+                    try target.replace(entries, with: untouched + replacement)
+                case nil: ()
+                }
+            }
+        case nil: ()
+        }
+    }
+
+    private static func target(in scope: Scope) throws(KeyboardError) -> Target {
+        let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
+        return switch scope {
+        case .session: .session(client)
+        case .keyboard(let id):
+            switch try keyboards(on: client).first(where: { $0.id == id }) {
+            case let keyboard?: .keyboard(keyboard.service)
+            case nil: throw .init(.keyboardService(id))
+            }
         }
     }
 

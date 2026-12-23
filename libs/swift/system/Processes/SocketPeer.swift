@@ -2,7 +2,7 @@ public import Darwin
 public import Foundation
 public import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SocketPeer: Sendable {
     public let auditToken: audit_token_t

@@ -2,7 +2,7 @@ internal import Foundation
 internal import Observation
 package import SwiftUI
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor @Observable package final class WindowScope {
     fileprivate struct Values: Equatable {
@@ -30,14 +30,6 @@ package import SwiftUI
     }
     var layoutDirection: LayoutDirection? { values?.layoutDirection }
     package var requestedPanelMotion: MotionPolicy { values?.motion ?? .system }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-extension View {
-    func captureWindowScope(_ scope: WindowScope) -> some View { modifier(WindowScopeCapture(scope: scope)) }
-
-    package func inheritedWindowScope(_ scope: WindowScope?) -> some View { modifier(InheritedWindowScope(scope: scope)) }
 }
 
 private struct WindowScopeCapture: ViewModifier {
@@ -76,4 +68,12 @@ private struct InheritedWindowScope: ViewModifier {
         case nil: content
         }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension View {
+    func captureWindowScope(_ scope: WindowScope) -> some View { modifier(WindowScopeCapture(scope: scope)) }
+
+    package func inheritedWindowScope(_ scope: WindowScope?) -> some View { modifier(InheritedWindowScope(scope: scope)) }
 }

@@ -6,7 +6,7 @@ internal import Foundation
 internal import Keyboard
 internal import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Input: Hashable, Sendable {
     @CasePathable @dynamicMemberLookup enum Contact: Hashable, Sendable, CustomStringConvertible {
@@ -102,26 +102,6 @@ struct Input: Hashable, Sendable {
     let edges: Set<ActionStep.Edge>
 
     var stationaryHover: Bool { contact == .hover && path.count == 1 }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SIMD2 where Scalar == Double {
-    var coordinates: String {
-        let format = FloatingPointFormatStyle<Double>(locale: Locale(identifier: "en_US_POSIX")).grouping(.never).precision(.significantDigits(1...17))
-        return "\(x.formatted(format)),\(y.formatted(format))"
-    }
-}
-
-extension CGEvent {
-    fileprivate func stamped(flags: CGEventFlags, at point: SIMD2<Double>?, as kind: CGEventType? = nil, integers: [(CGEventField, Int64)] = [], doubles: [(CGEventField, Double)] = []) -> CGEvent {
-        self.flags = flags
-        _ = point.map { at in location = CGPoint(x: at.x, y: at.y) }
-        type = kind ?? type
-        integers.forEach { field, value in setIntegerValueField(field, value: value) }
-        doubles.forEach { field, value in setDoubleValueField(field, value: value) }
-        return self
-    }
 }
 
 extension Input {
@@ -366,5 +346,25 @@ extension Input {
             }
             return event
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension SIMD2 where Scalar == Double {
+    var coordinates: String {
+        let format = FloatingPointFormatStyle<Double>(locale: Locale(identifier: "en_US_POSIX")).grouping(.never).precision(.significantDigits(1...17))
+        return "\(x.formatted(format)),\(y.formatted(format))"
+    }
+}
+
+extension CGEvent {
+    fileprivate func stamped(flags: CGEventFlags, at point: SIMD2<Double>?, as kind: CGEventType? = nil, integers: [(CGEventField, Int64)] = [], doubles: [(CGEventField, Double)] = []) -> CGEvent {
+        self.flags = flags
+        _ = point.map { at in location = CGPoint(x: at.x, y: at.y) }
+        type = kind ?? type
+        integers.forEach { field, value in setIntegerValueField(field, value: value) }
+        doubles.forEach { field, value in setDoubleValueField(field, value: value) }
+        return self
     }
 }

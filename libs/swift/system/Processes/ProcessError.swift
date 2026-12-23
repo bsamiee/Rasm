@@ -5,7 +5,7 @@ public import Foundation
 public import Subprocess
 public import System
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @DomainError(kern_return_t.self, domain: NSMachErrorDomain) public struct MachStatus {
     public var name: String { unsafe mach_error_string(code).map { message in unsafe String(cString: message) } ?? String(code) }

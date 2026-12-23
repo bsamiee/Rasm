@@ -15,7 +15,7 @@ internal import Testing
 @testable internal import WindowControl
 @testable internal import WindowServer
 
-// --- [DOUBLES] -------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private final class TestEventTapState: Sendable {
     let secureInput = Mutex(false)
@@ -29,13 +29,13 @@ private final class TestEventTapState: Sendable {
     private let origin: ContinuousClock.Instant
     private let tap = Mutex<(@Sendable (CGEventType, CGEvent) -> Bool)?>(nil)
 
-    private var uptime: Duration { origin.duration(to: clock.now) }
-
     init() {
         let wakes = Deferred<Void>()
         let clock = ScheduledClock { _ in try await wakes.wait() }
         (self.wakes, self.clock, origin) = (wakes, clock, clock.now)
     }
+
+    private var uptime: Duration { origin.duration(to: clock.now) }
 
     func makeRouter(_ policy: EventTapPolicy, broadcast: Broadcast<InputEvent> = Broadcast()) -> EventTapRouter {
         EventTapRouter(

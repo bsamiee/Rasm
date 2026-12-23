@@ -7,7 +7,7 @@ internal import Foundation
 public import Rendering
 public import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct GlyphOutline: Sendable {
     internal struct Curve: Sendable {
@@ -63,6 +63,14 @@ public struct GlyphOutline: Sendable {
         bounds = renderCurves.isEmpty ? .zero : SIMD4(lower.x, lower.y, upper.x - lower.x, upper.y - lower.y)
     }
 
+    public init(font: CTFont, glyph: CGGlyph, cubicTolerance: Float = 0.001, cornerCosine: Float = 0.85) {
+        self.init(path: CTFontCreatePathForGlyph(font, glyph, nil), cubicTolerance: cubicTolerance, cornerCosine: cornerCosine)
+    }
+
+    fileprivate init(path: CGPath?, cubicTolerance: Float = 0.001, cornerCosine: Float = 0.85) {
+        self.init(contours: path.map { VectorSegment.contours(of: $0) } ?? [], cubicTolerance: cubicTolerance, cornerCosine: cornerCosine)
+    }
+
     internal var curves: [Curve] {
         spans.flatMap { span -> [Curve] in
             let edges = renderCurves[span].flatMap { curve -> [(SIMD2<Float>, SIMD2<Float>, SIMD2<Float>)] in
@@ -88,14 +96,6 @@ public struct GlyphOutline: Sendable {
                 return VectorGeometry.splitQuadraticMonotonic(edge.0, edge.1, edge.2).map { piece in Curve(start: piece.p0, control: piece.p1, end: piece.p2, channel: channel) }
             }
         }
-    }
-
-    public init(font: CTFont, glyph: CGGlyph, cubicTolerance: Float = 0.001, cornerCosine: Float = 0.85) {
-        self.init(path: CTFontCreatePathForGlyph(font, glyph, nil), cubicTolerance: cubicTolerance, cornerCosine: cornerCosine)
-    }
-
-    fileprivate init(path: CGPath?, cubicTolerance: Float = 0.001, cornerCosine: Float = 0.85) {
-        self.init(contours: path.map { VectorSegment.contours(of: $0) } ?? [], cubicTolerance: cubicTolerance, cornerCosine: cornerCosine)
     }
 }
 
@@ -322,6 +322,8 @@ public struct DryMedium: Sendable {
     internal var uniforms: DryMediaRecord { .init(grain: SIMD4(grainSize, pressureCurve, tiltResponse, opacity), paper: SIMD4(pageOrigin.x, pageOrigin.y, coarseGrain, softness), color: color) }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public enum GlyphVisualization: Sendable {
     fileprivate struct Bitmap: Sendable {
         let bounds: SIMD4<Float>
@@ -347,13 +349,6 @@ public enum GlyphVisualization: Sendable {
         public let color: SIMD4<Float>
         public let sourceIndex: Int?
 
-        public var outline: GlyphOutline? {
-            switch shape {
-            case .outline(let outline): outline
-            case .bitmap: nil
-            }
-        }
-
         public init(_ outline: GlyphOutline, clipTransform: simd_float4x4, color: SIMD4<Float>, sourceIndex: Int = 0) {
             self.init(.outline(outline), clipTransform: clipTransform, color: color, sourceIndex: sourceIndex)
         }
@@ -363,6 +358,13 @@ public enum GlyphVisualization: Sendable {
             transform = clipTransform
             self.color = color
             self.sourceIndex = sourceIndex
+        }
+
+        public var outline: GlyphOutline? {
+            switch shape {
+            case .outline(let outline): outline
+            case .bitmap: nil
+            }
         }
 
         fileprivate var bitmap: Bitmap? {
@@ -484,7 +486,7 @@ public enum GlyphVisualization: Sendable {
         }
     }
 
-    // --- [CURVES]
+    // --- [DRAWING]
 
     public static func draw(
         _ instances: [Instance], into target: any MTLTexture, bands: UInt8 = 16, antialiasing: Antialiasing = .eight, embolden: Float = 0, padding: Float = 1, reveal: GlyphRevealEffect? = nil,
@@ -568,8 +570,6 @@ public enum GlyphVisualization: Sendable {
     fileprivate static func geometry<Curve>(_ outlines: [[Curve]], uniforms: (Curve) -> [SIMD4<Float>]) throws(RenderingError) -> (spans: [SIMD2<UInt32>], curves: [SIMD4<Float>]) {
         (try RasterVisualization.spans(outlines, limit: Int(UInt32.max / 2)), outlines.flatMap { $0.flatMap(uniforms) })
     }
-
-    // --- [PIGMENT]
 
     public static func dryMedia(_ stroke: any MTLTexture, into target: any MTLTexture, medium: DryMedium, substrate: DryMedium.Substrate? = nil) throws(RenderingError) -> Pass {
         let inputs = [stroke, substrate?.height].compactMap(\.self)

@@ -4,7 +4,7 @@ internal import Foundation
 internal import notify
 public import os
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private final class PowerObservation {
     private let center: NotificationCenter
@@ -29,7 +29,7 @@ private func isLogSeverity(_ severity: OSLogType) -> Bool {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 @c(darwin_low_power_mode_read) @implementation public func readLowPowerMode() -> Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
 

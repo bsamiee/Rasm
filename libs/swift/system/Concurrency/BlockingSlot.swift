@@ -1,11 +1,9 @@
 private import Dispatch
 private import Synchronization
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package final class BlockingSlot<Value: Sendable>: Sendable {
-    // --- [STATE]
-
     private enum State {
         case pending
         case delivered(Value)
@@ -16,8 +14,6 @@ package final class BlockingSlot<Value: Sendable>: Sendable {
     private let state = Mutex<State>(.pending)
 
     private init() {}
-
-    // --- [DELIVERY]
 
     @available(*, noasync, message: "Use a Swift continuation from asynchronous code") package static func wait(_ start: (_ deliver: @escaping @Sendable (Value) -> Void) -> Void) -> Value {
         let slot = BlockingSlot<Value>()

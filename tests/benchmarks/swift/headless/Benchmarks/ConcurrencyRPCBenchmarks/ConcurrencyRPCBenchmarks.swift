@@ -5,7 +5,7 @@ internal import Encoding
 internal import Foundation
 internal import JSONRPC
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private func envelope(_ index: Int) -> JSONValue {
     switch index % 3 {

@@ -4,11 +4,9 @@ internal import IOKit.hidsystem
 internal import MacOSSPI
 internal import Synchronization
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum MultitouchDevice: Sendable {
-    // --- [DEVICES]
-
     public struct Attachment: Hashable, Sendable {
         public let id: UInt64
         public let registryID: UInt64?
@@ -16,6 +14,24 @@ public enum MultitouchDevice: Sendable {
 
         public init(id: UInt64, registryID: UInt64? = nil, senderID: UInt64? = nil) { (self.id, self.registryID, self.senderID) = (id, registryID, senderID) }
     }
+
+    private enum LeaseState: Sendable {
+        case leased
+        case unresolved(@Sendable () -> Bool)
+    }
+
+    private final class StreamLease: Sendable {
+        private let cleanup: Mutex<(@Sendable () -> Void)?>
+
+        init(_ cleanup: @escaping @Sendable () -> Void) { self.cleanup = Mutex(cleanup) }
+
+        deinit { close() }
+
+        func close() { cleanup.withLock { current in current.take() }?() }
+    }
+
+    private static let frames = CallbackRegistry<@Sendable (_ contacts: [MultitouchContact], _ timestamp: Duration, _ frame: UInt64) -> Void>()
+    private static let liveDevices = Mutex<[UInt64: LeaseState]>([:])
 
     public static var supportsFrameStreaming: Bool {
         unsafe MTDeviceCreateList != nil && MTDeviceGetDeviceID != nil && MTDeviceCreateFromDeviceID != nil && MTRegisterContactFrameCallbackWithRefcon != nil
@@ -65,26 +81,6 @@ public enum MultitouchDevice: Sendable {
     private static func written<Value>(_ initial: Value, by call: (inout Value) -> Int32?) -> Value? {
         var value = initial
         return call(&value) == KERN_SUCCESS ? value : nil
-    }
-
-    // --- [STREAMS]
-
-    private enum LeaseState: Sendable {
-        case leased
-        case unresolved(@Sendable () -> Bool)
-    }
-
-    private static let frames = CallbackRegistry<@Sendable (_ contacts: [MultitouchContact], _ timestamp: Duration, _ frame: UInt64) -> Void>()
-    private static let liveDevices = Mutex<[UInt64: LeaseState]>([:])
-
-    private final class StreamLease: Sendable {
-        private let cleanup: Mutex<(@Sendable () -> Void)?>
-
-        init(_ cleanup: @escaping @Sendable () -> Void) { self.cleanup = Mutex(cleanup) }
-
-        deinit { close() }
-
-        func close() { cleanup.withLock { current in current.take() }?() }
     }
 
     public static func startStream(
@@ -166,8 +162,6 @@ public enum MultitouchDevice: Sendable {
             throw TrackpadError(.startFailed(status))
         }
     }
-
-    // --- [ACTUATOR]
 
     @discardableResult public static func actuateHaptic(deviceID: UInt64, actuationID: Int32, flags: UInt32, intensity: Float, duration: Float) -> Bool {
         switch (unsafe MTActuatorCreateFromDeviceID?(deviceID)?.takeRetainedValue(), MTActuatorOpen, MTActuatorActuate, MTActuatorClose) {

@@ -15,11 +15,9 @@ internal import Synchronization
 internal import UniformTypeIdentifiers
 internal import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum Recording: Sendable {
-    // --- [OPTIONS]
-
     public enum Unrecorded: Sendable {
         case run
         case skip
@@ -46,8 +44,6 @@ public enum Recording: Sendable {
             (self.source, self.keyFrameLimit, self.longestSide, self.movie) = (source, keyFrameLimit, longestSide, movie)
         }
     }
-
-    // --- [KEY_FRAME]
 
     public struct KeyFrame: Encodable, Sendable {
         @TaggedEncodable enum Marker: Sendable {
@@ -85,11 +81,7 @@ public enum Recording: Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamOutput, SCRecordingOutputDelegate, Sendable {
-    // --- [TYPES]
-
     struct Sample: Sendable {
         let frame: StreamedWindowFrame
         let at: Date
@@ -115,8 +107,6 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
         var phase = Phase.capturing
     }
 
-    // --- [STATE]
-
     let recordingDone = AsyncStream<Result<Void, AutomationError>>.makeStream(bufferingPolicy: .bufferingOldest(1))
     let recordingStarted = Atomic(false)
     private let updates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -124,6 +114,8 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
     private let state = Mutex(State())
     private let receiver: StreamedWindowFrame.Receiver
     private let anchor = (date: Date.now, time: CMClock.hostTimeClock.time)
+
+    init(scope: StreamedWindowFrame.Scope) { receiver = StreamedWindowFrame.Receiver(scope: scope) }
 
     var arrivals: some AsyncSequence<Arrival, Never> { updates.stream.compactMap { [self] _ in state.withLock { held in held.arrival.take() } } }
 
@@ -140,9 +132,7 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
 
     var markers: [Recording.KeyFrame.Marker] { state.withLock(\.markers) }
 
-    // --- [LIFETIME]
-
-    init(scope: StreamedWindowFrame.Scope) { receiver = StreamedWindowFrame.Receiver(scope: scope) }
+    // --- [LIFECYCLE]
 
     func mark(_ marker: Recording.KeyFrame.Marker) {
         state.withLock { held in
@@ -172,7 +162,7 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
 
     func waitForFailure() async -> AutomationError? { await stopped.stream.first { _ in true } }
 
-    // --- [DELEGATE]
+    // --- [STREAM]
 
     func stream(_: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
         switch (type, ScreenFrameInfo(sample)) {
@@ -188,29 +178,6 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
                 }
             }
         default: ()
-        }
-    }
-
-    func stream(_: SCStream, didStopWithError error: any Error) { finishFrames(failing: AutomationError(Self.reason(stopping: error))) }
-
-    func recordingOutputDidStartRecording(_: SCRecordingOutput) { recordingStarted.store(true, ordering: .releasing) }
-
-    func recordingOutputDidFinishRecording(_: SCRecordingOutput) {
-        recordingDone.continuation.yield(.success(()))
-        recordingDone.continuation.finish()
-    }
-
-    func recordingOutput(_: SCRecordingOutput, didFailWithError error: any Error) {
-        let failure = AutomationError(.foundation(error as NSError))
-        finishFrames(failing: failure)
-        recordingDone.continuation.yield(.failure(failure))
-        recordingDone.continuation.finish()
-    }
-
-    static func reason(stopping error: any Error) -> AutomationError.Reason {
-        switch error {
-        case SCStreamError.userStopped: .cancelled
-        default: .foundation(error as NSError)
         }
     }
 
@@ -236,9 +203,32 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
         let elapsed = (time - anchor.time).seconds
         return anchor.date.addingTimeInterval(elapsed.isFinite ? elapsed : 0)
     }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    func stream(_: SCStream, didStopWithError error: any Error) { finishFrames(failing: AutomationError(Self.reason(stopping: error))) }
+
+    static func reason(stopping error: any Error) -> AutomationError.Reason {
+        switch error {
+        case SCStreamError.userStopped: .cancelled
+        default: .foundation(error as NSError)
+        }
+    }
+
+    // --- [RECORDING]
+
+    func recordingOutputDidStartRecording(_: SCRecordingOutput) { recordingStarted.store(true, ordering: .releasing) }
+
+    func recordingOutputDidFinishRecording(_: SCRecordingOutput) {
+        recordingDone.continuation.yield(.success(()))
+        recordingDone.continuation.finish()
+    }
+
+    func recordingOutput(_: SCRecordingOutput, didFailWithError error: any Error) {
+        let failure = AutomationError(.foundation(error as NSError))
+        finishFrames(failing: failure)
+        recordingDone.continuation.yield(.failure(failure))
+        recordingDone.continuation.finish()
+    }
+}
 
 private struct RecordedFrame: Sendable {
     let image: CGImage
@@ -317,6 +307,8 @@ private struct Selection: Sendable {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ApplicationSession {
     public func record<Value: Sendable>(

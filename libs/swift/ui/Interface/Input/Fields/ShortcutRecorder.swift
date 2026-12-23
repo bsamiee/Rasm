@@ -24,8 +24,6 @@ public enum ShortcutRecorderValidation: Equatable, Sendable {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 private enum ShortcutDestination {
     case system(Binding<SystemShortcut?>, (@MainActor (SystemShortcut) -> ShortcutRecorderValidation)?)
     case chord(Binding<KeyChord?>, (@MainActor (KeyChord) -> ShortcutRecorderValidation)?)
@@ -79,8 +77,6 @@ private enum ShortcutDestination {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor @Observable private final class ShortcutCaptureSession {
     private struct Capture {
         var keys: PhysicalKeys
@@ -90,6 +86,8 @@ private enum ShortcutDestination {
     @ObservationIgnored private var monitors: (monitor: EventMonitor, suspension: GlobalHotKey.Suspension, center: CommandCenter?)?
     private var capture: Capture?
     private(set) var validation: ShortcutRecorderValidation = .valid
+
+    isolated deinit { stop() }
 
     var isRecording: Bool { capture != nil }
 
@@ -101,8 +99,6 @@ private enum ShortcutDestination {
     }
 
     private var canMonitor: Bool { RunLoop.current.currentMode != .eventTracking && !isSecureInputEnabled() }
-
-    isolated deinit { stop() }
 
     func start(windowNumber: Int, destination: ShortcutDestination, requiresPrimaryModifier: Bool, commandCenter: CommandCenter?) {
         stop()
@@ -210,92 +206,6 @@ private enum ShortcutDestination {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-enum ShortcutDisplayFormatter: Sendable {
-    private static let modifierOrder: [(layout: Keyboard::Modifier, event: NSEvent.ModifierFlags, swiftUI: EventModifiers?, symbol: String)] = [
-        (.control, .control, .control, "⌃"), (.option, .option, .option, "⌥"), (.shift, .shift, .shift, "⇧"), (.command, .command, .command, "⌘"), (.function, .function, nil, "fn")
-    ]
-
-    private static let specialSymbols: [CGKeyCode: (label: String, isFunctionKey: Bool)] = Dictionary(
-        uniqueKeysWithValues: Key.Special.allCases.map { special in (special.codes.key, specialDisplay(for: special)) })
-
-    static func modifierPrefix(for modifiers: Set<Keyboard::Modifier>) -> String { modifierOrder.compactMap { entry in modifiers.contains(entry.layout) ? entry.symbol : nil }.joined() }
-
-    static func modifierPrefix(for flags: NSEvent.ModifierFlags) -> String {
-        let normalized = PhysicalShortcut.normalizedModifiers(flags)
-        return modifierOrder.compactMap { entry in normalized.contains(entry.event) ? entry.symbol : nil }.joined()
-    }
-
-    static func modifierPrefix(for modifiers: EventModifiers) -> String {
-        modifierOrder.compactMap { entry in entry.swiftUI.flatMap { flag in modifiers.contains(flag) ? entry.symbol : nil } }.joined()
-    }
-
-    @MainActor static func keyLabel(for keyCode: CGKeyCode, charactersIgnoringModifiers: String? = nil) -> String {
-        specialSymbols[keyCode]?.label
-            ?? (charactersIgnoringModifiers ?? CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true).flatMap(NSEvent.init(cgEvent:))?.charactersIgnoringModifiers).flatMap {
-                candidate in
-                let label = candidate.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-                return label.isEmpty ? nil : label
-            } ?? String(localized: "Key \(keyCode)", bundle: .module)
-    }
-
-    @MainActor static func format(_ shortcut: SystemShortcut) -> String { format(shortcut.chord) }
-
-    @MainActor static func format(_ chord: KeyChord) -> String {
-        let key =
-            switch chord.key {
-            case .special(let special): specialDisplay(for: special).label
-            case .character(let character): String(character).uppercased()
-            case .code(let code): keyLabel(for: code)
-            }
-        return modifierPrefix(for: chord.modifiers) + key
-    }
-
-    @MainActor static func format(_ shortcut: PhysicalShortcut) -> String {
-        let keys = shortcut.keyCodes.sorted().map { code in keyLabel(for: CGKeyCode(code)) }.joined(separator: "+")
-        return modifierPrefix(for: shortcut.modifiers) + keys
-    }
-
-    static func format(_ shortcut: KeyboardShortcut) -> String { modifierPrefix(for: shortcut.modifiers) + String(shortcut.key.character).uppercased() }
-
-    fileprivate static func isFunctionKey(_ keyCode: CGKeyCode) -> Bool { specialSymbols[keyCode]?.isFunctionKey == true }
-
-    private static func specialDisplay(for special: Key.Special) -> (label: String, isFunctionKey: Bool) {
-        switch special {
-        case .return: ("↩", false)
-        case .enter: ("⌤", false)
-        case .tab: ("⇥", false)
-        case .space: (String(localized: "Space", bundle: .module), false)
-        case .delete: ("⌫", false)
-        case .forwardDelete: ("⌦", false)
-        case .escape: ("⎋", false)
-        case .clear: ("⌧", false)
-        case .home: ("↖", false)
-        case .end: ("↘", false)
-        case .pageUp: ("⇞", false)
-        case .pageDown: ("⇟", false)
-        case .left: ("←", false)
-        case .right: ("→", false)
-        case .down: ("↓", false)
-        case .up: ("↑", false)
-        case .help: ("?", false)
-        case .contextualMenu: ("▤", false)
-        case .eisu: ("英数", false)
-        case .kana: ("かな", false)
-        case .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12, .f13, .f14, .f15, .f16, .f17, .f18, .f19, .f20: (special.rawValue.uppercased(), true)
-        case .globe: ("🌐", false)
-        case .fn: ("fn", false)
-        case .capsLock: ("⇪", false)
-        case .volumeUp: ("🔊", false)
-        case .volumeDown: ("🔉", false)
-        case .mute: ("🔇", false)
-        }
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct ShortcutRecorder: View {
     private let title: LocalizedStringResource
     private let destination: ShortcutDestination
@@ -377,5 +287,89 @@ public struct ShortcutRecorder: View {
             let previous = exchange(&windowNumber, with: updated)
             (previous == updated ? nil : session)?.stop()
         }.onChange(of: isFocused && isEnabled) { _, available in (available ? nil : session)?.stop() }.onDisappear(perform: session.stop)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+enum ShortcutDisplayFormatter: Sendable {
+    private static let modifierOrder: [(layout: Keyboard::Modifier, event: NSEvent.ModifierFlags, swiftUI: EventModifiers?, symbol: String)] = [
+        (.control, .control, .control, "⌃"), (.option, .option, .option, "⌥"), (.shift, .shift, .shift, "⇧"), (.command, .command, .command, "⌘"), (.function, .function, nil, "fn")
+    ]
+
+    private static let specialSymbols: [CGKeyCode: (label: String, isFunctionKey: Bool)] = Dictionary(
+        uniqueKeysWithValues: Key.Special.allCases.map { special in (special.codes.key, specialDisplay(for: special)) })
+
+    static func modifierPrefix(for modifiers: Set<Keyboard::Modifier>) -> String { modifierOrder.compactMap { entry in modifiers.contains(entry.layout) ? entry.symbol : nil }.joined() }
+
+    static func modifierPrefix(for flags: NSEvent.ModifierFlags) -> String {
+        let normalized = PhysicalShortcut.normalizedModifiers(flags)
+        return modifierOrder.compactMap { entry in normalized.contains(entry.event) ? entry.symbol : nil }.joined()
+    }
+
+    static func modifierPrefix(for modifiers: EventModifiers) -> String {
+        modifierOrder.compactMap { entry in entry.swiftUI.flatMap { flag in modifiers.contains(flag) ? entry.symbol : nil } }.joined()
+    }
+
+    @MainActor static func keyLabel(for keyCode: CGKeyCode, charactersIgnoringModifiers: String? = nil) -> String {
+        specialSymbols[keyCode]?.label
+            ?? (charactersIgnoringModifiers ?? CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true).flatMap(NSEvent.init(cgEvent:))?.charactersIgnoringModifiers).flatMap {
+                candidate in
+                let label = candidate.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                return label.isEmpty ? nil : label
+            } ?? String(localized: "Key \(keyCode)", bundle: .module)
+    }
+
+    @MainActor static func format(_ shortcut: SystemShortcut) -> String { format(shortcut.chord) }
+
+    @MainActor static func format(_ chord: KeyChord) -> String {
+        let key =
+            switch chord.key {
+            case .special(let special): specialDisplay(for: special).label
+            case .character(let character): String(character).uppercased()
+            case .code(let code): keyLabel(for: code)
+            }
+        return modifierPrefix(for: chord.modifiers) + key
+    }
+
+    @MainActor static func format(_ shortcut: PhysicalShortcut) -> String {
+        let keys = shortcut.keyCodes.sorted().map { code in keyLabel(for: CGKeyCode(code)) }.joined(separator: "+")
+        return modifierPrefix(for: shortcut.modifiers) + keys
+    }
+
+    static func format(_ shortcut: KeyboardShortcut) -> String { modifierPrefix(for: shortcut.modifiers) + String(shortcut.key.character).uppercased() }
+
+    fileprivate static func isFunctionKey(_ keyCode: CGKeyCode) -> Bool { specialSymbols[keyCode]?.isFunctionKey == true }
+
+    private static func specialDisplay(for special: Key.Special) -> (label: String, isFunctionKey: Bool) {
+        switch special {
+        case .return: ("↩", false)
+        case .enter: ("⌤", false)
+        case .tab: ("⇥", false)
+        case .space: (String(localized: "Space", bundle: .module), false)
+        case .delete: ("⌫", false)
+        case .forwardDelete: ("⌦", false)
+        case .escape: ("⎋", false)
+        case .clear: ("⌧", false)
+        case .home: ("↖", false)
+        case .end: ("↘", false)
+        case .pageUp: ("⇞", false)
+        case .pageDown: ("⇟", false)
+        case .left: ("←", false)
+        case .right: ("→", false)
+        case .down: ("↓", false)
+        case .up: ("↑", false)
+        case .help: ("?", false)
+        case .contextualMenu: ("▤", false)
+        case .eisu: ("英数", false)
+        case .kana: ("かな", false)
+        case .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12, .f13, .f14, .f15, .f16, .f17, .f18, .f19, .f20: (special.rawValue.uppercased(), true)
+        case .globe: ("🌐", false)
+        case .fn: ("fn", false)
+        case .capsLock: ("⇪", false)
+        case .volumeUp: ("🔊", false)
+        case .volumeDown: ("🔉", false)
+        case .mute: ("🔇", false)
+        }
     }
 }

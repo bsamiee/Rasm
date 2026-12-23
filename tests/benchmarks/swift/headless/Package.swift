@@ -2,14 +2,14 @@
 import Foundation
 import PackageDescription
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 let workspace = URL(filePath: "../../../..", directoryHint: .isDirectory, relativeTo: URL(filePath: Context.packageDirectory, directoryHint: .isDirectory)).standardizedFileURL
 let workspaceIdentity = (workspace.pathExtension == "git" ? workspace.deletingPathExtension() : workspace).lastPathComponent
 
 let suites: KeyValuePairs<String, KeyValuePairs<String, [String]>> = [
-    "DataBenchmarks": [workspaceIdentity: ["Encoding", "Search"]], "AppearanceBenchmarks": [workspaceIdentity: ["Color", "Encoding"]],
-    "ConcurrencyRPCBenchmarks": [workspaceIdentity: ["Concurrency", "Encoding", "JSONRPC"]], "InterfaceBenchmarks": [workspaceIdentity: ["Interface"]],
+    "AppearanceBenchmarks": [workspaceIdentity: ["Color", "Encoding"]], "ConcurrencyRPCBenchmarks": [workspaceIdentity: ["Concurrency", "Encoding", "JSONRPC"]],
+    "DataBenchmarks": [workspaceIdentity: ["Encoding", "Search"]], "InterfaceBenchmarks": [workspaceIdentity: ["Interface"]],
     "WindowLayoutBenchmarks": [workspaceIdentity: ["Desktop", "Interface"], "swift-tagged": ["Tagged"]]
 ]
 
@@ -33,7 +33,6 @@ let package = Package(
             name: suite,
             dependencies: [.product(name: "Benchmark", package: "benchmark"), .product(name: "BenchmarkSupport", package: "BenchmarkSupport")]
                 + packages.flatMap { package, names in names.map { name in Target.Dependency.product(name: name, package: package) } }, path: "Benchmarks/\(suite)",
-            swiftSettings: [
-                .defaults, .unsafeFlags(["-Xcc", "-std=\(CLanguageStandard.c2x.rawValue)", "-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"])
-            ], linkerSettings: [.unsafeFlags(["-Xlinker", "-fatal_warnings"])], plugins: [.plugin(name: "BenchmarkPlugin", package: "benchmark")])
+            swiftSettings: [.defaults, .unsafeFlags(["-Xcc", "-std=c2y", "-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"])],
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-fatal_warnings"])], plugins: [.plugin(name: "BenchmarkPlugin", package: "benchmark")])
     })

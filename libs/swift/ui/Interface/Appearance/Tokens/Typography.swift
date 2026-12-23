@@ -13,11 +13,7 @@ private enum TypographyCodingKey: String, CodingKey {
     case scale
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct Typography: Codable, Hashable, Sendable {
-    // --- [ROLES]
-
     public enum Role: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
         case largeTitle
         case title
@@ -71,9 +67,6 @@ public struct Typography: Codable, Hashable, Sendable {
     }
 
     public enum Face: Codable, Hashable, Sendable {
-        case system
-        case custom(postScriptName: String)
-
         private enum CodingKeys: String, CodingKey {
             case system
             case custom
@@ -82,6 +75,9 @@ public struct Typography: Codable, Hashable, Sendable {
         private enum SystemCodingKeys: CodingKey {}
 
         private enum CustomCodingKeys: String, CodingKey { case postScriptName }
+
+        case system
+        case custom(postScriptName: String)
 
         public init(from decoder: any Decoder) throws(DecodingError) {
             self = try DecodingError.converting(at: decoder.codingPath) {
@@ -114,7 +110,15 @@ public struct Typography: Codable, Hashable, Sendable {
         }
     }
 
-    // --- [STORAGE]
+    private struct Measured: Hashable, Sendable {
+        let font: Font
+        let context: Font.Context
+    }
+
+    private static let validatedFontCache = Mutex(BoundedCache<String, (matches: Bool, fixedPitch: Bool)>(capacity: 256))
+    private static let measuredFontCache = Mutex(BoundedCache<Measured, (capHeight: CGFloat, lineHeight: CGFloat)>(capacity: 64))
+    private static let resolvedFontCache = Mutex(BoundedCache<Typography, [Role: Font]>(capacity: 32))
+    private static let rolePointSizes: [Role: CGFloat] = Dictionary(uniqueKeysWithValues: Role.allCases.map { role in (role, role.defaultPointSize) })
 
     public var faces: [Role: Face]
     public var scale: Scale?
@@ -143,16 +147,6 @@ public struct Typography: Codable, Hashable, Sendable {
     public func merging(over inherited: Self?) -> Self { inherited.map { parent in Self(faces: parent.faces.merging(faces) { _, child in child }, scale: scale ?? parent.scale) } ?? self }
 
     // --- [FONTS]
-
-    private struct Measured: Hashable, Sendable {
-        let font: Font
-        let context: Font.Context
-    }
-
-    private static let validatedFontCache = Mutex(BoundedCache<String, (matches: Bool, fixedPitch: Bool)>(capacity: 256))
-    private static let measuredFontCache = Mutex(BoundedCache<Measured, (capHeight: CGFloat, lineHeight: CGFloat)>(capacity: 64))
-    private static let resolvedFontCache = Mutex(BoundedCache<Typography, [Role: Font]>(capacity: 32))
-    private static let rolePointSizes: [Role: CGFloat] = Dictionary(uniqueKeysWithValues: Role.allCases.map { role in (role, role.defaultPointSize) })
 
     public var largeTitle: Font { font(for: .largeTitle) }
     public var title: Font { font(for: .title) }
@@ -205,6 +199,24 @@ public struct Typography: Codable, Hashable, Sendable {
         }
     }
 
+    private static func validatedFont(named postScriptName: String, for role: Role) -> String? {
+        let validation =
+            postScriptName.isEmpty
+            ? nil
+            : validatedFontCache.withLock { cache in
+                cache.touch(postScriptName)
+                    ?? {
+                        let candidate = CTFontCreateWithName(postScriptName as CFString, 0, nil)
+                        let result = (matches: CTFontCopyPostScriptName(candidate) as String == postScriptName, fixedPitch: CTFontGetSymbolicTraits(candidate).contains(.traitMonoSpace))
+                        cache[postScriptName] = result
+                        return result
+                    }()
+            }
+        return validation.flatMap { result in result.matches && (role != .code || result.fixedPitch) ? postScriptName : nil }
+    }
+
+    // --- [METRICS]
+
     public func opticalCapHeight(for role: Role, in context: Font.Context) -> CGFloat { Self.measured(font(for: role), in: context).capHeight }
 
     static func capHeight(of font: Font, in context: Font.Context) -> CGFloat { measured(font, in: context).capHeight }
@@ -222,22 +234,6 @@ public struct Typography: Codable, Hashable, Sendable {
                     return result
                 }()
         }
-    }
-
-    private static func validatedFont(named postScriptName: String, for role: Role) -> String? {
-        let validation =
-            postScriptName.isEmpty
-            ? nil
-            : validatedFontCache.withLock { cache in
-                cache.touch(postScriptName)
-                    ?? {
-                        let candidate = CTFontCreateWithName(postScriptName as CFString, 0, nil)
-                        let result = (matches: CTFontCopyPostScriptName(candidate) as String == postScriptName, fixedPitch: CTFontGetSymbolicTraits(candidate).contains(.traitMonoSpace))
-                        cache[postScriptName] = result
-                        return result
-                    }()
-            }
-        return validation.flatMap { result in result.matches && (role != .code || result.fixedPitch) ? postScriptName : nil }
     }
 }
 

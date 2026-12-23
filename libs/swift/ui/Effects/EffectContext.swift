@@ -8,18 +8,16 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct EffectDriver: OptionSet, Hashable, Sendable {
-    public let rawValue: UInt8
-
-    public init(rawValue: UInt8) { self.rawValue = rawValue }
-
     public static let clock = Self(rawValue: 1 << 0)
     public static let hover = Self(rawValue: 1 << 1)
     public static let drag = Self(rawValue: 1 << 2)
 
     public static let interactive: Self = [.clock, .hover, .drag]
-}
 
-// --- [MODELS] --------------------------------------------------------------------------
+    public let rawValue: UInt8
+
+    public init(rawValue: UInt8) { self.rawValue = rawValue }
+}
 
 public struct EffectContext: Equatable, Sendable {
     fileprivate struct ResolvedColor: Equatable, Hashable, Sendable {
@@ -89,14 +87,6 @@ public struct EffectContext: Equatable, Sendable {
     public let frameTiming: FrameTiming?
     private let resolvedColors: [Color: ResolvedColor]
 
-    public var colorScheme: ColorScheme { appearance.colorScheme }
-    public var contrast: ColorSchemeContrast { appearance.contrast }
-    public var reduceTransparency: Bool { appearance.reduceTransparency }
-
-    public var contentIdentity: ContentIdentity {
-        ContentIdentity(theme: theme, appearance: appearance, pixelLength: pixelLength, isRTL: isRTL, destination: destination, resolvedColors: resolvedColors)
-    }
-
     public init(
         interaction: SurfaceInteraction = .idle, time: Double = 0, theme: ThemeUniforms? = nil, colorScheme: ColorScheme = .dark, contrast: ColorSchemeContrast = .standard, pixelLength: CGFloat = 1,
         reduceTransparency: Bool = false, isRTL: Bool = false, destination: PixelColorSpace = .extendedLinearDisplayP3, frameTiming: FrameTiming? = nil
@@ -145,6 +135,14 @@ public struct EffectContext: Equatable, Sendable {
             destination: .extendedLinearDisplayP3, frameTiming: nil, resolvedColors: colors)
     }
 
+    public var colorScheme: ColorScheme { appearance.colorScheme }
+    public var contrast: ColorSchemeContrast { appearance.contrast }
+    public var reduceTransparency: Bool { appearance.reduceTransparency }
+
+    public var contentIdentity: ContentIdentity {
+        ContentIdentity(theme: theme, appearance: appearance, pixelLength: pixelLength, isRTL: isRTL, destination: destination, resolvedColors: resolvedColors)
+    }
+
     public func isContentEqual(to other: Self) -> Bool { contentIdentity == other.contentIdentity }
 
     internal func size(of texture: any MTLTexture) -> CGSize { CGSize(width: CGFloat(texture.width) * pixelLength, height: CGFloat(texture.height) * pixelLength) }
@@ -175,9 +173,21 @@ public struct EffectContext: Equatable, Sendable {
 
     public func resolveRGBA(_ color: Color) -> SIMD4<Float> { resolvedColors[color]?.displayP3 ?? ResolvedColor(appearance.resolveHDR(color)).displayP3 }
 
+    internal func resolveColor(_ color: Color?, fallback: KeyPath<ThemeUniforms, SIMD4<Float>>) -> SIMD4<Float> { color.map(resolveRGBA) ?? theme[keyPath: fallback] }
+
+    internal func resolveColor(_ color: Color?, fallback: KeyPath<ThemeUniforms, SIMD4<Float>>, opacity: CGFloat) -> SIMD4<Float> {
+        let base = resolveColor(color, fallback: fallback)
+        return SIMD4(base.x, base.y, base.z, base.w * Float(opacity))
+    }
+
     public func themeColor(_ token: KeyPath<ThemeUniforms, SIMD4<Float>>) -> Color { Self.color(inLinearDisplayP3: theme[keyPath: token]) }
 
     internal static func color(inLinearDisplayP3 rgba: SIMD4<Float>) -> Color { cgColor(rgba, in: linearDisplayP3).map(Color.init(cgColor:)) ?? .clear }
+
+    private static func cgColor(_ rgba: SIMD4<Float>, in space: CGColorSpace?) -> CGColor? {
+        let components = [CGFloat(rgba.x), CGFloat(rgba.y), CGFloat(rgba.z), CGFloat(rgba.w)]
+        return space.flatMap { unsafe CGColor(colorSpace: $0, components: components) }
+    }
 
     internal static func convertLinearDisplayP3(_ rgba: SIMD4<Float>, to destination: PixelColorSpace) -> SIMD4<Float> {
         let gamut: ColorGamut = destination.linear == .extendedLinearDisplayP3 ? .displayP3 : .sRGB
@@ -185,17 +195,5 @@ public struct EffectContext: Equatable, Sendable {
         let linear = ColorGamut.displayP3.convertLinear(input, to: gamut)
         let output = destination == destination.linear ? linear : gamut.encodeTransfer(linear)
         return SIMD4(SIMD3<Float>(output), rgba.w)
-    }
-
-    private static func cgColor(_ rgba: SIMD4<Float>, in space: CGColorSpace?) -> CGColor? {
-        let components = [CGFloat(rgba.x), CGFloat(rgba.y), CGFloat(rgba.z), CGFloat(rgba.w)]
-        return space.flatMap { unsafe CGColor(colorSpace: $0, components: components) }
-    }
-
-    internal func resolveColor(_ color: Color?, fallback: KeyPath<ThemeUniforms, SIMD4<Float>>) -> SIMD4<Float> { color.map(resolveRGBA) ?? theme[keyPath: fallback] }
-
-    internal func resolveColor(_ color: Color?, fallback: KeyPath<ThemeUniforms, SIMD4<Float>>, opacity: CGFloat) -> SIMD4<Float> {
-        let base = resolveColor(color, fallback: fallback)
-        return SIMD4(base.x, base.y, base.z, base.w * Float(opacity))
     }
 }

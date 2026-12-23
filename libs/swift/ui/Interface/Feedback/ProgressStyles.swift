@@ -4,6 +4,8 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [CONFIGURATION]
+
 public enum MeterLabelLayout: Hashable, Sendable {
     case stacked
     case inline
@@ -14,12 +16,19 @@ public enum MeterForm: Hashable, Sendable {
     case rule
 }
 
+extension MeterForm {
+    fileprivate var outline: AnyShape {
+        switch self {
+        case .track: AnyShape(Capsule())
+        case .rule: AnyShape(Rectangle())
+        }
+    }
+}
+
 public enum MeterCurrency: Hashable, Sendable {
     case live
     case previous
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 public struct MeterSegment<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: ID
@@ -83,37 +92,6 @@ public struct ProgressMetrics: Equatable, Hashable, Sendable {
     }
 }
 
-struct MeterReading: Equatable, Sendable {
-    let values: [Double]
-    let capacity: Double?
-    let total: Double
-
-    init(values: [Double], capacity: Double? = nil) {
-        self.values = values.map(\.nonnegative)
-        self.capacity = capacity.flatMap { limit in limit.isFinite && limit >= 0 ? limit : nil }
-        total = self.values.reduce(0, +)
-    }
-
-    var isOverCapacity: Bool { capacity.map { limit in total > limit } ?? false }
-
-    var fill: Double {
-        switch capacity {
-        case 0: 0
-        case _ where total == 0: 0
-        case let limit?: min(1, total / limit)
-        case nil: 1
-        }
-    }
-
-    func pixelBoundaries(totalPixels: CGFloat) -> [CGFloat] {
-        let filled = (totalPixels.nonnegative.rounded(.down) * fill).rounded()
-        let scale = total.isFinite ? 1 : values.max() ?? 1
-        let weights = values.map { $0 / scale }
-        let weight = max(weights.reduce(0, +), .leastNonzeroMagnitude)
-        return weights.reductions(+).map { running in (filled * min(1, running / weight)).rounded() }
-    }
-}
-
 private struct MeterOptions {
     let form: MeterForm
     let thickness: CGFloat?
@@ -124,57 +102,7 @@ private struct MeterOptions {
     let labels: MeterLabelLayout
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues {
-    @Entry public var meterTrackStyle: AnyShapeStyle = .init(.fill.tertiary)
-    @Entry public var progressMetrics: ProgressMetrics = .standard
-}
-
-extension BinaryFloatingPoint {
-    fileprivate var nonnegative: Self { isFinite ? max(0, self) : 0 }
-
-    fileprivate var positive: Self? { isFinite && self > 0 ? self : nil }
-}
-
-extension MeterForm {
-    fileprivate var outline: AnyShape {
-        switch self {
-        case .track: AnyShape(Capsule())
-        case .rule: AnyShape(Rectangle())
-        }
-    }
-}
-
-extension ProgressViewStyleConfiguration { fileprivate var fraction: Double? { fractionCompleted.flatMap { fraction in fraction.isFinite ? min(1, max(0, fraction)) : nil } } }
-
-extension GaugeStyle where Self == MeterStyle {
-    public static func meter(
-        _ form: MeterForm = .track, thickness: CGFloat? = nil, tone: Palette.Role = .accent, insets: [MeterInset] = [], currency: MeterCurrency = .live,
-        thresholds: KeyValuePairs<Palette.Role, Double> = [:], labels: MeterLabelLayout = .stacked
-    ) -> Self { Self(options: MeterOptions(form: form, thickness: thickness?.positive, tone: tone, insets: insets, currency: currency, thresholds: thresholds, labels: labels)) }
-}
-
-extension ProgressViewStyle {
-    public static func meter(
-        _ form: MeterForm = .track, thickness: CGFloat? = nil, tone: Palette.Role = .accent, insets: [MeterInset] = [], currency: MeterCurrency = .live,
-        thresholds: KeyValuePairs<Palette.Role, Double> = [:], labels: MeterLabelLayout = .stacked
-    ) -> Self where Self == MeterProgressViewStyle {
-        Self(options: MeterOptions(form: form, thickness: thickness?.positive, tone: tone, insets: insets, currency: currency, thresholds: thresholds, labels: labels))
-    }
-
-    public static func segmented<ID>(_ segments: [MeterSegment<ID>], capacity: Double? = nil, showsLegend: Bool = true) -> Self where Self == SegmentedProgressViewStyle<ID> {
-        Self(segments: segments.uniqued(on: \.id), capacity: capacity, showsLegend: showsLegend)
-    }
-
-    public static func ring(diameter: CGFloat? = nil, lineWidth: CGFloat? = nil, tone: Palette.Role = .accent) -> Self where Self == RingProgressViewStyle {
-        Self(diameter: diameter?.positive, lineWidth: lineWidth?.positive, tone: tone)
-    }
-
-    public static func inlineTask(onCancel: (@MainActor () -> Void)? = nil) -> Self where Self == InlineTaskProgressViewStyle { Self(onCancel: onCancel) }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [STYLES]
 
 public struct MeterStyle: GaugeStyle {
     fileprivate let options: MeterOptions
@@ -209,6 +137,37 @@ public struct MeterProgressViewStyle: ProgressViewStyle {
     fileprivate let options: MeterOptions
 
     public func makeBody(configuration: Configuration) -> some View { Meter(options: options, fraction: configuration.fraction, label: configuration.label, value: configuration.currentValueLabel) }
+}
+
+struct MeterReading: Equatable, Sendable {
+    let values: [Double]
+    let capacity: Double?
+    let total: Double
+
+    init(values: [Double], capacity: Double? = nil) {
+        self.values = values.map(\.nonnegative)
+        self.capacity = capacity.flatMap { limit in limit.isFinite && limit >= 0 ? limit : nil }
+        total = self.values.reduce(0, +)
+    }
+
+    var isOverCapacity: Bool { capacity.map { limit in total > limit } ?? false }
+
+    var fill: Double {
+        switch capacity {
+        case 0: 0
+        case _ where total == 0: 0
+        case let limit?: min(1, total / limit)
+        case nil: 1
+        }
+    }
+
+    func pixelBoundaries(totalPixels: CGFloat) -> [CGFloat] {
+        let filled = (totalPixels.nonnegative.rounded(.down) * fill).rounded()
+        let scale = total.isFinite ? 1 : values.max() ?? 1
+        let weights = values.map { $0 / scale }
+        let weight = max(weights.reduce(0, +), .leastNonzeroMagnitude)
+        return weights.reductions(+).map { running in (filled * min(1, running / weight)).rounded() }
+    }
 }
 
 public struct SegmentedProgressViewStyle<ID: Hashable & Sendable>: ProgressViewStyle {
@@ -305,6 +264,8 @@ public struct InlineTaskProgressViewStyle: ProgressViewStyle {
         }.accessibilityElement(children: .contain)
     }
 }
+
+// --- [DRAWING]
 
 private struct Meter<Label: View, Value: View>: View {
     let options: MeterOptions
@@ -506,4 +467,45 @@ private struct AmbientCycle<Content: View>: View {
             content(paused ? rest : (elapsed / period + rest).truncatingRemainder(dividingBy: 1))
         }.onChange(of: paused) { start = .now }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues {
+    @Entry public var meterTrackStyle: AnyShapeStyle = .init(.fill.tertiary)
+    @Entry public var progressMetrics: ProgressMetrics = .standard
+}
+
+extension BinaryFloatingPoint {
+    fileprivate var nonnegative: Self { isFinite ? max(0, self) : 0 }
+
+    fileprivate var positive: Self? { isFinite && self > 0 ? self : nil }
+}
+
+extension ProgressViewStyleConfiguration { fileprivate var fraction: Double? { fractionCompleted.flatMap { fraction in fraction.isFinite ? min(1, max(0, fraction)) : nil } } }
+
+extension GaugeStyle where Self == MeterStyle {
+    public static func meter(
+        _ form: MeterForm = .track, thickness: CGFloat? = nil, tone: Palette.Role = .accent, insets: [MeterInset] = [], currency: MeterCurrency = .live,
+        thresholds: KeyValuePairs<Palette.Role, Double> = [:], labels: MeterLabelLayout = .stacked
+    ) -> Self { Self(options: MeterOptions(form: form, thickness: thickness?.positive, tone: tone, insets: insets, currency: currency, thresholds: thresholds, labels: labels)) }
+}
+
+extension ProgressViewStyle {
+    public static func meter(
+        _ form: MeterForm = .track, thickness: CGFloat? = nil, tone: Palette.Role = .accent, insets: [MeterInset] = [], currency: MeterCurrency = .live,
+        thresholds: KeyValuePairs<Palette.Role, Double> = [:], labels: MeterLabelLayout = .stacked
+    ) -> Self where Self == MeterProgressViewStyle {
+        Self(options: MeterOptions(form: form, thickness: thickness?.positive, tone: tone, insets: insets, currency: currency, thresholds: thresholds, labels: labels))
+    }
+
+    public static func segmented<ID>(_ segments: [MeterSegment<ID>], capacity: Double? = nil, showsLegend: Bool = true) -> Self where Self == SegmentedProgressViewStyle<ID> {
+        Self(segments: segments.uniqued(on: \.id), capacity: capacity, showsLegend: showsLegend)
+    }
+
+    public static func ring(diameter: CGFloat? = nil, lineWidth: CGFloat? = nil, tone: Palette.Role = .accent) -> Self where Self == RingProgressViewStyle {
+        Self(diameter: diameter?.positive, lineWidth: lineWidth?.positive, tone: tone)
+    }
+
+    public static func inlineTask(onCancel: (@MainActor () -> Void)? = nil) -> Self where Self == InlineTaskProgressViewStyle { Self(onCancel: onCancel) }
 }

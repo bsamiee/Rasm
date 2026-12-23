@@ -9,7 +9,7 @@ public import SwiftUI
     func redo(_ sender: Any?)
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+@MainActor private protocol HostedMenuRow: AnyObject { func updateHighlight(_ highlighted: Bool) }
 
 struct HostedMenuCardContent<Label: View, Accessory: View>: View {
     @Environment(\.theme) private var theme
@@ -37,8 +37,6 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
         }.fixedSize(horizontal: false, vertical: true).onGeometryChange(for: CGFloat.self, of: \.size.height) { resize?($0) }
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor package final class MenuRowHeightCache<Layout: Hashable> {
     private struct Key: Hashable {
@@ -68,13 +66,8 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
     }
 }
 
-@MainActor private protocol HostedMenuRow: AnyObject { func updateHighlight(_ highlighted: Bool) }
-
 @MainActor final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<HostedMenuCardContent<Label, Accessory>>, HostedMenuRow {
-    // --- [MOUNTING]
-
     private weak var item: NSMenuItem?
-    var isRowHighlighted: Bool { rootView.isHighlighted }
 
     required init(rootView: HostedMenuCardContent<Label, Accessory>) {
         super.init(rootView: rootView)
@@ -84,6 +77,10 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
     }
 
     required init?(coder _: NSCoder) { nil }
+
+    var isRowHighlighted: Bool { rootView.isHighlighted }
+
+    // --- [MOUNTING]
 
     func replant(into item: NSMenuItem, width: CGFloat? = nil, resolveHeight: (NSFont, CGFloat?, () -> CGFloat) -> CGFloat = { _, _, measure in measure() }) {
         switch self.item {
@@ -197,12 +194,12 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
 @available(*, unavailable) extension HostedMenuCardRow: Sendable {}
 
 @MainActor public final class InteractiveStatusMenu: NSMenu, nonisolated NSMenuDelegate {
-    // --- [TRACKING]
-
     private struct Tracking { var replay: (() -> Void)? }
 
     private var tracking: Tracking?
     private weak var highlightedRow: (any HostedMenuRow)?
+
+    public var onKeyEquivalent: (@MainActor (NSEvent) -> Bool)?
 
     public override init(title: String) {
         super.init(title: title)
@@ -227,18 +224,6 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
         }
     }
 
-    public func menuDidClose(_: NSMenu) {
-        highlightedRow?.updateHighlight(false)
-        highlightedRow = nil
-        let replay = tracking?.replay
-        tracking = nil
-        replay?()
-    }
-
-    // --- [KEY_EQUIVALENTS]
-
-    public var onKeyEquivalent: (@MainActor (NSEvent) -> Bool)?
-
     public func menuHasKeyEquivalent(_: NSMenu, for event: NSEvent, target: AutoreleasingUnsafeMutablePointer<AnyObject?>, action: UnsafeMutablePointer<Selector?>) -> Bool {
         unsafe target.pointee = nil
         unsafe action.pointee = nil
@@ -253,15 +238,23 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
         }
         cancelTracking()
     }
+
+    public func menuDidClose(_: NSMenu) {
+        highlightedRow?.updateHighlight(false)
+        highlightedRow = nil
+        let replay = tracking?.replay
+        tracking = nil
+        replay?()
+    }
 }
 
 @MainActor package final class HostedScenes<Content: Scene> {
     public let representation: NSHostingSceneRepresentation<Content>
     public private(set) var isInstalled = false
 
-    public var environment: EnvironmentValues { representation.environment }
-
     public init(@SceneBuilder rootScene: () -> Content) { self.representation = NSHostingSceneRepresentation(rootScene: rootScene) }
+
+    public var environment: EnvironmentValues { representation.environment }
 
     public func install(into application: NSApplication = .shared) {
         switch representation {
@@ -295,8 +288,6 @@ extension NSMenu {
         }
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 extension NSMenuItem {
     @MainActor public convenience init<Label: View, Accessory: View>(

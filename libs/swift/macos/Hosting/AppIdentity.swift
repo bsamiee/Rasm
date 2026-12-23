@@ -5,7 +5,7 @@ internal import Logging
 internal import OrderedCollections
 internal import Synchronization
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct AppIdentity: Sendable {
     public struct Configuration: Equatable, Sendable {
@@ -92,8 +92,6 @@ public struct AppIdentity: Sendable {
     let unrecognized: UnrecognizedSettings
     private let stored: MutableInMemoryProvider
 
-    var preferences: [AbsoluteConfigKey: ConfigValue] { UserDefaults.standard.configValues(of: identifier) }
-
     public init(configuration: Configuration) {
         self.init(configuration: configuration, preferences: UserDefaults.standard.configValues(of: configuration.identifier), environment: ProcessInfo.processInfo.environment)
     }
@@ -116,6 +114,8 @@ public struct AppIdentity: Sendable {
         self.unrecognized = unrecognized
         self.stored = stored
     }
+
+    var preferences: [AbsoluteConfigKey: ConfigValue] { UserDefaults.standard.configValues(of: identifier) }
 
     package func store(_ value: any Sendable?, forKey key: ConfigKey) {
         UserDefaults.standard.set(value, forKey: key.description)

@@ -8,8 +8,6 @@ public enum MeshColorSpace: String, Codable, Hashable, Sendable {
     case perceptual
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct MeshStop: Codable, Hashable, Sendable {
     public struct Handles: Codable, Hashable, Sendable {
         public let leading: SIMD2<Double>
@@ -76,17 +74,6 @@ public struct MeshGrid: Codable, Hashable, Sendable {
         }
     }
 
-    public func withPoints(_ points: [MeshStop]) -> Self? { Self(rows: rows, columns: columns, points: points, background: background, smoothsColors: smoothsColors, colorSpace: colorSpace) }
-
-    public static func uniform(rows: Int, columns: Int, color: PerceptualColor) -> Self? {
-        switch (rows, columns) {
-        case (2..., 2...) where !rows.multipliedReportingOverflow(by: columns).overflow:
-            let points = product(0..<rows, 0..<columns).map { row, column in MeshStop(position: SIMD2(Double(column) / Double(columns - 1), Double(row) / Double(rows - 1)), color: color) }
-            return Self(rows: rows, columns: columns, points: points)
-        default: return nil
-        }
-    }
-
     public init(from decoder: any Decoder) throws(DecodingError) {
         self = try DecodingError.converting(at: decoder.codingPath) {
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -104,4 +91,15 @@ public struct MeshGrid: Codable, Hashable, Sendable {
             }
         }
     }
+
+    public static func uniform(rows: Int, columns: Int, color: PerceptualColor) -> Self? {
+        switch (rows, columns) {
+        case (2..., 2...) where !rows.multipliedReportingOverflow(by: columns).overflow:
+            let points = product(0..<rows, 0..<columns).map { row, column in MeshStop(position: SIMD2(Double(column) / Double(columns - 1), Double(row) / Double(rows - 1)), color: color) }
+            return Self(rows: rows, columns: columns, points: points)
+        default: return nil
+        }
+    }
+
+    public func withPoints(_ points: [MeshStop]) -> Self? { Self(rows: rows, columns: columns, points: points, background: background, smoothsColors: smoothsColors, colorSpace: colorSpace) }
 }

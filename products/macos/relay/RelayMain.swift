@@ -1,5 +1,5 @@
 internal import Relay
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 @main enum RelayMain { @MainActor static func main() { RelayApp.main() } }

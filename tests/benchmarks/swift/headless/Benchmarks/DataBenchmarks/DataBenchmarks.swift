@@ -4,15 +4,13 @@ internal import Encoding
 internal import Foundation
 internal import Search
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 @TaggedEncodable @TaggedDecodable private enum WireRecord: Equatable, Sendable {
     case ping(sequence: Int, timestamp: Double)
     case payload(id: String, scores: [Double], active: Bool)
     case fault(code: Int, detail: String)
 }
-
-// --- [ERRORS] --------------------------------------------------------------------------
 
 @ErrorStorage private struct DataBenchmarkError: DomainError {
     @ErrorReason enum Reason {
@@ -21,10 +19,6 @@ internal import Search
         indirect case wrapping(DataBenchmarkError)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [FIXTURES]
 
 private func wireRecords(_ count: Int) -> [WireRecord] {
     (0..<count).map { index -> WireRecord in
@@ -64,7 +58,7 @@ private func catalog(_ count: Int) -> [SearchableCandidate] {
     }
 }
 
-// --- [WORKLOADS]
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 private func lines(_ values: [some Encodable], using encoder: JSONEncoder) throws(DataBenchmarkError) -> [Data] {
     try DataBenchmarkError.catching(as: DataBenchmarkError.Reason.coding) { () throws(CodingError) in try values.map { value throws(CodingError) in try JSONLines.encode(value, using: encoder) } }

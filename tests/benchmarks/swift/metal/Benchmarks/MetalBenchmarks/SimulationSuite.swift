@@ -5,28 +5,7 @@ internal import Foundation
 internal import Rendering
 internal import simd
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let morphSpacing: Float = 1.0 / 128
-
-private let pyramidLevels = 5
-
-private let fieldCatalog: KeyValuePairs<String, FieldEffect> = [
-    "themeBackdrop": .themeBackdrop(), "starfield": .starfield(), "mist": .mist(), "noiseField": .noiseField(), "plasma": .plasma(), "plasmaBands": .plasmaBands(), "lightning": .lightning(),
-    "sdfComposer": .sdfComposer(), "reactionDiffusion": .reactionDiffusion()
-]
-
-private let gridPatterns: KeyValuePairs<String, FieldEffect.GridPattern> = ["grid": .grid, "dots": .dots, "checker": .checker, "brick": .brick, "hexagon": .hexagon, "triangle": .triangle]
-
-private let steppedFields: KeyValuePairs<String, FieldEffect> = ["plasma": .plasma(), "reactionDiffusion": .reactionDiffusion()]
-
-private let strokePositions: KeyValuePairs<String, StrokePosition> = ["inside": .inside, "center": .center, "outside": .outside]
-
-private let pyramidReductions: KeyValuePairs<String, PlatformImagePass.PyramidReduction> = ["average": .average, "minimum": .minimum, "maximum": .maximum]
-
-private let weatherKinds: KeyValuePairs<String, WeatherLayer.Kind> = ["rain": .rain, "snow": .snow]
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private struct SpatialCellRow: Sendable {
     let points: Int
@@ -109,6 +88,25 @@ private enum RibbonField: String, CaseIterable, Sendable {
         }
     }
 }
+
+private let morphSpacing: Float = 1.0 / 128
+
+private let pyramidLevels = 5
+
+private let fieldCatalog: KeyValuePairs<String, FieldEffect> = [
+    "themeBackdrop": .themeBackdrop(), "starfield": .starfield(), "mist": .mist(), "noiseField": .noiseField(), "plasma": .plasma(), "plasmaBands": .plasmaBands(), "lightning": .lightning(),
+    "sdfComposer": .sdfComposer(), "reactionDiffusion": .reactionDiffusion()
+]
+
+private let gridPatterns: KeyValuePairs<String, FieldEffect.GridPattern> = ["grid": .grid, "dots": .dots, "checker": .checker, "brick": .brick, "hexagon": .hexagon, "triangle": .triangle]
+
+private let steppedFields: KeyValuePairs<String, FieldEffect> = ["plasma": .plasma(), "reactionDiffusion": .reactionDiffusion()]
+
+private let strokePositions: KeyValuePairs<String, StrokePosition> = ["inside": .inside, "center": .center, "outside": .outside]
+
+private let pyramidReductions: KeyValuePairs<String, PlatformImagePass.PyramidReduction> = ["average": .average, "minimum": .minimum, "maximum": .maximum]
+
+private let weatherKinds: KeyValuePairs<String, WeatherLayer.Kind> = ["rain": .rain, "snow": .snow]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

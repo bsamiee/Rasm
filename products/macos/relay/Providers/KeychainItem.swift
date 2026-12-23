@@ -6,7 +6,7 @@ internal import Security
 internal import Subprocess
 internal import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 nonisolated struct KeychainItem: Sendable {
     let service: String

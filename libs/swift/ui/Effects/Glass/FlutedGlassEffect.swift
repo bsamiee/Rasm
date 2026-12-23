@@ -2,7 +2,7 @@ public import CoreGraphics
 public import EffectsLayout
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct FlutedGlassEffect: DrawnEffect {
     public var profile: RibProfile

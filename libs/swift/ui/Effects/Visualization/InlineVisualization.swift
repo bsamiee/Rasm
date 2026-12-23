@@ -12,8 +12,6 @@ internal enum InlineFunction: String, EffectFunction {
     var usage: Shader.UsageType { .colorEffect }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
     public enum Axis: Equatable, Sendable {
         case horizontal
@@ -92,23 +90,6 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
         set { elapsed = newValue.isFinite ? newValue : 0 }
     }
 
-    internal static func ranks<Index: Comparable & Hashable>(_ ranges: some Sequence<ClosedRange<Index>>) -> [Index: Int] {
-        let ordered = ranges.sorted { earlier, later in earlier.lowerBound < later.lowerBound }
-        let ends = ordered.lazy.map(\.upperBound).reductions(max)
-        let steps = zip(ends, ordered.dropFirst()).map { end, next in end < next.lowerBound ? 1 : 0 }
-        return Dictionary(zip(ordered.lazy.map(\.lowerBound), steps.reductions(0, +)), uniquingKeysWith: { first, _ in first })
-    }
-
-    internal func progress(at rank: Int) -> Float {
-        let time = Double(elapsed) - Double(stagger) * Double(rank)
-        let t = Float(min(max(time / Double(duration), 0), 1))
-        return t * t * t * (t * (t * 6 - 15) + 10)
-    }
-
-    internal static func groupShader(phase: Float, radius: Float, grain: Float, vertical: Bool, softness: Float = 0.16) -> Shader {
-        Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "glyph_reveal_group"), arguments: [.float4(phase, radius, grain, vertical ? 1 : 0), .float(softness)])
-    }
-
     public var displayPadding: EdgeInsets {
         let (rise, blur, _, _) = profile.controls
         let before = CGFloat(max(-rise, 0) + blur)
@@ -142,6 +123,23 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
                 }
             }
         }
+    }
+
+    internal static func ranks<Index: Comparable & Hashable>(_ ranges: some Sequence<ClosedRange<Index>>) -> [Index: Int] {
+        let ordered = ranges.sorted { earlier, later in earlier.lowerBound < later.lowerBound }
+        let ends = ordered.lazy.map(\.upperBound).reductions(max)
+        let steps = zip(ends, ordered.dropFirst()).map { end, next in end < next.lowerBound ? 1 : 0 }
+        return Dictionary(zip(ordered.lazy.map(\.lowerBound), steps.reductions(0, +)), uniquingKeysWith: { first, _ in first })
+    }
+
+    internal func progress(at rank: Int) -> Float {
+        let time = Double(elapsed) - Double(stagger) * Double(rank)
+        let t = Float(min(max(time / Double(duration), 0), 1))
+        return t * t * t * (t * (t * 6 - 15) + 10)
+    }
+
+    internal static func groupShader(phase: Float, radius: Float, grain: Float, vertical: Bool, softness: Float = 0.16) -> Shader {
+        Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "glyph_reveal_group"), arguments: [.float4(phase, radius, grain, vertical ? 1 : 0), .float(softness)])
     }
 
     public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {

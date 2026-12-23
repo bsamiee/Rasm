@@ -15,8 +15,6 @@ private enum CursorImage {
     case core(Int32)
     case system(Int32)
 
-    // --- [READS]
-
     func read(connectionID id: Int32) -> (digest: SHA256.Digest, hotSpot: CGPoint, size: CGSize)? {
         var (capacity, length, bounds, hotSpot, frames, duration): (Int32, Int32, CGRect, CGPoint, Int32, Int32) = (0, 0, .zero, .zero, 0, 0)
         let sized: CGError? =
@@ -41,17 +39,11 @@ private enum CursorImage {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 package struct DesktopCursor: Hashable, Sendable {
-    // --- [SHAPE]
-
     @CasePathable @TaggedCodable package enum Shape: Hashable, Sendable {
         case system(name: String)
         case custom(digest: String, hotSpot: CGPoint, size: CGSize)
     }
-
-    // --- [STATE]
 
     package static let draggingWindowLevel: Int32 = CGWindowLevelForKey(.draggingWindow)
 
@@ -62,11 +54,7 @@ package struct DesktopCursor: Hashable, Sendable {
     package internal(set) var draggingFrame: CGRect?
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 package struct CursorController: Sendable {
-    // --- [READS]
-
     let current: @Sendable (CGRect?) async -> DesktopCursor?
 
     package func currentCursor(windows: [WindowRecord] = []) async -> DesktopCursor? {
@@ -79,16 +67,23 @@ extension CursorController {
 }
 
 private actor SystemCursors {
-    // --- [EXECUTION]
-
     static let shared = SystemCursors()
 
+    private static let consecutiveUnknownLimit = 8
+
+    @MainActor private static let appKitCursors: [(name: String, cursor: NSCursor)] = [
+        ("arrow", .arrow), ("IBeam", .iBeam), ("crosshair", .crosshair), ("closedHand", .closedHand), ("openHand", .openHand), ("pointingHand", .pointingHand), ("zoomIn", .zoomIn),
+        ("zoomOut", .zoomOut), ("disappearingItem", .disappearingItem), ("IBeamCursorForVerticalLayout", .iBeamCursorForVerticalLayout), ("operationNotAllowed", .operationNotAllowed),
+        ("dragLink", .dragLink), ("dragCopy", .dragCopy), ("contextualMenu", .contextualMenu), ("resizeLeft", .columnResize(directions: .left)), ("resizeRight", .columnResize(directions: .right)),
+        ("resizeLeftRight", .columnResize), ("resizeUp", .rowResize(directions: .up)), ("resizeDown", .rowResize(directions: .down)), ("resizeUpDown", .rowResize),
+        ("frameResizeUpDown", .frameResize(position: .top, directions: .all)), ("frameResizeLeftRight", .frameResize(position: .left, directions: .all)),
+        ("frameResizeDiagonalDown", .frameResize(position: .topLeft, directions: .all)), ("frameResizeDiagonalUp", .frameResize(position: .topRight, directions: .all))
+    ]
+
     private let queue = DispatchSerialQueue(label: String(reflecting: SystemCursors.self))
-    nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
-
-    // --- [READS]
-
     private var table: Task<[SHA256.Digest: String]?, Never>?
+
+    nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
     func current(connection: ServerConnection, draggingFrame: CGRect?) async -> DesktopCursor? {
         let pending = table ?? Task { await Self.names(connection: connection) }
@@ -106,19 +101,6 @@ private actor SystemCursors {
             }
         }
     }
-
-    // --- [SYSTEM_CURSORS]
-
-    private static let consecutiveUnknownLimit = 8
-
-    @MainActor private static let appKitCursors: [(name: String, cursor: NSCursor)] = [
-        ("arrow", .arrow), ("IBeam", .iBeam), ("crosshair", .crosshair), ("closedHand", .closedHand), ("openHand", .openHand), ("pointingHand", .pointingHand), ("zoomIn", .zoomIn),
-        ("zoomOut", .zoomOut), ("disappearingItem", .disappearingItem), ("IBeamCursorForVerticalLayout", .iBeamCursorForVerticalLayout), ("operationNotAllowed", .operationNotAllowed),
-        ("dragLink", .dragLink), ("dragCopy", .dragCopy), ("contextualMenu", .contextualMenu), ("resizeLeft", .columnResize(directions: .left)), ("resizeRight", .columnResize(directions: .right)),
-        ("resizeLeftRight", .columnResize), ("resizeUp", .rowResize(directions: .up)), ("resizeDown", .rowResize(directions: .down)), ("resizeUpDown", .rowResize),
-        ("frameResizeUpDown", .frameResize(position: .top, directions: .all)), ("frameResizeLeftRight", .frameResize(position: .left, directions: .all)),
-        ("frameResizeDiagonalDown", .frameResize(position: .topLeft, directions: .all)), ("frameResizeDiagonalUp", .frameResize(position: .topRight, directions: .all))
-    ]
 
     private static func names(connection: ServerConnection) async -> [SHA256.Digest: String]? {
         let typed: [(name: String, type: Int32)] = await MainActor.run {

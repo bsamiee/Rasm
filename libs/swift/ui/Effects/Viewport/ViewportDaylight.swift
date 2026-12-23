@@ -5,7 +5,7 @@ internal import EffectsLayout
 public import Rendering
 internal import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ViewportAcceleration: Sendable {
     public let structure: any MTLAccelerationStructure
@@ -66,6 +66,12 @@ public struct ViewportDaylight: Sendable {
             colorize: library.computePipeline(functionName: "viewport_daylight_ramp", reflection: PipelineLibrary.bindingReflection))
     }
 
+    private static func accumulators(_ entry: String, using library: PipelineLibrary) async throws(RenderingError) -> [any MTLComputePipelineState] {
+        try await (0..<4).concurrentMap { index async throws(RenderingError) in
+            try await library.computePipeline(functionName: entry, constantValues: [0: .bool(index >= 2), 1: .bool(!index.isMultiple(of: 2))], reflection: PipelineLibrary.bindingReflection)
+        }
+    }
+
     public func sunShadow(
         _ surface: ViewportSurfaces, scene: ViewportAcceleration, direction: SIMD3<Float>, up: SIMD3<Float>, angularRadius: Float, options: RayOptions, sequence: UInt32, to target: any MTLTexture,
         into graph: inout PassGraph
@@ -122,6 +128,15 @@ public struct ViewportDaylight: Sendable {
             label: "viewport_sky_exposure")
     }
 
+    private func checkAccumulation(_ target: any MTLTexture, previous: (any MTLTexture)?, format: MTLPixelFormat) throws(RenderingError) {
+        switch (target.pixelFormat, previous?.pixelFormat) {
+        case (format, nil): ()
+        case (format, let prior?) where prior == format: ()
+        case (format, let prior?): throw .init(.unmet(.pixelFormat(prior)))
+        case (let current, _): throw .init(.unmet(.pixelFormat(current)))
+        }
+    }
+
     public func mapDaylight(
         _ accumulation: any MTLTexture, positions: any MTLTexture, statistic: Statistic, range: ClosedRange<Float>, palette: any MTLTexture, to target: any MTLTexture, into graph: inout PassGraph
     ) throws(RenderingError) {
@@ -134,20 +149,5 @@ public struct ViewportDaylight: Sendable {
         try graph.encode(
             viewportComputePass(colorize, to: target, from: [accumulation, positions], uniforms: .value(settings), device: graph.commandQueue.device, tables: [palette]),
             label: "viewport_daylight_ramp")
-    }
-
-    private func checkAccumulation(_ target: any MTLTexture, previous: (any MTLTexture)?, format: MTLPixelFormat) throws(RenderingError) {
-        switch (target.pixelFormat, previous?.pixelFormat) {
-        case (format, nil): ()
-        case (format, let prior?) where prior == format: ()
-        case (format, let prior?): throw .init(.unmet(.pixelFormat(prior)))
-        case (let current, _): throw .init(.unmet(.pixelFormat(current)))
-        }
-    }
-
-    private static func accumulators(_ entry: String, using library: PipelineLibrary) async throws(RenderingError) -> [any MTLComputePipelineState] {
-        try await (0..<4).concurrentMap { index async throws(RenderingError) in
-            try await library.computePipeline(functionName: entry, constantValues: [0: .bool(index >= 2), 1: .bool(!index.isMultiple(of: 2))], reflection: PipelineLibrary.bindingReflection)
-        }
     }
 }

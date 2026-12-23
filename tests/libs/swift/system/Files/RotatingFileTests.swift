@@ -4,7 +4,7 @@ import Foundation
 import TestSupport
 import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryDirectory) struct RotatingFileTests {
     @Test func boundsEachFileBySizeAndDropsTheOldestBackup() throws {

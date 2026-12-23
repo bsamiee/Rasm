@@ -4,7 +4,7 @@ public import Foundation
 public import Subprocess
 public import System
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @DomainError public struct JSONRPCError {
     public struct ErrorObject: Codable, CustomStringConvertible, Equatable, Sendable {

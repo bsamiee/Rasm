@@ -4,7 +4,7 @@ internal import Testing
 
 @testable internal import Color
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct ContrastSolverTests {
     @Test func narrowContrastIntervalRequiresBothBackdropsAndTheClosestPassingShade() throws {

@@ -23,7 +23,7 @@ extension ZoneEditorMode {
     }
 }
 
-// --- [SUITES] --------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct WindowHUDSurfacesTests {
     @Test func arrangementNormalizationAndSnapCoordinateTranslation() {
@@ -107,6 +107,21 @@ struct WindowHUDSurfacesTests {
         expectNoDifference(reducedMotion.alpha, 0.5)
     }
 
+    @Test func proxyGeometryLocalizesAndYFlipsWhenCanvasBoundsProvided() {
+        let item = ProxyAnimationItem(
+            id: 42, proxy: WindowProxyInstanceInput(bounds: CGRect(x: 150, y: 800, width: 300, height: 150), targetBounds: CGRect(x: 200, y: 250, width: 100, height: 50), progress: 0.25), mode: .card,
+            direction: .vanish)
+        let canvas = CGRect(x: 100, y: 200, width: 1000, height: 800)
+        let localized = item.instance(in: canvas)
+        expectNoDifference(localized.bounds, CGRect(x: 50, y: 50, width: 300, height: 150))
+        expectNoDifference(localized.targetBounds, CGRect(x: 100, y: 700, width: 100, height: 50))
+
+        var appearing = item
+        appearing.direction = .appear
+        expectNoDifference(appearing.instance(in: canvas).progress, 0.75)
+        expectNoDifference(appearing.alpha, 0.25)
+    }
+
     @Test func desktopCaptureNormalizesOnlyIncludedWindowsInsideTheUsableDisplay() {
         let display = DesktopFixtures.secondaryDisplay
         let window = DesktopFixtures.makeWindow(id: 10, frame: CGRect(x: 2640, y: 40, width: 720, height: 860), displayID: display.id)
@@ -146,21 +161,6 @@ struct WindowHUDSurfacesTests {
 
         _ = state.reduce(.execute(command: .switcherOpen(slot: 2)))
         expectNoDifference(try #require(state.interactionMode[case: \.switcher]).items.map(\.id), [.window(2), .window(1)])
-    }
-
-    @Test func proxyGeometryLocalizesAndYFlipsWhenCanvasBoundsProvided() {
-        let item = ProxyAnimationItem(
-            id: 42, proxy: WindowProxyInstanceInput(bounds: CGRect(x: 150, y: 800, width: 300, height: 150), targetBounds: CGRect(x: 200, y: 250, width: 100, height: 50), progress: 0.25), mode: .card,
-            direction: .vanish)
-        let canvas = CGRect(x: 100, y: 200, width: 1000, height: 800)
-        let localized = item.instance(in: canvas)
-        expectNoDifference(localized.bounds, CGRect(x: 50, y: 50, width: 300, height: 150))
-        expectNoDifference(localized.targetBounds, CGRect(x: 100, y: 700, width: 100, height: 50))
-
-        var appearing = item
-        appearing.direction = .appear
-        expectNoDifference(appearing.instance(in: canvas).progress, 0.75)
-        expectNoDifference(appearing.alpha, 0.25)
     }
 
     @Test func stripEdgePeekIdentifiesTheOffscreenColumnAndPositionsItsBandInsideTheMargin() throws {

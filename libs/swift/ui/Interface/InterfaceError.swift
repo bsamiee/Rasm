@@ -5,7 +5,7 @@ public import Files
 public import Foundation
 internal import System
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @ErrorStorage public struct InterfaceError: DomainError {
     @CasePathable @ErrorReason public enum Reason {
@@ -60,8 +60,6 @@ internal import System
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension InterfaceError {
     static func filing<Value: ~Copyable>(_ file: URL, _ body: () throws(any Error) -> Value) throws(Self) -> Value {

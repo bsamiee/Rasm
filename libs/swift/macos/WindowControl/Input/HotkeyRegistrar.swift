@@ -13,7 +13,7 @@ internal import System
 internal import WindowServer
 internal import os
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct HyperKeyPolicy: Codable, Equatable, Sendable {
     public static let `default` = Self()
@@ -32,8 +32,6 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
     let hotKeyID: UInt32
     let wasEnabled: Bool
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor struct HotKeyClient {
     var reservedShortcuts: @MainActor () throws(KeyboardError) -> Set<SystemShortcut>
@@ -60,8 +58,6 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
 }
 
 @MainActor final class HotkeyRegistrar {
-    // --- [STATE]
-
     private struct Registration {
         var binding: HotKeyBinding
         let generation: UUID
@@ -88,6 +84,19 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
     private var reserved: (shortcuts: Set<SystemShortcut>, fetchedAt: ContinuousClock.Instant)?
     private weak var eventTap: EventTapRouter?
 
+    init(broadcast: Broadcast<InputEvent>, client: HotKeyClient = .carbon, journal: FilePath? = nil) {
+        self.client = client
+        self.journal = journal.map { path in
+            AtomicJournal(path: path, encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]), decoder: JSONDecoder(dateDecodingStrategy: .iso8601))
+        }
+        self.broadcast = broadcast
+    }
+
+    isolated deinit {
+        unregisterAll()
+        do throws(WindowControlError) { try restoreSymbolicHotKeys() } catch { logger.error("Failed to restore symbolic hotkeys: \(error.localizedDescription)") }
+    }
+
     nonisolated var acceptsInput: Bool { suspended.withLock { !$0 } }
     var registrationAvailability: [SystemShortcut: GlobalHotKey.Availability] {
         let admitsInput = acceptsInput
@@ -101,19 +110,6 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
                     }
                 return (shortcut, effective)
             })
-    }
-
-    init(broadcast: Broadcast<InputEvent>, client: HotKeyClient = .carbon, journal: FilePath? = nil) {
-        self.client = client
-        self.journal = journal.map { path in
-            AtomicJournal(path: path, encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]), decoder: JSONDecoder(dateDecodingStrategy: .iso8601))
-        }
-        self.broadcast = broadcast
-    }
-
-    isolated deinit {
-        unregisterAll()
-        do throws(WindowControlError) { try restoreSymbolicHotKeys() } catch { logger.error("Failed to restore symbolic hotkeys: \(error.localizedDescription)") }
     }
 
     // --- [BINDINGS]
@@ -230,11 +226,6 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
         return BindingStore(bindings: current.bindings.filter { link in ids.contains(link.id) })
     }
 
-    func unregisterAll() {
-        commit([:], cancelHeld: true)
-        do throws(WindowControlError) { try remap(nil) } catch { logger.error("Failed to restore user key mapping: \(error.localizedDescription)") }
-    }
-
     func setSuspended(_ active: Bool) {
         let changed = suspended.withLock { value in exchange(&value, with: active) != active }
         switch (active, changed) {
@@ -278,7 +269,12 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
         }
     }
 
-    // --- [HYPER_KEY]
+    func unregisterAll() {
+        commit([:], cancelHeld: true)
+        do throws(WindowControlError) { try remap(nil) } catch { logger.error("Failed to restore user key mapping: \(error.localizedDescription)") }
+    }
+
+    // --- [SYSTEM_OVERRIDES]
 
     func remap(_ desired: HyperKeyPolicy?) throws(WindowControlError) {
         switch (mapping?.policy, desired) {
@@ -302,8 +298,6 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
             mapping = next
         }
     }
-
-    // --- [SYMBOLIC_HOTKEYS]
 
     private func withSymbolicHotKeys<Value>(
         _ desired: Set<UInt32>, _ install: ([SymbolicHotKeyJournalEntry], [SymbolicHotKeyJournalEntry], Bool) throws(WindowControlError) -> Value

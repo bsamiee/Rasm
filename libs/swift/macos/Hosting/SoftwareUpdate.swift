@@ -7,10 +7,12 @@ internal import Processes
 public import ServiceLifecycle
 public import Sparkle
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SoftwareUpdate: Service {
     public struct Configuration: Equatable, Sendable {
+        public static let automatic = Self(startsWithoutFeed: false)
+
         public var startsWithoutFeed: Bool
         public var reopenReplacedBundleInBackground: Bool
         public var promotesAccessoryPolicyForUpdates: Bool
@@ -20,19 +22,19 @@ public struct SoftwareUpdate: Service {
             self.reopenReplacedBundleInBackground = reopenReplacedBundleInBackground
             self.promotesAccessoryPolicyForUpdates = promotesAccessoryPolicyForUpdates
         }
-
-        public static let automatic = Self(startsWithoutFeed: false)
     }
 
     @MainActor private final class Delegate: NSObject, SPUUpdaterDelegate, @MainActor SPUStandardUserDriverDelegate {
-        // --- [UPDATE_CYCLE]
-
         let bundle: Bundle
         let logger: Logger
         let configuration: Configuration
         private var reopenRequested = false
+        private var restore: NSApplication.ActivationPolicy?
+        private var badge: (update: SUAppcastItem, label: String)?
 
         init(bundle: Bundle, logger: Logger, configuration: Configuration) { (self.bundle, self.logger, self.configuration) = (bundle, logger, configuration) }
+
+        var supportsGentleScheduledUpdateReminders: Bool { NSApplication.shared.activationPolicy() == .accessory || restore != nil }
 
         func updater(_: SPUUpdater, didFinishUpdateCycleFor _: SPUUpdateCheck, error: (any Error)?) {
             let runningBundle = Bundle.main.bundleURL.resolvingSymlinksInPath()
@@ -63,13 +65,6 @@ public struct SoftwareUpdate: Service {
                 }
             action?()
         }
-
-        // --- [USER_DRIVER]
-
-        private var restore: NSApplication.ActivationPolicy?
-        private var badge: (update: SUAppcastItem, label: String)?
-
-        var supportsGentleScheduledUpdateReminders: Bool { NSApplication.shared.activationPolicy() == .accessory || restore != nil }
 
         func standardUserDriverWillHandleShowingUpdate(_ driverWillShow: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState) {
             let application = NSApplication.shared
@@ -120,8 +115,6 @@ public struct SoftwareUpdate: Service {
         }
     }
 
-    public static var automatic: Self { Self(bundle: .main, configuration: .automatic, logger: nil, configure: { _ in }) }
-
     private let bundle: Bundle
     private let configuration: Configuration
     private let logger: Logger?
@@ -130,6 +123,8 @@ public struct SoftwareUpdate: Service {
     public init(bundle: Bundle = .main, configuration: Configuration = .init(), logger: Logger? = nil, configure: @escaping @MainActor @Sendable (SPUUpdater) -> Void = { _ in }) {
         (self.bundle, self.configuration, self.logger, self.configure) = (bundle, configuration, logger, configure)
     }
+
+    public static var automatic: Self { Self(bundle: .main, configuration: .automatic, logger: nil, configure: { _ in }) }
 
     @MainActor public func run() async throws(HostingError) {
         let logger = logger ?? Logger(label: String(reflecting: Self.self))

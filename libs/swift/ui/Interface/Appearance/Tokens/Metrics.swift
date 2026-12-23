@@ -59,16 +59,10 @@ public enum SurfaceCornerPolicy: Equatable, Sendable {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct SpacingScale: Codable, Hashable, Sendable {
-    // --- [PRESETS]
-
     public static let compact = Self(xxs: 2, xs: 4, sm: 6, md: 8, lg: 12, xl: 16, xxl: 24, item: 4, section: 12, contentPadding: 8)
     public static let regular = Self(xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32, item: 8, section: 16, contentPadding: 12)
     public static let comfortable = Self(xxs: 4, xs: 6, sm: 10, md: 16, lg: 20, xl: 28, xxl: 40, item: 10, section: 20, contentPadding: 16)
-
-    // --- [VALUES]
 
     public let xxs: CGFloat
     public let xs: CGFloat
@@ -103,13 +97,9 @@ public struct SpacingScale: Codable, Hashable, Sendable {
 }
 
 public struct CornerRadii: Codable, Hashable, Sendable {
-    // --- [PRESETS]
-
     public static let compact = Self(control: 5, card: 8, panel: 10, sheet: 14, pill: 999)
     public static let regular = Self(control: 6, card: 10, panel: 14, sheet: 18, pill: 999)
     public static let comfortable = Self(control: 8, card: 12, panel: 16, sheet: 22, pill: 999)
-
-    // --- [VALUES]
 
     public let control: CGFloat
     public let card: CGFloat
@@ -211,11 +201,6 @@ public struct PanelMetrics: Codable, Hashable, Sendable {
     public var commandPaletteMaxWidth: CGFloat
     public var commandPaletteMaxHeight: CGFloat
 
-    public var fallbackSize: CGSize { CGSize(width: fallbackWidth, height: fallbackHeight) }
-    public var dialogWidthRange: ClosedRange<CGFloat> { dialogMinWidth...max(dialogMinWidth, dialogMaxWidth) }
-    public var promptWidthRange: ClosedRange<CGFloat> { promptMinWidth...max(promptMinWidth, promptMaxWidth) }
-    public var choiceWidthRange: ClosedRange<CGFloat> { choiceMinWidth...max(choiceMinWidth, choiceMaxWidth) }
-
     public init(
         fallbackWidth: CGFloat = 320, fallbackHeight: CGFloat = 240, popoverMinWidth: CGFloat = 220, popoverDefaultWidth: CGFloat = 320, contextMenuVerticalOffset: CGFloat = 4,
         dialogMinWidth: CGFloat = 280, dialogMaxWidth: CGFloat = 420, promptMinWidth: CGFloat = 300, promptMaxWidth: CGFloat = 440, choiceMinWidth: CGFloat = 280, choiceMaxWidth: CGFloat = 460,
@@ -242,6 +227,11 @@ public struct PanelMetrics: Codable, Hashable, Sendable {
         self.commandPaletteMaxWidth = sanitizedMetric(commandPaletteMaxWidth, fallback: 560)
         self.commandPaletteMaxHeight = sanitizedMetric(commandPaletteMaxHeight, fallback: 360)
     }
+
+    public var fallbackSize: CGSize { CGSize(width: fallbackWidth, height: fallbackHeight) }
+    public var dialogWidthRange: ClosedRange<CGFloat> { dialogMinWidth...max(dialogMinWidth, dialogMaxWidth) }
+    public var promptWidthRange: ClosedRange<CGFloat> { promptMinWidth...max(promptMinWidth, promptMaxWidth) }
+    public var choiceWidthRange: ClosedRange<CGFloat> { choiceMinWidth...max(choiceMinWidth, choiceMaxWidth) }
 }
 
 public struct Elevation: Codable, Hashable, Sendable {
@@ -324,24 +314,6 @@ public struct MetricsOverride: Codable, Hashable, Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public func hairlineStrokeWidth(pixelLength: CGFloat, contrast: ColorSchemeContrast, multiplier: CGFloat = 1.0) -> CGFloat {
-    let base = pixelLength.isFinite && pixelLength > 0 ? pixelLength : 1.0
-    let factor: CGFloat = contrast == .increased ? 2.0 : 1.0
-    return base * factor * (multiplier.isFinite && multiplier > 0 ? multiplier : 1.0)
-}
-
-private func isValidMetric(_ value: CGFloat) -> Bool { value.isFinite && value >= 0 }
-
-private func sanitizedMetric(_ value: CGFloat, fallback: CGFloat) -> CGFloat { isValidMetric(value) ? value : fallback }
-
-private func sanitizedUnit(_ value: Double, fallback: Double) -> Double { value.isFinite ? min(max(value, 0), 1) : fallback }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var containerCornerRadii = RectangleCornerRadii() }
-
 private struct ConcentricScrollIndicatorsModifier: ViewModifier {
     @Environment(\.containerCornerRadii) private var radii
 
@@ -371,6 +343,22 @@ private struct HairlineBorderModifier<Border: View>: ViewModifier {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public func hairlineStrokeWidth(pixelLength: CGFloat, contrast: ColorSchemeContrast, multiplier: CGFloat = 1.0) -> CGFloat {
+    let base = pixelLength.isFinite && pixelLength > 0 ? pixelLength : 1.0
+    let factor: CGFloat = contrast == .increased ? 2.0 : 1.0
+    return base * factor * (multiplier.isFinite && multiplier > 0 ? multiplier : 1.0)
+}
+
+private func isValidMetric(_ value: CGFloat) -> Bool { value.isFinite && value >= 0 }
+
+private func sanitizedMetric(_ value: CGFloat, fallback: CGFloat) -> CGFloat { isValidMetric(value) ? value : fallback }
+
+private func sanitizedUnit(_ value: Double, fallback: Double) -> Double { value.isFinite ? min(max(value, 0), 1) : fallback }
+
+extension EnvironmentValues { @Entry public var containerCornerRadii = RectangleCornerRadii() }
 
 extension View {
     public func containerCornerRadii(_ radii: RectangleCornerRadii) -> some View { environment(\.containerCornerRadii, radii) }

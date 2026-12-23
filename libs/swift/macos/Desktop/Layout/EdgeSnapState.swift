@@ -3,29 +3,7 @@ public import CoreGraphics
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-extension DisplayDirection {
-    fileprivate var snapRegions: (low: CGRect, high: CGRect, third: CGRect, side: CGRect) {
-        let quadrant = { (column: Int, row: Int) in WindowPlacement.gridRegion(columns: 2, rows: 2, column: column, row: row) }
-        return switch self {
-        case .left: (quadrant(0, 0), quadrant(0, 1), WindowPlacement.leftThird, WindowPlacement.leftHalf)
-        case .right: (quadrant(1, 0), quadrant(1, 1), WindowPlacement.rightThird, WindowPlacement.rightHalf)
-        case .up: (quadrant(0, 0), quadrant(1, 0), WindowPlacement.gridRegion(columns: 1, rows: 3, column: 0, row: 0), WindowPlacement.maximize)
-        case .down: (quadrant(0, 1), quadrant(1, 1), WindowPlacement.gridRegion(columns: 1, rows: 3, column: 0, row: 2), WindowPlacement.bottomHalf)
-        }
-    }
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct CompoundSnapArea: Hashable, Codable, Sendable {
-    // --- [PROPERTIES]
-
-    public let edge: DisplayDirection
-    public let triggerRange: ClosedRange<Double>
-    public let region: CGRect
-
-    // --- [CONSTANTS]
-
     public static let halvesAndThirds: [Self] =
         [DisplayDirection.left, .right].flatMap { edge in strip(edge, [edge.snapRegions.low, edge.snapRegions.side, edge.snapRegions.side, edge.snapRegions.high]) }
         + strip(.up, [WindowPlacement.leftThird, WindowPlacement.centerThird, WindowPlacement.rightThird]) + strip(.down, [WindowPlacement.leftHalf, WindowPlacement.rightHalf])
@@ -33,15 +11,15 @@ public struct CompoundSnapArea: Hashable, Codable, Sendable {
     public static let sixths = grid(columns: 3, rows: 2)
     public static let eighths = grid(columns: 4, rows: 2)
 
-    // --- [INITIALIZATION]
+    public let edge: DisplayDirection
+    public let triggerRange: ClosedRange<Double>
+    public let region: CGRect
 
     public init(edge: DisplayDirection, triggerRange: ClosedRange<Double>, region: CGRect) {
         self.edge = edge
         self.triggerRange = triggerRange
         self.region = region
     }
-
-    // --- [CATALOG]
 
     public static func grid(columns: Int, rows: Int) -> [Self] {
         let (columns, rows) = (max(1, columns), max(1, rows))
@@ -63,7 +41,7 @@ public enum SnapMode: Hashable, Codable, Sendable {
 }
 
 public struct EdgeSnapPolicy: Hashable, Codable, Sendable {
-    // --- [PROPERTIES]
+    public static let standard = Self()
 
     public let edges: Set<DisplayDirection>
     public let snapThreshold: Double
@@ -74,12 +52,6 @@ public struct EdgeSnapPolicy: Hashable, Codable, Sendable {
     public let compoundStripFraction: Double
     public let seamStripFraction: Double
     public let seamCrossingVelocityThreshold: Double
-
-    // --- [CONSTANTS]
-
-    public static let standard = Self()
-
-    // --- [INITIALIZATION]
 
     public init(
         edges: Set<DisplayDirection> = Set(DisplayDirection.allCases), snapThreshold: Double = 2, cornerFraction: Double = 1.0 / 3.0, centerHysteresis: ClosedRange<Double> = 0.45...0.55,
@@ -99,16 +71,12 @@ public struct EdgeSnapPolicy: Hashable, Codable, Sendable {
 }
 
 public struct EdgeSnapState: Hashable, Sendable {
-    // --- [PROPERTIES]
-
     public let displayID: DisplayFrame.ID
     public let region: CGRect
     public let previewFrame: CGRect
     public let activeEdge: DisplayDirection
 
     public var action: WindowAction { .region(rect: region) }
-
-    // --- [OPERATIONS]
 
     public static func resolve(
         cursor: CGPoint, on display: DisplayFrame, mode: SnapMode = .edgeAndCorner, velocity: CGVector = .zero, otherDisplays: [DisplayFrame] = [], previous: Self? = nil,
@@ -158,6 +126,20 @@ public struct EdgeSnapState: Hashable, Sendable {
             }
         return detected.flatMap { region, edge in
             WindowPlacement.resolve(.region(rect: region), in: usable).map { placement in Self(displayID: display.id, region: region, previewFrame: placement.frame, activeEdge: edge) }
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension DisplayDirection {
+    fileprivate var snapRegions: (low: CGRect, high: CGRect, third: CGRect, side: CGRect) {
+        let quadrant = { (column: Int, row: Int) in WindowPlacement.gridRegion(columns: 2, rows: 2, column: column, row: row) }
+        return switch self {
+        case .left: (quadrant(0, 0), quadrant(0, 1), WindowPlacement.leftThird, WindowPlacement.leftHalf)
+        case .right: (quadrant(1, 0), quadrant(1, 1), WindowPlacement.rightThird, WindowPlacement.rightHalf)
+        case .up: (quadrant(0, 0), quadrant(1, 0), WindowPlacement.gridRegion(columns: 1, rows: 3, column: 0, row: 0), WindowPlacement.maximize)
+        case .down: (quadrant(0, 1), quadrant(1, 1), WindowPlacement.gridRegion(columns: 1, rows: 3, column: 0, row: 2), WindowPlacement.bottomHalf)
         }
     }
 }

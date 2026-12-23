@@ -35,8 +35,6 @@ internal enum ProceduralFunction: String, EffectFunction {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public enum FieldEffect: DrawnEffect {
     public enum GridPattern: Hashable, CaseIterable, Sendable {
         case grid
@@ -62,10 +60,6 @@ public enum FieldEffect: DrawnEffect {
         speed: CGFloat = 0.35, accentStrength: CGFloat = 0.45, center: UnitPoint = UnitPoint(x: 0.5, y: 0.35), falloff: CGFloat = 3.2, cloudSize: CGFloat = 0.43, opacity: CGFloat = 0.65,
         seed: UInt32 = 1)
     case starfield(Starfield = .init())
-
-    public static let starCluster = Self.starfield(
-        .init(stars: Scatter(spacing: 1.0 / 165, size: 0.001, density: Varying(1, follows: .clusters(), least: 0.05), brightness: -5.5, levels: 7, growth: 0.12, rise: 1.3)))
-    public static let flight = Self.starfield(.init(flight: 0.7, shutter: 0.08))
     case mist(
         density: CGFloat = 0.68, cloudSize: CGFloat = 0.6 * 16 / 9, speed: CGFloat = 0.12, tint: Color = Color(.sRGBLinear, red: 0.88, green: 0.92, blue: 0.97), bank: Coverage = .whole,
         octaves: Double = 5, seed: UInt32 = 0)
@@ -90,6 +84,10 @@ public enum FieldEffect: DrawnEffect {
     case reactionDiffusion(
         spots: Scatter = Scatter(spacing: 1.0 / 6, size: 0.03, density: 1, seed: 15), feedRate: Varying = 0.055, killRate: Varying = 0.062, diffusionA: CGFloat = 1, diffusionB: CGFloat = 0.5,
         opacity: CGFloat = 0.75, primaryColor: Color? = nil, secondaryColor: Color? = nil, cells: Int = 256, rate: Double = 51)
+
+    public static let starCluster = Self.starfield(
+        .init(stars: Scatter(spacing: 1.0 / 165, size: 0.001, density: Varying(1, follows: .clusters(), least: 0.05), brightness: -5.5, levels: 7, growth: 0.12, rise: 1.3)))
+    public static let flight = Self.starfield(.init(flight: 0.7, shutter: 0.08))
 
     public var drivers: EffectDriver {
         switch self {
@@ -118,6 +116,8 @@ public enum FieldEffect: DrawnEffect {
         default: []
         }
     }
+
+    // --- [DRAWING]
 
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         switch self {
@@ -204,6 +204,8 @@ public enum FieldEffect: DrawnEffect {
         case .reactionDiffusion: return .unchanged
         }
     }
+
+    // --- [ENCODING]
 
     public func encode(source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError)
     {
@@ -304,6 +306,8 @@ public enum FieldEffect: DrawnEffect {
 
 extension FieldEffect {
     public struct Lightning: Equatable, Sendable {
+        public static let branchy = Self(jitter: 0.22, roughness: 0.65, branches: 15, branchChance: 0.65, spread: .radians(0.74))
+
         public var start: UnitPoint
         public var end: UnitPoint
         public var thickness: Float
@@ -354,8 +358,6 @@ extension FieldEffect {
             self.glowColor = glowColor
             self.seed = seed
         }
-
-        public static let branchy = Self(jitter: 0.22, roughness: 0.65, branches: 15, branchChance: 0.65, spread: .radians(0.74))
 
         fileprivate func colors(in context: EffectContext) -> [SIMD4<Float>] { [context.resolveColor(coreColor, fallback: \.primaryInk), context.resolveColor(glowColor, fallback: \.accent)] }
 
@@ -421,6 +423,8 @@ extension FieldEffect {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension NoiseSourceParameters {
     static func field(octaves: Double, scale: CGFloat = 1, evolution: Double = 0, roughness: Float = 0.5) -> Self {

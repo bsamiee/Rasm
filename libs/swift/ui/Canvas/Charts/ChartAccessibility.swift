@@ -2,7 +2,7 @@ internal import Accessibility
 internal import Foundation
 internal import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct ChartAccessibilityProjection: AXChartDescriptorRepresentable {
     enum XAxis: Sendable {

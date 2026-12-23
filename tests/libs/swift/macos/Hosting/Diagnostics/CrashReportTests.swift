@@ -7,7 +7,7 @@ internal import Testing
 
 @testable internal import Hosting
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private let spellings: [(captured: String, launched: String, capture: Date, launch: Date)] = [
     (
@@ -16,7 +16,7 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
     ), (captured: "2026-11-29 19:27:34 -0600", launched: "2026-11-28 21:53:37 -0600", capture: Date(timeIntervalSince1970: 1_796_002_054), launch: Date(timeIntervalSince1970: 1_795_924_417))
 ]
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryDirectory, .timeLimit(.minutes(1))) struct CrashReportTests {
     let folder: URL

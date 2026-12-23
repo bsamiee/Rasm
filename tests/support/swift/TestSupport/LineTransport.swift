@@ -1,7 +1,7 @@
 package import Foundation
 internal import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package struct LineTransport: Sendable {
     package let lines: AsyncThrowingStream<Data, any Error>

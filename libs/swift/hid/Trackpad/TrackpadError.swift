@@ -1,7 +1,7 @@
 public import CasePaths
 public import Encoding
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @ErrorStorage public struct TrackpadError: DomainError, Equatable {
     @CasePathable @ErrorReason public enum Reason: Equatable {

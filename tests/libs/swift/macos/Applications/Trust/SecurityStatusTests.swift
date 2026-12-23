@@ -10,14 +10,14 @@ import Testing
 
 @testable import Applications
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private let mappedStatusCases: [(status: OSStatus, expected: ApplicationError.Reason)] = [
     (errSecItemNotFound, .itemNotFound), (errSecDuplicateItem, .duplicateItem), (errSecAuthFailed, .authenticationFailed), (errSecUserCanceled, .userCanceled),
     (errSecInteractionNotAllowed, .interactionNotAllowed), (errSecCSStaticCodeNotFound, .security(SecurityStatus(errSecCSStaticCodeNotFound), nil))
 ]
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct SecurityStatusTests {
     @Test(arguments: mappedStatusCases) func securityStatusMapsIntoSpecificReason(status: OSStatus, expected: ApplicationError.Reason) {

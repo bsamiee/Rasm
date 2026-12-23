@@ -2,7 +2,7 @@ public import CoreGraphics
 internal import Pointer
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct MarqueeState<ID: Hashable & Sendable>: Equatable, Sendable {
     public let origin: CGPoint
@@ -40,30 +40,6 @@ public struct MarqueeState<ID: Hashable & Sendable>: Equatable, Sendable {
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension View {
-    public func marqueeSelection<ID: Hashable & Sendable>(
-        selection: Binding<Set<ID>>, itemFrames: @escaping @MainActor () -> [(id: ID, frame: CGRect)], coordinateSpace: some CoordinateSpaceProtocol = .local, minimumDistance: CGFloat = 3,
-        isEnabled: Bool = true, shouldBegin: (@MainActor (CGPoint) -> Bool)? = nil
-    ) -> some View {
-        modifier(
-            MarqueeSelectionModifier(
-                selection: selection, source: .frames(itemFrames), coordinateSpace: coordinateSpace, minimumDistance: minimumDistance, isEnabled: isEnabled, shouldBegin: shouldBegin))
-    }
-
-    public func marqueeSelection<ID: Hashable & Sendable>(
-        selection: Binding<Set<ID>>, spatialIndex: @escaping @MainActor () -> SpatialIndex<ID>, isSelectable: @escaping @MainActor (SpatialEntry<ID>) -> Bool = { _ in true },
-        coordinateSpace: some CoordinateSpaceProtocol = .local, minimumDistance: CGFloat = 3, isEnabled: Bool = true, shouldBegin: (@MainActor (CGPoint) -> Bool)? = nil
-    ) -> some View {
-        modifier(
-            MarqueeSelectionModifier(
-                selection: selection, source: .index(spatialIndex, isSelectable), coordinateSpace: coordinateSpace, minimumDistance: minimumDistance, isEnabled: isEnabled, shouldBegin: shouldBegin))
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct MarqueeSelectionModifier<ID: Hashable & Sendable, Space: CoordinateSpaceProtocol>: ViewModifier {
     enum Source {
@@ -154,5 +130,27 @@ private struct MarqueeSelectionModifier<ID: Hashable & Sendable, Space: Coordina
                 }
             return state.resolvedSelection(in: index)
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension View {
+    public func marqueeSelection<ID: Hashable & Sendable>(
+        selection: Binding<Set<ID>>, itemFrames: @escaping @MainActor () -> [(id: ID, frame: CGRect)], coordinateSpace: some CoordinateSpaceProtocol = .local, minimumDistance: CGFloat = 3,
+        isEnabled: Bool = true, shouldBegin: (@MainActor (CGPoint) -> Bool)? = nil
+    ) -> some View {
+        modifier(
+            MarqueeSelectionModifier(
+                selection: selection, source: .frames(itemFrames), coordinateSpace: coordinateSpace, minimumDistance: minimumDistance, isEnabled: isEnabled, shouldBegin: shouldBegin))
+    }
+
+    public func marqueeSelection<ID: Hashable & Sendable>(
+        selection: Binding<Set<ID>>, spatialIndex: @escaping @MainActor () -> SpatialIndex<ID>, isSelectable: @escaping @MainActor (SpatialEntry<ID>) -> Bool = { _ in true },
+        coordinateSpace: some CoordinateSpaceProtocol = .local, minimumDistance: CGFloat = 3, isEnabled: Bool = true, shouldBegin: (@MainActor (CGPoint) -> Bool)? = nil
+    ) -> some View {
+        modifier(
+            MarqueeSelectionModifier(
+                selection: selection, source: .index(spatialIndex, isSelectable), coordinateSpace: coordinateSpace, minimumDistance: minimumDistance, isEnabled: isEnabled, shouldBegin: shouldBegin))
     }
 }

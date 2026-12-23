@@ -11,8 +11,6 @@ public enum WorkbenchTabKind: String, Codable, Sendable {
     case preview
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct WorkbenchTab<Document: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let document: Document
@@ -28,8 +26,6 @@ public struct WorkbenchTab<Document: Hashable & Sendable>: Identifiable, Equatab
 extension WorkbenchTab: Codable where Document: Codable {}
 
 public struct WorkbenchTabGroup<Document: Hashable & Sendable>: Equatable, Sendable {
-    // --- [STATE]
-
     private let entries: OrderedDictionary<UUID, WorkbenchTab<Document>>
     private let history: NavigationHistory<UUID>
 
@@ -52,8 +48,6 @@ public struct WorkbenchTabGroup<Document: Hashable & Sendable>: Equatable, Senda
     public var tabs: [WorkbenchTab<Document>] { Array(entries.values) }
     public var selected: WorkbenchTab<Document>? { history.path.last.flatMap { entries[$0] } }
     public subscript(id: UUID) -> WorkbenchTab<Document>? { entries[id] }
-
-    // --- [TRANSITIONS]
 
     public func selecting(_ id: UUID) -> Self { entries[id] == nil || selected?.id == id ? self : Self(entries: entries, history: history.replacingPath(history.path + [id])) }
 
@@ -126,8 +120,6 @@ extension WorkbenchTabGroup: Codable where Document: Codable {
 }
 
 public struct WorkbenchTabLayout<Pane: Hashable & Sendable, Document: Hashable & Sendable>: Equatable, Sendable {
-    // --- [STATE]
-
     public enum Destination: Sendable {
         case group(Pane, before: UUID? = nil)
         case split(Pane, beside: Pane, placement: SplitPlacement)
@@ -150,8 +142,6 @@ public struct WorkbenchTabLayout<Pane: Hashable & Sendable, Document: Hashable &
         self.window = window.replacingTree(window.tree.retaining { groups[$0] != nil })
         self.groups = groups
     }
-
-    // --- [TRANSITIONS]
 
     public func replacingWindow(_ update: WorkbenchWindowState<Pane>) -> Self { Self(admitted: update, groups: groups) }
 

@@ -5,7 +5,7 @@ internal import Interface
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private struct SurfaceBlurStage {
     enum Kernel: String {
@@ -59,6 +59,8 @@ private struct SurfaceBlurRecipe {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension BlurEffect {
     public enum Source: Sendable {
         case texture(any MTLTexture, colorSpace: PixelColorSpace? = nil, pixelExtent: CGRect? = nil)
@@ -85,8 +87,6 @@ extension BlurEffect {
         _ = try await submission.completion()
         return PreparedSource(revision: revision, texture: pyramid.texture, colorSpace: colorSpace.linear)
     }
-
-    // --- [SURFACES]
 
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph

@@ -19,12 +19,6 @@ public enum OverlayPanelExposure: Equatable, Sendable {
     }
 }
 
-public enum OverlayInstallation: Equatable, Hashable, Sendable {
-    case pending
-    case installed
-    case detached
-}
-
 public enum OverlayEvent: Equatable, Sendable {
     case submit(OverlayRequestState, now: OverlayInstant)
     case install(id: UUID, mountID: UUID, now: OverlayInstant)
@@ -83,7 +77,10 @@ public enum OverlayEffect: Equatable, Sendable {
     case publishEvent(OverlayControllerEvent)
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+private struct OverlayRoute: Hashable, Sendable {
+    let lane: OverlayLane
+    let parentID: UUID?
+}
 
 public struct OverlayRequestState: Identifiable, Equatable, Sendable {
     public let id: UUID
@@ -139,6 +136,8 @@ public struct OverlayRequestState: Identifiable, Equatable, Sendable {
         self.entranceDisablesAnimations = entranceDisablesAnimations
     }
 
+    fileprivate var route: OverlayRoute { OverlayRoute(lane: lane, parentID: parentID) }
+
     public func isOrderedBefore(_ other: Self, order: OverlayDisplayOrder) -> Bool {
         switch order {
         case .fifo: position < other.position
@@ -146,8 +145,12 @@ public struct OverlayRequestState: Identifiable, Equatable, Sendable {
         case .priority: priority == other.priority ? position < other.position : priority > other.priority
         }
     }
+}
 
-    fileprivate var route: OverlayRoute { OverlayRoute(lane: lane, parentID: parentID) }
+public enum OverlayInstallation: Equatable, Hashable, Sendable {
+    case pending
+    case installed
+    case detached
 }
 
 private enum OverlayBudget: Equatable, Sendable {
@@ -177,11 +180,6 @@ private enum OverlayBudget: Equatable, Sendable {
     }
 }
 
-private struct OverlayRoute: Hashable, Sendable {
-    let lane: OverlayLane
-    let parentID: UUID?
-}
-
 public struct OverlaySlotEntry: Identifiable, Equatable, Sendable {
     fileprivate struct Veto: Equatable, Sendable {
         var wasPresented: Bool
@@ -202,13 +200,6 @@ public struct OverlaySlotEntry: Identifiable, Equatable, Sendable {
     fileprivate var veto: Veto?
     fileprivate(set) var closeRequest: OverlayCloseReason?
 
-    public var id: UUID { request.id }
-    public var isInstalled: Bool { installation == .installed }
-    public var entranceDisablesAnimations: Bool { request.entranceDisablesAnimations }
-    var needsEntranceCompletion: Bool { phase == .presenting || veto?.wasPresented == false }
-
-    fileprivate var acceptsDismissal: Bool { phase.isLive && isInstalled && request.interaction.acceptsInput && request.allowsInteractiveDismissal }
-
     public init(request: OverlayRequestState, phase: OverlayLifecyclePhase = .presenting) {
         self.request = request
         self.phase = phase
@@ -216,6 +207,13 @@ public struct OverlaySlotEntry: Identifiable, Equatable, Sendable {
         self.timeout = request.timeout.map(OverlayBudget.paused)
         self.pendingAnnouncement = request.announcement
     }
+
+    public var id: UUID { request.id }
+    public var isInstalled: Bool { installation == .installed }
+    public var entranceDisablesAnimations: Bool { request.entranceDisablesAnimations }
+    var needsEntranceCompletion: Bool { phase == .presenting || veto?.wasPresented == false }
+
+    fileprivate var acceptsDismissal: Bool { phase.isLive && isInstalled && request.interaction.acceptsInput && request.allowsInteractiveDismissal }
 }
 
 public struct OverlayLeaseRecord: Identifiable, Equatable, Hashable, Sendable {

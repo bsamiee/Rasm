@@ -3,7 +3,7 @@ public import EffectsLayout
 public import Rendering
 internal import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SeriesSamples: Sendable {
     public let buffer: any MTLBuffer
@@ -70,6 +70,8 @@ public struct PlotRegion: Sendable {
 
     fileprivate var packed: SIMD4<Float> { SIMD4(minimum.x, minimum.y, extent.x, extent.y) }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum ChartVisualization: Sendable {
     public struct DensityGrid: Sendable {
@@ -163,8 +165,6 @@ public enum ChartVisualization: Sendable {
         }
     }
 
-    // --- [SERIES]
-
     public static func line(
         _ samples: SeriesSamples, into target: any MTLTexture, values: ClosedRange<Float>, color: SIMD4<Float>, width: Float, fill: VisualizationRamp, range: Range<Int>? = nil, baseline: Float = 0,
         fillOpacity: Float = 1, load: MTLLoadAction = .load
@@ -204,8 +204,6 @@ public enum ChartVisualization: Sendable {
                 library: .bundle(EffectLibrary.bundle), fragmentBindings: Pass.bindings(buffers: [.buffer(columns), .value(uniforms), .value(count)]))
         }
     }
-
-    // --- [DISTRIBUTIONS]
 
     public static func density(
         _ points: any MTLBuffer, count: Int, into target: any MTLTexture, grid: DensityGrid, viewport: PlotRegion, ramp: VisualizationRamp, referenceCount: Float, scale: DensityScale = .logarithmic,
@@ -254,8 +252,6 @@ public enum ChartVisualization: Sendable {
             }()
         }
     }
-
-    // --- [HIERARCHIES]
 
     public static func treemap(
         _ roots: [TreemapNode], into target: any MTLTexture, height: Float, attenuation: Float, light: SIMD3<Float>, ambient: Float = 0.3, inset: Float = 0, load: MTLLoadAction = .load,

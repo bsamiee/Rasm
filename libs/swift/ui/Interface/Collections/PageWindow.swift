@@ -2,7 +2,7 @@ internal import Algorithms
 internal import Foundation
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct PageWindow {
     let page: Int
@@ -20,23 +20,6 @@ struct PageWindow {
         itemIndices = start..<(start + min(size, count - start))
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension AnyLayout { init(along axis: Axis, spacing: CGFloat) { self = axis == .horizontal ? Self(HStackLayout(spacing: spacing)) : Self(VStackLayout(spacing: spacing)) } }
-
-extension View {
-    func correcting<Value: Equatable>(_ value: Binding<Value>, to valid: Value) -> some View {
-        onChange(of: value.wrappedValue == valid ? nil : valid, initial: true) { _, correction in
-            switch correction {
-            case let corrected?: value.wrappedValue = corrected
-            case nil: break
-            }
-        }
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct Pagination: View {
     @Binding private var page: Int
@@ -158,6 +141,21 @@ public struct PageIndicator: View {
                     ).accessibilityAddTraits(number == current ? .isSelected : [])
                 }
             }.accessibilityElement(children: .contain)
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension AnyLayout { init(along axis: Axis, spacing: CGFloat) { self = axis == .horizontal ? Self(HStackLayout(spacing: spacing)) : Self(VStackLayout(spacing: spacing)) } }
+
+extension View {
+    func correcting<Value: Equatable>(_ value: Binding<Value>, to valid: Value) -> some View {
+        onChange(of: value.wrappedValue == valid ? nil : valid, initial: true) { _, correction in
+            switch correction {
+            case let corrected?: value.wrappedValue = corrected
+            case nil: break
+            }
         }
     }
 }

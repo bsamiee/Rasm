@@ -7,7 +7,7 @@ internal import WindowServer
 
 @testable internal import Automation
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private let owner: pid_t = 10
 private let target: pid_t = 20
@@ -22,6 +22,11 @@ private let dragged = WindowRecord(id: 4, ownerPID: target, bounds: CGRect(x: 30
 private let resized = WindowRecord(id: 4, ownerPID: target, bounds: CGRect(x: 300, y: 220, width: 640, height: 480))
 private let resting = [document, palette, inspector, canvas, backdrop]
 private let risen = [canvas, document, palette, inspector, backdrop]
+
+private func standing(_ stack: [WindowRecord], front: pid_t = owner, keyFocus: pid_t = owner, pointer: CGPoint? = CGPoint(x: 500, y: 400), motion: UInt32 = 7) -> Standing {
+    Standing(pointer: .init(locating: { pointer }, counting: { motion }), front: front, keyFocus: keyFocus, stack: stack)
+}
+
 private let covers: [(before: Standing, after: Standing, covered: Set<CGWindowID>, raises: [CGWindowID])] = [
     (standing(resting), standing(resting), [], []), (standing(resting), standing(risen), [1, 3], [3, 2, 1]),
     (standing(resting), standing([document, palette, canvas, inspector, backdrop]), [3], [3, 2, 1]),
@@ -45,11 +50,7 @@ private let settlings: [(reads: [(read: Result<Standing, AutomationError>, last:
     ([(.success(standing(risen)), false), (.success(standing(risen)), true)], false)
 ]
 
-private func standing(_ stack: [WindowRecord], front: pid_t = owner, keyFocus: pid_t = owner, pointer: CGPoint? = CGPoint(x: 500, y: 400), motion: UInt32 = 7) -> Standing {
-    Standing(pointer: .init(locating: { pointer }, counting: { motion }), front: front, keyFocus: keyFocus, stack: stack)
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct StandingTests {
     @Test(arguments: covers) func raisesBottomFirstEveryWindowThatStoodAboveTheLowestWindowATargetWindowCameToCover(before: Standing, after: Standing, covered: Set<CGWindowID>, raises: [CGWindowID]) {

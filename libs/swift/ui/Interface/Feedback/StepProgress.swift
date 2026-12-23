@@ -30,8 +30,6 @@ public enum StepProgressLayout: Hashable, Sendable {
     case horizontal
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct StepProgressMetrics: Equatable, Hashable, Sendable {
     public static let standard = Self()
 
@@ -45,12 +43,6 @@ public struct StepProgressMetrics: Equatable, Hashable, Sendable {
         self.connectorGap = connectorGap.flatMap { value in value.isFinite && value >= 0 ? value : nil }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var stepProgressMetrics: StepProgressMetrics = .standard }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: View where Steps.Element: Identifiable {
     private let steps: Steps
@@ -81,6 +73,10 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
         self.content = content
     }
 
+    private var markSize: CGFloat { metrics.markSize ?? (theme.typography.font(for: MeterStyle.labelRole(for: controlSize)).resolve(in: fontContext).pointSize + 2 * theme.spacing.xxs) }
+
+    private var connectorThickness: CGFloat { metrics.connectorWidth ?? hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast) }
+
     public var body: some View {
         Group {
             switch (layout, dynamicTypeSize.isAccessibilitySize) {
@@ -99,19 +95,6 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
     private func timeline(timePlacement: StepTimePlacement) -> some View {
         LazyVStack(alignment: .leading, spacing: 0) { ForEach(steps.enumerated(), id: \.element.id) { offset, step in row(step, timePlacement: timePlacement, offset: offset) } }
     }
-
-    private var markSize: CGFloat { metrics.markSize ?? (theme.typography.font(for: MeterStyle.labelRole(for: controlSize)).resolve(in: fontContext).pointSize + 2 * theme.spacing.xxs) }
-
-    private var connectorThickness: CGFloat { metrics.connectorWidth ?? hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast) }
-
-    private func mark(_ status: StepStatus, for step: Steps.Element) -> some View {
-        let traits = status.traits
-        let size = markSize
-        let image = differentiateWithoutColor ? nil : artwork(step)
-        return (image ?? Image(systemName: traits.symbol)).resizable().scaledToFit().foregroundStyle(theme.colors[traits.role]).frame(width: size, height: size).accessibilityHidden(true)
-    }
-
-    private func stamp(_ step: Steps.Element, role: Typography.Role = .caption) -> Text? { time(step)?.font(theme.typography.font(for: role)).foregroundStyle(theme.colors.secondary) }
 
     private func row(_ step: Steps.Element, timePlacement: StepTimePlacement, offset: Int) -> some View {
         let state = status(step)
@@ -154,6 +137,15 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
         }.accessibilityElement(children: .combine).accessibilityValue(readout(of: state, at: offset))
     }
 
+    private func mark(_ status: StepStatus, for step: Steps.Element) -> some View {
+        let traits = status.traits
+        let size = markSize
+        let image = differentiateWithoutColor ? nil : artwork(step)
+        return (image ?? Image(systemName: traits.symbol)).resizable().scaledToFit().foregroundStyle(theme.colors[traits.role]).frame(width: size, height: size).accessibilityHidden(true)
+    }
+
+    private func stamp(_ step: Steps.Element, role: Typography.Role = .caption) -> Text? { time(step)?.font(theme.typography.font(for: role)).foregroundStyle(theme.colors.secondary) }
+
     private func connection(at offset: Int) -> Palette.Role { (offset >= 0 && status(steps[steps.index(steps.startIndex, offsetBy: offset)]) == .complete) ? .success : .border }
 
     private func readout(of status: StepStatus, at offset: Int) -> Text {
@@ -161,3 +153,7 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
         return Text("\(position): \(Text(status.traits.label))", bundle: .module)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var stepProgressMetrics: StepProgressMetrics = .standard }

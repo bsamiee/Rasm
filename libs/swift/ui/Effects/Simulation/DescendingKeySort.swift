@@ -2,7 +2,7 @@ internal import EffectsLayout
 internal import Metal
 internal import Rendering
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum DescendingKeySort: Sendable {
     case blocks
@@ -11,8 +11,6 @@ internal enum DescendingKeySort: Sendable {
     private static let blockStages = Int(shader_key_block_stages)
     static let exchanges = (1...4).map { Self.exchange(bits: $0) }
 
-    static func paddedLength(for count: Int) -> Int { 1 << max(blockStages, Int.bitWidth - (max(1, count) - 1).leadingZeroBitCount) }
-
     internal var function: String {
         switch self {
         case .blocks: "descending_key_blocks"
@@ -20,7 +18,7 @@ internal enum DescendingKeySort: Sendable {
         }
     }
 
-    // --- [ENCODING]
+    static func paddedLength(for count: Int) -> Int { 1 << max(blockStages, Int.bitWidth - (max(1, count) - 1).leadingZeroBitCount) }
 
     internal static func passes(_ keys: any MTLBuffer, length: Int, runs: Int = 1, encoded: (Self, [Pass.Argument], Pass.Grid) -> Pass) -> [Pass] {
         func pass(_ kernel: Self, _ stage: Int, _ step: Int) -> Pass {

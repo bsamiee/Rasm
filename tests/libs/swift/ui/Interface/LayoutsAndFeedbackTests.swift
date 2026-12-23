@@ -10,7 +10,7 @@ internal import Testing
 
 @testable internal import Interface
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private final class AppearanceSampleView: NSView {
     override var isFlipped: Bool { true }
@@ -34,9 +34,12 @@ private struct AppearanceSample: View {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct LayoutsAndFeedbackTests {
+
+    // --- [LAYOUT]
+
     @MainActor @Test(arguments: [(CGFloat(248), CGFloat(24)), (247, 52)]) func layoutThatFitsChangesOrientationAtItsMinimumWidth(width: CGFloat, height: CGFloat) {
         let adaptive = LayoutThatFits(in: .horizontal, HStackLayout(spacing: 8), VStackLayout(alignment: .leading, spacing: 4)) {
             Color.clear.frame(width: 120, height: 24)
@@ -46,6 +49,38 @@ struct LayoutsAndFeedbackTests {
         let host = ViewRendering().host(adaptive.frame(width: width))
         expectNoDifference(host.bounds.size, CGSize(width: width, height: height))
     }
+
+    @MainActor @Test func alignedColumnsShareWidthsAcrossIndependentRows() {
+        var starts: [CGFloat: CGFloat] = [:]
+        let grid = VStack(alignment: .leading, spacing: 6) {
+            ForEach([CGFloat(32), 80], id: \.self) { width in
+                HStack(spacing: 12) {
+                    Color.clear.frame(width: width, height: 16).alignedColumn(0)
+                    Color.clear.frame(width: 20, height: 16).onGeometryChange(for: CGFloat.self) { geometry in
+                        geometry.frame(in: .named("grid")).minX
+                    } action: { position in
+                        starts[width] = position
+                    }.alignedColumn(1, sizing: .flexible)
+                }
+            }
+        }.alignedColumnGroup().coordinateSpace(.named("grid"))
+
+        let host = ViewRendering().host(grid, size: CGSize(width: 320, height: 80))
+        withExtendedLifetime(host) { expectNoDifference(starts, [32: 92, 80: 92]) }
+    }
+
+    @Test func verticalTextMetricsUseTheFontCapHeightAndSnapToDisplayPixels() {
+        let font = CTFontCreateWithName("Helvetica" as CFString, 14, nil)
+        let capHeight = VerticalTextMetrics.capHeight(of: font)
+        expectNoDifference(capHeight, CTFontGetCapHeight(font))
+
+        expectNoDifference(VerticalTextMetrics.snappedToPixel(10.3, pixelLength: 0.5), 10.5)
+        expectNoDifference(VerticalTextMetrics.snappedToPixel(10.2, pixelLength: 0.5), 10.0)
+        expectNoDifference(VerticalTextMetrics.snappedToPixel(10.6, pixelLength: 1.0), 11.0)
+        expectNoDifference(VerticalTextMetrics.snappedToPixel(7.25, pixelLength: 0), 7.25)
+    }
+
+    // --- [CAPTURE]
 
     @MainActor @Test(arguments: [ColorScheme.light, .dark]) func appKitCapturePreservesFlippedBoundsAppearanceAndTransparency(scheme: ColorScheme) throws {
         let size = CGSize(width: 17.25, height: 11.5)
@@ -122,35 +157,7 @@ struct LayoutsAndFeedbackTests {
         #expect(throws: error) { try renderer.image(of: NSView(frame: bounds)) }
     }
 
-    @MainActor @Test func alignedColumnsShareWidthsAcrossIndependentRows() {
-        var starts: [CGFloat: CGFloat] = [:]
-        let grid = VStack(alignment: .leading, spacing: 6) {
-            ForEach([CGFloat(32), 80], id: \.self) { width in
-                HStack(spacing: 12) {
-                    Color.clear.frame(width: width, height: 16).alignedColumn(0)
-                    Color.clear.frame(width: 20, height: 16).onGeometryChange(for: CGFloat.self) { geometry in
-                        geometry.frame(in: .named("grid")).minX
-                    } action: { position in
-                        starts[width] = position
-                    }.alignedColumn(1, sizing: .flexible)
-                }
-            }
-        }.alignedColumnGroup().coordinateSpace(.named("grid"))
-
-        let host = ViewRendering().host(grid, size: CGSize(width: 320, height: 80))
-        withExtendedLifetime(host) { expectNoDifference(starts, [32: 92, 80: 92]) }
-    }
-
-    @Test func verticalTextMetricsUseTheFontCapHeightAndSnapToDisplayPixels() {
-        let font = CTFontCreateWithName("Helvetica" as CFString, 14, nil)
-        let capHeight = VerticalTextMetrics.capHeight(of: font)
-        expectNoDifference(capHeight, CTFontGetCapHeight(font))
-
-        expectNoDifference(VerticalTextMetrics.snappedToPixel(10.3, pixelLength: 0.5), 10.5)
-        expectNoDifference(VerticalTextMetrics.snappedToPixel(10.2, pixelLength: 0.5), 10.0)
-        expectNoDifference(VerticalTextMetrics.snappedToPixel(10.6, pixelLength: 1.0), 11.0)
-        expectNoDifference(VerticalTextMetrics.snappedToPixel(7.25, pixelLength: 0), 7.25)
-    }
+    // --- [FEEDBACK]
 
     @Test func meterReadingKeepsSegmentBoundariesAndClampsToCapacity() {
         let under = MeterReading(values: [25, 50], capacity: 100)

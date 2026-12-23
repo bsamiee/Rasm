@@ -1,10 +1,8 @@
 public import SwiftUI
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct LayoutThatFits: Layout {
-    // --- [CACHE]
-
     fileprivate final class Candidates: Sendable {
         let layouts: [AnyLayout]
 
@@ -23,11 +21,8 @@ public struct LayoutThatFits: Layout {
         let size: CGSize
     }
 
-    // --- [CANDIDATES]
-
     private let axes: Axis.Set
     private let candidates: Candidates
-    private var layouts: [AnyLayout] { candidates.layouts }
 
     public init(_ layouts: [AnyLayout], in axes: Axis.Set = [.horizontal, .vertical]) {
         self.axes = axes
@@ -42,7 +37,7 @@ public struct LayoutThatFits: Layout {
         self.init(collected, in: axes)
     }
 
-    // --- [LAYOUT]
+    private var layouts: [AnyLayout] { candidates.layouts }
 
     public func makeCache(subviews: Subviews) -> CacheData { CacheData(candidates: candidates, layoutCaches: layouts.map { layout in layout.makeCache(subviews: subviews) }) }
 
@@ -79,8 +74,6 @@ public struct LayoutThatFits: Layout {
         cache = cache.candidates === candidates ? cache : makeCache(subviews: subviews)
         return layouts.indices.reduce(.zero) { spacing, index in spacing.union(layouts[index].spacing(subviews: subviews, cache: &cache.layoutCaches[index])) }
     }
-
-    // --- [SELECTION]
 
     private func withSelectedLayout<Result>(for proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData, fallback: Result, body: (AnyLayout, inout AnyLayout.Cache) -> Result) -> Result
     {

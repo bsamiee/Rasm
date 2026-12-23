@@ -16,8 +16,6 @@ public enum AccessibilityCall: Sendable {
     case action
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
 @ErrorStorage(AXError.self, value: \.rawValue) public struct AccessibilityStatus: StatusCode {
     public var name: String {
         switch code {

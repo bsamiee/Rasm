@@ -10,6 +10,8 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [STYLES]
+
 public enum ZoneAppearance: String, CaseIterable, Codable, Sendable {
     case system
     case glass
@@ -106,40 +108,6 @@ public enum WindowProxyMode: String, CaseIterable, Codable, Sendable {
     }
 }
 
-enum HUDShaderPass: Hashable, Sendable {
-    case radialMenu
-    case zoneQuad(appearance: ZoneAppearance?)
-    case zoneField(appearance: ZoneAppearance?)
-    case tilingGuide(kind: GuideKind?)
-    case focusBorder(style: FocusBorderStyle?, glowEnabled: Bool?)
-    case windowProxy(mode: WindowProxyMode, textured: Bool = true)
-
-    var entryPoints: (vertex: String, fragment: String) {
-        switch self {
-        case .radialMenu: ("window_control_radial_menu_vertex", "window_control_radial_menu_fragment")
-        case .zoneQuad: ("window_control_zone_quad_vertex", "window_control_zone_overlay_fragment")
-        case .zoneField: ("window_control_zone_field_vertex", "window_control_zone_field_fragment")
-        case .tilingGuide: ("window_control_tiling_guide_vertex", "window_control_tiling_guide_fragment")
-        case .focusBorder: ("window_control_focus_border_vertex", "window_control_focus_border_fragment")
-        case .windowProxy: ("window_control_window_proxy_vertex", "window_control_window_proxy_fragment")
-        }
-    }
-
-    var functionConstants: FunctionConstants {
-        let values: [Int: FunctionConstantValue?] =
-            switch self {
-            case .radialMenu: [:]
-            case .zoneQuad(let appearance), .zoneField(let appearance): [0: appearance.map { value in .uint32(value.shaderValue.rawValue) }]
-            case .tilingGuide(let kind): [1: kind.map { value in .uint32(value.rawValue) }]
-            case .focusBorder(let style, let glowEnabled): [0: style.map { value in .uint32(value.shaderValue.rawValue) }, 1: glowEnabled.map(FunctionConstantValue.bool)]
-            case .windowProxy(let mode, let textured): [0: .uint32(mode.shaderValue.rawValue), 1: .bool(textured)]
-            }
-        return FunctionConstants(values.compactMapValues(\.self))
-    }
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct OverlayLighting: Codable, Equatable, Sendable {
     public var angleDegrees: Float
     public var ambient: Float?
@@ -196,22 +164,45 @@ public struct WindowProxyStyle: Codable, Equatable, Sendable {
     }
 }
 
+// --- [PASSES]
+
+enum HUDShaderPass: Hashable, Sendable {
+    case radialMenu
+    case zoneQuad(appearance: ZoneAppearance?)
+    case zoneField(appearance: ZoneAppearance?)
+    case tilingGuide(kind: GuideKind?)
+    case focusBorder(style: FocusBorderStyle?, glowEnabled: Bool?)
+    case windowProxy(mode: WindowProxyMode, textured: Bool = true)
+
+    var entryPoints: (vertex: String, fragment: String) {
+        switch self {
+        case .radialMenu: ("window_control_radial_menu_vertex", "window_control_radial_menu_fragment")
+        case .zoneQuad: ("window_control_zone_quad_vertex", "window_control_zone_overlay_fragment")
+        case .zoneField: ("window_control_zone_field_vertex", "window_control_zone_field_fragment")
+        case .tilingGuide: ("window_control_tiling_guide_vertex", "window_control_tiling_guide_fragment")
+        case .focusBorder: ("window_control_focus_border_vertex", "window_control_focus_border_fragment")
+        case .windowProxy: ("window_control_window_proxy_vertex", "window_control_window_proxy_fragment")
+        }
+    }
+
+    var functionConstants: FunctionConstants {
+        let values: [Int: FunctionConstantValue?] =
+            switch self {
+            case .radialMenu: [:]
+            case .zoneQuad(let appearance), .zoneField(let appearance): [0: appearance.map { value in .uint32(value.shaderValue.rawValue) }]
+            case .tilingGuide(let kind): [1: kind.map { value in .uint32(value.rawValue) }]
+            case .focusBorder(let style, let glowEnabled): [0: style.map { value in .uint32(value.shaderValue.rawValue) }, 1: glowEnabled.map(FunctionConstantValue.bool)]
+            case .windowProxy(let mode, let textured): [0: .uint32(mode.shaderValue.rawValue), 1: .bool(textured)]
+            }
+        return FunctionConstants(values.compactMapValues(\.self))
+    }
+}
+
 struct HUDOverlayViewport {
     let size: CGSize
     let pixelScale: Float
 
     var abi: OverlayViewport { OverlayViewport(invSize: SIMD2(1 / Float(max(size.width, 1)), 1 / Float(max(size.height, 1))), pixelScale: pixelScale, invPixelScale: 1 / pixelScale) }
-}
-
-extension ZoneInstance {
-    init(
-        bounds: CGRect, fillColor: SIMD4<Float>, accentColor: SIMD4<Float>, borderColor: SIMD4<Float>, cornerRadii: BezelRadii = .uniform(BezelRadii.standardWindowCorner), borderWidth: Float = 1,
-        glowRadius: Float = 8, sensitivityHalo: Float = 0, haloWidth: Float = 1, progress: Float = 1, flags: ZoneFlags = .continuousCorners, shadowOffset: SIMD2<Float> = .zero
-    ) {
-        self.init(
-            bounds: bounds.overlayBounds, cornerRadii: cornerRadii.overlayRadii, fillColor: fillColor, accentColor: accentColor, borderColor: borderColor, borderWidth: borderWidth,
-            glowRadius: glowRadius, sensitivityHalo: sensitivityHalo, haloWidth: haloWidth, progress: progress, stateFlags: flags, shadowOffset: shadowOffset)
-    }
 }
 
 struct ZonePassInput {
@@ -339,6 +330,35 @@ enum HUDPass {
     }
 }
 
+struct HUDMetalCanvas: View {
+    var configuration = MetalSurfaceConfiguration(drawableAccess: .renderAttachment)
+    var cadence = EffectPass.Cadence.demand
+    var accent: AdaptiveColor?
+    var onPresentation: (@MainActor @Sendable () -> Void)?
+    let passes: @MainActor @Sendable (HUDOverlayViewport, EffectContext, EffectBudget) -> [HUDPass]
+
+    @Environment(\.themeAccent) private var inheritedAccent
+
+    var body: some View {
+        _ = HUDPipelineRegistry.shared.revision
+        return MetalSurface(configuration: configuration, cadence: cadence) { graph, drawable, drawableSize, _, context, budget throws(RenderingError) in
+            let viewport = HUDOverlayViewport(size: drawableSize.applying(CGAffineTransform(scaleX: context.pixelLength, y: context.pixelLength)), pixelScale: Float(1 / context.pixelLength))
+            try graph.hudPass(passes(viewport, context, budget), viewport: viewport, target: drawable.texture) {
+                switch onPresentation {
+                case let notify?:
+                    drawable.addPresentedHandler { presented in
+                        switch presented.presentedTime {
+                        case let time where time.isFinite && time > 0: Task { @MainActor in notify() }
+                        default: ()
+                        }
+                    }
+                case nil: ()
+                }
+            }
+        }.environment(\.themeAccent, accent ?? inheritedAccent)
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 func clampedHUDMetric<Metric: FloatingPoint>(_ value: Metric, minimum: Metric = 0) -> Metric { value.isFinite ? max(minimum, value) : minimum }
@@ -386,37 +406,17 @@ extension Collection {
     fileprivate func uniformValue<Value: Equatable>(of value: (Element) -> Value) -> Value? { first.map(value).flatMap { shared in allSatisfy { element in value(element) == shared } ? shared : nil } }
 }
 
+extension ZoneInstance {
+    init(
+        bounds: CGRect, fillColor: SIMD4<Float>, accentColor: SIMD4<Float>, borderColor: SIMD4<Float>, cornerRadii: BezelRadii = .uniform(BezelRadii.standardWindowCorner), borderWidth: Float = 1,
+        glowRadius: Float = 8, sensitivityHalo: Float = 0, haloWidth: Float = 1, progress: Float = 1, flags: ZoneFlags = .continuousCorners, shadowOffset: SIMD2<Float> = .zero
+    ) {
+        self.init(
+            bounds: bounds.overlayBounds, cornerRadii: cornerRadii.overlayRadii, fillColor: fillColor, accentColor: accentColor, borderColor: borderColor, borderWidth: borderWidth,
+            glowRadius: glowRadius, sensitivityHalo: sensitivityHalo, haloWidth: haloWidth, progress: progress, stateFlags: flags, shadowOffset: shadowOffset)
+    }
+}
+
 extension CGRect { var overlayBounds: SIMD4<Float> { SIMD4(Float(minX), Float(minY), Float(width), Float(height)) } }
 
 extension BezelRadii { var overlayRadii: SIMD4<Float> { SIMD4(Float(topLeading), Float(topTrailing), Float(bottomLeading), Float(bottomTrailing)) } }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-struct HUDMetalCanvas: View {
-    var configuration = MetalSurfaceConfiguration(drawableAccess: .renderAttachment)
-    var cadence = EffectPass.Cadence.demand
-    var accent: AdaptiveColor?
-    var onPresentation: (@MainActor @Sendable () -> Void)?
-    let passes: @MainActor @Sendable (HUDOverlayViewport, EffectContext, EffectBudget) -> [HUDPass]
-
-    var body: some View {
-        _ = HUDPipelineRegistry.shared.revision
-        return MetalSurface(configuration: configuration, cadence: cadence) { graph, drawable, drawableSize, _, context, budget throws(RenderingError) in
-            let viewport = HUDOverlayViewport(size: drawableSize.applying(CGAffineTransform(scaleX: context.pixelLength, y: context.pixelLength)), pixelScale: Float(1 / context.pixelLength))
-            try graph.hudPass(passes(viewport, context, budget), viewport: viewport, target: drawable.texture) {
-                switch onPresentation {
-                case let notify?:
-                    drawable.addPresentedHandler { presented in
-                        switch presented.presentedTime {
-                        case let time where time.isFinite && time > 0: Task { @MainActor in notify() }
-                        default: ()
-                        }
-                    }
-                case nil: ()
-                }
-            }
-        }.environment(\.themeAccent, accent ?? inheritedAccent)
-    }
-
-    @Environment(\.themeAccent) private var inheritedAccent
-}

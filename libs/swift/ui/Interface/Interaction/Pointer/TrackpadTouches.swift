@@ -5,7 +5,7 @@ internal import Desktop
 internal import Foundation
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct TrackpadTouchInput: Equatable, Sendable {
     public let id: Int
@@ -52,8 +52,6 @@ public struct TrackpadFrame: Equatable, Sendable {
     public let centroid: CGPoint
     public let origin: CGPoint
 
-    public var centroidDisplacement: CGFloat { hypot(centroid.x - origin.x, centroid.y - origin.y) }
-
     public init(deviceSize: CGSize, contacts: [TrackpadContact], centroid: CGPoint, origin: CGPoint, deviceID: Int? = nil) {
         self.deviceID = deviceID
         self.deviceSize = deviceSize
@@ -61,6 +59,8 @@ public struct TrackpadFrame: Equatable, Sendable {
         self.centroid = centroid
         self.origin = origin
     }
+
+    public var centroidDisplacement: CGFloat { hypot(centroid.x - origin.x, centroid.y - origin.y) }
 }
 
 public struct TrackpadTouchReducer: Equatable, Sendable {
@@ -121,14 +121,9 @@ private struct TrackpadIdentity: Hashable {
     func hash(into hasher: inout Hasher) { hasher.combine(value.hash) }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor private final class TrackpadContacts {
-    // --- [STATE]
-
     var onFrame: (@MainActor (TrackpadFrame?) -> Void)?
     var onTermination: (@MainActor (TrackpadTermination) -> Void)?
-    var currentFrame: TrackpadFrame? { reducer.current }
     var isEnabled = true { didSet { observe(window) } }
 
     private var reducer = TrackpadTouchReducer()
@@ -141,7 +136,9 @@ private struct TrackpadIdentity: Hashable {
     private weak var window: NSWindow?
     private var observation: WindowObservation?
 
-    // --- [LIFECYCLE]
+    var currentFrame: TrackpadFrame? { reducer.current }
+
+    // --- [WINDOW]
 
     func observe(_ window: NSWindow?) {
         self.window = window
@@ -163,22 +160,7 @@ private struct TrackpadIdentity: Hashable {
         }
     }
 
-    func snapshots() -> AsyncStream<TrackpadFrame?> { frames.stream(initial: [reducer.current], bufferingPolicy: .bufferingNewest(1)) }
-
-    func terminalEvents() -> AsyncStream<TrackpadTermination> { terminations.stream() }
-
-    func cancel() {
-        let frame = reducer.current
-        lastEvent = nil
-        touchIDs.removeAll()
-        reducer.reset()
-        switch frame {
-        case let previous?: publish(nil, termination: .cancelled(previous))
-        case nil: break
-        }
-    }
-
-    // --- [EVENTS]
+    // --- [TOUCHES]
 
     func receive(_ event: NSEvent, in view: NSView) {
         switch (observation, event.type, window) {
@@ -223,6 +205,17 @@ private struct TrackpadIdentity: Hashable {
             }()
     }
 
+    func cancel() {
+        let frame = reducer.current
+        lastEvent = nil
+        touchIDs.removeAll()
+        reducer.reset()
+        switch frame {
+        case let previous?: publish(nil, termination: .cancelled(previous))
+        case nil: break
+        }
+    }
+
     private func publish(_ frame: TrackpadFrame?, termination: TrackpadTermination?) {
         switch termination {
         case let event?:
@@ -233,27 +226,16 @@ private struct TrackpadIdentity: Hashable {
         frames.yield(frame)
         onFrame?(frame)
     }
+
+    // --- [STREAMS]
+
+    func snapshots() -> AsyncStream<TrackpadFrame?> { frames.stream(initial: [reducer.current], bufferingPolicy: .bufferingNewest(1)) }
+
+    func terminalEvents() -> AsyncStream<TrackpadTermination> { terminations.stream() }
 }
 
 @MainActor public final class TrackpadTouchView: NSView {
-    // --- [CONTACTS]
-
     private let contacts = TrackpadContacts()
-
-    public var onFrame: (@MainActor (TrackpadFrame?) -> Void)? {
-        get { contacts.onFrame }
-        set { contacts.onFrame = newValue }
-    }
-
-    public var currentFrame: TrackpadFrame? { contacts.currentFrame }
-
-    public func frames() -> AsyncStream<TrackpadFrame?> { contacts.snapshots() }
-
-    public func terminations() -> AsyncStream<TrackpadTermination> { contacts.terminalEvents() }
-
-    public func clearContacts() { contacts.cancel() }
-
-    // --- [LIFECYCLE]
 
     public override init(frame: NSRect = .zero) {
         super.init(frame: frame)
@@ -271,6 +253,19 @@ private struct TrackpadIdentity: Hashable {
         setAccessibilityElement(false)
     }
 
+    public var onFrame: (@MainActor (TrackpadFrame?) -> Void)? {
+        get { contacts.onFrame }
+        set { contacts.onFrame = newValue }
+    }
+
+    public var currentFrame: TrackpadFrame? { contacts.currentFrame }
+
+    public func frames() -> AsyncStream<TrackpadFrame?> { contacts.snapshots() }
+
+    public func terminations() -> AsyncStream<TrackpadTermination> { contacts.terminalEvents() }
+
+    public func clearContacts() { contacts.cancel() }
+
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
         contacts.detach(unless: newWindow)
         super.viewWillMove(toWindow: newWindow)
@@ -286,8 +281,6 @@ private struct TrackpadIdentity: Hashable {
         super.viewDidHide()
     }
 
-    // --- [EVENTS]
-
     public override func touchesBegan(with event: NSEvent) { contacts.receive(event, in: self) }
     public override func touchesMoved(with event: NSEvent) { contacts.receive(event, in: self) }
     public override func touchesEnded(with event: NSEvent) { contacts.receive(event, in: self) }
@@ -295,8 +288,6 @@ private struct TrackpadIdentity: Hashable {
 }
 
 private final class TrackpadHostingView<Content: View>: NSHostingView<Content> {
-    // --- [LIFECYCLE]
-
     let contacts = TrackpadContacts()
 
     required init(rootView: Content) {
@@ -322,8 +313,6 @@ private final class TrackpadHostingView<Content: View>: NSHostingView<Content> {
         super.viewDidHide()
     }
 
-    // --- [EVENTS]
-
     override func touchesBegan(with event: NSEvent) {
         super.touchesBegan(with: event)
         contacts.receive(event, in: self)
@@ -344,16 +333,6 @@ private final class TrackpadHostingView<Content: View>: NSHostingView<Content> {
         contacts.receive(event, in: self)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension View {
-    public func onTrackpadTouches(onTermination: (@MainActor (TrackpadTermination) -> Void)? = nil, perform: @escaping @MainActor (TrackpadFrame?) -> Void) -> some View {
-        TrackpadTouchRepresentable(content: self, onFrame: perform, onTermination: onTermination)
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct TrackpadTouchRepresentable<Content: View>: NSViewRepresentable {
     struct Root: View {
@@ -382,5 +361,13 @@ private struct TrackpadTouchRepresentable<Content: View>: NSViewRepresentable {
         view.contacts.detach()
         view.contacts.onFrame = nil
         view.contacts.onTermination = nil
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension View {
+    public func onTrackpadTouches(onTermination: (@MainActor (TrackpadTermination) -> Void)? = nil, perform: @escaping @MainActor (TrackpadFrame?) -> Void) -> some View {
+        TrackpadTouchRepresentable(content: self, onFrame: perform, onTermination: onTermination)
     }
 }

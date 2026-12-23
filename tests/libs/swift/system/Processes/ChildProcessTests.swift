@@ -8,7 +8,7 @@ internal import Testing
 
 @testable internal import Processes
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct ChildProcessTests {
     @Test(arguments: [TerminationStatus.exited(3), .signaled(SIGTERM)]) func failsWithTheExitStatusAndWholeStandardErrorOfAnUnsuccessfulChild(status: TerminationStatus) async throws {

@@ -9,7 +9,35 @@ internal import System
 internal import TestSupport
 internal import Testing
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension JSONValue {
+    fileprivate var fields: [String: JSONValue]? {
+        switch self {
+        case .object(let fields): fields
+        default: nil
+        }
+    }
+}
+
+private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: JSONValue]]) {
+    let fields = reply.fields
+    let cause = fields?["error"]?.fields
+    switch (cause?["_tag"], cause?["data"]) {
+    case (.string("Cause"), .array(let reasons)): return (fields?["id"], reasons.map { reason in reason.fields ?? [:] })
+    default: return (nil, [])
+    }
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private struct Wrapped: CustomNSError, LocalizedError {
+    let cause: any Error
+
+    var errorDescription: String? { "wrapped \(cause.localizedDescription)" }
+
+    var errorUserInfo: [String: Any] { [NSUnderlyingErrorKey: cause] }
+}
 
 private enum Request: Decodable, Sendable {
     case subtract(left: Int, right: Int)
@@ -118,41 +146,20 @@ private struct Session: Sendable {
     }
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
-private struct Wrapped: CustomNSError, LocalizedError {
-    let cause: any Error
-
-    var errorDescription: String? { "wrapped \(cause.localizedDescription)" }
-
-    var errorUserInfo: [String: Any] { [NSUnderlyingErrorKey: cause] }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 private func answer(_ id: Int, _ result: JSONValue) -> JSONValue { .object(["jsonrpc": .string("2.0"), "id": .integer(Int128(id)), "result": result]) }
 
 private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc": .string("2.0"), "id": .integer(Int128(id)), "chunk": .bool(true), "result": .array([.integer(value)])]) }
 
-extension JSONValue {
-    fileprivate var fields: [String: JSONValue]? {
-        switch self {
-        case .object(let fields): fields
-        default: nil
-        }
-    }
-}
-
-private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: JSONValue]]) {
-    let fields = reply.fields
-    let cause = fields?["error"]?.fields
-    switch (cause?["_tag"], cause?["data"]) {
-    case (.string("Cause"), .array(let reasons)): return (fields?["id"], reasons.map { reason in reason.fields ?? [:] })
-    default: return (nil, [])
-    }
-}
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct ServerTests {
+    enum InputEnd: Sendable {
+        case closed
+        case open
+    }
+
+    // --- [REQUESTS]
+
     @Test func answersARequestWithItsResultUnderItsId() async throws {
         try await Session.run { session in
             try session.call(31, "subtract", ["left": .integer(9), "right": .integer(4)])
@@ -178,6 +185,34 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
         expectNoDifference(replies, [answer(1, .array([.string("18446744073709551617"), .null]))])
     }
 
+    @Test(arguments: [nil, JSONValue.null]) func decodesZeroArgumentCallsWithAbsentOrNullParams(params: JSONValue?) async throws {
+        try await Session.run { session in
+            let fields: [String: JSONValue?] = ["jsonrpc": .string("2.0"), "id": .integer(15), "method": .string("unreadable"), "params": params]
+            try session.send(.object(fields.compactMapValues(\.self)))
+            let failed = cause(of: try await session.reply())
+            expectNoDifference(failed.id, .integer(15))
+            expectNoDifference(failed.reasons.map { reason in reason["_tag"] }, [.string("Fail")])
+            _ = try await session.closed()
+        }
+    }
+
+    @Test func dropsACallReusingTheIdOfARunningOne() async throws {
+        try await Session.run { session in
+            try session.call(7, "wait", ["id": .integer(7)])
+            try session.call(7, "wait", ["id": .integer(70)])
+            try session.call(8, "subtract", ["left": .integer(15), "right": .integer(5)])
+            let first = try await session.reply()
+            try session.control("@effect/rpc/Interrupt", 7)
+            let rest = try await session.closed()
+            let events = await Array(session.events)
+            expectNoDifference(first, answer(8, .integer(10)))
+            expectNoDifference(rest.map { reply in cause(of: reply).id }, [.integer(7)])
+            expectNoDifference(events, [.started(7), .cancelled(7)])
+        }
+    }
+
+    // --- [FAILURES]
+
     @Test(arguments: [("find", ""), ("wrapped", "wrapped wrapped ")]) func encodesAThrownSearchErrorUnderAnyWrapperAsAFailCauseHoldingItsFieldsAndTheThrownMessage(
         method: String, wrappers: String
     ) async throws {
@@ -197,17 +232,6 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
                     ]
                 ])
             expectNoDifference(failed.rest, [])
-        }
-    }
-
-    @Test(arguments: [nil, JSONValue.null]) func decodesZeroArgumentCallsWithAbsentOrNullParams(params: JSONValue?) async throws {
-        try await Session.run { session in
-            let fields: [String: JSONValue?] = ["jsonrpc": .string("2.0"), "id": .integer(15), "method": .string("unreadable"), "params": params]
-            try session.send(.object(fields.compactMapValues(\.self)))
-            let failed = cause(of: try await session.reply())
-            expectNoDifference(failed.id, .integer(15))
-            expectNoDifference(failed.reasons.map { reason in reason["_tag"] }, [.string("Fail")])
-            _ = try await session.closed()
         }
     }
 
@@ -262,18 +286,7 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
         }
     }
 
-    @Test func interruptCancelsTheRunningCallAndAnswersItWithAnInterruptCause() async throws {
-        try await Session.run { session in
-            try session.call(6, "wait", ["id": .integer(6)])
-            let started = await session.event()
-            try session.control("@effect/rpc/Interrupt", 6)
-            let cancelled = await session.event()
-            let replies = try await session.closed()
-            expectNoDifference([started, cancelled], [.started(6), .cancelled(6)])
-            expectNoDifference(replies.map { reply in cause(of: reply).id }, [.integer(6)])
-            expectNoDifference(replies.map { reply in cause(of: reply).reasons }, [[["_tag": .string("Interrupt"), "fiberId": .null]]])
-        }
-    }
+    // --- [STREAMS]
 
     @Test func sendsEachStreamChunkOnlyAfterTheAckOfThePreviousOne() async throws {
         try await Session.run { session in
@@ -292,21 +305,6 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
             try #require(done == answer(4, .null))
             let closed = try await session.closed()
             expectNoDifference(closed, [])
-        }
-    }
-
-    @Test func dropsACallReusingTheIdOfARunningOne() async throws {
-        try await Session.run { session in
-            try session.call(7, "wait", ["id": .integer(7)])
-            try session.call(7, "wait", ["id": .integer(70)])
-            try session.call(8, "subtract", ["left": .integer(15), "right": .integer(5)])
-            let first = try await session.reply()
-            try session.control("@effect/rpc/Interrupt", 7)
-            let rest = try await session.closed()
-            let events = await Array(session.events)
-            expectNoDifference(first, answer(8, .integer(10)))
-            expectNoDifference(rest.map { reply in cause(of: reply).id }, [.integer(7)])
-            expectNoDifference(events, [.started(7), .cancelled(7)])
         }
     }
 
@@ -333,6 +331,21 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
         }
     }
 
+    // --- [CANCELLATION]
+
+    @Test func interruptCancelsTheRunningCallAndAnswersItWithAnInterruptCause() async throws {
+        try await Session.run { session in
+            try session.call(6, "wait", ["id": .integer(6)])
+            let started = await session.event()
+            try session.control("@effect/rpc/Interrupt", 6)
+            let cancelled = await session.event()
+            let replies = try await session.closed()
+            expectNoDifference([started, cancelled], [.started(6), .cancelled(6)])
+            expectNoDifference(replies.map { reply in cause(of: reply).id }, [.integer(6)])
+            expectNoDifference(replies.map { reply in cause(of: reply).reasons }, [[["_tag": .string("Interrupt"), "fiberId": .null]]])
+        }
+    }
+
     @Test func cancellingTheServerWhileItWaitsOnARunningCallAfterTheInputClosesInterruptsTheCall() async throws {
         try await Session.run { session in
             try session.call(13, "wait", ["id": .integer(13)])
@@ -343,11 +356,6 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
             let events = await Array(session.events.map(Optional.some))
             expectNoDifference([started] + events, [.started(13), .cancelled(13)])
         }
-    }
-
-    enum InputEnd: Sendable {
-        case closed
-        case open
     }
 
     @Test(arguments: [InputEnd.closed, .open]) func aBrokenPipeCancelsAnActiveCallWhetherOrNotInputCloses(input: InputEnd) async throws {

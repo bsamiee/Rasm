@@ -11,7 +11,7 @@ internal import Synchronization
 internal import System
 internal import WindowServer
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 extension ActionStep {
     struct Delivery<Timing: Clock<Duration>>: Sendable {

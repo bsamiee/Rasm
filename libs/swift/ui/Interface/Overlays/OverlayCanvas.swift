@@ -15,78 +15,6 @@ private enum OverlayWindowMode: Equatable {
     case withKeyboard
 }
 
-private enum OverlayCardPhase: Equatable {
-    case waiting
-    case entering(activation: UInt64)
-    case restoring(activation: UInt64)
-    case leaving
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-private struct OverlayCardFocus: Equatable {
-    let activation: UInt64
-    let mode: OverlayWindowMode
-}
-
-private struct OverlayCardPresentation {
-    let id = UUID()
-    var isSettled: Bool
-    var hasAppeared = false
-    var isHovered = false
-
-    var isReady: Bool { hasAppeared && isSettled }
-}
-
-private struct OverlayCardPosition: LayoutValueKey {
-    static let defaultValue: Self? = nil
-
-    let id: UUID
-    let slot: UUID
-    let band: OverlayBand
-    let placement: OverlayPlacement
-    let isDeparting: Bool
-}
-
-private struct OverlayBackdropPaint: Hashable {
-    let elevation: Elevation.Level
-    let role: Palette.Role
-    let material: OverlayMaterialPreset?
-
-    init(_ backdrop: OverlayBackdrop) {
-        elevation = backdrop.elevation
-        role = backdrop.role
-        material = backdrop.material
-    }
-}
-
-private struct OverlayBindingIntent<ID: Equatable>: Equatable {
-    let id: ID?
-    let controller: ObjectIdentifier?
-    let parent: UUID?
-}
-
-public struct OverlayCanvasClip: Sendable {
-    public static let maximumExtent: CGFloat = 65_536
-
-    public static func clamp(_ size: CGSize) -> CGSize { CGSize(width: size.width.isFinite ? clamp(size.width) : maximumExtent, height: size.height.isFinite ? clamp(size.height) : maximumExtent) }
-
-    public static func clamp(_ value: CGFloat?) -> CGFloat {
-        switch value {
-        case let value? where value.isFinite: min(max(value, 0), maximumExtent)
-        default: 0
-        }
-    }
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-@MainActor private final class OwnedWindowOverlays {
-    let controller = OverlayController()
-
-    isolated deinit { controller.invalidate() }
-}
-
 @MainActor final class OverlayEntry: Identifiable {
     let band: OverlayBand
     let layout: OverlayLayout
@@ -113,6 +41,8 @@ public struct OverlayCanvasClip: Sendable {
     var allowsInteractiveDismissal: Bool { context.allowsInteractiveDismissal }
     var renderedContent: some View { contentStorage() }
 }
+
+// --- [HOSTING]
 
 @MainActor @Observable private final class OverlayHostSession {
     @ObservationIgnored private weak var controller: OverlayController?
@@ -232,107 +162,6 @@ public struct OverlayCanvasClip: Sendable {
     }
 }
 
-@MainActor private final class BoundItemSource {
-    private weak var controller: OverlayController?
-    private var handle: OverlayHandle<Void>?
-    private var waiterTask: Task<Void, Never>?
-    private var currentParent: UUID?
-
-    isolated deinit { withdraw() }
-
-    func submit<Card: View>(
-        controller: OverlayController, parentID: UUID?, disablesAnimations: Bool, descriptor: OverlayDescriptor<Void>, clearBinding: @escaping @MainActor () -> Void,
-        @ContentBuilder build: @escaping @MainActor () -> Card
-    ) {
-        waiterTask.take()?.cancel()
-        let previous: OverlayHandle<Void>?
-        switch (self.controller, handle) {
-        case (let current?, let handle?) where current === controller && currentParent == parentID && (handle.state.isLive || handle.state == .queued): previous = handle
-        default:
-            withdraw()
-            previous = nil
-        }
-        self.controller = controller
-        currentParent = parentID
-        let next = controller.present(descriptor, replacing: previous, parentID: parentID, disablesAnimations: disablesAnimations, content: build)
-        handle = next
-        waiterTask = Task { @MainActor [weak self] in
-            switch (await Result { () async throws(CancellationError) in try await next.waitUntilFinished() }, self) {
-            case (.success(.ended(let reason)), let source?) where !Task.isCancelled && source.handle?.id == next.id:
-                source.handle = nil
-                source.waiterTask = nil
-                switch reason {
-                case .ownerReleased: break
-                default: clearBinding()
-                }
-            default: break
-            }
-        }
-    }
-
-    func withdraw(disablesAnimations: Bool = true) {
-        waiterTask.take()?.cancel()
-        let owner = controller
-        currentParent = nil
-        controller = nil
-        switch handle.take() {
-        case let previous?: owner?.cancel(id: previous.id, disablesAnimations: disablesAnimations)
-        case nil: break
-        }
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues {
-    @Entry public var overlayContext: OverlayPresentationContext?
-    @Entry fileprivate var overlayFocusStack: FocusRestoreStack?
-}
-
-extension View {
-    public func overlay<Card: View>(
-        isPresented: Binding<Bool>, in controller: OverlayController? = nil, descriptor: OverlayDescriptor<Void> = OverlayDescriptor(lane: .sheet),
-        @ContentBuilder content: @escaping @MainActor () -> Card
-    ) -> some View {
-        let presented = isPresented.wrappedValue
-        return modifier(
-            OverlayBindingModifier(
-                id: presented ? true : nil, controller: controller, disablesAnimations: isPresented.transaction.disablesAnimations, descriptor: descriptor, identify: { $0 },
-                read: { isPresented.wrappedValue ? true : nil }, clear: { isPresented.wrappedValue = false }
-            ) { _ in content() })
-    }
-
-    public func overlay<Item: Identifiable & Sendable, Card: View>(
-        item: Binding<Item?>, in controller: OverlayController? = nil, descriptor: OverlayDescriptor<Void> = OverlayDescriptor(lane: .sheet),
-        @ContentBuilder content: @escaping @MainActor (Item) -> Card
-    ) -> some View {
-        modifier(
-            OverlayBindingModifier(
-                id: item.wrappedValue?.id, controller: controller, disablesAnimations: item.transaction.disablesAnimations, descriptor: descriptor, identify: \.id, read: { item.wrappedValue },
-                clear: { item.wrappedValue = nil }, build: content))
-    }
-
-    public func overlay<Enum: Sendable, Case: Identifiable & Sendable, Card: View>(
-        item: Binding<Enum?>, case casePath: CaseKeyPath<Enum, Case>, in controller: OverlayController? = nil, descriptor: OverlayDescriptor<Void> = OverlayDescriptor(lane: .sheet),
-        @ContentBuilder content: @escaping @MainActor (Case) -> Card
-    ) -> some View {
-        let path = AnyCasePath(casePath)
-        return overlay(
-            item: Binding(
-                get: { item.wrappedValue.flatMap(path.extract(from:)) },
-                set: { value in
-                    switch value {
-                    case let unwrapped?: item.wrappedValue = path.embed(unwrapped)
-                    case nil where item.wrappedValue.flatMap(path.extract(from:)) != nil: item.wrappedValue = nil
-                    case nil: break
-                    }
-                }
-            ).transaction(item.transaction), in: controller, descriptor: descriptor, content: content)
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 @MainActor public struct WindowRoot<Content: View>: View {
     @Environment(\.overlayFocusStack) private var parentScope
     private let controller: OverlayController?
@@ -350,6 +179,12 @@ extension View {
         case (nil, nil): OwnedOverlayCanvas(content: content)
         }
     }
+}
+
+@MainActor private final class OwnedWindowOverlays {
+    let controller = OverlayController()
+
+    isolated deinit { controller.invalidate() }
 }
 
 private struct OwnedOverlayCanvas<Content: View>: View {
@@ -445,6 +280,20 @@ private struct OverlayBandStack: View {
     }
 }
 
+// --- [BACKDROPS]
+
+private struct OverlayBackdropPaint: Hashable {
+    let elevation: Elevation.Level
+    let role: Palette.Role
+    let material: OverlayMaterialPreset?
+
+    init(_ backdrop: OverlayBackdrop) {
+        elevation = backdrop.elevation
+        role = backdrop.role
+        material = backdrop.material
+    }
+}
+
 private struct OverlayBackdropHandoff: View {
     @Environment(\.theme) private var theme
     @Environment(\.motionPolicy) private var motionPolicy
@@ -493,6 +342,29 @@ private struct OverlayBackdropHandoff: View {
         case nil: base
         }
     }
+}
+
+// --- [CARDS]
+
+private enum OverlayCardPhase: Equatable {
+    case waiting
+    case entering(activation: UInt64)
+    case restoring(activation: UInt64)
+    case leaving
+}
+
+private struct OverlayCardFocus: Equatable {
+    let activation: UInt64
+    let mode: OverlayWindowMode
+}
+
+private struct OverlayCardPresentation {
+    let id = UUID()
+    var isSettled: Bool
+    var hasAppeared = false
+    var isHovered = false
+
+    var isReady: Bool { hasAppeared && isSettled }
 }
 
 private struct OverlayBandLayer: View {
@@ -655,9 +527,19 @@ private struct OverlayCard: View {
     }
 }
 
-private struct OverlayGroupLayout: Layout {
-    // --- [TYPES]
+// --- [LAYOUT]
 
+private struct OverlayCardPosition: LayoutValueKey {
+    static let defaultValue: Self? = nil
+
+    let id: UUID
+    let slot: UUID
+    let band: OverlayBand
+    let placement: OverlayPlacement
+    let isDeparting: Bool
+}
+
+private struct OverlayGroupLayout: Layout {
     struct Placement {
         let origin: CGPoint
         let proposal: ProposedViewSize
@@ -682,8 +564,6 @@ private struct OverlayGroupLayout: Layout {
 
         var height: CGFloat { above + below }
     }
-
-    // --- [LAYOUT]
 
     func makeCache(subviews _: Subviews) -> [UUID: Placement] { [:] }
 
@@ -770,6 +650,64 @@ private struct OverlayGroupLayout: Layout {
     }
 }
 
+// --- [BINDINGS]
+
+private struct OverlayBindingIntent<ID: Equatable>: Equatable {
+    let id: ID?
+    let controller: ObjectIdentifier?
+    let parent: UUID?
+}
+
+@MainActor private final class BoundItemSource {
+    private weak var controller: OverlayController?
+    private var handle: OverlayHandle<Void>?
+    private var waiterTask: Task<Void, Never>?
+    private var currentParent: UUID?
+
+    isolated deinit { withdraw() }
+
+    func submit<Card: View>(
+        controller: OverlayController, parentID: UUID?, disablesAnimations: Bool, descriptor: OverlayDescriptor<Void>, clearBinding: @escaping @MainActor () -> Void,
+        @ContentBuilder build: @escaping @MainActor () -> Card
+    ) {
+        waiterTask.take()?.cancel()
+        let previous: OverlayHandle<Void>?
+        switch (self.controller, handle) {
+        case (let current?, let handle?) where current === controller && currentParent == parentID && (handle.state.isLive || handle.state == .queued): previous = handle
+        default:
+            withdraw()
+            previous = nil
+        }
+        self.controller = controller
+        currentParent = parentID
+        let next = controller.present(descriptor, replacing: previous, parentID: parentID, disablesAnimations: disablesAnimations, content: build)
+        handle = next
+        waiterTask = Task { @MainActor [weak self] in
+            switch (await Result { () async throws(CancellationError) in try await next.waitUntilFinished() }, self) {
+            case (.success(.ended(let reason)), let source?) where !Task.isCancelled && source.handle?.id == next.id:
+                source.handle = nil
+                source.waiterTask = nil
+                switch reason {
+                case .ownerReleased: break
+                default: clearBinding()
+                }
+            default: break
+            }
+        }
+    }
+
+    func withdraw(disablesAnimations: Bool = true) {
+        waiterTask.take()?.cancel()
+        let owner = controller
+        currentParent = nil
+        controller = nil
+        switch handle.take() {
+        case let previous?: owner?.cancel(id: previous.id, disablesAnimations: disablesAnimations)
+        case nil: break
+        }
+    }
+}
+
 private struct OverlayBindingModifier<Item: Sendable, ID: Hashable, Card: View>: ViewModifier {
     @Environment(OverlayController.self) private var scopedController: OverlayController?
     @Environment(\.overlayContext) private var context
@@ -802,5 +740,67 @@ private struct OverlayBindingModifier<Item: Sendable, ID: Hashable, Card: View>:
             default: break
             }
         }.onDisappear { source.withdraw() }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public struct OverlayCanvasClip: Sendable {
+    public static let maximumExtent: CGFloat = 65_536
+
+    public static func clamp(_ size: CGSize) -> CGSize { CGSize(width: size.width.isFinite ? clamp(size.width) : maximumExtent, height: size.height.isFinite ? clamp(size.height) : maximumExtent) }
+
+    public static func clamp(_ value: CGFloat?) -> CGFloat {
+        switch value {
+        case let value? where value.isFinite: min(max(value, 0), maximumExtent)
+        default: 0
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry public var overlayContext: OverlayPresentationContext?
+    @Entry fileprivate var overlayFocusStack: FocusRestoreStack?
+}
+
+extension View {
+    public func overlay<Card: View>(
+        isPresented: Binding<Bool>, in controller: OverlayController? = nil, descriptor: OverlayDescriptor<Void> = OverlayDescriptor(lane: .sheet),
+        @ContentBuilder content: @escaping @MainActor () -> Card
+    ) -> some View {
+        let presented = isPresented.wrappedValue
+        return modifier(
+            OverlayBindingModifier(
+                id: presented ? true : nil, controller: controller, disablesAnimations: isPresented.transaction.disablesAnimations, descriptor: descriptor, identify: { $0 },
+                read: { isPresented.wrappedValue ? true : nil }, clear: { isPresented.wrappedValue = false }
+            ) { _ in content() })
+    }
+
+    public func overlay<Item: Identifiable & Sendable, Card: View>(
+        item: Binding<Item?>, in controller: OverlayController? = nil, descriptor: OverlayDescriptor<Void> = OverlayDescriptor(lane: .sheet),
+        @ContentBuilder content: @escaping @MainActor (Item) -> Card
+    ) -> some View {
+        modifier(
+            OverlayBindingModifier(
+                id: item.wrappedValue?.id, controller: controller, disablesAnimations: item.transaction.disablesAnimations, descriptor: descriptor, identify: \.id, read: { item.wrappedValue },
+                clear: { item.wrappedValue = nil }, build: content))
+    }
+
+    public func overlay<Enum: Sendable, Case: Identifiable & Sendable, Card: View>(
+        item: Binding<Enum?>, case casePath: CaseKeyPath<Enum, Case>, in controller: OverlayController? = nil, descriptor: OverlayDescriptor<Void> = OverlayDescriptor(lane: .sheet),
+        @ContentBuilder content: @escaping @MainActor (Case) -> Card
+    ) -> some View {
+        let path = AnyCasePath(casePath)
+        return overlay(
+            item: Binding(
+                get: { item.wrappedValue.flatMap(path.extract(from:)) },
+                set: { value in
+                    switch value {
+                    case let unwrapped?: item.wrappedValue = path.embed(unwrapped)
+                    case nil where item.wrappedValue.flatMap(path.extract(from:)) != nil: item.wrappedValue = nil
+                    case nil: break
+                    }
+                }
+            ).transaction(item.transaction), in: controller, descriptor: descriptor, content: content)
     }
 }

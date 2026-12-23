@@ -4,7 +4,7 @@ internal import Testing
 
 @testable internal import Interface
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor struct ObservationTests {
     @Test func visibleScreenHeightExcludesWindowChrome() {

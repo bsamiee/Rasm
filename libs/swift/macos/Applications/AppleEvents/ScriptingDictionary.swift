@@ -37,8 +37,6 @@ private enum Field: CodingKey {
     case open
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct ScriptingDictionary: Encodable, Sendable {
     public enum Activation: Sendable {
         case preserveForeground
@@ -317,9 +315,8 @@ public struct ScriptingDictionary: Encodable, Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension ScriptingDictionary {
+
     // --- [DEFINITIONS]
 
     private static let getScriptingDefinitionEventID = AEEventID(0x6773_6466)
@@ -412,8 +409,6 @@ extension ScriptingDictionary {
         ) { miss in ApplicationError(.unmatched(miss)) }
     }
 
-    // --- [EVENTS]
-
     public func send(
         _ query: Command.Query, arguments: [String: AppleEventValue], target: sending NSAppleEventDescriptor, within deadline: Duration? = nil, activation: Activation = .preserveForeground
     ) async throws(AggregateError<ApplicationError>) -> AppleEventValue {
@@ -452,6 +447,8 @@ extension ScriptingDictionary {
         } catch { throw AggregateError(first: error) }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension XMLElement {
     fileprivate var dictionaryKind: ScriptingDictionary.Kind? { name.flatMap(ScriptingDictionary.Kind.init(rawValue:)) }

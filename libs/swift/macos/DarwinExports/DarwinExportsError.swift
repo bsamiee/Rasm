@@ -1,7 +1,7 @@
 internal import Foundation
 internal import VisionRecognition
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 enum DarwinExportsError: Error, Encodable, Sendable {
     case malformed(DecodingError)
@@ -44,6 +44,22 @@ enum DarwinExportsError: Error, Encodable, Sendable {
         }
     }
 
+    private static func describeCodingError(_ error: any Error) -> String {
+        let bridged = error as NSError
+        let detail: String? =
+            switch error {
+            case DecodingError.keyNotFound(_, let context), DecodingError.typeMismatch(_, let context), DecodingError.valueNotFound(_, let context), DecodingError.dataCorrupted(let context):
+                context.debugDescription
+            case EncodingError.invalidValue(_, let context): context.debugDescription
+            default: bridged.userInfo[NSDebugDescriptionErrorKey] as? String
+            }
+        return switch detail {
+        case let text? where !text.isEmpty && !bridged.localizedDescription.isEmpty: "\(bridged.localizedDescription) \(text)"
+        case let text? where !text.isEmpty: text
+        default: bridged.localizedDescription
+        }
+    }
+
     func encode(to encoder: any Encoder) throws(EncodingError) {
         let (reason, values, message) = wire
         do {
@@ -61,21 +77,5 @@ enum DarwinExportsError: Error, Encodable, Sendable {
 
     static func catching<Value: ~Copyable, Failure: Error>(as transform: (Failure) -> Self, _ body: () async throws(Failure) -> Value) async throws(Self) -> Value {
         do throws(Failure) { return try await body() } catch { throw transform(error) }
-    }
-
-    private static func describeCodingError(_ error: any Error) -> String {
-        let bridged = error as NSError
-        let detail: String? =
-            switch error {
-            case DecodingError.keyNotFound(_, let context), DecodingError.typeMismatch(_, let context), DecodingError.valueNotFound(_, let context), DecodingError.dataCorrupted(let context):
-                context.debugDescription
-            case EncodingError.invalidValue(_, let context): context.debugDescription
-            default: bridged.userInfo[NSDebugDescriptionErrorKey] as? String
-            }
-        return switch detail {
-        case let text? where !text.isEmpty && !bridged.localizedDescription.isEmpty: "\(bridged.localizedDescription) \(text)"
-        case let text? where !text.isEmpty: text
-        default: bridged.localizedDescription
-        }
     }
 }

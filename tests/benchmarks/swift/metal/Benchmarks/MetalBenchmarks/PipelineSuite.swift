@@ -7,7 +7,7 @@ internal import Rendering
 internal import Synchronization
 internal import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private struct PassTimingScene: Sendable {
     let renderer: Renderer

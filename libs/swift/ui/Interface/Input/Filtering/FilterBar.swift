@@ -2,7 +2,7 @@ public import Foundation
 internal import IdentifiedCollections
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct FilterBarMetrics: Codable, Hashable, Sendable {
     public static let standard = Self()
@@ -22,17 +22,7 @@ public struct FilterBarMetrics: Codable, Hashable, Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var filterBarMetrics = FilterBarMetrics.standard }
-
-extension View { public func filterBarMetrics(_ metrics: FilterBarMetrics) -> some View { environment(\.filterBarMetrics, metrics) } }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct FilterBar<FieldID: Hashable & Sendable>: View {
-    // --- [STATE]
-
     private enum ToolbarFocus: Hashable {
         case conjunction
         case clear
@@ -65,8 +55,6 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
         self.now = now
     }
 
-    // --- [BODY]
-
     public var body: some View {
         let spacing = metrics.controlSpacing ?? theme.spacing.xs
         VStack(alignment: .leading, spacing: spacing) {
@@ -92,8 +80,6 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
             }
         }.onChange(of: query.criteria.map(\.id)) { _, ids in editingCriterionID = editingCriterionID.flatMap { ids.contains($0) ? $0 : nil } }.motionAnimation(.micro, value: query.criteria.map(\.id))
     }
-
-    // --- [TOOLBAR_ITEMS]
 
     private var addFilterMenu: some View {
         Menu {
@@ -127,8 +113,6 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
             .control(), in: theme.surfaceShape(.pill)
         ).disabled(!isEnabled)
     }
-
-    // --- [CRITERION_PILL]
 
     private func criterionPill(criterion value: FilterCriterion<FieldID>, descriptor: FilterFieldDescriptor<FieldID>?) -> some View {
         let criterion = Binding(
@@ -355,3 +339,9 @@ private struct FilterCriterionEditor<FieldID: Hashable & Sendable>: View {
             LocalizedStringResource("Options", bundle: .module), items: options, selection: .multiple(selection), presentation: .inlineList(searchable: options.count > metrics.choiceSearchThreshold))
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var filterBarMetrics = FilterBarMetrics.standard }
+
+extension View { public func filterBarMetrics(_ metrics: FilterBarMetrics) -> some View { environment(\.filterBarMetrics, metrics) } }

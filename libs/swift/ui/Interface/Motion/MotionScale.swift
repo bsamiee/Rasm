@@ -1,11 +1,9 @@
 public import Foundation
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct MotionScale: Equatable, Hashable, Sendable {
-    // --- [TOKENS]
-
     public enum Token: String, CaseIterable, Codable, Hashable, Sendable {
         case instant
         case micro
@@ -59,8 +57,6 @@ public struct MotionScale: Equatable, Hashable, Sendable {
         self.panelOpenDuration = panelOpenDuration.isFinite && panelOpenDuration >= 0 ? panelOpenDuration : Self.defaultPanelOpenDuration
         self.panelCloseDuration = panelCloseDuration.isFinite && panelCloseDuration >= 0 ? panelCloseDuration : Self.defaultPanelCloseDuration
     }
-
-    // --- [RESOLUTION]
 
     public static var reducedCrossfade: Animation { standard.reducedCrossfadeAnimation }
 

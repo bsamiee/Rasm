@@ -11,38 +11,6 @@ public enum ControlTogglePresentation: Hashable, CaseIterable, Sendable {
     case card
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SelectionState {
-    public init(controlState: NSControl.StateValue) {
-        self =
-            switch controlState {
-            case .on: .selected
-            case .mixed: .mixed
-            default: .unselected
-            }
-    }
-
-    public var controlState: NSControl.StateValue {
-        switch self {
-        case .selected: .on
-        case .mixed: .mixed
-        case .unselected: .off
-        }
-    }
-
-    fileprivate static func bridgedSources(for state: Binding<Self>) -> [Binding<Bool>] {
-        [
-            Binding(get: { state.wrappedValue != .unselected }, set: { updated, transaction in state.transaction(transaction).wrappedValue = updated ? .selected : .unselected }),
-            Binding(get: { state.wrappedValue == .selected }, set: { updated, transaction in state.transaction(transaction).wrappedValue = updated ? .selected : .unselected })
-        ]
-    }
-}
-
-extension ToggleStyle where Self == ControlToggleStyle { public static func control(_ presentation: ControlTogglePresentation = .checkbox) -> ControlToggleStyle { ControlToggleStyle(presentation) } }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct ControlToggleStyle: ToggleStyle {
     private let presentation: ControlTogglePresentation
 
@@ -153,3 +121,33 @@ extension TriStateToggle where Label == Text {
         self.init(sources: sources, presentation: presentation) { Text(title) }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension SelectionState {
+    public init(controlState: NSControl.StateValue) {
+        self =
+            switch controlState {
+            case .on: .selected
+            case .mixed: .mixed
+            default: .unselected
+            }
+    }
+
+    public var controlState: NSControl.StateValue {
+        switch self {
+        case .selected: .on
+        case .mixed: .mixed
+        case .unselected: .off
+        }
+    }
+
+    fileprivate static func bridgedSources(for state: Binding<Self>) -> [Binding<Bool>] {
+        [
+            Binding(get: { state.wrappedValue != .unselected }, set: { updated, transaction in state.transaction(transaction).wrappedValue = updated ? .selected : .unselected }),
+            Binding(get: { state.wrappedValue == .selected }, set: { updated, transaction in state.transaction(transaction).wrappedValue = updated ? .selected : .unselected })
+        ]
+    }
+}
+
+extension ToggleStyle where Self == ControlToggleStyle { public static func control(_ presentation: ControlTogglePresentation = .checkbox) -> ControlToggleStyle { ControlToggleStyle(presentation) } }

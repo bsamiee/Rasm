@@ -11,7 +11,7 @@ internal import WindowServer
 
 @testable internal import Automation
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private final class LocatorTable: Sendable {
     private let held = Mutex<OrderedSet<Locator>>([])
@@ -29,7 +29,7 @@ private struct RenderedTree: Decodable {
     let elements: [Node]
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct InterfaceSnapshotTests {
     @Test func prolongedAccessibilitySilenceClearsOnANewReply() {

@@ -5,7 +5,7 @@ internal import InMemoryLogging
 internal import Logging
 internal import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct ThrottledLogHandlerTests {
     @Test func countsEachCauseByErrorOrMessageAndLeavesACauseTheWrappedHandlerRefusedUncounted() {

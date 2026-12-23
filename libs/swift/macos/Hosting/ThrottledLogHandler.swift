@@ -4,7 +4,7 @@ internal import Foundation
 package import Logging
 internal import Synchronization
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private enum Diagnostic: Hashable, Sendable {
     struct Cause: Hashable, Sendable {
@@ -32,11 +32,7 @@ private final class Occurrences: Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 package struct ThrottledLogHandler: LogHandler {
-    // --- [CONFIGURATION]
-
     package struct Configuration: Equatable, Sendable {
         package static let defaultCapacity = 1024
 
@@ -44,8 +40,6 @@ package struct ThrottledLogHandler: LogHandler {
 
         package init(capacity: Int = Self.defaultCapacity) { self.capacity = max(1, capacity) }
     }
-
-    // --- [STATE]
 
     private var handler: any LogHandler
     private let occurrences: Occurrences
@@ -76,8 +70,6 @@ package struct ThrottledLogHandler: LogHandler {
         get { handler[metadataKey: key] }
         set { handler[metadataKey: key] = newValue }
     }
-
-    // --- [RECORDS]
 
     package func log(event: LogEvent) {
         let outgoing: LogEvent? = (handler.logLevel <= event.level ? event : nil).flatMap { event in

@@ -1,7 +1,7 @@
 public import AppKit
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct PressureSample: Equatable, Sendable {
     public let location: CGPoint
@@ -68,8 +68,6 @@ public struct PressureStageMachine: Equatable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor private final class PressureRecognizer: NSGestureRecognizer {
     private(set) var sample: NSEvent?
     var minimumStage = 2
@@ -121,16 +119,6 @@ public struct PressureStageMachine: Equatable, Sendable {
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension View {
-    @MainActor public func onPressureChange(
-        minimumStage: Int = 2, configuration: NSPressureConfiguration = .init(pressureBehavior: .primaryDefault), perform: @escaping @MainActor (PressureSample?) -> Void
-    ) -> some View { modifier(PressureTrackingModifier(minimumStage: minimumStage, configuration: configuration, perform: perform)) }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct PressureTrackingModifier: ViewModifier {
     @MainActor private final class Tracker {
@@ -207,4 +195,12 @@ private struct PressureGestureRepresentable: NSGestureRecognizerRepresentable {
         default: break
         }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension View {
+    @MainActor public func onPressureChange(
+        minimumStage: Int = 2, configuration: NSPressureConfiguration = .init(pressureBehavior: .primaryDefault), perform: @escaping @MainActor (PressureSample?) -> Void
+    ) -> some View { modifier(PressureTrackingModifier(minimumStage: minimumStage, configuration: configuration, perform: perform)) }
 }

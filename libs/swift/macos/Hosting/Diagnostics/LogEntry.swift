@@ -11,7 +11,7 @@ internal import Subprocess
 package import System
 internal import os
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package struct LogEntry: Encodable, Sendable {
     package struct QueryConfiguration: Equatable, Sendable {
@@ -119,8 +119,6 @@ extension LogEntry: Decodable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension LogEntry.Source {
     func predicate(
         levels: [LogEntry.Level]?, containing text: String?, defaultLevels: [LogEntry.Level],
@@ -168,8 +166,6 @@ extension LogEntry.Source {
 }
 
 extension LogEntry {
-    // --- [HISTORY]
-
     private static let queue = DispatchQueue(label: String(reflecting: Self.self), attributes: .concurrent)
 
     @concurrent package static func history(
@@ -226,8 +222,6 @@ extension LogEntry {
         }
         return try HostingError.catching { try windows.flatMap { try $0.get() } }
     }
-
-    // --- [STREAM]
 
     package static func stream(
         of source: Source, levels: [Level]? = nil, containing text: String? = nil, configuration: QueryConfiguration = .init(),

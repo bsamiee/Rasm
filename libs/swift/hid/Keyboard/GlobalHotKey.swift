@@ -15,18 +15,12 @@ public enum GlobalHotKeyEventKind: Hashable, Sendable {
     case unavailable(Int32)
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
     public let shortcut: SystemShortcut
     public let kind: GlobalHotKeyEventKind
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor public final class GlobalHotKey {
-    // --- [OWNERSHIP]
-
     public enum Sharing: Sendable {
         case shared
         case exclusive
@@ -65,74 +59,15 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
             GlobalHotKey.updateAdmission()
         }
 
+        isolated deinit { resume() }
+
         public func resume() {
             switch GlobalHotKey.suspensions.remove(id) {
             case .some: GlobalHotKey.updateAdmission()
             case nil: ()
             }
         }
-
-        isolated deinit { resume() }
     }
-
-    private static var suspensions: Set<UUID> = []
-    private static var manuallySuspended = false
-    private nonisolated static let input = Mutex(true)
-
-    public static var isSuspended: Bool {
-        get { manuallySuspended || !suspensions.isEmpty }
-        set {
-            manuallySuspended = newValue
-            updateAdmission()
-        }
-    }
-
-    public nonisolated static var acceptsInput: Bool { input.withLock { $0 } }
-
-    public static func retryUnavailable() { Dispatcher.current?.update() }
-
-    private static func updateAdmission() {
-        switch Dispatcher.current {
-        case let dispatcher?: dispatcher.update()
-        case nil:
-            let admissible = !isSuspended
-            input.withLock { $0 = admissible }
-        }
-    }
-
-    public let shortcut: SystemShortcut
-    private let id = UUID()
-    private let dispatcher: Dispatcher
-
-    public var availability: Availability { dispatcher.availability(of: id, for: shortcut) }
-
-    public init(
-        shortcut: SystemShortcut, sharing: Sharing = .shared, menu: MenuPolicy = .menusTakePrecedence, repeats: RepeatPolicy = .oncePerPress,
-        handler: @escaping @MainActor @Sendable (GlobalHotKeyEventKind) -> Void
-    ) throws(KeyboardError) {
-        self.shortcut = shortcut
-        dispatcher =
-            switch Dispatcher.current {
-            case let current?: current
-            case nil: try Dispatcher()
-            }
-        try dispatcher.add(Listener(id: id, menu: menu, repeats: repeats, deliver: handler), to: shortcut, sharing: sharing)
-    }
-
-    public func cancel() { dispatcher.remove(id, from: shortcut) }
-
-    public func observeAvailability(_ onChange: (@MainActor @Sendable () -> Void)?) { dispatcher.observeAvailability(of: id, for: shortcut, onChange) }
-
-    public func retryRegistration() {
-        switch availability {
-        case .unavailable: dispatcher.update(for: shortcut)
-        case .registered, .appLocalWhileTracking, .suspended, .cancelled: ()
-        }
-    }
-
-    isolated deinit { cancel() }
-
-    // --- [DISPATCH]
 
     private struct Listener {
         let id: UUID
@@ -143,8 +78,6 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
     }
 
     @safe @MainActor private final class Dispatcher {
-        // --- [STATE]
-
         @safe private struct Handle {
             let id: UInt32
             let reference: EventHotKeyRef
@@ -206,6 +139,11 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
             case availabilityChanged(SystemShortcut, Listener, Availability)
         }
 
+        private struct MenuMonitors {
+            let local: Any?
+            let tracking: CFRunLoopObserver?
+        }
+
         private(set) static var current: Dispatcher?
         private nonisolated static let signature: OSType = 0x4B4C_5954
         private nonisolated static let callback: EventHandlerUPP = { _, event, _ in unsafe Dispatcher.receive(event) }
@@ -216,6 +154,8 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
         private var routes: [UInt32: SystemShortcut] = [:]
         private var registrations: [SystemShortcut: Registration] = [:]
         private var deliveries: ArraySlice<Delivery>?
+        private var menuMonitors: MenuMonitors?
+        private var localClaims: [CGKeyCode: SystemShortcut] = [:]
 
         init() throws(KeyboardError) {
             let specs = [kEventHotKeyPressed, kEventHotKeyReleased].map { kind in EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kind)) }
@@ -377,7 +317,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
             }
         }
 
-        // --- [PRESSES]
+        // --- [DELIVERY]
 
         private func emit(_ events: [Delivery]) {
             switch (deliveries, events.first) {
@@ -414,6 +354,8 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
             case .availabilityChanged: ()
             }
         }
+
+        // --- [PRESSES]
 
         private func beginPress(for shortcut: SystemShortcut, source: PressSource) -> Bool {
             switch registrations[shortcut] {
@@ -466,15 +408,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
             }
         }
 
-        // --- [MENUS]
-
-        private struct MenuMonitors {
-            let local: Any?
-            let tracking: CFRunLoopObserver?
-        }
-
-        private var menuMonitors: MenuMonitors?
-        private var localClaims: [CGKeyCode: SystemShortcut] = [:]
+        // --- [MENU_EVENTS]
 
         private func updateMenuMonitors() {
             let available = mode == .menu ? registrations.first(where: \.value.acceptsMenuEvents)?.key : nil
@@ -561,21 +495,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
             }
         }
 
-        // --- [CARBON]
-
-        private func dispatch(_ kind: GlobalHotKeyEventKind, from id: UInt32) -> OSStatus {
-            switch (mode, routes[id], kind) {
-            case (.global, let shortcut?, .pressed): beginPress(for: shortcut, source: .carbon) ? noErr : OSStatus(eventNotHandledErr)
-            case (.global, let shortcut?, .released): release(shortcut)
-            default: OSStatus(eventNotHandledErr)
-            }
-        }
-
-        private func release(_ shortcut: SystemShortcut) -> OSStatus {
-            let claimed = registrations[shortcut]?.press != nil
-            emit(endPress(for: shortcut, with: .released))
-            return claimed ? noErr : OSStatus(eventNotHandledErr)
-        }
+        // --- [CARBON_EVENTS]
 
         private nonisolated static func receive(_ event: EventRef?) -> OSStatus {
             let target: (id: UInt32, kind: GlobalHotKeyEventKind)? = unsafe event.flatMap { (event: EventRef) in
@@ -594,5 +514,76 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
             default: OSStatus(eventNotHandledErr)
             }
         }
+
+        private func dispatch(_ kind: GlobalHotKeyEventKind, from id: UInt32) -> OSStatus {
+            switch (mode, routes[id], kind) {
+            case (.global, let shortcut?, .pressed): beginPress(for: shortcut, source: .carbon) ? noErr : OSStatus(eventNotHandledErr)
+            case (.global, let shortcut?, .released): release(shortcut)
+            default: OSStatus(eventNotHandledErr)
+            }
+        }
+
+        private func release(_ shortcut: SystemShortcut) -> OSStatus {
+            let claimed = registrations[shortcut]?.press != nil
+            emit(endPress(for: shortcut, with: .released))
+            return claimed ? noErr : OSStatus(eventNotHandledErr)
+        }
     }
+
+    private static var suspensions: Set<UUID> = []
+    private static var manuallySuspended = false
+    private nonisolated static let input = Mutex(true)
+
+    public let shortcut: SystemShortcut
+    private let id = UUID()
+    private let dispatcher: Dispatcher
+
+    public init(
+        shortcut: SystemShortcut, sharing: Sharing = .shared, menu: MenuPolicy = .menusTakePrecedence, repeats: RepeatPolicy = .oncePerPress,
+        handler: @escaping @MainActor @Sendable (GlobalHotKeyEventKind) -> Void
+    ) throws(KeyboardError) {
+        self.shortcut = shortcut
+        dispatcher =
+            switch Dispatcher.current {
+            case let current?: current
+            case nil: try Dispatcher()
+            }
+        try dispatcher.add(Listener(id: id, menu: menu, repeats: repeats, deliver: handler), to: shortcut, sharing: sharing)
+    }
+
+    isolated deinit { cancel() }
+
+    public static var isSuspended: Bool {
+        get { manuallySuspended || !suspensions.isEmpty }
+        set {
+            manuallySuspended = newValue
+            updateAdmission()
+        }
+    }
+
+    public nonisolated static var acceptsInput: Bool { input.withLock { $0 } }
+
+    public var availability: Availability { dispatcher.availability(of: id, for: shortcut) }
+
+    public func observeAvailability(_ onChange: (@MainActor @Sendable () -> Void)?) { dispatcher.observeAvailability(of: id, for: shortcut, onChange) }
+
+    public func retryRegistration() {
+        switch availability {
+        case .unavailable: dispatcher.update(for: shortcut)
+        case .registered, .appLocalWhileTracking, .suspended, .cancelled: ()
+        }
+    }
+
+    public static func retryUnavailable() { Dispatcher.current?.update() }
+
+    private static func updateAdmission() {
+        switch Dispatcher.current {
+        case let dispatcher?: dispatcher.update()
+        case nil:
+            let admissible = !isSuspended
+            input.withLock { $0 = admissible }
+        }
+    }
+
+    public func cancel() { dispatcher.remove(id, from: shortcut) }
 }

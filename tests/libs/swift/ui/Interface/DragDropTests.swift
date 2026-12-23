@@ -7,14 +7,14 @@ internal import TestSupport
 internal import Testing
 internal import UniformTypeIdentifiers
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private struct TestRow: Identifiable, Equatable {
     let id: Int
     let title: String
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct DragDropTests {
     @Test func fileDropPolicyFiltersFilesPackagesDirectoriesAndTypes() {
@@ -31,6 +31,22 @@ struct DragDropTests {
         let directoryPolicy = FileDropPolicy(allowedContentTypes: [.plainText], allowsDirectories: true)
         #expect(directoryPolicy.accepts(FileCandidateMetadata(isRegularFile: false, isDirectory: true, isPackage: false, contentType: .folder)))
         expectNoDifference(directoryPolicy.selectableTypes, [.plainText, .directory])
+    }
+
+    @Test(.temporaryDirectory) func fileDropPolicySupportsTypedThrowsAndSingleSelectionCap() throws {
+        enum DropError: Error, Equatable { case rejected }
+
+        let directory = try #require(TemporaryDirectory.current)
+        let fileA = directory.appending(path: "a.txt")
+        let fileB = directory.appending(path: "b.txt")
+        try Data("a".utf8).write(to: fileA)
+        try Data("b".utf8).write(to: fileB)
+
+        let singlePolicy = FileDropPolicy(allowedContentTypes: [.plainText], allowsDirectories: false, allowsMultiple: false)
+        let accepted = singlePolicy.accepted([fileA, fileB])
+        expectNoDifference(accepted, [fileA])
+
+        #expect(throws: DropError.rejected) { try singlePolicy.withAcceptedFiles([fileA], url: \.self) { _ throws(DropError) in throw DropError.rejected } }
     }
 
     @Test func reorderDifferenceMovesSingleAndMultiCollectionItems() throws {
@@ -56,21 +72,5 @@ struct DragDropTests {
         let duplicateSources = ReorderDifference<Int, ReorderableSingleCollectionIdentifier>.move(sources: [2, 2], position: .end, in: [1, 2, 3])
         let isDuplicateNil = duplicateSources == nil
         #expect(isDuplicateNil)
-    }
-
-    @Test(.temporaryDirectory) func fileDropPolicySupportsTypedThrowsAndSingleSelectionCap() throws {
-        enum DropError: Error, Equatable { case rejected }
-
-        let directory = try #require(TemporaryDirectory.current)
-        let fileA = directory.appending(path: "a.txt")
-        let fileB = directory.appending(path: "b.txt")
-        try Data("a".utf8).write(to: fileA)
-        try Data("b".utf8).write(to: fileB)
-
-        let singlePolicy = FileDropPolicy(allowedContentTypes: [.plainText], allowsDirectories: false, allowsMultiple: false)
-        let accepted = singlePolicy.accepted([fileA, fileB])
-        expectNoDifference(accepted, [fileA])
-
-        #expect(throws: DropError.rejected) { try singlePolicy.withAcceptedFiles([fileA], url: \.self) { _ throws(DropError) in throw DropError.rejected } }
     }
 }

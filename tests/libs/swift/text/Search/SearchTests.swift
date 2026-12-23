@@ -3,7 +3,7 @@ internal import Foundation
 internal import Search
 internal import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct SearchTests {
     @Test func ordersResultsByMatchTierAndGap() {

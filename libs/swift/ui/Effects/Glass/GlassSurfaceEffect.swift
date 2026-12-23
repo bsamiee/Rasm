@@ -20,8 +20,6 @@ internal enum GlassFunction: String, EffectFunction {
     var usage: Shader.UsageType { .layerEffect }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public enum GlassEffect: DrawnEffect {
     public struct Transmission: Equatable, Sendable {
         public var transmittance: SIMD3<Float>
@@ -52,6 +50,14 @@ public enum GlassEffect: DrawnEffect {
         depth: CGFloat = 4, smoothness: CGFloat = 1.5, lightAngle: Angle = .degrees(-45), highlightColor: Color? = nil, highlightOpacity: CGFloat = 0.4, refractiveIndex: CGFloat = 1.5,
         dispersion: CGFloat = 0, height: Coverage? = nil)
 
+    public var drivers: EffectDriver {
+        switch self {
+        case .liquidLens: .hover
+        case .reliefSurface(_, _, _, _, _, _, _, let field): field?.drivers ?? []
+        case .clearGlass, .enclosureBevel: []
+        }
+    }
+
     public var authoredColors: Set<Color> {
         let colors: [Color?] =
             switch self {
@@ -68,14 +74,6 @@ public enum GlassEffect: DrawnEffect {
         switch self {
         case .clearGlass, .liquidLens: true
         case .enclosureBevel, .reliefSurface: false
-        }
-    }
-
-    public var drivers: EffectDriver {
-        switch self {
-        case .liquidLens: .hover
-        case .reliefSurface(_, _, _, _, _, _, _, let field): field?.drivers ?? []
-        case .clearGlass, .enclosureBevel: []
         }
     }
 
@@ -138,6 +136,16 @@ public enum GlassEffect: DrawnEffect {
         }
     }
 
+    internal static func indexOverride(_ value: CGFloat?) -> Float { value.map(Float.init).flatMap { $0.isFinite ? max(1, $0) : nil } ?? 0 }
+
+    private static func colors(_ tint: Color?, _ tintOpacity: CGFloat, _ rim: Color?, _ rimOpacity: CGFloat, in context: EffectContext) -> [SIMD4<Float>] {
+        [context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), context.resolveColor(rim, fallback: \.border, opacity: min(max(rimOpacity, 0), 1))]
+    }
+
+    internal static func reach(_ points: Float) -> CGSize { CGSize(width: CGFloat(points), height: CGFloat(points)) }
+
+    // --- [ENCODING]
+
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
@@ -163,15 +171,9 @@ public enum GlassEffect: DrawnEffect {
             return pyramid
         }
     }
-
-    internal static func reach(_ points: Float) -> CGSize { CGSize(width: CGFloat(points), height: CGFloat(points)) }
-
-    private static func colors(_ tint: Color?, _ tintOpacity: CGFloat, _ rim: Color?, _ rimOpacity: CGFloat, in context: EffectContext) -> [SIMD4<Float>] {
-        [context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), context.resolveColor(rim, fallback: \.border, opacity: min(max(rimOpacity, 0), 1))]
-    }
-
-    internal static func indexOverride(_ value: CGFloat?) -> Float { value.map(Float.init).flatMap { $0.isFinite ? max(1, $0) : nil } ?? 0 }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialLighting {
     internal var glassLightColors: [Color] { lights.map(\.color) }

@@ -1,7 +1,7 @@
 public import CasePaths
 public import Encoding
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @DomainError public struct HandlePoolError: Equatable, Hashable {
     @CasePathable public enum Reason: Equatable, Hashable {

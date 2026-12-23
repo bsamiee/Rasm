@@ -44,29 +44,6 @@ public enum GraphPortCardinality: Equatable, Hashable, Sendable {
 
 public struct EmptyPortKind: Equatable, Hashable, Sendable { public init() {} }
 
-extension Edge {
-    var outwardNormal: CGVector {
-        switch self {
-        case .leading: CGVector(dx: -1, dy: 0)
-        case .trailing: CGVector(dx: 1, dy: 0)
-        case .top: CGVector(dx: 0, dy: -1)
-        case .bottom: CGVector(dx: 0, dy: 1)
-        }
-    }
-
-    func physical(in direction: LayoutDirection) -> Self {
-        switch (direction, self) {
-        case (.rightToLeft, .leading): .trailing
-        case (.rightToLeft, .trailing): .leading
-        default: self
-        }
-    }
-
-    var isHorizontal: Bool { self == .leading || self == .trailing }
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct GraphPort<ID: Hashable & Sendable>: Equatable, Identifiable, Sendable {
     public let id: ID
     public let edge: Edge
@@ -156,33 +133,6 @@ public struct GraphPortGeometry: Equatable, Hashable, Sendable {
     public var placement: GraphPortPlacement { GraphPortPlacement(center: center, edge: edge) }
 }
 
-public enum GraphPortLayout: Sendable {
-    public static func resolve<ID: Hashable & Sendable, Kind: Hashable & Sendable>(
-        ports: [GraphPortDescriptor<ID, Kind>], in nodeBounds: CGRect, layoutDirection: LayoutDirection = .leftToRight, overrides: [ID: GraphPortPlacement] = [:]
-    ) -> [ID: GraphPortGeometry] {
-        let byEdge = Dictionary(grouping: ports.uniqued(on: \.id)) { port in port.edge.physical(in: layoutDirection) }
-        let entries: [(ID, GraphPortGeometry)] = byEdge.flatMap { physicalEdge, group in
-            let count = group.count
-            return group.enumerated().map { index, descriptor in
-                switch overrides[descriptor.id] {
-                case let measured?: return (descriptor.id, GraphPortGeometry(center: measured.center, edge: measured.edge, tangent: descriptor.tangent))
-                case nil:
-                    let fraction = descriptor.offsetFraction ?? (CGFloat(index + 1) / CGFloat(count + 1))
-                    let point: CGPoint =
-                        switch physicalEdge {
-                        case .leading: CGPoint(x: nodeBounds.minX, y: nodeBounds.minY + nodeBounds.height * fraction)
-                        case .trailing: CGPoint(x: nodeBounds.maxX, y: nodeBounds.minY + nodeBounds.height * fraction)
-                        case .top: CGPoint(x: nodeBounds.minX + nodeBounds.width * fraction, y: nodeBounds.minY)
-                        case .bottom: CGPoint(x: nodeBounds.minX + nodeBounds.width * fraction, y: nodeBounds.maxY)
-                        }
-                    return (descriptor.id, GraphPortGeometry(center: point, edge: physicalEdge, tangent: descriptor.tangent))
-                }
-            }
-        }
-        return Dictionary(uniqueKeysWithValues: entries)
-    }
-}
-
 private struct GraphPortAnchorKey<ID: Hashable>: PreferenceKey, Sendable {
     enum Entry {
         case location(Anchor<CGPoint>, Edge)
@@ -193,8 +143,6 @@ private struct GraphPortAnchorKey<ID: Hashable>: PreferenceKey, Sendable {
 
     static func reduce(value: inout [ID: Entry], nextValue: () -> [ID: Entry]) { value.merge(nextValue(), uniquingKeysWith: { _, _ in .duplicate }) }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct GraphPortView<ID: Hashable & Sendable, Space: CoordinateSpaceProtocol>: View {
     @Environment(\.graphStyle) private var graphStyle
@@ -304,6 +252,56 @@ public struct GraphPortView<ID: Hashable & Sendable, Space: CoordinateSpaceProto
         case (_, _, let action?): Button(action: action) { glyph }.buttonStyle(.plain)
         default: glyph
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Edge {
+    var outwardNormal: CGVector {
+        switch self {
+        case .leading: CGVector(dx: -1, dy: 0)
+        case .trailing: CGVector(dx: 1, dy: 0)
+        case .top: CGVector(dx: 0, dy: -1)
+        case .bottom: CGVector(dx: 0, dy: 1)
+        }
+    }
+
+    var isHorizontal: Bool { self == .leading || self == .trailing }
+
+    func physical(in direction: LayoutDirection) -> Self {
+        switch (direction, self) {
+        case (.rightToLeft, .leading): .trailing
+        case (.rightToLeft, .trailing): .leading
+        default: self
+        }
+    }
+}
+
+public enum GraphPortLayout: Sendable {
+    public static func resolve<ID: Hashable & Sendable, Kind: Hashable & Sendable>(
+        ports: [GraphPortDescriptor<ID, Kind>], in nodeBounds: CGRect, layoutDirection: LayoutDirection = .leftToRight, overrides: [ID: GraphPortPlacement] = [:]
+    ) -> [ID: GraphPortGeometry] {
+        let byEdge = Dictionary(grouping: ports.uniqued(on: \.id)) { port in port.edge.physical(in: layoutDirection) }
+        let entries: [(ID, GraphPortGeometry)] = byEdge.flatMap { physicalEdge, group in
+            let count = group.count
+            return group.enumerated().map { index, descriptor in
+                switch overrides[descriptor.id] {
+                case let measured?: return (descriptor.id, GraphPortGeometry(center: measured.center, edge: measured.edge, tangent: descriptor.tangent))
+                case nil:
+                    let fraction = descriptor.offsetFraction ?? (CGFloat(index + 1) / CGFloat(count + 1))
+                    let point: CGPoint =
+                        switch physicalEdge {
+                        case .leading: CGPoint(x: nodeBounds.minX, y: nodeBounds.minY + nodeBounds.height * fraction)
+                        case .trailing: CGPoint(x: nodeBounds.maxX, y: nodeBounds.minY + nodeBounds.height * fraction)
+                        case .top: CGPoint(x: nodeBounds.minX + nodeBounds.width * fraction, y: nodeBounds.minY)
+                        case .bottom: CGPoint(x: nodeBounds.minX + nodeBounds.width * fraction, y: nodeBounds.maxY)
+                        }
+                    return (descriptor.id, GraphPortGeometry(center: point, edge: physicalEdge, tangent: descriptor.tangent))
+                }
+            }
+        }
+        return Dictionary(uniqueKeysWithValues: entries)
     }
 }
 

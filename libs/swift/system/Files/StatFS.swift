@@ -2,11 +2,9 @@ internal import Darwin
 internal import Encoding
 public import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct StatFS: Equatable, Hashable, Sendable {
-    // --- [OPTIONS]
-
     @OptionSet<UInt32> public struct MountFlags {
         public static let readOnly = Self(rawValue: UInt32(MNT_RDONLY))
         public static let synchronous = Self(rawValue: UInt32(MNT_SYNCHRONOUS))
@@ -35,8 +33,6 @@ public struct StatFS: Equatable, Hashable, Sendable {
         public static let snapshot = Self(rawValue: UInt32(MNT_SNAPSHOT))
     }
 
-    // --- [FIELDS]
-
     public let fileSystemType: String
     public let mountPoint: FilePath
     public let device: String
@@ -44,11 +40,6 @@ public struct StatFS: Equatable, Hashable, Sendable {
     public let blockSize: UInt32
     public let totalBytes: UInt64
     public let availableBytes: UInt64
-
-    public var isReadOnly: Bool { flags.contains(.readOnly) }
-    public var isLocal: Bool { flags.contains(.local) }
-
-    // --- [INITIALIZATION]
 
     public init(_ path: FilePath) throws(Errno) {
         var info = statfs()
@@ -81,4 +72,7 @@ public struct StatFS: Equatable, Hashable, Sendable {
         default: throw .overflow
         }
     }
+
+    public var isReadOnly: Bool { flags.contains(.readOnly) }
+    public var isLocal: Bool { flags.contains(.local) }
 }

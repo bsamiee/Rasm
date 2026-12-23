@@ -1,6 +1,6 @@
 private import Synchronization
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package final class ContinuationSlot<Value: Sendable, Failure: Error>: Sendable {
     private enum State: ~Copyable {

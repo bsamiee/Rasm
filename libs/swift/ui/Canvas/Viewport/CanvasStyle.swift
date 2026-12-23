@@ -2,7 +2,7 @@ public import CoreGraphics
 public import Effects
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct CanvasGridPolicy: Equatable, Sendable {
     public static let minimumAllowedSpacing: CGFloat = 4

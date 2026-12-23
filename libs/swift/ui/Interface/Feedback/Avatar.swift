@@ -3,7 +3,7 @@ internal import Color
 public import Foundation
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct AvatarDescriptor: Hashable, Sendable {
     public enum Tint: Hashable, Sendable {
@@ -69,12 +69,6 @@ public struct AvatarMetrics: Equatable, Hashable, Sendable {
         self.overflowMinimumScaleFactor = overflowMinimumScaleFactor.isFinite && overflowMinimumScaleFactor > 0 ? min(1, overflowMinimumScaleFactor) : 0.5
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var avatarMetrics: AvatarMetrics = .standard }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct Avatar<Artwork: View>: View {
     private let descriptor: AvatarDescriptor
@@ -219,3 +213,7 @@ private struct AvatarSizing: DynamicProperty {
         return explicit.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? (theme.typography.font(for: metrics.role).resolve(in: fontContext).pointSize + 2 * metrics.padding)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var avatarMetrics: AvatarMetrics = .standard }

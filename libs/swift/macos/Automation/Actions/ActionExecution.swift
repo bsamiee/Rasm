@@ -9,7 +9,7 @@ internal import OrderedCollections
 internal import Processes
 internal import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 extension ActionStep {
     struct ReadyStep {

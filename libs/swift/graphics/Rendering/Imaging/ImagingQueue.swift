@@ -34,8 +34,6 @@ public enum PressurePolicy: Sendable {
     case automatic
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct ImageTexture: Sendable {
     public let texture: any MTLTexture
     public let colorSpace: CGColorSpace?
@@ -62,8 +60,6 @@ public struct ImageTexture: Sendable {
         }
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal final class PressureSubscription: Sendable {
     private let task = Mutex<Task<Void, Never>?>(nil)
@@ -160,16 +156,10 @@ final class ImageResources: Sendable {
 }
 
 public final class ImagingQueue: Sendable {
-    // --- [STATE]
-
     public let ring: FrameRing
     public let colorContract: PixelContract
     private let resources: ImageResources
     private let pressure = PressureSubscription()
-
-    public var device: any MTLDevice { ring.device }
-    public var classicQueue: any MTLCommandQueue { resources.queue }
-    public var ciContext: CIContext { resources.context }
 
     fileprivate init(ring: FrameRing, colorContract: PixelContract, resources: ImageResources) {
         self.ring = ring
@@ -190,6 +180,10 @@ public final class ImagingQueue: Sendable {
         device: any MTLDevice, depth: RingDepth = .triple, colorContract: PixelContract = .sdr, pressurePolicy: PressurePolicy = .manual, label: String = "Imaging.ImagingQueue"
     ) throws(RenderingError) { try self.init(ring: FrameRing(device: device, depth: depth, label: "\(label).FrameRing"), colorContract: colorContract, pressurePolicy: pressurePolicy, label: label) }
 
+    public var device: any MTLDevice { ring.device }
+    public var classicQueue: any MTLCommandQueue { resources.queue }
+    public var ciContext: CIContext { resources.context }
+
     // --- [RENDERING]
 
     public func render(
@@ -199,29 +193,6 @@ public final class ImagingQueue: Sendable {
         try await waitForInput(producer, gpuWaits: gpuWaits)
         let output = try colorContract.outputImage(image, for: role, highlights: highlights)
         try await commit(renderCommandBuffer(output, to: destinationTexture, bounds: bounds, role: role, dithered: dithered))
-    }
-
-    public func toneMappedForDisplay(_ image: CIImage, displayHeadroom: Float? = nil, preferredDynamicRange: CIDynamicRangeOption? = nil) throws(RenderingError) -> CIImage {
-        let headroom = displayHeadroom ?? colorContract.dynamicRange.effectiveHeadroom
-        let supported: ClosedRange<Float> = 1...Float.greatestFiniteMagnitude
-        try RenderingError.require(supported.contains(headroom), .headroom(supported))
-        let measured: CIImage? =
-            switch (image.contentHeadroom, image.contentAverageLightLevel) {
-            case (supported, let mean) where mean > 0 && mean.isFinite: image
-            default: ciContext.calculateHDRStats(for: image)
-            }
-        let filter = CIFilter.systemToneMap()
-        filter.inputImage =
-            switch measured {
-            case let source?: source
-            case nil: throw RenderingError(.unmet(.region))
-            }
-        filter.displayHeadroom = headroom
-        filter.preferredDynamicRange = preferredDynamicRange ?? (colorContract.dynamicRange.isExtended ? .high : .standard)
-        return switch filter.outputImage {
-        case let mapped?: mapped
-        case nil: throw RenderingError(.renderFailed(nil))
-        }
     }
 
     fileprivate func waitForInput(_ producer: GPUSubmission?, gpuWaits: [QueueEventWait]) async throws(RenderingError) {
@@ -265,35 +236,27 @@ public final class ImagingQueue: Sendable {
         try RenderingError.checkCancellation()
     }
 
-    public func stageTile(
-        bytes: RawSpan, bytesPerRow: Int, region: MTLRegion, to destinationTexture: any MTLTexture, slice: Int = 0, level: Int = 0, options: MTLBlitOption = [], label: String? = nil
-    ) async throws(RenderingError) -> GPUSubmission {
-        let upload = try TextureUpload(
-            device: device, destination: destinationTexture, region: region, slice: slice, level: level, options: options, bytesPerRow: bytesPerRow, byteCount: bytes.byteCount)
-        let submission = try await ring.submit(label: label ?? "Imaging.StageTile") { graph throws(RenderingError) in
-            let payload = bytes.extracting(first: upload.requiredBytes)
-            let staging: ScratchSlice =
-                switch upload.block.bytes.nonzeroBitCount {
-                case 1: try graph.scratch.allocate(bytes: payload, alignment: upload.block.bytes)
-                default: try ScratchSlice(buffer: device.buffer(copying: Span<UInt8>(viewing: payload)), offset: 0, byteCount: payload.byteCount)
-                }
-            let usages = [PassResourceUsage(resource: staging.buffer, access: .read(stages: .blit)), PassResourceUsage(resource: destinationTexture, access: .write(stages: .blit))]
-            try graph.computePass(label: "StageTileCopy", usages: usages) { pass in
-                pass.encoder.copy(
-                    sourceBuffer: staging.buffer, sourceOffset: staging.offset, sourceBytesPerRow: bytesPerRow, sourceBytesPerImage: upload.bytesPerImage, sourceSize: region.size,
-                    destinationTexture: destinationTexture, destinationSlice: slice, destinationLevel: level, destinationOrigin: region.origin, options: options)
+    public func toneMappedForDisplay(_ image: CIImage, displayHeadroom: Float? = nil, preferredDynamicRange: CIDynamicRangeOption? = nil) throws(RenderingError) -> CIImage {
+        let headroom = displayHeadroom ?? colorContract.dynamicRange.effectiveHeadroom
+        let supported: ClosedRange<Float> = 1...Float.greatestFiniteMagnitude
+        try RenderingError.require(supported.contains(headroom), .headroom(supported))
+        let measured: CIImage? =
+            switch (image.contentHeadroom, image.contentAverageLightLevel) {
+            case (supported, let mean) where mean > 0 && mean.isFinite: image
+            default: ciContext.calculateHDRStats(for: image)
             }
+        let filter = CIFilter.systemToneMap()
+        filter.inputImage =
+            switch measured {
+            case let source?: source
+            case nil: throw RenderingError(.unmet(.region))
+            }
+        filter.displayHeadroom = headroom
+        filter.preferredDynamicRange = preferredDynamicRange ?? (colorContract.dynamicRange.isExtended ? .high : .standard)
+        return switch filter.outputImage {
+        case let mapped?: mapped
+        case nil: throw RenderingError(.renderFailed(nil))
         }
-        _ = try await ring.awaitCompletion(submission)
-        return submission
-    }
-
-    public func submitMetal4(
-        label: String? = nil, after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [], encode: (inout PassGraph) throws(RenderingError) -> Void
-    ) async throws(RenderingError) -> GPUSubmission {
-        let submission = try await ring.submit(label: label, after: producers, waitingFor: waitingFor, signaling: signaling, encode: encode)
-        _ = try await ring.awaitCompletion(submission)
-        return submission
     }
 
     public func createCGImage(from image: CIImage, bounds: CGRect? = nil, role: ColorRole = .working, highlights: HighlightMapping? = nil) throws(RenderingError) -> CGImage {
@@ -344,7 +307,51 @@ public final class ImagingQueue: Sendable {
         }
     }
 
-    // --- [RESOURCES]
+    // --- [VALIDATION]
+
+    public static func validateProcessorLibrary(_ library: any MTLLibrary, requiredFunctions: [String]) throws(RenderingError) {
+        let available = Set(library.functionNames)
+        let missing = requiredFunctions.filter { name in !available.contains(name) }
+        switch missing.isEmpty {
+        case true: ()
+        case false: throw .init(.functionNotFound(missing))
+        }
+    }
+
+    // --- [SUBMISSION]
+
+    public func submitMetal4(
+        label: String? = nil, after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [], encode: (inout PassGraph) throws(RenderingError) -> Void
+    ) async throws(RenderingError) -> GPUSubmission {
+        let submission = try await ring.submit(label: label, after: producers, waitingFor: waitingFor, signaling: signaling, encode: encode)
+        _ = try await ring.awaitCompletion(submission)
+        return submission
+    }
+
+    public func stageTile(
+        bytes: RawSpan, bytesPerRow: Int, region: MTLRegion, to destinationTexture: any MTLTexture, slice: Int = 0, level: Int = 0, options: MTLBlitOption = [], label: String? = nil
+    ) async throws(RenderingError) -> GPUSubmission {
+        let upload = try TextureUpload(
+            device: device, destination: destinationTexture, region: region, slice: slice, level: level, options: options, bytesPerRow: bytesPerRow, byteCount: bytes.byteCount)
+        let submission = try await ring.submit(label: label ?? "Imaging.StageTile") { graph throws(RenderingError) in
+            let payload = bytes.extracting(first: upload.requiredBytes)
+            let staging: ScratchSlice =
+                switch upload.block.bytes.nonzeroBitCount {
+                case 1: try graph.scratch.allocate(bytes: payload, alignment: upload.block.bytes)
+                default: try ScratchSlice(buffer: device.buffer(copying: Span<UInt8>(viewing: payload)), offset: 0, byteCount: payload.byteCount)
+                }
+            let usages = [PassResourceUsage(resource: staging.buffer, access: .read(stages: .blit)), PassResourceUsage(resource: destinationTexture, access: .write(stages: .blit))]
+            try graph.computePass(label: "StageTileCopy", usages: usages) { pass in
+                pass.encoder.copy(
+                    sourceBuffer: staging.buffer, sourceOffset: staging.offset, sourceBytesPerRow: bytesPerRow, sourceBytesPerImage: upload.bytesPerImage, sourceSize: region.size,
+                    destinationTexture: destinationTexture, destinationSlice: slice, destinationLevel: level, destinationOrigin: region.origin, options: options)
+            }
+        }
+        _ = try await ring.awaitCompletion(submission)
+        return submission
+    }
+
+    // --- [TEXTURES]
 
     public func makeTexture(
         width: Int, height: Int, role: ColorRole = .working, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget], storageMode: MTLStorageMode = .private
@@ -386,6 +393,8 @@ public final class ImagingQueue: Sendable {
 
     public func flushTextureCache() async { await resources.textureCache.flush() }
 
+    // --- [MEMORY_PRESSURE]
+
     public func observeSystemPressure() { observePressure(MemoryPressure.systemLevels()) }
 
     @discardableResult public func observePressure<S: AsyncSequence<MemoryPressure, Never> & Sendable>(_ levels: S) -> Task<Void, Never> {
@@ -401,20 +410,16 @@ public final class ImagingQueue: Sendable {
     }
 
     public func stopObservingPressure() { pressure.stop() }
+}
 
-    // --- [VALIDATION]
-
-    public static func validateProcessorLibrary(_ library: any MTLLibrary, requiredFunctions: [String]) throws(RenderingError) {
-        let available = Set(library.functionNames)
-        let missing = requiredFunctions.filter { name in !available.contains(name) }
-        switch missing.isEmpty {
-        case true: ()
-        case false: throw .init(.functionNotFound(missing))
-        }
+extension ImagingQueue {
+    @concurrent fileprivate func materialize(_ image: CIImage, role: ColorRole, highlights: HighlightMapping?, bounds: CGRect? = nil) async throws(RenderingError) -> CGImage {
+        try RenderingError.checkCancellation()
+        return try createCGImage(from: image, bounds: bounds, role: role, highlights: highlights)
     }
 }
 
-// --- [RENDERER] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Renderer {
     public func image(
@@ -505,12 +510,5 @@ private func metalFormat(for fourCC: OSType, plane: Int) -> MTLPixelFormat? {
         (kCVPixelFormatType_422YpCbCr16BiPlanarVideoRange, _), (kCVPixelFormatType_444YpCbCr16BiPlanarVideoRange, _):
         plane == 1 ? .rg16Unorm : .r16Unorm
     default: nil
-    }
-}
-
-extension ImagingQueue {
-    @concurrent fileprivate func materialize(_ image: CIImage, role: ColorRole, highlights: HighlightMapping?, bounds: CGRect? = nil) async throws(RenderingError) -> CGImage {
-        try RenderingError.checkCancellation()
-        return try createCGImage(from: image, bounds: bounds, role: role, highlights: highlights)
     }
 }

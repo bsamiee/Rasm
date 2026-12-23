@@ -5,7 +5,7 @@ import Testing
 
 @testable import Host
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct SystemLoadTests {
     @Test func encodesTheIdleShareOfProcessorTicksAndSwapGrowthBetweenTwoReadings() throws {

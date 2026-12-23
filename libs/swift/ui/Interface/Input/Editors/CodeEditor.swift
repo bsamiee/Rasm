@@ -19,8 +19,6 @@ public enum CodeDiffMarker: Hashable, CaseIterable, Sendable {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct CodeEditorConfiguration: Equatable, Hashable, Sendable {
     public var showsLineNumbers: Bool
     public var wrapsLines: Bool
@@ -65,11 +63,7 @@ struct EditorParkingState: Equatable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor final class CodeLineGutterView: NSView {
-    // --- [STATE]
-
     private struct WidthKey: Equatable {
         let digits: Int
         let fontSize: CGFloat
@@ -109,6 +103,14 @@ struct EditorParkingState: Equatable, Sendable {
         return style
     }()
 
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder _: NSCoder) { nil }
+
     override var isFlipped: Bool { true }
 
     override var fittingSize: NSSize {
@@ -125,36 +127,9 @@ struct EditorParkingState: Equatable, Sendable {
         return NSSize(width: width, height: NSView.noIntrinsicMetric)
     }
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        setAccessibilityElement(false)
-    }
-
-    required init?(coder _: NSCoder) { nil }
-
     override func isAccessibilityElement() -> Bool { false }
 
     override func accessibilityChildren() -> [Any]? { [] }
-
-    private func refreshFoldStarts() {
-        foldStarts = folds.reduce(into: [Int: Range<Int>]()) { lookup, fold in
-            switch lookup[fold.lowerBound] {
-            case let existing? where existing.upperBound >= fold.upperBound: break
-            default: lookup[fold.lowerBound] = fold
-            }
-        }
-    }
-
-    private func refreshPalette() {
-        drawPalette = resolvedTheme.map { theme in
-            DrawPalette(
-                background: NSColor(cgColor: theme.gutterBackground.cgColor) ?? .controlBackgroundColor, divider: NSColor(cgColor: theme.gutterDivider.cgColor) ?? .separatorColor,
-                lineNumber: NSColor(cgColor: theme[.lineNumber].cgColor) ?? .secondaryLabelColor, activeNumber: NSColor(cgColor: theme[.plain].cgColor) ?? .labelColor,
-                currentLine: NSColor(cgColor: theme[.currentLine].cgColor), breakpoint: NSColor(cgColor: theme[.diagnosticError].cgColor) ?? .systemRed,
-                diff: Dictionary(uniqueKeysWithValues: CodeDiffMarker.allCases.compactMap { marker in NSColor(cgColor: theme[marker.highlight].cgColor).map { (marker, $0) } }))
-        }
-    }
 
     // --- [DRAWING]
 
@@ -231,13 +206,26 @@ struct EditorParkingState: Equatable, Sendable {
         }
     }
 
-    func toggleBreakpoint(atLine line: Int) -> Bool {
-        (canToggleBreakpoints ? breakpoints : nil).map { breakpoints in
-            breakpoints.wrappedValue.formSymmetricDifference([line + 1])
-            needsDisplay = true
-            return true
-        } ?? false
+    private func refreshPalette() {
+        drawPalette = resolvedTheme.map { theme in
+            DrawPalette(
+                background: NSColor(cgColor: theme.gutterBackground.cgColor) ?? .controlBackgroundColor, divider: NSColor(cgColor: theme.gutterDivider.cgColor) ?? .separatorColor,
+                lineNumber: NSColor(cgColor: theme[.lineNumber].cgColor) ?? .secondaryLabelColor, activeNumber: NSColor(cgColor: theme[.plain].cgColor) ?? .labelColor,
+                currentLine: NSColor(cgColor: theme[.currentLine].cgColor), breakpoint: NSColor(cgColor: theme[.diagnosticError].cgColor) ?? .systemRed,
+                diff: Dictionary(uniqueKeysWithValues: CodeDiffMarker.allCases.compactMap { marker in NSColor(cgColor: theme[marker.highlight].cgColor).map { (marker, $0) } }))
+        }
     }
+
+    private func refreshFoldStarts() {
+        foldStarts = folds.reduce(into: [Int: Range<Int>]()) { lookup, fold in
+            switch lookup[fold.lowerBound] {
+            case let existing? where existing.upperBound >= fold.upperBound: break
+            default: lookup[fold.lowerBound] = fold
+            }
+        }
+    }
+
+    // --- [INPUT]
 
     override func mouseDown(with event: NSEvent) {
         let toggled =
@@ -269,9 +257,15 @@ struct EditorParkingState: Equatable, Sendable {
         case nil: break
         }
     }
-}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+    func toggleBreakpoint(atLine line: Int) -> Bool {
+        (canToggleBreakpoints ? breakpoints : nil).map { breakpoints in
+            breakpoints.wrappedValue.formSymmetricDifference([line + 1])
+            needsDisplay = true
+            return true
+        } ?? false
+    }
+}
 
 public struct CodeEditor: View {
     private let title: LocalizedStringResource

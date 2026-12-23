@@ -1,7 +1,7 @@
 internal import Encoding
 internal import Foundation
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @TaggedEncodable(cases: .capitalized) enum Reason: Sendable {
     case fail(error: EncodedError)

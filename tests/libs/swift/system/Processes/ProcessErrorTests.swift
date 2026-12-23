@@ -5,7 +5,7 @@ internal import Foundation
 internal import Processes
 internal import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct ProcessErrorTests {
     @Test func bridgesAMachStatusAsItsUnderlyingError() {

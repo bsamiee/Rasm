@@ -22,8 +22,6 @@ public enum GradientGeometry: Codable, Hashable, Sendable {
 }
 
 public struct ColorGradient: Codable, Hashable, Sendable {
-    // --- [STOP]
-
     public struct Stop: Identifiable, Codable, Hashable, Sendable {
         public let id: UUID
         public let color: PerceptualColor
@@ -49,8 +47,6 @@ public struct ColorGradient: Codable, Hashable, Sendable {
         public static func normalizedLocation(_ location: Double) -> Double { location.isFinite ? min(max(location, 0), 1) : 0 }
     }
 
-    // --- [VALUES]
-
     public private(set) var stops: [Stop]
     public var geometry: GradientGeometry
     public var interpolation: GradientInterpolationSpace
@@ -71,6 +67,13 @@ public struct ColorGradient: Codable, Hashable, Sendable {
             return Self(
                 stops: try values.decode([Stop].self, forKey: .stops), geometry: try values.decodeIfPresent(GradientGeometry.self, forKey: .geometry) ?? .linear(angleDegrees: 90.0),
                 interpolation: try values.decodeIfPresent(GradientInterpolationSpace.self, forKey: .interpolation) ?? .oklch(.shorter))
+        }
+    }
+
+    private var rampStops: [Stop] {
+        switch geometry {
+        case .mesh: []
+        case .linear, .radial, .angular: stops
         }
     }
 
@@ -110,6 +113,15 @@ public struct ColorGradient: Codable, Hashable, Sendable {
         }
     }
 
+    private func interpolate(_ lhs: PerceptualColor, _ rhs: PerceptualColor, ratio: Double) -> PerceptualColor {
+        switch interpolation {
+        case .oklch(let hueMode): lhs.mixed(with: rhs, ratio: ratio, in: .oklch, hue: hueMode, premultiplied: true)
+        case .oklab: lhs.mixed(with: rhs, ratio: ratio, in: .oklab, premultiplied: true)
+        case .displayP3Linear: lhs.mixed(with: rhs, ratio: ratio, in: .displayP3Linear, premultiplied: true)
+        case .sRGBLinear: lhs.mixed(with: rhs, ratio: ratio, in: .sRGBLinear, premultiplied: true)
+        }
+    }
+
     public func approximateAverageColor(ignoreAlpha: Bool = false) -> PerceptualColor? {
         func sample(_ color: PerceptualColor) -> PerceptualColor { ignoreAlpha ? color.withAlpha(1) : color }
 
@@ -133,44 +145,8 @@ public struct ColorGradient: Codable, Hashable, Sendable {
         }
     }
 
-    public func cgGradient(in colorSpace: CGColorSpace? = nil, maximumDeltaE: Double = PerceptualColor.jnd / 4, sampleBudgetPerSegment: Int = 1 << 10) -> CGGradient? {
-        let stops = rampStops
-        let destination = colorSpace ?? (interpolation == .sRGBLinear ? extendedLinearSRGBSpace : extendedLinearDisplayP3Space)
-        switch (stops.first, destination) {
-        case (let first?, let space?):
-            let isLinearRGB = space == extendedLinearSRGBSpace || space == extendedLinearDisplayP3Space
-            let isUniformAlpha = stops.adjacentPairs().allSatisfy { left, right in left.color.alpha == right.color.alpha }
-            let samples: [(color: PerceptualColor, location: Double)] =
-                switch (stops.count, interpolation, isLinearRGB && isUniformAlpha) {
-                case (1, _, _): [(first.color, 0), (first.color, 1)]
-                case (_, .sRGBLinear, true), (_, .displayP3Linear, true): stops.map { ($0.color, $0.location) }
-                default: quartzColors(in: space, usesWorkingSpace: isLinearRGB, maximumDeltaE: maximumDeltaE, sampleBudgetPerSegment: sampleBudgetPerSegment)
-                }
-            let cgColors = samples.map(\.color.cgColor) as CFArray
-            let locations = samples.map { sample in CGFloat(sample.location) }
-            return unsafe CGGradient(colorsSpace: space, colors: cgColors, locations: locations)
-        case (nil, _), (_, nil): return nil
-        }
-    }
-
     public func sampledColors(maximumDeltaE: Double = PerceptualColor.jnd / 4, sampleBudgetPerSegment: Int = 1 << 10) -> [(color: PerceptualColor, location: Double)] {
         sampledColors(maximumDeltaE: maximumDeltaE, sampleBudgetPerSegment: sampleBudgetPerSegment, project: \.self) { lhs, rhs, ratio in lhs.mixed(with: rhs, ratio: ratio, in: .xyzD65) }
-    }
-
-    private func quartzColors(in space: CGColorSpace, usesWorkingSpace: Bool, maximumDeltaE: Double, sampleBudgetPerSegment: Int) -> [(color: PerceptualColor, location: Double)] {
-        func matching(_ color: PerceptualColor) -> CGColor? { color.cgColor.converted(to: space, intent: .relativeColorimetric, options: nil) }
-        let project: (PerceptualColor) -> PerceptualColor = { color in usesWorkingSpace ? color : (matching(color).flatMap(PerceptualColor.init(cgColor:)) ?? color) }
-        return sampledColors(maximumDeltaE: maximumDeltaE, sampleBudgetPerSegment: sampleBudgetPerSegment, project: project) { lhs, rhs, ratio in
-            let straight = lhs.mixed(with: rhs, ratio: ratio, in: .xyzD65, premultiplied: false)
-            let matched = usesWorkingSpace ? nil : (matching(lhs)?.components, matching(rhs)?.components)
-            switch matched {
-            case (let from?, let to?)? where from.count == to.count:
-                let components = zip(from, to).map { start, end in start + (end - start) * CGFloat(ratio) }
-                let interpolated = unsafe CGColor(colorSpace: space, components: components)
-                return interpolated.flatMap(PerceptualColor.init(cgColor:)) ?? straight
-            default: return straight
-            }
-        }
     }
 
     private func sampledColors(
@@ -206,21 +182,41 @@ public struct ColorGradient: Codable, Hashable, Sendable {
         return body + stops.suffix(1).map { stop in (stop.color, stop.location) }
     }
 
-    // --- [INTERNALS]
+    // --- [CONVERSIONS]
 
-    private var rampStops: [Stop] {
-        switch geometry {
-        case .mesh: []
-        case .linear, .radial, .angular: stops
+    public func cgGradient(in colorSpace: CGColorSpace? = nil, maximumDeltaE: Double = PerceptualColor.jnd / 4, sampleBudgetPerSegment: Int = 1 << 10) -> CGGradient? {
+        let stops = rampStops
+        let destination = colorSpace ?? (interpolation == .sRGBLinear ? extendedLinearSRGBSpace : extendedLinearDisplayP3Space)
+        switch (stops.first, destination) {
+        case (let first?, let space?):
+            let isLinearRGB = space == extendedLinearSRGBSpace || space == extendedLinearDisplayP3Space
+            let isUniformAlpha = stops.adjacentPairs().allSatisfy { left, right in left.color.alpha == right.color.alpha }
+            let samples: [(color: PerceptualColor, location: Double)] =
+                switch (stops.count, interpolation, isLinearRGB && isUniformAlpha) {
+                case (1, _, _): [(first.color, 0), (first.color, 1)]
+                case (_, .sRGBLinear, true), (_, .displayP3Linear, true): stops.map { ($0.color, $0.location) }
+                default: quartzColors(in: space, usesWorkingSpace: isLinearRGB, maximumDeltaE: maximumDeltaE, sampleBudgetPerSegment: sampleBudgetPerSegment)
+                }
+            let cgColors = samples.map(\.color.cgColor) as CFArray
+            let locations = samples.map { sample in CGFloat(sample.location) }
+            return unsafe CGGradient(colorsSpace: space, colors: cgColors, locations: locations)
+        case (nil, _), (_, nil): return nil
         }
     }
 
-    private func interpolate(_ lhs: PerceptualColor, _ rhs: PerceptualColor, ratio: Double) -> PerceptualColor {
-        switch interpolation {
-        case .oklch(let hueMode): lhs.mixed(with: rhs, ratio: ratio, in: .oklch, hue: hueMode, premultiplied: true)
-        case .oklab: lhs.mixed(with: rhs, ratio: ratio, in: .oklab, premultiplied: true)
-        case .displayP3Linear: lhs.mixed(with: rhs, ratio: ratio, in: .displayP3Linear, premultiplied: true)
-        case .sRGBLinear: lhs.mixed(with: rhs, ratio: ratio, in: .sRGBLinear, premultiplied: true)
+    private func quartzColors(in space: CGColorSpace, usesWorkingSpace: Bool, maximumDeltaE: Double, sampleBudgetPerSegment: Int) -> [(color: PerceptualColor, location: Double)] {
+        func matching(_ color: PerceptualColor) -> CGColor? { color.cgColor.converted(to: space, intent: .relativeColorimetric, options: nil) }
+        let project: (PerceptualColor) -> PerceptualColor = { color in usesWorkingSpace ? color : (matching(color).flatMap(PerceptualColor.init(cgColor:)) ?? color) }
+        return sampledColors(maximumDeltaE: maximumDeltaE, sampleBudgetPerSegment: sampleBudgetPerSegment, project: project) { lhs, rhs, ratio in
+            let straight = lhs.mixed(with: rhs, ratio: ratio, in: .xyzD65, premultiplied: false)
+            let matched = usesWorkingSpace ? nil : (matching(lhs)?.components, matching(rhs)?.components)
+            switch matched {
+            case (let from?, let to?)? where from.count == to.count:
+                let components = zip(from, to).map { start, end in start + (end - start) * CGFloat(ratio) }
+                let interpolated = unsafe CGColor(colorSpace: space, components: components)
+                return interpolated.flatMap(PerceptualColor.init(cgColor:)) ?? straight
+            default: return straight
+            }
         }
     }
 }

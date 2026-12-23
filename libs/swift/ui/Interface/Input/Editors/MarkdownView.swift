@@ -5,7 +5,7 @@ internal import Foundation
 public import SwiftUI
 private import Synchronization
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private struct MarkdownNode: Identifiable, Sendable {
     enum ID: Hashable, Sendable {
@@ -88,8 +88,6 @@ private struct MarkdownNode: Identifiable, Sendable {
         }
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct MarkdownView: View {
     private let source: String

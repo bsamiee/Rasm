@@ -5,11 +5,9 @@ internal import Interface
 internal import OrderedCollections
 public import SwiftUI
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SeriesChart<Position: Plottable & Sendable>: View where Position.PrimitivePlottable: Comparable & Hashable {
-    // --- [DATA]
-
     private let model: SeriesChartModel<Position>
     private let style: SeriesPlotStyle
     private let positionLabel: Text
@@ -29,14 +27,10 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     private let positionFormat: (@MainActor (Position) -> Text)?
     private let valueFormat: (@MainActor (Double) -> Text)?
 
-    // --- [VIEWPORT]
-
     @State private var scrollPosition: Position.PrimitivePlottable?
     @State private var visiblePositions: Range<Int>?
     @State private var plotFrames: ChartPlotFrames?
     @State private var plotAxis: SeriesChartModel<Position>.PlotAxis?
-
-    // --- [SELECTION]
 
     @Environment(\.chartStyle) private var presentationStyle
     @Environment(\.isEnabled) private var isEnabled
@@ -116,7 +110,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         }
     }
 
-    // --- [VIEW]
+    // --- [PRESENTATION]
 
     public var body: some View {
         switch model.observations {
@@ -148,22 +142,6 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
                 default: break
                 }
             }.modifier(appearance)
-        }
-    }
-
-    @ViewBuilder private func inspectionOverlay(using proxy: ChartProxy) -> some View {
-        switch inspectedOutcome {
-        case .hit(let position, let values)?:
-            let coordinate = model.verticalDomain ? proxy.position(forY: position) : proxy.position(forX: position)
-            ChartInspectionRuleOverlay(axis: model.verticalDomain ? .vertical : .horizontal, plotCoordinate: coordinate, frames: plotFrames) {
-                ChartInspectionCallout(heading: inspectionHeading(position)) { ForEach(values.enumerated(), id: \.offset) { _, observation in inspectionReading(observation) } }
-            }
-        case .missing(let position)?:
-            let coordinate = model.verticalDomain ? proxy.position(forY: position) : proxy.position(forX: position)
-            ChartInspectionRuleOverlay(axis: model.verticalDomain ? .vertical : .horizontal, plotCoordinate: coordinate, frames: plotFrames) {
-                ChartInspectionCallout(heading: inspectionHeading(position)) { Text("Missing", bundle: .module) }
-            }
-        case .outOfRange?, nil: EmptyView()
         }
     }
 
@@ -234,7 +212,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         }
     }
 
-    // --- [PROJECTION]
+    // --- [VIEWPORT]
 
     private func updatePlotFrames(_ frames: ChartPlotFrames?, using proxy: ChartProxy) {
         plotFrames = frames
@@ -268,6 +246,31 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         }
     }
 
+    private func setScroll(_ position: Position.PrimitivePlottable) {
+        switch scroll {
+        case let external?: external.wrappedValue = position
+        case nil: scrollPosition = position
+        }
+    }
+
+    // --- [INSPECTION]
+
+    @ViewBuilder private func inspectionOverlay(using proxy: ChartProxy) -> some View {
+        switch inspectedOutcome {
+        case .hit(let position, let values)?:
+            let coordinate = model.verticalDomain ? proxy.position(forY: position) : proxy.position(forX: position)
+            ChartInspectionRuleOverlay(axis: model.verticalDomain ? .vertical : .horizontal, plotCoordinate: coordinate, frames: plotFrames) {
+                ChartInspectionCallout(heading: inspectionHeading(position)) { ForEach(values.enumerated(), id: \.offset) { _, observation in inspectionReading(observation) } }
+            }
+        case .missing(let position)?:
+            let coordinate = model.verticalDomain ? proxy.position(forY: position) : proxy.position(forX: position)
+            ChartInspectionRuleOverlay(axis: model.verticalDomain ? .vertical : .horizontal, plotCoordinate: coordinate, frames: plotFrames) {
+                ChartInspectionCallout(heading: inspectionHeading(position)) { Text("Missing", bundle: .module) }
+            }
+        case .outOfRange?, nil: EmptyView()
+        }
+    }
+
     private func inspectionHeading(_ position: Position.PrimitivePlottable) -> Text {
         let label: Text =
             switch position {
@@ -284,6 +287,13 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
 
     private func inspectionReading(_ observation: SeriesChartModel<Position>.Observation) -> Text {
         Text("\(Text(verbatim: observation.name)): \((valueFormat?(observation.value) ?? Text(observation.value, format: .number)))", bundle: .module)
+    }
+
+    private func probePosition(at local: CGPoint, in frames: ChartPlotFrames, using proxy: ChartProxy) -> Position.PrimitivePlottable? {
+        let point = frames.plotPoint(at: local)
+        let origin = frames.plotPoint(at: .zero)
+        let viewport = model.verticalDomain ? origin.y...(origin.y + frames.container.height) : origin.x...(origin.x + frames.container.width)
+        return probePosition(to: model.verticalDomain ? point.y : point.x, within: viewport, using: proxy)
     }
 
     private func probePosition(to coordinate: CGFloat, within viewport: ClosedRange<CGFloat>, using proxy: ChartProxy) -> Position.PrimitivePlottable? {
@@ -310,12 +320,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         }
     }
 
-    private func probePosition(at local: CGPoint, in frames: ChartPlotFrames, using proxy: ChartProxy) -> Position.PrimitivePlottable? {
-        let point = frames.plotPoint(at: local)
-        let origin = frames.plotPoint(at: .zero)
-        let viewport = model.verticalDomain ? origin.y...(origin.y + frames.container.height) : origin.x...(origin.x + frames.container.width)
-        return probePosition(to: model.verticalDomain ? point.y : point.x, within: viewport, using: proxy)
-    }
+    // --- [SELECTION]
 
     private func nearestPosition(to raw: Position.PrimitivePlottable) -> Position.PrimitivePlottable? {
         switch model.probe(at: raw) {
@@ -364,13 +369,6 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
             default: break
             }
         default: break
-        }
-    }
-
-    private func setScroll(_ position: Position.PrimitivePlottable) {
-        switch scroll {
-        case let external?: external.wrappedValue = position
-        case nil: scrollPosition = position
         }
     }
 }

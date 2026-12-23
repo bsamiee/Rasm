@@ -28,6 +28,8 @@ private func collectLines(
     }
 }
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 @Suite(.temporaryDirectory, .timeLimit(.minutes(1))) struct LogLineTests {
     let folder: URL
 
@@ -91,6 +93,26 @@ private func collectLines(
         expectNoDifference(files, [current: ["separated\u{2028}within", "caf\u{FFFD}", "last"], nested: ["in a nested folder"]])
     }
 
+    @Test func followHoldsIncompleteMultiByteUTF8SequenceUntilNewlineArrives() async throws {
+        let current = folder.appending(component: "server.log")
+        try Data().write(to: current)
+        var batches = LogLine.follow(in: LogLine.Folder(url: folder, glob: "*.log")).makeAsyncIterator()
+        _ = await batches.next(isolation: #isolation)
+        let writer = try FileDescriptor.open(current.filePath, .writeOnly, options: [.append, .closeOnExec])
+        let firstBytes: [UInt8] = Array("prefix ".utf8) + [0xF0, 0x9F]
+        let secondBytes: [UInt8] = [0x98, 0x80] + Array("\n".utf8)
+        do {
+            _ = try writer.writeAll(firstBytes)
+            _ = try writer.writeAll(secondBytes)
+            try writer.close()
+        } catch {
+            do { try writer.close() } catch { Issue.record(error) }
+            throw error
+        }
+        let read = await collectLines(from: &batches, until: ["prefix 😀"])
+        expectNoDifference(read.map(\.text), ["prefix 😀"])
+    }
+
     @Test func newestReadsLinesHoldingInvalidUTF8() throws {
         try #require("café\nlast\n".data(using: .isoLatin1)).write(to: folder.appending(component: "server.log"))
         let newest = LogLine.newest(in: [LogLine.Folder(url: folder, glob: "*.log")], since: nil, limit: 10) { _ in true }
@@ -122,26 +144,6 @@ private func collectLines(
         let newest = LogLine.newest(in: folders, since: nil, limit: limit) { _ in true }
         expectNoDifference(newest.lines.map(\.text), Array(["1-newer", "1-older", "0-newer", "0-older", "2-newer", "2-older"].prefix(limit)))
         #expect(newest.failures.isEmpty)
-    }
-
-    @Test func followHoldsIncompleteMultiByteUTF8SequenceUntilNewlineArrives() async throws {
-        let current = folder.appending(component: "server.log")
-        try Data().write(to: current)
-        var batches = LogLine.follow(in: LogLine.Folder(url: folder, glob: "*.log")).makeAsyncIterator()
-        _ = await batches.next(isolation: #isolation)
-        let writer = try FileDescriptor.open(current.filePath, .writeOnly, options: [.append, .closeOnExec])
-        let firstBytes: [UInt8] = Array("prefix ".utf8) + [0xF0, 0x9F]
-        let secondBytes: [UInt8] = [0x98, 0x80] + Array("\n".utf8)
-        do {
-            _ = try writer.writeAll(firstBytes)
-            _ = try writer.writeAll(secondBytes)
-            try writer.close()
-        } catch {
-            do { try writer.close() } catch { Issue.record(error) }
-            throw error
-        }
-        let read = await collectLines(from: &batches, until: ["prefix 😀"])
-        expectNoDifference(read.map(\.text), ["prefix 😀"])
     }
 
     @Test func closingPropagatesCloseErrorsAndCombinesOperationAndCloseErrors() {

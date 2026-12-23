@@ -12,7 +12,7 @@ internal import Testing
 
 @testable internal import WindowServer
 
-// --- [DOUBLES] -------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private final class TestServerTransport: Sendable {
     struct State: Sendable {
@@ -146,6 +146,9 @@ private final class TestSpaceState: Sendable {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ServerAndSpaceTests {
+
+    // --- [CONNECTIONS]
+
     @Test func opensTripleConnectionsCoalescesWindowNotificationsAndTracksMissionControl() throws {
         let double = TestServerTransport()
         let connection = try ServerConnection(transport: double.makeTransport())
@@ -212,6 +215,40 @@ struct ServerAndSpaceTests {
         expectNoDifference(recorded.first?.spacesByDisplay[displayUUID], 1)
         expectNoDifference(recorded.last?.spacesByDisplay[displayUUID], 2)
     }
+
+    @Test func performsBatchedWindowTransactionsAndAppliesStrictCatalogFiltering() throws {
+        let windows = [
+            WindowRecord(id: 1, ownerPID: 10, bounds: CGRect(x: 0, y: 0, width: 800, height: 600), tags: [.document]),
+            WindowRecord(id: 2, ownerPID: 10, bounds: CGRect(x: 0, y: 0, width: 400, height: 300), parentID: 1, tags: [.document]),
+            WindowRecord(id: 3, ownerPID: 20, bounds: CGRect(x: 0, y: 0, width: 300, height: 300), tags: [.floating]),
+            WindowRecord(id: 4, ownerPID: 30, bounds: CGRect(x: 0, y: 0, width: 300, height: 300), tags: [])
+        ]
+        let double = TestServerTransport()
+        let connection = try ServerConnection(transport: double.makeTransport(windows: windows))
+        try connection.performTransaction([.alpha(10, 0.5), .order(10, placement: .above)])
+        expectNoDifference(double.state.withLock(\.transactionBatches).count, 1)
+        expectNoDifference(connection.windows(matching: .strict).map(\.id), [1])
+        expectNoDifference(windows[0].resolvedCornerRadii.topLeading, BezelRadii.standardWindowCorner)
+    }
+
+    @Test func appKitDefinedEventTypeMatchesAppKitActivationAndDeactivation() throws {
+        let eventType = try #require(CGEventType.appKitDefined)
+        let windowField = try #require(CGEventField.windowNumber)
+        let subtypeField = try #require(CGEventField.compoundSubtype)
+        expectNoDifference(eventType.rawValue, UInt32(NSEvent.EventType.appKitDefined.rawValue))
+        try [NSEvent.EventSubtype.applicationActivated, .applicationDeactivated].forEach { expected in
+            let raw = try #require(CGEvent(source: nil))
+            raw.type = eventType
+            raw.setIntegerValueField(windowField, value: 77)
+            raw.setIntegerValueField(subtypeField, value: Int64(expected.rawValue))
+            let bridged = try #require(NSEvent(cgEvent: raw))
+            expectNoDifference(bridged.type, .appKitDefined)
+            expectNoDifference(bridged.subtype, expected)
+            expectNoDifference(bridged.windowNumber, 77)
+        }
+    }
+
+    // --- [SPACES]
 
     @Test(.temporaryDirectory) func reparkWhileAnotherWindowStillUsesTheSpace() throws {
         let directory = try #require(TemporaryDirectory.current)
@@ -329,37 +366,5 @@ struct ServerAndSpaceTests {
         let previous = try await connection.switchSpace(to: .previous, settlingWithin: .zero)
         expectNoDifference(previous.spaceID, 2)
         await #expect(throws: WindowServerError(.refused)) { try await connection.switchSpace(to: .space(3), settlingWithin: .zero) }
-    }
-
-    @Test func performsBatchedWindowTransactionsAndAppliesStrictCatalogFiltering() throws {
-        let windows = [
-            WindowRecord(id: 1, ownerPID: 10, bounds: CGRect(x: 0, y: 0, width: 800, height: 600), tags: [.document]),
-            WindowRecord(id: 2, ownerPID: 10, bounds: CGRect(x: 0, y: 0, width: 400, height: 300), parentID: 1, tags: [.document]),
-            WindowRecord(id: 3, ownerPID: 20, bounds: CGRect(x: 0, y: 0, width: 300, height: 300), tags: [.floating]),
-            WindowRecord(id: 4, ownerPID: 30, bounds: CGRect(x: 0, y: 0, width: 300, height: 300), tags: [])
-        ]
-        let double = TestServerTransport()
-        let connection = try ServerConnection(transport: double.makeTransport(windows: windows))
-        try connection.performTransaction([.alpha(10, 0.5), .order(10, placement: .above)])
-        expectNoDifference(double.state.withLock(\.transactionBatches).count, 1)
-        expectNoDifference(connection.windows(matching: .strict).map(\.id), [1])
-        expectNoDifference(windows[0].resolvedCornerRadii.topLeading, BezelRadii.standardWindowCorner)
-    }
-
-    @Test func appKitDefinedEventTypeMatchesAppKitActivationAndDeactivation() throws {
-        let eventType = try #require(CGEventType.appKitDefined)
-        let windowField = try #require(CGEventField.windowNumber)
-        let subtypeField = try #require(CGEventField.compoundSubtype)
-        expectNoDifference(eventType.rawValue, UInt32(NSEvent.EventType.appKitDefined.rawValue))
-        try [NSEvent.EventSubtype.applicationActivated, .applicationDeactivated].forEach { expected in
-            let raw = try #require(CGEvent(source: nil))
-            raw.type = eventType
-            raw.setIntegerValueField(windowField, value: 77)
-            raw.setIntegerValueField(subtypeField, value: Int64(expected.rawValue))
-            let bridged = try #require(NSEvent(cgEvent: raw))
-            expectNoDifference(bridged.type, .appKitDefined)
-            expectNoDifference(bridged.subtype, expected)
-            expectNoDifference(bridged.windowNumber, 77)
-        }
     }
 }

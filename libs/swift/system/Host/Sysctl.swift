@@ -16,13 +16,6 @@ enum Sysctl {
         return try unsafe readValue(.mib(mib), as: Value.self) { buffer, size in unsafe sysctl(&key, u_int(key.count), buffer, &size, nil, 0) }
     }
 
-    static func string(_ name: String) throws(HostError) -> String { try unsafe readString(.sysctl(name)) { buffer, size in unsafe sysctlbyname(name, buffer, &size, nil, 0) } }
-
-    static func string(_ mib: [Int32]) throws(HostError) -> String {
-        var key: [Int32] = mib
-        return try unsafe readString(.mib(mib)) { buffer, size in unsafe sysctl(&key, u_int(key.count), buffer, &size, nil, 0) }
-    }
-
     private static func readValue<Value: BitwiseCopyable>(_ query: HostQuery, as _: Value.Type, _ read: (UnsafeMutableRawPointer?, inout Int) -> Int32) throws(HostError) -> Value {
         try unsafe readKernel { buffer throws(HostError) in
             var size: Int = buffer.count
@@ -30,6 +23,13 @@ enum Sysctl {
             let outcome: Result<Void, HostError> = size == buffer.count ? .success(()) : .failure(HostError(.size(query, expected: buffer.count, read: size)))
             try outcome.get()
         }
+    }
+
+    static func string(_ name: String) throws(HostError) -> String { try unsafe readString(.sysctl(name)) { buffer, size in unsafe sysctlbyname(name, buffer, &size, nil, 0) } }
+
+    static func string(_ mib: [Int32]) throws(HostError) -> String {
+        var key: [Int32] = mib
+        return try unsafe readString(.mib(mib)) { buffer, size in unsafe sysctl(&key, u_int(key.count), buffer, &size, nil, 0) }
     }
 
     private static func readString(_ query: HostQuery, _ read: (UnsafeMutableRawPointer?, inout Int) -> Int32) throws(HostError) -> String {

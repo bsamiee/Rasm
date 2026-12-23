@@ -3,13 +3,7 @@ internal import Effects
 internal import Rendering
 internal import simd
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let reflectionLevels = 5
-
-private let sunHours: Float = 6
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private enum ViewportMeshMode: String, CaseIterable, Sendable {
     case sectionCap
@@ -159,7 +153,9 @@ private enum StylePass: Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+private let reflectionLevels = 5
+
+private let sunHours: Float = 6
 
 private func sunPath(from start: SIMD3<Float>, samples: Int) -> [(direction: SIMD3<Float>, hours: Float, directIrradiance: Float)] {
     (0..<samples).map { index in

@@ -2,7 +2,7 @@ public import Desktop
 internal import Foundation
 public import Tagged
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct DesktopSnapshot: Codable, Equatable, Sendable {
     public enum Mode: String, Codable, Sendable {

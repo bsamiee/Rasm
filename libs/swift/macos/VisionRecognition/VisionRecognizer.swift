@@ -13,7 +13,37 @@ private protocol RecognitionRequest: ImageProcessingRequest {
     mutating func selectLanguages(_ languages: [Locale.Language], detectsLanguage: Bool?)
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+extension RecognitionRequest {
+    fileprivate static func recognize(_ image: CGImage, options: RecognitionOptions<Parameters>, allowingLanguageFallback: Bool = false) async throws(VisionRecognitionError) -> (Result, Self) {
+        var request = try Self(options)
+        let supported = request.supportedRecognitionLanguages
+        let languages: [Locale.Language] =
+            switch VisionRecognizer.matchLanguages(options.languages, against: supported) {
+            case (let matched, []): matched
+            case (let matched, _) where allowingLanguageFallback: matched
+            case (_, let unmatched): throw .init(.unsupportedLanguages(requested: unmatched, supported: supported))
+            }
+        request.selectLanguages(languages, detectsLanguage: options.automaticallyDetectsLanguage)
+        switch options.regionOfInterest {
+        case nil: break
+        case let region? where region.cgRect.isRecognitionRegion: request.regionOfInterest = region
+        case _?: throw .init(.vision(VisionError.invalidArgument("Region lies outside the unit square") as NSError))
+        }
+        let classified = { (error: any Error) -> VisionRecognitionError.Reason in
+            switch error {
+            case is CancellationError, VisionError.requestCancelled: .cancelled
+            default: .vision(error as NSError)
+            }
+        }
+        let observations: Self.Result = try await VisionRecognitionError.catching(as: classified) { () async throws(any Error) in
+            try Task.checkCancellation()
+            return try await request.perform(on: image, orientation: options.orientation)
+        }
+        return (observations, request)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum VisionRecognizer: Sendable {
     public static func recognizeDocuments(in image: CGImage, options: RecognitionOptions<DocumentRecognitionParameters>) async throws(VisionRecognitionError) -> RecognizedDocument {
@@ -50,38 +80,6 @@ public enum VisionRecognizer: Sendable {
             return (requested: language, matched: preferred)
         }
         return (resolved.compactMap(\.matched), resolved.compactMap { $0.matched == nil ? $0.requested : nil })
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension RecognitionRequest {
-    fileprivate static func recognize(_ image: CGImage, options: RecognitionOptions<Parameters>, allowingLanguageFallback: Bool = false) async throws(VisionRecognitionError) -> (Result, Self) {
-        var request = try Self(options)
-        let supported = request.supportedRecognitionLanguages
-        let languages: [Locale.Language] =
-            switch VisionRecognizer.matchLanguages(options.languages, against: supported) {
-            case (let matched, []): matched
-            case (let matched, _) where allowingLanguageFallback: matched
-            case (_, let unmatched): throw .init(.unsupportedLanguages(requested: unmatched, supported: supported))
-            }
-        request.selectLanguages(languages, detectsLanguage: options.automaticallyDetectsLanguage)
-        switch options.regionOfInterest {
-        case nil: break
-        case let region? where region.cgRect.isRecognitionRegion: request.regionOfInterest = region
-        case _?: throw .init(.vision(VisionError.invalidArgument("Region lies outside the unit square") as NSError))
-        }
-        let classified = { (error: any Error) -> VisionRecognitionError.Reason in
-            switch error {
-            case is CancellationError, VisionError.requestCancelled: .cancelled
-            default: .vision(error as NSError)
-            }
-        }
-        let observations: Self.Result = try await VisionRecognitionError.catching(as: classified) { () async throws(any Error) in
-            try Task.checkCancellation()
-            return try await request.perform(on: image, orientation: options.orientation)
-        }
-        return (observations, request)
     }
 }
 

@@ -4,7 +4,7 @@ internal import Encoding
 public import Foundation
 internal import Processes
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 extension Installation {
     public enum StateRestoration: Sendable {

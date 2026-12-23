@@ -9,11 +9,9 @@ internal import Logging
 package import Processes
 internal import System
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package actor DictionaryCache {
-    // --- [CONFIGURATION]
-
     package struct Configuration: Equatable, Sendable {
         package static let defaultCapacity = 64
 
@@ -27,8 +25,6 @@ package actor DictionaryCache {
             self.defaultDeadline = defaultDeadline
         }
     }
-
-    // --- [SOURCES]
 
     private enum Source {
         case running(ProcessInstance, within: Duration?, cache: URL?)
@@ -49,8 +45,6 @@ package actor DictionaryCache {
         }
     }
 
-    // --- [CACHE]
-
     private struct Definition: Equatable, Sendable {
         let installation: Installation
         let resourceDates: [Duration?]
@@ -66,8 +60,6 @@ package actor DictionaryCache {
         self.configuration = configuration
         bundles = BoundedCache(capacity: configuration.bundleCapacity)
     }
-
-    // --- [READING]
 
     package func dictionary(
         for installation: Installation, running processes: Set<ProcessInstance> = [], fallbackDefinition: URL? = nil, within deadline: Duration? = nil

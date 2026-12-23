@@ -9,7 +9,7 @@ internal import Keyboard
 internal import OrderedCollections
 internal import Synchronization
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 extension ActionStep {
     final class InputEnvironment<Timing: Clock<Duration>>: Sendable {

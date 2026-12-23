@@ -14,17 +14,11 @@ internal import Processes
 internal import System
 internal import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct ForegroundConsent: Sendable { fileprivate init() {} }
 
-extension ActionPolicy { var foreground: ForegroundConsent? { observations.contains(.foreground) ? ForegroundConsent() : nil } }
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
 actor ForegroundGrant {
-    // --- [TYPES]
-
     private struct Journal: ~Copyable {
         let path: FilePath
         let owner: OwnedFileDescriptor
@@ -34,8 +28,6 @@ actor ForegroundGrant {
             owner = OwnedFileDescriptor(
                 try AutomationError.system { try FileDescriptor.open(path, .readWrite, options: options.union([.create, .append, .closeOnExec]), permissions: .ownerReadWrite) })
         }
-
-        consuming func close() -> Result<Void, AutomationError> { Result(catching: owner.intoRaw().closeTyped).mapError { error in AutomationError(.system(error)) } }
 
         func record(_ serials: some Collection<ProcessSerial>) throws(AutomationError) {
             _ = try AutomationError.system { try serials.map(\.number.littleEndian).withUnsafeBytes { raw in try unsafe owner.descriptor.writeAll(raw) } }
@@ -65,6 +57,8 @@ actor ForegroundGrant {
             }
             try ForegroundGrant.outcome([frontmost.map { _ in () }.mapError(AutomationError.init), removed.outcome, rewritten]).get()
         }
+
+        consuming func close() -> Result<Void, AutomationError> { Result(catching: owner.intoRaw().closeTyped).mapError { error in AutomationError(.system(error)) } }
     }
 
     private struct Held: ~Copyable {
@@ -106,18 +100,14 @@ actor ForegroundGrant {
         }
     }
 
-    // --- [STATE]
-
     private let path: FilePath
     private let queue = DispatchSerialQueue(label: String(reflecting: ForegroundGrant.self))
     private let turns = TurnQueue<FilePath>()
     private var held: Held?
 
-    nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
-
     init(stateDirectory: FilePath) { path = stateDirectory.appending(String(reflecting: Self.self)) }
 
-    // --- [OPERATIONS]
+    nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
     nonisolated func recover() -> Result<Void, AutomationError> {
         switch Result(catching: { () throws(AutomationError) in try Journal(path, options: [.exclusiveLock, .nonBlocking]) }) {
@@ -148,8 +138,6 @@ actor ForegroundGrant {
     }
 
     func permit(_ process: pid_t, _: ForegroundConsent) throws(AutomationError) { try held?.permit(process) }
-
-    private func join(_ launch: (application: NSRunningApplication, serial: ProcessSerial)) { held?.join(launch) }
 
     private func acquire(excluding target: @escaping @Sendable (NSRunningApplication) -> Bool) async throws(AutomationError) -> UUID {
         try await turns.perform(for: path, cancelled: AutomationError(.cancelled)) { () async throws(AutomationError) -> UUID in
@@ -196,6 +184,8 @@ actor ForegroundGrant {
         }
     }
 
+    private func join(_ launch: (application: NSRunningApplication, serial: ProcessSerial)) { held?.join(launch) }
+
     private func release(_ hold: UUID) -> AutomationError? {
         held?.holds[hold] = nil
         return switch held?.holds {
@@ -234,6 +224,8 @@ actor ForegroundGrant {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ActionPolicy { var foreground: ForegroundConsent? { observations.contains(.foreground) ? ForegroundConsent() : nil } }
 
 extension ApplicationSession {
     public func activate(clock: some Clock<Duration> = SuspendingClock()) async throws(AutomationError) -> ActivationState { try await activate(ForegroundConsent(), clock: clock) }

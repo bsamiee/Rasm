@@ -50,8 +50,6 @@ public enum CanvasZoomAction: CaseIterable, Hashable, Sendable {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct CanvasFit: Equatable, Sendable {
     public let margin: CGFloat
     public let maximumScale: CGFloat
@@ -81,7 +79,12 @@ public struct CanvasZoomShortcuts: Sendable {
 }
 
 public struct CanvasViewport: Equatable, Sendable {
-    // --- [CONFIGURATION]
+    struct OffsetLimits {
+        let x: ClosedRange<CGFloat>
+        let y: ClosedRange<CGFloat>
+
+        func clamped(_ offset: CGPoint) -> CGPoint { CGPoint(x: min(x.upperBound, max(x.lowerBound, offset.x)), y: min(y.upperBound, max(y.lowerBound, offset.y))) }
+    }
 
     public static let defaultScaleRange: ClosedRange<CGFloat> = 0.001...32
     public static let defaultNearestSamplingMinimumZoom: CGFloat = 2
@@ -90,8 +93,6 @@ public struct CanvasViewport: Equatable, Sendable {
     public let scaleRange: ClosedRange<CGFloat>
     public let nearestSamplingMinimumZoom: CGFloat
     public let pixelGridMinimumZoom: CGFloat
-
-    // --- [TRANSFORM]
 
     public private(set) var offset: CGPoint
     public private(set) var scale: CGFloat
@@ -152,6 +153,20 @@ public struct CanvasViewport: Equatable, Sendable {
 
     public var viewportToWorld: CGAffineTransform { CGAffineTransform(scaleX: 1 / scale, y: 1 / scale).rotated(by: -rotation.radians).translatedBy(x: -offset.x, y: -offset.y) }
 
+    private func replacing(offset: CGPoint? = nil, scale: CGFloat? = nil, rotation: Angle? = nil, backingScale: CGFloat? = nil, followsFit: Bool? = nil, viewportSize: CGSize? = nil) -> Self? {
+        Self(
+            offset: offset ?? self.offset, scale: scale ?? self.scale, rotation: rotation ?? self.rotation, backingScale: backingScale ?? self.backingScale, followsFit: followsFit ?? self.followsFit,
+            viewportSize: viewportSize ?? self.viewportSize, scaleRange: scaleRange, nearestSamplingMinimumZoom: nearestSamplingMinimumZoom, pixelGridMinimumZoom: pixelGridMinimumZoom)
+    }
+
+    private static func normalizedAngle(_ angle: Angle) -> Angle {
+        let full = 2 * Double.pi
+        let radians = angle.radians.truncatingRemainder(dividingBy: full)
+        return .radians(radians > .pi ? radians - full : (radians <= -.pi ? radians + full : radians))
+    }
+
+    // --- [VISIBILITY]
+
     public func visibleWorldBounds(in bounds: CGRect? = nil, margin: CGFloat = 0) -> CGRect {
         let viewportRect = bounds ?? self.bounds
         let padding = margin.isFinite ? max(0, margin) : 0
@@ -168,23 +183,11 @@ public struct CanvasViewport: Equatable, Sendable {
         return worldBounds.isNull ? [] : index.entriesIntersecting(worldBounds)
     }
 
-    public func snapped(to worldSpacing: CGFloat, anchor: CGPoint? = nil) -> Self {
-        let validSpacing = worldSpacing.isFinite && worldSpacing > 0 ? worldSpacing : nil
-        return validSpacing.flatMap { spacing in
-            let viewportAnchor = anchor.flatMap { $0.isFinite ? $0 : nil } ?? center
-            let worldPoint = viewportAnchor.applying(viewportToWorld)
-            let snappedWorld = CGPoint(x: (worldPoint.x / spacing).rounded() * spacing, y: (worldPoint.y / spacing).rounded() * spacing)
-            return snappedWorld.isFinite ? placing(snappedWorld, at: viewportAnchor, scale: scale, rotation: rotation, followsFit: false) : nil
-        } ?? self
+    public func isVisible(_ content: CGRect, in bounds: CGRect? = nil, margin: CGFloat = 0) -> Bool {
+        (bounds ?? self.bounds).insetBy(dx: -margin, dy: -margin).intersects(content.applying(worldToViewport))
     }
 
-    public func centering(on worldPoint: CGPoint, at anchor: CGPoint? = nil, scale requestedScale: CGFloat? = nil) -> Self {
-        let targetScale = requestedScale.map { min(max($0, scaleRange.lowerBound), scaleRange.upperBound) } ?? scale
-        let viewportAnchor = anchor.flatMap { $0.isFinite ? $0 : nil } ?? center
-        return worldPoint.isFinite && targetScale.isFinite && targetScale > 0 ? (placing(worldPoint, at: viewportAnchor, scale: targetScale, rotation: rotation, followsFit: false) ?? self) : self
-    }
-
-    // --- [NAVIGATION]
+    // --- [TRANSFORMS]
 
     public func resized(to newSize: CGSize, backingScale newBackingScale: CGFloat, contentBounds: CGRect? = nil, fit: CanvasFit = CanvasFit()) -> Self {
         replacing(backingScale: newBackingScale, viewportSize: newSize).map { resized in
@@ -199,18 +202,59 @@ public struct CanvasViewport: Equatable, Sendable {
         } ?? self
     }
 
-    public func isVisible(_ content: CGRect, in bounds: CGRect? = nil, margin: CGFloat = 0) -> Bool {
-        (bounds ?? self.bounds).insetBy(dx: -margin, dy: -margin).intersects(content.applying(worldToViewport))
+    public func fitted(to content: CGRect, in bounds: CGRect? = nil, policy: CanvasFit = CanvasFit(), follow: Bool = true) -> Self? {
+        let bounds = bounds ?? self.bounds
+        let rotationTransform = CGAffineTransform(rotationAngle: rotation.radians)
+        let rotated = CGRect(origin: .zero, size: content.size).applying(rotationTransform).size
+        let inset = policy.margin.isFinite ? max(0, policy.margin) : 0
+        let available = CGSize(width: bounds.width - 2 * inset, height: bounds.height - 2 * inset)
+        let requestedScale = min(max(0, available.width) / rotated.width, max(0, available.height) / rotated.height, policy.maximumScale)
+        let fitted = min(max(requestedScale, scaleRange.lowerBound), scaleRange.upperBound)
+        return !bounds.isFiniteNonEmpty || !content.isFiniteNonEmpty || policy.maximumScale.isNaN || policy.maximumScale <= 0
+            ? nil
+            : placing(CGPoint(x: content.midX, y: content.midY), at: CGPoint(x: bounds.midX, y: bounds.midY), scale: fitted, rotation: rotation, followsFit: follow)?.replacing(
+                viewportSize: bounds.size)
+    }
+
+    public func centering(on worldPoint: CGPoint, at anchor: CGPoint? = nil, scale requestedScale: CGFloat? = nil) -> Self {
+        let targetScale = requestedScale.map { min(max($0, scaleRange.lowerBound), scaleRange.upperBound) } ?? scale
+        let viewportAnchor = anchor.flatMap { $0.isFinite ? $0 : nil } ?? center
+        return worldPoint.isFinite && targetScale.isFinite && targetScale > 0 ? (placing(worldPoint, at: viewportAnchor, scale: targetScale, rotation: rotation, followsFit: false) ?? self) : self
+    }
+
+    public func snapped(to worldSpacing: CGFloat, anchor: CGPoint? = nil) -> Self {
+        let validSpacing = worldSpacing.isFinite && worldSpacing > 0 ? worldSpacing : nil
+        return validSpacing.flatMap { spacing in
+            let viewportAnchor = anchor.flatMap { $0.isFinite ? $0 : nil } ?? center
+            let worldPoint = viewportAnchor.applying(viewportToWorld)
+            let snappedWorld = CGPoint(x: (worldPoint.x / spacing).rounded() * spacing, y: (worldPoint.y / spacing).rounded() * spacing)
+            return snappedWorld.isFinite ? placing(snappedWorld, at: viewportAnchor, scale: scale, rotation: rotation, followsFit: false) : nil
+        } ?? self
     }
 
     public func transformed(anchoredAt anchor: CGPoint, by multiplier: CGFloat = 1, rotation delta: Angle = .zero) -> Self {
         multiplier > 0 ? transformed(to: scale * multiplier, anchoredAt: anchor, rotation: rotation + delta) : self
     }
 
+    public func transformed(to requestedScale: CGFloat, anchoredAt anchor: CGPoint, rotation requestedRotation: Angle? = nil) -> Self {
+        let requestedRotation = requestedRotation ?? rotation
+        let targetScale = min(max(requestedScale, scaleRange.lowerBound), scaleRange.upperBound)
+        let targetRotation = Self.normalizedAngle(requestedRotation)
+        return requestedScale.isNaN || !requestedRotation.radians.isFinite || (targetScale == scale && targetRotation == rotation)
+            ? self : placing(anchor.applying(viewportToWorld), at: anchor, scale: targetScale, rotation: targetRotation, followsFit: false) ?? self
+    }
+
     public func translated(by translation: CGSize, followsFit: Bool = false) -> Self {
         let next = CGPoint(x: offset.x + translation.width, y: offset.y + translation.height)
         return next == offset ? self : replacing(offset: next, followsFit: followsFit) ?? self
     }
+
+    func placing(_ world: CGPoint, at anchor: CGPoint, scale: CGFloat, rotation: Angle, followsFit: Bool) -> Self? {
+        let projected = world.applying(CGAffineTransform(rotationAngle: rotation.radians).scaledBy(x: scale, y: scale))
+        return replacing(offset: CGPoint(x: anchor.x - projected.x, y: anchor.y - projected.y), scale: scale, rotation: rotation, followsFit: followsFit)
+    }
+
+    // --- [CONSTRAINTS]
 
     public func constrained(to contentBounds: CGRect?, in bounds: CGRect? = nil, rubberBand: RubberBand? = nil) -> Self {
         let bounds = bounds ?? self.bounds
@@ -234,13 +278,6 @@ public struct CanvasViewport: Equatable, Sendable {
         }
     }
 
-    struct OffsetLimits {
-        let x: ClosedRange<CGFloat>
-        let y: ClosedRange<CGFloat>
-
-        func clamped(_ offset: CGPoint) -> CGPoint { CGPoint(x: min(x.upperBound, max(x.lowerBound, offset.x)), y: min(y.upperBound, max(y.lowerBound, offset.y))) }
-    }
-
     func offsetLimits(for contentBounds: CGRect?, in bounds: CGRect? = nil) -> OffsetLimits? {
         let bounds = bounds ?? self.bounds
         switch contentBounds {
@@ -262,45 +299,6 @@ public struct CanvasViewport: Equatable, Sendable {
         let upper = gap > 0 ? gap / 2 - contentStart : -contentStart
         let lower = gap > 0 ? upper : gap - contentStart
         return lower.isFinite && upper.isFinite ? lower...upper : nil
-    }
-
-    public func transformed(to requestedScale: CGFloat, anchoredAt anchor: CGPoint, rotation requestedRotation: Angle? = nil) -> Self {
-        let requestedRotation = requestedRotation ?? rotation
-        let targetScale = min(max(requestedScale, scaleRange.lowerBound), scaleRange.upperBound)
-        let targetRotation = Self.normalizedAngle(requestedRotation)
-        return requestedScale.isNaN || !requestedRotation.radians.isFinite || (targetScale == scale && targetRotation == rotation)
-            ? self : placing(anchor.applying(viewportToWorld), at: anchor, scale: targetScale, rotation: targetRotation, followsFit: false) ?? self
-    }
-
-    public func fitted(to content: CGRect, in bounds: CGRect? = nil, policy: CanvasFit = CanvasFit(), follow: Bool = true) -> Self? {
-        let bounds = bounds ?? self.bounds
-        let rotationTransform = CGAffineTransform(rotationAngle: rotation.radians)
-        let rotated = CGRect(origin: .zero, size: content.size).applying(rotationTransform).size
-        let inset = policy.margin.isFinite ? max(0, policy.margin) : 0
-        let available = CGSize(width: bounds.width - 2 * inset, height: bounds.height - 2 * inset)
-        let requestedScale = min(max(0, available.width) / rotated.width, max(0, available.height) / rotated.height, policy.maximumScale)
-        let fitted = min(max(requestedScale, scaleRange.lowerBound), scaleRange.upperBound)
-        return !bounds.isFiniteNonEmpty || !content.isFiniteNonEmpty || policy.maximumScale.isNaN || policy.maximumScale <= 0
-            ? nil
-            : placing(CGPoint(x: content.midX, y: content.midY), at: CGPoint(x: bounds.midX, y: bounds.midY), scale: fitted, rotation: rotation, followsFit: follow)?.replacing(
-                viewportSize: bounds.size)
-    }
-
-    func placing(_ world: CGPoint, at anchor: CGPoint, scale: CGFloat, rotation: Angle, followsFit: Bool) -> Self? {
-        let projected = world.applying(CGAffineTransform(rotationAngle: rotation.radians).scaledBy(x: scale, y: scale))
-        return replacing(offset: CGPoint(x: anchor.x - projected.x, y: anchor.y - projected.y), scale: scale, rotation: rotation, followsFit: followsFit)
-    }
-
-    private func replacing(offset: CGPoint? = nil, scale: CGFloat? = nil, rotation: Angle? = nil, backingScale: CGFloat? = nil, followsFit: Bool? = nil, viewportSize: CGSize? = nil) -> Self? {
-        Self(
-            offset: offset ?? self.offset, scale: scale ?? self.scale, rotation: rotation ?? self.rotation, backingScale: backingScale ?? self.backingScale, followsFit: followsFit ?? self.followsFit,
-            viewportSize: viewportSize ?? self.viewportSize, scaleRange: scaleRange, nearestSamplingMinimumZoom: nearestSamplingMinimumZoom, pixelGridMinimumZoom: pixelGridMinimumZoom)
-    }
-
-    private static func normalizedAngle(_ angle: Angle) -> Angle {
-        let full = 2 * Double.pi
-        let radians = angle.radians.truncatingRemainder(dividingBy: full)
-        return .radians(radians > .pi ? radians - full : (radians <= -.pi ? radians + full : radians))
     }
 }
 

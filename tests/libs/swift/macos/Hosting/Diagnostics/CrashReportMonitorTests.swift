@@ -7,7 +7,7 @@ internal import Testing
 
 @testable internal import Hosting
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryDirectory, .timeLimit(.minutes(1))) struct CrashReportMonitorTests {
     let folder: URL

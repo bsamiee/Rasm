@@ -28,7 +28,22 @@ internal enum MaterialFunction: String, EffectFunction {
     var usage: Shader.UsageType { .colorEffect }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+internal struct MaterialShader {
+    let colors: Set<Color>
+    let draw: (SurfaceFinishRecord, Data, Bool, EffectContext) -> EffectDraw
+
+    init<Record: BitwiseCopyable>(
+        _ function: MaterialFunction, colors: Set<Color>, payload: (((Color) -> SIMD4<Float>) -> Data)? = nil,
+        record: @escaping (SurfaceFinishRecord, (Color) -> SIMD4<Float>, (Color?) -> UInt32) -> Record
+    ) {
+        self.colors = colors
+        self.draw = { finish, studio, hasSource, context in
+            let color = context.resolveLinearSRGB
+            let uniforms = record(finish, color) { base in base == nil && hasSource ? 1 : 0 }
+            return EffectDraw(function, uniforms, payload: payload.map { studio + $0(color) } ?? studio)
+        }
+    }
+}
 
 extension MaterialEffect {
     public enum MasonryBond: Equatable, Sendable {
@@ -65,6 +80,10 @@ extension MaterialEffect {
     }
 
     public struct TimberSpecies: Equatable, Sendable {
+        public static let oak = Self(ringSpacing: 0.0028, latewoodFraction: 0.34, fiberDistortion: 0.9, poreDepth: 0.7, rayVisibility: 0.84)
+        public static let walnut = Self(ringSpacing: 0.0032, latewoodFraction: 0.42, fiberDistortion: 1.4, poreDepth: 0.35, rayVisibility: 0.19)
+        public static let maple = Self(ringSpacing: 0.0019, latewoodFraction: 0.27, fiberDistortion: 0.7, poreDepth: 0.15, rayVisibility: 0.29)
+
         public var ringSpacing: Float
         public var latewoodFraction: Float
         public var fiberDistortion: Float
@@ -93,10 +112,6 @@ extension MaterialEffect {
             self.bendFrequency = bendFrequency
             self.tissueRelief = tissueRelief
         }
-
-        public static let oak = Self(ringSpacing: 0.0028, latewoodFraction: 0.34, fiberDistortion: 0.9, poreDepth: 0.7, rayVisibility: 0.84)
-        public static let walnut = Self(ringSpacing: 0.0032, latewoodFraction: 0.42, fiberDistortion: 1.4, poreDepth: 0.35, rayVisibility: 0.19)
-        public static let maple = Self(ringSpacing: 0.0019, latewoodFraction: 0.27, fiberDistortion: 0.7, poreDepth: 0.15, rayVisibility: 0.29)
     }
 
     public struct PaperFold: Equatable, Sendable {
@@ -112,6 +127,10 @@ extension MaterialEffect {
     }
 
     public struct Weave: Equatable, Sendable {
+        public static let plain = Self(period: 2, rowShift: 1, warpRun: 0..<1)
+        public static let twill = Self(period: 4, rowShift: 3, warpRun: 0..<2)
+        public static let satin = Self(period: 5, rowShift: 2, warpRun: 1..<5)
+
         public let columns: Int
         public let rows: Int
         public let warpOnTop: [Bool]
@@ -137,10 +156,6 @@ extension MaterialEffect {
             }
             self.init(cells, columns: period, rows: period)
         }
-
-        public static let plain = Self(period: 2, rowShift: 1, warpRun: 0..<1)
-        public static let twill = Self(period: 4, rowShift: 3, warpRun: 0..<2)
-        public static let satin = Self(period: 5, rowShift: 2, warpRun: 1..<5)
     }
 
     public enum Pattern: Equatable, Sendable {
@@ -189,23 +204,6 @@ extension MaterialEffect {
             case .liquidMetal(_, _, _, _, .alphaMask, _): true
             case .paper, .timber, .stone, .concrete, .masonry, .fabric, .liquidMetal, .metalFlake, .ceramic, .terrazzo, .machined: false
             }
-        }
-    }
-}
-
-internal struct MaterialShader {
-    let colors: Set<Color>
-    let draw: (SurfaceFinishRecord, Data, Bool, EffectContext) -> EffectDraw
-
-    init<Record: BitwiseCopyable>(
-        _ function: MaterialFunction, colors: Set<Color>, payload: (((Color) -> SIMD4<Float>) -> Data)? = nil,
-        record: @escaping (SurfaceFinishRecord, (Color) -> SIMD4<Float>, (Color?) -> UInt32) -> Record
-    ) {
-        self.colors = colors
-        self.draw = { finish, studio, hasSource, context in
-            let color = context.resolveLinearSRGB
-            let uniforms = record(finish, color) { base in base == nil && hasSource ? 1 : 0 }
-            return EffectDraw(function, uniforms, payload: payload.map { studio + $0(color) } ?? studio)
         }
     }
 }

@@ -5,13 +5,13 @@ internal import QuartzCore
 internal import SwiftUI
 internal import Testing
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private let resolveCases: [(MotionPolicy, MotionFallback, Bool, Animation?)] = [
     (.system, .cut, true, .bouncy), (.reduced, .fade, false, .smooth), (.reduced, .fade, true, nil), (.reduced, .cut, false, nil), (.disabled, .fade, false, nil)
 ]
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct MotionPolicyTests {
     @Test(arguments: resolveCases) func resolvesTrackingAndFallback(policy: MotionPolicy, fallback: MotionFallback, tracking: Bool, expected: Animation?) {

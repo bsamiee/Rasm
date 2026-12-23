@@ -60,8 +60,6 @@ public enum HostQuery: Hashable, Sendable, ErrorFactFormattable {
     }
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
 @DomainError public struct HostError: Equatable, Hashable {
     @CasePathable public enum Reason: Equatable, Hashable {
         case absent(HostQuery)

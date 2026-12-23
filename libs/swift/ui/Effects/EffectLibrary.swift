@@ -5,7 +5,7 @@ public import Foundation
 public import Rendering
 internal import SwiftUI
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum EffectLibrary: Sendable {
     public enum Pipeline: Hashable, Sendable {
@@ -13,11 +13,16 @@ public enum EffectLibrary: Sendable {
         case render(vertex: String, fragment: String, blend: PipelineBlendMode = .disabled, vertexConstants: FunctionConstants = [:])
     }
 
-    // --- [STATE]
+    private enum JumpFlood {}
 
     public static let bundle = Bundle.module
     internal static let shaderLibrary = ShaderLibrary.bundle(bundle)
     @TaskLocal internal static var prepared: PipelineLibrary?
+
+    private static let families: [any EffectFunction.Type] = [
+        CoverageFunction.self, MediaFunction.self, ColorFunction.self, MaterialFunction.self, BlurFunction.self, OpticsFunction.self, GlassFunction.self, LiquidFunction.self, FinishFunction.self,
+        LightFunction.self, WarpFunction.self, InterfaceFunction.self, InlineFunction.self, BackdropFunction.self, FinishingFunction.self, ProceduralFunction.self
+    ]
 
     // --- [PIPELINES]
 
@@ -29,10 +34,17 @@ public enum EffectLibrary: Sendable {
         }
     }
 
-    private static let families: [any EffectFunction.Type] = [
-        CoverageFunction.self, MediaFunction.self, ColorFunction.self, MaterialFunction.self, BlurFunction.self, OpticsFunction.self, GlassFunction.self, LiquidFunction.self, FinishFunction.self,
-        LightFunction.self, WarpFunction.self, InterfaceFunction.self, InlineFunction.self, BackdropFunction.self, FinishingFunction.self, ProceduralFunction.self
-    ]
+    @concurrent public static func prewarm(_ passes: [InlinePass]? = nil) async -> [RenderingError] {
+        let limit = MTLCreateSystemDefaultDevice()?.maximumConcurrentCompilationTaskCount
+        let shaders = (passes ?? stitchablePasses).compactMap(\.configuration)
+        let results = await shaders.concurrentMap(maxConcurrent: limit) { shader, _, usage -> RenderingError? in
+            do throws(RenderingError) {
+                try await RenderingError.bridging(as: { .pipelineCompilationFailed(shader.function.name, $0) }) { try await shader.compile(as: usage) }
+                return nil
+            } catch { return error }
+        }
+        return results.compactMap(\.self)
+    }
 
     private static var stitchablePasses: [InlinePass] {
         let image = Image(systemName: "square.fill")
@@ -51,18 +63,6 @@ public enum EffectLibrary: Sendable {
         let glyphs = GlyphRevealEffect.groupShader(phase: 0.5, radius: 2, grain: 0, vertical: false)
         return [InlinePass.disabled, .layer(glyphs, maxSampleOffset: .zero)] + families.flatMap { family in draws(of: family) }
             + effects.map { effect in effect.inlinePass(in: bounds.size, context: .idle, budget: .full) }
-    }
-
-    @concurrent public static func prewarm(_ passes: [InlinePass]? = nil) async -> [RenderingError] {
-        let limit = MTLCreateSystemDefaultDevice()?.maximumConcurrentCompilationTaskCount
-        let shaders = (passes ?? stitchablePasses).compactMap(\.configuration)
-        let results = await shaders.concurrentMap(maxConcurrent: limit) { shader, _, usage -> RenderingError? in
-            do throws(RenderingError) {
-                try await RenderingError.bridging(as: { .pipelineCompilationFailed(shader.function.name, $0) }) { try await shader.compile(as: usage) }
-                return nil
-            } catch { return error }
-        }
-        return results.compactMap(\.self)
     }
 
     @concurrent internal static func prepare(_ pipelines: Set<Pipeline>, device: any MTLDevice, format: MTLPixelFormat) async throws(RenderingError) -> (renderer: Renderer, library: PipelineLibrary?)
@@ -105,8 +105,6 @@ public enum EffectLibrary: Sendable {
     internal static func seed(_ function: String, arguments: any MTLBuffer, record: Int = 0, textures: [(any MTLTexture)?] = [], buffers: [Pass.Argument] = []) -> Pass {
         pass(function, textures: textures, buffers: buffers, grid: .indirect(arguments: arguments, offset: record * MemoryLayout<MTLDispatchThreadsIndirectArguments>.stride))
     }
-
-    private enum JumpFlood {}
 
     internal static func jumpFlood(
         width: Int, height: Int, session: ComputeEffectSession, in graph: borrowing PassGraph, reach: Int? = nil

@@ -4,9 +4,17 @@ internal import Foundation
 public import Rendering
 internal import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct TrailAgents: Equatable, Sendable {
+    private struct State: Sendable {
+        let agents: any MTLBuffer
+        let deposits: any MTLBuffer
+        let trail: any MTLTexture
+        let next: any MTLTexture
+        let seeds: any MTLBuffer
+    }
+
     public var count: Int
     public var seed: UInt32
     public var sensorDistance: Float
@@ -40,16 +48,6 @@ public struct TrailAgents: Equatable, Sendable {
         self.diffusionRadius = diffusionRadius
         self.starts = starts
     }
-
-    private struct State: Sendable {
-        let agents: any MTLBuffer
-        let deposits: any MTLBuffer
-        let trail: any MTLTexture
-        let next: any MTLTexture
-        let seeds: any MTLBuffer
-    }
-
-    // --- [ENCODING]
 
     public func encode(
         food: any MTLTexture, destination: any MTLTexture, ink: SIMD4<Float>, frame: UInt32, deltaTime: Float, session: ComputeEffectSession, into graph: inout PassGraph,
@@ -95,6 +93,13 @@ public struct TrailAgents: Equatable, Sendable {
 }
 
 public struct LiquidParticles: Equatable, Sendable {
+    private struct State: Sendable {
+        let particles: any MTLBuffer
+        let masses: any MTLBuffer
+        let grid: any MTLTexture
+        let seeds: any MTLBuffer
+    }
+
     public var count: Int
     public var seed: UInt32
     public var cellSize: Float
@@ -126,15 +131,6 @@ public struct LiquidParticles: Equatable, Sendable {
         self.lightDirection = lightDirection
         self.roughness = roughness
     }
-
-    private struct State: Sendable {
-        let particles: any MTLBuffer
-        let masses: any MTLBuffer
-        let grid: any MTLTexture
-        let seeds: any MTLBuffer
-    }
-
-    // --- [ENCODING]
 
     public func encode(
         source: any MTLTexture, container: any MTLTexture, destination: any MTLTexture, deltaTime: Float, tint: SIMD4<Float>, refraction: Float, session: ComputeEffectSession,

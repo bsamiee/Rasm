@@ -15,8 +15,6 @@ internal import WindowServer
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ApplicationSession {
-    // --- [TYPES]
-
     private struct Level: Sendable {
         let container: Container?
         let activation: ActivationState?

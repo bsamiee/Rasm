@@ -3,7 +3,7 @@ internal import Encoding
 internal import Foundation
 public import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ResourceUsage: Encodable, Equatable, Sendable {
     public struct Interval: Encodable, Equatable, Sendable {

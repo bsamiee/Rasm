@@ -21,9 +21,10 @@ enum FrameHistoryPolicy: Sendable {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension DesktopState {
+
     // --- [COMMANDS]
 
     mutating func execute(_ command: WindowCommand, on target: WindowTarget, shiftHeld: Bool = false, sequenceOrigin: UUID? = nil, cycling: CycleTransition = .advance) -> [DesktopEffect] {
@@ -274,7 +275,7 @@ extension DesktopState {
         return (writes.isEmpty ? [] : [.writeFrames(writes)]) + focusBorder(affecting: changed.union(writes.map { write in WindowSnapshot.ID(rawValue: write.windowID) }))
     }
 
-    // --- [FOCUS_AND_MODES]
+    // --- [INTERACTION]
 
     mutating func focus(_ id: WindowSnapshot.ID?, _ patch: (inout WindowSnapshot) -> Void = { _ in }) -> [DesktopEffect] {
         id.flatMap { id in windows[id] }.map { (window: WindowSnapshot) -> [DesktopEffect] in

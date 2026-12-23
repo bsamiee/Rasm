@@ -1,10 +1,10 @@
 internal import Synchronization
 
-// --- [STATE] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 private let nextPoolSerial = Atomic<UInt64>(1)
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private struct PoolSlot<Value: ~Copyable>: ~Copyable {
     var generation: UInt32 = 1
@@ -28,27 +28,24 @@ public struct HandlePool<Value: ~Copyable>: ~Copyable {
         fileprivate let pool: UInt64
     }
 
-    // --- [STATE]
-
     private let serial = nextPoolSerial.wrappingAdd(1, ordering: .relaxed).oldValue
     public let capacity: Int
     private var slots = UniqueArray<PoolSlot<Value>>()
     private var freeHead: UInt32?
     private var occupiedCount = 0
 
-    public var count: Int { occupiedCount }
-    public var isEmpty: Bool { occupiedCount == 0 }
-
     public init(capacity: Int = Int(UInt32.max) - 1) { self.capacity = min(max(0, capacity), Int(UInt32.max) - 1) }
 
-    // --- [QUERIES]
+    public var count: Int { occupiedCount }
+    public var isEmpty: Bool { occupiedCount == 0 }
+    public var handles: [Handle] { slots.indices.compactMap { index in slots[index].isOccupied ? Handle(index: UInt32(index), generation: slots[index].generation, pool: serial) : nil } }
+
+    // --- [LOOKUPS]
 
     public borrowing func contains(_ handle: Handle) -> Bool {
         let index = Int(handle.index)
         return handle.pool == serial && index < slots.count && slots[index].generation == handle.generation && slots[index].isOccupied
     }
-
-    public var handles: [Handle] { slots.indices.compactMap { index in slots[index].isOccupied ? Handle(index: UInt32(index), generation: slots[index].generation, pool: serial) : nil } }
 
     public borrowing func read<Result: ~Copyable>(_ handle: Handle, _ body: (borrowing Value) -> Result) throws(HandlePoolError) -> Result {
         let index = try slotIndex(for: handle)

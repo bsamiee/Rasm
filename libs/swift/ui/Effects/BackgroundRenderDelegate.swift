@@ -6,7 +6,7 @@ internal import Interface
 internal import Rendering
 internal import Synchronization
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct BackgroundRenderSnapshot<State: Equatable & Sendable>: Sendable {
     enum Program: Sendable {
@@ -36,8 +36,6 @@ struct BackgroundRenderSnapshot<State: Equatable & Sendable>: Sendable {
         }
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAMetalDisplayLinkDelegate, Sendable {
     private struct PassJob: Sendable {
@@ -116,12 +114,12 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
         completionContinuation.finish()
     }
 
-    func setWakeAction(_ wake: @escaping @Sendable () -> Void) { lifecycle.withLock { $0.wakeLink = wake } }
-
     var currentCircuitBreaker: GPUCircuitBreaker { lifecycle.withLock(\.circuitBreaker) }
     var lastError: RenderingError? { lifecycle.withLock(\.error) }
 
-    func retry(_ attempt: SurfaceAttempt) -> Bool { lifecycle.withLock { $0.demand.retry(attempt) } }
+    // --- [LIFECYCLE]
+
+    func setWakeAction(_ wake: @escaping @Sendable () -> Void) { lifecycle.withLock { $0.wakeLink = wake } }
 
     func update(_ snapshot: BackgroundRenderSnapshot<State>, invalidatingFrame: Bool, invalidatingPresentation: Bool) {
         lifecycle.withLock { current in
@@ -155,6 +153,8 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
         tasks.forEach { $0.cancel() }
         session.endResidency()
     }
+
+    // --- [FRAMES]
 
     func needsDisplayTick() -> Bool {
         lifecycle.withLock { current in
@@ -261,6 +261,10 @@ final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAM
         }
         wake?()
     }
+
+    func retry(_ attempt: SurfaceAttempt) -> Bool { lifecycle.withLock { $0.demand.retry(attempt) } }
+
+    // --- [COMPLETION]
 
     private func finish(_ result: Result<GPUCommitMetrics, RenderingError>, job: SurfaceCompletion) {
         let (wake, changed) = lifecycle.withLock { current -> ((@Sendable () -> Void)?, Bool) in

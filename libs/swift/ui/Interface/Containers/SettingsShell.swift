@@ -5,7 +5,7 @@ internal import OrderedCollections
 internal import Search
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SettingsSearchEntry: Identifiable, Sendable {
     public let id: String
@@ -20,13 +20,14 @@ public struct SettingsSearchEntry: Identifiable, Sendable {
 }
 
 private struct SettingsPane: Identifiable, Sendable {
+    enum Presentation { case scrolling, native }
+
     let id: ConcurrencyExtras.AnyHashableSendable
     let title: LocalizedStringResource
     let systemImage: String
     let subtitle: LocalizedStringResource?
     let keywords: [String]
     let searchEntries: [SettingsSearchEntry]
-    enum Presentation { case scrolling, native }
     let presentation: Presentation
 }
 
@@ -61,8 +62,6 @@ private struct SettingsSelection: Equatable {
     let activeTargets: Set<String>
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor private final class SettingsReveal {
     let revision = UUID()
     nonisolated let target: SettingsScrollID
@@ -71,38 +70,7 @@ private struct SettingsSelection: Equatable {
     init(target: SettingsScrollID) { self.target = target }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension ContainerValues { @Entry fileprivate var settingsPane: SettingsPane? }
-
-extension EnvironmentValues {
-    @Entry public var settingsQuery = ""
-    @Entry fileprivate var settingsReveal: SettingsReveal?
-    @Entry fileprivate var settingsScope: (pane: SettingsPane.ID, navigation: NavigationContext)?
-
-    public var settingsTarget: String? { settingsReveal?.target.row }
-}
-
-extension View {
-    public func settingsPane(
-        _ title: LocalizedStringResource, systemImage: String, id: (any Hashable & Sendable)? = nil, subtitle: LocalizedStringResource? = nil, keywords: [String] = [],
-        searchEntries: [SettingsSearchEntry] = [], scrolls: Bool = true
-    ) -> some View {
-        containerValue(
-            \.settingsPane,
-            SettingsPane(
-                id: ConcurrencyExtras.AnyHashableSendable(id ?? title.key), title: title, systemImage: systemImage, subtitle: subtitle, keywords: keywords, searchEntries: searchEntries,
-                presentation: scrolls ? .scrolling : .native))
-    }
-
-    public func settingsSearchTarget(_ id: String) -> some View { modifier(SettingsTargetModifier(id: id)) }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View {
-    // --- [STATE]
-
     private let selection: Binding<Selection>?
     private let sidebarWidth: CGFloat
     private let isSearchable: Bool
@@ -126,8 +94,6 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
     public init(sidebarWidth: CGFloat = PanelMetrics.standard.sidebarDefaultWidth, isSearchable: Bool = true, @ContentBuilder content: () -> Content) where Selection == String {
         self.init(selection: nil, sidebarWidth: sidebarWidth, isSearchable: isSearchable, content: content)
     }
-
-    // --- [PRESENTATION]
 
     public var body: some View {
         let requestedID = selection.map { binding in ConcurrencyExtras.AnyHashableSendable(binding.wrappedValue) }
@@ -334,22 +300,6 @@ private struct SettingsTargetModifier: ViewModifier {
 }
 
 private struct SettingsRevealAnchor: NSViewRepresentable {
-    let isPending: @MainActor () -> Bool
-    let didReveal: @MainActor () -> Void
-
-    func makeNSView(context _: Context) -> Anchor {
-        let view = Anchor(frame: .zero)
-        view.setAccessibilityElement(false)
-        return view
-    }
-
-    func updateNSView(_ view: Anchor, context _: Context) {
-        view.request = self
-        view.schedule()
-    }
-
-    static func dismantleNSView(_ view: Anchor, coordinator _: Void) { view.request = nil }
-
     final class Anchor: NSView {
         var request: SettingsRevealAnchor?
         private var delivery: Task<Void, Never>?
@@ -406,4 +356,47 @@ private struct SettingsRevealAnchor: NSViewRepresentable {
             return !visibleRect.isEmpty
         }
     }
+
+    let isPending: @MainActor () -> Bool
+    let didReveal: @MainActor () -> Void
+
+    func makeNSView(context _: Context) -> Anchor {
+        let view = Anchor(frame: .zero)
+        view.setAccessibilityElement(false)
+        return view
+    }
+
+    func updateNSView(_ view: Anchor, context _: Context) {
+        view.request = self
+        view.schedule()
+    }
+
+    static func dismantleNSView(_ view: Anchor, coordinator _: Void) { view.request = nil }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ContainerValues { @Entry fileprivate var settingsPane: SettingsPane? }
+
+extension EnvironmentValues {
+    @Entry public var settingsQuery = ""
+    @Entry fileprivate var settingsReveal: SettingsReveal?
+    @Entry fileprivate var settingsScope: (pane: SettingsPane.ID, navigation: NavigationContext)?
+
+    public var settingsTarget: String? { settingsReveal?.target.row }
+}
+
+extension View {
+    public func settingsPane(
+        _ title: LocalizedStringResource, systemImage: String, id: (any Hashable & Sendable)? = nil, subtitle: LocalizedStringResource? = nil, keywords: [String] = [],
+        searchEntries: [SettingsSearchEntry] = [], scrolls: Bool = true
+    ) -> some View {
+        containerValue(
+            \.settingsPane,
+            SettingsPane(
+                id: ConcurrencyExtras.AnyHashableSendable(id ?? title.key), title: title, systemImage: systemImage, subtitle: subtitle, keywords: keywords, searchEntries: searchEntries,
+                presentation: scrolls ? .scrolling : .native))
+    }
+
+    public func settingsSearchTarget(_ id: String) -> some View { modifier(SettingsTargetModifier(id: id)) }
 }

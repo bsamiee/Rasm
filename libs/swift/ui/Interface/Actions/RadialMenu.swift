@@ -1,7 +1,7 @@
 public import Foundation
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct RadialMenuItem<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: ID
@@ -35,15 +35,7 @@ public struct RadialMenuAppearance: Equatable, Hashable, Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var radialMenuAppearance: RadialMenuAppearance = .standard }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct RadialMenu<ID: Hashable & Sendable>: View {
-    // --- [STATE]
-
     private enum Selection {
         case resting(RadialState)
         case dragging(RadialState)
@@ -92,13 +84,15 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         _selection = State(initialValue: .resting(RadialState(origin: CGPoint(x: metrics.outerRadius, y: metrics.outerRadius), slotCount: items.count)))
     }
 
-    // --- [PRESENTATION]
-
     private var origin: CGPoint { CGPoint(x: metrics.outerRadius, y: metrics.outerRadius) }
 
     private var idle: RadialState { RadialState(origin: origin, slotCount: items.count) }
 
     private var availableSlots: [Int] { items.indices.filter { items[$0]?.isEnabled == true } }
+
+    private func angle(for index: Int) -> Double { metrics.sector(at: index, count: items.count).angle }
+
+    // --- [PRESENTATION]
 
     public var body: some View {
         let diameter = metrics.outerRadius * 2
@@ -199,8 +193,6 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         }.frame(width: hub, height: hub)
     }
 
-    // --- [SELECTION]
-
     private func offset(for index: Int) -> CGSize {
         let angle = angle(for: index) * (.pi / 180)
         let radius = (metrics.innerRadius + metrics.outerRadius) * appearance.slotRingFraction
@@ -208,7 +200,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         return CGSize(width: layoutDirection == .rightToLeft ? -x : x, height: -cos(angle) * radius)
     }
 
-    private func angle(for index: Int) -> Double { metrics.sector(at: index, count: items.count).angle }
+    // --- [SELECTION]
 
     private func syncSelection(for target: FocusTarget?) {
         switch (selection, target) {
@@ -362,3 +354,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         onCancel()
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var radialMenuAppearance: RadialMenuAppearance = .standard }

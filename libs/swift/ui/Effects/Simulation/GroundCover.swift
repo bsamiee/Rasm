@@ -5,7 +5,7 @@ internal import Foundation
 public import Rendering
 public import simd
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct GroundCover: Sendable {
     public struct Gusts: Equatable, Sendable {
@@ -45,8 +45,6 @@ public struct GroundCover: Sendable {
     private let pixelFormat: MTLPixelFormat
     private let sampleCount: Int
 
-    // --- [PIPELINE]
-
     public init(device: any MTLDevice, pixelFormat: MTLPixelFormat, sampleCount: Int = 1, depthCompare: MTLCompareFunction = .lessEqual) throws(RenderingError) {
         try RenderingError.require(device.supportsFamily(.apple7), .deviceFamily(.apple7))
         try RenderingError.require(pixelFormat != .invalid, .pixelFormat(pixelFormat))
@@ -81,8 +79,6 @@ public struct GroundCover: Sendable {
         }
         self.pipeline = pipeline
     }
-
-    // --- [ENCODING]
 
     public func encode(
         terrain: any MTLTexture, density: any MTLTexture, destination: any MTLTexture, depth: any MTLTexture, species: [Species], patches: SIMD2<UInt32>, worldBoundsXZ: SIMD4<Float>,

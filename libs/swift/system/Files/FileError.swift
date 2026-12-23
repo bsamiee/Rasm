@@ -3,7 +3,7 @@ public import Encoding
 public import Foundation
 public import System
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @DomainError public struct FileError {
     @CasePathable public enum Reason {

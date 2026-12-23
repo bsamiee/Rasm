@@ -5,7 +5,7 @@ internal import OrderedCollections
 public import Search
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ListSelection<ID: Hashable & Sendable>: Sendable {
     case native(Binding<Set<ID>>)
@@ -35,39 +35,6 @@ private struct ListSelectionProjection<Occurrence: Hashable, Key: Hashable> {
         return visible.lazy.filter { row in selected.contains(row.value) && (preferred.contains(row.key) || !preferredKeys.contains(row.value)) }.uniqued(on: \.value).map(\.key)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Binding {
-    func visibleSelection<ID: Hashable & Sendable>(in eligible: Set<ID>, visible: Set<ID>, permitsChanges: Bool) -> Self where Value == Set<ID> {
-        Binding(
-            get: { wrappedValue.intersection(visible) },
-            set: { ids, transaction in
-                let current = wrappedValue
-                let updated = current.intersection(eligible).subtracting(visible).union(ids.intersection(visible))
-                switch (permitsChanges, updated != current) {
-                case (true, true): self.transaction(transaction).wrappedValue = updated
-                default: break
-                }
-            })
-    }
-}
-
-extension RovingDelta {
-    func listTarget<ID: Hashable>(in eligibleIDs: [ID], current: ID?) -> ID? {
-        switch self {
-        case .up: RovingFocus.step(in: eligibleIDs, current: current, offset: -1)
-        case .down: RovingFocus.step(in: eligibleIDs, current: current, offset: 1)
-        case .home: eligibleIDs.first
-        case .end: eligibleIDs.last
-        case .pageUp(let count): RovingFocus.step(in: eligibleIDs, current: current, offset: -max(1, count))
-        case .pageDown(let count): RovingFocus.step(in: eligibleIDs, current: current, offset: max(1, count))
-        case .left, .right: nil
-        }
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 @MainActor private final class SelectableListProjectionCache<Item: Identifiable & Sendable, SelectionID: Hashable & Sendable> where Item.ID: Sendable {
     enum DataKey: Equatable {
@@ -155,8 +122,6 @@ extension RovingDelta {
 }
 
 public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashable & Sendable, RowContent: View, EmptyContent: View>: View where Item.ID: Sendable {
-    // --- [TYPES]
-
     private enum Visibility {
         case all
         case filtered([Item])
@@ -169,8 +134,6 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
             }
         }
     }
-
-    // --- [STATE]
 
     private let items: [Item]
     private let children: ((Item) -> [Item]?)?
@@ -288,8 +251,6 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
         }
     }
 
-    // --- [BODY]
-
     private var highlight: Binding<Item.ID?> { highlightedID ?? $localHighlightedID }
     private var expansion: Binding<Set<Item.ID>> { expanded ?? $localExpanded }
     private var position: Binding<ScrollPosition> { viewport ?? $scrollPosition }
@@ -299,6 +260,8 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
         case .managed, .activation: false
         }
     }
+
+    // --- [CONTENT]
 
     public var body: some View {
         let dataKey: SelectableListProjectionCache<Item, SelectionID>.DataKey = revision.map(SelectableListProjectionCache<Item, SelectionID>.DataKey.explicit) ?? .instance(instanceToken)
@@ -440,6 +403,16 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
         }.accessibilityElement(children: .contain).environment(\.collectionRowInteraction, nil)
     }
 
+    private func matchedRows(in hierarchy: ListHierarchy<Item>) -> [ListHierarchy<Item>.Row]? {
+        switch visibility {
+        case .all: return nil
+        case .filtered(let visible): return visible.uniqued(on: \.id).compactMap { item in hierarchy.rows[item.id] }
+        case .ranked(let query, let candidate):
+            let matcher = SearchMatcher(query, locale: locale)
+            return matcher.isEmpty ? nil : matcher.ranked(Array(hierarchy.rows.values)) { row in candidate(row.item) }
+        }
+    }
+
     private func listContent(
         _ projection: SelectableListProjectionCache<Item, SelectionID>.ViewProjection, in base: SelectableListProjectionCache<Item, SelectionID>.BaseProjection,
         selection: (ids: Set<SelectionID>, rows: Set<Item.ID>, active: Item.ID?, highlighted: Item.ID?), canReorder: Bool
@@ -533,6 +506,8 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
         }
     }
 
+    // --- [SELECTION]
+
     private func nativeSelection(_ binding: Binding<Set<SelectionID>>, projected: ListSelectionProjection<Item.ID, SelectionID>) -> Binding<Set<Item.ID>> {
         let keys = binding.visibleSelection(in: Set(projected.valid), visible: Set(projected.visible.values), permitsChanges: isEnabled)
         return Binding(
@@ -576,22 +551,6 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
         }
     }
 
-    private static var selectAllShortcut: KeyboardShortcut { KeyboardShortcut("a") }
-
-    private func selectAll(in keys: [SelectionID], responder: NSResponder?) -> Bool {
-        let selectsText = (responder as? NSTextView)?.isSelectable == true || (responder as? any NSTextInputClient)?.hasMarkedText() == true
-        switch (isEnabled && isFocused && !selectsText, selection) {
-        case (true, .managed(let model)) where model.allowsMultipleSelection:
-            let selected = model.selectedIDs
-            changingSelection(model) { model.selectAll(in: keys) }
-            return selected != model.selectedIDs
-        case (true, .activation): return onSelectAll?() == true
-        default: return false
-        }
-    }
-
-    // --- [NAVIGATION]
-
     private func choose(
         _ id: Item.ID, in eligible: OrderedDictionary<Item.ID, SelectionID>, model: SelectionModel<SelectionID>, modifiers: EventModifiers, isWindowActive: Bool = true, clickCount: Int = 1
     ) -> SelectionClickDisposition {
@@ -612,9 +571,29 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
         }
     }
 
-    private func canExpand(in hierarchy: ListHierarchy<Item>, _ id: Item.ID, filtered: Set<Item.ID>?) -> Bool {
-        hierarchy.rows[id].map { row in row.isBranch && isExpandable(row.item) } == true && (filtered.map { included in hierarchy.children(of: id).contains(where: included.contains) } ?? true)
+    private static var selectAllShortcut: KeyboardShortcut { KeyboardShortcut("a") }
+
+    private func selectAll(in keys: [SelectionID], responder: NSResponder?) -> Bool {
+        let selectsText = (responder as? NSTextView)?.isSelectable == true || (responder as? any NSTextInputClient)?.hasMarkedText() == true
+        switch (isEnabled && isFocused && !selectsText, selection) {
+        case (true, .managed(let model)) where model.allowsMultipleSelection:
+            let selected = model.selectedIDs
+            changingSelection(model) { model.selectAll(in: keys) }
+            return selected != model.selectedIDs
+        case (true, .activation): return onSelectAll?() == true
+        default: return false
+        }
     }
+
+    @discardableResult private func changingSelection<Result>(_ selectionModel: SelectionModel<SelectionID>, _ change: () -> Result) -> Result {
+        let previous = selectionModel.selectedIDs
+        let result = change()
+        let updated = selectionModel.selectedIDs
+        (previous == updated ? nil : onSelectionChange)?(updated)
+        return result
+    }
+
+    // --- [NAVIGATION]
 
     private func navigate(
         _ press: KeyPress, id: Item.ID?, in hierarchy: ListHierarchy<Item>, expanded: Set<Item.ID>, filtered: Set<Item.ID>?, navigable: OrderedSet<Item.ID>,
@@ -646,6 +625,10 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
         }
     }
 
+    private func canExpand(in hierarchy: ListHierarchy<Item>, _ id: Item.ID, filtered: Set<Item.ID>?) -> Bool {
+        hierarchy.rows[id].map { row in row.isBranch && isExpandable(row.item) } == true && (filtered.map { included in hierarchy.children(of: id).contains(where: included.contains) } ?? true)
+    }
+
     private func toggle(_ id: Item.ID, in hierarchy: ListHierarchy<Item>, filtered: Set<Item.ID>?) -> Bool {
         switch (isEnabled && canExpand(in: hierarchy, id, filtered: filtered), filtered) {
         case (true, nil):
@@ -659,7 +642,7 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
         }
     }
 
-    // --- [MOVEMENT]
+    // --- [PLACEMENT]
 
     private func reorder(_ press: KeyPress, from id: Item.ID?, in hierarchy: ListHierarchy<Item>) -> KeyPress.Result {
         let direction: ListPlacementDirection? =
@@ -714,24 +697,35 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
         }
         return committed
     }
+}
 
-    @discardableResult private func changingSelection<Result>(_ selectionModel: SelectionModel<SelectionID>, _ change: () -> Result) -> Result {
-        let previous = selectionModel.selectedIDs
-        let result = change()
-        let updated = selectionModel.selectedIDs
-        (previous == updated ? nil : onSelectionChange)?(updated)
-        return result
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Binding {
+    func visibleSelection<ID: Hashable & Sendable>(in eligible: Set<ID>, visible: Set<ID>, permitsChanges: Bool) -> Self where Value == Set<ID> {
+        Binding(
+            get: { wrappedValue.intersection(visible) },
+            set: { ids, transaction in
+                let current = wrappedValue
+                let updated = current.intersection(eligible).subtracting(visible).union(ids.intersection(visible))
+                switch (permitsChanges, updated != current) {
+                case (true, true): self.transaction(transaction).wrappedValue = updated
+                default: break
+                }
+            })
     }
+}
 
-    // --- [FILTERING]
-
-    private func matchedRows(in hierarchy: ListHierarchy<Item>) -> [ListHierarchy<Item>.Row]? {
-        switch visibility {
-        case .all: return nil
-        case .filtered(let visible): return visible.uniqued(on: \.id).compactMap { item in hierarchy.rows[item.id] }
-        case .ranked(let query, let candidate):
-            let matcher = SearchMatcher(query, locale: locale)
-            return matcher.isEmpty ? nil : matcher.ranked(Array(hierarchy.rows.values)) { row in candidate(row.item) }
+extension RovingDelta {
+    func listTarget<ID: Hashable>(in eligibleIDs: [ID], current: ID?) -> ID? {
+        switch self {
+        case .up: RovingFocus.step(in: eligibleIDs, current: current, offset: -1)
+        case .down: RovingFocus.step(in: eligibleIDs, current: current, offset: 1)
+        case .home: eligibleIDs.first
+        case .end: eligibleIDs.last
+        case .pageUp(let count): RovingFocus.step(in: eligibleIDs, current: current, offset: -max(1, count))
+        case .pageDown(let count): RovingFocus.step(in: eligibleIDs, current: current, offset: max(1, count))
+        case .left, .right: nil
         }
     }
 }

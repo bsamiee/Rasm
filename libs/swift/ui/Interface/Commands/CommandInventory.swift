@@ -9,7 +9,7 @@ internal import Search
 public import SwiftUI
 private import Synchronization
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct CommandID: RawRepresentable, Hashable, Codable, Sendable, ExpressibleByStringLiteral {
     public static let palette: Self = "interface.commands.palette"
@@ -22,8 +22,6 @@ public struct CommandID: RawRepresentable, Hashable, Codable, Sendable, Expressi
 }
 
 public struct Command: Identifiable, Sendable {
-    // --- [DEFINITION]
-
     struct Presentation: Equatable, Sendable {
         let title: LocalizedStringResource
         let subtitle: LocalizedStringResource?
@@ -61,8 +59,6 @@ public struct Command: Identifiable, Sendable {
                 isEnabled: isEnabled, recordsRecent: recordsRecent), target: nil, action: { () async throws(any Error) in try await action() })
     }
 
-    // --- [EXECUTION]
-
     func targeting(_ target: some Hashable & Sendable) -> Self {
         var command = self
         command.target = ConcurrencyExtras.AnyHashableSendable(target)
@@ -81,6 +77,28 @@ public struct Command: Identifiable, Sendable {
     }
 }
 
+@resultBuilder public enum CommandBuilder: Sendable {
+    public static func buildBlock() -> [Command] { [] }
+
+    public static func buildExpression(_ command: Command) -> [Command] { [command] }
+
+    public static func buildExpression(_ commands: [Command]) -> [Command] { commands }
+
+    public static func buildPartialBlock(first: [Command]) -> [Command] { first }
+
+    public static func buildPartialBlock(accumulated: [Command], next: [Command]) -> [Command] { accumulated + next }
+
+    public static func buildOptional(_ commands: [Command]?) -> [Command] { commands ?? [] }
+
+    public static func buildEither(first: [Command]) -> [Command] { first }
+
+    public static func buildEither(second: [Command]) -> [Command] { second }
+
+    public static func buildArray(_ commands: [[Command]]) -> [Command] { commands.flatMap(\.self) }
+
+    public static func buildLimitedAvailability(_ commands: [Command]) -> [Command] { commands }
+}
+
 struct ShortcutCollision: Equatable, Sendable {
     enum Tier: Equatable, Sendable {
         case primary
@@ -94,8 +112,6 @@ struct ShortcutCollision: Equatable, Sendable {
 }
 
 struct CommandInventory: Sendable {
-    // --- [BINDINGS]
-
     private struct LogicalChord: Hashable, Sendable {
         let key: KeyEquivalent
         let modifiers: EventModifiers
@@ -147,7 +163,22 @@ struct CommandInventory: Sendable {
         collisions = primary.collisions + alternate.collisions + keyEquivalent.collisions
     }
 
+    private static func register<Shortcut: Hashable>(
+        _ shortcuts: [(Shortcut, CommandID)], tier: ShortcutCollision.Tier
+    ) -> (bindings: [Shortcut: (id: CommandID, ordinal: Int)], collisions: [ShortcutCollision]) {
+        let grouped = OrderedDictionary(grouping: shortcuts.enumerated(), by: \.element.0)
+        let bindings = Dictionary(uniqueKeysWithValues: grouped.compactMap { shortcut, entries in entries.first.map { first in (shortcut, (id: first.element.1, ordinal: first.offset)) } })
+        let collisions = grouped.values.flatMap { entries -> [ShortcutCollision] in
+            entries.first.map { first in
+                entries.dropFirst().map(\.element.1).uniqued().filter { $0 != first.element.1 }.map { ShortcutCollision(tier: tier, existingCommand: first.element.1, conflictingCommand: $0) }
+            } ?? []
+        }
+        return (bindings, collisions)
+    }
+
     subscript(id: CommandID) -> Command? { commands[id: id] }
+
+    // --- [BINDINGS]
 
     func command(matching shortcut: PhysicalShortcut, requiringSideGain side: NSEvent.ModifierFlags?) -> Command? {
         let candidates = shortcut.matchModifiers.lazy.filter { flags in side.map { !flags.isDisjoint(with: $0) } ?? true }.compactMap { PhysicalShortcut(keyCodes: shortcut.keyCodes, modifiers: $0) }
@@ -160,23 +191,10 @@ struct CommandInventory: Sendable {
         return (best(in: physical) ?? best(in: aliases)).flatMap { self[$0] }
     }
 
-    func shortcut(for command: Command) -> KeyboardShortcut? {
-        command.presentation.shortcut.flatMap { shortcut in logical[LogicalChord(key: shortcut.key, modifiers: shortcut.modifiers)] == command.id ? shortcut : nil }
-    }
-
     func command(matching key: KeyEquivalent, modifiers: EventModifiers) -> Command? { logical[LogicalChord(key: key, modifiers: modifiers)].flatMap { self[$0] } }
 
-    private static func register<Shortcut: Hashable>(
-        _ shortcuts: [(Shortcut, CommandID)], tier: ShortcutCollision.Tier
-    ) -> (bindings: [Shortcut: (id: CommandID, ordinal: Int)], collisions: [ShortcutCollision]) {
-        let grouped = OrderedDictionary(grouping: shortcuts.enumerated(), by: \.element.0)
-        let bindings = Dictionary(uniqueKeysWithValues: grouped.compactMap { shortcut, entries in entries.first.map { first in (shortcut, (id: first.element.1, ordinal: first.offset)) } })
-        let collisions = grouped.values.flatMap { entries -> [ShortcutCollision] in
-            entries.first.map { first in
-                entries.dropFirst().map(\.element.1).uniqued().filter { $0 != first.element.1 }.map { ShortcutCollision(tier: tier, existingCommand: first.element.1, conflictingCommand: $0) }
-            } ?? []
-        }
-        return (bindings, collisions)
+    func shortcut(for command: Command) -> KeyboardShortcut? {
+        command.presentation.shortcut.flatMap { shortcut in logical[LogicalChord(key: shortcut.key, modifiers: shortcut.modifiers)] == command.id ? shortcut : nil }
     }
 
     // --- [DISCOVERY]
@@ -206,28 +224,4 @@ struct CommandInventory: Sendable {
     func recording(_ id: CommandID, in recent: [CommandID], limit: Int) -> [CommandID] {
         Array(chain(CollectionOfOne(id), recent).lazy.filter { self[$0]?.presentation.recordsRecent == true }.uniqued().prefix(max(0, limit)))
     }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-@resultBuilder public enum CommandBuilder: Sendable {
-    public static func buildBlock() -> [Command] { [] }
-
-    public static func buildExpression(_ command: Command) -> [Command] { [command] }
-
-    public static func buildExpression(_ commands: [Command]) -> [Command] { commands }
-
-    public static func buildPartialBlock(first: [Command]) -> [Command] { first }
-
-    public static func buildPartialBlock(accumulated: [Command], next: [Command]) -> [Command] { accumulated + next }
-
-    public static func buildOptional(_ commands: [Command]?) -> [Command] { commands ?? [] }
-
-    public static func buildEither(first: [Command]) -> [Command] { first }
-
-    public static func buildEither(second: [Command]) -> [Command] { second }
-
-    public static func buildArray(_ commands: [[Command]]) -> [Command] { commands.flatMap(\.self) }
-
-    public static func buildLimitedAvailability(_ commands: [Command]) -> [Command] { commands }
 }

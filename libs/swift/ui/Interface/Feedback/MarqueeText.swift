@@ -13,8 +13,6 @@ public enum MarqueeTravel: Hashable, Sendable {
     case bounce
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct MarqueeMetrics: Equatable, Hashable, Sendable {
     public static let standard = Self()
 
@@ -32,18 +30,6 @@ public struct MarqueeMetrics: Equatable, Hashable, Sendable {
         self.maximumFadeFraction = maximumFadeFraction.isFinite && maximumFadeFraction >= 0 ? min(0.5, maximumFadeFraction) : 0.5
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var marqueeMetrics: MarqueeMetrics = .standard }
-
-extension Text {
-    @MainActor public func marquee(speed: CGFloat? = nil, pause: Duration? = nil, fadeWidth: CGFloat? = nil, trigger: MarqueeTrigger = .automatic, travel: MarqueeTravel = .wrap()) -> some View {
-        MarqueeText(text: self, speed: speed, pause: pause, fadeWidth: fadeWidth, trigger: trigger, travel: travel)
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct MarqueeText: View {
     let text: Text
@@ -115,5 +101,15 @@ private struct MarqueeText: View {
         }.onRestFilteredHover(suppress: trigger != .hover || !isEnabled) { isHovered = $0 != .ended }.onChange(of: cycle) { start = .now }.onChange(of: text) { start = .now }.onChange(
             of: layoutDirection
         ) { start = .now }.accessibilityElement(children: .ignore).accessibilityLabel(text)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var marqueeMetrics: MarqueeMetrics = .standard }
+
+extension Text {
+    @MainActor public func marquee(speed: CGFloat? = nil, pause: Duration? = nil, fadeWidth: CGFloat? = nil, trigger: MarqueeTrigger = .automatic, travel: MarqueeTravel = .wrap()) -> some View {
+        MarqueeText(text: self, speed: speed, pause: pause, fadeWidth: fadeWidth, trigger: trigger, travel: travel)
     }
 }

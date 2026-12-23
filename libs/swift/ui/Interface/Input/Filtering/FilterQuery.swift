@@ -4,17 +4,7 @@ internal import Search
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum FilterConjunction: String, CaseIterable, Codable, Hashable, Sendable {
-    case all
-    case any
-
-    public var label: LocalizedStringResource {
-        switch self {
-        case .all: LocalizedStringResource("Match All", bundle: .module)
-        case .any: LocalizedStringResource("Match Any", bundle: .module)
-        }
-    }
-}
+// --- [OPERATORS]
 
 public enum TextFilterOperator: String, CaseIterable, Codable, Hashable, Sendable {
     case contains
@@ -82,6 +72,17 @@ public enum ChoiceFilterOperator: String, CaseIterable, Codable, Hashable, Senda
     }
 }
 
+// --- [CONDITIONS]
+
+@CasePathable public enum FilterValue: Equatable, Hashable, Sendable {
+    case text(String)
+    case number(Double)
+    case date(Date)
+    case choice(String)
+    case choices(Set<String>)
+    case flag(Bool)
+}
+
 @CasePathable public enum FilterCondition: Codable, Equatable, Hashable, Sendable {
     case text(TextFilterOperator, String)
     case number(NumericFilterOperator, Double)
@@ -120,94 +121,6 @@ public enum ChoiceFilterOperator: String, CaseIterable, Codable, Hashable, Senda
         }
     }
 }
-
-@CasePathable public enum FilterValue: Equatable, Hashable, Sendable {
-    case text(String)
-    case number(Double)
-    case date(Date)
-    case choice(String)
-    case choices(Set<String>)
-    case flag(Bool)
-}
-
-@CasePathable public enum FilterFieldKind: Equatable, Sendable {
-    case text
-    case number(ClosedRange<Double>? = nil)
-    case date(ClosedRange<Date>? = nil)
-    case choice([OptionItem<String>])
-    case flag
-
-    func defaultCondition(referenceDate: Date) -> FilterCondition {
-        switch self {
-        case .text: .text(.contains, "")
-        case .number(let bounds): .number(.equal, bounds?.lowerBound ?? 0)
-        case .date(let bounds): .date(.onDay, bounds?.lowerBound ?? referenceDate)
-        case .choice(let options): .choice(.isAnyOf, options.first { option in !option.isDisabled }.map { option in [option.id] } ?? [])
-        case .flag: .flag(true)
-        }
-    }
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-public struct FilterFieldDescriptor<FieldID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
-    public let id: FieldID
-    public let title: LocalizedStringResource
-    public let systemImage: String?
-    public let kind: FilterFieldKind
-
-    public init(id: FieldID, title: LocalizedStringResource, kind: FilterFieldKind, systemImage: String? = nil) {
-        self.id = id
-        self.title = title
-        self.kind = kind
-        self.systemImage = systemImage
-    }
-}
-
-public struct FilterCriterion<FieldID: Hashable & Sendable>: Identifiable, Equatable, Hashable, Sendable {
-    public let id: UUID
-    public var fieldID: FieldID
-    public var condition: FilterCondition
-    public var isEnabled: Bool
-
-    public init(fieldID: FieldID, condition: FilterCondition, isEnabled: Bool = true, id: UUID = UUID()) {
-        self.id = id
-        self.fieldID = fieldID
-        self.condition = condition
-        self.isEnabled = isEnabled
-    }
-}
-
-extension FilterCriterion: Codable where FieldID: Codable {}
-
-public struct FilterQuery<FieldID: Hashable & Sendable>: Equatable, Hashable, Sendable {
-    public var searchText: String
-    public var conjunction: FilterConjunction
-    public var criteria: [FilterCriterion<FieldID>]
-
-    public init(searchText: String = "", conjunction: FilterConjunction = .all, criteria: [FilterCriterion<FieldID>] = []) {
-        self.searchText = searchText
-        self.conjunction = conjunction
-        self.criteria = criteria
-    }
-
-    public var isEmpty: Bool { searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && criteria.isEmpty }
-
-    public var activeCriteria: [FilterCriterion<FieldID>] { criteria.filter(\.isEnabled) }
-
-    public mutating func add(_ criterion: FilterCriterion<FieldID>) { criteria.append(criterion) }
-
-    public mutating func remove(id: FilterCriterion<FieldID>.ID) { criteria.removeAll { criterion in criterion.id == id } }
-
-    public mutating func clear() {
-        searchText = ""
-        criteria.removeAll()
-    }
-}
-
-extension FilterQuery: Codable where FieldID: Codable {}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FilterCondition {
     public func matches(_ value: FilterValue, calendar: Calendar = .current, locale: Locale = .current) -> Bool {
@@ -271,6 +184,97 @@ extension FilterCondition {
         }
     }
 }
+
+// --- [FIELDS]
+
+@CasePathable public enum FilterFieldKind: Equatable, Sendable {
+    case text
+    case number(ClosedRange<Double>? = nil)
+    case date(ClosedRange<Date>? = nil)
+    case choice([OptionItem<String>])
+    case flag
+
+    func defaultCondition(referenceDate: Date) -> FilterCondition {
+        switch self {
+        case .text: .text(.contains, "")
+        case .number(let bounds): .number(.equal, bounds?.lowerBound ?? 0)
+        case .date(let bounds): .date(.onDay, bounds?.lowerBound ?? referenceDate)
+        case .choice(let options): .choice(.isAnyOf, options.first { option in !option.isDisabled }.map { option in [option.id] } ?? [])
+        case .flag: .flag(true)
+        }
+    }
+}
+
+public struct FilterFieldDescriptor<FieldID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
+    public let id: FieldID
+    public let title: LocalizedStringResource
+    public let systemImage: String?
+    public let kind: FilterFieldKind
+
+    public init(id: FieldID, title: LocalizedStringResource, kind: FilterFieldKind, systemImage: String? = nil) {
+        self.id = id
+        self.title = title
+        self.kind = kind
+        self.systemImage = systemImage
+    }
+}
+
+// --- [QUERIES]
+
+public enum FilterConjunction: String, CaseIterable, Codable, Hashable, Sendable {
+    case all
+    case any
+
+    public var label: LocalizedStringResource {
+        switch self {
+        case .all: LocalizedStringResource("Match All", bundle: .module)
+        case .any: LocalizedStringResource("Match Any", bundle: .module)
+        }
+    }
+}
+
+public struct FilterCriterion<FieldID: Hashable & Sendable>: Identifiable, Equatable, Hashable, Sendable {
+    public let id: UUID
+    public var fieldID: FieldID
+    public var condition: FilterCondition
+    public var isEnabled: Bool
+
+    public init(fieldID: FieldID, condition: FilterCondition, isEnabled: Bool = true, id: UUID = UUID()) {
+        self.id = id
+        self.fieldID = fieldID
+        self.condition = condition
+        self.isEnabled = isEnabled
+    }
+}
+
+extension FilterCriterion: Codable where FieldID: Codable {}
+
+public struct FilterQuery<FieldID: Hashable & Sendable>: Equatable, Hashable, Sendable {
+    public var searchText: String
+    public var conjunction: FilterConjunction
+    public var criteria: [FilterCriterion<FieldID>]
+
+    public init(searchText: String = "", conjunction: FilterConjunction = .all, criteria: [FilterCriterion<FieldID>] = []) {
+        self.searchText = searchText
+        self.conjunction = conjunction
+        self.criteria = criteria
+    }
+
+    public var isEmpty: Bool { searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && criteria.isEmpty }
+
+    public var activeCriteria: [FilterCriterion<FieldID>] { criteria.filter(\.isEnabled) }
+
+    public mutating func add(_ criterion: FilterCriterion<FieldID>) { criteria.append(criterion) }
+
+    public mutating func remove(id: FilterCriterion<FieldID>.ID) { criteria.removeAll { criterion in criterion.id == id } }
+
+    public mutating func clear() {
+        searchText = ""
+        criteria.removeAll()
+    }
+}
+
+extension FilterQuery: Codable where FieldID: Codable {}
 
 extension FilterQuery {
     public func matches<Record>(

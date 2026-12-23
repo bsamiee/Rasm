@@ -8,7 +8,31 @@ import Testing
 
 @testable import Applications
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+private func desiredClass(_ value: AppleEventValue, in dictionary: ScriptingDictionary) throws -> String? {
+    try value.descriptor(as: [], in: dictionary).forKeyword(AEKeyword(keyAEDesiredClass))?.typeCodeValue.codeString
+}
+
+private func candidates(_ value: AppleEventValue, in dictionary: ScriptingDictionary) -> [String] {
+    do {
+        _ = try value.descriptor(as: [], in: dictionary)
+        return []
+    } catch { return error.errors.flatMap { failure in failure.reason[case: \.unmatched]?.candidates ?? [] } }
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private struct Row: Decodable {
+    let name: String
+    let parameters: [Self]?
+    let enumerators: [Self]?
+}
+
+private struct Listing: Decodable {
+    let command: [Row]
+    let `class`: [Row]
+}
 
 private let definition = Data(
     """
@@ -67,31 +91,7 @@ private let spellings: [(String, FourCharCode?)] = [
     ("pnam", 0x706E_616D), ("0x00000001", 0x0000_0001), ("0x12", 0x3078_3132), ("\u{00A9}opy", 0xA96F_7079), ("0x0000000G", nil), ("pnam ", nil), ("tell application \"Fixture\" to get name", nil)
 ]
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-private struct Row: Decodable {
-    let name: String
-    let parameters: [Self]?
-    let enumerators: [Self]?
-}
-
-private struct Listing: Decodable {
-    let command: [Row]
-    let `class`: [Row]
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-private func desiredClass(_ value: AppleEventValue, in dictionary: ScriptingDictionary) throws -> String? {
-    try value.descriptor(as: [], in: dictionary).forKeyword(AEKeyword(keyAEDesiredClass))?.typeCodeValue.codeString
-}
-
-private func candidates(_ value: AppleEventValue, in dictionary: ScriptingDictionary) -> [String] {
-    do {
-        _ = try value.descriptor(as: [], in: dictionary)
-        return []
-    } catch { return error.errors.flatMap { failure in failure.reason[case: \.unmatched]?.candidates ?? [] } }
-}
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct ScriptingDictionaryTests {
     let dictionary: ScriptingDictionary

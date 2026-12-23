@@ -10,7 +10,7 @@ internal import System
 internal import TestSupport
 internal import Testing
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private enum SocketRequest: Decodable, Sendable {
     case ping(value: String)

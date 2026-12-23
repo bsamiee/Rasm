@@ -1,7 +1,7 @@
 internal import Algorithms
 @unsafe @preconcurrency public import Metal
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ScratchSlice: Equatable, Sendable {
     public let buffer: any MTLBuffer
@@ -35,11 +35,7 @@ private struct ScratchSlab: Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public struct ScratchArena: ~Copyable, Sendable {
-    // --- [CONSTANTS]
-
     public struct Configuration: Equatable, Sendable {
         public var initialCapacity: Int
         public var idleFrameRetention: Int
@@ -53,8 +49,6 @@ public struct ScratchArena: ~Copyable, Sendable {
     }
 
     private static let minimumConstantBufferAlignment = MemoryLayout<UInt32>.alignment
-
-    // --- [STATE]
 
     private let device: any MTLDevice
     private let initialCapacity: Int
@@ -75,32 +69,7 @@ public struct ScratchArena: ~Copyable, Sendable {
         self.initialCapacity = min(max(initialCapacity, 1), maximumCapacity)
     }
 
-    // --- [ALLOCATION]
-
     public var buffers: [any MTLBuffer] { slabs.map(\.buffer) }
-
-    mutating func intermediatesHeap(for pipeline: any MTL4MachineLearningPipelineState) throws(RenderingError) -> any MTLHeap {
-        let requested = max(pipeline.intermediatesHeapSize, 1)
-        switch modelHeap {
-        case let heap? where heap.size >= requested: return heap
-        default:
-            let descriptor = MTLHeapDescriptor()
-            descriptor.type = .placement
-            descriptor.storageMode = .private
-            descriptor.size = requested
-            switch device.makeHeap(descriptor: descriptor) {
-            case let heap?:
-                modelHeap = heap
-                return heap
-            case nil: throw .init(.unavailable(.heap(bytes: requested)))
-            }
-        }
-    }
-
-    public mutating func consumeUnregisteredBuffers() -> ArraySlice<any MTLBuffer> {
-        let registered = exchange(&registeredSlabCount, with: slabs.count)
-        return slabs[registered...].map(\.buffer)[...]
-    }
 
     public mutating func allocate<T: BitwiseCopyable>(_ value: borrowing T, alignment: Int = MemoryLayout<T>.alignment) throws(RenderingError) -> ScratchSlice {
         let slice = try reserve(byteCount: MemoryLayout<T>.stride, alignment: max(alignment, MemoryLayout<T>.alignment))
@@ -116,29 +85,6 @@ public struct ScratchArena: ~Copyable, Sendable {
         let slice = try reserve(byteCount: bytes.byteCount, alignment: alignment)
         bytes.withUnsafeBytes { source in unsafe copySharedBytes(source, into: slice.buffer, at: slice.offset) }
         return slice
-    }
-
-    public mutating func reset() {
-        activeIndex = 0
-        activeOffset = 0
-        frameSequence &+= 1
-    }
-
-    public mutating func trimUnusedSlabs(afterIdleFrames idleFrames: Int) -> [any MTLBuffer] {
-        let threshold = UInt64(max(idleFrames, 1))
-        let expired = slabs.indices { slab in frameSequence &- slab.lastUsedFrame >= threshold }
-        switch expired.ranges.count {
-        case 0: return []
-        default:
-            let evicted = slabs[expired].map(\.buffer)
-            let (registered, beforeActive) = expired.ranges.reduce((0, 0)) { counts, range in
-                (counts.0 + max(0, min(range.upperBound, registeredSlabCount) - range.lowerBound), counts.1 + max(0, min(range.upperBound, activeIndex) - range.lowerBound))
-            }
-            registeredSlabCount -= registered
-            activeIndex -= beforeActive
-            slabs.removeSubranges(expired)
-            return evicted
-        }
     }
 
     private mutating func reserve(byteCount: Int, alignment: Int) throws(RenderingError) -> ScratchSlice {
@@ -176,6 +122,52 @@ public struct ScratchArena: ~Copyable, Sendable {
         activeIndex = index
         activeOffset = offset + alignedSize
         return ScratchSlice(buffer: slabs[index].buffer, offset: offset, byteCount: byteCount)
+    }
+
+    mutating func intermediatesHeap(for pipeline: any MTL4MachineLearningPipelineState) throws(RenderingError) -> any MTLHeap {
+        let requested = max(pipeline.intermediatesHeapSize, 1)
+        switch modelHeap {
+        case let heap? where heap.size >= requested: return heap
+        default:
+            let descriptor = MTLHeapDescriptor()
+            descriptor.type = .placement
+            descriptor.storageMode = .private
+            descriptor.size = requested
+            switch device.makeHeap(descriptor: descriptor) {
+            case let heap?:
+                modelHeap = heap
+                return heap
+            case nil: throw .init(.unavailable(.heap(bytes: requested)))
+            }
+        }
+    }
+
+    public mutating func consumeUnregisteredBuffers() -> ArraySlice<any MTLBuffer> {
+        let registered = exchange(&registeredSlabCount, with: slabs.count)
+        return slabs[registered...].map(\.buffer)[...]
+    }
+
+    public mutating func reset() {
+        activeIndex = 0
+        activeOffset = 0
+        frameSequence &+= 1
+    }
+
+    public mutating func trimUnusedSlabs(afterIdleFrames idleFrames: Int) -> [any MTLBuffer] {
+        let threshold = UInt64(max(idleFrames, 1))
+        let expired = slabs.indices { slab in frameSequence &- slab.lastUsedFrame >= threshold }
+        switch expired.ranges.count {
+        case 0: return []
+        default:
+            let evicted = slabs[expired].map(\.buffer)
+            let (registered, beforeActive) = expired.ranges.reduce((0, 0)) { counts, range in
+                (counts.0 + max(0, min(range.upperBound, registeredSlabCount) - range.lowerBound), counts.1 + max(0, min(range.upperBound, activeIndex) - range.lowerBound))
+            }
+            registeredSlabCount -= registered
+            activeIndex -= beforeActive
+            slabs.removeSubranges(expired)
+            return evicted
+        }
     }
 }
 

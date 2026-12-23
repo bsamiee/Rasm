@@ -7,46 +7,9 @@ internal import ShadingLayout
 public import SwiftUI
 internal import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ShardTransition: Equatable, Sendable {
-    public let count: Int
-    public let impact: UnitPoint
-    public let spin: Angle
-    public let gravity: CGFloat
-    public let spread: CGFloat
-    public let edge: Color
-    public let pieces: Scatter
-    public let concentration: Double
-    public let fade: ClosedRange<CGFloat>
-    public let tilt: Float
-    public let rimWidth: CGFloat
-    public let glint: Float
-    public let reveal: CGFloat
-    public let ambient: Float
-
-    public init(
-        count: Int = 48, impact: UnitPoint = .center, spin: Angle = .degrees(105), gravity: CGFloat = 360, spread: CGFloat = 170, edge: Color = .white.opacity(0.4), seed: UInt32 = 1,
-        density: Varying = 1, evenness: Double = 0.25, concentration: Double = 0.58, fade: ClosedRange<CGFloat> = 0.65...1, tilt: Float = 0.7, rimWidth: CGFloat = 1.75, glint: Float = 0.28,
-        reveal: CGFloat = 0.12, ambient: Float = 0.65
-    ) {
-        self.count = min(max(2, count), 256)
-        self.impact = impact
-        self.spin = spin
-        self.gravity = gravity
-        self.spread = spread
-        self.edge = edge
-        let cell = 1 / Double(ceil(sqrt(Double(self.count))))
-        self.pieces = Scatter(spacing: cell, size: Varying(cell), density: density, evenness: evenness, seed: seed)
-        self.concentration = min(max(0, concentration), 1)
-        self.fade = fade
-        self.tilt = tilt
-        self.rimWidth = rimWidth
-        self.glint = glint
-        self.reveal = reveal
-        self.ambient = ambient
-    }
-
     public struct Prepared: Sendable {
         fileprivate static let workingFormat = MTLPixelFormat.rgba16Float
         fileprivate let settings: ShardTransition
@@ -121,6 +84,43 @@ public struct ShardTransition: Equatable, Sendable {
         }
 
         private static func magnitude(_ value: Float) -> Float { value.isFinite ? max(0, value) : 0 }
+    }
+
+    public let count: Int
+    public let impact: UnitPoint
+    public let spin: Angle
+    public let gravity: CGFloat
+    public let spread: CGFloat
+    public let edge: Color
+    public let pieces: Scatter
+    public let concentration: Double
+    public let fade: ClosedRange<CGFloat>
+    public let tilt: Float
+    public let rimWidth: CGFloat
+    public let glint: Float
+    public let reveal: CGFloat
+    public let ambient: Float
+
+    public init(
+        count: Int = 48, impact: UnitPoint = .center, spin: Angle = .degrees(105), gravity: CGFloat = 360, spread: CGFloat = 170, edge: Color = .white.opacity(0.4), seed: UInt32 = 1,
+        density: Varying = 1, evenness: Double = 0.25, concentration: Double = 0.58, fade: ClosedRange<CGFloat> = 0.65...1, tilt: Float = 0.7, rimWidth: CGFloat = 1.75, glint: Float = 0.28,
+        reveal: CGFloat = 0.12, ambient: Float = 0.65
+    ) {
+        self.count = min(max(2, count), 256)
+        self.impact = impact
+        self.spin = spin
+        self.gravity = gravity
+        self.spread = spread
+        self.edge = edge
+        let cell = 1 / Double(ceil(sqrt(Double(self.count))))
+        self.pieces = Scatter(spacing: cell, size: Varying(cell), density: density, evenness: evenness, seed: seed)
+        self.concentration = min(max(0, concentration), 1)
+        self.fade = fade
+        self.tilt = tilt
+        self.rimWidth = rimWidth
+        self.glint = glint
+        self.reveal = reveal
+        self.ambient = ambient
     }
 
     @concurrent public func prepare(

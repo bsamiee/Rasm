@@ -10,11 +10,9 @@ internal import Rendering
 @unsafe @preconcurrency internal import ScreenCaptureKit
 internal import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct Capture: Encodable, Sendable {
-    // --- [TYPES]
-
     @CasePathable @TaggedDecodable public enum Source: Hashable, Sendable {
         case windows(numbers: [CGWindowID])
         case element(ref: Int)
@@ -64,8 +62,6 @@ public struct Capture: Encodable, Sendable {
         case tables
     }
 
-    // --- [STATE]
-
     public let image: CGImage
     public let frame: CGRect
     public let windows: [CGWindowID]
@@ -73,8 +69,6 @@ public struct Capture: Encodable, Sendable {
     public internal(set) var document: URL?
     public internal(set) var activation: ApplicationSession.ActivationState?
     public internal(set) var recognized: Recognition?
-
-    // --- [CODING]
 
     public func encode(to encoder: any Encoder) throws(EncodingError) {
         try EncodingError.converting(self, at: encoder.codingPath) {
@@ -93,16 +87,12 @@ public struct Capture: Encodable, Sendable {
         }
     }
 
-    // --- [IMAGES]
-
     public static func scale(_ data: Data, longestSide: LongestSide) async throws(AutomationError) -> CGImage {
         try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(RenderingError) in try await ImageThumbnail.data(data).decode(maximumPixelDimension: longestSide.rawValue)
         }
     }
 
     public static func png(of image: CGImage) throws(AutomationError) -> Data { try AutomationError.catching(as: AutomationError.Reason.init) { () throws(RenderingError) in try image.encodedData() } }
-
-    // --- [SCREEN]
 
     public static func screen(longestSide: LongestSide? = nil) async throws(AutomationError) -> [Result<Self, AutomationError>] {
         try LoginSession.require()
@@ -132,13 +122,6 @@ public struct Capture: Encodable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ApplicationSession {
-    func still(_ source: Capture.Source) async throws(AutomationError) -> CGImage {
-        try await Capture.granted { () async throws(AutomationError) in
-            let plan = try (await capturePlan(source, showing: hasOpenMenus()).first ?? .failure(.init(.absent))).get()
-            return try await plan.capture(longestSide: nil).image
-        }
-    }
-
     public func capture(
         _ source: Capture.Source, longestSide: Capture.LongestSide? = nil, annotations: [Capture.Annotation] = [], annotationStyle: Capture.AnnotationStyle = .standard, recognizeText: Bool = false
     ) async throws(AutomationError) -> (frames: [Result<Capture, AutomationError>], activation: ApplicationSession.ActivationState?, restored: AutomationError?) {
@@ -180,6 +163,13 @@ extension ApplicationSession {
                 }
             }
             return (frames, activation, restored)
+        }
+    }
+
+    func still(_ source: Capture.Source) async throws(AutomationError) -> CGImage {
+        try await Capture.granted { () async throws(AutomationError) in
+            let plan = try (await capturePlan(source, showing: hasOpenMenus()).first ?? .failure(.init(.absent))).get()
+            return try await plan.capture(longestSide: nil).image
         }
     }
 

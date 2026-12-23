@@ -5,26 +5,14 @@ public import CoreGraphics
 internal import Foundation
 internal import Tagged
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct MenuBarClearance: Hashable, Sendable {
-    // --- [PROPERTIES]
-
     public let displayID: CGDirectDisplayID
     public let menuBarHeight: Double
     public let leftOccupiedMaxX: Double
     public let rightOccupiedMinX: Double
     public let notch: Range<Double>?
-
-    // --- [PROJECTIONS]
-
-    public var clearSpans: [Range<Double>] { Array(RangeSet(leftOccupiedMaxX..<rightOccupiedMinX).subtracting(notch.map(RangeSet.init) ?? RangeSet()).ranges) }
-
-    public var clearSpan: Range<Double>? { clearSpans.max { first, second in first.upperBound - first.lowerBound < second.upperBound - second.lowerBound } }
-
-    public var unobstructedWidth: Double { clearSpan.map { span in span.upperBound - span.lowerBound } ?? 0 }
-
-    // --- [INITIALIZATION]
 
     public init(displayID: CGDirectDisplayID, menuBarHeight: Double, leftOccupiedMaxX: Double, rightOccupiedMinX: Double, notch: Range<Double>? = nil) {
         self.displayID = displayID
@@ -33,118 +21,20 @@ public struct MenuBarClearance: Hashable, Sendable {
         self.rightOccupiedMinX = max(leftOccupiedMaxX, rightOccupiedMinX)
         self.notch = notch
     }
+
+    public var clearSpans: [Range<Double>] { Array(RangeSet(leftOccupiedMaxX..<rightOccupiedMinX).subtracting(notch.map(RangeSet.init) ?? RangeSet()).ranges) }
+
+    public var clearSpan: Range<Double>? { clearSpans.max { first, second in first.upperBound - first.lowerBound < second.upperBound - second.lowerBound } }
+
+    public var unobstructedWidth: Double { clearSpan.map { span in span.upperBound - span.lowerBound } ?? 0 }
 }
 
 @dynamicMemberLookup public struct Display: Equatable, Identifiable, Sendable {
-    // --- [STATE]
-
-    public let displayFrame: DisplayFrame
-    public let pixelSize: CGSize
-    public let refreshInterval: Duration?
-
-    package init(displayFrame: DisplayFrame, pixelSize: CGSize? = nil, refreshInterval: Duration? = nil) {
-        self.displayFrame = displayFrame
-        self.pixelSize = pixelSize ?? CGSize(width: displayFrame.bounds.width * displayFrame.scale, height: displayFrame.bounds.height * displayFrame.scale)
-        self.refreshInterval = refreshInterval
-    }
-
-    public var id: CGDirectDisplayID { displayFrame.id.rawValue }
-
-    public subscript<Value>(dynamicMember path: KeyPath<DisplayFrame, Value>) -> Value { displayFrame[keyPath: path] }
-
-    // --- [ENUMERATION]
-
     public enum Scope: Sendable {
         case active
         case online
         case at(CGPoint)
         case intersecting(CGRect)
-    }
-
-    public static var main: Self { Self(id: CGMainDisplayID()) }
-
-    package init(id: CGDirectDisplayID) {
-        let bounds = CGDisplayBounds(id)
-        let mode = CGDisplayCopyDisplayMode(id)
-        let pixels = mode.map { mode in CGSize(width: mode.pixelWidth, height: mode.pixelHeight) } ?? CGSize(width: CGDisplayPixelsWide(id), height: CGDisplayPixelsHigh(id))
-        let points = mode.map { mode in CGFloat(mode.width) } ?? bounds.width
-        self.init(
-            displayFrame: DisplayFrame(display: id, bounds: bounds, scale: points > 0 ? pixels.width / points : 1), pixelSize: pixels,
-            refreshInterval: mode.flatMap { mode in mode.refreshRate > 0 ? .seconds(1 / mode.refreshRate) : nil })
-    }
-
-    public static func list(_ scope: Scope = .active) throws(DesktopError) -> [Self] { try ids(scope).map(Self.init(id:)) }
-
-    package static func ids(_ scope: Scope = .active) throws(DesktopError) -> [CGDirectDisplayID] {
-        switch scope {
-        case .active: try unsafe listed(.activeDisplays, CGGetActiveDisplayList)
-        case .online: try unsafe listed(.onlineDisplays, CGGetOnlineDisplayList)
-        case .at(let point): try unsafe listed(.displaysAtPoint) { capacity, ids, count in unsafe CGGetDisplaysWithPoint(point, capacity, ids, count) }
-        case .intersecting(let rect): try unsafe listed(.displaysInRect) { capacity, ids, count in unsafe CGGetDisplaysWithRect(rect, capacity, ids, count) }
-        }
-    }
-
-    @MainActor public static func workAreas(bezelRadii: (@MainActor (CGDirectDisplayID) -> BezelRadii)? = nil) -> [WorkArea] {
-        NSScreen.screens.compactMap { screen in screen.workArea(bezelRadii: screen.cgDirectDisplayID.flatMap { id in bezelRadii?(id) }) }
-    }
-
-    @MainActor package static func refreshIntervals() -> [CGDirectDisplayID: Duration] {
-        Dictionary(
-            NSScreen.screens.compactMap { screen in screen.cgDirectDisplayID.flatMap { id in screen.refreshInterval.map { interval in (id, interval) } } }, uniquingKeysWith: { first, _ in first })
-    }
-
-    private static func listed(
-        _ call: DesktopError.Call, retries: Int = 3, _ query: (UInt32, UnsafeMutablePointer<CGDirectDisplayID>?, UnsafeMutablePointer<UInt32>?) -> CGError
-    ) throws(DesktopError) -> [CGDirectDisplayID] {
-        var count: UInt32 = 0
-        let capacity = try unsafe query(0, nil, &count).checked(call) { count == .max ? count : count + 1 }
-        let ids = try unsafe [CGDirectDisplayID](unsafeUninitializedCapacity: Int(capacity)) { buffer, written throws(DesktopError) in
-            var matched: UInt32 = 0
-            written = try Int(unsafe query(capacity, buffer.baseAddress, &matched).checked(call) { matched })
-        }
-        return switch (ids.count < Int(capacity) ? ids : nil, retries > 0 ? retries - 1 : nil) {
-        case (let complete?, _): complete
-        case (nil, let remaining?): try unsafe listed(call, retries: remaining, query)
-        case (nil, nil): throw .init(.size(call, expected: Int(count), read: ids.count))
-        }
-    }
-
-    // --- [RECONFIGURATION]
-
-    private static let reconfiguration = Broadcast<Void>()
-
-    private static let reconfigured: CGDisplayReconfigurationCallBack = { _, flags, _ in
-        switch flags.intersection(.beginConfigurationFlag) {
-        case []: reconfiguration.yield(())
-        default: ()
-        }
-    }
-
-    package static func changes() throws(DesktopError) -> AsyncStream<Void> {
-        try reconfiguration.stream(bufferingPolicy: .bufferingNewest(1)) { () throws(DesktopError) in
-            try unsafe CGDisplayRegisterReconfigurationCallback(reconfigured, nil).checked(.reconfigurationCallback) {
-                { @Sendable in _ = unsafe CGDisplayRemoveReconfigurationCallback(reconfigured, nil) }
-            }
-        }
-    }
-
-    // --- [WORK_AREA]
-
-    @MainActor public static func workAreaChanges(bezelRadii: (@MainActor @Sendable (CGDirectDisplayID) -> BezelRadii)? = nil) throws(DesktopError) -> AsyncStream<[WorkArea]> {
-        let quartz = try changes()
-        let center = NotificationCenter.default
-        let (appKit, appKitChanged) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
-        let token = center.addObserver(of: NSApplication.shared, for: .didChangeScreenParameters) { _ in appKitChanged.yield() }
-        let (stream, snapshots) = AsyncStream.makeStream(of: [WorkArea].self, bufferingPolicy: .bufferingNewest(1))
-        let observe = Task { @MainActor in
-            defer {
-                center.removeObserver(token)
-                snapshots.finish()
-            }
-            await chain([()].async, merge(quartz, appKit)).map { _ in await workAreas(bezelRadii: bezelRadii) }.removeDuplicates().forEach { snapshot in _ = snapshots.yield(snapshot) }
-        }
-        snapshots.onTermination = { _ in observe.cancel() }
-        return stream
     }
 
     @dynamicMemberLookup public struct WorkArea: Equatable, Sendable {
@@ -180,8 +70,6 @@ public struct MenuBarClearance: Hashable, Sendable {
         public subscript<Value>(dynamicMember path: KeyPath<DisplayFrame, Value>) -> Value { displayFrame[keyPath: path] }
     }
 
-    // --- [STAGE_MANAGER]
-
     package enum StageManager: Hashable, Sendable {
         case off
         case shown(DisplayDirection)
@@ -204,6 +92,106 @@ public struct MenuBarClearance: Hashable, Sendable {
             case .off, .hidden: nil
             }
         }
+    }
+
+    private static let reconfiguration = Broadcast<Void>()
+
+    public let displayFrame: DisplayFrame
+    public let pixelSize: CGSize
+    public let refreshInterval: Duration?
+
+    package init(displayFrame: DisplayFrame, pixelSize: CGSize? = nil, refreshInterval: Duration? = nil) {
+        self.displayFrame = displayFrame
+        self.pixelSize = pixelSize ?? CGSize(width: displayFrame.bounds.width * displayFrame.scale, height: displayFrame.bounds.height * displayFrame.scale)
+        self.refreshInterval = refreshInterval
+    }
+
+    package init(id: CGDirectDisplayID) {
+        let bounds = CGDisplayBounds(id)
+        let mode = CGDisplayCopyDisplayMode(id)
+        let pixels = mode.map { mode in CGSize(width: mode.pixelWidth, height: mode.pixelHeight) } ?? CGSize(width: CGDisplayPixelsWide(id), height: CGDisplayPixelsHigh(id))
+        let points = mode.map { mode in CGFloat(mode.width) } ?? bounds.width
+        self.init(
+            displayFrame: DisplayFrame(display: id, bounds: bounds, scale: points > 0 ? pixels.width / points : 1), pixelSize: pixels,
+            refreshInterval: mode.flatMap { mode in mode.refreshRate > 0 ? .seconds(1 / mode.refreshRate) : nil })
+    }
+
+    public var id: CGDirectDisplayID { displayFrame.id.rawValue }
+
+    public subscript<Value>(dynamicMember path: KeyPath<DisplayFrame, Value>) -> Value { displayFrame[keyPath: path] }
+
+    // --- [ENUMERATION]
+
+    public static var main: Self { Self(id: CGMainDisplayID()) }
+
+    public static func list(_ scope: Scope = .active) throws(DesktopError) -> [Self] { try ids(scope).map(Self.init(id:)) }
+
+    package static func ids(_ scope: Scope = .active) throws(DesktopError) -> [CGDirectDisplayID] {
+        switch scope {
+        case .active: try unsafe listed(.activeDisplays, CGGetActiveDisplayList)
+        case .online: try unsafe listed(.onlineDisplays, CGGetOnlineDisplayList)
+        case .at(let point): try unsafe listed(.displaysAtPoint) { capacity, ids, count in unsafe CGGetDisplaysWithPoint(point, capacity, ids, count) }
+        case .intersecting(let rect): try unsafe listed(.displaysInRect) { capacity, ids, count in unsafe CGGetDisplaysWithRect(rect, capacity, ids, count) }
+        }
+    }
+
+    private static func listed(
+        _ call: DesktopError.Call, retries: Int = 3, _ query: (UInt32, UnsafeMutablePointer<CGDirectDisplayID>?, UnsafeMutablePointer<UInt32>?) -> CGError
+    ) throws(DesktopError) -> [CGDirectDisplayID] {
+        var count: UInt32 = 0
+        let capacity = try unsafe query(0, nil, &count).checked(call) { count == .max ? count : count + 1 }
+        let ids = try unsafe [CGDirectDisplayID](unsafeUninitializedCapacity: Int(capacity)) { buffer, written throws(DesktopError) in
+            var matched: UInt32 = 0
+            written = try Int(unsafe query(capacity, buffer.baseAddress, &matched).checked(call) { matched })
+        }
+        return switch (ids.count < Int(capacity) ? ids : nil, retries > 0 ? retries - 1 : nil) {
+        case (let complete?, _): complete
+        case (nil, let remaining?): try unsafe listed(call, retries: remaining, query)
+        case (nil, nil): throw .init(.size(call, expected: Int(count), read: ids.count))
+        }
+    }
+
+    @MainActor public static func workAreas(bezelRadii: (@MainActor (CGDirectDisplayID) -> BezelRadii)? = nil) -> [WorkArea] {
+        NSScreen.screens.compactMap { screen in screen.workArea(bezelRadii: screen.cgDirectDisplayID.flatMap { id in bezelRadii?(id) }) }
+    }
+
+    @MainActor package static func refreshIntervals() -> [CGDirectDisplayID: Duration] {
+        Dictionary(
+            NSScreen.screens.compactMap { screen in screen.cgDirectDisplayID.flatMap { id in screen.refreshInterval.map { interval in (id, interval) } } }, uniquingKeysWith: { first, _ in first })
+    }
+
+    // --- [RECONFIGURATION]
+
+    package static func changes() throws(DesktopError) -> AsyncStream<Void> {
+        try reconfiguration.stream(bufferingPolicy: .bufferingNewest(1)) { () throws(DesktopError) in
+            try unsafe CGDisplayRegisterReconfigurationCallback(reconfigured, nil).checked(.reconfigurationCallback) {
+                { @Sendable in _ = unsafe CGDisplayRemoveReconfigurationCallback(reconfigured, nil) }
+            }
+        }
+    }
+
+    private static let reconfigured: CGDisplayReconfigurationCallBack = { _, flags, _ in
+        switch flags.intersection(.beginConfigurationFlag) {
+        case []: reconfiguration.yield(())
+        default: ()
+        }
+    }
+
+    @MainActor public static func workAreaChanges(bezelRadii: (@MainActor @Sendable (CGDirectDisplayID) -> BezelRadii)? = nil) throws(DesktopError) -> AsyncStream<[WorkArea]> {
+        let quartz = try changes()
+        let center = NotificationCenter.default
+        let (appKit, appKitChanged) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        let token = center.addObserver(of: NSApplication.shared, for: .didChangeScreenParameters) { _ in appKitChanged.yield() }
+        let (stream, snapshots) = AsyncStream.makeStream(of: [WorkArea].self, bufferingPolicy: .bufferingNewest(1))
+        let observe = Task { @MainActor in
+            defer {
+                center.removeObserver(token)
+                snapshots.finish()
+            }
+            await chain([()].async, merge(quartz, appKit)).map { _ in await workAreas(bezelRadii: bezelRadii) }.removeDuplicates().forEach { snapshot in _ = snapshots.yield(snapshot) }
+        }
+        snapshots.onTermination = { _ in observe.cancel() }
+        return stream
     }
 }
 

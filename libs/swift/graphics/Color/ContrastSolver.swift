@@ -3,6 +3,20 @@ public import Encoding
 public import OrderedCollections
 internal import simd
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let groundOrder: [SchemeRoleKey] = [.canvas, .surface, .panel, .overlay, .elevated]
+private let planeOrder: [SchemeRoleKey] = [.canvas, .surface, .panel]
+private let raisedOrder: [SchemeRoleKey] = [.overlay, .elevated]
+
+private let washSpecs: [(key: SchemeRoleKey, ink: WashInkKind)] = [
+    (.hover, .pole), (.pressed, .pole), (.highlight, .accent), (.selected, .accent), (.dangerSurface, .danger), (.disabledSurface, .pole)
+]
+
+private let fillGroups: [(label: SchemeRoleKey, rest: SchemeRoleKey, hover: SchemeRoleKey, pressed: SchemeRoleKey)] = [
+    (.inverse, .foreground, .foregroundHover, .foregroundPressed), (.accentForeground, .accent, .accentHover, .accentPressed), (.dangerForeground, .danger, .dangerHover, .dangerPressed)
+]
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum SchemeVariant: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
@@ -81,36 +95,6 @@ public enum SchemeRoleKey: String, CaseIterable, Codable, CodingKeyRepresentable
     case scrim
     case shadow
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let groundOrder: [SchemeRoleKey] = [.canvas, .surface, .panel, .overlay, .elevated]
-private let planeOrder: [SchemeRoleKey] = [.canvas, .surface, .panel]
-private let raisedOrder: [SchemeRoleKey] = [.overlay, .elevated]
-
-private enum WashInkKind {
-    case pole
-    case accent
-    case danger
-
-    func color(pole: PerceptualColor, hues: SchemeSeeds) -> PerceptualColor {
-        switch self {
-        case .pole: pole
-        case .accent: hues.accent
-        case .danger: hues.danger
-        }
-    }
-}
-
-private let washSpecs: [(key: SchemeRoleKey, ink: WashInkKind)] = [
-    (.hover, .pole), (.pressed, .pole), (.highlight, .accent), (.selected, .accent), (.dangerSurface, .danger), (.disabledSurface, .pole)
-]
-
-private let fillGroups: [(label: SchemeRoleKey, rest: SchemeRoleKey, hover: SchemeRoleKey, pressed: SchemeRoleKey)] = [
-    (.inverse, .foreground, .foregroundHover, .foregroundPressed), (.accentForeground, .accent, .accentHover, .accentPressed), (.dangerForeground, .danger, .dangerHover, .dangerPressed)
-]
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 public struct SchemePolicy: Codable, Hashable, Sendable {
     public static let standard = Self(
@@ -225,13 +209,27 @@ public struct SchemeSeeds: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+private enum WashInkKind {
+    case pole
+    case accent
+    case danger
+
+    func color(pole: PerceptualColor, hues: SchemeSeeds) -> PerceptualColor {
+        switch self {
+        case .pole: pole
+        case .accent: hues.accent
+        case .danger: hues.danger
+        }
+    }
+}
+
 public struct SolvedSchemeRoles: Codable, Equatable, Hashable, Sendable {
+    private enum CodingKeys: String, CodingKey { case values, chart, chartIndices, sequential, diverging }
+
     public let values: [SchemeRoleKey: PerceptualColor]
     public let chart: OrderedDictionary<Int, PerceptualColor>
     public let sequential: [PerceptualColor]
     public let diverging: [PerceptualColor]
-
-    private enum CodingKeys: String, CodingKey { case values, chart, chartIndices, sequential, diverging }
 
     fileprivate init(values: [SchemeRoleKey: PerceptualColor], categorical: OrderedDictionary<Int, PerceptualColor>, sequential: [PerceptualColor], diverging: [PerceptualColor]) {
         self.values = values
@@ -266,12 +264,12 @@ public struct SolvedSchemeRoles: Codable, Equatable, Hashable, Sendable {
         }
     }
 
-    public subscript(key: SchemeRoleKey) -> PerceptualColor { values[key] ?? .clear }
-
     fileprivate var series: [(SchemeColorKey, PerceptualColor)] {
         chart.map { index, color in (.categorical(index), color) } + sequential.enumerated().map { index, color in (.sequential(index), color) }
             + diverging.enumerated().map { index, color in (.diverging(index), color) }
     }
+
+    public subscript(key: SchemeRoleKey) -> PerceptualColor { values[key] ?? .clear }
 }
 
 public enum SchemeColorKey: Hashable, Sendable {
@@ -323,16 +321,12 @@ extension VerificationFinding: ErrorFactFormattable {
 }
 
 public struct SolvedColorScheme: Equatable, Hashable, Sendable {
-    // --- [DEFAULT]
-
     public static let `default`: Self = {
         switch Result(catching: { () throws(ColorError) in try solve() }) {
         case .success(let scheme): scheme
         case .failure(let error): preconditionFailure("Default color scheme failed verification: \(error)")
         }
     }()
-
-    // --- [PROPERTIES]
 
     public let seeds: SchemeSeeds
     public let variant: SchemeVariant
@@ -455,20 +449,13 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
         return try scheme(adjusted).validated()
     }
 
-    private func validated() throws(ColorError) -> Self {
-        switch verificationFindings().min(by: { lhs, rhs in lhs.ratio < rhs.ratio }) {
-        case let worst?: throw ColorError(.unverified(worst))
-        case nil: self
-        }
-    }
-
     public static func mode(for canvas: PerceptualColor) -> SchemeMode {
         let whiteMargin = PerceptualColor.white.margin(against: [canvas], requirement: .text)
         let blackMargin = PerceptualColor.black.margin(against: [canvas], requirement: .text)
         return whiteMargin > blackMargin ? .dark : .light
     }
 
-    // --- [QUERIES]
+    // --- [LOOKUPS]
 
     public func roles(for mode: SchemeMode) -> SolvedSchemeRoles {
         switch mode {
@@ -488,6 +475,8 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
     public func separation(role: SchemeRoleKey, ground: SchemeRoleKey) -> Double? {
         washSpecs.first { item in item.key == role }.map { spec in policy.separation(for: spec.key, unit: distinction) } ?? (role != ground && groundOrder.contains(role) ? distinction : nil)
     }
+
+    // --- [VERIFICATION]
 
     public func verify() -> [VerificationFinding] { Array(verificationFindings()) }
 
@@ -531,6 +520,13 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
             }
         }
         return chain(chain(contrastFindings, seriesFindings), chain(gamutFindings, distinctionFindings))
+    }
+
+    private func validated() throws(ColorError) -> Self {
+        switch verificationFindings().min(by: { lhs, rhs in lhs.ratio < rhs.ratio }) {
+        case let worst?: throw ColorError(.unverified(worst))
+        case nil: self
+        }
     }
 }
 

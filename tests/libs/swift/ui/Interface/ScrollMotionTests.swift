@@ -5,7 +5,7 @@ internal import QuartzCore
 internal import SwiftUI
 internal import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct ScrollMotionTests {
     @Test func rubberBandSatisfiesSymmetryBoundsAndRoundTrip() {
@@ -68,6 +68,20 @@ struct ScrollMotionTests {
         let fast = QuarticMomentum(initialVelocity: -5_000)
         expectNoDifference(fast.duration, 2.0)
         expectNoDifference(fast.totalOffset, -2_500)
+    }
+
+    @MainActor @Test func residualScrollCurveStartsAtDeltaAndReturnsToZero() throws {
+        let curve = ResidualScrollCurve(delta: 48, spring: .snappy)
+        expectNoDifference(curve.residual(at: 0), 48)
+        let mid = curve.residual(at: curve.restDuration * 0.25)
+        #expect(abs(mid) < 48)
+        expectNoDifference(curve.residual(at: curve.restDuration + 0.1), 0)
+
+        let keyframe = curve.makeAdditiveAnimation(sampleCount: 16)
+        let values = try #require(keyframe.values as? [Double])
+        #expect(keyframe.isAdditive)
+        expectNoDifference(values.first, 48)
+        expectNoDifference(values.last, 0)
     }
 
     @MainActor @Test func pixelStepAccumulatorAndActionPreserveRemaindersAndResetOnReversal() throws {
@@ -168,19 +182,5 @@ struct ScrollMotionTests {
         let restarted = try #require(restartedFrame)
         expectNoDifference(restarted.elapsed, 0.015625)
         expectNoDifference(state.activity, .throttled(hz: 64))
-    }
-
-    @MainActor @Test func residualScrollCurveStartsAtDeltaAndReturnsToZero() throws {
-        let curve = ResidualScrollCurve(delta: 48, spring: .snappy)
-        expectNoDifference(curve.residual(at: 0), 48)
-        let mid = curve.residual(at: curve.restDuration * 0.25)
-        #expect(abs(mid) < 48)
-        expectNoDifference(curve.residual(at: curve.restDuration + 0.1), 0)
-
-        let keyframe = curve.makeAdditiveAnimation(sampleCount: 16)
-        let values = try #require(keyframe.values as? [Double])
-        #expect(keyframe.isAdditive)
-        expectNoDifference(values.first, 48)
-        expectNoDifference(values.last, 0)
     }
 }

@@ -6,7 +6,7 @@ public import SwiftUI
 internal import Synchronization
 public import UniformTypeIdentifiers
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct FileCandidateMetadata: Equatable, Sendable {
     public let isRegularFile: Bool
@@ -86,8 +86,6 @@ public struct FileDropPolicy: Equatable, Hashable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public final class FilePromise: NSFilePromiseProvider {
     private final class Writer: NSObject, NSFilePromiseProviderDelegate, Sendable {
         let fileName: String
@@ -127,8 +125,6 @@ public final class FilePromise: NSFilePromiseProvider {
 }
 
 @MainActor public final class FilePromiseDropReceiver: NSView {
-    // --- [TYPES]
-
     private enum Candidate {
         case file(URL)
         case promise(NSFilePromiseReceiver)
@@ -147,8 +143,6 @@ public final class FilePromise: NSFilePromiseProvider {
             }
         }
     }
-
-    // --- [STATE]
 
     public var policy = FileDropPolicy() {
         didSet {
@@ -188,7 +182,15 @@ public final class FilePromise: NSFilePromiseProvider {
         registerForDraggedTypes([.fileURL] + promiseTypes)
     }
 
-    // --- [NSDRAGGING_DESTINATION]
+    fileprivate func detach() {
+        clearTarget()
+        activeReceives.removeAll()
+        reportTarget = nil
+        importFiles = nil
+        unregisterDraggedTypes()
+    }
+
+    // --- [DRAGGING]
 
     public override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         clearTarget()
@@ -246,37 +248,6 @@ public final class FilePromise: NSFilePromiseProvider {
             let directHandled = policy.withAcceptedFiles(urls, url: \.self) { urls in !urls.isEmpty && importFiles?(urls) == true }
             return directHandled || promisesScheduled
         } ?? false
-    }
-
-    // --- [RESOLUTION]
-
-    private func acceptsCopy(from sender: any NSDraggingInfo) -> Bool { isDropEnabled && importFiles != nil && sender.draggingSourceOperationMask.contains(.copy) }
-
-    private func acceptedIndices(in sender: any NSDraggingInfo) -> IndexSet {
-        let sequence = sender.draggingSequenceNumber
-        switch (acceptsCopy(from: sender), acceptedDrop) {
-        case (false, _): return []
-        case (true, let cached?) where cached.sequence == sequence: return cached.indices
-        case (true, _):
-            let indices = IndexSet(acceptedCandidates(in: sender).map(\.index))
-            acceptedDrop = (sequence, indices)
-            return indices
-        }
-    }
-
-    private func acceptedCandidates(in sender: any NSDraggingInfo) -> [(index: Int, candidate: Candidate)] {
-        var candidates: [(index: Int, candidate: Candidate)] = []
-        unsafe sender.enumerateDraggingItems(options: [], for: self, classes: [NSFilePromiseReceiver.self, NSURL.self], searchOptions: [:]) { item, index, _ in
-            switch item.item {
-            case let receiver as NSFilePromiseReceiver where self.policy.acceptsPromise(receiver): candidates.append((index, .promise(receiver)))
-            case let url as URL where url.isFileURL: candidates.append((index, .file(url)))
-            default: break
-            }
-        }
-        let files = candidates.compactMap { entry in entry.candidate.file.map { url in (index: entry.index, url: url) } }
-        let approved = policy.withAcceptedFiles(files, url: \.url) { entries in IndexSet(entries.map(\.index)) }
-        let matching = candidates.sorted { left, right in left.index < right.index }.lazy.filter { entry in entry.candidate.promise != nil || approved.contains(entry.index) }
-        return policy.allowsMultiple ? Array(matching) : Array(matching.prefix(1))
     }
 
     private func receiveFilePromises(_ receivers: [NSFilePromiseReceiver]) -> Bool {
@@ -343,14 +314,6 @@ public final class FilePromise: NSFilePromiseProvider {
         }
     }
 
-    fileprivate func detach() {
-        clearTarget()
-        activeReceives.removeAll()
-        reportTarget = nil
-        importFiles = nil
-        unregisterDraggedTypes()
-    }
-
     private func publishTarget(_ targeted: Bool) {
         let changed = targeted != isTargeted ? reportTarget : nil
         isTargeted = targeted
@@ -364,26 +327,38 @@ public final class FilePromise: NSFilePromiseProvider {
         hiddenPreviews.removeAll()
         publishTarget(false)
     }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    // --- [CANDIDATES]
 
-extension DropSession {
-    public func fileDropConfiguration(allowedOperationWhenLocal: DropOperation = .move, allowedOperationWhenExternal: DropOperation = .copy, policy: FileDropPolicy = .init()) -> DropConfiguration {
-        let operation = localSession == nil ? allowedOperationWhenExternal : allowedOperationWhenLocal
-        var configuration = DropConfiguration(operation: itemsCount > 0 ? operation : .forbidden)
-        configuration.acceptedItemCount = policy.allowsMultiple ? itemsCount : min(itemsCount, 1)
-        return configuration
+    private func acceptsCopy(from sender: any NSDraggingInfo) -> Bool { isDropEnabled && importFiles != nil && sender.draggingSourceOperationMask.contains(.copy) }
+
+    private func acceptedIndices(in sender: any NSDraggingInfo) -> IndexSet {
+        let sequence = sender.draggingSequenceNumber
+        switch (acceptsCopy(from: sender), acceptedDrop) {
+        case (false, _): return []
+        case (true, let cached?) where cached.sequence == sequence: return cached.indices
+        case (true, _):
+            let indices = IndexSet(acceptedCandidates(in: sender).map(\.index))
+            acceptedDrop = (sequence, indices)
+            return indices
+        }
+    }
+
+    private func acceptedCandidates(in sender: any NSDraggingInfo) -> [(index: Int, candidate: Candidate)] {
+        var candidates: [(index: Int, candidate: Candidate)] = []
+        unsafe sender.enumerateDraggingItems(options: [], for: self, classes: [NSFilePromiseReceiver.self, NSURL.self], searchOptions: [:]) { item, index, _ in
+            switch item.item {
+            case let receiver as NSFilePromiseReceiver where self.policy.acceptsPromise(receiver): candidates.append((index, .promise(receiver)))
+            case let url as URL where url.isFileURL: candidates.append((index, .file(url)))
+            default: break
+            }
+        }
+        let files = candidates.compactMap { entry in entry.candidate.file.map { url in (index: entry.index, url: url) } }
+        let approved = policy.withAcceptedFiles(files, url: \.url) { entries in IndexSet(entries.map(\.index)) }
+        let matching = candidates.sorted { left, right in left.index < right.index }.lazy.filter { entry in entry.candidate.promise != nil || approved.contains(entry.index) }
+        return policy.allowsMultiple ? Array(matching) : Array(matching.prefix(1))
     }
 }
-
-extension View {
-    public func fileDropTarget(policy: FileDropPolicy = .init(), isEnabled: Bool = true, isTargeted: Binding<Bool>? = nil, onDrop: @escaping @MainActor ([URL]) -> Bool) -> some View {
-        modifier(FilePromiseDropModifier(policy: policy, isEnabled: isEnabled, isTargeted: isTargeted, onDrop: onDrop))
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct FilePromiseDropModifier: ViewModifier {
     let policy: FileDropPolicy
@@ -405,6 +380,45 @@ private struct FilePromiseDropModifier: ViewModifier {
         case let binding?: binding.wrappedValue = targeted
         case nil: break
         }
+    }
+}
+
+private struct FilePromiseDropRepresentable: NSViewRepresentable {
+    let policy: FileDropPolicy
+    let isEnabled: Bool
+    let reportTarget: @MainActor (Bool) -> Void
+    let importFiles: @MainActor ([URL]) -> Bool
+
+    func makeNSView(context _: Context) -> FilePromiseDropReceiver {
+        let receiver = FilePromiseDropReceiver()
+        receiver.registerForFileAndPromiseDrops()
+        return receiver
+    }
+
+    func updateNSView(_ receiver: FilePromiseDropReceiver, context _: Context) {
+        receiver.reportTarget = reportTarget
+        receiver.policy = policy
+        receiver.isDropEnabled = isEnabled
+        receiver.importFiles = importFiles
+    }
+
+    static func dismantleNSView(_ receiver: FilePromiseDropReceiver, coordinator _: Void) { receiver.detach() }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension DropSession {
+    public func fileDropConfiguration(allowedOperationWhenLocal: DropOperation = .move, allowedOperationWhenExternal: DropOperation = .copy, policy: FileDropPolicy = .init()) -> DropConfiguration {
+        let operation = localSession == nil ? allowedOperationWhenExternal : allowedOperationWhenLocal
+        var configuration = DropConfiguration(operation: itemsCount > 0 ? operation : .forbidden)
+        configuration.acceptedItemCount = policy.allowsMultiple ? itemsCount : min(itemsCount, 1)
+        return configuration
+    }
+}
+
+extension View {
+    public func fileDropTarget(policy: FileDropPolicy = .init(), isEnabled: Bool = true, isTargeted: Binding<Bool>? = nil, onDrop: @escaping @MainActor ([URL]) -> Bool) -> some View {
+        modifier(FilePromiseDropModifier(policy: policy, isEnabled: isEnabled, isTargeted: isTargeted, onDrop: onDrop))
     }
 }
 
@@ -444,26 +458,4 @@ extension NSScrollView {
         default: return origin
         }
     }
-}
-
-private struct FilePromiseDropRepresentable: NSViewRepresentable {
-    let policy: FileDropPolicy
-    let isEnabled: Bool
-    let reportTarget: @MainActor (Bool) -> Void
-    let importFiles: @MainActor ([URL]) -> Bool
-
-    func makeNSView(context _: Context) -> FilePromiseDropReceiver {
-        let receiver = FilePromiseDropReceiver()
-        receiver.registerForFileAndPromiseDrops()
-        return receiver
-    }
-
-    func updateNSView(_ receiver: FilePromiseDropReceiver, context _: Context) {
-        receiver.reportTarget = reportTarget
-        receiver.policy = policy
-        receiver.isDropEnabled = isEnabled
-        receiver.importFiles = importFiles
-    }
-
-    static func dismantleNSView(_ receiver: FilePromiseDropReceiver, coordinator _: Void) { receiver.detach() }
 }

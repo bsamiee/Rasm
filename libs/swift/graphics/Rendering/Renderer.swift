@@ -7,7 +7,7 @@ public import QuartzCore
 internal import Synchronization
 internal import VectorLayout
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private struct Dispatch: Sendable {
     let name: String
@@ -209,8 +209,6 @@ private enum PreparedPass: Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public final class Renderer: Sendable {
     private static let renderers = Mutex<[ObjectIdentifier: Renderer]>([:])
     private static let defaultDevice = MTLCreateSystemDefaultDevice()
@@ -221,6 +219,16 @@ public final class Renderer: Sendable {
     let imageContexts = Mutex<[Bool: ImageResources]>([:])
     private let libraries = Mutex<[URL: PipelineLibrary]>([:])
     private let pipelineArchive: URL?
+
+    public convenience init(device: any MTLDevice, depth: RingDepth = .triple, pipelineArchive: URL? = nil) throws(RenderingError) {
+        try self.init(device: device, configuration: FrameRing.Configuration(depth: depth, label: "Rendering.Offscreen"), pipelineArchive: pipelineArchive)
+    }
+
+    public init(device: any MTLDevice, configuration: FrameRing.Configuration, pipelineArchive: URL? = nil) throws(RenderingError) {
+        self.device = device
+        self.pipelineArchive = pipelineArchive
+        offscreen = try FrameRing(device: device, configuration: configuration)
+    }
 
     public static var shared: Renderer {
         get throws(RenderingError) {
@@ -244,15 +252,7 @@ public final class Renderer: Sendable {
         }
     }
 
-    public convenience init(device: any MTLDevice, depth: RingDepth = .triple, pipelineArchive: URL? = nil) throws(RenderingError) {
-        try self.init(device: device, configuration: FrameRing.Configuration(depth: depth, label: "Rendering.Offscreen"), pipelineArchive: pipelineArchive)
-    }
-
-    public init(device: any MTLDevice, configuration: FrameRing.Configuration, pipelineArchive: URL? = nil) throws(RenderingError) {
-        self.device = device
-        self.pipelineArchive = pipelineArchive
-        offscreen = try FrameRing(device: device, configuration: configuration)
-    }
+    // --- [PIPELINES]
 
     public func pipelineLibrary(bundle: Bundle? = nil) throws(RenderingError) -> PipelineLibrary {
         let key = (bundle ?? .module).bundleURL
@@ -293,6 +293,8 @@ public final class Renderer: Sendable {
         case nil: ()
         }
     }
+
+    // --- [SUBMISSION]
 
     public func run(_ passes: [Pass], bundle: Bundle? = nil, measurePasses: Bool = false) async throws(RenderingError) -> GPUCommitMetrics {
         let ticket = try await submit(passes, bundle: bundle, measurePasses: measurePasses)
@@ -384,6 +386,8 @@ public final class Renderer: Sendable {
         }
     }
 
+    // --- [ENCODING]
+
     fileprivate static func encode(_ passes: [Pass], into graph: inout PassGraph, using library: PipelineLibrary?, bundle: Bundle?, preparedOnly: Bool, label: String?) throws(RenderingError) {
         let device = graph.commandQueue.device
         let history = graph.history
@@ -401,6 +405,8 @@ public final class Renderer: Sendable {
             }
         }
     }
+
+    // --- [PREPARATION]
 
     private static func prepareSync(
         _ operation: Pass.Operation, device: any MTLDevice, history: FrameHistory, library: PipelineLibrary?, bundle: Bundle?, preparedOnly: Bool
@@ -521,6 +527,15 @@ public final class Renderer: Sendable {
         }
     }
 
+    private static func reflected(_ bindings: [any MTLBinding]?) throws(RenderingError) -> [any MTLBinding] {
+        switch bindings {
+        case let bindings?: bindings
+        case nil: throw .init(.unmet(.bindingReflection))
+        }
+    }
+
+    // --- [RENDER]
+
     private func prepareRender(_ command: Pass.RenderCommand, attachments: RenderAttachments, bundle: Bundle?) async throws(RenderingError) -> PreparedRenderCommand {
         let pipeline: (any MTLRenderPipelineState)? =
             switch command.invocation {
@@ -617,6 +632,13 @@ public final class Renderer: Sendable {
         return PreparedRenderCommand(pipeline: pipeline, depthStencil: command.depthStencil, invocation: invocation, arguments: arguments)
     }
 
+    private static func reflection(of pipeline: any MTLRenderPipelineState) throws(RenderingError) -> MTLRenderPipelineReflection {
+        switch pipeline.reflection {
+        case let reflection?: reflection
+        case nil: throw .init(.unmet(.bindingReflection))
+        }
+    }
+
     private func prepareVectorRaster(scene: VectorScene, target: any MTLTexture, ring: FrameRing, library: PipelineLibrary) async throws(RenderingError) -> VectorRasterPass {
         let label = "Vector raster"
         try scene.match(target)
@@ -631,6 +653,8 @@ public final class Renderer: Sendable {
         async let geometry = Result { () async throws(RenderingError) in try await ring.vectors.raster(for: scene) }
         return VectorRasterPass(render: render, attachments: attachments, pipeline: try await resolve.get(), geometry: try await geometry.get(), scene: scene)
     }
+
+    // --- [COMPUTE]
 
     private static func finalizeCompute(
         _ pipeline: any MTLComputePipelineState, name: String, arguments: [Pass.Binding: Pass.Argument], grid statedGrid: Pass.Grid?, device: any MTLDevice
@@ -673,20 +697,6 @@ public final class Renderer: Sendable {
         }
         try RenderingError.require(dynamicMemory <= memoryLimit, .capacity(dynamicMemory, limit: memoryLimit))
         return .dispatch(Dispatch(name: name, pipeline: pipeline, arguments: bound, grid: grid, group: group, indirectUsage: indirectUsage))
-    }
-
-    private static func reflected(_ bindings: [any MTLBinding]?) throws(RenderingError) -> [any MTLBinding] {
-        switch bindings {
-        case let bindings?: bindings
-        case nil: throw .init(.unmet(.bindingReflection))
-        }
-    }
-
-    private static func reflection(of pipeline: any MTLRenderPipelineState) throws(RenderingError) -> MTLRenderPipelineReflection {
-        switch pipeline.reflection {
-        case let reflection?: reflection
-        case nil: throw .init(.unmet(.bindingReflection))
-        }
     }
 
     package static func threadgroupSize(for grid: Pass.Grid, pipeline: any MTLComputePipelineState) throws(RenderingError) -> MTLSize {

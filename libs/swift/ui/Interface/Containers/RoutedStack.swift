@@ -10,8 +10,6 @@ public enum NavigationDirection: Sendable {
     case forward
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct NavigationPlan<Route: Hashable & Sendable>: Equatable, Sendable {
     public let path: [Route]
     public let presentation: Route?
@@ -38,11 +36,7 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor @Observable public final class NavigationRoutes<Route: Hashable & Sendable> {
-    // --- [STATE]
-
     struct Entry: Hashable, Identifiable, Sendable {
         let id = UUID()
         let route: Route
@@ -133,14 +127,6 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
         return zip(predecessors, valid).compactMap { previous, entry -> Entry? in previous == entry.route ? nil : entry }
     }
 
-    private func removed(by updated: State) -> [[UUID]] {
-        let old = entries.map(\.id)
-        let sharedDepth = zip(old, updated.history.path).prefix { id, entry in id == entry.id }.count
-        let removedPath = sharedDepth < old.count ? [root + old.prefix(sharedDepth + 1)] : []
-        let removedSheet = presented.flatMap { entry in entry.id == updated.presentation?.id ? nil : [root + old + [entry.id]] } ?? []
-        return removedPath + removedSheet
-    }
-
     private func commit(_ updated: State, ignoringLocks: Bool = false) -> Bool {
         let addresses = removed(by: updated)
         let removedScope = addresses.first
@@ -159,12 +145,15 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
         }
     }
 
-    // --- [SCOPES]
-
-    private func unwind(to path: [Entry], retaining sheet: Entry?) -> NavigationUnwind {
-        let updated = State(history: state.history.replacingPath(path), presentation: sheet)
-        return NavigationUnwind(removed: removed(by: updated)) { [weak self] in _ = self?.commit(updated, ignoringLocks: true) }
+    private func removed(by updated: State) -> [[UUID]] {
+        let old = entries.map(\.id)
+        let sharedDepth = zip(old, updated.history.path).prefix { id, entry in id == entry.id }.count
+        let removedPath = sharedDepth < old.count ? [root + old.prefix(sharedDepth + 1)] : []
+        let removedSheet = presented.flatMap { entry in entry.id == updated.presentation?.id ? nil : [root + old + [entry.id]] } ?? []
+        return removedPath + removedSheet
     }
+
+    // --- [SCOPES]
 
     func context(for entry: Entry? = nil, isPresentation: Bool = false, lifetime: @escaping @MainActor () -> Bool = { true }) -> NavigationContext? {
         let path = entries
@@ -195,17 +184,12 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
             }
         }
     }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension View {
-    public func restoringNavigation<Route: Codable>(_ routes: NavigationRoutes<Route>, key: String, validating: @escaping @MainActor (NavigationPlan<Route>) -> Bool = { _ in true }) -> some View {
-        modifier(NavigationRestoration(routes: routes, key: key, validating: validating))
+    private func unwind(to path: [Entry], retaining sheet: Entry?) -> NavigationUnwind {
+        let updated = State(history: state.history.replacingPath(path), presentation: sheet)
+        return NavigationUnwind(removed: removed(by: updated)) { [weak self] in _ = self?.commit(updated, ignoringLocks: true) }
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct RoutedStack<Route: Hashable & Sendable, Root: View, Destination: View>: View {
     private let routes: NavigationRoutes<Route>
@@ -307,5 +291,13 @@ private struct NavigationRestoration<Route: Hashable & Codable & Sendable>: View
         case .success(let data): data
         case .failure: nil
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension View {
+    public func restoringNavigation<Route: Codable>(_ routes: NavigationRoutes<Route>, key: String, validating: @escaping @MainActor (NavigationPlan<Route>) -> Bool = { _ in true }) -> some View {
+        modifier(NavigationRestoration(routes: routes, key: key, validating: validating))
     }
 }

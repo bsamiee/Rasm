@@ -6,6 +6,7 @@ internal import Keyboard
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension DesktopState {
+
     // --- [EVENTS]
 
     mutating func reduce(_ event: DesktopEvent) -> [DesktopEffect] {
@@ -36,21 +37,6 @@ extension DesktopState {
         case .shutdown: shutdown()
         }
     }
-
-    private mutating func observeFrontmost(_ pid: pid_t?) -> [DesktopEffect] {
-        let previous = exchange(&frontmostPID, with: pid)
-        let clear = focusedWindowID.flatMap { windows[$0]?.pid } == pid ? [] : observeFocus(nil)
-        return clear + (previous == pid ? [] : refreshSwitcher())
-    }
-
-    private mutating func shutdown() -> [DesktopEffect] {
-        pendingWorkspacePlacement = nil
-        activeGesture = nil
-        pendingActivation = nil
-        return exitInteractionMode() + restoreStashOnShutdown() + [.hideFocusBorder, .hideWorkspaceNavigation]
-    }
-
-    // --- [SETTINGS]
 
     private mutating func reconfigure(_ next: WindowSettings) -> [DesktopEffect] {
         let previous = exchange(&settings, with: next)
@@ -98,6 +84,19 @@ extension DesktopState {
         let preview = interactionMode[case: \.radial].map { showRadial($0) } ?? []
         let switcher = previous.policy == next.policy ? [] : refreshSwitcher(force: true)
         return steering + layout + navigation + border + preview + switcher
+    }
+
+    private mutating func observeFrontmost(_ pid: pid_t?) -> [DesktopEffect] {
+        let previous = exchange(&frontmostPID, with: pid)
+        let clear = focusedWindowID.flatMap { windows[$0]?.pid } == pid ? [] : observeFocus(nil)
+        return clear + (previous == pid ? [] : refreshSwitcher())
+    }
+
+    private mutating func shutdown() -> [DesktopEffect] {
+        pendingWorkspacePlacement = nil
+        activeGesture = nil
+        pendingActivation = nil
+        return exitInteractionMode() + restoreStashOnShutdown() + [.hideFocusBorder, .hideWorkspaceNavigation]
     }
 
     // --- [INPUT]

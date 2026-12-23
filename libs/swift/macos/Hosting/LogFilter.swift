@@ -1,7 +1,7 @@
 package import Logging
 internal import Synchronization
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package final class LogFilter: Sendable {
     package struct Rules: Sendable {

@@ -4,7 +4,7 @@ internal import Host
 internal import Testing
 internal import notify
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct DarwinNotificationTests {
     @Test func derivesNotifyStatusDescriptionsFromCodes() {

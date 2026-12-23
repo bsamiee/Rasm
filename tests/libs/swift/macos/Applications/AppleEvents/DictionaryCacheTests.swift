@@ -6,7 +6,7 @@ import Testing
 
 @testable import Applications
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private func sdef(command name: String, code: String) -> Data {
     Data(

@@ -12,12 +12,6 @@ public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private enum Verb: String {
-    case query
-    case execute
-    case command
-}
-
 public enum WindowQuery: String, Codable, Hashable, Sendable, CaseIterable {
     case state
     case windows
@@ -28,69 +22,6 @@ public enum WindowQuery: String, Codable, Hashable, Sendable, CaseIterable {
     case workspaces
     case interactionMode
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-public enum WindowControlRequest: Codable, Hashable, Sendable {
-    case execute(command: WindowCommand, target: WindowTarget = .focused, modifiers: ModifierMask = [])
-    case query(kind: WindowQuery = .state)
-    case observe(kind: WindowQuery = .state)
-}
-
-@TaggedCodable public enum WindowControlReply: Equatable, Sendable {
-    case executed(summary: CommandExecutionSummary)
-    case desktop(snapshot: DesktopSnapshot)
-    case windows(items: [WindowSnapshot], projected: Set<WindowSnapshot.ID>)
-    case displays(items: [DisplayFrame])
-    case focusedWindow(window: WindowSnapshot?)
-    case zones(store: ZoneStore)
-    case stashed(entries: [StashEntry<WindowSnapshot.ID>])
-    case workspaces(current: [WorkspaceSnapshot], layouts: [WorkspaceLayoutSnapshot], active: LogicalWorkspaceKey?, placement: WorkspacePlacementProgress?)
-    case interactionMode(mode: DesktopSnapshot.Mode)
-}
-
-extension KeyedDecodingContainer {
-    fileprivate func decode(_: WindowTarget.Type, forKey key: Key) throws(DecodingError) -> WindowTarget { try decodeField(forKey: key, as: WindowTarget?.self) ?? .focused }
-
-    fileprivate func decode(_: ModifierMask.Type, forKey key: Key) throws(DecodingError) -> ModifierMask { try decodeField(forKey: key, as: ModifierMask?.self) ?? [] }
-
-    fileprivate func decode(_: WindowQuery.Type, forKey key: Key) throws(DecodingError) -> WindowQuery { try decodeField(forKey: key, as: WindowQuery?.self) ?? .state }
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-extension WindowController {
-    public nonisolated func handle(_ request: WindowControlRequest, timeout: Duration? = nil, clock: some Clock<Duration> = SuspendingClock()) async throws(WindowControlError) -> WindowControlReply {
-        let dispatch: @Sendable () async throws(WindowControlError) -> WindowControlReply = { () async throws(WindowControlError) in
-            switch request {
-            case .execute(let command, let target, let modifiers): .executed(summary: try await self.execute(command, target: target, modifiers: modifiers))
-            case .query(let kind), .observe(let kind): await kind.reply(for: self.snapshot)
-            }
-        }
-        return switch timeout {
-        case let limit? where limit > .zero: try await Task.withTimeout(limit, expired: WindowControlError(.requestTimedOut), clock: clock, dispatch)
-        case .some, .none: try await dispatch()
-        }
-    }
-
-    public nonisolated func serve(
-        at socketPath: FilePath, requestTimeout: Duration? = nil, maxConcurrentCalls: Int? = nil, maxLineBytes: Int = .max, allowedUser: UserID? = nil, onReady: @escaping @Sendable () -> Void = {},
-        onDrop: @escaping @Sendable (WindowControlError) -> Void = { _ in }
-    ) async throws(WindowControlError) {
-        let configuration = JSONRPC.Server.Configuration(allowedUser: allowedUser, maxConcurrentCalls: maxConcurrentCalls, maxLineBytes: max(1, maxLineBytes))
-        let drop: @Sendable (JSONRPCError) -> Void = { error in onDrop(WindowControlError(.rpc(error))) }
-        let server = JSONRPC.Server(on: .socket(socketPath.url), configuration: configuration, onReady: onReady, onDrop: drop) {
-            (request: WindowControlRequest) async throws(WindowControlError) -> JSONRPC.Server.Response in
-            switch request {
-            case .observe(let kind): .stream(await self.snapshots().map { snapshot in kind.reply(for: snapshot) }.removeDuplicates())
-            case .execute, .query: .value(try await self.handle(request, timeout: requestTimeout))
-            }
-        }
-        try await WindowControlError.catching(as: WindowControlError.Reason.rpc, server.run)
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension WindowQuery {
     fileprivate func reply(for snapshot: DesktopSnapshot) -> WindowControlReply {
@@ -105,6 +36,18 @@ extension WindowQuery {
         case .interactionMode: .interactionMode(mode: snapshot.mode)
         }
     }
+}
+
+private enum Verb: String {
+    case query
+    case execute
+    case command
+}
+
+public enum WindowControlRequest: Codable, Hashable, Sendable {
+    case execute(command: WindowCommand, target: WindowTarget = .focused, modifiers: ModifierMask = [])
+    case query(kind: WindowQuery = .state)
+    case observe(kind: WindowQuery = .state)
 }
 
 extension WindowControlRequest {
@@ -140,6 +83,63 @@ extension WindowControlRequest {
     }
 }
 
+@TaggedCodable public enum WindowControlReply: Equatable, Sendable {
+    case executed(summary: CommandExecutionSummary)
+    case desktop(snapshot: DesktopSnapshot)
+    case windows(items: [WindowSnapshot], projected: Set<WindowSnapshot.ID>)
+    case displays(items: [DisplayFrame])
+    case focusedWindow(window: WindowSnapshot?)
+    case zones(store: ZoneStore)
+    case stashed(entries: [StashEntry<WindowSnapshot.ID>])
+    case workspaces(current: [WorkspaceSnapshot], layouts: [WorkspaceLayoutSnapshot], active: LogicalWorkspaceKey?, placement: WorkspacePlacementProgress?)
+    case interactionMode(mode: DesktopSnapshot.Mode)
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [HANDLING]
+
+extension WindowController {
+    public nonisolated func handle(_ request: WindowControlRequest, timeout: Duration? = nil, clock: some Clock<Duration> = SuspendingClock()) async throws(WindowControlError) -> WindowControlReply {
+        let dispatch: @Sendable () async throws(WindowControlError) -> WindowControlReply = { () async throws(WindowControlError) in
+            switch request {
+            case .execute(let command, let target, let modifiers): .executed(summary: try await self.execute(command, target: target, modifiers: modifiers))
+            case .query(let kind), .observe(let kind): await kind.reply(for: self.snapshot)
+            }
+        }
+        return switch timeout {
+        case let limit? where limit > .zero: try await Task.withTimeout(limit, expired: WindowControlError(.requestTimedOut), clock: clock, dispatch)
+        case .some, .none: try await dispatch()
+        }
+    }
+
+    public nonisolated func serve(
+        at socketPath: FilePath, requestTimeout: Duration? = nil, maxConcurrentCalls: Int? = nil, maxLineBytes: Int = .max, allowedUser: UserID? = nil, onReady: @escaping @Sendable () -> Void = {},
+        onDrop: @escaping @Sendable (WindowControlError) -> Void = { _ in }
+    ) async throws(WindowControlError) {
+        let configuration = JSONRPC.Server.Configuration(allowedUser: allowedUser, maxConcurrentCalls: maxConcurrentCalls, maxLineBytes: max(1, maxLineBytes))
+        let drop: @Sendable (JSONRPCError) -> Void = { error in onDrop(WindowControlError(.rpc(error))) }
+        let server = JSONRPC.Server(on: .socket(socketPath.url), configuration: configuration, onReady: onReady, onDrop: drop) {
+            (request: WindowControlRequest) async throws(WindowControlError) -> JSONRPC.Server.Response in
+            switch request {
+            case .observe(let kind): .stream(await self.snapshots().map { snapshot in kind.reply(for: snapshot) }.removeDuplicates())
+            case .execute, .query: .value(try await self.handle(request, timeout: requestTimeout))
+            }
+        }
+        try await WindowControlError.catching(as: WindowControlError.Reason.rpc, server.run)
+    }
+}
+
+// --- [DECODING]
+
+extension KeyedDecodingContainer {
+    fileprivate func decode(_: WindowTarget.Type, forKey key: Key) throws(DecodingError) -> WindowTarget { try decodeField(forKey: key, as: WindowTarget?.self) ?? .focused }
+
+    fileprivate func decode(_: ModifierMask.Type, forKey key: Key) throws(DecodingError) -> ModifierMask { try decodeField(forKey: key, as: ModifierMask?.self) ?? [] }
+
+    fileprivate func decode(_: WindowQuery.Type, forKey key: Key) throws(DecodingError) -> WindowQuery { try decodeField(forKey: key, as: WindowQuery?.self) ?? .state }
+}
+
 extension WindowCommand {
     public init(named name: String, parameters: [String: String] = [:]) throws(WindowControlError) {
         self = try [QueryParameter: String](parameters: parameters.map { field in (field.key, field.value) }).command(named: name)
@@ -147,13 +147,9 @@ extension WindowCommand {
 }
 
 extension [QueryParameter: String] {
-    // --- [INITIALIZATION]
-
     fileprivate init(parameters: some Sequence<(String, String)>) {
         self.init(parameters.compactMap { name, value in QueryParameter(rawValue: name.lowercased()).map { parameter in (parameter, value) } }, uniquingKeysWith: { _, latest in latest })
     }
-
-    // --- [COMMANDS]
 
     fileprivate var modifiers: ModifierMask {
         get throws(WindowControlError) {
@@ -248,8 +244,6 @@ extension [QueryParameter: String] {
             }
         }
     }
-
-    // --- [VALUES]
 
     private func spaceID() throws(WindowControlError) -> Tagged<Space, UInt64> { try value(.space) { text in UInt64(text).flatMap { id in id > 0 ? Tagged(rawValue: id) : nil } } }
 

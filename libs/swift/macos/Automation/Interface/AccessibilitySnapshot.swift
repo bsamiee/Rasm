@@ -5,11 +5,9 @@ internal import OrderedCollections
 internal import Tagged
 internal import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct AccessibilitySnapshot: Sendable {
-    // --- [TYPES]
-
     struct Page: Sendable {
         let collection: AccessibilityElement.ID
         let rows: [AccessibilityElement.ID]
@@ -22,12 +20,8 @@ struct AccessibilitySnapshot: Sendable {
         let title: String?
     }
 
-    // --- [CONSTANTS]
-
     private static let hostRoles: Set<NSAccessibility.Role> = [.window, .sheet, .popover, .drawer, .menu]
     private static let levels = (popUps: Set([CGWindowLevelForKey(.modalPanelWindow), CGWindowLevelForKey(.popUpMenuWindow)]), menuBar: CGWindowLevelForKey(.mainMenuWindow))
-
-    // --- [PROPERTIES]
 
     var elements: [AccessibilityElement]
     var roots: [AccessibilityElement.ID]

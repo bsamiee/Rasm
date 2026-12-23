@@ -5,6 +5,8 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [PRESENTATION]
+
 public enum ControlProminence: Hashable, CaseIterable, Sendable {
     case standard
     case prominent
@@ -18,13 +20,6 @@ public enum ControlShape: Hashable, CaseIterable, Sendable {
     case capsule
     case circle
 }
-
-public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
-    case ignoreWhileRunning
-    case restartLatest
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 public struct ControlFeedback: Hashable, Sendable {
     public var hovered: SurfaceTier?
@@ -74,182 +69,7 @@ public struct ButtonMetrics: Equatable, Sendable {
     }
 }
 
-public struct ActionTriggerID: Hashable, Sendable {
-    public let id: ConcurrencyExtras.AnyHashableSendable
-    public let namespace: Namespace.ID
-
-    public init<ID: Hashable & Sendable>(_ id: ID, in namespace: Namespace.ID) {
-        self.id = ConcurrencyExtras.AnyHashableSendable(id)
-        self.namespace = namespace
-    }
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-@MainActor @Observable public final class ActionProgress {
-    public private(set) var fractionCompleted: Double?
-    public private(set) var statusMessage: String?
-
-    public init(fractionCompleted: Double? = nil, statusMessage: String? = nil) { update(fraction: fractionCompleted, message: statusMessage) }
-
-    public func update(fraction: Double?, message: String? = nil) {
-        fractionCompleted = fraction.flatMap { value in value.isFinite ? min(max(value, 0), 1) : nil }
-        statusMessage = message
-    }
-
-    public func reset() { update(fraction: nil) }
-}
-
-@MainActor public final class ActionTriggerCenter {
-    // --- [STATE]
-
-    private var handlers: [ActionTriggerID: (owner: ObjectIdentifier?, action: @MainActor () -> Bool)] = [:]
-
-    public init() {}
-
-    // --- [TRIGGERS]
-
-    public func register(_ key: ActionTriggerID, action: @escaping @MainActor () -> Bool) { register(key, owner: nil, action: action) }
-
-    public func unregister(_ key: ActionTriggerID) { handlers.removeValue(forKey: key) }
-
-    @discardableResult public func trigger(_ key: ActionTriggerID) -> Bool { handlers[key]?.action() ?? false }
-
-    @discardableResult public func trigger<ID: Hashable & Sendable>(_ id: ID, in namespace: Namespace.ID) -> Bool { trigger(ActionTriggerID(id, in: namespace)) }
-
-    fileprivate func register(_ key: ActionTriggerID, owner: ObjectIdentifier?, action: @escaping @MainActor () -> Bool) { handlers[key] = (owner, action) }
-
-    fileprivate func unregister(_ key: ActionTriggerID, owner: ObjectIdentifier) {
-        switch handlers[key] {
-        case .some(let registration) where registration.owner == owner: unregister(key)
-        default: break
-        }
-    }
-}
-
-@MainActor @Observable final class AsyncActionRunner<Failure: Error & Sendable> {
-    // --- [STATE]
-
-    private enum Phase {
-        case idle
-        case running(ActionProgress, Task<Void, Never>)
-        case succeeded
-        case failed(Failure)
-    }
-
-    private var phase: Phase = .idle
-    @ObservationIgnored var triggerAction: (@MainActor () -> Bool)?
-
-    isolated deinit { cancel() }
-
-    private var task: Task<Void, Never>? {
-        switch phase {
-        case .running(_, let task): task
-        case .idle, .succeeded, .failed: nil
-        }
-    }
-
-    var presentation: (execution: ExecutionState<any Error>, statusMessage: String?) {
-        switch phase {
-        case .idle: (.idle, nil)
-        case .running(let progress, _): (.running(progress: progress.fractionCompleted), progress.statusMessage)
-        case .succeeded: (.succeeded, nil)
-        case .failed(let failure): (.failed(failure), nil)
-        }
-    }
-
-    // --- [EXECUTION]
-
-    func canStart(isEnabled: Bool, policy: ActionConcurrencyPolicy = .ignoreWhileRunning) -> Bool { isEnabled && (task == nil || policy == .restartLatest) }
-
-    @discardableResult func start(
-        isEnabled: Bool, policy: ActionConcurrencyPolicy = .ignoreWhileRunning, action: @escaping @MainActor (ActionProgress) async throws(Failure) -> Void,
-        onCompletion: @escaping @MainActor (Result<Void, Failure>?) -> Void
-    ) -> Bool {
-        switch (isEnabled, task, policy) {
-        case (false, _, _), (true, .some, .ignoreWhileRunning): return false
-        case (true, let previous, _):
-            let progress = ActionProgress()
-            let next = Task { @MainActor in
-                switch phase {
-                case .running(let current, _) where current === progress && !Task.isCancelled:
-                    let outcome = await Result { () async throws(Failure) in try await action(progress) }
-                    settle(outcome, for: progress, onCompletion: onCompletion)
-                default: break
-                }
-            }
-            phase = .running(progress, next)
-            previous?.cancel()
-            return true
-        }
-    }
-
-    private func settle(_ outcome: Result<Void, Failure>, for progress: ActionProgress, onCompletion: @MainActor (Result<Void, Failure>?) -> Void) {
-        switch phase {
-        case .running(let current, _) where current === progress:
-            let (terminal, completion): (Phase, Result<Void, Failure>?) =
-                switch (outcome, Task.isCancelled) {
-                case (_, true), (.failure(is CancellationError), false): (.idle, nil)
-                case (.success, false): (.succeeded, outcome)
-                case (.failure(let failure), false): (.failed(failure), outcome)
-                }
-            phase = terminal
-            onCompletion(completion)
-        default: break
-        }
-    }
-
-    func cancel() {
-        switch phase {
-        case .running(_, let task):
-            phase = .idle
-            task.cancel()
-        case .idle, .succeeded, .failed: break
-        }
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues {
-    @Entry public var actionExecution: ExecutionState<any Error> = .idle
-    @Entry public var actionStatusMessage: String?
-    @Entry public var actionPresentation: ActionPresentation = .standard
-    @Entry public var actionTriggerCenter: ActionTriggerCenter?
-
-    public var buttonMetrics: ButtonMetrics {
-        let spacing = configuredTheme.spacing
-        let typography = configuredTheme.typography
-        let (horizontal, vertical, font): (CGFloat, CGFloat, Font) =
-            switch controlSize {
-            case .mini: (spacing.xs + spacing.xxs, spacing.xxs, typography.caption)
-            case .small: (spacing.sm, spacing.xs, typography.subheadline)
-            case .large: (spacing.lg, spacing.sm, typography.headline)
-            case .extraLarge: (spacing.lg + spacing.xs, spacing.sm + spacing.xxs, typography.title3)
-            case .regular, _: (spacing.md, spacing.xs + spacing.xxs, typography.body)
-            }
-        let height = VerticalTextMetrics.snappedToPixel(Typography.lineHeight(of: font, in: fontResolutionContext), pixelLength: pixelLength)
-        return ButtonMetrics(font: font, padding: CGSize(width: horizontal, height: vertical), minimumDimension: max(spacing.xl, height + 2 * vertical))
-    }
-}
-
-extension View {
-    public func actionPresentation(_ presentation: ActionPresentation) -> some View { environment(\.actionPresentation, presentation) }
-
-    public func actionTriggerCenter(_ center: ActionTriggerCenter) -> some View { environment(\.actionTriggerCenter, center) }
-}
-
-extension ButtonStyle where Self == SurfaceButtonStyle {
-    public static var surface: Self { Self() }
-
-    public static func surface(_ tier: SurfaceTier, shape: ControlShape = .automatic) -> Self { Self(tier: tier, shape: shape) }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct SurfaceButtonStyle: ButtonStyle {
-    // --- [STATE]
-
     private let explicitTier: SurfaceTier?
     private let explicitShape: ControlShape?
 
@@ -267,8 +87,6 @@ public struct SurfaceButtonStyle: ButtonStyle {
         explicitTier = tier
         explicitShape = shape
     }
-
-    // --- [BODY]
 
     @ContentBuilder public func makeBody(configuration: Configuration) -> some View {
         switch explicitShape ?? presentation.shape {
@@ -296,8 +114,6 @@ public struct SurfaceButtonStyle: ButtonStyle {
             .focusVisibleRing(isFocused: isFocused, in: outline).scaleEffect(isPressed && motionPolicy.permitsSpatialMotion ? theme.controls.pressScaleFactor : 1.0).motionAnimation(
                 configuration.isPressed ? .instant : presentation.feedback.release, value: configuration.isPressed)
     }
-
-    // --- [APPEARANCE]
 
     private func appearance(for configuration: Configuration) -> (resting: SurfaceTier?, wash: SurfaceTier?, foreground: SwiftUI.Color) {
         let prominence: ControlProminence =
@@ -354,9 +170,143 @@ private struct SquareControlLayout: Layout {
     }
 }
 
-public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
-    // --- [STATE]
+// --- [EXECUTION]
 
+public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
+    case ignoreWhileRunning
+    case restartLatest
+}
+
+@MainActor @Observable public final class ActionProgress {
+    public private(set) var fractionCompleted: Double?
+    public private(set) var statusMessage: String?
+
+    public init(fractionCompleted: Double? = nil, statusMessage: String? = nil) { update(fraction: fractionCompleted, message: statusMessage) }
+
+    public func update(fraction: Double?, message: String? = nil) {
+        fractionCompleted = fraction.flatMap { value in value.isFinite ? min(max(value, 0), 1) : nil }
+        statusMessage = message
+    }
+
+    public func reset() { update(fraction: nil) }
+}
+
+@MainActor @Observable final class AsyncActionRunner<Failure: Error & Sendable> {
+    private enum Phase {
+        case idle
+        case running(ActionProgress, Task<Void, Never>)
+        case succeeded
+        case failed(Failure)
+    }
+
+    private var phase: Phase = .idle
+    @ObservationIgnored var triggerAction: (@MainActor () -> Bool)?
+
+    isolated deinit { cancel() }
+
+    private var task: Task<Void, Never>? {
+        switch phase {
+        case .running(_, let task): task
+        case .idle, .succeeded, .failed: nil
+        }
+    }
+
+    var presentation: (execution: ExecutionState<any Error>, statusMessage: String?) {
+        switch phase {
+        case .idle: (.idle, nil)
+        case .running(let progress, _): (.running(progress: progress.fractionCompleted), progress.statusMessage)
+        case .succeeded: (.succeeded, nil)
+        case .failed(let failure): (.failed(failure), nil)
+        }
+    }
+
+    func canStart(isEnabled: Bool, policy: ActionConcurrencyPolicy = .ignoreWhileRunning) -> Bool { isEnabled && (task == nil || policy == .restartLatest) }
+
+    @discardableResult func start(
+        isEnabled: Bool, policy: ActionConcurrencyPolicy = .ignoreWhileRunning, action: @escaping @MainActor (ActionProgress) async throws(Failure) -> Void,
+        onCompletion: @escaping @MainActor (Result<Void, Failure>?) -> Void
+    ) -> Bool {
+        switch (isEnabled, task, policy) {
+        case (false, _, _), (true, .some, .ignoreWhileRunning): return false
+        case (true, let previous, _):
+            let progress = ActionProgress()
+            let next = Task { @MainActor in
+                switch phase {
+                case .running(let current, _) where current === progress && !Task.isCancelled:
+                    let outcome = await Result { () async throws(Failure) in try await action(progress) }
+                    settle(outcome, for: progress, onCompletion: onCompletion)
+                default: break
+                }
+            }
+            phase = .running(progress, next)
+            previous?.cancel()
+            return true
+        }
+    }
+
+    private func settle(_ outcome: Result<Void, Failure>, for progress: ActionProgress, onCompletion: @MainActor (Result<Void, Failure>?) -> Void) {
+        switch phase {
+        case .running(let current, _) where current === progress:
+            let (terminal, completion): (Phase, Result<Void, Failure>?) =
+                switch (outcome, Task.isCancelled) {
+                case (_, true), (.failure(is CancellationError), false): (.idle, nil)
+                case (.success, false): (.succeeded, outcome)
+                case (.failure(let failure), false): (.failed(failure), outcome)
+                }
+            phase = terminal
+            onCompletion(completion)
+        default: break
+        }
+    }
+
+    func cancel() {
+        switch phase {
+        case .running(_, let task):
+            phase = .idle
+            task.cancel()
+        case .idle, .succeeded, .failed: break
+        }
+    }
+}
+
+// --- [TRIGGERS]
+
+public struct ActionTriggerID: Hashable, Sendable {
+    public let id: ConcurrencyExtras.AnyHashableSendable
+    public let namespace: Namespace.ID
+
+    public init<ID: Hashable & Sendable>(_ id: ID, in namespace: Namespace.ID) {
+        self.id = ConcurrencyExtras.AnyHashableSendable(id)
+        self.namespace = namespace
+    }
+}
+
+@MainActor public final class ActionTriggerCenter {
+    private var handlers: [ActionTriggerID: (owner: ObjectIdentifier?, action: @MainActor () -> Bool)] = [:]
+
+    public init() {}
+
+    public func register(_ key: ActionTriggerID, action: @escaping @MainActor () -> Bool) { register(key, owner: nil, action: action) }
+
+    fileprivate func register(_ key: ActionTriggerID, owner: ObjectIdentifier?, action: @escaping @MainActor () -> Bool) { handlers[key] = (owner, action) }
+
+    public func unregister(_ key: ActionTriggerID) { handlers.removeValue(forKey: key) }
+
+    fileprivate func unregister(_ key: ActionTriggerID, owner: ObjectIdentifier) {
+        switch handlers[key] {
+        case .some(let registration) where registration.owner == owner: unregister(key)
+        default: break
+        }
+    }
+
+    @discardableResult public func trigger(_ key: ActionTriggerID) -> Bool { handlers[key]?.action() ?? false }
+
+    @discardableResult public func trigger<ID: Hashable & Sendable>(_ id: ID, in namespace: Namespace.ID) -> Bool { trigger(ActionTriggerID(id, in: namespace)) }
+}
+
+// --- [BUTTONS]
+
+public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
     private struct TriggerRegistration: Equatable {
         let id: ActionTriggerID?
         let center: ActionTriggerCenter?
@@ -399,8 +349,6 @@ public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
             role: role, concurrency: concurrency, triggerID: triggerID, cancelsOnDisappear: cancelsOnDisappear, onFailure: onFailure, action: { _ async throws(Failure) in try await action() },
             label: label)
     }
-
-    // --- [BODY]
 
     public var body: some View {
         let state = runner.presentation
@@ -473,8 +421,6 @@ extension AsyncActionButton where Label == Text {
 }
 
 struct CopyFeedbackButton: View {
-    // --- [STATE]
-
     let title: Text
     let feedbackDuration: Duration
     let action: @MainActor () -> Bool
@@ -487,8 +433,6 @@ struct CopyFeedbackButton: View {
         self.feedbackDuration = feedbackDuration
         self.action = action
     }
-
-    // --- [BODY]
 
     var body: some View {
         Button {
@@ -525,4 +469,40 @@ struct ActionIconLabel: View {
             SystemSymbol(systemImage).resolved.image
         }.labelStyle(.iconOnly).frame(minWidth: target, minHeight: target).contentShape(.interaction, Rectangle())
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues {
+    @Entry public var actionExecution: ExecutionState<any Error> = .idle
+    @Entry public var actionStatusMessage: String?
+    @Entry public var actionPresentation: ActionPresentation = .standard
+    @Entry public var actionTriggerCenter: ActionTriggerCenter?
+
+    public var buttonMetrics: ButtonMetrics {
+        let spacing = configuredTheme.spacing
+        let typography = configuredTheme.typography
+        let (horizontal, vertical, font): (CGFloat, CGFloat, Font) =
+            switch controlSize {
+            case .mini: (spacing.xs + spacing.xxs, spacing.xxs, typography.caption)
+            case .small: (spacing.sm, spacing.xs, typography.subheadline)
+            case .large: (spacing.lg, spacing.sm, typography.headline)
+            case .extraLarge: (spacing.lg + spacing.xs, spacing.sm + spacing.xxs, typography.title3)
+            case .regular, _: (spacing.md, spacing.xs + spacing.xxs, typography.body)
+            }
+        let height = VerticalTextMetrics.snappedToPixel(Typography.lineHeight(of: font, in: fontResolutionContext), pixelLength: pixelLength)
+        return ButtonMetrics(font: font, padding: CGSize(width: horizontal, height: vertical), minimumDimension: max(spacing.xl, height + 2 * vertical))
+    }
+}
+
+extension View {
+    public func actionPresentation(_ presentation: ActionPresentation) -> some View { environment(\.actionPresentation, presentation) }
+
+    public func actionTriggerCenter(_ center: ActionTriggerCenter) -> some View { environment(\.actionTriggerCenter, center) }
+}
+
+extension ButtonStyle where Self == SurfaceButtonStyle {
+    public static var surface: Self { Self() }
+
+    public static func surface(_ tier: SurfaceTier, shape: ControlShape = .automatic) -> Self { Self(tier: tier, shape: shape) }
 }

@@ -6,11 +6,11 @@ internal import SwiftUI
 internal import VectorLayout
 internal import simd
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 internal let workloadSeed: UInt32 = 0x5F1F_2026
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal struct Resolution: Sendable {
     internal let width: Int
@@ -49,6 +49,8 @@ internal struct SharedSurfaces: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [RESOURCES]
+
 internal func makeTexture(
     device: any MTLDevice, width: Int, height: Int, pixelFormat: MTLPixelFormat = .rgba16Float, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget],
     storageMode: MTLStorageMode = .shared, mipmapped: Bool = false
@@ -59,6 +61,21 @@ internal func makeTexture(
     return switch device.makeTexture(descriptor: descriptor) {
     case let texture?: texture
     case nil: throw RenderingError(.unavailable(.texture(width: width, height: height)))
+    }
+}
+
+internal func makeTexture3D(device: any MTLDevice, size: Int, pixelFormat: MTLPixelFormat = .rgba16Float, usage: MTLTextureUsage = .shaderRead) throws(RenderingError) -> any MTLTexture {
+    let descriptor = MTLTextureDescriptor()
+    descriptor.textureType = .type3D
+    descriptor.pixelFormat = pixelFormat
+    descriptor.width = size
+    descriptor.height = size
+    descriptor.depth = size
+    descriptor.usage = usage
+    descriptor.storageMode = .shared
+    return switch device.makeTexture(descriptor: descriptor) {
+    case let texture?: texture
+    case nil: throw RenderingError(.unavailable(.texture(width: size, height: size)))
     }
 }
 
@@ -79,6 +96,8 @@ internal func upload<Value: BitwiseCopyable>(_ values: [Value], to texture: any 
         }
     }
 }
+
+// --- [TEXTURES]
 
 internal func naturalTexture(
     device: any MTLDevice, width: Int, height: Int, frame: UInt32, pixelFormat: MTLPixelFormat = .rgba16Float, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]
@@ -251,6 +270,27 @@ internal func velocity2DTexture(device: any MTLDevice, width: Int, height: Int, 
     return texture
 }
 
+internal func velocity3DTexture(device: any MTLDevice, size: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
+    let texture = try makeTexture3D(device: device, size: size)
+    let spin: Float = frame == 0 ? 1 : -1
+    let values = (0..<(size * size * size)).map { index -> SIMD4<Float16> in
+        let x = Float(index % size) / Float(max(1, size)) - 0.5
+        let y = Float((index / size) % size) / Float(max(1, size)) - 0.5
+        let z = Float(index / (size * size)) / Float(max(1, size)) - 0.5
+        return SIMD4(Float16(-y * spin), Float16(x * spin), Float16(z * 0.2), 1)
+    }
+    values.withUnsafeBytes { bytes in
+        switch bytes.baseAddress {
+        case let base?:
+            unsafe texture.replace(
+                region: MTLRegionMake3D(0, 0, 0, size, size, size), mipmapLevel: 0, slice: 0, withBytes: base, bytesPerRow: size * MemoryLayout<SIMD4<Float16>>.stride,
+                bytesPerImage: size * size * MemoryLayout<SIMD4<Float16>>.stride)
+        case nil: ()
+        }
+    }
+    return texture
+}
+
 internal func rayTextures(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> (origins: any MTLTexture, directions: any MTLTexture) {
     let origins = try makeTexture(device: device, width: width, height: height, pixelFormat: .rgba32Float, usage: .shaderRead)
     let directions = try makeTexture(device: device, width: width, height: height, pixelFormat: .rgba32Float, usage: .shaderRead)
@@ -265,6 +305,8 @@ internal func rayTextures(device: any MTLDevice, width: Int, height: Int, frame:
     upload(directionRows, to: directions, rowBytes: width * MemoryLayout<SIMD4<Float>>.stride)
     return (origins, directions)
 }
+
+// --- [VIEWPORT]
 
 internal func defaultViewportCamera(width: Int, height: Int, shift: Float = 0) throws(RenderingError) -> ViewportCamera {
     let aspect = Float(width) / Float(max(1, height))
@@ -348,41 +390,7 @@ internal func makeGaussians(
     return (try ViewportGeometryBuffer(splats, device: device), try ViewportGeometryBuffer(coefficients, device: device))
 }
 
-internal func makeTexture3D(device: any MTLDevice, size: Int, pixelFormat: MTLPixelFormat = .rgba16Float, usage: MTLTextureUsage = .shaderRead) throws(RenderingError) -> any MTLTexture {
-    let descriptor = MTLTextureDescriptor()
-    descriptor.textureType = .type3D
-    descriptor.pixelFormat = pixelFormat
-    descriptor.width = size
-    descriptor.height = size
-    descriptor.depth = size
-    descriptor.usage = usage
-    descriptor.storageMode = .shared
-    return switch device.makeTexture(descriptor: descriptor) {
-    case let texture?: texture
-    case nil: throw RenderingError(.unavailable(.texture(width: size, height: size)))
-    }
-}
-
-internal func velocity3DTexture(device: any MTLDevice, size: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let texture = try makeTexture3D(device: device, size: size)
-    let spin: Float = frame == 0 ? 1 : -1
-    let values = (0..<(size * size * size)).map { index -> SIMD4<Float16> in
-        let x = Float(index % size) / Float(max(1, size)) - 0.5
-        let y = Float((index / size) % size) / Float(max(1, size)) - 0.5
-        let z = Float(index / (size * size)) / Float(max(1, size)) - 0.5
-        return SIMD4(Float16(-y * spin), Float16(x * spin), Float16(z * 0.2), 1)
-    }
-    values.withUnsafeBytes { bytes in
-        switch bytes.baseAddress {
-        case let base?:
-            unsafe texture.replace(
-                region: MTLRegionMake3D(0, 0, 0, size, size, size), mipmapLevel: 0, slice: 0, withBytes: base, bytesPerRow: size * MemoryLayout<SIMD4<Float16>>.stride,
-                bytesPerImage: size * size * MemoryLayout<SIMD4<Float16>>.stride)
-        case nil: ()
-        }
-    }
-    return texture
-}
+// --- [COLOR_RAMPS]
 
 internal func makeRampTexture(device: any MTLDevice, count: Int = 64) throws(RenderingError) -> any MTLTexture {
     let texture = try makeTexture(device: device, width: count, height: 1, pixelFormat: .rgba32Float, usage: .shaderRead)
@@ -395,6 +403,8 @@ internal func makeRampTexture(device: any MTLDevice, count: Int = 64) throws(Ren
 }
 
 internal func defaultVisualizationRamp() -> VisualizationRamp { VisualizationRamp([SIMD4(0.08, 0.14, 0.36, 1), SIMD4(0.18, 0.62, 0.72, 1), SIMD4(0.95, 0.84, 0.32, 1), SIMD4(0.94, 0.26, 0.18, 1)]) }
+
+// --- [VECTOR_PATHS]
 
 internal func vectorPaths(_ count: Int, width: Int, height: Int, phase: Float = 0) -> [VectorPath] {
     (0..<count).map { index in

@@ -16,8 +16,6 @@ public enum ChartProbeOutcome<Position, Value> {
 extension ChartProbeOutcome: Equatable where Position: Equatable, Value: Equatable {}
 extension ChartProbeOutcome: Sendable where Position: Sendable, Value: Sendable {}
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct ChartSeries<Position: Plottable & Sendable>: Sendable {
     public struct Sample: Sendable {
         public let position: Position?
@@ -106,7 +104,6 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
     let labels: OrderedDictionary<Int, String>
     let seriesStyles: OrderedDictionary<Int, ChartSeriesStyle>
     let verticalDomain: Bool
-    static var isCategorical: Bool { Position.PrimitivePlottable.self == String.self }
 
     init(_ series: [ChartSeries<Position>], style: SeriesPlotStyle, baseline: Double?, showsExtrema: Bool) {
         let (isLine, spacingInPoints): (Bool, CGFloat?) =
@@ -166,95 +163,9 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
             area: viewportArea, extrema: extrema, categories: categories, readings: readings, observations: built.observations, seriesRanges: built.seriesRanges, baseline: baseline)
     }
 
+    static var isCategorical: Bool { Position.PrimitivePlottable.self == String.self }
+
     var navigationPositions: OrderedSet<Position.PrimitivePlottable> { allPositions }
-
-    func probe(at position: Position.PrimitivePlottable) -> ChartProbeOutcome<Position.PrimitivePlottable, [Observation]> {
-        switch (readings[position], missingPositions.contains(position)) {
-        case (let values?, _): return .hit(position: position, value: values)
-        case (nil, true): return .missing(position: position)
-        case (nil, false):
-            let inRange: Bool =
-                switch (categories.isEmpty, extent) {
-                case (false, _): categories.contains(position)
-                case (true, let bounds?): bounds.contains(position)
-                case (true, nil): readings.keys.first.map { first in readings.keys.last.map { last in (first...last).contains(position) } ?? false } ?? false
-                }
-            let matched = inRange ? nearest(in: navigationPositions, partitioningAt: { $0 >= position }, distance: { candidate in Self.distance(from: position, to: candidate).map(abs) }) : nil
-            return matched.map { key in readings[key].map { .hit(position: key, value: $0) } ?? .missing(position: key) } ?? .outOfRange
-        }
-    }
-
-    func nearest<Distance: Comparable>(
-        in keys: OrderedSet<Position.PrimitivePlottable>, partitioningAt boundary: (Position.PrimitivePlottable) -> Bool, distance: (Position.PrimitivePlottable) -> Distance?
-    ) -> Position.PrimitivePlottable? {
-        let index = keys.partitioningIndex(where: boundary)
-        let candidates = keys[((index - 1)..<(index + 1)).clamped(to: keys.indices)]
-        let measured: [(position: Position.PrimitivePlottable, distance: Distance)] = candidates.compactMap { position in distance(position).map { (position, $0) } }
-        return measured.min { lhs, rhs in lhs.distance < rhs.distance }?.position
-    }
-
-    func accessibilityProjection(
-        positionTitle: LocalizedStringResource, valueTitle: LocalizedStringResource, locale: Locale, valueGuides: [Double], layoutDirection: LayoutDirection, isContinuous: Bool
-    ) -> ChartAccessibilityProjection {
-        let posName = positionTitle.resolved(in: locale)
-        let valName = valueTitle.resolved(in: locale)
-        let baseRange = valueRange ?? 0...1
-        let lower = min(baseRange.lowerBound, valueGuides.min() ?? baseRange.lowerBound)
-        let upper = max(baseRange.upperBound, valueGuides.max() ?? baseRange.upperBound)
-        return ChartAccessibilityProjection(title: posName, yAxisTitle: valName, yRange: lower...upper, locale: locale, layoutDirection: layoutDirection) {
-            let positions = navigationPositions
-            let xAxis: ChartAccessibilityProjection.XAxis
-            let projected: [(position: Position.PrimitivePlottable, x: ChartAccessibilityProjection.XValue, label: String)]
-            switch (categories.isEmpty, positions.first, positions.last) {
-            case (true, let start?, let end?) where Self.distance(from: start, to: end)?.isFinite == true:
-                let length = Self.distance(from: start, to: end) ?? 0
-                let format: @Sendable (Double) -> String
-                switch start {
-                case let date as Date:
-                    let style = Date.FormatStyle(date: .abbreviated, time: .standard, locale: locale)
-                    format = { offset in date.addingTimeInterval(offset).formatted(style) }
-                default:
-                    let origin: Double =
-                        switch start {
-                        case let number as any BinaryFloatingPoint: Double(number)
-                        case let integer as any BinaryInteger: Double(integer)
-                        default: 0
-                        }
-                    format = { offset in (origin + offset).formatted(.number.locale(locale)) }
-                }
-                xAxis = .numeric(title: posName, range: 0...max(0, length), format: format)
-                projected = positions.compactMap { position in Self.distance(from: start, to: position).map { (position, .numeric($0), String(describing: position)) } }
-            default:
-                let labeled = positions.map { ($0, String(describing: $0)) }
-                xAxis = .categorical(title: posName, categories: labeled.map(\.1))
-                projected = labeled.map { position, label in (position, .category(label), label) }
-            }
-            let bySeries = Dictionary(grouping: observations, by: \.series)
-            let seriesDescriptors = labels.map { id, name in
-                let values = Dictionary((bySeries[id] ?? []).lazy.map { ($0.position, $0.value) }, uniquingKeysWith: { _, latest in latest })
-                let points = projected.map { ChartAccessibilityProjection.Point(x: $0.x, y: values[$0.position], label: $0.label) }
-                return ChartAccessibilityProjection.Series(name: name, isContinuous: isContinuous && points.count > 1, points: points)
-            }
-            return (xAxis, seriesDescriptors)
-        }
-    }
-    static func distance(from start: Position.PrimitivePlottable, to end: Position.PrimitivePlottable) -> Double? {
-        switch (start, end) {
-        case (let start as Date, let end as Date): end.timeIntervalSince(start)
-        case (let start as any BinaryFloatingPoint, let end as any BinaryFloatingPoint): Double(end) - Double(start)
-        case (let start as any BinaryInteger, let end as any BinaryInteger): Self.integerDistance(from: start, to: end)
-        default: nil
-        }
-    }
-
-    private static func integerDistance(from start: any BinaryInteger, to end: any BinaryInteger) -> Double {
-        switch (Int128(exactly: start), Int128(exactly: end)) {
-        case (let lower?, let upper?):
-            let (difference, overflows) = upper.subtractingReportingOverflow(lower)
-            return overflows ? Double(upper) - Double(lower) : Double(difference)
-        default: return Double(end) - Double(start)
-        }
-    }
 
     private static func buildRuns(
         _ series: [ChartSeries<Position>], isLine: Bool
@@ -357,6 +268,99 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
         default: return nil
         }
     }
+
+    static func distance(from start: Position.PrimitivePlottable, to end: Position.PrimitivePlottable) -> Double? {
+        switch (start, end) {
+        case (let start as Date, let end as Date): end.timeIntervalSince(start)
+        case (let start as any BinaryFloatingPoint, let end as any BinaryFloatingPoint): Double(end) - Double(start)
+        case (let start as any BinaryInteger, let end as any BinaryInteger): Self.integerDistance(from: start, to: end)
+        default: nil
+        }
+    }
+
+    private static func integerDistance(from start: any BinaryInteger, to end: any BinaryInteger) -> Double {
+        switch (Int128(exactly: start), Int128(exactly: end)) {
+        case (let lower?, let upper?):
+            let (difference, overflows) = upper.subtractingReportingOverflow(lower)
+            return overflows ? Double(upper) - Double(lower) : Double(difference)
+        default: return Double(end) - Double(start)
+        }
+    }
+
+    // --- [INSPECTION]
+
+    func probe(at position: Position.PrimitivePlottable) -> ChartProbeOutcome<Position.PrimitivePlottable, [Observation]> {
+        switch (readings[position], missingPositions.contains(position)) {
+        case (let values?, _): return .hit(position: position, value: values)
+        case (nil, true): return .missing(position: position)
+        case (nil, false):
+            let inRange: Bool =
+                switch (categories.isEmpty, extent) {
+                case (false, _): categories.contains(position)
+                case (true, let bounds?): bounds.contains(position)
+                case (true, nil): readings.keys.first.map { first in readings.keys.last.map { last in (first...last).contains(position) } ?? false } ?? false
+                }
+            let matched = inRange ? nearest(in: navigationPositions, partitioningAt: { $0 >= position }, distance: { candidate in Self.distance(from: position, to: candidate).map(abs) }) : nil
+            return matched.map { key in readings[key].map { .hit(position: key, value: $0) } ?? .missing(position: key) } ?? .outOfRange
+        }
+    }
+
+    func nearest<Distance: Comparable>(
+        in keys: OrderedSet<Position.PrimitivePlottable>, partitioningAt boundary: (Position.PrimitivePlottable) -> Bool, distance: (Position.PrimitivePlottable) -> Distance?
+    ) -> Position.PrimitivePlottable? {
+        let index = keys.partitioningIndex(where: boundary)
+        let candidates = keys[((index - 1)..<(index + 1)).clamped(to: keys.indices)]
+        let measured: [(position: Position.PrimitivePlottable, distance: Distance)] = candidates.compactMap { position in distance(position).map { (position, $0) } }
+        return measured.min { lhs, rhs in lhs.distance < rhs.distance }?.position
+    }
+
+    func accessibilityProjection(
+        positionTitle: LocalizedStringResource, valueTitle: LocalizedStringResource, locale: Locale, valueGuides: [Double], layoutDirection: LayoutDirection, isContinuous: Bool
+    ) -> ChartAccessibilityProjection {
+        let posName = positionTitle.resolved(in: locale)
+        let valName = valueTitle.resolved(in: locale)
+        let baseRange = valueRange ?? 0...1
+        let lower = min(baseRange.lowerBound, valueGuides.min() ?? baseRange.lowerBound)
+        let upper = max(baseRange.upperBound, valueGuides.max() ?? baseRange.upperBound)
+        return ChartAccessibilityProjection(title: posName, yAxisTitle: valName, yRange: lower...upper, locale: locale, layoutDirection: layoutDirection) {
+            let positions = navigationPositions
+            let xAxis: ChartAccessibilityProjection.XAxis
+            let projected: [(position: Position.PrimitivePlottable, x: ChartAccessibilityProjection.XValue, label: String)]
+            switch (categories.isEmpty, positions.first, positions.last) {
+            case (true, let start?, let end?) where Self.distance(from: start, to: end)?.isFinite == true:
+                let length = Self.distance(from: start, to: end) ?? 0
+                let format: @Sendable (Double) -> String
+                switch start {
+                case let date as Date:
+                    let style = Date.FormatStyle(date: .abbreviated, time: .standard, locale: locale)
+                    format = { offset in date.addingTimeInterval(offset).formatted(style) }
+                default:
+                    let origin: Double =
+                        switch start {
+                        case let number as any BinaryFloatingPoint: Double(number)
+                        case let integer as any BinaryInteger: Double(integer)
+                        default: 0
+                        }
+                    format = { offset in (origin + offset).formatted(.number.locale(locale)) }
+                }
+                xAxis = .numeric(title: posName, range: 0...max(0, length), format: format)
+                projected = positions.compactMap { position in Self.distance(from: start, to: position).map { (position, .numeric($0), String(describing: position)) } }
+            default:
+                let labeled = positions.map { ($0, String(describing: $0)) }
+                xAxis = .categorical(title: posName, categories: labeled.map(\.1))
+                projected = labeled.map { position, label in (position, .category(label), label) }
+            }
+            let bySeries = Dictionary(grouping: observations, by: \.series)
+            let seriesDescriptors = labels.map { id, name in
+                let values = Dictionary((bySeries[id] ?? []).lazy.map { ($0.position, $0.value) }, uniquingKeysWith: { _, latest in latest })
+                let points = projected.map { ChartAccessibilityProjection.Point(x: $0.x, y: values[$0.position], label: $0.label) }
+                return ChartAccessibilityProjection.Series(name: name, isContinuous: isContinuous && points.count > 1, points: points)
+            }
+            return (xAxis, seriesDescriptors)
+        }
+    }
+
+    // --- [LINE_SAMPLING]
 
     func lineMarks(
         _ viewport: LineViewport, visible: Range<Int>?, axis: PlotAxis?, containerWidth: CGFloat, pixelLength: CGFloat, preservesTangents: Bool, maximumMarks: Int?,

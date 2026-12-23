@@ -23,8 +23,6 @@ public enum PointerLockReleaseReason: Equatable, Hashable, Sendable {
     case associationFailed(CGError)
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct PointerLockDriver: Sendable {
     public static let system: Self = {
         var driver = Self(associateCursor: { CGAssociateMouseAndMouseCursorPosition($0 ? 1 : 0) }, hideCursor: { NSCursor.hide() }, unhideCursor: { NSCursor.unhide() })
@@ -61,8 +59,6 @@ public struct PointerLockDriver: Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor public final class PointerCaptureCoordinator {
     public static let shared = PointerCaptureCoordinator()
 
@@ -94,8 +90,6 @@ public struct PointerLockDriver: Sendable {
 }
 
 @MainActor @Observable public final class PointerLock {
-    // --- [STATE]
-
     @MainActor private final class Session {
         private struct Attachment {
             weak var view: NSView?
@@ -105,14 +99,6 @@ public struct PointerLockDriver: Sendable {
         let onDelta: @MainActor (CGVector, FrameTick) -> Void
         let onRelease: (@MainActor (PointerLockReleaseReason) -> Void)?
         private let attachment: Attachment?
-
-        var detachment: PointerLockReleaseReason? {
-            switch attachment {
-            case nil: nil
-            case let scope? where scope.window != nil && (unsafe scope.view?.window) === scope.window: nil
-            case .some: .viewDetached
-            }
-        }
 
         var mouseMoves: MouseMoveDelivery?
         var pacer: FramePacer?
@@ -128,6 +114,14 @@ public struct PointerLockDriver: Sendable {
             attachment = view.map { Attachment(view: $0, window: window) }
         }
 
+        var detachment: PointerLockReleaseReason? {
+            switch attachment {
+            case nil: nil
+            case let scope? where scope.window != nil && (unsafe scope.view?.window) === scope.window: nil
+            case .some: .viewDetached
+            }
+        }
+
         func stop() {
             pacer.take()?.stop()
             localMonitor.take()?.cancel()
@@ -138,7 +132,6 @@ public struct PointerLockDriver: Sendable {
         }
     }
 
-    public var isLocked: Bool { session != nil }
     public private(set) var lastReleaseReason: PointerLockReleaseReason?
 
     @ObservationIgnored private let driver: PointerLockDriver
@@ -152,7 +145,9 @@ public struct PointerLockDriver: Sendable {
 
     isolated deinit { teardown(reason: nil) }
 
-    // --- [CONTROL]
+    public var isLocked: Bool { session != nil }
+
+    // --- [LOCKING]
 
     @discardableResult public func lock(
         on view: NSView? = nil, window: NSWindow? = nil, activity: RenderActivity = .active, onDelta: @escaping @MainActor (CGVector, FrameTick) -> Void,
@@ -210,36 +205,6 @@ public struct PointerLockDriver: Sendable {
         }
     }
 
-    public func updateActivity(_ activity: RenderActivity) {
-        switch activity {
-        case .paused: unlock(reason: .activityPaused)
-        case .active, .throttled: session?.pacer?.updateActivity(activity)
-        }
-    }
-
-    public func unlock(reason: PointerLockReleaseReason = .userAction) { teardown(reason: reason) }
-
-    @discardableResult public func handleEvent(_ event: NSEvent) -> Bool {
-        switch (session, event.type) {
-        case (let active?, .mouseMoved), (let active?, .leftMouseDragged), (let active?, .rightMouseDragged), (let active?, .otherMouseDragged):
-            let delta = active.accumulatedDelta
-            active.accumulatedDelta = CGVector(dx: delta.dx + event.deltaX, dy: delta.dy + event.deltaY).finiteOrZero
-            return false
-        case (.some, .keyDown) where event.keyCode == Key.Special.escape.codes.key:
-            unlock(reason: .escapeKey)
-            return true
-        case (.some, .flagsChanged) where event.modifierFlags.contains(.command):
-            unlock(reason: .commandModifier)
-            return false
-        case (.some, .rightMouseDown):
-            unlock(reason: .rightClick)
-            return true
-        default: return false
-        }
-    }
-
-    // --- [LIFECYCLE]
-
     private func makeFramePacer(view: NSView?, window: NSWindow?, activity: RenderActivity, session: Session) -> FramePacer {
         let pacer = FramePacer(activity: activity) { [weak self, weak session] tick in
             switch session {
@@ -255,24 +220,6 @@ public struct PointerLockDriver: Sendable {
             screen.map { pacer.attach(to: $0) }
         }
         return pacer
-    }
-
-    public func stepFrame(_ tick: FrameTick) {
-        switch (session, session?.detachment) {
-        case (_, let reason?): unlock(reason: reason)
-        case (nil, nil): break
-        case (let active?, nil):
-            let accumulated = exchange(&active.accumulatedDelta, with: .zero)
-            let delta =
-                driver.readDelta.map { read in
-                    let motion = read()
-                    return CGVector(dx: CGFloat(motion.x), dy: CGFloat(motion.y))
-                } ?? accumulated
-            switch session {
-            case let current? where current === active && delta != .zero: active.onDelta(delta, tick)
-            default: break
-            }
-        }
     }
 
     private func installMonitors(for window: NSWindow?, session active: Session) {
@@ -307,6 +254,15 @@ public struct PointerLockDriver: Sendable {
         }
     }
 
+    public func updateActivity(_ activity: RenderActivity) {
+        switch activity {
+        case .paused: unlock(reason: .activityPaused)
+        case .active, .throttled: session?.pacer?.updateActivity(activity)
+        }
+    }
+
+    public func unlock(reason: PointerLockReleaseReason = .userAction) { teardown(reason: reason) }
+
     private func teardown(reason: PointerLockReleaseReason?) {
         switch session {
         case nil: break
@@ -325,21 +281,46 @@ public struct PointerLockDriver: Sendable {
             }
         }
     }
+
+    // --- [INPUT]
+
+    @discardableResult public func handleEvent(_ event: NSEvent) -> Bool {
+        switch (session, event.type) {
+        case (let active?, .mouseMoved), (let active?, .leftMouseDragged), (let active?, .rightMouseDragged), (let active?, .otherMouseDragged):
+            let delta = active.accumulatedDelta
+            active.accumulatedDelta = CGVector(dx: delta.dx + event.deltaX, dy: delta.dy + event.deltaY).finiteOrZero
+            return false
+        case (.some, .keyDown) where event.keyCode == Key.Special.escape.codes.key:
+            unlock(reason: .escapeKey)
+            return true
+        case (.some, .flagsChanged) where event.modifierFlags.contains(.command):
+            unlock(reason: .commandModifier)
+            return false
+        case (.some, .rightMouseDown):
+            unlock(reason: .rightClick)
+            return true
+        default: return false
+        }
+    }
+
+    public func stepFrame(_ tick: FrameTick) {
+        switch (session, session?.detachment) {
+        case (_, let reason?): unlock(reason: reason)
+        case (nil, nil): break
+        case (let active?, nil):
+            let accumulated = exchange(&active.accumulatedDelta, with: .zero)
+            let delta =
+                driver.readDelta.map { read in
+                    let motion = read()
+                    return CGVector(dx: CGFloat(motion.x), dy: CGFloat(motion.y))
+                } ?? accumulated
+            switch session {
+            case let current? where current === active && delta != .zero: active.onDelta(delta, tick)
+            default: break
+            }
+        }
+    }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var pointerCaptureCoordinator: PointerCaptureCoordinator? }
-
-extension View {
-    public func pointerCaptureCoordinator(_ coordinator: PointerCaptureCoordinator?) -> some View { environment(\.pointerCaptureCoordinator, coordinator) }
-
-    public func pointerLock(
-        isLocked: Binding<Bool>, hint: Text? = nil, onDelta: @escaping @MainActor (CGVector, FrameTick) -> Void, onRelease: (@MainActor (PointerLockReleaseReason) -> Void)? = nil
-    ) -> some View { modifier(PointerLockModifier(isLocked: isLocked, hint: hint, onDelta: onDelta, onRelease: onRelease)) }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct PointerLockModifier: ViewModifier {
     @Binding var isLocked: Bool
@@ -488,4 +469,16 @@ private struct LockHostRepresentable: NSViewRepresentable {
         view.lock?.unlock(reason: .viewDetached)
         view.lock = nil
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var pointerCaptureCoordinator: PointerCaptureCoordinator? }
+
+extension View {
+    public func pointerCaptureCoordinator(_ coordinator: PointerCaptureCoordinator?) -> some View { environment(\.pointerCaptureCoordinator, coordinator) }
+
+    public func pointerLock(
+        isLocked: Binding<Bool>, hint: Text? = nil, onDelta: @escaping @MainActor (CGVector, FrameTick) -> Void, onRelease: (@MainActor (PointerLockReleaseReason) -> Void)? = nil
+    ) -> some View { modifier(PointerLockModifier(isLocked: isLocked, hint: hint, onDelta: onDelta, onRelease: onRelease)) }
 }

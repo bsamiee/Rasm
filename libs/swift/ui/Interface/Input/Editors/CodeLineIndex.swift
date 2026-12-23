@@ -2,7 +2,7 @@ internal import Algorithms
 public import Foundation
 internal import _RopeModule
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct CodeSyntaxSpan: Hashable, Sendable {
     public let range: NSRange
@@ -54,15 +54,6 @@ struct CodeLineEdit: Equatable, Sendable {
     var lineDelta: Int { newLines.count - oldLines.count }
 }
 
-extension Array where Element == CodeSyntaxSpan {
-    func shifted(by edit: EditorSourceEdit, documentLength: Int) -> Self {
-        switch edit.isEmpty {
-        case true: return self
-        case false: return compactMap { span in edit.shiftedUntouchedRange(span.range, documentLength: documentLength).map { CodeSyntaxSpan(range: $0, role: span.role) } }
-        }
-    }
-}
-
 public struct CodeLinePosition: Hashable, Sendable {
     public let line: Int
     public let column: Int
@@ -100,13 +91,13 @@ private struct LineBlock: RopeElement, Equatable, Sendable {
     var lengths: [Int]
     var summary: LineSummary
 
-    var isEmpty: Bool { lengths.isEmpty }
-    var isUndersized: Bool { lengths.count < Self.minCount }
-
     init(lengths: [Int]) {
         self.lengths = lengths
         summary = Self.summarize(lengths)
     }
+
+    var isEmpty: Bool { lengths.isEmpty }
+    var isUndersized: Bool { lengths.count < Self.minCount }
 
     static func summarize(_ lengths: [Int]) -> LineSummary { LineSummary(lineCount: lengths.count, utf16Length: lengths.reduce(0, +)) }
 
@@ -166,12 +157,7 @@ private struct UTF16Metric: RopeMetric {
 }
 
 struct CodeLineIndex: Equatable, Sendable {
-    // --- [STATE]
-
     private var rope: Rope<LineBlock>
-
-    var lineCount: Int { rope.count(in: LineCountMetric()) }
-    var utf16Length: Int { rope.count(in: UTF16Metric()) }
 
     init(text: String = "") {
         rope = Rope(LineBlock(lengths: [0]))
@@ -179,11 +165,14 @@ struct CodeLineIndex: Equatable, Sendable {
         update(text: source, editedRange: NSRange(location: 0, length: source.length))
     }
 
+    var lineCount: Int { rope.count(in: LineCountMetric()) }
+    var utf16Length: Int { rope.count(in: UTF16Metric()) }
+
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.rope.isIdentical(to: rhs.rope) || (lhs.lineCount == rhs.lineCount && lhs.utf16Length == rhs.utf16Length && lhs.rope.lazy.flatMap(\.lengths).elementsEqual(rhs.rope.lazy.flatMap(\.lengths)))
     }
 
-    // --- [MUTATIONS]
+    // --- [EDITS]
 
     @discardableResult mutating func update(text: NSString, editedRange: NSRange) -> CodeLineEdit { update(text: text, editedRange: editedRange, changeInLength: text.length - utf16Length) }
 
@@ -206,22 +195,6 @@ struct CodeLineIndex: Equatable, Sendable {
         let scanned = Self.scanLineLengths(in: text, from: regionStart, to: regionEnd, includeTrailingEmptyLine: reachesEnd)
         rope.replaceSubrange(firstLine..<lastLine, in: LineCountMetric(), with: LineBlock.chunked(scanned))
         return CodeLineEdit(oldLines: firstLine..<lastLine, newLines: firstLine..<(firstLine + scanned.count), affectedUTF16Range: regionStart..<regionEnd, utf16Delta: delta)
-    }
-
-    @discardableResult mutating func apply(_ edit: EditorSourceEdit, to text: NSString) -> CodeLineEdit {
-        let groups = edit.localizedGroups(in: self)
-        let results = groups.map { group in update(text: text, editedRange: NSRange(location: group.newRange.lowerBound, length: group.newRange.count), changeInLength: group.delta) }
-        return results.first.flatMap { first in
-            results.last.map { last in
-                let priorLineDelta = results.dropLast().reduce(0) { sum, item in sum + item.lineDelta }
-                let oldUpper = max(first.oldLines.lowerBound, last.oldLines.upperBound - priorLineDelta)
-                let newUpper = max(first.newLines.lowerBound, last.newLines.upperBound)
-                return CodeLineEdit(
-                    oldLines: first.oldLines.lowerBound..<oldUpper, newLines: first.newLines.lowerBound..<newUpper,
-                    affectedUTF16Range: first.affectedUTF16Range.lowerBound..<max(first.affectedUTF16Range.lowerBound, last.affectedUTF16Range.upperBound),
-                    utf16Delta: results.reduce(0) { total, item in total + item.utf16Delta })
-            }
-        } ?? .empty
     }
 
     private static func scanLineLengths(in text: NSString, from start: Int, to end: Int, includeTrailingEmptyLine: Bool) -> [Int] {
@@ -248,7 +221,23 @@ struct CodeLineIndex: Equatable, Sendable {
         }
     }
 
-    // --- [QUERIES]
+    @discardableResult mutating func apply(_ edit: EditorSourceEdit, to text: NSString) -> CodeLineEdit {
+        let groups = edit.localizedGroups(in: self)
+        let results = groups.map { group in update(text: text, editedRange: NSRange(location: group.newRange.lowerBound, length: group.newRange.count), changeInLength: group.delta) }
+        return results.first.flatMap { first in
+            results.last.map { last in
+                let priorLineDelta = results.dropLast().reduce(0) { sum, item in sum + item.lineDelta }
+                let oldUpper = max(first.oldLines.lowerBound, last.oldLines.upperBound - priorLineDelta)
+                let newUpper = max(first.newLines.lowerBound, last.newLines.upperBound)
+                return CodeLineEdit(
+                    oldLines: first.oldLines.lowerBound..<oldUpper, newLines: first.newLines.lowerBound..<newUpper,
+                    affectedUTF16Range: first.affectedUTF16Range.lowerBound..<max(first.affectedUTF16Range.lowerBound, last.affectedUTF16Range.upperBound),
+                    utf16Delta: results.reduce(0) { total, item in total + item.utf16Delta })
+            }
+        } ?? .empty
+    }
+
+    // --- [POSITIONS]
 
     func lineStart(forLine line: Int) -> Int {
         let clamped = min(max(line, 0), lineCount - 1)
@@ -284,8 +273,6 @@ struct CodeLineIndex: Equatable, Sendable {
         return range.location + min(position.column, range.length)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CodeLineIndex {
     func covering(_ selections: [NSRange]) -> RangeSet<Int> {
@@ -355,5 +342,16 @@ extension CodeLineIndex {
                 })
             return (next, movedSelections, movedFolds, edit)
         } ?? (text, selections, folds, EditorSourceEdit([]))
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Array where Element == CodeSyntaxSpan {
+    func shifted(by edit: EditorSourceEdit, documentLength: Int) -> Self {
+        switch edit.isEmpty {
+        case true: return self
+        case false: return compactMap { span in edit.shiftedUntouchedRange(span.range, documentLength: documentLength).map { CodeSyntaxSpan(range: $0, role: span.role) } }
+        }
     }
 }

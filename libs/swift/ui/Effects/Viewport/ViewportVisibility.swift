@@ -3,7 +3,7 @@ internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ViewportVisibility: Sendable {
     public enum History: Sendable {

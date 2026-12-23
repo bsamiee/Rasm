@@ -12,6 +12,10 @@ internal import Synchronization
 internal import Trackpad
 internal import WindowServer
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let additionalSynthesizedFnKeyCodes: Set<CGKeyCode> = [0xA0, 0xB0, 0xB1, 0xB2]
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum TapRouting: Sendable {
@@ -20,22 +24,10 @@ enum TapRouting: Sendable {
     case swallow
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let additionalSynthesizedFnKeyCodes: Set<CGKeyCode> = [0xA0, 0xB0, 0xB1, 0xB2]
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct EventTapPolicy: Codable, Equatable, Sendable {
-    // --- [SETTINGS]
-
     public static let `default` = Self()
 
     var location = CGEventTapLocation.cgSessionEventTap.rawValue
-    public var tapLocation: CGEventTapLocation {
-        get { CGEventTapLocation(rawValue: location) ?? .cgSessionEventTap }
-        set { location = newValue.rawValue }
-    }
     public var triggerModifier: Modifier? = .function
     public var triggerButton: MouseButton? = .center
     public var doubleTapInterval = Duration.milliseconds(250)
@@ -52,6 +44,11 @@ public struct EventTapPolicy: Codable, Equatable, Sendable {
     public var systemGestureHoldDuration = Duration.milliseconds(40)
     public var drag: DragMonitorPolicy? = .default
 
+    public var tapLocation: CGEventTapLocation {
+        get { CGEventTapLocation(rawValue: location) ?? .cgSessionEventTap }
+        set { location = newValue.rawValue }
+    }
+
     mutating func clamp() {
         doubleTapInterval = max(.zero, doubleTapInterval)
         triggerDelay = max(.zero, triggerDelay)
@@ -63,8 +60,6 @@ public struct EventTapPolicy: Codable, Equatable, Sendable {
         systemGestureHoldDuration = max(.zero, systemGestureHoldDuration)
         drag?.clamp()
     }
-
-    // --- [EVENTS]
 
     func eventMask(keeping capturedButtons: Set<MouseButton>) -> CGEventMask {
         let observed = capturedButtons.union([triggerButton, drag?.spanButton].compactMap(\.self))
@@ -219,8 +214,6 @@ private struct SystemGestureHandoff: Sendable {
 }
 
 struct TapRouterState: Sendable {
-    // --- [STATE]
-
     @CasePathable fileprivate enum ModifierTrigger: Sendable {
         case released(lastAt: Duration?)
         case pending(Modifier, isDoubleTap: Bool, active: Set<Modifier>, until: Duration)
@@ -256,6 +249,13 @@ struct TapRouterState: Sendable {
         var phase: Phase
         var precedingFlags: CGEventFlags
 
+        var acceptsNavigation: Bool {
+            switch phase {
+            case .awaiting, .presented: true
+            case .detached: false
+            }
+        }
+
         mutating func observe(_ input: SwitcherState.Input?) {
             phase =
                 switch phase {
@@ -264,13 +264,6 @@ struct TapRouterState: Sendable {
                 case .awaiting(let session) where input?.session == session: phase
                 case .awaiting, .presented: .detached
                 }
-        }
-
-        var acceptsNavigation: Bool {
-            switch phase {
-            case .awaiting, .presented: true
-            case .detached: false
-            }
         }
 
         func changedHold(in sample: TapEventSample) -> Bool {
@@ -313,7 +306,6 @@ struct TapRouterState: Sendable {
     }
 
     var isCascadeTripped: Bool { disableCascade.recovery != nil }
-    fileprivate func capturedKey(_ code: CGKeyCode) -> Bool { capturedKeys.contains(code) }
     private var isTriggered: Bool { modifier.is(\.held) || button != nil }
 
     fileprivate var deadline: Duration? {
@@ -326,23 +318,9 @@ struct TapRouterState: Sendable {
         return [trigger, systemGestures.deadline, secureInputActive ? nil : disableCascade.recovery].compactMap(\.self).min()
     }
 
-    // --- [TRANSITIONS]
+    fileprivate func capturedKey(_ code: CGKeyCode) -> Bool { capturedKeys.contains(code) }
 
-    mutating func retire(in environment: (CGPoint) -> DragEnvironmentSnapshot) -> [InputEvent] { cancelSwitcher() + suspend(at: pointer) + drag(.cancel, in: environment).events }
-
-    mutating func takePendingEnable(at timestamp: Duration) -> Bool {
-        switch (secureInputActive, disableCascade) {
-        case (true, _): return false
-        case (false, .tripped(let retry)) where retry <= timestamp:
-            (disableCascade, pendingEnable) = (.watching([]), false)
-            return true
-        default: return exchange(&pendingEnable, with: false)
-        }
-    }
-
-    mutating func recordAppGesture(_ gesture: TrackpadGestureEvent, at now: Duration) -> [Data] { systemGestures.record(gesture, at: now, holding: policy.systemGestureHoldDuration) }
-
-    fileprivate mutating func retireSystemGestures() -> [Data] { systemGestures.release() }
+    // --- [ADMISSION]
 
     mutating func updateAdmission(
         secureInputActive: Bool, modalLayerActive: Bool, switcherInput: SwitcherState.Input?, at location: CGPoint?, in environment: (CGPoint) -> DragEnvironmentSnapshot
@@ -361,6 +339,40 @@ struct TapRouterState: Sendable {
         case (false, false): return []
         }
     }
+
+    private mutating func reset(at location: CGPoint) -> [InputEvent] {
+        (capturedKeys, capturedButtons) = ([], [])
+        return suspend(at: location)
+    }
+
+    mutating func takePendingEnable(at timestamp: Duration) -> Bool {
+        switch (secureInputActive, disableCascade) {
+        case (true, _): return false
+        case (false, .tripped(let retry)) where retry <= timestamp:
+            (disableCascade, pendingEnable) = (.watching([]), false)
+            return true
+        default: return exchange(&pendingEnable, with: false)
+        }
+    }
+
+    private mutating func recordDisable(at timestamp: Duration) -> TapRouting {
+        pendingEnable = false
+        switch disableCascade {
+        case .watching(let times):
+            let recent = times.filter { time in time >= timestamp - policy.cascadeDisableWindow } + [timestamp]
+            switch recent.count {
+            case ..<policy.cascadeDisableLimit:
+                disableCascade = .watching(recent)
+                return .reenable
+            default:
+                disableCascade = .tripped(until: timestamp + max(policy.minimumCascadeRecoveryWindow, policy.cascadeDisableWindow))
+                return .passThrough
+            }
+        case .tripped: return .passThrough
+        }
+    }
+
+    // --- [ROUTING]
 
     mutating func step(
         _ sample: TapEventSample, secureInputActive: Bool, modalLayerActive: Bool, at now: Duration? = nil, switcherInputEnabled: Bool = true, switcherInput: SwitcherState.Input? = nil,
@@ -439,6 +451,14 @@ struct TapRouterState: Sendable {
         let released = systemGestures.release(at: now)
         return (due + events + dragged.events + keyboardEvents, disposition, replay + released)
     }
+
+    mutating func drag(_ input: DragInput, in environment: (CGPoint) -> DragEnvironmentSnapshot) -> (events: [InputEvent], swallow: Bool) {
+        let configured = policy.drag
+        let advanced = configured.map { drag in dragMonitor.advance(input, policy: drag, in: environment) }
+        return (advanced?.events.map(InputEvent.dragHover) ?? [], advanced?.swallow ?? false)
+    }
+
+    mutating func recordAppGesture(_ gesture: TrackpadGestureEvent, at now: Duration) -> [Data] { systemGestures.record(gesture, at: now, holding: policy.systemGestureHoldDuration) }
 
     // --- [SWITCHER]
 
@@ -532,13 +552,7 @@ struct TapRouterState: Sendable {
         }
     }
 
-    // --- [DRAG]
-
-    mutating func drag(_ input: DragInput, in environment: (CGPoint) -> DragEnvironmentSnapshot) -> (events: [InputEvent], swallow: Bool) {
-        let configured = policy.drag
-        let advanced = configured.map { drag in dragMonitor.advance(input, policy: drag, in: environment) }
-        return (advanced?.events.map(InputEvent.dragHover) ?? [], advanced?.swallow ?? false)
-    }
+    // --- [TRIGGERS]
 
     private mutating func enter(_ next: ModifierTrigger, emitting events: [InputEvent] = []) -> [InputEvent] {
         modifier = next
@@ -600,35 +614,17 @@ struct TapRouterState: Sendable {
         return [modifierEvent, buttonEvent].compactMap(\.self)
     }
 
-    private mutating func reset(at location: CGPoint) -> [InputEvent] {
-        (capturedKeys, capturedButtons) = ([], [])
-        return suspend(at: location)
-    }
-
     private mutating func suspend(at location: CGPoint) -> [InputEvent] {
         functionHeld = false
         return cancel(at: location)
     }
 
-    private mutating func recordDisable(at timestamp: Duration) -> TapRouting {
-        pendingEnable = false
-        switch disableCascade {
-        case .watching(let times):
-            let recent = times.filter { time in time >= timestamp - policy.cascadeDisableWindow } + [timestamp]
-            switch recent.count {
-            case ..<policy.cascadeDisableLimit:
-                disableCascade = .watching(recent)
-                return .reenable
-            default:
-                disableCascade = .tripped(until: timestamp + max(policy.minimumCascadeRecoveryWindow, policy.cascadeDisableWindow))
-                return .passThrough
-            }
-        case .tripped: return .passThrough
-        }
-    }
-}
+    // --- [RETIREMENT]
 
-// --- [SERVICES] ------------------------------------------------------------------------
+    mutating func retire(in environment: (CGPoint) -> DragEnvironmentSnapshot) -> [InputEvent] { cancelSwitcher() + suspend(at: pointer) + drag(.cancel, in: environment).events }
+
+    fileprivate mutating func retireSystemGestures() -> [Data] { systemGestures.release() }
+}
 
 struct EventTapClient: Sendable {
     private static let replayMarker = Int64.random(in: 1 ... .max)
@@ -661,8 +657,6 @@ struct EventTapClient: Sendable {
 }
 
 final class EventTapRouter: Sendable {
-    // --- [PROPERTIES]
-
     private struct Wake {
         let deadline: Duration
         let task: Task<Void, Never>
@@ -699,14 +693,6 @@ final class EventTapRouter: Sendable {
     private let clock: any Clock<Duration>
     private let state: Mutex<State>
 
-    var isRunning: Bool { state.withLock { current in current.tap != nil } }
-    var admitsHeldInput: Bool { switcherInputEnabled() && state.withLock { current in current.tap != nil && !current.machine.isCascadeTripped && !client.isSecureInputActive() } }
-    func capturedKey(_ code: CGKeyCode) -> Bool {
-        state.withLock { current in current.tap != nil && !current.machine.isCascadeTripped && !client.isSecureInputActive() && current.machine.capturedKey(code) }
-    }
-
-    // --- [LIFECYCLE]
-
     init(
         broadcast: Broadcast<InputEvent>, policy: EventTapPolicy = .default, environment: @escaping @Sendable (CGPoint) -> DragEnvironmentSnapshot = { _ in DragEnvironmentSnapshot() },
         isModalLayerActive: @escaping @Sendable () -> Bool = { false }, switcherBinding: @escaping @Sendable (SystemShortcut) -> BindingLink<SystemShortcut>? = { _ in nil },
@@ -727,27 +713,18 @@ final class EventTapRouter: Sendable {
 
     deinit { stop() }
 
+    var isRunning: Bool { state.withLock { current in current.tap != nil } }
+    var admitsHeldInput: Bool { switcherInputEnabled() && state.withLock { current in current.tap != nil && !current.machine.isCascadeTripped && !client.isSecureInputActive() } }
+
+    func capturedKey(_ code: CGKeyCode) -> Bool {
+        state.withLock { current in current.tap != nil && !current.machine.isCascadeTripped && !client.isSecureInputActive() && current.machine.capturedKey(code) }
+    }
+
+    // --- [LIFECYCLE]
+
     func start(policy: EventTapPolicy? = nil) throws(WindowControlError) {
         try install(policy ?? state.withLock { $0.machine.policy })
         refreshAdmission()
-    }
-
-    func stop() {
-        let retired = state.withLock { current -> (stop: (@Sendable () -> Void)?, replay: (@Sendable (Data) -> Void)?, packets: [Data])? in
-            switch (current.tap, current.timer) {
-            case (nil, nil): return nil
-            default:
-                let nextID = UUID()
-                current.machine.retire(in: environment).forEach(broadcast.yield)
-                let packets = current.machine.retireSystemGestures()
-                let next = TapRouterState(policy: current.machine.policy, id: nextID, retiring: current.machine, preserveCaptures: false)
-                let former = exchange(&current, with: State(machine: next, tap: nil))
-                former.timer?.task.cancel()
-                return (former.tap?.stop, former.tap?.replay, packets)
-            }
-        }
-        retired?.packets.forEach { packet in retired?.replay?(packet) }
-        retired?.stop?()
     }
 
     private func install(_ policy: EventTapPolicy) throws(WindowControlError) {
@@ -771,6 +748,26 @@ final class EventTapRouter: Sendable {
         retired?.stop?()
     }
 
+    func stop() {
+        let retired = state.withLock { current -> (stop: (@Sendable () -> Void)?, replay: (@Sendable (Data) -> Void)?, packets: [Data])? in
+            switch (current.tap, current.timer) {
+            case (nil, nil): return nil
+            default:
+                let nextID = UUID()
+                current.machine.retire(in: environment).forEach(broadcast.yield)
+                let packets = current.machine.retireSystemGestures()
+                let next = TapRouterState(policy: current.machine.policy, id: nextID, retiring: current.machine, preserveCaptures: false)
+                let former = exchange(&current, with: State(machine: next, tap: nil))
+                former.timer?.task.cancel()
+                return (former.tap?.stop, former.tap?.replay, packets)
+            }
+        }
+        retired?.packets.forEach { packet in retired?.replay?(packet) }
+        retired?.stop?()
+    }
+
+    // --- [ADMISSION]
+
     func refreshAdmission() {
         let reenable = state.withLock { current in
             let previous = current.machine.secureInputActive
@@ -787,23 +784,15 @@ final class EventTapRouter: Sendable {
         reenable?()
     }
 
-    func cancelSwitcher() { state.withLock { current in current.machine.cancelSwitcher().forEach(broadcast.yield) } }
-
-    func recordAppGesture(_ gesture: TrackpadGestureEvent) {
-        let effect = state.withLock { current in
-            let now = client.uptime()
-            return (client.isSecureInputActive() || current.machine.secureInputActive ? nil : current.tap).map { tap in
-                let packets = current.machine.recordAppGesture(gesture, at: now)
-                reschedule(&current, at: now)
-                return (replay: tap.replay, packets: packets)
-            }
+    private func publishSecureInputChange(from previous: Bool, to enabled: Bool) {
+        switch (enabled, previous) {
+        case (true, false): secureInputChanged(true)
+        case (false, true): secureInputChanged(false)
+        default: ()
         }
-        effect?.packets.forEach { packet in effect?.replay(packet) }
     }
 
     // --- [ROUTING]
-
-    func drag(_ input: DragInput) { state.withLock { current in current.machine.drag(input, in: environment).events.forEach(broadcast.yield) } }
 
     @discardableResult private func route(_ delivery: Delivery) -> TapRouting {
         let effects = state.withLock { current in
@@ -830,13 +819,21 @@ final class EventTapRouter: Sendable {
         return effects?.routing ?? .passThrough
     }
 
-    private func publishSecureInputChange(from previous: Bool, to enabled: Bool) {
-        switch (enabled, previous) {
-        case (true, false): secureInputChanged(true)
-        case (false, true): secureInputChanged(false)
-        default: ()
+    func drag(_ input: DragInput) { state.withLock { current in current.machine.drag(input, in: environment).events.forEach(broadcast.yield) } }
+
+    func recordAppGesture(_ gesture: TrackpadGestureEvent) {
+        let effect = state.withLock { current in
+            let now = client.uptime()
+            return (client.isSecureInputActive() || current.machine.secureInputActive ? nil : current.tap).map { tap in
+                let packets = current.machine.recordAppGesture(gesture, at: now)
+                reschedule(&current, at: now)
+                return (replay: tap.replay, packets: packets)
+            }
         }
+        effect?.packets.forEach { packet in effect?.replay(packet) }
     }
+
+    func cancelSwitcher() { state.withLock { current in current.machine.cancelSwitcher().forEach(broadcast.yield) } }
 
     private func reschedule(_ current: inout State, at timestamp: Duration) {
         switch current.machine.deadline {

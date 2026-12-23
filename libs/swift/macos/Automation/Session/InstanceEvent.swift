@@ -71,11 +71,7 @@ enum WindowNotification: String, CaseIterable, Encodable, Sendable {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 struct InstanceEvent: Encodable, Sendable {
-    // --- [TYPES]
-
     struct Answer: Encodable, Sendable {
         let ref: Int
         let label: String?
@@ -120,8 +116,6 @@ struct InstanceEvent: Encodable, Sendable {
         case exited(termination: InstanceState.Termination)
     }
 
-    // --- [PROPERTIES]
-
     let instance: ProcessInstance
     let sequence: Int
     let at: Date
@@ -134,8 +128,6 @@ struct InstanceEvent: Encodable, Sendable {
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension InstanceEvent.Change {
     init(opened container: Container, active: Bool, secure: InstanceEvent.Answer? = nil) {

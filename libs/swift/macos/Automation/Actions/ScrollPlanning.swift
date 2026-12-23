@@ -10,7 +10,14 @@ internal import WindowServer
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ActionStep {
-    // --- [ANCESTRY]
+    private static let bars: [NSAccessibility.Attribute] = [.horizontalScrollBar, .verticalScrollBar]
+    private static let rowRequest = AXElementRequest(
+        attributes: [.position, .size, .index, .title, .description, .attributedDescription, .filename, .children], includeActions: false, includeSettableValue: false, includeRowCount: false,
+        includeWindowID: false)
+    private static let cellRequest = AXElementRequest(
+        attributes: [.title, .description, .attributedDescription, .filename, .value, .children], includeActions: false, includeSettableValue: false, includeRowCount: false, includeWindowID: false)
+
+    // --- [LOOKUPS]
 
     static func nearest<Found>(
         along chain: some Sequence<Result<AXUIElement, WindowServerError>>, _ select: @escaping (AXUIElement) throws(AutomationError) -> Found?
@@ -22,8 +29,6 @@ extension ActionStep {
             }
         }.flatMap { found throws(AutomationError) in try found.get() }
     }
-
-    // --- [HIT_TESTING]
 
     static func window(
         holding sample: ActionStep.Sample, of process: pid_t, among numbers: [CGWindowID], windowRecords: [WindowRecord], connection: ServerConnection, policy: ActionPolicy
@@ -79,13 +84,6 @@ extension ActionStep {
     }
 
     // --- [SCROLLING]
-
-    private static let bars: [NSAccessibility.Attribute] = [.horizontalScrollBar, .verticalScrollBar]
-    private static let rowRequest = AXElementRequest(
-        attributes: [.position, .size, .index, .title, .description, .attributedDescription, .filename, .children], includeActions: false, includeSettableValue: false, includeRowCount: false,
-        includeWindowID: false)
-    private static let cellRequest = AXElementRequest(
-        attributes: [.title, .description, .attributedDescription, .filename, .value, .children], includeActions: false, includeSettableValue: false, includeRowCount: false, includeWindowID: false)
 
     func scrolled(
         _ mode: Scrolling, on session: ApplicationSession, windowRecords: [WindowRecord], policy: ActionPolicy

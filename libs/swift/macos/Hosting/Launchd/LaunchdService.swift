@@ -11,11 +11,9 @@ public import ServiceManagement
 internal import System
 internal import UniformTypeIdentifiers
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct LaunchdService: Sendable {
-    // --- [IDENTITY]
-
     public enum Kind: Hashable, Sendable {
         case mainApp
         case loginItem(identifier: String)
@@ -32,33 +30,22 @@ public struct LaunchdService: Sendable {
         }
     }
 
+    public enum Registration: Equatable, Sendable {
+        case unchanged
+        case registered
+        case awaitingApproval
+        case requestedApproval
+    }
+
+    public static let mainApp = Self(kind: .mainApp, label: AppIdentity.current.identifier, declaration: nil)
+
+    private static let logger = Logger(label: String(reflecting: Self.self))
+    private static let turns = TurnQueue<Kind>()
+    private static let fingerprintKeyPrefix = "launchd.registered."
+
     public let kind: Kind
     public let label: String
     let declaration: (file: URL, plist: LaunchdPlist, executable: FilePath)?
-
-    public var status: SMAppService.Status { kind.service.status }
-
-    @MainActor public static func openSettings() { SMAppService.openSystemSettingsLoginItems() }
-
-    var boundedExitTimeout: Duration? {
-        switch declaration?.plist.exitTimeOut {
-        case .bounded(let duration): duration
-        case .systemDefined, .infinite, nil: nil
-        }
-    }
-
-    @MainActor public func statuses(whenActivating application: NSApplication = .shared) -> some AsyncSequence<SMAppService.Status, Never> {
-        let (stream, updates) = AsyncStream.makeStream(of: SMAppService.Status.self, bufferingPolicy: .bufferingNewest(1))
-        let center = NotificationCenter.default
-        let token = center.addObserver(of: application, for: .didBecomeActive) { _ in _ = updates.yield(status) }
-        updates.onTermination = { _ in center.removeObserver(token) }
-        updates.yield(status)
-        return stream.removeDuplicates()
-    }
-
-    // --- [DECLARATIONS]
-
-    public static let mainApp = Self(kind: .mainApp, label: AppIdentity.current.identifier, declaration: nil)
 
     public static func loginItem(identifier: String) -> Self { Self(kind: .loginItem(identifier: identifier), label: identifier, declaration: nil) }
 
@@ -85,18 +72,25 @@ public struct LaunchdService: Sendable {
         return found.flatMap(\.self)
     }
 
-    // --- [REGISTRATION]
+    public var status: SMAppService.Status { kind.service.status }
 
-    public enum Registration: Equatable, Sendable {
-        case unchanged
-        case registered
-        case awaitingApproval
-        case requestedApproval
+    var boundedExitTimeout: Duration? {
+        switch declaration?.plist.exitTimeOut {
+        case .bounded(let duration): duration
+        case .systemDefined, .infinite, nil: nil
+        }
     }
 
-    private static let logger = Logger(label: String(reflecting: Self.self))
-    private static let turns = TurnQueue<Kind>()
-    private static let fingerprintKeyPrefix = "launchd.registered."
+    @MainActor public func statuses(whenActivating application: NSApplication = .shared) -> some AsyncSequence<SMAppService.Status, Never> {
+        let (stream, updates) = AsyncStream.makeStream(of: SMAppService.Status.self, bufferingPolicy: .bufferingNewest(1))
+        let center = NotificationCenter.default
+        let token = center.addObserver(of: application, for: .didBecomeActive) { _ in _ = updates.yield(status) }
+        updates.onTermination = { _ in center.removeObserver(token) }
+        updates.yield(status)
+        return stream.removeDuplicates()
+    }
+
+    @MainActor public static func openSettings() { SMAppService.openSystemSettingsLoginItems() }
 
     @discardableResult public func register() async throws(HostingError) -> Registration {
         try await Self.turns.perform(for: kind, cancelled: HostingError(.cancelled), cancellation: .shield) { () async throws(HostingError) in try await register(kind.service) }

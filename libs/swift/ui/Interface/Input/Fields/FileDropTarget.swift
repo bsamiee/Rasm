@@ -1,7 +1,7 @@
 public import Foundation
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct FileDropZoneMetrics: Codable, Hashable, Sendable {
     public static let standard = Self()
@@ -26,22 +26,6 @@ public struct FileDropZoneMetrics: Codable, Hashable, Sendable {
         self.promptVerticalPadding = promptVerticalPadding.flatMap { value in value.isFinite && value >= 0 ? value : nil }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var fileDropZoneMetrics = FileDropZoneMetrics.standard }
-
-extension View {
-    public func fileDropZoneMetrics(_ metrics: FileDropZoneMetrics) -> some View { environment(\.fileDropZoneMetrics, metrics) }
-
-    public func fileDropZoneOverlay(policy: FileDropPolicy = FileDropPolicy(), isEnabled: Bool = true, onDrop: @escaping @MainActor ([URL]) -> Bool) -> some View {
-        modifier(FileDropOverlayModifier(policy: policy, isEnabled: isEnabled, onDrop: onDrop))
-    }
-
-    fileprivate func fileDropBorder(isTargeted: Bool, showsIdleBorder: Bool = false) -> some View { modifier(FileDropBorderModifier(isTargeted: isTargeted, showsIdleBorder: showsIdleBorder)) }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct FileDropZone<Content: View>: View {
     private enum Prompt {
@@ -168,4 +152,18 @@ private struct FileDropOverlayModifier: ViewModifier {
     @State private var isTargeted = false
 
     func body(content: Content) -> some View { content.fileDropTarget(policy: policy, isEnabled: isEnabled, isTargeted: $isTargeted, onDrop: onDrop).fileDropBorder(isTargeted: isTargeted) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var fileDropZoneMetrics = FileDropZoneMetrics.standard }
+
+extension View {
+    public func fileDropZoneMetrics(_ metrics: FileDropZoneMetrics) -> some View { environment(\.fileDropZoneMetrics, metrics) }
+
+    public func fileDropZoneOverlay(policy: FileDropPolicy = FileDropPolicy(), isEnabled: Bool = true, onDrop: @escaping @MainActor ([URL]) -> Bool) -> some View {
+        modifier(FileDropOverlayModifier(policy: policy, isEnabled: isEnabled, onDrop: onDrop))
+    }
+
+    fileprivate func fileDropBorder(isTargeted: Bool, showsIdleBorder: Bool = false) -> some View { modifier(FileDropBorderModifier(isTargeted: isTargeted, showsIdleBorder: showsIdleBorder)) }
 }

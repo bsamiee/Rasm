@@ -4,7 +4,7 @@ internal import OrderedCollections
 public import QuartzCore
 internal import Synchronization
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SubmissionRetentions: Sendable {
     public var allocations: [any MTLAllocation] = []
@@ -45,6 +45,8 @@ public struct RecordingResidency: ~Copyable, ~Sendable {
     private var counterHeaps: OrderedDictionary<ObjectIdentifier, any MTL4CounterHeap> = [:]
     private var references: OrderedDictionary<ObjectIdentifier, any AnyObject & Sendable> = [:]
 
+    public init() {}
+
     public var retentions: SubmissionRetentions {
         var result = SubmissionRetentions()
         let indirectCompute = computePipelines.values.lazy.filter(\.supportIndirectCommandBuffers).map { $0 as any MTLAllocation }
@@ -61,8 +63,6 @@ public struct RecordingResidency: ~Copyable, ~Sendable {
         result.nativeObjects = references.values.elements
         return result
     }
-
-    public init() {}
 
     public mutating func retain(_ allocation: any MTLAllocation) {
         let identifier = ObjectIdentifier(allocation)
@@ -112,16 +112,12 @@ public struct RecordingResidency: ~Copyable, ~Sendable {
     mutating func retain(counterHeap: any MTL4CounterHeap) { counterHeaps[ObjectIdentifier(counterHeap)] = counterHeap }
     mutating func retain(fence: any MTLFence) { retainReference(fence) }
 
-    public consuming func finalize() -> SubmissionRetentions { retentions }
-
     mutating func retainReference(_ object: any AnyObject & Sendable) { references[ObjectIdentifier(object)] = object }
+
+    public consuming func finalize() -> SubmissionRetentions { retentions }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public final class ResidencyLedger: Sendable {
-    // --- [CONSTANTS]
-
     public struct Configuration: Equatable, Sendable {
         public var initialCapacity: Int
 
@@ -129,11 +125,6 @@ public final class ResidencyLedger: Sendable {
 
         public init(initialCapacity: Int = 64) { self.initialCapacity = max(initialCapacity, 0) }
     }
-
-    public static let maximumQueueResidencySets = 32
-    private static let internalQueueSetCount = 2
-
-    // --- [STATE]
 
     private struct AttachedSet {
         struct Owner { weak var object: AnyObject? }
@@ -165,6 +156,9 @@ public final class ResidencyLedger: Sendable {
         var attachedSets: OrderedDictionary<ObjectIdentifier, AttachedSet> = [:]
     }
 
+    public static let maximumQueueResidencySets = 32
+    private static let internalQueueSetCount = 2
+
     private let queue: any MTL4CommandQueue
     private let state: Mutex<State>
     private let pendingReleaseCount = Atomic<Int>(0)
@@ -187,9 +181,9 @@ public final class ResidencyLedger: Sendable {
 
     deinit { state.withLock { held in queue.removeResidencySets([held.persistentSet, held.transientSet] + held.attachedSets.values.map(\.residencySet)) } }
 
-    // --- [RESIDENCY]
-
     public var activeQueueSetCount: Int { state.withLock { held in Self.internalQueueSetCount + held.attachedSets.count } }
+
+    // --- [ATTACHED_SETS]
 
     public func attachLayer(_ layer: CAMetalLayer, to queue: any MTL4CommandQueue, owner: AnyObject? = nil, evictable: Bool = true) throws(RenderingError) {
         switch layer.device {
@@ -270,6 +264,8 @@ public final class ResidencyLedger: Sendable {
         }
     }
 
+    // --- [PERSISTENT_ALLOCATIONS]
+
     public func registerPersistent(_ allocations: some Collection<any MTLAllocation>) { updatePersistent(adding: allocations) }
 
     public func registerPersistent(_ buffers: ArraySlice<any MTLBuffer>) { registerPersistent(buffers.lazy.map { $0 as any MTLAllocation }) }
@@ -321,20 +317,7 @@ public final class ResidencyLedger: Sendable {
         }
     }
 
-    package static func roots(of allocations: some Sequence<any MTLAllocation>) -> [any MTLAllocation] {
-        let resident = { (allocation: any MTLAllocation) -> any MTLAllocation in
-            let root = storage(of: allocation)
-            return (root as? any MTLResource)?.heap ?? root
-        }
-        return Array(
-            allocations.lazy.flatMap { allocation -> [any MTLAllocation] in
-                switch allocation {
-                case let texture as any MTLTexture where texture.storageMode == .memoryless: []
-                case let tensor as any MTLTensor: [resident(tensor)] + tensor.auxiliaryPlanes.lazy.compactMap(\.buffer).map(resident)
-                default: [resident(allocation)]
-                }
-            }.uniqued(on: ObjectIdentifier.init))
-    }
+    // --- [TRANSIENT_ALLOCATIONS]
 
     public func acquireTransient(_ allocations: [any MTLAllocation]) {
         switch allocations.count {
@@ -399,6 +382,31 @@ public final class ResidencyLedger: Sendable {
         Self.applyChanges(to: held.transientSet, adding: additions, removing: Array(removals.values))
     }
 
+    // --- [RESIDENCY_SETS]
+
+    package static func roots(of allocations: some Sequence<any MTLAllocation>) -> [any MTLAllocation] {
+        let resident = { (allocation: any MTLAllocation) -> any MTLAllocation in
+            let root = storage(of: allocation)
+            return (root as? any MTLResource)?.heap ?? root
+        }
+        return Array(
+            allocations.lazy.flatMap { allocation -> [any MTLAllocation] in
+                switch allocation {
+                case let texture as any MTLTexture where texture.storageMode == .memoryless: []
+                case let tensor as any MTLTensor: [resident(tensor)] + tensor.auxiliaryPlanes.lazy.compactMap(\.buffer).map(resident)
+                default: [resident(allocation)]
+                }
+            }.uniqued(on: ObjectIdentifier.init))
+    }
+
+    private static func makeResidencySet(device: any MTLDevice, label: String, capacity: Int) throws(RenderingError) -> any MTLResidencySet {
+        let descriptor = MTLResidencySetDescriptor()
+        descriptor.label = label
+        descriptor.initialCapacity = max(capacity, 0)
+        let mapError: (NSError) -> RenderingError.Reason = { error in .creationFailed(.residencySet, error) }
+        return try RenderingError.bridging(as: mapError) { try device.makeResidencySet(descriptor: descriptor) }
+    }
+
     package static func applyChanges(to set: any MTLResidencySet, adding additions: [any MTLAllocation] = [], removing removals: [any MTLAllocation] = []) {
         switch additions.count {
         case 0: ()
@@ -412,13 +420,5 @@ public final class ResidencyLedger: Sendable {
         case (0, 0): ()
         default: set.commit()
         }
-    }
-
-    private static func makeResidencySet(device: any MTLDevice, label: String, capacity: Int) throws(RenderingError) -> any MTLResidencySet {
-        let descriptor = MTLResidencySetDescriptor()
-        descriptor.label = label
-        descriptor.initialCapacity = max(capacity, 0)
-        let mapError: (NSError) -> RenderingError.Reason = { error in .creationFailed(.residencySet, error) }
-        return try RenderingError.bridging(as: mapError) { try device.makeResidencySet(descriptor: descriptor) }
     }
 }

@@ -2,7 +2,7 @@ internal import Algorithms
 public import Foundation
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct BreadcrumbItem<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: ID
@@ -41,12 +41,6 @@ public struct BreadcrumbMetrics: Equatable, Hashable, Sendable {
         self.compressionExponent = compressionExponent.isFinite && compressionExponent > 0 ? compressionExponent : 5
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var breadcrumbMetrics: BreadcrumbMetrics = .standard }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
     private let items: [BreadcrumbItem<ID>]
@@ -165,3 +159,7 @@ private struct BreadcrumbCompressionLayout: Layout {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var breadcrumbMetrics: BreadcrumbMetrics = .standard }

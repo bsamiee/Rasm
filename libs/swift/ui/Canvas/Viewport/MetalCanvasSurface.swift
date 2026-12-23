@@ -14,8 +14,6 @@ public enum MetalCanvasScheduling: Equatable, Sendable {
     case dedicatedRenderThread(stackSize: Int? = nil, cadence: EffectPass.Cadence = .display)
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct CanvasPresentation<Content: Equatable & Sendable>: Equatable, Sendable {
     public let viewport: CanvasViewport
     public let content: Content
@@ -70,8 +68,6 @@ public struct CanvasFrame<Content: Equatable & Sendable>: Sendable {
         }
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: View {
     @Binding private var viewport: CanvasViewport

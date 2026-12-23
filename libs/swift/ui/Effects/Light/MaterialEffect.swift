@@ -5,9 +5,15 @@ public import Rendering
 public import SwiftUI
 public import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct MaterialEffect: DrawnEffect {
+    private enum Placement {
+        case planar((any MTLTexture)?)
+        case projected(any MTLTexture, charts: (any MTLTexture)?, source: (any MTLTexture)?)
+        case layered(any MTLTexture)
+    }
+
     public var pattern: Pattern
     public var lighting: MaterialLighting
     public var origin: SIMD3<Float>
@@ -33,8 +39,6 @@ public struct MaterialEffect: DrawnEffect {
         self.seed = seed
     }
 
-    // --- [ROUTES]
-
     public var drivers: EffectDriver {
         switch pattern {
         case .liquidMetal(let speed, _, _, _, _, _): speed == 0 ? [] : .clock
@@ -46,7 +50,23 @@ public struct MaterialEffect: DrawnEffect {
         pattern.shader.colors.union(lighting.lights.map(\.color)).union([lighting.sky, lighting.horizon, lighting.strip, lighting.specularTint, lighting.coatTint, lighting.sheenTint])
     }
 
+    // --- [DRAWING]
+
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw { material(scale: metersPerPoint, illuminated: true, hasSource: true, context: context) }
+
+    private func material(scale: Float, illuminated: Bool, hasSource: Bool, context: EffectContext) -> EffectDraw {
+        let (record, studio) = finish(scale: scale, context: context, illuminated: illuminated)
+        return pattern.shader.draw(record, studio, hasSource, context)
+    }
+
+    private func finish(scale: Float, context: EffectContext, illuminated: Bool = true) -> (record: SurfaceFinishRecord, studio: Data) {
+        let record = lighting.record(
+            layers: pattern.layers, origin: origin, scale: scale, opacity: opacity, seed: seed, reliefStrength: reliefStrength, projectedScale: projectedScale, projection: projection.vector,
+            context: context)
+        return (record, illuminated ? lighting.studio(in: context) : Data())
+    }
+
+    // --- [ENCODING]
 
     public func encode(
         source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, into graph: inout PassGraph
@@ -68,6 +88,40 @@ public struct MaterialEffect: DrawnEffect {
             case (nil, .some): throw .init(.unmet(.requiredInput))
             }
         try encode(placement, to: output, context: context, into: &graph, channels: channels)
+    }
+
+    private func encode(_ placement: Placement, to output: any MTLTexture, context: EffectContext, into graph: inout PassGraph, channels: MaterialChannels = .lit) throws(RenderingError) {
+        let device = graph.commandQueue.device
+        let (prefix, source, geometry): (String, (any MTLTexture)?, [(any MTLTexture)?]) =
+            switch placement {
+            case .planar(let source): ("planar", source, [])
+            case .projected(let positions, let charts, let source): ("projected", source, [positions, charts])
+            case .layered(let source): ("layered", source, [])
+            }
+        let textures = [source] + geometry
+        try output.validateWrite(inputs: textures.compactMap(\.self), device: device)
+        let material = material(scale: metersPerPoint, illuminated: channels == .lit, hasSource: source != nil, context: context)
+        let buffers: [Pass.Argument] = [.value(EffectFrameRecord(context, in: output.pixelFormat, size: material.record.count)), .bytes(Array(material.record), accesses: [])]
+        let pass = EffectLibrary.pass("\(prefix)_\(material.function.name)", textures: [output] + textures, buffers: buffers, constants: [0: .uint32(channels.rawValue)])
+        try EffectLibrary.encode([pass], into: &graph, label: "Effects.\(material.function.name)")
+    }
+
+    public func encode(
+        base: any MTLTexture, geometry: any MTLTexture, geometryKind: Geometry, to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle,
+        sourceColorSpace: PixelColorSpace? = nil
+    ) throws(RenderingError) {
+        try output.validateWrite(inputs: [base, geometry], device: graph.commandQueue.device)
+        let (height, normals): (Float, UInt32) =
+            switch geometryKind {
+            case .height(let scale): (scale, 0)
+            case .normal: (0, 1)
+            }
+        let finish = finish(scale: metersPerPoint * Float(context.pixelLength), context: context)
+        let record = ReliefMapRecord(
+            finish: finish.record, height: height, normals: normals, source: (sourceColorSpace ?? context.destination).stored(in: base.pixelFormat).displayEncoding,
+            destination: context.destination.stored(in: output.pixelFormat).displayEncoding)
+        let pass = EffectLibrary.pass("relief_map", textures: [output, base, geometry], buffers: [.value(record), .bytes(Array(finish.studio))])
+        try EffectLibrary.encode([pass], into: &graph)
     }
 
     public func bake(
@@ -94,61 +148,9 @@ public struct MaterialEffect: DrawnEffect {
         return Pass(
             "bake_\(material.function.name)", bindings: Pass.bindings(fields.map(Optional.some) + textures + finish, buffers: [.bytes(Array(material.record), accesses: [])]), library: .rendering)
     }
-
-    public func encode(
-        base: any MTLTexture, geometry: any MTLTexture, geometryKind: Geometry, to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle,
-        sourceColorSpace: PixelColorSpace? = nil
-    ) throws(RenderingError) {
-        try output.validateWrite(inputs: [base, geometry], device: graph.commandQueue.device)
-        let (height, normals): (Float, UInt32) =
-            switch geometryKind {
-            case .height(let scale): (scale, 0)
-            case .normal: (0, 1)
-            }
-        let finish = finish(scale: metersPerPoint * Float(context.pixelLength), context: context)
-        let record = ReliefMapRecord(
-            finish: finish.record, height: height, normals: normals, source: (sourceColorSpace ?? context.destination).stored(in: base.pixelFormat).displayEncoding,
-            destination: context.destination.stored(in: output.pixelFormat).displayEncoding)
-        let pass = EffectLibrary.pass("relief_map", textures: [output, base, geometry], buffers: [.value(record), .bytes(Array(finish.studio))])
-        try EffectLibrary.encode([pass], into: &graph)
-    }
-
-    // --- [RECORDS]
-
-    private enum Placement {
-        case planar((any MTLTexture)?)
-        case projected(any MTLTexture, charts: (any MTLTexture)?, source: (any MTLTexture)?)
-        case layered(any MTLTexture)
-    }
-
-    private func encode(_ placement: Placement, to output: any MTLTexture, context: EffectContext, into graph: inout PassGraph, channels: MaterialChannels = .lit) throws(RenderingError) {
-        let device = graph.commandQueue.device
-        let (prefix, source, geometry): (String, (any MTLTexture)?, [(any MTLTexture)?]) =
-            switch placement {
-            case .planar(let source): ("planar", source, [])
-            case .projected(let positions, let charts, let source): ("projected", source, [positions, charts])
-            case .layered(let source): ("layered", source, [])
-            }
-        let textures = [source] + geometry
-        try output.validateWrite(inputs: textures.compactMap(\.self), device: device)
-        let material = material(scale: metersPerPoint, illuminated: channels == .lit, hasSource: source != nil, context: context)
-        let buffers: [Pass.Argument] = [.value(EffectFrameRecord(context, in: output.pixelFormat, size: material.record.count)), .bytes(Array(material.record), accesses: [])]
-        let pass = EffectLibrary.pass("\(prefix)_\(material.function.name)", textures: [output] + textures, buffers: buffers, constants: [0: .uint32(channels.rawValue)])
-        try EffectLibrary.encode([pass], into: &graph, label: "Effects.\(material.function.name)")
-    }
-
-    private func material(scale: Float, illuminated: Bool, hasSource: Bool, context: EffectContext) -> EffectDraw {
-        let (record, studio) = finish(scale: scale, context: context, illuminated: illuminated)
-        return pattern.shader.draw(record, studio, hasSource, context)
-    }
-
-    private func finish(scale: Float, context: EffectContext, illuminated: Bool = true) -> (record: SurfaceFinishRecord, studio: Data) {
-        let record = lighting.record(
-            layers: pattern.layers, origin: origin, scale: scale, opacity: opacity, seed: seed, reliefStrength: reliefStrength, projectedScale: projectedScale, projection: projection.vector,
-            context: context)
-        return (record, illuminated ? lighting.studio(in: context) : Data())
-    }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialChannels {
     fileprivate func supports(_ format: MTLPixelFormat) -> Bool {

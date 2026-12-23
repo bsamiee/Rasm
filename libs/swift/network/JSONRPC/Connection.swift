@@ -9,11 +9,9 @@ public import Subprocess
 internal import Synchronization
 public import System
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public final class Connection<Method: RawRepresentable<String> & Hashable & Sendable, Failure: Error>: Sendable {
-    // --- [STATE]
-
     private struct State {
         var calls: [JSONValue: Pending] = [:]
         var listeners: [Method: [UInt64: @Sendable (Result<Data, JSONRPCError>) -> Void]] = [:]
@@ -61,8 +59,6 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
         }
     }
 
-    private static var internalError: JSONRPCError.ErrorObject { JSONRPCError.ErrorObject(code: JSONRPCError.ErrorObject.Code.internalError, message: "Internal error") }
-
     private let outgoing = AsyncChannel<Outgoing>()
     private let timeout: Duration
     private let clock: AnyClock<Duration>
@@ -75,6 +71,10 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
     private init(timeout: Duration, clock: some Clock<Duration>, failure: @escaping @Sendable (JSONRPCError) -> Failure) {
         (self.timeout, self.clock, self.failure) = (timeout, AnyClock(clock), failure)
     }
+
+    public var isClosed: Bool { state.withLock { state in state.closed != nil } }
+
+    private static var internalError: JSONRPCError.ErrorObject { JSONRPCError.ErrorObject(code: JSONRPCError.ErrorObject.Code.internalError, message: "Internal error") }
 
     // --- [LIFECYCLE]
 
@@ -106,8 +106,6 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
         }
         return try opened.mapError(failure).get()
     }
-
-    public var isClosed: Bool { state.withLock { state in state.closed != nil } }
 
     public func waitUntilClosed() async -> Failure {
         switch await Result(catching: closed.wait) {
@@ -218,6 +216,8 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
         }
     }
 
+    // --- [NOTIFICATIONS]
+
     public func notify(_ method: Method, params: (some Encodable & Sendable)? = Never?.none) async throws(Failure) {
         let sent = await Result { () async throws(JSONRPCError) in
             let outgoing = try encode(Message<_, Never>(.call(id: nil, method: method.rawValue, params: params)))
@@ -225,8 +225,6 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
         }
         try sent.mapError(failure).get()
     }
-
-    // --- [NOTIFICATIONS]
 
     public func subscribe<Value: Decodable & Sendable>(
         _ method: Method, to _: Value.Type, bufferingPolicy: AsyncStream<Result<Value, Failure>>.Continuation.BufferingPolicy = .unbounded

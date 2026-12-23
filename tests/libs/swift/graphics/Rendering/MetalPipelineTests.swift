@@ -15,14 +15,10 @@ internal import simd
 
 @testable internal import Rendering
 
-// --- [DOUBLES] -------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
-    // --- [STATE]
-
     private let jobs = Mutex<[UnownedJob]>([])
-
-    // --- [EXECUTION]
 
     var pendingCount: Int { jobs.withLock { queue in queue.count } }
 
@@ -42,7 +38,12 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
     }
 }
 
-// --- [SUITES] --------------------------------------------------------------------------
+private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) -> [VectorSegment] {
+    let corners = [SIMD2(x, y), SIMD2(x + width, y), SIMD2(x + width, y + height), SIMD2(x, y + height)]
+    return zip(corners, Array(corners.dropFirst()) + [corners[0]]).map { start, end in .line(start, end) }
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct MetalPipelineUnitTests {
     @Test func packsAndClampsPoint16QuantizedCoordinatesAndCurveFlag() {
@@ -727,11 +728,4 @@ struct MetalPipelineUnitTests {
         let matched = mismatch == nil
         #expect(matched)
     }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) -> [VectorSegment] {
-    let corners = [SIMD2(x, y), SIMD2(x + width, y), SIMD2(x + width, y + height), SIMD2(x, y + height)]
-    return zip(corners, Array(corners.dropFirst()) + [corners[0]]).map { start, end in .line(start, end) }
 }

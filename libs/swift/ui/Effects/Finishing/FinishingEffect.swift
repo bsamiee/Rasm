@@ -28,8 +28,6 @@ internal enum FinishingFunction: String, EffectFunction {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct FinishingGainMap: Equatable, Sendable {
     public enum Channels: Equatable, Sendable {
         case rgb
@@ -87,6 +85,13 @@ public struct FinishingGainMap: Equatable, Sendable {
         return EffectDraw(function, record(weight: weight(at: displayHeadroom)), images: [image])
     }
 
+    func weight(at displayHeadroom: Float) -> Float {
+        let display = displayHeadroom.isNaN ? headroom.lowerBound : simd_clamp(displayHeadroom, headroom.lowerBound, headroom.upperBound)
+        let low = log2(Double(headroom.lowerBound))
+        let high = log2(Double(headroom.upperBound))
+        return Float(simd_clamp((log2(Double(display)) - low) / (high - low), 0, 1))
+    }
+
     public func encodeGain(standard: any MTLTexture, hdr: any MTLTexture, to gain: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
         try gain.validateWrite(inputs: [standard, hdr], device: graph.commandQueue.device)
         let kernel =
@@ -99,13 +104,6 @@ public struct FinishingGainMap: Equatable, Sendable {
 
     public func encode(standard: any MTLTexture, gain: any MTLTexture, displayHeadroom: Float, to output: any MTLTexture, context: EffectContext, into graph: inout PassGraph) throws(RenderingError) {
         try draw(displayHeadroom: displayHeadroom, image: nil).encode(source: standard, destination: output, context: context, into: &graph, image: gain)
-    }
-
-    func weight(at displayHeadroom: Float) -> Float {
-        let display = displayHeadroom.isNaN ? headroom.lowerBound : simd_clamp(displayHeadroom, headroom.lowerBound, headroom.upperBound)
-        let low = log2(Double(headroom.lowerBound))
-        let high = log2(Double(headroom.upperBound))
-        return Float(simd_clamp((log2(Double(display)) - low) / (high - low), 0, 1))
     }
 }
 

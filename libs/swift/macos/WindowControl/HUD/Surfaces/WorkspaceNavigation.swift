@@ -8,7 +8,7 @@ internal import Interface
 internal import SwiftUI
 internal import Tagged
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct StripEdgePeek: Hashable, Sendable {
     let column: UUID
@@ -117,12 +117,11 @@ struct WorkspaceNavigation: Equatable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor final class WorkspaceNavigationController {
+    private static let tabHeight = NSSegmentedControl(labels: [""], trackingMode: .selectOne, target: nil, action: nil).fittingSize.height
+
     private let send: @MainActor (DesktopEvent) -> Void
     private let panel: SurfacePanel<WorkspaceNavigationView?>
-    private static let tabHeight = NSSegmentedControl(labels: [""], trackingMode: .selectOne, target: nil, action: nil).fittingSize.height
 
     init(
         makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() }, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
@@ -159,8 +158,6 @@ struct WorkspaceNavigation: Equatable, Sendable {
         panel.show(at: .frame(display.applying(.quartzToAppKit)))
     }
 
-    func hide() { panel.dismiss(animated: false) }
-
     private static func workspaceBand(for workspaces: [LogicalWorkspaceKey], in bounds: CGRect, excluding controls: [CGRect]) -> CGRect? {
         let measurement = NSPopUpButton(frame: .zero, pullsDown: false)
         measurement.addItems(withTitles: workspaces.map(\.navigationTitle))
@@ -173,30 +170,9 @@ struct WorkspaceNavigation: Equatable, Sendable {
         }
         return bounds.isFiniteNonEmpty && size.isPositiveFinite ? vacancy ?? CGRect(origin: CGPoint(x: bounds.midX - size.width / 2, y: bounds.maxY - size.height), size: size) : nil
     }
+
+    func hide() { panel.dismiss(animated: false) }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension StripWorkspace {
-    func edgePeeks(in bounds: CGRect, gap: Double, parked: Set<WindowID> = []) -> [StripEdgePeek] {
-        let viewport = bounds.size[keyPath: axis.lanes.length]
-        let tracks = columnTracks(viewportWidth: viewport, gap: gap, from: -self.viewport.viewOffset)
-        return zip(columns.indexed(), tracks).compactMap { column, span -> StripEdgePeek? in
-            let edge: DisplayDirection? =
-                switch span.start {
-                case ...(-span.length): axis.lanes.edges.near
-                case viewport...: axis.lanes.edges.far
-                case _ where column.element.members.allSatisfy(parked.contains): span.start + span.length / 2 < viewport / 2 ? axis.lanes.edges.near : axis.lanes.edges.far
-                default: nil
-                }
-            return edge.map { side in StripEdgePeek(column: column.element.id, index: column.index, edge: side) }
-        }
-    }
-}
-
-extension LogicalWorkspaceKey { fileprivate var navigationTitle: String { String(localized: "Workspace \(slot.rawValue)") } }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct WorkspaceNavigationView: View {
     struct Peek: Identifiable, Sendable {
@@ -299,3 +275,24 @@ struct WorkspaceNavigationView: View {
         }.frame(width: size.width, height: size.height).environment(\.layoutDirection, .leftToRight)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension StripWorkspace {
+    func edgePeeks(in bounds: CGRect, gap: Double, parked: Set<WindowID> = []) -> [StripEdgePeek] {
+        let viewport = bounds.size[keyPath: axis.lanes.length]
+        let tracks = columnTracks(viewportWidth: viewport, gap: gap, from: -self.viewport.viewOffset)
+        return zip(columns.indexed(), tracks).compactMap { column, span -> StripEdgePeek? in
+            let edge: DisplayDirection? =
+                switch span.start {
+                case ...(-span.length): axis.lanes.edges.near
+                case viewport...: axis.lanes.edges.far
+                case _ where column.element.members.allSatisfy(parked.contains): span.start + span.length / 2 < viewport / 2 ? axis.lanes.edges.near : axis.lanes.edges.far
+                default: nil
+                }
+            return edge.map { side in StripEdgePeek(column: column.element.id, index: column.index, edge: side) }
+        }
+    }
+}
+
+extension LogicalWorkspaceKey { fileprivate var navigationTitle: String { String(localized: "Workspace \(slot.rawValue)") } }

@@ -19,7 +19,7 @@ internal import UniformTypeIdentifiers
 internal import WindowServer
 internal import os
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct WindowIdentity: Sendable {
     let process: ProcessInstance?
@@ -42,11 +42,7 @@ private struct WindowRead: Sendable {
     let tabs: TabMembership?
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 struct WindowServerSession: Sendable {
-    // --- [STATE]
-
     let connection: ServerConnection
     let parkRegistry: UnmanagedSpaceRegistry
     let wallpaper: WallpaperPaletteService
@@ -103,6 +99,12 @@ struct WindowServerSession: Sendable {
         }
     }
 
+    private func perform(_ action: SystemWindowAction, on windowID: WindowSnapshot.ID, pid: pid_t) async throws(WindowServerError) {
+        try await connection.windowAccess.perform(pid: pid, priority: .medium) { [access = connection.windowAccess] () throws(WindowServerError) in
+            try access.performSystemMenuAction(action, windowID.rawValue, pid)
+        }
+    }
+
     private func request(_ pid: pid_t, _ action: (NSRunningApplication) -> Bool) throws(WindowServerError) {
         let outcome: Result<Void, WindowServerError> =
             NSRunningApplication(processIdentifier: pid).flatMap { app in app.isTerminated ? nil : app }.map { app in action(app) ? .success(()) : .failure(.init(.refused)) }
@@ -110,16 +112,63 @@ struct WindowServerSession: Sendable {
         try outcome.get()
     }
 
-    func refreshNavigation(_ key: LogicalWorkspaceKey, in desktop: DesktopState) async {
-        let projection = WorkspaceNavigation(key, in: desktop)
-        let tint = projection == nil ? nil : await accent(desktop.settings.overlays.accent, on: projection?.display)
-        await hud.refreshNavigation(projection, on: key.surface.displayUUID, accent: tint)
+    func launch(_ target: WorkspaceLaunchTarget, bundleID: String) async throws(WindowControlError) -> ProcessInstance {
+        try await WindowControlError.catching { try await target.launch(fallbackBundleID: bundleID) }
     }
 
-    func presentSwitcherActivationFailure(_ failure: WindowControlError, session: UInt64, on displayID: DisplayFrame.ID?, settings: WindowSettings) async {
-        let clearance = settings.overlays.avoidsOccupiedMenuBar ? await menuBar.refresh() : []
-        await hud.presentSwitcherActivationFailure(failure, session: session, on: displayID, for: settings.policy.flashDuration, clearance: clearance.first { $0.displayID == displayID?.rawValue })
+    func write(
+        _ requests: [FrameWriteRequest], in displays: [DisplayFrame], motion: WindowMotion, proxyStyle: WindowProxyStyle
+    ) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
+        @Sendable func apply(_ requests: [FrameWriteRequest]) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
+            connection.frameWriter.enqueue(requests.span)
+            let report = await connection.frameWriter.flush(in: displays)
+            return (report.outcomes, report.restorationFailures.sorted { lhs, rhs in lhs.key < rhs.key }.map(\.value))
+        }
+        let timing: FrameMotionPolicy =
+            switch motion {
+            case .instant: .instant
+            case .frame(let duration, let interval), .proxy(let duration, let interval, _, _): await FrameMotionPolicy.system(.eased(over: duration, every: interval))
+            }
+        switch (motion, timing) {
+        case (_, .instant), (.instant, _): return await apply(requests)
+        case (.frame, .eased):
+            let transitions: [(request: FrameWriteRequest, path: FrameMotion)] = requests.compactMap { (request: FrameWriteRequest) -> (request: FrameWriteRequest, path: FrameMotion)? in
+                switch request.lane == .ordinary ? connection.window(id: request.windowID, reading: [])?.bounds : nil {
+                case let frame? where frame != request.targetFrame: (request, FrameMotion(from: frame, to: request.targetFrame, policy: timing))
+                case .some, nil: nil
+                }
+            }
+            let animated: Set<CGWindowID> = Set(transitions.map(\.request.windowID))
+            let immediate = await apply(requests.filter { request in !animated.contains(request.windowID) })
+            let cadence = transitions.isEmpty ? FrameMotionPolicy.instant : timing
+            let ticks = cadence.timings(clock: self.clock)
+            let failures: [WindowServerError] = await ticks.prefix(while: { (tick: FrameTiming) in !tick.isFinal }).reduce(into: immediate.failures) {
+                (failures: inout [WindowServerError], tick: FrameTiming) in
+                failures += await apply(
+                    transitions.map { transition in
+                        FrameWriteRequest(
+                            windowID: transition.request.windowID, pid: transition.request.pid, targetFrame: transition.path.interpolated(at: tick.easedProgress), lane: transition.request.lane,
+                            mode: transition.request.mode)
+                    }
+                ).failures
+            }
+            let settled = await apply(transitions.map(\.request))
+            return (immediate.writes.merging(settled.writes) { _, final in final }, failures + settled.failures)
+        case (.proxy(_, _, let mode, let rendering), .eased):
+            let items = requests.compactMap { request -> ProxyAnimationItem? in
+                let source = request.lane == .ordinary ? connection.window(id: request.windowID) : nil
+                return source.map { window in
+                    let proxy = WindowProxyInstanceInput(
+                        bounds: window.bounds.applying(.quartzToAppKit), targetBounds: request.targetFrame.applying(.quartzToAppKit), progress: 0, cornerRadii: window.resolvedCornerRadii,
+                        opacity: window.alpha, pixelBlockSize: proxyStyle.pixelBlockSize, edgePeekExtent: proxyStyle.edgePeekExtent, feather: proxyStyle.feather, shadowPad: proxyStyle.shadowPad)
+                    return ProxyAnimationItem(id: window.id, proxy: proxy, mode: mode, ownerPID: window.ownerPID)
+                }
+            }
+            return await hud.animateProxy(items, policy: timing, rendering: rendering, on: connection) { await apply(requests) }
+        }
     }
+
+    // --- [FOCUS]
 
     func focusedWindow(of pid: pid_t, remaining: (@Sendable () -> Duration)? = nil) async throws(WindowServerError) -> CGWindowID? {
         let worker = try connection.workers.worker(for: pid)
@@ -165,8 +214,6 @@ struct WindowServerSession: Sendable {
         }
     }
 
-    @MainActor private static func isFrontmost(_ pid: pid_t) -> Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
-
     private func confirmFocus(of windowID: CGWindowID, pid: pid_t, policy: DesktopPolicy, clock: some Clock<Duration>) async throws(WindowServerError) {
         try await confirmActivation(policy: policy, clock: clock) { remaining async throws(WindowServerError) -> Bool in
             await Self.isFrontmost(pid) ? (try await focusedWindow(of: pid, remaining: remaining) == windowID ? await Self.isFrontmost(pid) : false) : false
@@ -197,6 +244,10 @@ struct WindowServerSession: Sendable {
         case (true, false): ()
         }
     }
+
+    @MainActor private static func isFrontmost(_ pid: pid_t) -> Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
+
+    // --- [IDENTITIES]
 
     func identities(for records: [WindowRecord], retaining previous: [WindowSnapshot.ID: WindowSnapshot]) async -> [CGWindowID: WindowIdentity] {
         let owners: [CGWindowID: pid_t] = records.keyed(by: \.id).mapValues(\.ownerPID)
@@ -324,6 +375,19 @@ struct WindowServerSession: Sendable {
         }.keys
     }
 
+    // --- [HUD]
+
+    func refreshNavigation(_ key: LogicalWorkspaceKey, in desktop: DesktopState) async {
+        let projection = WorkspaceNavigation(key, in: desktop)
+        let tint = projection == nil ? nil : await accent(desktop.settings.overlays.accent, on: projection?.display)
+        await hud.refreshNavigation(projection, on: key.surface.displayUUID, accent: tint)
+    }
+
+    func presentSwitcherActivationFailure(_ failure: WindowControlError, session: UInt64, on displayID: DisplayFrame.ID?, settings: WindowSettings) async {
+        let clearance = settings.overlays.avoidsOccupiedMenuBar ? await menuBar.refresh() : []
+        await hud.presentSwitcherActivationFailure(failure, session: session, on: displayID, for: settings.policy.flashDuration, clearance: clearance.first { $0.displayID == displayID?.rawValue })
+    }
+
     private func accent(_ source: WindowAccent, on display: DisplayFrame?) async -> PerceptualColor? {
         switch source {
         case .system: return nil
@@ -343,68 +407,6 @@ struct WindowServerSession: Sendable {
                 return nil
             }
         }
-    }
-
-    func write(
-        _ requests: [FrameWriteRequest], in displays: [DisplayFrame], motion: WindowMotion, proxyStyle: WindowProxyStyle
-    ) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
-        @Sendable func apply(_ requests: [FrameWriteRequest]) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
-            connection.frameWriter.enqueue(requests.span)
-            let report = await connection.frameWriter.flush(in: displays)
-            return (report.outcomes, report.restorationFailures.sorted { lhs, rhs in lhs.key < rhs.key }.map(\.value))
-        }
-        let timing: FrameMotionPolicy =
-            switch motion {
-            case .instant: .instant
-            case .frame(let duration, let interval), .proxy(let duration, let interval, _, _): await FrameMotionPolicy.system(.eased(over: duration, every: interval))
-            }
-        switch (motion, timing) {
-        case (_, .instant), (.instant, _): return await apply(requests)
-        case (.frame, .eased):
-            let transitions: [(request: FrameWriteRequest, path: FrameMotion)] = requests.compactMap { (request: FrameWriteRequest) -> (request: FrameWriteRequest, path: FrameMotion)? in
-                switch request.lane == .ordinary ? connection.window(id: request.windowID, reading: [])?.bounds : nil {
-                case let frame? where frame != request.targetFrame: (request, FrameMotion(from: frame, to: request.targetFrame, policy: timing))
-                case .some, nil: nil
-                }
-            }
-            let animated: Set<CGWindowID> = Set(transitions.map(\.request.windowID))
-            let immediate = await apply(requests.filter { request in !animated.contains(request.windowID) })
-            let cadence = transitions.isEmpty ? FrameMotionPolicy.instant : timing
-            let ticks = cadence.timings(clock: self.clock)
-            let failures: [WindowServerError] = await ticks.prefix(while: { (tick: FrameTiming) in !tick.isFinal }).reduce(into: immediate.failures) {
-                (failures: inout [WindowServerError], tick: FrameTiming) in
-                failures += await apply(
-                    transitions.map { transition in
-                        FrameWriteRequest(
-                            windowID: transition.request.windowID, pid: transition.request.pid, targetFrame: transition.path.interpolated(at: tick.easedProgress), lane: transition.request.lane,
-                            mode: transition.request.mode)
-                    }
-                ).failures
-            }
-            let settled = await apply(transitions.map(\.request))
-            return (immediate.writes.merging(settled.writes) { _, final in final }, failures + settled.failures)
-        case (.proxy(_, _, let mode, let rendering), .eased):
-            let items = requests.compactMap { request -> ProxyAnimationItem? in
-                let source = request.lane == .ordinary ? connection.window(id: request.windowID) : nil
-                return source.map { window in
-                    let proxy = WindowProxyInstanceInput(
-                        bounds: window.bounds.applying(.quartzToAppKit), targetBounds: request.targetFrame.applying(.quartzToAppKit), progress: 0, cornerRadii: window.resolvedCornerRadii,
-                        opacity: window.alpha, pixelBlockSize: proxyStyle.pixelBlockSize, edgePeekExtent: proxyStyle.edgePeekExtent, feather: proxyStyle.feather, shadowPad: proxyStyle.shadowPad)
-                    return ProxyAnimationItem(id: window.id, proxy: proxy, mode: mode, ownerPID: window.ownerPID)
-                }
-            }
-            return await hud.animateProxy(items, policy: timing, rendering: rendering, on: connection) { await apply(requests) }
-        }
-    }
-
-    private func perform(_ action: SystemWindowAction, on windowID: WindowSnapshot.ID, pid: pid_t) async throws(WindowServerError) {
-        try await connection.windowAccess.perform(pid: pid, priority: .medium) { [access = connection.windowAccess] () throws(WindowServerError) in
-            try access.performSystemMenuAction(action, windowID.rawValue, pid)
-        }
-    }
-
-    func launch(_ target: WorkspaceLaunchTarget, bundleID: String) async throws(WindowControlError) -> ProcessInstance {
-        try await WindowControlError.catching { try await target.launch(fallbackBundleID: bundleID) }
     }
 }
 

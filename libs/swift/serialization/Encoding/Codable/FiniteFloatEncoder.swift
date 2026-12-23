@@ -1,6 +1,10 @@
 internal import Foundation
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+private protocol FiniteFloatRepresentation { var finiteFloatRepresentation: any Encodable { get } }
+
+extension FiniteFloatRepresentation where Self: BinaryFloatingPoint & Encodable { fileprivate var finiteFloatRepresentation: any Encodable { sanitized(self) } }
 
 public struct FiniteFloatEncoder<Value: Encodable>: Encodable {
     public let value: Value
@@ -23,15 +27,6 @@ public struct FiniteFloatEncoder<Value: Encodable>: Encodable {
 
 extension FiniteFloatEncoder: Sendable where Value: Sendable {}
 
-private protocol FiniteFloatRepresentation { var finiteFloatRepresentation: any Encodable { get } }
-
-extension FiniteFloatRepresentation where Self: BinaryFloatingPoint & Encodable { fileprivate var finiteFloatRepresentation: any Encodable { sanitized(self) } }
-
-extension Double: FiniteFloatRepresentation {}
-extension Float: FiniteFloatRepresentation {}
-
-extension Dictionary: FiniteFloatRepresentation where Key == String, Value: Encodable { fileprivate var finiteFloatRepresentation: any Encodable { mapValues(FiniteFloatEncoder.init) } }
-
 private struct FiniteEncoder: Encoder {
     let base: any Encoder
 
@@ -49,8 +44,8 @@ private struct FiniteKeyedContainer<Key: CodingKey>: KeyedEncodingContainerProto
     var base: KeyedEncodingContainer<Key>
 
     var codingPath: [any CodingKey] { base.codingPath }
-    mutating func encodeNil(forKey key: Key) throws(EncodingError) { try EncodingError.converting(Optional<Never>.none as Any, at: codingPath + [key]) { try base.encodeNil(forKey: key) } }
 
+    mutating func encodeNil(forKey key: Key) throws(EncodingError) { try EncodingError.converting(Optional<Never>.none as Any, at: codingPath + [key]) { try base.encodeNil(forKey: key) } }
     mutating func encode(_ value: Double, forKey key: Key) throws(EncodingError) { try EncodingError.converting(value, at: codingPath + [key]) { try base.encode(sanitized(value), forKey: key) } }
     mutating func encode(_ value: Float, forKey key: Key) throws(EncodingError) { try EncodingError.converting(value, at: codingPath + [key]) { try base.encode(sanitized(value), forKey: key) } }
     mutating func encode(_ value: Int128, forKey key: Key) throws(EncodingError) { try EncodingError.converting(value, at: codingPath + [key]) { try base.encode(value, forKey: key) } }
@@ -108,6 +103,11 @@ private struct FiniteSingleContainer: SingleValueEncodingContainer {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Double: FiniteFloatRepresentation {}
+extension Float: FiniteFloatRepresentation {}
+
+extension Dictionary: FiniteFloatRepresentation where Key == String, Value: Encodable { fileprivate var finiteFloatRepresentation: any Encodable { mapValues(FiniteFloatEncoder.init) } }
 
 private func sanitized<Value: FloatingPoint>(_ value: Value) -> Value { value.isFinite ? value : 0 }
 

@@ -6,7 +6,11 @@ internal import Logging
 internal import OrderedCollections
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let workbenchLogger = Logger(label: "Interface.Workbench")
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct WorkbenchMetrics: Codable, Hashable, Sendable {
     public static let standard = Self()
@@ -101,15 +105,6 @@ struct PanelDescriptor: Sendable {
     }
 }
 
-extension ContainerValues {
-    @Entry var workbenchPanel: PanelDescriptor?
-    @Entry fileprivate var workbenchPaneID: ConcurrencyExtras.AnyHashableSendable?
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-private let workbenchLogger = Logger(label: "Interface.Workbench")
-
 @MainActor final class WorkbenchWindow<Pane> {
     weak var window: NSWindow?
     var neighbor: ((Pane, MoveCommandDirection) -> Pane?)?
@@ -134,26 +129,7 @@ private let workbenchLogger = Logger(label: "Interface.Workbench")
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var workbenchMetrics = WorkbenchMetrics.standard }
-
-extension View {
-    public func panel(
-        _ title: LocalizedStringResource, systemImage: String? = nil, size: PanelSize? = nil, isDirty: Bool = false, isPinned: Bool = false, closePrompt: LocalizedStringResource? = nil,
-        shouldClose: (@MainActor @Sendable () async -> Bool)? = nil
-    ) -> some View {
-        containerValue(\.workbenchPanel, PanelDescriptor(title: title, systemImage: systemImage, size: size, isDirty: isDirty, isPinned: isPinned, closePrompt: closePrompt, shouldClose: shouldClose))
-    }
-
-    public func workbenchMetrics(_ metrics: WorkbenchMetrics) -> some View { environment(\.workbenchMetrics, metrics) }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
-    // --- [CONFIGURATION]
-
     private enum LayoutSource {
         case tree(Binding<SplitTree<Pane>>)
         case state(Binding<WorkbenchWindowState<Pane>>)
@@ -554,4 +530,24 @@ private struct WorkbenchPaneView<Pane: Hashable & Sendable>: View {
                 }
         }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ContainerValues {
+    @Entry var workbenchPanel: PanelDescriptor?
+    @Entry fileprivate var workbenchPaneID: ConcurrencyExtras.AnyHashableSendable?
+}
+
+extension EnvironmentValues { @Entry public var workbenchMetrics = WorkbenchMetrics.standard }
+
+extension View {
+    public func panel(
+        _ title: LocalizedStringResource, systemImage: String? = nil, size: PanelSize? = nil, isDirty: Bool = false, isPinned: Bool = false, closePrompt: LocalizedStringResource? = nil,
+        shouldClose: (@MainActor @Sendable () async -> Bool)? = nil
+    ) -> some View {
+        containerValue(\.workbenchPanel, PanelDescriptor(title: title, systemImage: systemImage, size: size, isDirty: isDirty, isPinned: isPinned, closePrompt: closePrompt, shouldClose: shouldClose))
+    }
+
+    public func workbenchMetrics(_ metrics: WorkbenchMetrics) -> some View { environment(\.workbenchMetrics, metrics) }
 }

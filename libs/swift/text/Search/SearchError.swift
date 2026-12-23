@@ -2,7 +2,7 @@ public import CasePaths
 public import Encoding
 public import Foundation
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SearchError: CustomNSError, EncodableCause, Equatable, LocalizedError {
     public struct Limits: Equatable, Sendable {
@@ -29,8 +29,6 @@ public struct SearchError: CustomNSError, EncodableCause, Equatable, LocalizedEr
         case message
     }
 
-    public static var errorDomain: String { "SearchError" }
-
     public let reason: Reason
     public let subject: String
     public let query: String?
@@ -44,6 +42,8 @@ public struct SearchError: CustomNSError, EncodableCause, Equatable, LocalizedEr
         self.candidates = candidates
         self.limits = limits
     }
+
+    public static var errorDomain: String { "SearchError" }
 
     public var errorDescription: String? {
         let locale = Locale(identifier: "en")

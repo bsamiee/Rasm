@@ -33,8 +33,6 @@ internal enum ColorFunction: String, CaseIterable, EffectFunction {
     var usage: Shader.UsageType { self == .clarity || self == .contour ? .layerEffect : .colorEffect }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public enum ColorGradeEffect: DrawnEffect {
     public struct GradientRamp: Equatable, Sendable {
         fileprivate let stops: UInt32
@@ -98,6 +96,15 @@ public enum ColorGradeEffect: DrawnEffect {
     case vignette(strength: CGFloat = 0.45, roundness: CGFloat = 1, center: UnitPoint = .center, reach: CGFloat = 2.2, color: Color = .black, highlights: CGFloat = 0)
     case threshold(mode: ThresholdMode = .threshold, threshold: CGFloat = 0.5, softness: CGFloat = 0.05, foreground: Color? = nil, background: Color? = nil, contourRadius: CGFloat = 1)
 
+    private static let greenScreen = Color(.sRGB, red: 0, green: 1, blue: 0)
+    private static let thermal: GradientRamp = {
+        let colors: [SIMD3<Double>] = [SIMD3(0.05, 0.08, 0.35), SIMD3(0.10, 0.55, 0.78), SIMD3(0.95, 0.62, 0.12), SIMD3(1, 0.96, 0.85)]
+        return GradientRamp(
+            ColorGradient(
+                stops: colors.enumerated().map { index, encoded in ColorGradient.Stop(color: PerceptualColor(gamut: .sRGB, encoded: encoded), location: Double(index) / Double(colors.count - 1)) },
+                interpolation: .oklab))
+    }()
+
     public static func falseColorThermal(mixAmount: CGFloat = 1, lightness: ClosedRange<Float> = 0...1) -> Self { .gradientMapping(thermal, mixAmount: mixAmount, lightness: lightness) }
 
     public static func gradientMapping(_ gradient: ColorGradient, mixAmount: CGFloat = 1, lightness: ClosedRange<Float> = 0...1) -> Self {
@@ -131,15 +138,6 @@ public enum ColorGradeEffect: DrawnEffect {
         case .exposure, .channelMixer, .wideGamut, .cdlGrade, .colorLUT, .parametricCurves, .rgbCurves, .toneMap, .film, .clarity, .gradientMapping: []
         }
     }
-
-    private static let greenScreen = Color(.sRGB, red: 0, green: 1, blue: 0)
-    private static let thermal: GradientRamp = {
-        let colors: [SIMD3<Double>] = [SIMD3(0.05, 0.08, 0.35), SIMD3(0.10, 0.55, 0.78), SIMD3(0.95, 0.62, 0.12), SIMD3(1, 0.96, 0.85)]
-        return GradientRamp(
-            ColorGradient(
-                stops: colors.enumerated().map { index, encoded in ColorGradient.Stop(color: PerceptualColor(gamut: .sRGB, encoded: encoded), location: Double(index) / Double(colors.count - 1)) },
-                interpolation: .oklab))
-    }()
 
     public func draw(in _: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
         let held: (CGFloat, ClosedRange<CGFloat>) -> Float = { value, range in Float(min(max(value, range.lowerBound), range.upperBound)) }

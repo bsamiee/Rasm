@@ -7,7 +7,7 @@ internal import Testing
 
 @testable internal import Interface
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct DragAndInputTests {
     @Test func dragStateMachineRespectsThresholdAxisLockVelocityAndCancellation() {

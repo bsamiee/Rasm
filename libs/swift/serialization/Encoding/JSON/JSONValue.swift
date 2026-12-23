@@ -1,17 +1,13 @@
 public import Foundation
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum JSONValue: Codable, DecodableWithConfiguration, EncodableWithConfiguration, Hashable, Sendable {
-    // --- [CONFIGURATION]
-
     public struct CodingConfiguration: Equatable, Sendable {
         public var maximumDepth: Int
 
         public init(maximumDepth: Int = 128) { self.maximumDepth = maximumDepth }
     }
-
-    // --- [CASES]
 
     case null
     case bool(Bool)
@@ -21,8 +17,6 @@ public enum JSONValue: Codable, DecodableWithConfiguration, EncodableWithConfigu
     case string(String)
     case array([Self])
     case object([String: Self])
-
-    // --- [CODING]
 
     public init(from decoder: any Decoder) throws(DecodingError) { try self.init(from: decoder, configuration: CodingConfiguration()) }
 

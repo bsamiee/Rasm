@@ -7,6 +7,9 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct WindowLedgerTests {
+
+    // --- [HISTORY]
+
     @Test func preservesInitialFrameAcrossDisplayRetargetingAndUndoRedo() {
         let displayA = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
         let displayB = DisplayFrame(id: 2, bounds: CGRect(x: 1000, y: 0, width: 2000, height: 1000))
@@ -17,15 +20,6 @@ struct WindowLedgerTests {
         expectNoDifference(undone.frame, CGRect(x: 100, y: 100, width: 400, height: 500))
         let redone = undone.ledger.redo(for: 7)
         expectNoDifference(redone.frame, CGRect(x: 0, y: 0, width: 500, height: 1000))
-    }
-
-    @Test func evictsOverlappingStash() {
-        let displayA = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
-        let stash = StashLedger<Int>().stashing(1, edge: .left, restoredFrame: CGRect(x: 0, y: 0, width: 400, height: 400), on: displayA, peekSize: 24).ledger.stashing(
-            2, edge: .left, restoredFrame: CGRect(x: 0, y: 100, width: 400, height: 400), on: displayA, peekSize: 24
-        ).ledger
-        expectNoDifference(Set(stash.entries.keys), [2])
-        expectNoDifference(stash.stashedFrame(for: 2, in: displayA.bounds), CGRect(x: -376, y: 100, width: 400, height: 400))
     }
 
     @Test func historyDiscardsOldestUndoWhenPolicyCapacityIsReached() {
@@ -42,6 +36,17 @@ struct WindowLedgerTests {
         expectNoDifference(second.frame, b)
         expectNoDifference(second.ledger.undo(for: 7).frame, nil)
         expectNoDifference(second.ledger.initialFrame(for: 7, mappedTo: display), a)
+    }
+
+    // --- [STASHING]
+
+    @Test func evictsOverlappingStash() {
+        let displayA = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+        let stash = StashLedger<Int>().stashing(1, edge: .left, restoredFrame: CGRect(x: 0, y: 0, width: 400, height: 400), on: displayA, peekSize: 24).ledger.stashing(
+            2, edge: .left, restoredFrame: CGRect(x: 0, y: 100, width: 400, height: 400), on: displayA, peekSize: 24
+        ).ledger
+        expectNoDifference(Set(stash.entries.keys), [2])
+        expectNoDifference(stash.stashedFrame(for: 2, in: displayA.bounds), CGRect(x: -376, y: 100, width: 400, height: 400))
     }
 
     private static let edgeGapCases: [(DisplayDirection, CGRect, CGRect, CGRect)] = [
@@ -131,6 +136,8 @@ struct WindowLedgerTests {
         expectNoDifference(rehidden.unstashing(1).restoredFrame, restored)
         expectNoDifference(rehidden.settingRevealed(true, for: 9), rehidden)
     }
+
+    // --- [CYCLES]
 
     @Test func cycleContinuesLongerChordProgressButRestartsAfterDifferentOrigin() {
         let key = CycleKey(windowID: 1, cycleID: "longer")

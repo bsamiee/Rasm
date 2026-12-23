@@ -5,7 +5,7 @@ internal import Testing
 
 @testable internal import Interface
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct ScrollingTests {
     @Test func wheelSequenceTracksDirectHandoffMomentumAndCancellation() {

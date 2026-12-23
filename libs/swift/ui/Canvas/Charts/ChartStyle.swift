@@ -4,20 +4,7 @@ internal import Interface
 internal import OrderedCollections
 public import SwiftUI
 
-extension ChartSeriesStyle.Symbol {
-    internal var shape: BasicChartSymbolShape {
-        switch self {
-        case .circle: .circle
-        case .square: .square
-        case .diamond: .diamond
-        case .triangle: .triangle
-        case .cross: .cross
-        case .plus: .plus
-        }
-    }
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ChartSeriesStyle: Equatable, Hashable, Sendable {
     public enum Symbol: Equatable, Hashable, CaseIterable, Sendable {
@@ -42,6 +29,19 @@ public struct ChartSeriesStyle: Equatable, Hashable, Sendable {
             return valid.isEmpty ? nil : valid
         }
         self.symbol = symbol
+    }
+}
+
+extension ChartSeriesStyle.Symbol {
+    internal var shape: BasicChartSymbolShape {
+        switch self {
+        case .circle: .circle
+        case .square: .square
+        case .diamond: .diamond
+        case .triangle: .triangle
+        case .cross: .cross
+        case .plus: .plus
+        }
     }
 }
 
@@ -95,14 +95,6 @@ public struct ChartStyle: Equatable, Hashable, Sendable {
         self.heatmap = heatmap
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var chartStyle: ChartStyle = .standard }
-
-extension View { public func chartStyle(_ style: ChartStyle) -> some View { environment(\.chartStyle, style) } }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
     @Environment(\.chartStyle) private var chartStyle
@@ -183,6 +175,12 @@ struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var chartStyle: ChartStyle = .standard }
+
+extension View { public func chartStyle(_ style: ChartStyle) -> some View { environment(\.chartStyle, style) } }
 
 extension View {
     public func chartAppearance<Series: Plottable & Hashable>(series: [Series], colors: [Series: Color] = [:], showsAxes: Bool = true) -> some View {

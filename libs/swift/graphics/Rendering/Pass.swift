@@ -4,7 +4,7 @@ public import Foundation
 public import MetalFX
 internal import Synchronization
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 final class FrameHistory: Sendable {
     private struct State {
@@ -46,13 +46,13 @@ public struct Frame: Sendable {
     public let time: Double
     private let history: FrameHistory
 
-    public var size: MTLSize { MTLSize(width: target.width, height: target.height, depth: target.depth) }
-
     init(target: any MTLTexture, time: Double, history: FrameHistory) {
         self.target = target
         self.time = time
         self.history = history
     }
+
+    public var size: MTLSize { MTLSize(width: target.width, height: target.height, depth: target.depth) }
 
     public func texture(like template: (any MTLTexture)? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]) throws(RenderingError) -> any MTLTexture {
         try Self.makeTexture(like: template ?? target, usage: usage)
@@ -79,24 +79,6 @@ public struct Frame: Sendable {
 }
 
 public struct Pass: Sendable {
-    package static func bindings(_ textures: [(any MTLTexture)?] = [], buffers: [Argument?] = []) -> [Binding: Argument] {
-        let inputs = textures.enumerated().lazy.map { index, texture in (Binding.texture(index), Argument.texture(texture)) }
-        let arguments = buffers.enumerated().lazy.compactMap { index, argument in
-            argument.map { value in
-                let slot: Binding =
-                    switch value {
-                    case .accelerationStructure: .accelerationStructure(index)
-                    case .visibleFunctionTable: .visibleFunctionTable(index)
-                    case .intersectionFunctionTable: .intersectionFunctionTable(index)
-                    case .tensor: .tensor(index)
-                    default: .buffer(index)
-                    }
-                return (slot, value)
-            }
-        }
-        return Dictionary(uniqueKeysWithValues: chain(inputs, arguments))
-    }
-
     public enum Library: Sendable {
         case rendering
         case bundle(Bundle)
@@ -124,6 +106,15 @@ public struct Pass: Sendable {
 
         public static func texture(_ texture: (any MTLTexture)?) -> Self { .textures([texture]) }
 
+        var references: (accesses: [PassResourceUsage]?, samplers: [any MTLSamplerState]) {
+            switch self {
+            case .buffer(_, _, let accesses, let samplers), .bytes(_, let accesses, let samplers): (accesses, samplers)
+            case .intersectionFunctionTable(_, let accesses, let samplers): (accesses, samplers)
+            case .accelerationStructure(_, let accesses): (accesses, [])
+            default: (nil, [])
+            }
+        }
+
         func usages(for access: ResourceAccess) -> [PassResourceUsage] {
             switch self {
             case .textures(let textures): textures.compactMap { $0.map { PassResourceUsage(resource: $0, access: access) } }
@@ -133,15 +124,6 @@ public struct Pass: Sendable {
             case .visibleFunctionTable(let table): [PassResourceUsage(resource: table, access: access)]
             case .intersectionFunctionTable(let table, _, _): [PassResourceUsage(resource: table, access: access)]
             case .sampler, .threadgroupMemory, .bytes: []
-            }
-        }
-
-        var references: (accesses: [PassResourceUsage]?, samplers: [any MTLSamplerState]) {
-            switch self {
-            case .buffer(_, _, let accesses, let samplers), .bytes(_, let accesses, let samplers): (accesses, samplers)
-            case .intersectionFunctionTable(_, let accesses, let samplers): (accesses, samplers)
-            case .accelerationStructure(_, let accesses): (accesses, [])
-            default: (nil, [])
             }
         }
 
@@ -371,6 +353,24 @@ public struct Pass: Sendable {
     ) -> Self {
         let usages = reads.map { PassResourceUsage(resource: $0, access: .read(stages: stages)) } + writes.map { PassResourceUsage(resource: $0, access: .write(stages: stages)) }
         return Self(.native(label: label, usages: usages, body: body))
+    }
+
+    package static func bindings(_ textures: [(any MTLTexture)?] = [], buffers: [Argument?] = []) -> [Binding: Argument] {
+        let inputs = textures.enumerated().lazy.map { index, texture in (Binding.texture(index), Argument.texture(texture)) }
+        let arguments = buffers.enumerated().lazy.compactMap { index, argument in
+            argument.map { value in
+                let slot: Binding =
+                    switch value {
+                    case .accelerationStructure: .accelerationStructure(index)
+                    case .visibleFunctionTable: .visibleFunctionTable(index)
+                    case .intersectionFunctionTable: .intersectionFunctionTable(index)
+                    case .tensor: .tensor(index)
+                    default: .buffer(index)
+                    }
+                return (slot, value)
+            }
+        }
+        return Dictionary(uniqueKeysWithValues: chain(inputs, arguments))
     }
 }
 

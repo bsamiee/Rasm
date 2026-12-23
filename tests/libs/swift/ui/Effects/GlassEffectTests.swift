@@ -5,7 +5,7 @@ import Testing
 
 @testable import Effects
 
-// --- [SUITE] ---------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.tags(.metal), .metal4) struct GlassEffectTests {
     private static let clearTransmission = GlassEffect.Transmission(transmittance: SIMD3(repeating: 1), recessOpacity: 0)

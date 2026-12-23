@@ -5,7 +5,7 @@ internal import Interface
 internal import Keyboard
 internal import Testing
 
-// --- [DOUBLES] -------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 @MainActor private final class RecordedCursor {
     enum Operation: Equatable {
@@ -30,7 +30,7 @@ internal import Testing
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor struct LockTests {
     @Test func lockDiscardsPreexistingMotionDeliversEachFrameOnceAndBalancesCursorOwnership() {

@@ -18,7 +18,7 @@ internal import System
 internal import Tracing
 internal import os
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @Observable final class AccountStore {
     private struct Records: Codable {
@@ -72,8 +72,6 @@ internal import os
         let provider: Provider
         let client: any ProviderClient
     }
-
-    // --- [STATE]
 
     private(set) var accounts: IdentifiedArrayOf<AccountModel> = []
     private(set) var authentication: AuthenticationPresentation?
@@ -135,7 +133,120 @@ internal import os
         }
     }
 
-    // --- [OPERATIONS]
+    // --- [LIFECYCLE]
+
+    func start() {
+        switch (root, lifecycle) {
+        case (nil, .starting): root = Task(name: "Accounts") { await run() }
+        default: break
+        }
+    }
+
+    private func run() async {
+        load()
+        switch storageState {
+        case .available where !Task.isCancelled:
+            await reconcile()
+            await readActiveAccounts()
+        default: return
+        }
+        switch lifecycle {
+        case .starting where !Task.isCancelled: lifecycle = .ready
+        default: return
+        }
+        await updateHost { host in host.displayIsAwake = CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
+        await withDiscardingTaskGroup { group in
+            group.addTask(name: "Save") { await self.saves.stream.forEach { _ in await self.save() } }
+            group.addTask(name: "Network") { await self.observeNetwork() }
+            group.addTask(name: "Display sleep") { await self.observeDisplay(NSWorkspace.screensDidSleepNotification, isAwake: false) }
+            group.addTask(name: "Display wake") { await self.observeDisplay(NSWorkspace.screensDidWakeNotification, isAwake: true) }
+            group.addTask(name: "Refresh schedule") { await self.schedule() }
+            Provider.allCases.forEach { provider in
+                group.addTask(name: "\(provider.name) active store") {
+                    await self.observe("active store", of: provider, { client async throws(AccountError) in try await client.activeLoginChanges() }, self.readActiveLocked)
+                }
+                group.addTask(name: "\(provider.name) switch conditions") {
+                    await self.observe("switch conditions", of: provider, { client async throws(AccountError) in await client.switchConditionChanges() }, self.checkSwitchLocked)
+                }
+            }
+        }
+    }
+
+    private func reconcile() async {
+        let current = locations.accountsDirectory
+        let previous = recordedDirectory?.filePath == current.filePath ? nil : recordedDirectory
+        switch previous {
+        case let moved?:
+            logger.notice("accounts directory moved", metadata: ["from": "\(moved.path(percentEncoded: false), privacy: .private)", "to": "\(current.path(percentEncoded: false), privacy: .private)"])
+        case nil: break
+        }
+        let reconciled = await Provider.allCases.concurrentMap { provider in
+            await self.withTurn(provider) { turn in
+                let reconciled = await turn.client.reconcile(self.models(provider).map(\.account), movedFrom: previous)
+                await self.checkSwitchLocked(turn)
+                return reconciled
+            } ?? false
+        }.allSatisfy(\.self)
+        switch reconciled ? current : nil {
+        case let directory? where directory != recordedDirectory:
+            recordedDirectory = directory
+            saves.continuation.yield()
+        case .some, nil: break
+        }
+        await deleteOrphans()
+    }
+
+    private func deleteOrphans() async {
+        do throws(AccountError) {
+            let directory = locations.accountsDirectory
+            let entries =
+                try AccountError.catching(as: AccountError.Reason.file) { () throws(FileError) in
+                    try FileError.ifPresent(directory) { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: []) }
+                } ?? []
+            let orphans = Set(entries.compactMap { UUID(uuidString: $0.lastPathComponent) }).subtracting(accounts.map(\.id))
+            try await orphans.async.forEach { id async throws(AccountError) in
+                let released = await Provider.allCases.concurrentMap { provider in
+                    await self.withTurn(provider) { turn in
+                        do throws(AccountError) {
+                            try await turn.client.releaseStore(id: id)
+                            return true
+                        } catch {
+                            self.logger.error("orphan private store delete failed", error: error, metadata: provider.metadata(id))
+                            return false
+                        }
+                    } ?? false
+                }.allSatisfy(\.self)
+                switch released ? locations.accountDirectory(id) : nil {
+                case let orphan?: try orphan.remove()
+                case nil: break
+                }
+            }
+        } catch { logger.error("orphan account reconciliation failed", error: error) }
+    }
+
+    func stop() async {
+        switch lifecycle {
+        case .starting, .ready: lifecycle = .stopping
+        case .stopping: return
+        }
+        logger.notice("stopping account work")
+        let tasks = [root, menuRead, authenticationTask].compactMap(\.self) + accounts.compactMap(\.running?.task)
+        tasks.forEach { $0.cancel() }
+        switch await Task.withTimeout(
+            .seconds(5),
+            { () async -> Void in
+                await withDiscardingTaskGroup { group in tasks.forEach { task in group.addTask { await task.value } } }
+                _ = await Provider.allCases.concurrentMap { provider in await self.client(for: provider).shutdown() }
+            })
+        {
+        case .some: break
+        case nil: logger.error("account work stop exceeded deadline", error: Errno.timedOut)
+        }
+        await save()
+        logger.notice("stopped account work")
+    }
+
+    // --- [EXECUTION]
 
     @discardableResult private func withTurn<Value>(_ provider: Provider, _ work: @MainActor (ProviderTurn) async -> Value) async -> Value? {
         switch lifecycle {
@@ -209,6 +320,8 @@ internal import os
         return task
     }
 
+    // --- [ACTIVE_ACCOUNTS]
+
     func activate(_ id: UUID) {
         switch accounts[id: id] {
         case let model? where canActivate(model):
@@ -257,28 +370,71 @@ internal import os
         return value
     }
 
-    func remove(_ id: UUID) {
-        switch accounts[id: id] {
-        case let model? where canRemove(model):
-            launch(.remove, id: id, provider: model.provider, model: model) { [self] _ in
-                await withUrgentTurn(model.provider, for: model) { turn in
-                    await readActiveLocked(turn)
-                    do throws(AccountError) {
-                        try AccountError.catching { try Task.checkCancellation() }
-                        try await turn.client.signOut(model.account, from: model.loginStore)
-                        try await withTaskCancellationShield { () async throws(AccountError) in try await deletePrivateStore(id, provider: turn.provider) }
-                        accounts[id: id] = nil
-                        switch authentication?.id {
-                        case id: dismissAuthentication()
-                        default: break
-                        }
-                        saves.continuation.yield()
-                        logger.notice("removed account", metadata: model.account.metadata())
-                    } catch { record(error, of: .remove, for: model) }
-                    await withTaskCancellationShield { await readActiveLocked(turn) }
+    private func readActiveAccounts() async {
+        await withDiscardingTaskGroup { group in
+            Provider.allCases.forEach { provider in group.addTask(name: "\(provider.name) active account") { await self.withTurn(provider) { turn in await self.readActiveLocked(turn) } } }
+        }
+    }
+
+    private func readActiveLocked(_ turn: ProviderTurn) async {
+        do throws(AccountError) {
+            let previous = active(turn.provider)
+            let login = try await turn.client.activeLogin(replacing: previous?.account)
+            let selected = try login.map { login throws(AccountError) in
+                let model = matching(login.identity, provider: turn.provider) ?? register(login.identity, provider: turn.provider)
+                let known = model.identity
+                try model.update(login.identity)
+                switch model.identity {
+                case known: break
+                default: saves.continuation.yield()
                 }
+                return model
             }
-        default: break
+            select(selected, provider: turn.provider)
+            unreadProviders.remove(turn.provider)
+            switch (selected, login?.signIn) {
+            case (let selected?, let cause?): record(AccountError(.signInRequired(turn.provider, cause)), of: .refresh, for: selected)
+            case (let selected?, nil) where selected.signIn != nil && login?.isNew == true: launchUsage(selected)
+            default: break
+            }
+            [previous].compactMap(\.self).filter { previous in previous !== selected }.forEach(launchUsage)
+            refresh([previous, selected].compactMap(\.self))
+        } catch {
+            switch error.cause.reason {
+            case .cancelled: break
+            default:
+                unreadProviders.insert(turn.provider)
+                logger.error("active account read failed", error: error, metadata: ["provider": "\(turn.provider.name, privacy: .public)"])
+            }
+        }
+    }
+
+    private func register(_ identity: AccountIdentity, provider: Provider, id: UUID = UUID()) -> AccountModel {
+        let model = AccountModel(account: Account(id: id, provider: provider, identity: identity), usage: .unavailable)
+        accounts = inserting(model)
+        saves.continuation.yield()
+        logger.notice("registered account", metadata: model.account.metadata())
+        return model
+    }
+
+    private func select(_ selected: AccountModel?, provider: Provider) {
+        let previous = active(provider)
+        switch selected {
+        case _ where previous === selected: break
+        default:
+            previous?.isActive = false
+            selected?.isActive = true
+            logger.notice("active account changed", metadata: selected?.account.metadata() ?? ["provider": "\(provider.name, privacy: .public)"])
+        }
+    }
+
+    private func checkSwitchLocked(_ turn: ProviderTurn) async {
+        switch models(turn.provider).first {
+        case .some:
+            do throws(AccountError) { try await turn.client.checkSwitch() } catch {
+                logger.error("switch check failed", error: error, metadata: ["provider": "\(turn.provider.name, privacy: .public)"])
+            }
+        case nil: break
         }
     }
 
@@ -397,85 +553,35 @@ internal import os
         }
     }
 
-    // --- [ACTIVE_ACCOUNTS]
-
-    private func readActiveAccounts() async {
-        await withDiscardingTaskGroup { group in
-            Provider.allCases.forEach { provider in group.addTask(name: "\(provider.name) active account") { await self.withTurn(provider) { turn in await self.readActiveLocked(turn) } } }
-        }
-    }
-
-    private func inserting(_ model: AccountModel) -> IdentifiedArrayOf<AccountModel> {
-        var next = accounts
-        switch next[id: model.id] {
-        case .some: next[id: model.id] = model
-        case nil:
-            let position = accounts.lastIndex { $0.provider == model.provider }.map(accounts.index(after:)) ?? accounts.endIndex
-            next.insert(model, at: position)
-        }
-        return next
-    }
-
-    private func register(_ identity: AccountIdentity, provider: Provider, id: UUID = UUID()) -> AccountModel {
-        let model = AccountModel(account: Account(id: id, provider: provider, identity: identity), usage: .unavailable)
-        accounts = inserting(model)
-        saves.continuation.yield()
-        logger.notice("registered account", metadata: model.account.metadata())
-        return model
-    }
-
-    private func select(_ selected: AccountModel?, provider: Provider) {
-        let previous = active(provider)
-        switch selected {
-        case _ where previous === selected: break
-        default:
-            previous?.isActive = false
-            selected?.isActive = true
-            logger.notice("active account changed", metadata: selected?.account.metadata() ?? ["provider": "\(provider.name, privacy: .public)"])
-        }
-    }
-
-    private func readActiveLocked(_ turn: ProviderTurn) async {
-        do throws(AccountError) {
-            let previous = active(turn.provider)
-            let login = try await turn.client.activeLogin(replacing: previous?.account)
-            let selected = try login.map { login throws(AccountError) in
-                let model = matching(login.identity, provider: turn.provider) ?? register(login.identity, provider: turn.provider)
-                let known = model.identity
-                try model.update(login.identity)
-                switch model.identity {
-                case known: break
-                default: saves.continuation.yield()
+    func remove(_ id: UUID) {
+        switch accounts[id: id] {
+        case let model? where canRemove(model):
+            launch(.remove, id: id, provider: model.provider, model: model) { [self] _ in
+                await withUrgentTurn(model.provider, for: model) { turn in
+                    await readActiveLocked(turn)
+                    do throws(AccountError) {
+                        try AccountError.catching { try Task.checkCancellation() }
+                        try await turn.client.signOut(model.account, from: model.loginStore)
+                        try await withTaskCancellationShield { () async throws(AccountError) in try await deletePrivateStore(id, provider: turn.provider) }
+                        accounts[id: id] = nil
+                        switch authentication?.id {
+                        case id: dismissAuthentication()
+                        default: break
+                        }
+                        saves.continuation.yield()
+                        logger.notice("removed account", metadata: model.account.metadata())
+                    } catch { record(error, of: .remove, for: model) }
+                    await withTaskCancellationShield { await readActiveLocked(turn) }
                 }
-                return model
             }
-            select(selected, provider: turn.provider)
-            unreadProviders.remove(turn.provider)
-            switch (selected, login?.signIn) {
-            case (let selected?, let cause?): record(AccountError(.signInRequired(turn.provider, cause)), of: .refresh, for: selected)
-            case (let selected?, nil) where selected.signIn != nil && login?.isNew == true: launchUsage(selected)
-            default: break
-            }
-            [previous].compactMap(\.self).filter { previous in previous !== selected }.forEach(launchUsage)
-            refresh([previous, selected].compactMap(\.self))
-        } catch {
-            switch error.cause.reason {
-            case .cancelled: break
-            default:
-                unreadProviders.insert(turn.provider)
-                logger.error("active account read failed", error: error, metadata: ["provider": "\(turn.provider.name, privacy: .public)"])
-            }
+        default: break
         }
     }
 
-    private func checkSwitchLocked(_ turn: ProviderTurn) async {
-        switch models(turn.provider).first {
-        case .some:
-            do throws(AccountError) { try await turn.client.checkSwitch() } catch {
-                logger.error("switch check failed", error: error, metadata: ["provider": "\(turn.provider.name, privacy: .public)"])
-            }
-        case nil: break
-        }
+    private func deletePrivateStore(_ id: UUID, provider: Provider) async throws(AccountError) {
+        try await client(for: provider).releaseStore(id: id)
+        try locations.accountDirectory(id).remove()
+        logger.info("deleted private store", metadata: provider.metadata(id))
     }
 
     // --- [USAGE]
@@ -617,12 +723,6 @@ internal import os
 
     private func schedule() async { await AsyncStream(unfolding: { await self.nextRefresh() }).filter { $0 == .due }.forEach { _ in await readAccounts() } }
 
-    private var refreshDelay: Duration? {
-        let now = Date.now
-        let reset = accounts.lazy.compactMap(\.usage.usage?.nextReset).filter { $0 > now }.min().map { date in Duration.seconds(date.timeIntervalSince(now) + 1) }
-        return host.canRefresh && !accounts.isEmpty ? [menuVisibility.refreshSpacing, reset].compactMap(\.self).min() : nil
-    }
-
     private func nextRefresh() async -> RefreshTick? {
         let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         refreshWake = wake
@@ -635,6 +735,25 @@ internal import os
         return Task.isCancelled ? nil : woke == nil ? .due : .rescheduled
     }
 
+    private var refreshDelay: Duration? {
+        let now = Date.now
+        let reset = accounts.lazy.compactMap(\.usage.usage?.nextReset).filter { $0 > now }.min().map { date in Duration.seconds(date.timeIntervalSince(now) + 1) }
+        return host.canRefresh && !accounts.isEmpty ? [menuVisibility.refreshSpacing, reset].compactMap(\.self).min() : nil
+    }
+
+    // --- [ARRANGEMENT]
+
+    private func inserting(_ model: AccountModel) -> IdentifiedArrayOf<AccountModel> {
+        var next = accounts
+        switch next[id: model.id] {
+        case .some: next[id: model.id] = model
+        case nil:
+            let position = accounts.lastIndex { $0.provider == model.provider }.map(accounts.index(after:)) ?? accounts.endIndex
+            next.insert(model, at: position)
+        }
+        return next
+    }
+
     func moveAccounts(_ difference: ReorderDifference<UUID, ReorderableSingleCollectionIdentifier>) {
         switch (lifecycle, difference.move(in: accounts.ids)) {
         case (.ready, let plan?):
@@ -642,12 +761,6 @@ internal import os
             saves.continuation.yield()
         default: break
         }
-    }
-
-    func neighbor(of model: AccountModel, toward edge: VerticalEdge) -> AccountModel? {
-        let peers = models(model.provider)
-        let position = peers.firstIndex { $0 === model }.map { index in edge == .top ? index - 1 : index + 1 }
-        return canReorderAccounts ? position.flatMap { index in peers.indices.contains(index) ? peers[index] : nil } : nil
     }
 
     func moveAccount(_ model: AccountModel, toward edge: VerticalEdge) {
@@ -660,117 +773,10 @@ internal import os
         }
     }
 
-    // --- [LIFECYCLE]
-
-    func start() {
-        switch (root, lifecycle) {
-        case (nil, .starting): root = Task(name: "Accounts") { await run() }
-        default: break
-        }
-    }
-
-    private func run() async {
-        load()
-        switch storageState {
-        case .available where !Task.isCancelled:
-            await reconcile()
-            await readActiveAccounts()
-        default: return
-        }
-        switch lifecycle {
-        case .starting where !Task.isCancelled: lifecycle = .ready
-        default: return
-        }
-        await updateHost { host in host.displayIsAwake = CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
-        await withDiscardingTaskGroup { group in
-            group.addTask(name: "Save") { await self.saves.stream.forEach { _ in await self.save() } }
-            group.addTask(name: "Network") { await self.observeNetwork() }
-            group.addTask(name: "Display sleep") { await self.observeDisplay(NSWorkspace.screensDidSleepNotification, isAwake: false) }
-            group.addTask(name: "Display wake") { await self.observeDisplay(NSWorkspace.screensDidWakeNotification, isAwake: true) }
-            group.addTask(name: "Refresh schedule") { await self.schedule() }
-            Provider.allCases.forEach { provider in
-                group.addTask(name: "\(provider.name) active store") {
-                    await self.observe("active store", of: provider, { client async throws(AccountError) in try await client.activeLoginChanges() }, self.readActiveLocked)
-                }
-                group.addTask(name: "\(provider.name) switch conditions") {
-                    await self.observe("switch conditions", of: provider, { client async throws(AccountError) in await client.switchConditionChanges() }, self.checkSwitchLocked)
-                }
-            }
-        }
-    }
-
-    func stop() async {
-        switch lifecycle {
-        case .starting, .ready: lifecycle = .stopping
-        case .stopping: return
-        }
-        logger.notice("stopping account work")
-        let tasks = [root, menuRead, authenticationTask].compactMap(\.self) + accounts.compactMap(\.running?.task)
-        tasks.forEach { $0.cancel() }
-        switch await Task.withTimeout(
-            .seconds(5),
-            { () async -> Void in
-                await withDiscardingTaskGroup { group in tasks.forEach { task in group.addTask { await task.value } } }
-                _ = await Provider.allCases.concurrentMap { provider in await self.client(for: provider).shutdown() }
-            })
-        {
-        case .some: break
-        case nil: logger.error("account work stop exceeded deadline", error: Errno.timedOut)
-        }
-        await save()
-        logger.notice("stopped account work")
-    }
-
-    private func reconcile() async {
-        let current = locations.accountsDirectory
-        let previous = recordedDirectory?.filePath == current.filePath ? nil : recordedDirectory
-        switch previous {
-        case let moved?:
-            logger.notice("accounts directory moved", metadata: ["from": "\(moved.path(percentEncoded: false), privacy: .private)", "to": "\(current.path(percentEncoded: false), privacy: .private)"])
-        case nil: break
-        }
-        let reconciled = await Provider.allCases.concurrentMap { provider in
-            await self.withTurn(provider) { turn in
-                let reconciled = await turn.client.reconcile(self.models(provider).map(\.account), movedFrom: previous)
-                await self.checkSwitchLocked(turn)
-                return reconciled
-            } ?? false
-        }.allSatisfy(\.self)
-        switch reconciled ? current : nil {
-        case let directory? where directory != recordedDirectory:
-            recordedDirectory = directory
-            saves.continuation.yield()
-        case .some, nil: break
-        }
-        await deleteOrphans()
-    }
-
-    private func deleteOrphans() async {
-        do throws(AccountError) {
-            let directory = locations.accountsDirectory
-            let entries =
-                try AccountError.catching(as: AccountError.Reason.file) { () throws(FileError) in
-                    try FileError.ifPresent(directory) { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: []) }
-                } ?? []
-            let orphans = Set(entries.compactMap { UUID(uuidString: $0.lastPathComponent) }).subtracting(accounts.map(\.id))
-            try await orphans.async.forEach { id async throws(AccountError) in
-                let released = await Provider.allCases.concurrentMap { provider in
-                    await self.withTurn(provider) { turn in
-                        do throws(AccountError) {
-                            try await turn.client.releaseStore(id: id)
-                            return true
-                        } catch {
-                            self.logger.error("orphan private store delete failed", error: error, metadata: provider.metadata(id))
-                            return false
-                        }
-                    } ?? false
-                }.allSatisfy(\.self)
-                switch released ? locations.accountDirectory(id) : nil {
-                case let orphan?: try orphan.remove()
-                case nil: break
-                }
-            }
-        } catch { logger.error("orphan account reconciliation failed", error: error) }
+    func neighbor(of model: AccountModel, toward edge: VerticalEdge) -> AccountModel? {
+        let peers = models(model.provider)
+        let position = peers.firstIndex { $0 === model }.map { index in edge == .top ? index - 1 : index + 1 }
+        return canReorderAccounts ? position.flatMap { index in peers.indices.contains(index) ? peers[index] : nil } : nil
     }
 
     // --- [PERSISTENCE]
@@ -823,12 +829,6 @@ internal import os
                 }
             }
         }
-    }
-
-    private func deletePrivateStore(_ id: UUID, provider: Provider) async throws(AccountError) {
-        try await client(for: provider).releaseStore(id: id)
-        try locations.accountDirectory(id).remove()
-        logger.info("deleted private store", metadata: provider.metadata(id))
     }
 
     // --- [FAILURES]

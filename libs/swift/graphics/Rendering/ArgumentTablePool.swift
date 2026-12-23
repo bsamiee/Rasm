@@ -15,8 +15,6 @@ public enum BufferBinding: Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public struct ArgumentTablePool: ~Copyable, Sendable {
     private struct Bucket {
         var tables: [any MTL4ArgumentTable] = []

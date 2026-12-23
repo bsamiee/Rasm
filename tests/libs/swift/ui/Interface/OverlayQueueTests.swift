@@ -6,7 +6,7 @@ internal import Testing
 
 @testable import Interface
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor @Test func requiredReplacementFailsWhenTargetIsAbsent() {
     let controller = OverlayController(panelHost: .headless())

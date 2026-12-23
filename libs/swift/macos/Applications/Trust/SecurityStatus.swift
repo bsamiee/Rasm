@@ -2,7 +2,7 @@ public import Encoding
 public import Foundation
 internal import Security
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @ErrorStorage(OSStatus.self, domain: NSOSStatusErrorDomain) public struct SecurityStatus: StatusCode { public var name: String { (SecCopyErrorMessageString(code, nil) as String?) ?? String(code) } }
 

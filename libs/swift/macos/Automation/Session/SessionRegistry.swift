@@ -19,14 +19,12 @@ internal import Synchronization
 internal import System
 internal import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ApplicationIdentity: Codable, Hashable, Sendable {
     let process: ProcessInstance
 
     init(_ process: ProcessInstance) { self.process = process }
-
-    public var processIdentifier: Int32 { process.pid }
 
     public init(from decoder: any Decoder) throws(DecodingError) {
         let process = try DecodingError.converting(at: decoder.codingPath) { try ProcessInstance(from: decoder) }
@@ -36,10 +34,10 @@ public struct ApplicationIdentity: Codable, Hashable, Sendable {
         }
     }
 
+    public var processIdentifier: Int32 { process.pid }
+
     public func encode(to encoder: any Encoder) throws(EncodingError) { try EncodingError.converting(self, at: encoder.codingPath) { try process.encode(to: encoder) } }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 struct ScriptingDictionaries: Sendable {
     private let cache = DictionaryCache(
@@ -55,8 +53,6 @@ struct ScriptingDictionaries: Sendable {
 }
 
 public actor SessionRegistry {
-    // --- [TYPES]
-
     struct Notice: Sendable {
         let notification: WindowNotification
         let window: CGWindowID?
@@ -174,13 +170,9 @@ public actor SessionRegistry {
         }
     }
 
-    // --- [CONSTANTS]
-
     private static let structural: Set<WindowNotification> = [.created, .destroyed, .shown, .hidden, .activeSpaceChanged, .appUnresponsive, .appResponsive]
     private static let geometry: Set<WindowNotification> = [.moved, .resized, .addedToSpace, .removedFromSpace]
     fileprivate static let secureInput: Set<WindowNotification> = [.secureInputEnabled, .secureInputDisabled]
-
-    // --- [STATE]
 
     private var held: [ProcessInstance: HeldSession]? = [:]
     private let pending = AsyncStream<HeldSession>.makeStream()
@@ -195,14 +187,14 @@ public actor SessionRegistry {
     nonisolated let dictionaries: ScriptingDictionaries
     private let refused: [AutomationError]
 
-    // --- [LIFECYCLE]
-
     private init(
         connection: Result<ServerConnection, AutomationError>, tables: URL, foregroundGrant: ForegroundGrant, dictionaries: ScriptingDictionaries, policy: SessionPolicy, refused: [AutomationError]
     ) {
         (self.connection, self.tables, self.foregroundGrant, self.dictionaries, self.policy, self.refused) = (connection, tables, foregroundGrant, dictionaries, policy, refused)
         axWorkers = connection[case: \.success].map { active in ProcessAXWorkerPool(connectionID: active.sharedConnectionID, policy: AXWorkerPolicy(messagingTimeout: policy.messagingTimeout)) }
     }
+
+    // --- [LIFECYCLE]
 
     public static func withSessions<Value, Failure: Error>(policy: SessionPolicy = SessionPolicy(), _ body: (SessionRegistry) async throws(Failure) -> Value) async throws(Failure) -> Value {
         let tables = (policy.stateDirectory ?? AppIdentity.current.state).appending(component: "locators", directoryHint: .isDirectory)
@@ -300,6 +292,13 @@ public actor SessionRegistry {
         case nil: ()
         }
         entry.ready.finish()
+    }
+
+    private func remove(_ session: ApplicationSession) {
+        switch standing(session) {
+        case let session?: held?[session.instance.process] = nil
+        case nil: ()
+        }
     }
 
     // --- [NOTICES]
@@ -458,6 +457,15 @@ public actor SessionRegistry {
         }
     }
 
+    private func start(_ instance: RunningApplication) throws(AutomationError) -> HeldSession {
+        _ = policy.accessibility == .attachedApplications ? Permission.accessibilityStatus(for: instance.bundleIdentifier, prompt: true) : .granted
+        let session = ApplicationSession(instance, connection: try connection.get(), tables: tables, policy: policy, foregroundGrant: foregroundGrant, dictionaries: dictionaries)
+        let entry = HeldSession(session: session)
+        held?[instance.process] = entry
+        pending.continuation.yield(entry)
+        return entry
+    }
+
     nonisolated func resolve(_ process: ProcessInstance, matching: () -> NSPredicate) async throws(AutomationError) -> ApplicationSession {
         try await session(for: instance(process, matching: matching))
     }
@@ -498,31 +506,7 @@ public actor SessionRegistry {
         }
     }
 
-    private func start(_ instance: RunningApplication) throws(AutomationError) -> HeldSession {
-        _ = policy.accessibility == .attachedApplications ? Permission.accessibilityStatus(for: instance.bundleIdentifier, prompt: true) : .granted
-        let session = ApplicationSession(instance, connection: try connection.get(), tables: tables, policy: policy, foregroundGrant: foregroundGrant, dictionaries: dictionaries)
-        let entry = HeldSession(session: session)
-        held?[instance.process] = entry
-        pending.continuation.yield(entry)
-        return entry
-    }
-
     private func standing(_ session: ApplicationSession) -> ApplicationSession? { held?[session.instance.process].flatMap { entry in entry.session === session ? session : nil } }
-
-    private func remove(_ session: ApplicationSession) {
-        switch standing(session) {
-        case let session?: held?[session.instance.process] = nil
-        case nil: ()
-        }
-    }
-
-    private func sessions() -> some AsyncSequence<ApplicationSession, Never> & Sendable {
-        chain(
-            (held.map { active in Array(active.values) } ?? []).async.compactMap { entry -> ApplicationSession? in
-                _ = await entry.ready.stream().first { _ in true }
-                return await self.standing(entry.session)
-            }, followers.stream())
-    }
 
     // --- [DIAGNOSTICS]
 
@@ -689,6 +673,14 @@ public actor SessionRegistry {
         }
         delivery.onTermination = { _ in following.cancel() }
         return updates
+    }
+
+    private func sessions() -> some AsyncSequence<ApplicationSession, Never> & Sendable {
+        chain(
+            (held.map { active in Array(active.values) } ?? []).async.compactMap { entry -> ApplicationSession? in
+                _ = await entry.ready.stream().first { _ in true }
+                return await self.standing(entry.session)
+            }, followers.stream())
     }
 }
 

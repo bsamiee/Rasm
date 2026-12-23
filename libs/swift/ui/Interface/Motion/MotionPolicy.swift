@@ -8,13 +8,9 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum MotionPolicy: Comparable, Hashable, CaseIterable, Sendable {
-    // --- [POLICIES]
-
     case system
     case reduced
     case disabled
-
-    // --- [PERMISSIONS]
 
     public var permitsSpatialMotion: Bool { self == .system }
 
@@ -25,8 +21,6 @@ public enum MotionPolicy: Comparable, Hashable, CaseIterable, Sendable {
     public var permitsTracking: Bool { self != .disabled }
 
     public func permits(spatial: Bool) -> Bool { spatial ? permitsSpatialMotion : permitsCrossfade }
-
-    // --- [RESOLUTION]
 
     public func effectivePolicy(for fallback: MotionFallback) -> Self {
         switch (self, fallback) {
@@ -87,8 +81,6 @@ public enum RenderActivity: Hashable, Sendable {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct SurfaceInteraction: Equatable, Sendable {
     public enum Phase: Hashable, CaseIterable, Sendable {
         case idle
@@ -125,8 +117,6 @@ public struct SurfaceInteraction: Equatable, Sendable {
     public var isPressed: Bool { phase == .pressed || phase == .dragging }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor @Observable public final class SurfaceInteractionChannel {
     public private(set) var current: SurfaceInteraction
     private let manualSource = UUID()
@@ -154,6 +144,24 @@ public struct SurfaceInteraction: Equatable, Sendable {
     }
 }
 
+private struct MotionAnimationScope<Source: View, Content: View>: View {
+    @Environment(\.motionPolicy) private var policy
+    @Environment(\.configuredTheme.motion) private var motion
+
+    let source: Source
+    let animation: (MotionScale) -> Animation?
+    let fallback: MotionFallback
+    let isTracking: Bool
+    let transform: (PlaceholderContentView<Source>) -> Content
+
+    var body: some View {
+        let requested = animation(motion)
+        let reduced = motion.reducedCrossfadeAnimation
+        return source.transaction(
+            { transaction in transaction = policy.resolving(transaction, animation: requested, fallback: fallback, isTracking: isTracking, reducedAnimation: reduced) }, body: transform)
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues {
@@ -176,24 +184,4 @@ extension View {
     public func motionAnimation<Content: View>(
         _ animation: Animation?, fallback: MotionFallback = .cut, isTracking: Bool = false, @ContentBuilder body: @escaping (PlaceholderContentView<Self>) -> Content
     ) -> some View { MotionAnimationScope(source: self, animation: { _ in animation }, fallback: fallback, isTracking: isTracking, transform: body) }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-private struct MotionAnimationScope<Source: View, Content: View>: View {
-    @Environment(\.motionPolicy) private var policy
-    @Environment(\.configuredTheme.motion) private var motion
-
-    let source: Source
-    let animation: (MotionScale) -> Animation?
-    let fallback: MotionFallback
-    let isTracking: Bool
-    let transform: (PlaceholderContentView<Source>) -> Content
-
-    var body: some View {
-        let requested = animation(motion)
-        let reduced = motion.reducedCrossfadeAnimation
-        return source.transaction(
-            { transaction in transaction = policy.resolving(transaction, animation: requested, fallback: fallback, isTracking: isTracking, reducedAnimation: reduced) }, body: transform)
-    }
 }

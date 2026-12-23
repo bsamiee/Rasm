@@ -3,11 +3,9 @@ public import AppKit
 public import Foundation
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Sendable {
-    // --- [ENTRIES]
-
     public struct Entry: Equatable, Sendable {
         public let id: UUID
         public let target: Target?
@@ -25,8 +23,6 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
     public var isEmpty: Bool { entries.isEmpty }
     public var count: Int { entries.count }
     public var topTarget: Target? { entries.last?.target }
-
-    // --- [TRANSITIONS]
 
     @discardableResult public mutating func push(_ target: Target?, id: UUID = UUID()) -> UUID {
         entries.removeAll { entry in entry.id == id }
@@ -50,19 +46,13 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
     public mutating func removeAll(where shouldRemove: (Entry) -> Bool) { entries.removeAll(where: shouldRemove) }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor public final class FocusRestoreStack {
-    // --- [TYPES]
-
     private struct WeakEntry {
         let id: UUID
         weak var view: NSView?
         weak var window: NSWindow?
         weak var root: NSView?
     }
-
-    // --- [STATE]
 
     private var entries: [WeakEntry] = []
 
@@ -71,7 +61,7 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
     public var isEmpty: Bool { entries.isEmpty }
     public var count: Int { entries.count }
 
-    // --- [RESPONDER_RESOLUTION]
+    // --- [RESPONDERS]
 
     public static func unwrapResponder(_ responder: NSResponder?) -> NSView? {
         switch responder {
@@ -91,7 +81,7 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
         (unsafe view.window === window) && window.isVisible && (!requireKeyWindow || window.isKeyWindow) && view.acceptsFirstResponder && !view.isHiddenOrHasHiddenAncestor
     }
 
-    // --- [STACK]
+    // --- [ENTRIES]
 
     @discardableResult public func push(from window: NSWindow?, id: UUID = UUID()) -> UUID { push(view: Self.unwrapResponder(window?.firstResponder), in: window, id: id) }
 
@@ -137,73 +127,6 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
     fileprivate func removeEntries(in window: NSWindow) { entries.removeAll { entry in entry.window === window } }
 }
 
-@MainActor public enum FocusTrap {
-    // --- [TRAVERSAL]
-
-    public nonisolated static func nextTarget<ID: Equatable>(in candidates: [ID], current: ID?, backward: Bool) -> ID? {
-        RovingFocus.step(in: candidates, current: current, offset: backward ? -1 : 1, boundary: .wrap)
-    }
-
-    public static func containsResponder(_ responder: NSResponder?, inside root: NSView) -> Bool {
-        FocusRestoreStack.unwrapResponder(responder).map { view in view === root || view.isDescendant(of: root) } ?? false
-    }
-
-    public static func keyViews(inside root: NSView) -> [NSView] {
-        sequence(state: Array(root.subviews.reversed())) { views -> NSView? in
-            switch views.popLast() {
-            case let view?:
-                views.append(contentsOf: view.subviews.reversed())
-                return view
-            case nil: return nil
-            }
-        }.filter(isEligibleKeyView)
-    }
-
-    public static func isEligibleKeyView(_ view: NSView) -> Bool { view.canBecomeKeyView && view.acceptsFirstResponder && !view.isHiddenOrHasHiddenAncestor && !view.visibleRect.isEmpty }
-
-    @discardableResult static func focus(_ view: NSView, in window: NSWindow) -> Bool { window.makeFirstResponder(view) && containsResponder(window.firstResponder, inside: view) }
-
-    public static func focusInitialTarget(inside root: NSView, in window: NSWindow) -> Bool { !hasFocusedTarget(inside: root, in: window) && step(inside: root, in: window, backward: false) }
-
-    @discardableResult public static func step(inside root: NSView, in window: NSWindow, backward: Bool) -> Bool {
-        let current = FocusRestoreStack.unwrapResponder(window.firstResponder)
-        let anchor = current ?? window.initialFirstResponder
-        let native = sequence(state: (next: anchor, visited: Set<ObjectIdentifier>())) { state -> NSView? in
-            switch state.next {
-            case let view? where state.visited.insert(ObjectIdentifier(view)).inserted:
-                state.next = backward ? (unsafe view.previousValidKeyView) : (unsafe view.nextValidKeyView)
-                return view
-            default: return nil
-            }
-        }.lazy.filter { view in view !== current && view !== root && view.isDescendant(of: root) && isEligibleKeyView(view) }
-        return native.contains { focus($0, in: window) }
-            || {
-                let candidates = keyViews(inside: root)
-                let ordered = backward ? Array(candidates.reversed()) : candidates
-                let start = current.flatMap { responder in ordered.firstIndex { $0 === responder } }.map { $0 + 1 } ?? 0
-                return chain(ordered.dropFirst(start), ordered.prefix(start)).contains { focus($0, in: window) }
-            }()
-    }
-
-    fileprivate static func hasFocusedTarget(inside root: NSView, in window: NSWindow) -> Bool {
-        FocusRestoreStack.unwrapResponder(window.firstResponder).map { view in view !== root && view.isDescendant(of: root) } ?? false
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension View {
-    public func focusTrap(isActive: Bool = true, restoresFocus: Bool = true, restoreStack: FocusRestoreStack? = nil) -> some View {
-        modifier(FocusTrapModifier(isActive: isActive, restoresFocus: restoresFocus, externalStack: restoreStack, allowsRestoration: { true }))
-    }
-
-    func focusTrap(isActive: Bool, restoreStack: FocusRestoreStack, allowsRestoration: @escaping @MainActor () -> Bool) -> some View {
-        modifier(FocusTrapModifier(isActive: isActive, restoresFocus: true, externalStack: restoreStack, allowsRestoration: allowsRestoration))
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 private struct FocusTrapModifier: ViewModifier {
     let isActive: Bool
     let restoresFocus: Bool
@@ -241,8 +164,6 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
     static func dismantleNSView(_ view: Host, coordinator _: Void) { view.deactivate() }
 
     @MainActor final class Host: NSHostingView<HostedContent> {
-        // --- [STATE]
-
         private struct Activation {
             enum InitialFocus { case pending, attempting, settled }
 
@@ -258,8 +179,6 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
         private var activation: Activation?
 
         isolated deinit { deactivate() }
-
-        // --- [LIFECYCLE]
 
         override func viewWillMove(toWindow newWindow: NSWindow?) {
             switch activation {
@@ -334,5 +253,68 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
             case nil: break
             }
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+@MainActor public enum FocusTrap {
+    public nonisolated static func nextTarget<ID: Equatable>(in candidates: [ID], current: ID?, backward: Bool) -> ID? {
+        RovingFocus.step(in: candidates, current: current, offset: backward ? -1 : 1, boundary: .wrap)
+    }
+
+    public static func containsResponder(_ responder: NSResponder?, inside root: NSView) -> Bool {
+        FocusRestoreStack.unwrapResponder(responder).map { view in view === root || view.isDescendant(of: root) } ?? false
+    }
+
+    public static func keyViews(inside root: NSView) -> [NSView] {
+        sequence(state: Array(root.subviews.reversed())) { views -> NSView? in
+            switch views.popLast() {
+            case let view?:
+                views.append(contentsOf: view.subviews.reversed())
+                return view
+            case nil: return nil
+            }
+        }.filter(isEligibleKeyView)
+    }
+
+    public static func isEligibleKeyView(_ view: NSView) -> Bool { view.canBecomeKeyView && view.acceptsFirstResponder && !view.isHiddenOrHasHiddenAncestor && !view.visibleRect.isEmpty }
+
+    @discardableResult static func focus(_ view: NSView, in window: NSWindow) -> Bool { window.makeFirstResponder(view) && containsResponder(window.firstResponder, inside: view) }
+
+    public static func focusInitialTarget(inside root: NSView, in window: NSWindow) -> Bool { !hasFocusedTarget(inside: root, in: window) && step(inside: root, in: window, backward: false) }
+
+    fileprivate static func hasFocusedTarget(inside root: NSView, in window: NSWindow) -> Bool {
+        FocusRestoreStack.unwrapResponder(window.firstResponder).map { view in view !== root && view.isDescendant(of: root) } ?? false
+    }
+
+    @discardableResult public static func step(inside root: NSView, in window: NSWindow, backward: Bool) -> Bool {
+        let current = FocusRestoreStack.unwrapResponder(window.firstResponder)
+        let anchor = current ?? window.initialFirstResponder
+        let native = sequence(state: (next: anchor, visited: Set<ObjectIdentifier>())) { state -> NSView? in
+            switch state.next {
+            case let view? where state.visited.insert(ObjectIdentifier(view)).inserted:
+                state.next = backward ? (unsafe view.previousValidKeyView) : (unsafe view.nextValidKeyView)
+                return view
+            default: return nil
+            }
+        }.lazy.filter { view in view !== current && view !== root && view.isDescendant(of: root) && isEligibleKeyView(view) }
+        return native.contains { focus($0, in: window) }
+            || {
+                let candidates = keyViews(inside: root)
+                let ordered = backward ? Array(candidates.reversed()) : candidates
+                let start = current.flatMap { responder in ordered.firstIndex { $0 === responder } }.map { $0 + 1 } ?? 0
+                return chain(ordered.dropFirst(start), ordered.prefix(start)).contains { focus($0, in: window) }
+            }()
+    }
+}
+
+extension View {
+    public func focusTrap(isActive: Bool = true, restoresFocus: Bool = true, restoreStack: FocusRestoreStack? = nil) -> some View {
+        modifier(FocusTrapModifier(isActive: isActive, restoresFocus: restoresFocus, externalStack: restoreStack, allowsRestoration: { true }))
+    }
+
+    func focusTrap(isActive: Bool, restoreStack: FocusRestoreStack, allowsRestoration: @escaping @MainActor () -> Bool) -> some View {
+        modifier(FocusTrapModifier(isActive: isActive, restoresFocus: true, externalStack: restoreStack, allowsRestoration: allowsRestoration))
     }
 }

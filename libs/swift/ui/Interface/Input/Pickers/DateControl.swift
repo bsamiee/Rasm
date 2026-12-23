@@ -18,8 +18,6 @@ enum DateDayPosition: Hashable, CaseIterable, Sendable {
     case rangeEnd
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct DateControlMetrics: Codable, Hashable, Sendable {
     public static let standard = Self()
 
@@ -45,6 +43,18 @@ public struct DateControlMetrics: Codable, Hashable, Sendable {
         self.contentPadding = contentPadding.flatMap { value in value.isFinite && value >= 0 ? value : nil }
         self.sectionSpacing = sectionSpacing.flatMap { value in value.isFinite && value >= 0 ? value : nil }
     }
+}
+
+public final class DateClock: Equatable, Sendable {
+    public static let system = DateClock { Date() }
+
+    private let now: @Sendable () -> Date
+
+    public init(_ now: @escaping @Sendable () -> Date) { self.now = now }
+
+    public func callAsFunction() -> Date { now() }
+
+    public static func == (lhs: DateClock, rhs: DateClock) -> Bool { lhs === rhs }
 }
 
 struct CalendarDayCell: Identifiable, Equatable, Hashable, Sendable {
@@ -118,65 +128,11 @@ struct CalendarMonth: Equatable, Hashable, Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public final class DateClock: Equatable, Sendable {
-    public static let system = DateClock { Date() }
-
-    private let now: @Sendable () -> Date
-
-    public init(_ now: @escaping @Sendable () -> Date) { self.now = now }
-
-    public func callAsFunction() -> Date { now() }
-
-    public static func == (lhs: DateClock, rhs: DateClock) -> Bool { lhs === rhs }
-}
-
-extension EnvironmentValues {
-    @Entry public var dateControlMetrics = DateControlMetrics.standard
-    @Entry public var dateClock = DateClock.system
-}
-
-extension View {
-    public func dateControlMetrics(_ metrics: DateControlMetrics) -> some View { environment(\.dateControlMetrics, metrics) }
-
-    public func dateClock(_ now: @escaping @Sendable () -> Date) -> some View { environment(\.dateClock, DateClock(now)) }
-}
-
-enum DateSelectionMath: Sendable {
-    static func dayPosition(of date: Date, in selection: ClosedRange<Date>, calendar: Calendar) -> DateDayPosition {
-        let day = calendar.startOfDay(for: date)
-        let lower = calendar.startOfDay(for: selection.lowerBound)
-        let upper = calendar.startOfDay(for: selection.upperBound)
-        return switch day {
-        case lower where lower == upper: .single
-        case lower: .rangeStart
-        case upper: .rangeEnd
-        case lower...upper: .rangeMiddle
-        default: .unselected
-        }
-    }
-
-    static func applyRangeTap(_ tappedDay: Date, anchor: Date?, calendar: Calendar) -> (range: ClosedRange<Date>, nextAnchor: Date?) {
-        let normalized = calendar.startOfDay(for: tappedDay)
-        return switch anchor.map({ calendar.startOfDay(for: $0) }) {
-        case let start?: (min(start, normalized)...max(start, normalized), nil)
-        case nil: (normalized...normalized, normalized)
-        }
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct DateControl: View {
-    // --- [TYPES]
-
     public enum Presentation: Sendable {
         case calendar
         case compact(components: DatePickerComponents = .date)
     }
-
-    // --- [STATE]
 
     private let title: LocalizedStringResource
     private let selection: DateSelection
@@ -245,8 +201,6 @@ public struct DateControl: View {
         return localized
     }
 
-    // --- [BODY]
-
     public var body: some View {
         switch presentation {
         case .calendar: calendarBody
@@ -273,6 +227,8 @@ public struct DateControl: View {
             }
         }
     }
+
+    // --- [PRESENTATIONS]
 
     private func nativeDatePicker(_ title: LocalizedStringResource, selection: Binding<Date>, components: DatePickerComponents) -> some View {
         Group {
@@ -355,7 +311,7 @@ public struct DateControl: View {
         }.padding(metrics.contentPadding ?? theme.spacing.sm).surface(.panel, in: shape).motionAnimation(.micro, value: month).accessibilityElement(children: .contain).accessibilityLabel(Text(title))
     }
 
-    // --- [SUBVIEWS]
+    // --- [MONTHS]
 
     private func headerBar(month: CalendarMonth) -> some View {
         HStack(spacing: theme.spacing.xs) {
@@ -384,6 +340,8 @@ public struct DateControl: View {
             calendar.dateInterval(of: .month, for: month.firstDate(in: calendar)).map { interval in interval.start <= allowed.upperBound && interval.end > allowed.lowerBound } ?? false
         } ?? true
     }
+
+    // --- [DAYS]
 
     private func dayButton(cell: CalendarDayCell) -> some View {
         let position = DateSelectionMath.dayPosition(of: cell.date, in: activeRange, calendar: calendar)
@@ -445,6 +403,42 @@ public struct DateControl: View {
             pendingDayFocus = target == currentMonth ? nil : selected
             displayedMonth = target
         case nil: ()
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues {
+    @Entry public var dateControlMetrics = DateControlMetrics.standard
+    @Entry public var dateClock = DateClock.system
+}
+
+extension View {
+    public func dateControlMetrics(_ metrics: DateControlMetrics) -> some View { environment(\.dateControlMetrics, metrics) }
+
+    public func dateClock(_ now: @escaping @Sendable () -> Date) -> some View { environment(\.dateClock, DateClock(now)) }
+}
+
+enum DateSelectionMath: Sendable {
+    static func dayPosition(of date: Date, in selection: ClosedRange<Date>, calendar: Calendar) -> DateDayPosition {
+        let day = calendar.startOfDay(for: date)
+        let lower = calendar.startOfDay(for: selection.lowerBound)
+        let upper = calendar.startOfDay(for: selection.upperBound)
+        return switch day {
+        case lower where lower == upper: .single
+        case lower: .rangeStart
+        case upper: .rangeEnd
+        case lower...upper: .rangeMiddle
+        default: .unselected
+        }
+    }
+
+    static func applyRangeTap(_ tappedDay: Date, anchor: Date?, calendar: Calendar) -> (range: ClosedRange<Date>, nextAnchor: Date?) {
+        let normalized = calendar.startOfDay(for: tappedDay)
+        return switch anchor.map({ calendar.startOfDay(for: $0) }) {
+        case let start?: (min(start, normalized)...max(start, normalized), nil)
+        case nil: (normalized...normalized, normalized)
         }
     }
 }

@@ -15,58 +15,6 @@ internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-extension SystemWindowCommand {
-    fileprivate var presentation: (title: LocalizedStringKey, shortcut: KeyboardShortcut, role: ButtonRole?) {
-        let name: LocalizedStringKey =
-            switch self {
-            case .close: "Close"
-            case .minimize: "Minimize"
-            case .minimizeOthers: "Minimize Others"
-            case .fullscreen: "Fullscreen"
-            case .hide: "Hide App"
-            case .quit: "Quit App"
-            }
-        let binding = switcherShortcut
-        let flags = EventModifiers(
-            binding.modifiers.map { modifier in
-                switch modifier {
-                case .command: .command
-                case .control: .control
-                case .option: .option
-                case .shift: .shift
-                case .function: []
-                }
-            })
-        let shortcut = KeyboardShortcut(KeyEquivalent(binding.key), modifiers: flags)
-        return (name, shortcut, self == .quit ? .destructive : nil)
-    }
-}
-
-extension SwitcherProfile { fileprivate var digit: KeyEquivalent? { (0...9).contains(slot) ? String(slot).first.map { digit in KeyEquivalent(digit) } : nil } }
-
-extension SwitcherCandidate {
-    fileprivate var label: String { title.isEmpty ? appName : title }
-    fileprivate var subtitle: String? { title.isEmpty || title == appName ? nil : appName }
-
-    fileprivate var windowActions: [SystemWindowCommand] {
-        switch self {
-        case .application: [.hide, .quit]
-        case .window: SystemWindowCommand.allCases
-        }
-    }
-
-    @MainActor fileprivate var applicationIcon: NSImage? {
-        let running = NSRunningApplication(processIdentifier: pid)
-        return switch self {
-        case .window where bundleID.isEmpty || running?.bundleIdentifier == bundleID: running?.icon
-        case .application(let app) where app.launchDate == nil || running?.launchDate == app.launchDate: running?.icon
-        case .window, .application: nil
-        }
-    }
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct SwitcherConfiguration: Codable, Equatable, Sendable {
     public static let standard = Self()
 
@@ -96,10 +44,6 @@ private struct SwitcherTileLayout {
     let width: CGFloat
     let imageSize: CGSize
 
-    static func naturalTileWidth(in theme: Theme, configuration: SwitcherConfiguration) -> CGFloat {
-        configuration.tileWidthMultiplier * Typography.Role.callout.defaultPointSize * CGFloat(theme.typography.scale?.rawValue ?? 1) + 2 * theme.spacing.sm
-    }
-
     init(size: CGSize, columns requested: Int, theme: Theme, configuration: SwitcherConfiguration) {
         let gap = theme.spacing.item
         let minimum = Self.naturalTileWidth(in: theme, configuration: configuration)
@@ -108,6 +52,10 @@ private struct SwitcherTileLayout {
         width = max(0, (size.width - gap * CGFloat(columns - 1)) / CGFloat(columns))
         let imageWidth = max(0, width - 2 * theme.spacing.sm)
         imageSize = CGSize(width: imageWidth, height: min(size.height / 3, imageWidth / configuration.imageAspect))
+    }
+
+    static func naturalTileWidth(in theme: Theme, configuration: SwitcherConfiguration) -> CGFloat {
+        configuration.tileWidthMultiplier * Typography.Role.callout.defaultPointSize * CGFloat(theme.typography.scale?.rawValue ?? 1) + 2 * theme.spacing.sm
     }
 }
 
@@ -174,8 +122,6 @@ private struct SwitcherThumbnailDemand: Equatable {
     let maximumTiles: Int
     let maximumBytes: Int
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor @Observable private final class SwitcherThumbnails {
     enum Outcome: Sendable {
@@ -301,33 +247,10 @@ private struct SwitcherThumbnailDemand: Equatable {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 struct SwitcherPanelView: View {
     private enum FocusField: Hashable {
         case selection
         case search
-    }
-
-    static func preferredSize(in available: CGSize, columns: Int, configuration: SwitcherConfiguration = SwitcherConfiguration()) -> CGSize {
-        let theme = Theme.default
-        let spacing = theme.spacing
-        let tile = SwitcherTileLayout.naturalTileWidth(in: theme, configuration: configuration)
-        let fitting = floor((available.width - 2 * spacing.contentPadding + spacing.item) / (tile + spacing.item))
-        let availableColumns = available.width > 0 ? Int(exactly: fitting) ?? 1 : DesktopPolicy.standard.switcherColumns
-        let naturalColumns = max(1, min(columns, availableColumns))
-        let naturalWidth = tile * CGFloat(naturalColumns) + spacing.item * CGFloat(naturalColumns - 1) + 2 * spacing.contentPadding
-        let width = available.width > 0 ? min(available.width, naturalWidth) : naturalWidth
-        let controls = Typography.Role.body.defaultPointSize + 2 * Typography.Role.caption.defaultPointSize + 2 * spacing.sm
-        let imageHeight = tile / configuration.imageAspect
-        let height = imageHeight + min(3 * imageHeight, width / (2 * configuration.imageAspect)) + controls + 5 * spacing.section
-        return CGSize(width: width, height: available.height > 0 ? min(available.height, height) : height)
-    }
-
-    static var profile: PanelProfile {
-        var profile = PanelProfile.popover
-        (profile.level, profile.chrome) = (.floating, PanelProfile.launcher.chrome)
-        return profile
     }
 
     let state: SwitcherState
@@ -360,6 +283,29 @@ struct SwitcherPanelView: View {
                 dispatch(.query(text))
             })
     }
+
+    static var profile: PanelProfile {
+        var profile = PanelProfile.popover
+        (profile.level, profile.chrome) = (.floating, PanelProfile.launcher.chrome)
+        return profile
+    }
+
+    static func preferredSize(in available: CGSize, columns: Int, configuration: SwitcherConfiguration = SwitcherConfiguration()) -> CGSize {
+        let theme = Theme.default
+        let spacing = theme.spacing
+        let tile = SwitcherTileLayout.naturalTileWidth(in: theme, configuration: configuration)
+        let fitting = floor((available.width - 2 * spacing.contentPadding + spacing.item) / (tile + spacing.item))
+        let availableColumns = available.width > 0 ? Int(exactly: fitting) ?? 1 : DesktopPolicy.standard.switcherColumns
+        let naturalColumns = max(1, min(columns, availableColumns))
+        let naturalWidth = tile * CGFloat(naturalColumns) + spacing.item * CGFloat(naturalColumns - 1) + 2 * spacing.contentPadding
+        let width = available.width > 0 ? min(available.width, naturalWidth) : naturalWidth
+        let controls = Typography.Role.body.defaultPointSize + 2 * Typography.Role.caption.defaultPointSize + 2 * spacing.sm
+        let imageHeight = tile / configuration.imageAspect
+        let height = imageHeight + min(3 * imageHeight, width / (2 * configuration.imageAspect)) + controls + 5 * spacing.section
+        return CGSize(width: width, height: available.height > 0 ? min(available.height, height) : height)
+    }
+
+    // --- [CONTENT]
 
     var body: some View {
         GeometryReader { geometry in
@@ -601,6 +547,8 @@ struct SwitcherPanelView: View {
         }
     }
 
+    // --- [INTERACTION]
+
     private func dispatch(_ action: SwitcherInteraction) { send(.switcherInteraction(session: state.id, action: action)) }
 
     private func handleNavigation(_ press: KeyPress) -> KeyPress.Result {
@@ -635,6 +583,8 @@ struct SwitcherPanelView: View {
         }
     }
 
+    // --- [CAPTURE]
+
     private func demand(
         from items: [SwitcherCandidate], preview: SwitcherCandidate?, layout: SwitcherTileLayout, sources: [SwitcherCandidate.Target: SwitcherThumbnail.Source]
     ) -> SwitcherThumbnailDemand {
@@ -651,6 +601,58 @@ struct SwitcherPanelView: View {
     private func request(_ candidate: SwitcherCandidate, from sources: [SwitcherCandidate.Target: SwitcherThumbnail.Source], in box: CGSize, quality: SwitcherThumbnail.Quality) -> SwitcherThumbnail? {
         sources[candidate.target].flatMap { source in
             SwitcherThumbnail(source: source, isVisible: candidate.window?.isVisible == true, box: box, at: window.backingScaleFactor, quality: quality, configuration: configuration)
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension SystemWindowCommand {
+    fileprivate var presentation: (title: LocalizedStringKey, shortcut: KeyboardShortcut, role: ButtonRole?) {
+        let name: LocalizedStringKey =
+            switch self {
+            case .close: "Close"
+            case .minimize: "Minimize"
+            case .minimizeOthers: "Minimize Others"
+            case .fullscreen: "Fullscreen"
+            case .hide: "Hide App"
+            case .quit: "Quit App"
+            }
+        let binding = switcherShortcut
+        let flags = EventModifiers(
+            binding.modifiers.map { modifier in
+                switch modifier {
+                case .command: .command
+                case .control: .control
+                case .option: .option
+                case .shift: .shift
+                case .function: []
+                }
+            })
+        let shortcut = KeyboardShortcut(KeyEquivalent(binding.key), modifiers: flags)
+        return (name, shortcut, self == .quit ? .destructive : nil)
+    }
+}
+
+extension SwitcherProfile { fileprivate var digit: KeyEquivalent? { (0...9).contains(slot) ? String(slot).first.map { digit in KeyEquivalent(digit) } : nil } }
+
+extension SwitcherCandidate {
+    fileprivate var label: String { title.isEmpty ? appName : title }
+    fileprivate var subtitle: String? { title.isEmpty || title == appName ? nil : appName }
+
+    fileprivate var windowActions: [SystemWindowCommand] {
+        switch self {
+        case .application: [.hide, .quit]
+        case .window: SystemWindowCommand.allCases
+        }
+    }
+
+    @MainActor fileprivate var applicationIcon: NSImage? {
+        let running = NSRunningApplication(processIdentifier: pid)
+        return switch self {
+        case .window where bundleID.isEmpty || running?.bundleIdentifier == bundleID: running?.icon
+        case .application(let app) where app.launchDate == nil || running?.launchDate == app.launchDate: running?.icon
+        case .window, .application: nil
         }
     }
 }

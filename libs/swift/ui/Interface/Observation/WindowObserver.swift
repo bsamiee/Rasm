@@ -1,7 +1,7 @@
 public import AppKit
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum WindowEvent: Equatable, Sendable {
     case stateChanged(WindowState)
@@ -32,8 +32,6 @@ public enum WindowEvent: Equatable, Sendable {
     case screenParametersChanged
     case activeSpaceChanged
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor package final class WindowObservation {
     let observer: WindowObserver
@@ -75,15 +73,6 @@ public enum WindowEvent: Equatable, Sendable {
     @ObservationIgnored private weak var observedContentView: NSView?
     @ObservationIgnored fileprivate var handlers: [UUID: @MainActor (WindowEvent, WindowState) -> Void] = [:]
 
-    public var state: WindowState {
-        WindowState(
-            windowNumber: windowNumber, frame: frame, contentLayoutRect: contentLayoutRect, screenFrame: screenFrame, screenVisibleFrame: screenVisibleFrame, backingScaleFactor: backingScaleFactor,
-            isKey: isKey, isMain: isMain, isVisible: isVisible, isMiniaturized: isMiniaturized, isFullScreen: isFullScreen, isLiveResizing: isLiveResizing, isOccluded: isOccluded,
-            isActiveApplication: isActiveApplication)
-    }
-
-    public var visibility: WindowVisibility { WindowVisibility(windowNumber: windowNumber, isVisible: isVisible, isOccluded: isOccluded, isMiniaturized: isMiniaturized) }
-
     public init(state: WindowState) {
         self.windowNumber = state.windowNumber
         self.frame = state.frame
@@ -102,6 +91,15 @@ public enum WindowEvent: Equatable, Sendable {
         self.currentState = state
     }
 
+    public var state: WindowState {
+        WindowState(
+            windowNumber: windowNumber, frame: frame, contentLayoutRect: contentLayoutRect, screenFrame: screenFrame, screenVisibleFrame: screenVisibleFrame, backingScaleFactor: backingScaleFactor,
+            isKey: isKey, isMain: isMain, isVisible: isVisible, isMiniaturized: isMiniaturized, isFullScreen: isFullScreen, isLiveResizing: isLiveResizing, isOccluded: isOccluded,
+            isActiveApplication: isActiveApplication)
+    }
+
+    public var visibility: WindowVisibility { WindowVisibility(windowNumber: windowNumber, isVisible: isVisible, isOccluded: isOccluded, isMiniaturized: isMiniaturized) }
+
     public static func observing(_ window: NSWindow) -> WindowObserver {
         switch registry.object(forKey: window) {
         case let existing? where !existing.isClosed: existing
@@ -113,34 +111,6 @@ public enum WindowEvent: Equatable, Sendable {
                 observer.installObservers(on: window, workspace: .shared)
                 return observer
             }()
-        }
-    }
-
-    public static func existing(for window: NSWindow) -> WindowObserver? {
-        switch registry.object(forKey: window) {
-        case let existing? where !existing.isClosed: existing
-        default: nil
-        }
-    }
-
-    public func synchronize(emitting event: WindowEvent? = nil) {
-        switch isClosed ? nil : window {
-        case let window?:
-            trackContentView(of: window)
-            let updated = WindowState(window: window)
-            switch isParkedRedundant(event: event, updated: updated) ? nil as WindowState? : updated {
-            case let next?: receive(event, state: next)
-            case nil: break
-            }
-        case nil: break
-        }
-    }
-
-    private func isParkedRedundant(event: WindowEvent?, updated: WindowState) -> Bool {
-        let staysParked = !currentState.isVisible && !currentState.isMiniaturized && !updated.isVisible && !updated.isMiniaturized
-        return switch (staysParked, event) {
-        case (true, .applicationActivated), (true, .willResignActive), (true, .applicationDeactivated), (true, .screenParametersChanged), (true, .activeSpaceChanged): true
-        default: false
         }
     }
 
@@ -169,6 +139,34 @@ public enum WindowEvent: Equatable, Sendable {
             workspace.notificationCenter.addObserver(of: workspace, for: NSWorkspace.ActiveSpaceDidChangeMessage.self) { [weak self] _ in await self?.synchronize(emitting: .activeSpaceChanged) }
         ]
         trackContentView(of: window)
+    }
+
+    public static func existing(for window: NSWindow) -> WindowObserver? {
+        switch registry.object(forKey: window) {
+        case let existing? where !existing.isClosed: existing
+        default: nil
+        }
+    }
+
+    public func synchronize(emitting event: WindowEvent? = nil) {
+        switch isClosed ? nil : window {
+        case let window?:
+            trackContentView(of: window)
+            let updated = WindowState(window: window)
+            switch isParkedRedundant(event: event, updated: updated) ? nil as WindowState? : updated {
+            case let next?: receive(event, state: next)
+            case nil: break
+            }
+        case nil: break
+        }
+    }
+
+    private func isParkedRedundant(event: WindowEvent?, updated: WindowState) -> Bool {
+        let staysParked = !currentState.isVisible && !currentState.isMiniaturized && !updated.isVisible && !updated.isMiniaturized
+        return switch (staysParked, event) {
+        case (true, .applicationActivated), (true, .willResignActive), (true, .applicationDeactivated), (true, .screenParametersChanged), (true, .activeSpaceChanged): true
+        default: false
+        }
     }
 
     private func trackContentView(of window: NSWindow) {
@@ -235,8 +233,6 @@ public enum WindowEvent: Equatable, Sendable {
     private func emit(_ event: WindowEvent, state: WindowState) { Array(handlers.values).forEach { handler in handler(event, state) } }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 @MainActor @Observable private final class WindowAttachment {
     private(set) var observation: WindowObservation?
     @ObservationIgnored var onChange: (@MainActor (NSWindow?) -> Void)?
@@ -293,6 +289,17 @@ public enum WindowEvent: Equatable, Sendable {
 }
 
 private struct WindowAttachmentView: NSViewRepresentable {
+    final class Host: NSView {
+        weak var attachment: WindowAttachment?
+
+        override var intrinsicContentSize: NSSize { .zero }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            unsafe attachment?.schedule(window)
+        }
+    }
+
     let attachment: WindowAttachment
     let onChange: (@MainActor (NSWindow?) -> Void)?
     let onEvent: (@MainActor (WindowEvent, WindowState) -> Void)?
@@ -314,17 +321,6 @@ private struct WindowAttachmentView: NSViewRepresentable {
     static func dismantleNSView(_ view: Host, coordinator _: ()) {
         view.attachment?.schedule(nil)
         view.attachment = nil
-    }
-
-    final class Host: NSView {
-        weak var attachment: WindowAttachment?
-
-        override var intrinsicContentSize: NSSize { .zero }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            unsafe attachment?.schedule(window)
-        }
     }
 }
 
@@ -354,6 +350,8 @@ private struct WindowObserverModifier: ViewModifier {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View {
     public func observeWindow(onEvent: (@MainActor (WindowEvent, WindowState) -> Void)? = nil, onChange: (@MainActor (NSWindow?) -> Void)? = nil) -> some View {

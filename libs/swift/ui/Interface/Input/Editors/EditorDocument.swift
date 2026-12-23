@@ -37,8 +37,6 @@ struct EditorDocumentDelta {
     let attributedRanges: [NSRange]
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 @Observable @MainActor public final class EditorDocument: Identifiable {
     public enum Content: Equatable, Sendable {
         case source(String)
@@ -67,7 +65,10 @@ struct EditorDocumentDelta {
         }
     }
 
-    // --- [STATE]
+    private enum UndoEdit {
+        case source(EditorSourceEdit)
+        case content(Content, EditorSourceEdit)
+    }
 
     public nonisolated let id = UUID()
     public private(set) var content: Content
@@ -79,14 +80,14 @@ struct EditorDocumentDelta {
     @ObservationIgnored private(set) var lastDelta: EditorDocumentDelta?
     @ObservationIgnored private let sessions = NSHashTable<EditorSession>.weakObjects()
 
-    public var version: EditorDocumentVersion { EditorDocumentVersion(documentID: id, lineage: lineage, revision: revision) }
-    var hasActiveInput: Bool { sessions.allObjects.contains(where: \.hasActiveInput) }
-
     public init(_ content: Content) {
         self.content = content
         lineIndex = CodeLineIndex(text: content.string)
         undoManager.groupsByEvent = false
     }
+
+    public var version: EditorDocumentVersion { EditorDocumentVersion(documentID: id, lineage: lineage, revision: revision) }
+    var hasActiveInput: Bool { sessions.allObjects.contains(where: \.hasActiveInput) }
 
     public func replace(with content: Content) {
         switch self.content {
@@ -103,13 +104,6 @@ struct EditorDocumentDelta {
     }
 
     func attach(_ session: EditorSession) { sessions.add(session) }
-
-    // --- [EDITS]
-
-    private enum UndoEdit {
-        case source(EditorSourceEdit)
-        case content(Content, EditorSourceEdit)
-    }
 
     func commit(
         _ content: Content, selection: EditorSession.Position, in session: EditorSession, at expectedVersion: EditorDocumentVersion, transactionID: UUID? = nil, actionName: String? = nil,
@@ -218,30 +212,26 @@ struct EditorDocumentDelta {
         let position: Position
     }
 
-    // --- [STATE]
-
     public let document: EditorDocument
     var position = Position()
     var hasActiveInput = false
 
     @ObservationIgnored var scrollOrigin = CGPoint.zero
 
-    public var selectedRanges: [NSRange] { position.selections }
-    var folds: Set<Range<Int>> { position.folds }
-    var presentation: Presentation { Presentation(version: document.version, position: position) }
-
     public init(document: EditorDocument) {
         self.document = document
         document.attach(self)
     }
+
+    public var selectedRanges: [NSRange] { position.selections }
+    var folds: Set<Range<Int>> { position.folds }
+    var presentation: Presentation { Presentation(version: document.version, position: position) }
 
     public func select(_ ranges: [NSRange]) { position = position.selecting(ranges, in: document.content.string) }
 
     fileprivate func resetAfterReplacement() { position = Position(selections: selectedRanges, affinity: position.affinity).selecting(selectedRanges, in: document.content.string) }
 
     fileprivate func translate(_ edit: EditorSourceEdit, in source: String, lineIndex: CodeLineIndex?) { position = position.translating(edit, in: source, lineIndex: lineIndex) }
-
-    // --- [COMMANDS]
 
     func unfold(_ range: Range<Int>) { position.folds = folds.subtracting([range]) }
 
@@ -318,8 +308,6 @@ struct EditorDocumentDelta {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 struct EditorSourceEdit {
     enum InsertionAffinity { case before, after }
 
@@ -335,63 +323,10 @@ struct EditorSourceEdit {
 
     private let changes: [Change]
 
-    var isEmpty: Bool { changes.isEmpty }
-
-    var changeCount: Int { changes.count }
-
-    var totalUTF16Delta: Int { changes.reduce(0) { sum, change in sum + change.inserted.length - change.replacement.range.length } }
-
-    func matchesInsertedSlices(in storage: NSString) -> Bool {
-        changes.allSatisfy { change in
-            change.inserted.location >= 0 && change.inserted.upperBound <= storage.length && storage.substring(with: change.inserted).utf16.elementsEqual(change.replacement.text.utf16)
-        }
-    }
-
     init(_ replacements: [Replacement]) {
         let shifts = replacements.reductions(0) { shift, replacement in shift + replacement.text.utf16.count - replacement.range.length }
         changes = zip(replacements, shifts).map { replacement, shift in
             Change(replacement: replacement, inserted: NSRange(location: replacement.range.location + shift, length: replacement.text.utf16.count))
-        }
-    }
-
-    func localizedGroups(in index: CodeLineIndex) -> [(oldRange: Range<Int>, newRange: Range<Int>, delta: Int)] {
-        changes.reduce(into: [(oldRange: Range<Int>, newRange: Range<Int>, delta: Int)]()) { groups, change in
-            let old = change.replacement.range.lowerBound..<change.replacement.range.upperBound
-            let inserted = change.inserted.lowerBound..<change.inserted.upperBound
-            let delta = inserted.count - old.count
-            switch groups.last {
-            case let last? where index.lineIndex(atUTF16Offset: old.lowerBound) <= index.lineIndex(atUTF16Offset: last.oldRange.upperBound) + 3:
-                groups[groups.count - 1] = (oldRange: last.oldRange.lowerBound..<old.upperBound, newRange: last.newRange.lowerBound..<inserted.upperBound, delta: last.delta + delta)
-            default: groups.append((oldRange: old, newRange: inserted, delta: delta))
-            }
-        }
-    }
-
-    func shiftedUntouchedRange(_ range: NSRange, documentLength: Int) -> NSRange? {
-        let index = changes.partitioningIndex { change in change.replacement.range.upperBound > range.location }
-        let overlaps = index < changes.count && changes[index].replacement.range.location < range.upperBound
-        let shift = changes.prefix(index).last.map { change in change.inserted.upperBound - change.replacement.range.upperBound } ?? 0
-        let next = NSRange(location: range.location + shift, length: range.length)
-        return !overlaps && next.location >= 0 && next.upperBound <= documentLength ? next : nil
-    }
-
-    @MainActor func applyingIncrementally(to storage: NSTextStorage, attributed: AttributedString?, attributedRanges: [NSRange]) -> Bool {
-        let ranges = changes.isEmpty ? attributedRanges : changes.map(\.replacement.range)
-        let valid = !ranges.isEmpty && ranges.allSatisfy { $0.location >= 0 && $0.upperBound <= storage.length }
-        let richText = attributed.map { NSAttributedString($0) }
-        switch (changes.first, richText) {
-        case (.some, _) where valid && richText.map({ text in changes.allSatisfy { $0.inserted.location >= 0 && $0.inserted.upperBound <= text.length } }) != false:
-            changes.reversed().forEach { change in
-                switch richText {
-                case let text?: storage.replaceCharacters(in: change.replacement.range, with: text.attributedSubstring(from: change.inserted))
-                case nil: storage.replaceCharacters(in: change.replacement.range, with: change.replacement.text)
-                }
-            }
-            return true
-        case (nil, let text?) where valid && ranges.allSatisfy({ $0.upperBound <= text.length }):
-            ranges.forEach { range in unsafe text.enumerateAttributes(in: range) { attributes, subrange, _ in storage.setAttributes(attributes, range: subrange) } }
-            return true
-        default: return false
         }
     }
 
@@ -409,6 +344,14 @@ struct EditorSourceEdit {
         let inserted = NSRange(prefix..<(afterLength - suffix))
         self.init(removed.length == 0 && inserted.length == 0 ? [] : [Replacement(range: removed, text: (after as NSString).substring(with: inserted))])
     }
+
+    var isEmpty: Bool { changes.isEmpty }
+
+    var changeCount: Int { changes.count }
+
+    var totalUTF16Delta: Int { changes.reduce(0) { sum, change in sum + change.inserted.length - change.replacement.range.length } }
+
+    // --- [APPLICATION]
 
     func applying(to text: String) -> String {
         let source = text as NSString
@@ -440,6 +383,34 @@ struct EditorSourceEdit {
         return Self(changes.map { change in Replacement(range: change.inserted, text: source.substring(with: change.replacement.range)) })
     }
 
+    @MainActor func applyingIncrementally(to storage: NSTextStorage, attributed: AttributedString?, attributedRanges: [NSRange]) -> Bool {
+        let ranges = changes.isEmpty ? attributedRanges : changes.map(\.replacement.range)
+        let valid = !ranges.isEmpty && ranges.allSatisfy { $0.location >= 0 && $0.upperBound <= storage.length }
+        let richText = attributed.map { NSAttributedString($0) }
+        switch (changes.first, richText) {
+        case (.some, _) where valid && richText.map({ text in changes.allSatisfy { $0.inserted.location >= 0 && $0.inserted.upperBound <= text.length } }) != false:
+            changes.reversed().forEach { change in
+                switch richText {
+                case let text?: storage.replaceCharacters(in: change.replacement.range, with: text.attributedSubstring(from: change.inserted))
+                case nil: storage.replaceCharacters(in: change.replacement.range, with: change.replacement.text)
+                }
+            }
+            return true
+        case (nil, let text?) where valid && ranges.allSatisfy({ $0.upperBound <= text.length }):
+            ranges.forEach { range in unsafe text.enumerateAttributes(in: range) { attributes, subrange, _ in storage.setAttributes(attributes, range: subrange) } }
+            return true
+        default: return false
+        }
+    }
+
+    func matchesInsertedSlices(in storage: NSString) -> Bool {
+        changes.allSatisfy { change in
+            change.inserted.location >= 0 && change.inserted.upperBound <= storage.length && storage.substring(with: change.inserted).utf16.elementsEqual(change.replacement.text.utf16)
+        }
+    }
+
+    // --- [TRANSLATION]
+
     func translate(_ range: NSRange) -> NSRange { translate(range, start: .after) }
 
     func translate(_ range: NSRange, start: InsertionAffinity) -> NSRange { NSRange(offset(range.lowerBound, affinity: start)..<offset(range.upperBound, affinity: .after)) }
@@ -465,15 +436,30 @@ struct EditorSourceEdit {
         case nil: return offset
         }
     }
-}
 
-private func movedOffset(_ offset: Int, by delta: Int, replacing range: NSRange) -> Int {
-    switch offset {
-    case ..<range.location: offset
-    case range.location..<range.upperBound: range.location
-    default: offset + delta
+    func shiftedUntouchedRange(_ range: NSRange, documentLength: Int) -> NSRange? {
+        let index = changes.partitioningIndex { change in change.replacement.range.upperBound > range.location }
+        let overlaps = index < changes.count && changes[index].replacement.range.location < range.upperBound
+        let shift = changes.prefix(index).last.map { change in change.inserted.upperBound - change.replacement.range.upperBound } ?? 0
+        let next = NSRange(location: range.location + shift, length: range.length)
+        return !overlaps && next.location >= 0 && next.upperBound <= documentLength ? next : nil
+    }
+
+    func localizedGroups(in index: CodeLineIndex) -> [(oldRange: Range<Int>, newRange: Range<Int>, delta: Int)] {
+        changes.reduce(into: [(oldRange: Range<Int>, newRange: Range<Int>, delta: Int)]()) { groups, change in
+            let old = change.replacement.range.lowerBound..<change.replacement.range.upperBound
+            let inserted = change.inserted.lowerBound..<change.inserted.upperBound
+            let delta = inserted.count - old.count
+            switch groups.last {
+            case let last? where index.lineIndex(atUTF16Offset: old.lowerBound) <= index.lineIndex(atUTF16Offset: last.oldRange.upperBound) + 3:
+                groups[groups.count - 1] = (oldRange: last.oldRange.lowerBound..<old.upperBound, newRange: last.newRange.lowerBound..<inserted.upperBound, delta: last.delta + delta)
+            default: groups.append((oldRange: old, newRange: inserted, delta: delta))
+            }
+        }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Set<Range<Int>> {
     func translated(by delta: Int, replacing range: NSRange) -> Self {
@@ -483,5 +469,13 @@ extension Set<Range<Int>> {
                 let end = movedOffset(fold.upperBound, by: delta, replacing: range)
                 return start < end ? start..<end : nil
             })
+    }
+}
+
+private func movedOffset(_ offset: Int, by delta: Int, replacing range: NSRange) -> Int {
+    switch offset {
+    case ..<range.location: offset
+    case range.location..<range.upperBound: range.location
+    default: offset + delta
     }
 }

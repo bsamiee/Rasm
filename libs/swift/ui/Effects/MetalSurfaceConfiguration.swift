@@ -4,7 +4,7 @@ internal import Interface
 @unsafe @preconcurrency public import QuartzCore
 public import Rendering
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct MetalSurfaceConfiguration: Equatable, Sendable {
     public enum DrawableAccess: Equatable, Hashable, Sendable {
@@ -76,11 +76,6 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
         self.contentRevision = contentRevision
     }
 
-    public consuming func with<E: Error>(_ edit: (inout Self) throws(E) -> Void) throws(E) -> Self {
-        try edit(&self)
-        return self
-    }
-
     var frameRateRange: CAFrameRateRange {
         let ceiling = [preferredMaximumFrameRate, preferredFrameRate, preferredMinimumFrameRate].first { $0.isFinite && $0 > 0 }
         switch ceiling {
@@ -94,6 +89,13 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
 
     var attachmentColorSpace: PixelColorSpace { pixels.drawableColorSpace.stored(in: pixels.drawablePixelFormat) }
 
+    var minimumPresentationInterval: TimeInterval {
+        switch presentation.normalized {
+        case .afterMinimumDuration(let duration): duration
+        case .immediate, .onRequest: 0
+        }
+    }
+
     func resolvedFrameRateRange(renderActivity: RenderActivity, budget: EffectBudget) -> CAFrameRateRange {
         let range = frameRateRange
         let limit = renderActivity.merged(with: budget.activity).effectiveHz.flatMap { $0 > 0 ? Float($0) : nil }
@@ -106,10 +108,8 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
         } ?? .default
     }
 
-    var minimumPresentationInterval: TimeInterval {
-        switch presentation.normalized {
-        case .afterMinimumDuration(let duration): duration
-        case .immediate, .onRequest: 0
-        }
+    public consuming func with<E: Error>(_ edit: (inout Self) throws(E) -> Void) throws(E) -> Self {
+        try edit(&self)
+        return self
     }
 }

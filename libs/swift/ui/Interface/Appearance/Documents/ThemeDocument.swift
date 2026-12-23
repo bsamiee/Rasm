@@ -5,11 +5,9 @@ public import Foundation
 public import SwiftUI
 internal import UniformTypeIdentifiers
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
-    // --- [SCHEMA]
-
     public enum Appearance: String, Codable, CodingKeyRepresentable, Hashable, Sendable {
         case all
         case light
@@ -66,6 +64,39 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
         case resolved(Result<Resolved, InterfaceError>)
     }
 
+    public struct Resolved: Sendable {
+        public let document: ThemeDocument
+        public let solvedPalette: Palette?
+
+        fileprivate init(document: ThemeDocument, solvedPalette: Palette?) {
+            self.document = document
+            self.solvedPalette = solvedPalette
+        }
+
+        public func applying(to inherited: Theme) -> Theme {
+            var palette = solvedPalette ?? inherited.colors
+            palette.washOverrides = inherited.colors.washOverrides
+            palette.chartOverride = inherited.colors.chartOverride
+            palette.systemColors = inherited.colors.systemColors
+            palette.scopedAccent = inherited.colors.scopedAccent
+            palette.overrides = inherited.colors.overrides.merging(palette.overrides) { _, solved in solved }
+            let roleOverrides = Dictionary(
+                uniqueKeysWithValues: Set(document.colors.values.flatMap(\.keys)).map { role in
+                    let layers = document.colors.compactMapValues { colors in colors[role] }
+                    return (role, AdaptiveColor(overrides: layers, fallback: palette.unresolved(role)))
+                })
+            palette.overrides.merge(roleOverrides) { _, child in child }
+            var theme = inherited
+            theme.colors = palette
+            theme.typography = document.typography?.merging(over: inherited.typography) ?? inherited.typography
+            switch document.metrics {
+            case let metrics?: theme.apply(metrics)
+            case nil: break
+            }
+            return theme
+        }
+    }
+
     public static let currentVersion = 1
     public static let maximumDocumentBytes = 1 << 20
 
@@ -91,6 +122,21 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
         self.metrics = metrics
         self.typography = typography
     }
+
+    public func duplicate(name: String) -> Self { Self(name: name, parent: parent, colors: colors, seeds: seeds, variant: variant, metrics: metrics, typography: typography) }
+
+    private static func channels(_ color: PerceptualColor) -> SIMD4<Float> {
+        let linear = color.linear(.sRGB)
+        return SIMD4(Float(linear.x), Float(linear.y), Float(linear.z), Float(color.alpha))
+    }
+
+    private static func invalidField(name: String, colors: [Appearance: [Palette.Role: SIMD4<Float>]]) -> (key: CodingKeys, description: String)? {
+        let invalidName = name.allSatisfy(\.isWhitespace) ? (CodingKeys.name, "Empty theme name") : nil
+        let invalidColor = colors.values.lazy.flatMap(\.values).first { channels in !channels.x.isFinite || !channels.y.isFinite || !channels.z.isFinite || !(0...1).contains(channels.w) }
+        return invalidName ?? invalidColor.map { _ in (.colors, "Invalid linear color components") }
+    }
+
+    // --- [CODING]
 
     public init(from decoder: any Decoder) throws(DecodingError) {
         self = try DecodingError.converting(at: decoder.codingPath) {
@@ -142,40 +188,19 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
-    // --- [RESOLUTION]
-
-    public struct Resolved: Sendable {
-        public let document: ThemeDocument
-        public let solvedPalette: Palette?
-
-        fileprivate init(document: ThemeDocument, solvedPalette: Palette?) {
-            self.document = document
-            self.solvedPalette = solvedPalette
-        }
-
-        public func applying(to inherited: Theme) -> Theme {
-            var palette = solvedPalette ?? inherited.colors
-            palette.washOverrides = inherited.colors.washOverrides
-            palette.chartOverride = inherited.colors.chartOverride
-            palette.systemColors = inherited.colors.systemColors
-            palette.scopedAccent = inherited.colors.scopedAccent
-            palette.overrides = inherited.colors.overrides.merging(palette.overrides) { _, solved in solved }
-            let roleOverrides = Dictionary(
-                uniqueKeysWithValues: Set(document.colors.values.flatMap(\.keys)).map { role in
-                    let layers = document.colors.compactMapValues { colors in colors[role] }
-                    return (role, AdaptiveColor(overrides: layers, fallback: palette.unresolved(role)))
-                })
-            palette.overrides.merge(roleOverrides) { _, child in child }
-            var theme = inherited
-            theme.colors = palette
-            theme.typography = document.typography?.merging(over: inherited.typography) ?? inherited.typography
-            switch document.metrics {
-            case let metrics?: theme.apply(metrics)
-            case nil: break
-            }
-            return theme
+    public func encoded() throws(InterfaceError) -> Data {
+        let data = try InterfaceError.catching(
+            as: { failure in .encoding(id, failure) },
+            { () throws(EncodingError) in
+                try EncodingError.converting(self, at: []) { try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]).encode(FiniteFloatEncoder(self)) }
+            })
+        return switch data.count {
+        case ...Self.maximumDocumentBytes: data
+        default: throw InterfaceError(.oversizedDocument(id, bytes: data.count))
         }
     }
+
+    // --- [RESOLUTION]
 
     public func resolve(lookingUp lookup: (UUID) -> Self?) throws(InterfaceError) -> Resolved {
         var memo: [UUID: Result<Resolved, InterfaceError>] = [:]
@@ -246,33 +271,6 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
 
         return solvedPalette.map { Resolved(document: resolvedDocument, solvedPalette: $0) }.mapError { InterfaceError(.colorScheme(id, $0)) }
     }
-
-    // --- [TRANSFER]
-
-    public func encoded() throws(InterfaceError) -> Data {
-        let data = try InterfaceError.catching(
-            as: { failure in .encoding(id, failure) },
-            { () throws(EncodingError) in
-                try EncodingError.converting(self, at: []) { try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]).encode(FiniteFloatEncoder(self)) }
-            })
-        return switch data.count {
-        case ...Self.maximumDocumentBytes: data
-        default: throw InterfaceError(.oversizedDocument(id, bytes: data.count))
-        }
-    }
-
-    public func duplicate(name: String) -> Self { Self(name: name, parent: parent, colors: colors, seeds: seeds, variant: variant, metrics: metrics, typography: typography) }
-
-    private static func channels(_ color: PerceptualColor) -> SIMD4<Float> {
-        let linear = color.linear(.sRGB)
-        return SIMD4(Float(linear.x), Float(linear.y), Float(linear.z), Float(color.alpha))
-    }
-
-    private static func invalidField(name: String, colors: [Appearance: [Palette.Role: SIMD4<Float>]]) -> (key: CodingKeys, description: String)? {
-        let invalidName = name.allSatisfy(\.isWhitespace) ? (CodingKeys.name, "Empty theme name") : nil
-        let invalidColor = colors.values.lazy.flatMap(\.values).first { channels in !channels.x.isFinite || !channels.y.isFinite || !channels.z.isFinite || !(0...1).contains(channels.w) }
-        return invalidName ?? invalidColor.map { _ in (.colors, "Invalid linear color components") }
-    }
 }
 
 extension ThemeDocument.Resolved: Transferable {
@@ -280,8 +278,6 @@ extension ThemeDocument.Resolved: Transferable {
         DataRepresentation(exportedContentType: .json) { resolved in try resolved.document.encoded() }.suggestedFileName { resolved in resolved.document.name }
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct ThemeDocumentModifier: ViewModifier {
     @Environment(\.configuredTheme) private var inherited
@@ -295,5 +291,7 @@ struct ThemeDocumentModifier: ViewModifier {
         return content.environment(\.theme, document?.applying(to: base) ?? base)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View { public func themeDocument(_ document: ThemeDocument.Resolved) -> some View { modifier(ThemeDocumentModifier(document: document)) } }

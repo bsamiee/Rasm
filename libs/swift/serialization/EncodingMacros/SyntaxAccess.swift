@@ -3,7 +3,7 @@ internal import SwiftIfConfig
 internal import SwiftSyntax
 internal import SwiftSyntaxMacros
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct AnnotatedEnum {
     let declaration: EnumDeclSyntax

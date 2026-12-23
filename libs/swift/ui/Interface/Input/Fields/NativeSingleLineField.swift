@@ -1,57 +1,7 @@
 internal import AppKit
 internal import SwiftUI
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Binding where Value: Equatable { @MainActor func commit(_ value: Value) { (value != wrappedValue ? self : nil)?.wrappedValue = value } }
-
-extension NSRange {
-    func clamped(to text: String) -> Self {
-        let storage = text as NSString
-        let count = storage.length
-        let start = min(max(0, location), count)
-        let bounded = Self(location: start, length: min(max(0, length), count - start))
-        return switch (bounded.length, start < count) {
-        case (0, true): Self(location: storage.rangeOfComposedCharacterSequence(at: start).location, length: 0)
-        case (0, false): bounded
-        default: storage.rangeOfComposedCharacterSequences(for: bounded)
-        }
-    }
-}
-
-extension NSTextView {
-    func configureEditing(autocorrection: Bool = false, writingTools: NSWritingToolsBehavior = .none, nativeUndo: Bool = true) {
-        writingToolsBehavior = writingTools
-        isAutomaticSpellingCorrectionEnabled = autocorrection
-        isAutomaticQuoteSubstitutionEnabled = autocorrection
-        isAutomaticDashSubstitutionEnabled = autocorrection
-        isAutomaticTextReplacementEnabled = autocorrection
-        isContinuousSpellCheckingEnabled = autocorrection
-        allowsUndo = nativeUndo
-    }
-}
-
-extension NSTextField {
-    func configureSingleLine() {
-        isBordered = false
-        isBezeled = false
-        drawsBackground = false
-        focusRingType = .none
-        usesSingleLineMode = true
-        lineBreakMode = .byTruncatingTail
-        allowsEditingTextAttributes = false
-        cell?.wraps = false
-        cell?.isScrollable = true
-    }
-
-    func fittedSize(_ proposal: ProposedViewSize, minimumWidth: CGFloat) -> CGSize {
-        let measured = cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)) ?? intrinsicContentSize
-        let height = font.map { ceil($0.ascender - $0.descender + $0.leading) } ?? 0
-        return CGSize(width: max(1, proposal.width ?? max(minimumWidth, ceil(measured.width) + 4)), height: max(1, ceil(measured.height), height))
-    }
-}
-
-// --- [NATIVE_FIELDS] -------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct NativeFieldCommands: Sendable {
     var onSubmit: (@MainActor (_ isShifted: Bool) -> Bool)?
@@ -104,21 +54,6 @@ struct NativeFieldCommands: Sendable {
 }
 
 @MainActor struct NativeSingleLineField: NSViewRepresentable {
-    @Binding var text: String
-    let accessibilityLabel: String
-    var accessibilitySubrole: NSAccessibility.Subrole?
-    var font: NSFont
-    var textColor: NSColor
-    var alignment: NSTextAlignment = .natural
-    var contentType: NSTextContentType?
-    var disableAutocorrection = false
-    var disableWritingTools = false
-    var isEnabled = true
-    var initiallyFocused = false
-    @Binding var isFocused: Bool
-    var isComposing: Binding<Bool>?
-    var commands = NativeFieldCommands()
-
     @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: NativeSingleLineField
         weak var textField: ControlledTextField?
@@ -184,6 +119,21 @@ struct NativeFieldCommands: Sendable {
         func updateFocus(_ focused: Bool) { parent.$isFocused.commit(focused) }
     }
 
+    @Binding var text: String
+    let accessibilityLabel: String
+    var accessibilitySubrole: NSAccessibility.Subrole?
+    var font: NSFont
+    var textColor: NSColor
+    var alignment: NSTextAlignment = .natural
+    var contentType: NSTextContentType?
+    var disableAutocorrection = false
+    var disableWritingTools = false
+    var isEnabled = true
+    var initiallyFocused = false
+    @Binding var isFocused: Bool
+    var isComposing: Binding<Bool>?
+    var commands = NativeFieldCommands()
+
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
     func makeNSView(context: Context) -> ControlledTextField {
@@ -228,5 +178,55 @@ struct NativeFieldCommands: Sendable {
         case (false, let host?) where FocusRestoreStack.unwrapResponder(host.firstResponder) === field: _ = host.makeFirstResponder(nil)
         default: break
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Binding where Value: Equatable { @MainActor func commit(_ value: Value) { (value != wrappedValue ? self : nil)?.wrappedValue = value } }
+
+extension NSRange {
+    func clamped(to text: String) -> Self {
+        let storage = text as NSString
+        let count = storage.length
+        let start = min(max(0, location), count)
+        let bounded = Self(location: start, length: min(max(0, length), count - start))
+        return switch (bounded.length, start < count) {
+        case (0, true): Self(location: storage.rangeOfComposedCharacterSequence(at: start).location, length: 0)
+        case (0, false): bounded
+        default: storage.rangeOfComposedCharacterSequences(for: bounded)
+        }
+    }
+}
+
+extension NSTextView {
+    func configureEditing(autocorrection: Bool = false, writingTools: NSWritingToolsBehavior = .none, nativeUndo: Bool = true) {
+        writingToolsBehavior = writingTools
+        isAutomaticSpellingCorrectionEnabled = autocorrection
+        isAutomaticQuoteSubstitutionEnabled = autocorrection
+        isAutomaticDashSubstitutionEnabled = autocorrection
+        isAutomaticTextReplacementEnabled = autocorrection
+        isContinuousSpellCheckingEnabled = autocorrection
+        allowsUndo = nativeUndo
+    }
+}
+
+extension NSTextField {
+    func configureSingleLine() {
+        isBordered = false
+        isBezeled = false
+        drawsBackground = false
+        focusRingType = .none
+        usesSingleLineMode = true
+        lineBreakMode = .byTruncatingTail
+        allowsEditingTextAttributes = false
+        cell?.wraps = false
+        cell?.isScrollable = true
+    }
+
+    func fittedSize(_ proposal: ProposedViewSize, minimumWidth: CGFloat) -> CGSize {
+        let measured = cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)) ?? intrinsicContentSize
+        let height = font.map { ceil($0.ascender - $0.descender + $0.leading) } ?? 0
+        return CGSize(width: max(1, proposal.width ?? max(minimumWidth, ceil(measured.width) + 4)), height: max(1, ceil(measured.height), height))
     }
 }

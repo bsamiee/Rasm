@@ -5,19 +5,19 @@ internal import Foundation
 internal import OrderedCollections
 internal import SwiftUI
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor private final class WorkbenchDividerSplitView: NSSplitView, NSGestureRecognizerDelegate {
+    struct DividerState: Equatable {
+        let extent: CGFloat
+        let collapsedIndex: Int?
+    }
+
     var onReset: (@MainActor () -> Bool)?
     var onCommit: (@MainActor (DividerState) -> Void)?
     var dividerState: (@MainActor () -> DividerState?)?
     var accessibilityStepFraction: CGFloat = WorkbenchMetrics.standard.dividerAccessibilityStep
     private var tracking: (initial: DividerState, collapsedIndex: Int?)?
-
-    struct DividerState: Equatable {
-        let extent: CGFloat
-        let collapsedIndex: Int?
-    }
 
     func installGestures() {
         let press = NSPressGestureRecognizer(target: self, action: #selector(trackDivider(_:)))
@@ -50,10 +50,6 @@ internal import SwiftUI
         }
     }
 
-    override func accessibilityPerformIncrement() -> Bool { adjustByAccessibility(1) }
-
-    override func accessibilityPerformDecrement() -> Bool { adjustByAccessibility(-1) }
-
     func resizeDuringTracking() {
         switch (tracking, dividerState?()) {
         case (let before?, let after?) where before.collapsedIndex != after.collapsedIndex:
@@ -62,6 +58,10 @@ internal import SwiftUI
         default: break
         }
     }
+
+    override func accessibilityPerformIncrement() -> Bool { adjustByAccessibility(1) }
+
+    override func accessibilityPerformDecrement() -> Bool { adjustByAccessibility(-1) }
 
     private func adjustByAccessibility(_ direction: CGFloat) -> Bool {
         switch dividerState?() {
@@ -162,7 +162,10 @@ internal import SwiftUI
 }
 
 @MainActor final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: View>: NSViewController {
-    // --- [STATE]
+    private final class Responder {
+        weak var view: NSView?
+        init(_ view: NSView) { self.view = view }
+    }
 
     private(set) var tree: SplitTree<Pane>
     private(set) var liveHosts: [Pane: NSHostingController<Content>] = [:]
@@ -175,7 +178,6 @@ internal import SwiftUI
     private var accessories: (top: [NSViewController], bottom: [NSViewController]) = ([], [])
     private var stack: NSStackView?
     private var rootController: NSViewController?
-    private var rootSplit: WorkbenchNodeSplitController? { rootController as? WorkbenchNodeSplitController }
     private var animation: FramePacer?
     private var motionPolicy: MotionPolicy = .system
     private var motion: MotionScale = .standard
@@ -192,11 +194,6 @@ internal import SwiftUI
     fileprivate private(set) var requestedFocus: Pane?
     private var reportedFocus: Pane?
 
-    private final class Responder {
-        weak var view: NSView?
-        init(_ view: NSView) { self.view = view }
-    }
-
     private var paneResponders: [Pane: Responder] = [:]
 
     init(tree: SplitTree<Pane>, initialSize: CGSize = PanelMetrics.standard.fallbackSize, @ContentBuilder content: @escaping @MainActor (Pane) -> Content) {
@@ -212,6 +209,8 @@ internal import SwiftUI
         animation?.stop()
         focusTask?.cancel()
     }
+
+    private var rootSplit: WorkbenchNodeSplitController? { rootController as? WorkbenchNodeSplitController }
 
     // --- [HIERARCHY]
 
@@ -231,62 +230,6 @@ internal import SwiftUI
         ])
         stack = container
         rebuildHierarchy()
-    }
-
-    override func viewDidLayout() {
-        super.viewDidLayout()
-        switch (needsInitialLayout, isPositioning, animation, rootSplit?.splitView.bounds.isEmpty) {
-        case (true, false, nil, false?), (true, false, nil, nil):
-            needsInitialLayout = false
-            applySplitPositions()
-        default: break
-        }
-        scheduleFocus()
-    }
-
-    func hostController(for pane: Pane) -> NSHostingController<Content> {
-        switch liveHosts[pane] {
-        case let host?:
-            switch staleHiddenHosts.remove(pane) {
-            case .some: host.rootView = contentBuilder(pane)
-            case nil: break
-            }
-            return host
-        case nil: return createHost(for: pane)
-        }
-    }
-
-    fileprivate func refreshVisibleHosts() {
-        let visible = Set(tree.visiblePanes)
-        liveHosts.forEach { pane, host in
-            switch visible.contains(pane) ? Optional(pane) : nil {
-            case let shown?:
-                staleHiddenHosts.remove(shown)
-                host.rootView = contentBuilder(shown)
-            case nil: staleHiddenHosts.insert(pane)
-            }
-        }
-    }
-
-    fileprivate func updateActivity(_ activity: RenderActivity) {
-        renderActivity = activity
-        switch activity {
-        case .paused:
-            switch animation {
-            case .some:
-                stopAnimation()
-                applySplitPositions()
-            case nil: break
-            }
-        case .active, .throttled: animation?.updateActivity(activity)
-        }
-    }
-
-    private func createHost(for pane: Pane) -> NSHostingController<Content> {
-        let host = NSHostingController(rootView: contentBuilder(pane))
-        host.sizingOptions = []
-        liveHosts[pane] = host
-        return host
     }
 
     fileprivate func configure(sizes: [Pane: PanelSize], top: [NSViewController], bottom: [NSViewController], motion: MotionScale, metrics: WorkbenchMetrics) {
@@ -326,42 +269,6 @@ internal import SwiftUI
         needsInitialLayout = true
     }
 
-    private func updateAccessories() {
-        switch (stack, rootController) {
-        case (let stack?, let layout?):
-            let arranged = (accessories.top + [layout] + accessories.bottom).uniqued(on: ObjectIdentifier.init).filter { child in child.parent == nil || child.parent === self }
-            let retained = Set(arranged.map(ObjectIdentifier.init))
-            children.filter { child in !retained.contains(ObjectIdentifier(child)) }.forEach { child in
-                child.view.removeFromSuperview()
-                child.removeFromParent()
-            }
-            arranged.enumerated().forEach { index, child in
-                let view = child.view
-                let current = stack.arrangedSubviews
-                switch (child.parent, current.indices.contains(index) && current[index] === view) {
-                case (nil, _):
-                    addChild(child)
-                    view.translatesAutoresizingMaskIntoConstraints = false
-                    stack.insertArrangedSubview(view, at: index)
-                    view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-                case (.some, false): stack.insertArrangedSubview(view, at: index)
-                case (.some, true): break
-                }
-            }
-        default: break
-        }
-    }
-
-    private func detachItems(from controller: NSSplitViewController) {
-        controller.splitViewItems.forEach { item in
-            switch item.viewController as? NSSplitViewController {
-            case let split?: detachItems(from: split)
-            case nil: break
-            }
-            controller.removeSplitViewItem(item)
-        }
-    }
-
     private func buildNode(_ node: SplitTree<Pane>.Node) -> NSViewController {
         switch node {
         case .empty: NSViewController()
@@ -394,6 +301,73 @@ internal import SwiftUI
         return controller
     }
 
+    private func detachItems(from controller: NSSplitViewController) {
+        controller.splitViewItems.forEach { item in
+            switch item.viewController as? NSSplitViewController {
+            case let split?: detachItems(from: split)
+            case nil: break
+            }
+            controller.removeSplitViewItem(item)
+        }
+    }
+
+    private func updateAccessories() {
+        switch (stack, rootController) {
+        case (let stack?, let layout?):
+            let arranged = (accessories.top + [layout] + accessories.bottom).uniqued(on: ObjectIdentifier.init).filter { child in child.parent == nil || child.parent === self }
+            let retained = Set(arranged.map(ObjectIdentifier.init))
+            children.filter { child in !retained.contains(ObjectIdentifier(child)) }.forEach { child in
+                child.view.removeFromSuperview()
+                child.removeFromParent()
+            }
+            arranged.enumerated().forEach { index, child in
+                let view = child.view
+                let current = stack.arrangedSubviews
+                switch (child.parent, current.indices.contains(index) && current[index] === view) {
+                case (nil, _):
+                    addChild(child)
+                    view.translatesAutoresizingMaskIntoConstraints = false
+                    stack.insertArrangedSubview(view, at: index)
+                    view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+                case (.some, false): stack.insertArrangedSubview(view, at: index)
+                case (.some, true): break
+                }
+            }
+        default: break
+        }
+    }
+
+    func hostController(for pane: Pane) -> NSHostingController<Content> {
+        switch liveHosts[pane] {
+        case let host?:
+            switch staleHiddenHosts.remove(pane) {
+            case .some: host.rootView = contentBuilder(pane)
+            case nil: break
+            }
+            return host
+        case nil: return createHost(for: pane)
+        }
+    }
+
+    private func createHost(for pane: Pane) -> NSHostingController<Content> {
+        let host = NSHostingController(rootView: contentBuilder(pane))
+        host.sizingOptions = []
+        liveHosts[pane] = host
+        return host
+    }
+
+    fileprivate func refreshVisibleHosts() {
+        let visible = Set(tree.visiblePanes)
+        liveHosts.forEach { pane, host in
+            switch visible.contains(pane) ? Optional(pane) : nil {
+            case let shown?:
+                staleHiddenHosts.remove(shown)
+                host.rootView = contentBuilder(shown)
+            case nil: staleHiddenHosts.insert(pane)
+            }
+        }
+    }
+
     // --- [FOCUS]
 
     fileprivate func requestFocus(_ pane: Pane?) {
@@ -420,21 +394,6 @@ internal import SwiftUI
             }
         }
         scheduleFocus()
-    }
-
-    private func currentResponder() -> Pane? {
-        let match = FocusRestoreStack.unwrapResponder(attachedWindow?.firstResponder).flatMap { responder in
-            liveHosts.first { _, host in host.isViewLoaded && (responder === host.view || responder.isDescendant(of: host.view)) }.map { pane, _ in (pane: pane, responder: responder) }
-        }
-        switch match {
-        case let found?:
-            switch paneResponders[found.pane]?.view {
-            case let remembered? where remembered === found.responder: break
-            default: paneResponders[found.pane] = Responder(found.responder)
-            }
-            return found.pane
-        case nil: return nil
-        }
     }
 
     private func scheduleFocus() {
@@ -470,6 +429,21 @@ internal import SwiftUI
             reportedFocus = pane
             onFocusChanged?(pane)
         default: break
+        }
+    }
+
+    private func currentResponder() -> Pane? {
+        let match = FocusRestoreStack.unwrapResponder(attachedWindow?.firstResponder).flatMap { responder in
+            liveHosts.first { _, host in host.isViewLoaded && (responder === host.view || responder.isDescendant(of: host.view)) }.map { pane, _ in (pane: pane, responder: responder) }
+        }
+        switch match {
+        case let found?:
+            switch paneResponders[found.pane]?.view {
+            case let remembered? where remembered === found.responder: break
+            default: paneResponders[found.pane] = Responder(found.responder)
+            }
+            return found.pane
+        case nil: return nil
         }
     }
 
@@ -541,6 +515,31 @@ internal import SwiftUI
         }
     }
 
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        switch (needsInitialLayout, isPositioning, animation, rootSplit?.splitView.bounds.isEmpty) {
+        case (true, false, nil, false?), (true, false, nil, nil):
+            needsInitialLayout = false
+            applySplitPositions()
+        default: break
+        }
+        scheduleFocus()
+    }
+
+    fileprivate func updateActivity(_ activity: RenderActivity) {
+        renderActivity = activity
+        switch activity {
+        case .paused:
+            switch animation {
+            case .some:
+                stopAnimation()
+                applySplitPositions()
+            case nil: break
+            }
+        case .active, .throttled: animation?.updateActivity(activity)
+        }
+    }
+
     private func resolvePositions(from previous: SplitTree<Pane>, animated: Bool) {
         let duration = motionPolicy == .reduced ? motion.reducedDuration : (metrics.splitResizeDuration ?? motion.panelOpenDuration)
         let curve = motion.decelerateCurve
@@ -564,30 +563,6 @@ internal import SwiftUI
     private func stopAnimation() {
         animation?.stop()
         animation = nil
-    }
-
-    private func update(_ item: NSSplitViewItem, for node: SplitTree<Pane>.Node, sizes: [Pane: PanelSize]) {
-        let size =
-            switch node {
-            case .leaf(let pane): sizes[pane]
-            case .split, .empty: nil as PanelSize?
-            }
-        item.minimumThickness = size?.minimum ?? NSSplitViewItem.unspecifiedDimension
-        item.maximumThickness = size?.maximum ?? NSSplitViewItem.unspecifiedDimension
-        item.holdingPriority = size?.holdingPriority.map(NSLayoutConstraint.Priority.init(rawValue:)) ?? .defaultLow
-        item.canCollapse = size?.isCollapsible ?? false
-    }
-
-    private func updateBranches(_ controller: WorkbenchNodeSplitController, in node: SplitTree<Pane>.Node, sizes: [Pane: PanelSize]?, metrics: WorkbenchMetrics?) {
-        switch node {
-        case .split(let split):
-            metrics.map(controller.updateMetrics) ?? ()
-            zip(controller.splitViewItems, [split.first, split.second]).forEach { item, child in
-                sizes.map { update(item, for: child, sizes: $0) } ?? ()
-                (item.viewController as? WorkbenchNodeSplitController).map { nested in updateBranches(nested, in: child, sizes: sizes, metrics: metrics) } ?? ()
-            }
-        case .empty, .leaf: break
-        }
     }
 
     private func applySplitPositions(from previous: SplitTree<Pane>? = nil, progress: Double = 1) {
@@ -622,6 +597,30 @@ internal import SwiftUI
         }
     }
 
+    private func updateBranches(_ controller: WorkbenchNodeSplitController, in node: SplitTree<Pane>.Node, sizes: [Pane: PanelSize]?, metrics: WorkbenchMetrics?) {
+        switch node {
+        case .split(let split):
+            metrics.map(controller.updateMetrics) ?? ()
+            zip(controller.splitViewItems, [split.first, split.second]).forEach { item, child in
+                sizes.map { update(item, for: child, sizes: $0) } ?? ()
+                (item.viewController as? WorkbenchNodeSplitController).map { nested in updateBranches(nested, in: child, sizes: sizes, metrics: metrics) } ?? ()
+            }
+        case .empty, .leaf: break
+        }
+    }
+
+    private func update(_ item: NSSplitViewItem, for node: SplitTree<Pane>.Node, sizes: [Pane: PanelSize]) {
+        let size =
+            switch node {
+            case .leaf(let pane): sizes[pane]
+            case .split, .empty: nil as PanelSize?
+            }
+        item.minimumThickness = size?.minimum ?? NSSplitViewItem.unspecifiedDimension
+        item.maximumThickness = size?.maximum ?? NSSplitViewItem.unspecifiedDimension
+        item.holdingPriority = size?.holdingPriority.map(NSLayoutConstraint.Priority.init(rawValue:)) ?? .defaultLow
+        item.canCollapse = size?.isCollapsible ?? false
+    }
+
     private func commitDivider(splitID: UUID, state: WorkbenchDividerSplitView.DividerState, available: CGFloat) {
         let collapsed: SplitTree<Pane>.Branch? =
             switch state.collapsedIndex {
@@ -648,20 +647,6 @@ internal import SwiftUI
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension FocusTrap {
-    static func restoreResponder(_ responder: NSView?, inside root: NSView, in window: NSWindow) -> Bool {
-        switch responder {
-        case let view? where (view === root || view.isDescendant(of: root)) && FocusRestoreStack.canRestore(view, in: window):
-            window.makeFirstResponder(view) && containsResponder(window.firstResponder, inside: root)
-        default: false
-        }
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>: NSViewControllerRepresentable {
     let tree: SplitTree<Pane>
@@ -699,5 +684,17 @@ struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>: NSViewC
         controller.configure(sizes: sizes, top: top, bottom: bottom, motion: motion, metrics: metrics)
         controller.refreshVisibleHosts()
         (activePane == controller.requestedFocus ? nil : controller)?.requestFocus(activePane)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension FocusTrap {
+    static func restoreResponder(_ responder: NSView?, inside root: NSView, in window: NSWindow) -> Bool {
+        switch responder {
+        case let view? where (view === root || view.isDescendant(of: root)) && FocusRestoreStack.canRestore(view, in: window):
+            window.makeFirstResponder(view) && containsResponder(window.firstResponder, inside: root)
+        default: false
+        }
     }
 }

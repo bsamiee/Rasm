@@ -5,7 +5,7 @@ public import Rendering
 public import ShadingLayout
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct LumaHysteresis: Equatable, Sendable {
     public let deadband: ClosedRange<Double>
@@ -30,15 +30,11 @@ public struct LumaHysteresis: Equatable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public struct SurfaceLumaSensor: Sendable {
     public enum Sampling: Sendable {
         case bounded
         case exact
     }
-
-    // --- [STATE]
 
     public let maxAnalysisDimension: Int
     private let threadsPerThreadgroup: MTLSize?
@@ -53,8 +49,6 @@ public struct SurfaceLumaSensor: Sendable {
         self.maxAnalysisDimension = max(1, maxAnalysisDimension)
         self.threadsPerThreadgroup = threadsPerThreadgroup
     }
-
-    // --- [ANALYSIS]
 
     @concurrent public func polarity(
         of texture: any MTLTexture, pixels: PixelEncoding = .init(space: .extendedLinearSRGB), sampling: Sampling = .bounded, hysteresis: LumaHysteresis = LumaHysteresis()

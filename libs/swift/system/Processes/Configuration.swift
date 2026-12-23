@@ -6,8 +6,6 @@ public import Subprocess
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Configuration {
-    // --- [CONFIGURATION]
-
     public static let outputByteLimit = 1 << 20
 
     // --- [OUTPUT]

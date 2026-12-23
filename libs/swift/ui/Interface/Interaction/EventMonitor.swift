@@ -1,16 +1,16 @@
 package import AppKit
 internal import Keyboard
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor package final class EventMonitor {
     private var token: Any?
 
     private init(_ token: Any?) { self.token = token }
 
-    package var isActive: Bool { token != nil }
-
     isolated deinit { cancel() }
+
+    package var isActive: Bool { token != nil }
 
     package static func local(matching mask: NSEvent.EventTypeMask, _ handler: @escaping @MainActor (NSEvent) -> NSEvent?) -> EventMonitor {
         EventMonitor(NSEvent.addLocalMonitorForEvents(matching: mask, handler: handler))
@@ -18,13 +18,6 @@ internal import Keyboard
 
     package static func global(matching mask: NSEvent.EventTypeMask, _ handler: @escaping @MainActor (NSEvent) -> Void) -> EventMonitor {
         EventMonitor(NSEvent.addGlobalMonitorForEvents(matching: mask) { event in MainActor.assumeIsolated { handler(event) } })
-    }
-
-    package func cancel() {
-        switch token.take() {
-        case let active?: NSEvent.removeMonitor(active)
-        case nil: break
-        }
     }
 
     static func escape(in window: NSWindow, since timestamp: TimeInterval, cancel: @escaping @MainActor () -> Bool) -> EventMonitor {
@@ -35,15 +28,11 @@ internal import Keyboard
             }
         }
     }
-}
 
-extension WindowObservation {
-    convenience init(for window: NSWindow, onInterruption handle: @escaping @MainActor (WindowInputInterruption) -> Void) {
-        self.init(for: window) { [weak window] event, state in
-            switch WindowInputInterruption.classify(event, state: state, window: window) {
-            case let interruption?: handle(interruption)
-            case nil: break
-            }
+    package func cancel() {
+        switch token.take() {
+        case let active?: NSEvent.removeMonitor(active)
+        case nil: break
         }
     }
 }
@@ -53,6 +42,14 @@ extension WindowObservation {
     private weak var window: NSWindow?
     private let originallyEnabled: Bool
 
+    private init(window: NSWindow) {
+        self.window = window
+        originallyEnabled = window.acceptsMouseMovedEvents
+        window.acceptsMouseMovedEvents = true
+    }
+
+    isolated deinit { window?.acceptsMouseMovedEvents = originallyEnabled }
+
     static func acquire(for window: NSWindow) -> MouseMoveDelivery {
         active.object(forKey: window)
             ?? {
@@ -61,14 +58,6 @@ extension WindowObservation {
                 return delivery
             }()
     }
-
-    private init(window: NSWindow) {
-        self.window = window
-        originallyEnabled = window.acceptsMouseMovedEvents
-        window.acceptsMouseMovedEvents = true
-    }
-
-    isolated deinit { window?.acceptsMouseMovedEvents = originallyEnabled }
 }
 
 enum WindowInputInterruption {
@@ -86,6 +75,19 @@ enum WindowInputInterruption {
         case .willResignActive where window?.styleMask.contains(.nonactivatingPanel) != true || window?.hidesOnDeactivate == true: .application
         case .screenParametersChanged: .display
         default: nil
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension WindowObservation {
+    convenience init(for window: NSWindow, onInterruption handle: @escaping @MainActor (WindowInputInterruption) -> Void) {
+        self.init(for: window) { [weak window] event, state in
+            switch WindowInputInterruption.classify(event, state: state, window: window) {
+            case let interruption?: handle(interruption)
+            case nil: break
+            }
         }
     }
 }

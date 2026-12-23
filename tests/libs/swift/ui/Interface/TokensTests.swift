@@ -8,7 +8,7 @@ internal import Testing
 
 @testable internal import Interface
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct TokensTests {
     @Test func typographyRolesAndJsonValidationEnforceKnownKeysAndFiniteScales() throws {

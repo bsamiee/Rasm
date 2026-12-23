@@ -2,7 +2,7 @@ internal import Algorithms
 @unsafe @preconcurrency public import Metal
 internal import ShadingLayout
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct ImageRecord: Sendable {
     let bytes: [UInt8]
@@ -25,6 +25,10 @@ struct ImageRecord: Sendable {
 }
 
 public struct ImageColorProgram: Sendable {
+    public enum Alpha: Sendable { case premultiplied, straight }
+
+    public enum Linkage: Sendable { case stitched, table }
+
     private let pipeline: any MTLComputePipelineState
     private let reads: [any MTLTexture]
     private let buffers: [Pass.Argument?]
@@ -48,10 +52,6 @@ public struct ImageColorProgram: Sendable {
         buffers = [.buffer(records, accesses: accesses), ImageGPU.origin] + linked.calls
     }
 
-    public enum Alpha: Sendable { case premultiplied, straight }
-
-    public enum Linkage: Sendable { case stitched, table }
-
     private static func convertingAlpha(in steps: [ImageColorStep], from input: Alpha, to output: Alpha) -> [ImageColorStep] {
         let previous = chain(CollectionOfOne(input), steps.lazy.map(\.association.output))
         let following = chain(steps.lazy.map(Optional.some), CollectionOfOne(nil))
@@ -60,13 +60,6 @@ public struct ImageColorProgram: Sendable {
             let conversion: ImageColorStep? = from == to ? nil : to == .straight ? .unpremultiply : .premultiply
             return [conversion, step].compactMap(\.self)
         }
-    }
-
-    public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try ImageGPU.match([source], target)
-        try ImageGPU.requireDisjoint(reads, from: target)
-        let extent = MTLSize(width: target.width, height: target.height, depth: 1)
-        return Pass(pipeline: pipeline, bindings: Pass.bindings([target, source], buffers: buffers), grid: .threads(extent))
     }
 
     private static func link(_ functions: [String], using library: PipelineLibrary) async throws(RenderingError) -> any MTLComputePipelineState {
@@ -105,7 +98,16 @@ public struct ImageColorProgram: Sendable {
         case nil: throw .init(.unavailable(.visibleFunctionTable))
         }
     }
+
+    public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
+        try ImageGPU.match([source], target)
+        try ImageGPU.requireDisjoint(reads, from: target)
+        let extent = MTLSize(width: target.width, height: target.height, depth: 1)
+        return Pass(pipeline: pipeline, bindings: Pass.bindings([target, source], buffers: buffers), grid: .threads(extent))
+    }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ImageColorStep {
     fileprivate var association: (input: ImageColorProgram.Alpha, output: ImageColorProgram.Alpha) {

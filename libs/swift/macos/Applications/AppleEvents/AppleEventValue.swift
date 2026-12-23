@@ -7,7 +7,7 @@ internal import Encoding
 public import Foundation
 internal import Search
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @CasePathable @dynamicMemberLookup public enum AppleEventValue: Sendable {
     public enum KeyForm: String, CaseIterable, Codable, Sendable {
@@ -133,6 +133,14 @@ extension AppleEventValue: Codable {
         }
     }
 
+    private static func code(in fields: KeyedDecodingContainer<Key>) throws(DecodingError) -> DescType {
+        let text = try fields.decodeField(forKey: .type, as: String.self)
+        return switch DescType(codeString: text) {
+        case let code?: code
+        case nil: throw DecodingError.dataCorruptedError(forKey: .type, in: fields, debugDescription: "invalid four-character code: \(text)")
+        }
+    }
+
     public func encode(to encoder: any Encoder) throws(EncodingError) {
         switch self {
         case .null: try EncodingError.converting(self, at: encoder.codingPath) { try Never?.none.encode(to: encoder) }
@@ -151,14 +159,6 @@ extension AppleEventValue: Codable {
         }
     }
 
-    private static func code(in fields: KeyedDecodingContainer<Key>) throws(DecodingError) -> DescType {
-        let text = try fields.decodeField(forKey: .type, as: String.self)
-        return switch DescType(codeString: text) {
-        case let code?: code
-        case nil: throw DecodingError.dataCorruptedError(forKey: .type, in: fields, debugDescription: "invalid four-character code: \(text)")
-        }
-    }
-
     private static func tagged(_ tag: Tag, _ fields: KeyValuePairs<Key, (any Encodable)?>, to encoder: any Encoder) throws(EncodingError) {
         try EncodingError.converting(tag, at: encoder.codingPath) { () throws(any Error) in
             var container = encoder.container(keyedBy: Key.self)
@@ -173,9 +173,10 @@ extension AppleEventValue: Codable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension AppleEventValue {
+
+    // --- [DECODING]
+
     init(_ descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary) {
         let decoded: Self? =
             switch descriptor.descriptorType {
@@ -243,6 +244,8 @@ extension AppleEventValue {
         }
         return .record(type: descriptor.descriptorType, fields: Dictionary(keyed + labelled) { first, _ in first })
     }
+
+    // --- [ENCODING]
 
     func descriptor(as types: Set<ScriptingDictionary.TypeName>, in dictionary: ScriptingDictionary) throws(AggregateError<ApplicationError>) -> NSAppleEventDescriptor {
         switch self {

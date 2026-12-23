@@ -5,11 +5,9 @@ public import Foundation
 internal import OrderedCollections
 public import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct InterfaceSnapshot: Encodable, Sendable {
-    // --- [TYPES]
-
     struct ControlDescriptor: Encodable, Equatable, Sendable {
         let kind: Control.Kind
         let role: String
@@ -39,8 +37,6 @@ public struct InterfaceSnapshot: Encodable, Sendable {
         case modal(at: Locator?)
     }
 
-    // --- [PROPERTIES]
-
     let build: String?
     public let container: Locator
     let kind: Container.Kind
@@ -60,8 +56,6 @@ public struct InterfaceSnapshot: Encodable, Sendable {
     let controls: [String: ControlDescriptor]
     let layout: [String: CGRect]
     public let values: [String: AttributeValue.Scalar]
-
-    // --- [INITIALIZATION]
 
     init(
         _ container: Container, in open: OrderedDictionary<Int, Container>, build: String?, opener: (control: Control, container: Int)?, after last: Self?, at: Date, locator: (Int) -> Locator

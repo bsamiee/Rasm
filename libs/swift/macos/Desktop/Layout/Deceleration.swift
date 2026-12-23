@@ -1,6 +1,6 @@
 internal import Darwin
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package struct DecelerationCurve: Equatable, Sendable {
     package static let defaultRate = 0.998

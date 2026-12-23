@@ -2,7 +2,15 @@ internal import Concurrency
 @unsafe @preconcurrency package import CoreFoundation
 package import Foundation
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+package enum RunLoopPool {
+    package static let accessibilityObservers = DedicatedRunLoopThread(name: "WindowServer.ax.observers", qualityOfService: .userInitiated)
+    package static let eventTap = DedicatedRunLoopThread(name: "WindowServer.eventtap", qualityOfService: .userInteractive)
+    package static let notifications = DedicatedRunLoopThread(name: "WindowServer.notifications", qualityOfService: .userInitiated)
+}
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @safe package struct RunLoopSource: ~Copyable, Sendable {
     private let source: CFRunLoopSource
@@ -27,8 +35,6 @@ package import Foundation
 }
 
 package final class DedicatedRunLoopThread: Sendable {
-    // --- [LIFECYCLE]
-
     package let runLoop: CFRunLoop
 
     package init(name: String, qualityOfService: QualityOfService = .userInitiated) {
@@ -47,14 +53,6 @@ package final class DedicatedRunLoopThread: Sendable {
     deinit { stop() }
 
     package func stop() { runLoop.perform { CFRunLoopStop(CFRunLoopGetCurrent()) } }
-}
-
-package enum RunLoopPool {
-    // --- [SHARED_LANES]
-
-    package static let eventTap = DedicatedRunLoopThread(name: "WindowServer.eventtap", qualityOfService: .userInteractive)
-    package static let notifications = DedicatedRunLoopThread(name: "WindowServer.notifications", qualityOfService: .userInitiated)
-    package static let accessibilityObservers = DedicatedRunLoopThread(name: "WindowServer.ax.observers", qualityOfService: .userInitiated)
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

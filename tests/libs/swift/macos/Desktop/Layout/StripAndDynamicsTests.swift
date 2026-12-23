@@ -3,7 +3,7 @@ internal import CustomDump
 internal import Desktop
 internal import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct StripAndDynamicsTests {
     @Test func waterFillsRemainingSpaceRespectingMinMaxCapsAndResolvesHiddenPeek() {
@@ -14,6 +14,19 @@ struct StripAndDynamicsTests {
         let leftMonitor = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
         let hidden = CGRect(x: 560, y: 240, width: 800, height: 600).parked(beyond: .left, of: main, peek: 1, avoiding: [leftMonitor])
         expectNoDifference(hidden.minX, main.maxX - 1)
+    }
+
+    @Test func shrinksPreferredSpansWhenOnlyTheirMinimaAndRemainingMemberCanFit() {
+        let requests = [AxisSolveRequest(preferred: 80, min: 30), AxisSolveRequest(preferred: 40, min: 30), AxisSolveRequest(min: 20)]
+        let spans = requests.spans(in: 100, gap: 5)
+        expectNoDifference(spans, [40, 30, 20])
+    }
+
+    @Test func allocatesBoundedSpansAcrossGapsUnderflowAndCaps() {
+        let requests = [AxisSolveRequest(min: 40, max: 100), AxisSolveRequest(min: 0, max: 10), AxisSolveRequest(min: 0, max: 100)]
+        expectNoDifference(requests.spans(in: 120, gap: 10), [45, 10, 45])
+        expectNoDifference(requests.spans(in: 20, gap: 0), [40, 0, 0])
+        expectNoDifference(requests.spans(in: 240, gap: 0), [100, 10, 100])
     }
 
     @Test func criticallyDampedSpringConvergesAndOverscrollStaysWithinLimit() {
@@ -48,33 +61,6 @@ struct StripAndDynamicsTests {
         expectNoDifference(centered.viewport.viewOffset, 0)
     }
 
-    @Test func fullWidthCascadeWrapsOnlyAfterRunningOutOfVerticalSpace() {
-        let bounds = CGRect(x: 10, y: 50, width: 300, height: 400)
-        let arrangement = WindowArrangement.cascade(offset: CGVector(dx: 0, dy: -80), size: CGSize(width: bounds.width, height: 150))
-        let windows: [(id: Int, frame: CGRect, minSize: CGSize, maxSize: CGSize?)] = (1...5).map { id in (id, .zero, .zero, nil) }
-        let frames = arrangement.frames(of: windows, in: bounds)
-        expectNoDifference(windows.compactMap { window in frames[window.id]?.minY }, [300, 220, 140, 60, 300])
-        let metrics = WindowArrangement.CascadeMetrics(offset: CGVector(dx: 0, dy: -80), widthRatio: 1, heightRatio: 0.375)
-        let configured = WindowArrangement.cascade().frames(of: windows, in: bounds, cascadeMetrics: metrics)
-        expectNoDifference(configured, frames)
-        let constrained = windows.map { ($0.id, $0.frame, CGSize(width: 0, height: 300), $0.maxSize) }
-        let fitted = arrangement.frames(of: constrained, in: bounds)
-        expectNoDifference(windows.compactMap { fitted[$0.id]?.minY }, [150, 70, 150, 70, 150])
-    }
-
-    @Test func shrinksPreferredSpansWhenOnlyTheirMinimaAndRemainingMemberCanFit() {
-        let requests = [AxisSolveRequest(preferred: 80, min: 30), AxisSolveRequest(preferred: 40, min: 30), AxisSolveRequest(min: 20)]
-        let spans = requests.spans(in: 100, gap: 5)
-        expectNoDifference(spans, [40, 30, 20])
-    }
-
-    @Test func allocatesBoundedSpansAcrossGapsUnderflowAndCaps() {
-        let requests = [AxisSolveRequest(min: 40, max: 100), AxisSolveRequest(min: 0, max: 10), AxisSolveRequest(min: 0, max: 100)]
-        expectNoDifference(requests.spans(in: 120, gap: 10), [45, 10, 45])
-        expectNoDifference(requests.spans(in: 20, gap: 0), [40, 0, 0])
-        expectNoDifference(requests.spans(in: 240, gap: 0), [100, 10, 100])
-    }
-
     @Test func focusesMembersCyclesWidthAndAlignsColumns() {
         let workspace = StripWorkspace(columns: [StripColumn(members: [1, 2], widthPolicy: .points(value: 300)), StripColumn(members: [3], widthPolicy: .points(value: 200))])
         let bounds = CGRect(x: 10, y: 20, width: 500, height: 400)
@@ -96,6 +82,20 @@ struct StripAndDynamicsTests {
         expectNoDifference(cycled.columns[0].widthPolicy, .points(value: 400))
         expectNoDifference(cycled.cyclingColumnWidth(presets: preset).columns[0].widthPolicy, .points(value: 300))
         expectNoDifference(cycled.resolveLayout(in: bounds, gap: 10)[1], CGRect(x: 10, y: 20, width: 400, height: 195))
+    }
+
+    @Test func fullWidthCascadeWrapsOnlyAfterRunningOutOfVerticalSpace() {
+        let bounds = CGRect(x: 10, y: 50, width: 300, height: 400)
+        let arrangement = WindowArrangement.cascade(offset: CGVector(dx: 0, dy: -80), size: CGSize(width: bounds.width, height: 150))
+        let windows: [(id: Int, frame: CGRect, minSize: CGSize, maxSize: CGSize?)] = (1...5).map { id in (id, .zero, .zero, nil) }
+        let frames = arrangement.frames(of: windows, in: bounds)
+        expectNoDifference(windows.compactMap { window in frames[window.id]?.minY }, [300, 220, 140, 60, 300])
+        let metrics = WindowArrangement.CascadeMetrics(offset: CGVector(dx: 0, dy: -80), widthRatio: 1, heightRatio: 0.375)
+        let configured = WindowArrangement.cascade().frames(of: windows, in: bounds, cascadeMetrics: metrics)
+        expectNoDifference(configured, frames)
+        let constrained = windows.map { ($0.id, $0.frame, CGSize(width: 0, height: 300), $0.maxSize) }
+        let fitted = arrangement.frames(of: constrained, in: bounds)
+        expectNoDifference(windows.compactMap { fitted[$0.id]?.minY }, [150, 70, 150, 70, 150])
     }
 
     @Test func activeApplicationTilesOnlySelectedWindowsAcrossRows() {

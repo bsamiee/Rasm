@@ -8,7 +8,7 @@ public import Rendering
 internal import SwiftUI
 internal import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ImageFetchQuality: CGFloat, CaseIterable, Equatable, Hashable, Sendable {
     case preview = 0.5
@@ -108,11 +108,6 @@ public struct ImageSourceFamily: Hashable, Sendable {
     }
 }
 
-private struct DecodedImagePayload: Sendable {
-    let cgImage: CGImage
-    let dynamicRange: Image.DynamicRange?
-}
-
 public struct ThumbnailRequest: Hashable, Sendable {
     public let maximumPixelDimension: Int
     public let sourceFamily: ImageSourceFamily
@@ -146,7 +141,10 @@ public struct ThumbnailRequest: Hashable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+private struct DecodedImagePayload: Sendable {
+    let cgImage: CGImage
+    let dynamicRange: Image.DynamicRange?
+}
 
 private actor DecodedImageCoalescer {
     private struct InFlight {

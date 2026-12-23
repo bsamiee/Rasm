@@ -15,19 +15,10 @@ public enum OverlappingZonesAlgorithm: String, Hashable, Codable, Sendable, Case
 
 public enum Space: Sendable {}
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct GridZoneModel: Hashable, Codable, Sendable {
-    // --- [PROPERTIES]
-
     public let rowsPercents: [Double]
     public let columnsPercents: [Double]
     public let cellChildMap: [[Int]]
-
-    public var rows: Int { rowsPercents.count }
-    public var columns: Int { columnsPercents.count }
-
-    // --- [INITIALIZATION]
 
     public init(rowsPercents: [Double], columnsPercents: [Double], cellChildMap: [[Int]]) {
         let cells: [ArraySlice<Int>] = (cellChildMap + repeatElement([Int](), count: rowsPercents.count)).prefix(rowsPercents.count).map { row in
@@ -42,6 +33,25 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
     public init(from decoder: any Decoder) throws(DecodingError) {
         let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
         try self.init(rowsPercents: fields.decodeField(forKey: .rowsPercents), columnsPercents: fields.decodeField(forKey: .columnsPercents), cellChildMap: fields.decodeField(forKey: .cellChildMap))
+    }
+
+    private static func valid(_ weights: [Double]) -> [Double] {
+        weights.allSatisfy { weight in weight.isFinite && weight > 0 } && weights.reduce(0, +).isFinite ? weights : Array(repeating: 1 / Double(weights.count), count: weights.count)
+    }
+
+    private static func fractions(_ weights: [Double]) -> [Double] {
+        let total = weights.reduce(0, +)
+        return weights.map { $0 / total }
+    }
+
+    public var rows: Int { rowsPercents.count }
+    public var columns: Int { columnsPercents.count }
+
+    private var extents: [Int: CGRect] {
+        let cells: [(Int, CGRect)] = product(cellChildMap.indices, columnsPercents.indices).compactMap { row, column in
+            cellChildMap[row][column] < 0 ? nil : (cellChildMap[row][column], CGRect(x: column, y: row, width: 1, height: 1))
+        }
+        return Dictionary(cells) { box, cell in box.union(cell) }
     }
 
     // --- [TEMPLATES]
@@ -134,14 +144,9 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
 
     private func relabeling(_ relabel: (Int) -> Int) -> Self { Self(rowsPercents: rowsPercents, columnsPercents: columnsPercents, cellChildMap: cellChildMap.map { row in row.map(relabel) }) }
 
-    // --- [GEOMETRY]
+    private static func transposing(_ lines: [[Int]]) -> [[Int]] { lines.first.map { first in first.indices.map { index in lines.map { $0[index] } } } ?? [] }
 
-    private var extents: [Int: CGRect] {
-        let cells: [(Int, CGRect)] = product(cellChildMap.indices, columnsPercents.indices).compactMap { row, column in
-            cellChildMap[row][column] < 0 ? nil : (cellChildMap[row][column], CGRect(x: column, y: row, width: 1, height: 1))
-        }
-        return Dictionary(cells) { box, cell in box.union(cell) }
-    }
+    // --- [GEOMETRY]
 
     fileprivate func resolved(in bounds: CGRect, gap: Double) -> [CGRect] {
         let x = Self.fractions(columnsPercents).reductions(Double(bounds.minX)) { edge, weight in edge + weight * bounds.width }
@@ -158,17 +163,6 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
                 height: max(0, region.rect.height - gap * (region.top + region.bottom)))
         }
     }
-
-    private static func valid(_ weights: [Double]) -> [Double] {
-        weights.allSatisfy { weight in weight.isFinite && weight > 0 } && weights.reduce(0, +).isFinite ? weights : Array(repeating: 1 / Double(weights.count), count: weights.count)
-    }
-
-    private static func fractions(_ weights: [Double]) -> [Double] {
-        let total = weights.reduce(0, +)
-        return weights.map { $0 / total }
-    }
-
-    private static func transposing(_ lines: [[Int]]) -> [[Int]] { lines.first.map { first in first.indices.map { index in lines.map { $0[index] } } } ?? [] }
 }
 
 public struct CanvasZoneModel: Hashable, Codable, Sendable {
@@ -188,8 +182,6 @@ public struct CanvasZoneModel: Hashable, Codable, Sendable {
 }
 
 @TaggedCodable public enum ZoneLayoutKind: Hashable, Sendable {
-    // --- [CASES]
-
     case blank
     case focus(count: Int, offset: Double)
     case columns(count: Int)
@@ -209,8 +201,6 @@ public struct CanvasZoneModel: Hashable, Codable, Sendable {
             self.maximumInset = max(0, maximumInset)
         }
     }
-
-    // --- [GEOMETRY]
 
     fileprivate func resolved(in bounds: CGRect, gap: Double, focusMetrics: FocusMetrics = .standard) -> [CGRect] {
         switch self {
@@ -242,19 +232,6 @@ public struct CanvasZoneModel: Hashable, Codable, Sendable {
 }
 
 public struct ZoneLayout: Hashable, Codable, Sendable {
-    // --- [PROPERTIES]
-
-    public let id: UUID
-    public let name: String
-    public let kind: ZoneLayoutKind
-    public let sensitivityRadius: Double
-    public let showSpacing: Bool
-    public let spacing: Double
-    public let quickHotkey: Int?
-    public let overlappingAlgorithm: OverlappingZonesAlgorithm
-
-    // --- [INITIALIZATION]
-
     public struct Defaults: Hashable, Sendable {
         public static let standard = Self()
 
@@ -266,6 +243,15 @@ public struct ZoneLayout: Hashable, Codable, Sendable {
             self.spacing = max(0, spacing)
         }
     }
+
+    public let id: UUID
+    public let name: String
+    public let kind: ZoneLayoutKind
+    public let sensitivityRadius: Double
+    public let showSpacing: Bool
+    public let spacing: Double
+    public let quickHotkey: Int?
+    public let overlappingAlgorithm: OverlappingZonesAlgorithm
 
     public init(
         name: String, kind: ZoneLayoutKind, id: UUID = UUID(), sensitivityRadius: Double = Defaults.standard.sensitivityRadius, showSpacing: Bool? = nil, spacing: Double? = nil,
@@ -289,8 +275,6 @@ public struct ZoneLayout: Hashable, Codable, Sendable {
             overlappingAlgorithm: fields.decodeField(forKey: .overlappingAlgorithm))
     }
 
-    // --- [OPERATIONS]
-
     public func resolvedZoneRects(in bounds: CGRect) -> [CGRect] { bounds.size.isPositiveFinite ? kind.resolved(in: bounds, gap: showSpacing ? spacing : 0) : [] }
 
     public func zones(at point: CGPoint, in bounds: CGRect, sensitivityRadius radius: Double? = nil) -> [Int] {
@@ -307,6 +291,10 @@ public struct ZoneLayout: Hashable, Codable, Sendable {
         case .positional: matching.isEmpty ? nil : matching[Int(cursorCycle.magnitude % UInt(matching.count))]
         case .closestCenter: nearest { hypot(rects[$0].midX - point.x, rects[$0].midY - point.y) }
         }
+    }
+
+    private static func hits(at point: CGPoint, among rects: [CGRect], reach: Double) -> [Int] {
+        rects.indices.filter { !rects[$0].isEmpty && rects[$0].insetBy(dx: -reach, dy: -reach).contains(point) }
     }
 
     public func combinedZoneRange(from start: Int, to end: Int, in bounds: CGRect) -> [Int] {
@@ -327,10 +315,6 @@ public struct ZoneLayout: Hashable, Codable, Sendable {
         }
         return rects.first.map { first in rects.dropFirst().reduce(first) { union, rect in union.union(rect) } }
     }
-
-    private static func hits(at point: CGPoint, among rects: [CGRect], reach: Double) -> [Int] {
-        rects.indices.filter { !rects[$0].isEmpty && rects[$0].insetBy(dx: -reach, dy: -reach).contains(point) }
-    }
 }
 
 public struct ZoneSurfaceKey: Hashable, Codable, Sendable {
@@ -350,16 +334,12 @@ public struct AppZoneKey: Hashable, Codable, Sendable {
 }
 
 public struct ZoneStore: Hashable, Codable, Sendable {
-    // --- [PROPERTIES]
-
     public private(set) var layouts: [UUID: ZoneLayout] = [:]
     public private(set) var activeLayouts: [ZoneSurfaceKey: UUID] = [:]
     public private(set) var quickHotkeys: [Int: UUID] = [:]
     public private(set) var appMemory: [AppZoneKey: [Int]] = [:]
 
     public init() {}
-
-    // --- [TRANSITIONS]
 
     public func registering(_ layout: ZoneLayout) -> Self {
         with { next in
@@ -376,8 +356,6 @@ public struct ZoneStore: Hashable, Codable, Sendable {
         edit(&self)
         return self
     }
-
-    // --- [QUERIES]
 
     public func layout(for surface: ZoneSurfaceKey) -> ZoneLayout? { activeLayouts[surface].flatMap { layouts[$0] } }
 

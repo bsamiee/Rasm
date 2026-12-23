@@ -15,7 +15,9 @@ internal import Processes
 internal import ServiceLifecycle
 internal import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [CLAIMS]
 
 private struct ServerClaim: Codable, Hashable, Sendable {
     let prefixes: [String]
@@ -56,6 +58,8 @@ private struct ClaimedListing: Encodable, Sendable {
     }
 }
 
+// --- [REQUESTS]
+
 enum AutomationRequest: Decodable, Sendable {
     struct Application: Decodable, Sendable {
         let url: URL
@@ -84,53 +88,6 @@ enum AutomationRequest: Decodable, Sendable {
     case scale(image: Data, longestSide: Capture.LongestSide)
     case diagnostics(application: Application?, folders: [LogLine.Folder], since: Capture.Milliseconds?, limit: UInt, find: String?)
 }
-
-@TaggedEncodable private enum Pushed: Sendable {
-    case installations(ClaimedListing)
-    case instances(read: EncodedResult<[RunningApplication.Snapshot]>)
-    case changed(read: EncodedResult<InstanceEvent>)
-    case observed(ApplicationSession.SessionSnapshot)
-    case session(read: EncodedResult<LoginSession>)
-}
-
-private struct ExecuteResult: Encodable, Sendable {
-    let reply: AppleEventValue
-    let written: EncodedResult<[URL]>
-    let released: AutomationError?
-
-    init(_ executed: (reply: AppleEventValue, written: Result<[URL], AutomationError>, released: AutomationError?)) {
-        (reply, written, released) = (executed.reply, EncodedResult(executed.written), executed.released)
-    }
-}
-
-private struct QuitResult: Encodable, Sendable {
-    let state: InstanceState
-    let released: AutomationError?
-
-    init(_ quit: (state: InstanceState, released: AutomationError?)) { (state, released) = quit }
-}
-
-private struct CaptureResult<Frame: Encodable & Sendable>: Encodable, Sendable {
-    let frames: [Frame]
-    let restored: AutomationError?
-
-    init(_ captured: (frames: [Result<Capture, AutomationError>], activation: ApplicationSession.ActivationState?, restored: AutomationError?)) where Frame == EncodedResult<Capture> {
-        (frames, restored) = (captured.frames.map(EncodedResult.init), captured.restored)
-    }
-
-    init(_ recorded: (value: Result<Void, AutomationError>, frames: Result<[Recording.KeyFrame], AutomationError>, restored: AutomationError?)) throws(AutomationError)
-    where Frame == Recording.KeyFrame { (frames, restored) = try (recorded.value.flatMap { _ in recorded.frames }.get(), recorded.restored) }
-}
-
-private struct Scaled: Encodable, Sendable {
-    let png: Data
-    let width: Int
-    let height: Int
-
-    init(_ image: CGImage) throws(AutomationError) { (png, width, height) = try (Capture.png(of: image), image.width, image.height) }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AutomationRequest {
     private var requiresConsole: Bool {
@@ -270,6 +227,53 @@ extension AutomationRequest {
         let logins = LoginSession.changes(from: sessions).map { session in [Pushed.session(read: EncodedResult(session))] }
         return .chunks(merge(listings, instances, merge(reports, logins)).map { batch in batch as [any Encodable & Sendable] })
     }
+}
+
+// --- [RESPONSES]
+
+@TaggedEncodable private enum Pushed: Sendable {
+    case installations(ClaimedListing)
+    case instances(read: EncodedResult<[RunningApplication.Snapshot]>)
+    case changed(read: EncodedResult<InstanceEvent>)
+    case observed(ApplicationSession.SessionSnapshot)
+    case session(read: EncodedResult<LoginSession>)
+}
+
+private struct ExecuteResult: Encodable, Sendable {
+    let reply: AppleEventValue
+    let written: EncodedResult<[URL]>
+    let released: AutomationError?
+
+    init(_ executed: (reply: AppleEventValue, written: Result<[URL], AutomationError>, released: AutomationError?)) {
+        (reply, written, released) = (executed.reply, EncodedResult(executed.written), executed.released)
+    }
+}
+
+private struct QuitResult: Encodable, Sendable {
+    let state: InstanceState
+    let released: AutomationError?
+
+    init(_ quit: (state: InstanceState, released: AutomationError?)) { (state, released) = quit }
+}
+
+private struct CaptureResult<Frame: Encodable & Sendable>: Encodable, Sendable {
+    let frames: [Frame]
+    let restored: AutomationError?
+
+    init(_ captured: (frames: [Result<Capture, AutomationError>], activation: ApplicationSession.ActivationState?, restored: AutomationError?)) where Frame == EncodedResult<Capture> {
+        (frames, restored) = (captured.frames.map(EncodedResult.init), captured.restored)
+    }
+
+    init(_ recorded: (value: Result<Void, AutomationError>, frames: Result<[Recording.KeyFrame], AutomationError>, restored: AutomationError?)) throws(AutomationError)
+    where Frame == Recording.KeyFrame { (frames, restored) = try (recorded.value.flatMap { _ in recorded.frames }.get(), recorded.restored) }
+}
+
+private struct Scaled: Encodable, Sendable {
+    let png: Data
+    let width: Int
+    let height: Int
+
+    init(_ image: CGImage) throws(AutomationError) { (png, width, height) = try (Capture.png(of: image), image.width, image.height) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

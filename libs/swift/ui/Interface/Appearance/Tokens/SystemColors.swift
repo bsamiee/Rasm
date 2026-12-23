@@ -6,7 +6,7 @@ internal import Observation
 internal import SwiftUI
 private import Synchronization
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 final class SystemColors: Hashable, Sendable {
     private let samples: Mutex<[ThemeDocument.Appearance: [Palette.Role: PerceptualColor]]>
@@ -48,16 +48,16 @@ final class SystemColorStore: Observable, Sendable {
     private let state = Mutex(SystemColors())
     private let tokens: [NotificationCenter.ObservationToken]
 
-    var colors: SystemColors {
-        registrar.access(self, keyPath: \.colors)
-        return state.withLock(\.self)
-    }
-
     private init() {
         tokens = [
             NotificationCenter.default.addObserver(of: NSColor.self, for: .systemColorsDidChange) { _ in SystemColorStore.shared.refresh() },
             NotificationCenter.default.addObserver(of: NSApplication.self, for: .didBecomeActive) { _ in SystemColorStore.shared.refresh() }
         ]
+    }
+
+    var colors: SystemColors {
+        registrar.access(self, keyPath: \.colors)
+        return state.withLock(\.self)
     }
 
     private func refresh() {
@@ -70,7 +70,7 @@ final class SystemColorStore: Observable, Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+private struct SystemColorHost: ViewModifier { func body(content: Content) -> some View { content.environment(\.systemColors, SystemColorStore.shared.colors) } }
 
 private enum SystemColorSpace {
     case linear(NSColorSpace)
@@ -78,6 +78,8 @@ private enum SystemColorSpace {
 
     static let preferred: Self = CGColorSpace(name: CGColorSpace.extendedLinearSRGB).flatMap(NSColorSpace.init(cgColorSpace:)).map(Self.linear) ?? .encoded(.extendedSRGB)
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension NSAppearance {
     static func resolved(for colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> NSAppearance? {
@@ -137,10 +139,6 @@ extension Palette.Role {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 extension EnvironmentValues { @Entry var systemColors: SystemColors? }
-
-private struct SystemColorHost: ViewModifier { func body(content: Content) -> some View { content.environment(\.systemColors, SystemColorStore.shared.colors) } }
 
 extension View { func observingSystemColors() -> some View { modifier(SystemColorHost()) } }

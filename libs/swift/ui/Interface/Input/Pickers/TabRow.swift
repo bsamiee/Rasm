@@ -8,8 +8,6 @@ public enum TabDistribution: Hashable, Sendable {
     case fitted
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct TabRowStyle: Sendable {
     public static let standard = Self()
 
@@ -46,17 +44,7 @@ public struct TabRowStyle: Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var tabRowStyle: TabRowStyle = .standard }
-
-extension View { public func tabRowStyle(_ style: TabRowStyle) -> some View { environment(\.tabRowStyle, style) } }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct TabRow<ID: Hashable & Sendable, TabLabel: View, Mark: View>: View {
-    // --- [STATE]
-
     private let title: LocalizedStringResource
     private let items: [OptionItem<ID>]
     private let selection: OptionSelection<ID>
@@ -97,8 +85,6 @@ public struct TabRow<ID: Hashable & Sendable, TabLabel: View, Mark: View>: View 
     private func canActivate(_ item: OptionItem<ID>) -> Bool { !item.isDisabled && selection.canSelect(item.id) }
 
     private func isEngaged(_ id: ID) -> Bool { selection.isSelected(id) || [hovered, previewed, focused].contains(id) }
-
-    // --- [BODY]
 
     public var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -149,8 +135,6 @@ public struct TabRow<ID: Hashable & Sendable, TabLabel: View, Mark: View>: View 
                 frames[item.id] = frame
             }.onDisappear { frames[item.id] = nil }
     }
-
-    // --- [INPUT]
 
     private func slide(_ transition: Drag.Transition) {
         let target = transition.sample.flatMap { sample in
@@ -225,3 +209,9 @@ private struct EqualWidthLayout: Layout {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var tabRowStyle: TabRowStyle = .standard }
+
+extension View { public func tabRowStyle(_ style: TabRowStyle) -> some View { environment(\.tabRowStyle, style) } }

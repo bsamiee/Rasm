@@ -3,9 +3,7 @@ public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-extension IrisParameters { package var maximumRadius: Float { circumradius / min(1, squeeze) } }
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ImageLightPath: Sendable {
     case flare(FlareLayer, spectrum: ImageColorTable, visibility: any MTLTexture)
@@ -129,6 +127,10 @@ public struct ImageDiffraction: Sendable {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension IrisParameters { package var maximumRadius: Float { circumradius / min(1, squeeze) } }
+
 public enum ImageOptics: Sendable {
     public static func bloom(
         _ source: any MTLTexture, into target: any MTLTexture, levels: Int, core: Float = 1, falloff: Float = 0.25, tint: SIMD3<Float> = SIMD3(repeating: 1), outlierSuppressionLevels: Int = 1,
@@ -199,13 +201,6 @@ public enum ImageOptics: Sendable {
         return adjusted.passes + nearest.passes + [gather]
     }
 
-    public static func exposure(_ meter: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try ImageGPU.requireDisjoint([meter], from: target)
-        try RenderingError.require(target.pixelFormat == .r16Float, .pixelFormat(.r16Float))
-        try RenderingError.require(target.width == 1 && target.height == 1, .parameters)
-        return ImageGPU.kernel("exposure_half", into: target, reading: [meter])
-    }
-
     static func minimumValue(in source: any MTLTexture) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
         let side = 8
         let extents = sequence(first: (source.width, source.height)) { size in size == (1, 1) ? nil : ((size.0 + side - 1) / side, (size.1 + side - 1) / side) }.dropFirst()
@@ -213,5 +208,12 @@ public enum ImageOptics: Sendable {
         let dimensions = Pass.Argument.value(UInt32(side / 2))
         let passes = zip(levels, levels.dropFirst()).map { read, write in ImageGPU.kernel("image_minimum", into: write, reading: [read], buffers: [dimensions]) }
         return (passes, levels.last ?? source)
+    }
+
+    public static func exposure(_ meter: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
+        try ImageGPU.requireDisjoint([meter], from: target)
+        try RenderingError.require(target.pixelFormat == .r16Float, .pixelFormat(.r16Float))
+        try RenderingError.require(target.width == 1 && target.height == 1, .parameters)
+        return ImageGPU.kernel("exposure_half", into: target, reading: [meter])
     }
 }

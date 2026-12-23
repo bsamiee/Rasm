@@ -113,8 +113,6 @@ public enum OptionPresentation: Hashable, Sendable {
     case comboBox(maxHeight: CGFloat = PanelMetrics.standard.fallbackHeight)
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct OptionItem<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: ID
     public let title: LocalizedStringResource
@@ -135,8 +133,6 @@ public struct OptionItem<ID: Hashable & Sendable>: Identifiable, Equatable, Send
         self.children = children
     }
 
-    func disabled(_ isDisabled: Bool) -> Self { Self(id: id, title: title, subtitle: subtitle, keywords: keywords, icon: icon, isDisabled: isDisabled, children: children) }
-
     @MainActor var label: Label<Text, Glyph?> {
         Label {
             Text(title)
@@ -144,13 +140,11 @@ public struct OptionItem<ID: Hashable & Sendable>: Identifiable, Equatable, Send
             icon.map { Glyph($0) }
         }
     }
+
+    func disabled(_ isDisabled: Bool) -> Self { Self(id: id, title: title, subtitle: subtitle, keywords: keywords, icon: icon, isDisabled: isDisabled, children: children) }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
-    // --- [STATE]
-
     private enum Dropdown: Equatable { case closed, open, returningFocus }
 
     private enum ListActionFocus: Hashable {
@@ -179,8 +173,6 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
     @FocusState private var chevronFocused: Bool
     @FocusState private var listActionFocus: ListActionFocus?
 
-    private var dropdownPresentation: Binding<Bool> { Binding(get: { dropdown == .open }, set: { shown in dropdown = shown ? .open : dropdown == .open ? .closed : dropdown }) }
-
     public init(
         _ title: LocalizedStringResource, items: [OptionItem<ID>], selection: OptionSelection<ID>, presentation: OptionPresentation = .menu, emptyPrompt: LocalizedStringResource? = nil,
         @ContentBuilder accessory: @escaping (OptionItem<ID>) -> Accessory
@@ -194,40 +186,14 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
         self.accessory = accessory
     }
 
+    private var dropdownPresentation: Binding<Bool> { Binding(get: { dropdown == .open }, set: { shown in dropdown = shown ? .open : dropdown == .open ? .closed : dropdown }) }
+
     private var leaves: [OptionItem<ID>] { hierarchy.rows.values.lazy.filter { !$0.isBranch }.map(\.item) }
 
     private var selectedItems: [OptionItem<ID>] {
         let selected = selection.selectedIDs
         return leaves.filter { selected.contains($0.id) }
     }
-
-    private func selectedSummary(_ selected: [OptionItem<ID>]) -> Text {
-        switch selected.first {
-        case nil: Text(emptyPrompt)
-        case let first? where selected.count == 1: Text(first.title)
-        case let first?: Text("\(Text(first.title)) +\(selected.count - 1, format: .number)", bundle: .module)
-        }
-    }
-
-    private func isEnabledInHierarchy(_ item: OptionItem<ID>) -> Bool { !item.isDisabled && !hierarchy.ancestors(of: item.id).contains { hierarchy.rows[$0]?.item.isDisabled == true } }
-
-    private func isAvailable(_ item: OptionItem<ID>) -> Bool { item.children == nil && isEnabledInHierarchy(item) }
-
-    private func canActivate(_ item: OptionItem<ID>) -> Bool { isEnabled && isAvailable(item) && selection.canSelect(item.id) }
-
-    private func activate(_ id: ID, dismiss: Bool = false, transaction: Transaction = .init()) {
-        switch hierarchy.rows[id] {
-        case let row? where canActivate(row.item):
-            selection.toggle(id, transaction: transaction)
-            switch (dropdown, selection) {
-            case (.open, .single) where dismiss, (.open, .optional) where dismiss: dropdown = .returningFocus
-            default: break
-            }
-        case .some, nil: break
-        }
-    }
-
-    // --- [BODY]
 
     public var body: some View {
         Group {
@@ -357,8 +323,6 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
         }
     }
 
-    // --- [SEARCH]
-
     private func comboBox(maxHeight: CGFloat) -> some View {
         let text = Binding(
             get: { draft ?? (selection.allowsMultiple ? "" : selectedItems.first?.title.resolved(in: locale) ?? "") },
@@ -414,71 +378,6 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
                 list(searchable: false, maxHeight: maxHeight, dismiss: true, showsTokens: false).frame(minWidth: theme.panels.popoverMinWidth).padding(theme.spacing.xs)
             }
         }
-    }
-
-    private func dismissWithEscape() -> KeyPress.Result {
-        switch dropdown {
-        case .open where !isSearchComposing:
-            dropdown = .returningFocus
-            return .handled
-        case .open, .closed, .returningFocus: return .ignored
-        }
-    }
-
-    private func matching(_ query: String) -> [OptionItem<ID>]? {
-        let matcher = SearchMatcher(query, locale: locale)
-        return matcher.isEmpty
-            ? nil
-            : matcher.ranked(leaves) { item in
-                let ancestry = hierarchy.ancestors(of: item.id).compactMap { hierarchy.rows[$0]?.item.title.resolved(in: locale) }
-                return SearchableCandidate(title: item.title.resolved(in: locale), keywords: item.keywords + ancestry, subtitle: item.subtitle?.resolved(in: locale))
-            }
-    }
-
-    private func eligibleIDs(query: String) -> [ID] {
-        let candidates = matching(query) ?? hierarchy.visible(expanded: expanded).map(\.item)
-        return candidates.compactMap { canActivate($0) ? $0.id : nil }
-    }
-
-    private func stepHighlight(offset: Int, modifiers: NSEvent.ModifierFlags, query: String, opens: Bool) -> Bool {
-        let eligible = isEnabled && modifiers.isDisjoint(with: [.command, .control, .option, .shift]) && !isSearchComposing ? eligibleIDs(query: query) : []
-        return RovingFocus.step(in: eligible, current: highlightedID, offset: offset).map { next in
-            highlightedID = next
-            dropdown = opens ? .open : dropdown
-            return true
-        } ?? false
-    }
-
-    private func activateHighlighted(query: String, dismiss: Bool) {
-        let eligible = eligibleIDs(query: query)
-        switch highlightedID.flatMap({ eligible.contains($0) ? $0 : nil }) ?? eligible.first {
-        case let target?: activate(target, dismiss: dismiss)
-        case nil: break
-        }
-    }
-
-    private func removeLastToken() -> Bool {
-        let last = selection.allowsMultiple ? selectedItems.last(where: canActivate) : nil
-        return last.map { item in
-            activate(item.id)
-            return true
-        } ?? false
-    }
-
-    private var tokenStrip: some View {
-        let selected = selection.allowsMultiple ? selectedItems : []
-        return FlowLayout(spacing: theme.spacing.xs, lineSpacing: theme.spacing.xs) {
-            ForEach(selected) { item in
-                let remove: @MainActor () -> Void = { activate(item.id) }
-                Badge(Text(item.title), tone: .accent, isSelected: true, onRemove: canActivate(item) ? remove : nil) { item.icon.map { Glyph($0) } }
-            }
-        }
-    }
-
-    // --- [LIST]
-
-    private func bulkOptionIDs(matching matches: [OptionItem<ID>]?) -> [ID] {
-        selection.allowsMultiple ? (matches ?? hierarchy.visible(expanded: expanded).map(\.item)).lazy.filter(isAvailable).map(\.id) : []
     }
 
     private func list(searchable: Bool, maxHeight: CGFloat, dismiss: Bool, showsTokens: Bool = true) -> some View {
@@ -540,6 +439,99 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
                 }.font(theme.typography.caption).padding(.horizontal, theme.spacing.xs)
             }
         }.onKeyPress(.escape) { dismiss ? dismissWithEscape() : .ignored }
+    }
+
+    private func dismissWithEscape() -> KeyPress.Result {
+        switch dropdown {
+        case .open where !isSearchComposing:
+            dropdown = .returningFocus
+            return .handled
+        case .open, .closed, .returningFocus: return .ignored
+        }
+    }
+
+    private var tokenStrip: some View {
+        let selected = selection.allowsMultiple ? selectedItems : []
+        return FlowLayout(spacing: theme.spacing.xs, lineSpacing: theme.spacing.xs) {
+            ForEach(selected) { item in
+                let remove: @MainActor () -> Void = { activate(item.id) }
+                Badge(Text(item.title), tone: .accent, isSelected: true, onRemove: canActivate(item) ? remove : nil) { item.icon.map { Glyph($0) } }
+            }
+        }
+    }
+
+    private func selectedSummary(_ selected: [OptionItem<ID>]) -> Text {
+        switch selected.first {
+        case nil: Text(emptyPrompt)
+        case let first? where selected.count == 1: Text(first.title)
+        case let first?: Text("\(Text(first.title)) +\(selected.count - 1, format: .number)", bundle: .module)
+        }
+    }
+
+    // --- [SEARCH]
+
+    private func matching(_ query: String) -> [OptionItem<ID>]? {
+        let matcher = SearchMatcher(query, locale: locale)
+        return matcher.isEmpty
+            ? nil
+            : matcher.ranked(leaves) { item in
+                let ancestry = hierarchy.ancestors(of: item.id).compactMap { hierarchy.rows[$0]?.item.title.resolved(in: locale) }
+                return SearchableCandidate(title: item.title.resolved(in: locale), keywords: item.keywords + ancestry, subtitle: item.subtitle?.resolved(in: locale))
+            }
+    }
+
+    private func eligibleIDs(query: String) -> [ID] {
+        let candidates = matching(query) ?? hierarchy.visible(expanded: expanded).map(\.item)
+        return candidates.compactMap { canActivate($0) ? $0.id : nil }
+    }
+
+    private func stepHighlight(offset: Int, modifiers: NSEvent.ModifierFlags, query: String, opens: Bool) -> Bool {
+        let eligible = isEnabled && modifiers.isDisjoint(with: [.command, .control, .option, .shift]) && !isSearchComposing ? eligibleIDs(query: query) : []
+        return RovingFocus.step(in: eligible, current: highlightedID, offset: offset).map { next in
+            highlightedID = next
+            dropdown = opens ? .open : dropdown
+            return true
+        } ?? false
+    }
+
+    private func activateHighlighted(query: String, dismiss: Bool) {
+        let eligible = eligibleIDs(query: query)
+        switch highlightedID.flatMap({ eligible.contains($0) ? $0 : nil }) ?? eligible.first {
+        case let target?: activate(target, dismiss: dismiss)
+        case nil: break
+        }
+    }
+
+    private func bulkOptionIDs(matching matches: [OptionItem<ID>]?) -> [ID] {
+        selection.allowsMultiple ? (matches ?? hierarchy.visible(expanded: expanded).map(\.item)).lazy.filter(isAvailable).map(\.id) : []
+    }
+
+    // --- [SELECTION]
+
+    private func isEnabledInHierarchy(_ item: OptionItem<ID>) -> Bool { !item.isDisabled && !hierarchy.ancestors(of: item.id).contains { hierarchy.rows[$0]?.item.isDisabled == true } }
+
+    private func isAvailable(_ item: OptionItem<ID>) -> Bool { item.children == nil && isEnabledInHierarchy(item) }
+
+    private func canActivate(_ item: OptionItem<ID>) -> Bool { isEnabled && isAvailable(item) && selection.canSelect(item.id) }
+
+    private func activate(_ id: ID, dismiss: Bool = false, transaction: Transaction = .init()) {
+        switch hierarchy.rows[id] {
+        case let row? where canActivate(row.item):
+            selection.toggle(id, transaction: transaction)
+            switch (dropdown, selection) {
+            case (.open, .single) where dismiss, (.open, .optional) where dismiss: dropdown = .returningFocus
+            default: break
+            }
+        case .some, nil: break
+        }
+    }
+
+    private func removeLastToken() -> Bool {
+        let last = selection.allowsMultiple ? selectedItems.last(where: canActivate) : nil
+        return last.map { item in
+            activate(item.id)
+            return true
+        } ?? false
     }
 }
 

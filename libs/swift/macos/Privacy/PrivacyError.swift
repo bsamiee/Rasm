@@ -3,7 +3,7 @@ public import Encoding
 public import Host
 public import System
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @ErrorStorage public struct PrivacyError: DomainError, Equatable {
     @CasePathable @ErrorReason public enum Reason: Equatable {

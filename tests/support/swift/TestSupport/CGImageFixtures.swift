@@ -2,7 +2,7 @@ package import CoreFoundation
 package import CoreGraphics
 internal import Foundation
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package struct RGBA8Raster: Equatable, Sendable {
     package let width: Int
@@ -18,8 +18,6 @@ package struct RGBA8Raster: Equatable, Sendable {
         Self(width: width, height: height, pixels: zip(pixels, reference.pixels).map { pixel, target in pixel.snapped(to: target, within: tolerance) })
     }
 }
-
-// --- [ERRORS] --------------------------------------------------------------------------
 
 package enum CGImageFixtureError: Error, Equatable {
     case invalidDimensions(width: Int, height: Int)

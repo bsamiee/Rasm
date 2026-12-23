@@ -5,7 +5,7 @@ public import Rendering
 public import SwiftUI
 internal import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct MaterialLighting: Equatable, Sendable {
     public struct Light: Equatable, Sendable {

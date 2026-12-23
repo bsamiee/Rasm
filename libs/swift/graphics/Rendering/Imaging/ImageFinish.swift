@@ -2,9 +2,26 @@ public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 internal import ShadingLayout
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ImageFinish: Sendable {
+    public enum Offsets: Sendable {
+        case glitch(GlitchOffsets, densityCoverage: (any MTLTexture)? = nil, sizeCoverage: (any MTLTexture)? = nil, gainCoverage: (any MTLTexture)? = nil)
+        case video(VideoSyncParameters, taps: ImageColorTable)
+
+        public func pass(into target: any MTLTexture) throws(RenderingError) -> Pass {
+            try RenderingError.require(target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float, .pixelFormat(.rgba16Float))
+            switch self {
+            case .glitch(let settings, let density, let size, let gain):
+                try RenderingError.require(settings.tearPeriod > 0, .parameters)
+                return try ImageFinish.glitch(settings, \.blocks, settings.aspect, density, size, gain, into: target, reading: [], function: "glitch_offsets")
+            case .video(let settings, let taps):
+                try RenderingError.require(taps.texture.height == 1 && settings.lines > 0 && settings.wrinkleBand > 0 && settings.switchBand > 0, .parameters)
+                return ImageGPU.kernel("video_sync", into: target, reading: [taps.texture], buffers: [.value(settings), ImageGPU.origin])
+            }
+        }
+    }
+
     case glitch(GlitchCorruption, densityCoverage: (any MTLTexture)? = nil, sizeCoverage: (any MTLTexture)? = nil, gainCoverage: (any MTLTexture)? = nil)
     case jpeg(quality: Int32, color: JPEGColorSpace, generations: Int32 = 1, codedSize: SIMD2<UInt32>? = nil)
 
@@ -38,37 +55,6 @@ public enum ImageFinish: Sendable {
                 && [blocks.density, blocks.size, blocks.gain].allSatisfy { $0.value.isFinite && $0.least.isFinite }, .parameters)
         let record = ImageGPU.attach(settings, [(path.appending(path: \.density.coverage), density), (path.appending(path: \.size.coverage), size), (path.appending(path: \.gain.coverage), gain)])
         return ImageGPU.kernel(function, into: target, reading: inputs, buffers: [.value(record)], indirectReads: reads)
-    }
-
-    public enum Offsets: Sendable {
-        case glitch(GlitchOffsets, densityCoverage: (any MTLTexture)? = nil, sizeCoverage: (any MTLTexture)? = nil, gainCoverage: (any MTLTexture)? = nil)
-        case video(VideoSyncParameters, taps: ImageColorTable)
-
-        public func pass(into target: any MTLTexture) throws(RenderingError) -> Pass {
-            try RenderingError.require(target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float, .pixelFormat(.rgba16Float))
-            switch self {
-            case .glitch(let settings, let density, let size, let gain):
-                try RenderingError.require(settings.tearPeriod > 0, .parameters)
-                return try ImageFinish.glitch(settings, \.blocks, settings.aspect, density, size, gain, into: target, reading: [], function: "glitch_offsets")
-            case .video(let settings, let taps):
-                try RenderingError.require(taps.texture.height == 1 && settings.lines > 0 && settings.wrinkleBand > 0 && settings.switchBand > 0, .parameters)
-                return ImageGPU.kernel("video_sync", into: target, reading: [taps.texture], buffers: [.value(settings), ImageGPU.origin])
-            }
-        }
-    }
-}
-
-extension JPEGColorSpace {
-    public var minimumCodedUnit: SIMD2<Int> {
-        let lumaBlocks: SIMD2<Int> =
-            switch self {
-            case .yCbCr422: SIMD2(2, 1)
-            case .yCbCr420: SIMD2(2, 2)
-            case .yCbCr411: SIMD2(4, 1)
-            case .yCbCr410: SIMD2(4, 2)
-            case .luminance, .yCbCr444, .rgb, .cmyk, .ycck: SIMD2(repeating: 1)
-            }
-        return lumaBlocks &* 8
     }
 }
 
@@ -174,5 +160,21 @@ public enum ImageQuantization: Sendable {
         let argument = record.declaringAccesses([PassResourceUsage(resource: weights, access: .read(stages: .dispatch))])
         let bindings = Pass.bindings([target] + inputs, buffers: [argument]).merging([.threadgroupMemory(0): .threadgroupMemory(bytes)]) { _, length in length }
         return [Pass(function, bindings: bindings, library: .rendering, grid: groups)]
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension JPEGColorSpace {
+    public var minimumCodedUnit: SIMD2<Int> {
+        let lumaBlocks: SIMD2<Int> =
+            switch self {
+            case .yCbCr422: SIMD2(2, 1)
+            case .yCbCr420: SIMD2(2, 2)
+            case .yCbCr411: SIMD2(4, 1)
+            case .yCbCr410: SIMD2(4, 2)
+            case .luminance, .yCbCr444, .rgb, .cmyk, .ycck: SIMD2(repeating: 1)
+            }
+        return lumaBlocks &* 8
     }
 }

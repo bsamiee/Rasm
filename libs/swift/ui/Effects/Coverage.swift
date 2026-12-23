@@ -13,8 +13,6 @@ internal enum CoverageFunction: String, EffectFunction {
     var usage: Shader.UsageType { .colorEffect }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public indirect enum Coverage: DrawnEffect {
     public enum ImageFit: UInt8, Equatable, Sendable {
         case stretch
@@ -77,8 +75,6 @@ public indirect enum Coverage: DrawnEffect {
     public static let whole = Self.constant(1)
     public static let highlights = Self.light(0.8...1, softness: 0.2)
     public static let shadows = Self.light(0...0.2, softness: 0.2)
-
-    // --- [DRAWING]
 
     public var drivers: EffectDriver {
         switch self {
@@ -255,7 +251,7 @@ public struct Limited<Base: DrawnEffect>: InlineSurfaceEffect, ComputeEffect, Fi
         limit.coverage.drivers.contains(.clock) ? nil : (base as? any FiniteSurfaceEffect)?.animationWindows(in: size, budget: budget)
     }
 
-    // --- [VIEWS]
+    // --- [DRAWING]
 
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         base.passes(context: context, budget: budget).map { pass in
@@ -271,7 +267,7 @@ public struct Limited<Base: DrawnEffect>: InlineSurfaceEffect, ComputeEffect, Fi
 
     private func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw { base.draw(in: size, context: context, budget: budget).limited(by: limit, at: context.time) }
 
-    // --- [TEXTURES]
+    // --- [ENCODING]
 
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph

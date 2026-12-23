@@ -3,11 +3,11 @@ internal import Hosting
 internal import Logging
 internal import Testing
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private enum Root {}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct LogFilterTests {
     @Test func givesEachScopeTheLevelOfItsNearestNamedAncestor() {

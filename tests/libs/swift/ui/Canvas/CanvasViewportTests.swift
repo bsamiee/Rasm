@@ -8,7 +8,7 @@ internal import Testing
 
 @testable internal import Canvas
 
-// --- [SUITE] ---------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct CanvasViewportTests {
     @Test func zoomControlsKeepSmallerContentCenteredAndPreserveUnboundedCanvases() throws {

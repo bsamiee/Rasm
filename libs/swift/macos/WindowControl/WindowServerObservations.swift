@@ -7,7 +7,7 @@ internal import Foundation
 internal import Tagged
 internal import WindowServer
 
-// --- [OBSERVATION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension WindowServerSession {
     @MainActor static func workspaceEvents(excluding process: pid_t) -> some AsyncSequence<DesktopEvent, Never> & Sendable {
@@ -57,6 +57,25 @@ extension WindowServerSession {
         }
     }
 
+    func focusCandidate(of pid: pid_t, visibleSpaces spaces: some Collection<UInt64>, fallingBackTo records: @autoclosure () -> [WindowRecord]?) async -> Result<CGWindowID?, WindowServerError> {
+        switch await Result(catching: { () async throws(WindowServerError) in try await focusedWindow(of: pid) }) {
+        case .success(let id): .success(id)
+        case .failure(let failure) where failure.reason.is(\.cancelled): .failure(failure)
+        case .failure(let failure):
+            switch records() {
+            case let fallback?: .success(fallback.first { record in record.ownerPID == pid && record.tags.isDisjoint(with: [.minimized, .hidden]) && record.matches(visibleSpaces: spaces) }?.id)
+            case nil: .failure(failure)
+            }
+        }
+    }
+
+    func windowObservations(_ id: CGWindowID, in state: DesktopState) async -> [DesktopEvent] {
+        switch connection.window(id: id) {
+        case let record?: await windowObservations([record], in: state)
+        case nil: []
+        }
+    }
+
     func windowObservations(_ records: [WindowRecord], in state: DesktopState, ranked: Bool = false) async -> [DesktopEvent] {
         let identities = await identities(for: records, retaining: state.windows)
         let observed = records.enumerated().compactMap { rank, record in snapshot(of: record, in: state, rank: ranked ? rank : nil, identity: identities[record.id]) }
@@ -77,25 +96,6 @@ extension WindowServerSession {
             }
         }
         return observed.isEmpty && peers.isEmpty ? [] : [.windowsObserved(observed + peers)]
-    }
-
-    func focusCandidate(of pid: pid_t, visibleSpaces spaces: some Collection<UInt64>, fallingBackTo records: @autoclosure () -> [WindowRecord]?) async -> Result<CGWindowID?, WindowServerError> {
-        switch await Result(catching: { () async throws(WindowServerError) in try await focusedWindow(of: pid) }) {
-        case .success(let id): .success(id)
-        case .failure(let failure) where failure.reason.is(\.cancelled): .failure(failure)
-        case .failure(let failure):
-            switch records() {
-            case let fallback?: .success(fallback.first { record in record.ownerPID == pid && record.tags.isDisjoint(with: [.minimized, .hidden]) && record.matches(visibleSpaces: spaces) }?.id)
-            case nil: .failure(failure)
-            }
-        }
-    }
-
-    func windowObservations(_ id: CGWindowID, in state: DesktopState) async -> [DesktopEvent] {
-        switch connection.window(id: id) {
-        case let record?: await windowObservations([record], in: state)
-        case nil: []
-        }
     }
 
     func snapshot(of record: WindowRecord, in state: DesktopState, rank: Int? = nil, identity: WindowIdentity? = nil) -> WindowSnapshot? {

@@ -16,8 +16,6 @@ internal enum BlurFunction: String, EffectFunction {
     var usage: Shader.UsageType { .layerEffect }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public enum BlurEffect: DrawnEffect {
     public enum GaussianAxis: CaseIterable, Sendable {
         case both
@@ -65,7 +63,7 @@ public enum BlurEffect: DrawnEffect {
         }
     }
 
-    // --- [VIEWS]
+    // --- [DRAWING]
 
     public func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
         switch self {
@@ -102,6 +100,8 @@ public enum BlurEffect: DrawnEffect {
         }
     }
 
+    private static func square(_ side: Float) -> CGSize { CGSize(width: CGFloat(side), height: CGFloat(side)) }
+
     // --- [RECORDS]
 
     internal static func reach(_ radius: CGFloat, _ budget: EffectBudget) -> Float {
@@ -133,6 +133,4 @@ public enum BlurEffect: DrawnEffect {
     }
 
     internal static func kawasePassCount(_ passes: Int, budget: EffectBudget) -> Int { min(max(1, passes), max(1, budget.maxBlurTaps / 2)) }
-
-    private static func square(_ side: Float) -> CGSize { CGSize(width: CGFloat(side), height: CGFloat(side)) }
 }

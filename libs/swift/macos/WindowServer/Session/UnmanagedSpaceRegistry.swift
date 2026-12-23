@@ -20,8 +20,6 @@ package enum ParkPolicy: Equatable, Sendable {
     case offscreenCorner(peek: Double = 1)
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 package struct ParkedWindowEntry: Codable, Hashable, Identifiable, Sendable {
     package enum Placement: Codable, Hashable, Sendable {
         case space(id: UInt64, restore: UInt64?)
@@ -70,8 +68,6 @@ package struct ParkedWindowEntry: Codable, Hashable, Identifiable, Sendable {
         (self.id, self.placement, self.originalFrame, self.parkedAt, self.identity, self.parkingSpace, self.phase) = (id, placement, originalFrame, parkedAt, identity, parkingSpace, phase)
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 package struct UnmanagedSpaceClient: Sendable {
     struct Window: Sendable {
@@ -140,8 +136,6 @@ package struct UnmanagedSpaceClient: Sendable {
 }
 
 package final class UnmanagedSpaceRegistry: Sendable {
-    // --- [STATE]
-
     private enum SpaceLease {
         case owned(ParkedWindowEntry.ParkingSpace)
         case retiring(ParkedWindowEntry.ParkingSpace)
@@ -158,10 +152,6 @@ package final class UnmanagedSpaceRegistry: Sendable {
     private let journal: AtomicJournal<ParkedWindowEntry>?
     private let state = Mutex(State())
 
-    package var parked: IdentifiedArrayOf<ParkedWindowEntry> { state.withLock { $0.entries.filter { entry in entry.phase == .parked } } }
-
-    // --- [INITIALIZATION]
-
     package init(client: UnmanagedSpaceClient, policy: ParkPolicy = .automatic(), stateDirectory: FilePath? = nil) {
         self.client = client
         self.policy = policy
@@ -177,6 +167,8 @@ package final class UnmanagedSpaceRegistry: Sendable {
         case .success, .failure: ()
         }
     }
+
+    package var parked: IdentifiedArrayOf<ParkedWindowEntry> { state.withLock { $0.entries.filter { entry in entry.phase == .parked } } }
 
     // --- [PARKING]
 
@@ -198,6 +190,17 @@ package final class UnmanagedSpaceRegistry: Sendable {
                 return prior
             case (.some, .some): throw WindowServerError(.refused)
             case (let window?, nil): return try park(windowID, window: window, display: displayBounds, requiringSpace: requiringSpace, in: &current)
+            }
+        }
+    }
+
+    private func confirmParking(_ entry: ParkedWindowEntry, pid: pid_t) throws(WindowServerError) {
+        switch entry.placement {
+        case .space(let id, let restore): try requireMembership(of: entry.id, to: id, excluding: restore, backend: entry.parkingSpace?.backend ?? .preferred)
+        case .offscreen(let hidden):
+            switch try client.frame(entry.id, pid) {
+            case hidden: ()
+            case let observed: throw .init(.readBack(observed.map(AttributeValue.Scalar.rect)))
             }
         }
     }
@@ -422,31 +425,6 @@ package final class UnmanagedSpaceRegistry: Sendable {
             && abs(observed.width - expected.width) <= tolerance && abs(observed.height - expected.height) <= tolerance
     }
 
-    private func confirmParking(_ entry: ParkedWindowEntry, pid: pid_t) throws(WindowServerError) {
-        switch entry.placement {
-        case .space(let id, let restore): try requireMembership(of: entry.id, to: id, excluding: restore, backend: entry.parkingSpace?.backend ?? .preferred)
-        case .offscreen(let hidden):
-            switch try client.frame(entry.id, pid) {
-            case hidden: ()
-            case let observed: throw .init(.readBack(observed.map(AttributeValue.Scalar.rect)))
-            }
-        }
-    }
-
-    private func requireIdentity(of entry: ParkedWindowEntry) throws(WindowServerError) {
-        switch try client.window(entry.id)?.identity {
-        case let live? where live == entry.identity: ()
-        default: throw .init(.absent)
-        }
-    }
-
-    private func requireMembership(of id: CGWindowID, to destination: UInt64?, excluding source: UInt64?, backend: SkyLightSpaceBackend) throws(WindowServerError) {
-        switch client.membership(id, backend) {
-        case let current? where (destination.map { Set(current) == [$0] } ?? current.contains(where: { $0 != 0 })) && (source.map { !current.contains($0) } ?? true): ()
-        default: throw .init(.unansweredMayHaveRun)
-        }
-    }
-
     private func release(in state: inout State, affected: Set<UInt64>?) throws(WindowServerError) {
         let current: ParkedWindowEntry.ParkingSpace? =
             switch state.space {
@@ -485,6 +463,22 @@ package final class UnmanagedSpaceRegistry: Sendable {
         }
     }
 
+    // --- [VERIFICATION]
+
+    private func requireIdentity(of entry: ParkedWindowEntry) throws(WindowServerError) {
+        switch try client.window(entry.id)?.identity {
+        case let live? where live == entry.identity: ()
+        default: throw .init(.absent)
+        }
+    }
+
+    private func requireMembership(of id: CGWindowID, to destination: UInt64?, excluding source: UInt64?, backend: SkyLightSpaceBackend) throws(WindowServerError) {
+        switch client.membership(id, backend) {
+        case let current? where (destination.map { Set(current) == [$0] } ?? current.contains(where: { $0 != 0 })) && (source.map { !current.contains($0) } ?? true): ()
+        default: throw .init(.unansweredMayHaveRun)
+        }
+    }
+
     // --- [JOURNAL]
 
     private func loadPendingJournal(in state: inout State, reloading: Bool = false) throws(WindowServerError) {
@@ -513,6 +507,10 @@ package final class UnmanagedSpaceRegistry: Sendable {
 package struct LockScreenSpace: ~Copyable, Sendable {
     private let space: SkyLightUnmanagedSpace
 
+    package init(connectionID: Int32? = nil, level: Int32 = 400, options: UInt32 = 1) throws(WindowServerError) {
+        space = try SkyLightUnmanagedSpace.acquire(on: SkyLightRegistry.connectionID(connectionID), level: level, options: options)
+    }
+
     package var spaceID: UInt64 { space.id }
 
     package static func isAvailable(connectionID: Int32? = nil) -> Bool {
@@ -520,10 +518,6 @@ package struct LockScreenSpace: ~Copyable, Sendable {
         case .success(let connection): SkyLightUnmanagedSpace.isAvailable(on: connection)
         case .failure: false
         }
-    }
-
-    package init(connectionID: Int32? = nil, level: Int32 = 400, options: UInt32 = 1) throws(WindowServerError) {
-        space = try SkyLightUnmanagedSpace.acquire(on: SkyLightRegistry.connectionID(connectionID), level: level, options: options)
     }
 
     @discardableResult package func bind(_ windowIDs: some Sequence<CGWindowID>, options: UInt32 = 7) -> Bool {

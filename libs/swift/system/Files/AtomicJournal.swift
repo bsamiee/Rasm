@@ -2,18 +2,14 @@ internal import Encoding
 public import Foundation
 public import System
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct AtomicJournal<Entry: Codable & Sendable>: Sendable {
-    // --- [STATE]
-
     public let url: URL
     public let permissions: FilePermissions
     public let durability: URL.ReplacementDurability
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
-
-    package var path: FilePath { url.filePath }
 
     public init(path: FilePath, encoder: JSONEncoder, decoder: JSONDecoder, permissions: FilePermissions = .ownerReadWrite, durability: URL.ReplacementDurability = .content) {
         self.init(url: path.url, encoder: encoder, decoder: decoder, permissions: permissions, durability: durability)
@@ -27,7 +23,7 @@ public struct AtomicJournal<Entry: Codable & Sendable>: Sendable {
         self.decoder = decoder
     }
 
-    // --- [OPERATIONS]
+    package var path: FilePath { url.filePath }
 
     public func load() throws(FileError) -> [Entry] {
         switch FilePath(url) {

@@ -4,16 +4,16 @@ public import Foundation
 internal import Host
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct SurfaceSleepState: Equatable, Sendable {
+    static let awake = Self()
+
     var session: LoginSession.Availability = .available
     var isSystemSleeping = false
     var isWindowOccluded = false
     var isWindowMiniaturized = false
     var requestedThrottleHz: Int?
-
-    static let awake = Self()
 
     var activity: RenderActivity {
         switch session {
@@ -22,8 +22,6 @@ struct SurfaceSleepState: Equatable, Sendable {
         }
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor @Observable final class SurfaceSleepGate {
     private(set) var state: SurfaceSleepState {
@@ -34,7 +32,6 @@ struct SurfaceSleepState: Equatable, Sendable {
         }
     }
 
-    var activity: RenderActivity { state.activity }
     private(set) var lastPowerError: HostError?
 
     @ObservationIgnored private var broadcast = Broadcast<RenderActivity>()
@@ -44,6 +41,8 @@ struct SurfaceSleepState: Equatable, Sendable {
     init(initialState: SurfaceSleepState = .awake) { state = initialState }
 
     isolated deinit { performTeardown() }
+
+    var activity: RenderActivity { state.activity }
 
     func activities() -> AsyncStream<RenderActivity> { broadcast.stream() }
 
@@ -65,11 +64,15 @@ struct SurfaceSleepState: Equatable, Sendable {
             }
     }
 
-    func stopMonitoring() {
-        monitorTask.take()?.cancel()
-        observation = nil
-        setSystemSleeping(false)
+    private func applyPowerChange(_ change: SystemSleep.PowerChange) {
+        switch Task.isCancelled ? nil as SystemSleep.PowerChange.Message? : change.message {
+        case nil, .canSleep?: break
+        case .willSleep?: setSystemSleeping(true)
+        case .willNotSleep?, .willPowerOn?, .hasPoweredOn?: setSystemSleeping(false)
+        }
     }
+
+    private func recordPowerFailure(_ error: HostError) { lastPowerError = error }
 
     func attach(to observer: WindowObserver) {
         applyWindowState(observer.currentState)
@@ -81,9 +84,11 @@ struct SurfaceSleepState: Equatable, Sendable {
         }
     }
 
-    func performTeardown() {
-        stopMonitoring()
-        broadcast = Broadcast()
+    private func applyWindowState(_ windowState: WindowState) {
+        updateState { next in
+            next.isWindowOccluded = windowState.isOccluded
+            next.isWindowMiniaturized = windowState.isMiniaturized
+        }
     }
 
     func setThrottleHz(_ hz: Int?) { updateState { $0.requestedThrottleHz = hz } }
@@ -94,15 +99,6 @@ struct SurfaceSleepState: Equatable, Sendable {
 
     func setSystemSleeping(_ isSleeping: Bool) { updateState { $0.isSystemSleeping = isSleeping } }
 
-    private func recordPowerFailure(_ error: HostError) { lastPowerError = error }
-
-    private func applyWindowState(_ windowState: WindowState) {
-        updateState { next in
-            next.isWindowOccluded = windowState.isOccluded
-            next.isWindowMiniaturized = windowState.isMiniaturized
-        }
-    }
-
     private func updateState(_ mutate: (inout SurfaceSleepState) -> Void) {
         var next = state
         mutate(&next)
@@ -112,16 +108,17 @@ struct SurfaceSleepState: Equatable, Sendable {
         }
     }
 
-    private func applyPowerChange(_ change: SystemSleep.PowerChange) {
-        switch Task.isCancelled ? nil as SystemSleep.PowerChange.Message? : change.message {
-        case nil, .canSleep?: break
-        case .willSleep?: setSystemSleeping(true)
-        case .willNotSleep?, .willPowerOn?, .hasPoweredOn?: setSystemSleeping(false)
-        }
+    func stopMonitoring() {
+        monitorTask.take()?.cancel()
+        observation = nil
+        setSystemSleeping(false)
+    }
+
+    func performTeardown() {
+        stopMonitoring()
+        broadcast = Broadcast()
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct PausedTimelineSchedule<Base: TimelineSchedule>: TimelineSchedule {
     let base: Base

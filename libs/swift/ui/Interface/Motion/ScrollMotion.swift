@@ -4,19 +4,17 @@ public import Foundation
 public import QuartzCore
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [SCROLLING]
 
 public struct RubberBand: Equatable, Hashable, Sendable {
-    // --- [STATE]
-
     public static let defaultResistance: Double = 0.075
     public static let standard = Self()
 
     public let resistance: Double
 
     public init(resistance: Double = Self.defaultResistance) { self.resistance = resistance.isFinite && resistance > 0 ? resistance : Self.defaultResistance }
-
-    // --- [PROJECTION]
 
     public func offset(for overscroll: Double, dimension: Double) -> Double {
         let scaled = resistance * abs(overscroll)
@@ -219,6 +217,24 @@ public struct PixelStepAction: Sendable {
     public mutating func reset() { accumulator.reset() }
 }
 
+private struct MotionScrollTransitionModifier<ResultEffect: VisualEffect>: ViewModifier {
+    @Environment(\.motionPolicy) private var policy
+    let configuration: ScrollTransitionConfiguration
+    let axis: Axis?
+    let fallback: MotionFallback
+    let transition: @Sendable (EmptyVisualEffect, ScrollTransitionPhase) -> ResultEffect
+
+    func body(content: Content) -> some View {
+        switch policy.effectivePolicy(for: fallback) {
+        case .system: content.scrollTransition(configuration, axis: axis, transition: transition)
+        case .reduced: content.scrollTransition(.interactive, axis: axis) { effect, phase in effect.opacity(1 - abs(phase.value)) }
+        case .disabled: content
+        }
+    }
+}
+
+// --- [FRAME_PACING]
+
 public struct FrameTick: Equatable, Sendable {
     public let timestamp: TimeInterval
     public let targetTimestamp: TimeInterval
@@ -236,8 +252,6 @@ public struct FrameTick: Equatable, Sendable {
 }
 
 package struct FramePacerState: Equatable, Sendable {
-    // --- [STATE]
-
     package private(set) var activity: RenderActivity
     private(set) var preferredFrameRateRange: CAFrameRateRange?
     private(set) var isPaused: Bool
@@ -259,8 +273,6 @@ package struct FramePacerState: Equatable, Sendable {
         case let hz?: CAFrameRateRange(minimum: Float(hz), maximum: Float(hz), preferred: Float(hz))
         }
     }
-
-    // --- [TIMING]
 
     package mutating func updateActivity(_ activity: RenderActivity) {
         self.activity = activity
@@ -295,14 +307,17 @@ package struct FramePacerState: Equatable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor public final class FramePacer {
-    // --- [STATE]
-
     private var state: FramePacerState
     private var displayLink: CADisplayLink?
     private let onTick: @MainActor (FrameTick) -> Void
+
+    public init(activity: RenderActivity = .active, preferredFrameRateRange: CAFrameRateRange? = nil, isPaused: Bool = false, onTick: @escaping @MainActor (FrameTick) -> Void) {
+        state = FramePacerState(activity: activity, preferredFrameRateRange: preferredFrameRateRange, isPaused: isPaused)
+        self.onTick = onTick
+    }
+
+    isolated deinit { stop() }
 
     public var activity: RenderActivity { state.activity }
 
@@ -324,15 +339,6 @@ package struct FramePacerState: Equatable, Sendable {
         }
     }
 
-    public init(activity: RenderActivity = .active, preferredFrameRateRange: CAFrameRateRange? = nil, isPaused: Bool = false, onTick: @escaping @MainActor (FrameTick) -> Void) {
-        state = FramePacerState(activity: activity, preferredFrameRateRange: preferredFrameRateRange, isPaused: isPaused)
-        self.onTick = onTick
-    }
-
-    isolated deinit { stop() }
-
-    // --- [LIFECYCLE]
-
     public func attach(to view: NSView) { install { proxy, selector in view.displayLink(target: proxy, selector: selector) } }
 
     public func attach(to screen: NSScreen) { install { proxy, selector in screen.displayLink(target: proxy, selector: selector) } }
@@ -351,14 +357,6 @@ package struct FramePacerState: Equatable, Sendable {
         applyActivity()
     }
 
-    public func stop() {
-        displayLink?.invalidate()
-        displayLink = nil
-        state.reset()
-    }
-
-    // --- [CADENCE]
-
     public func receiveFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) {
         switch state.recordFrame(timestamp: timestamp, targetTimestamp: targetTimestamp) {
         case let tick?: onTick(tick)
@@ -373,6 +371,12 @@ package struct FramePacerState: Equatable, Sendable {
             link.preferredFrameRateRange = state.frameRateRange ?? .default
         case nil: break
         }
+    }
+
+    public func stop() {
+        displayLink?.invalidate()
+        displayLink = nil
+        state.reset()
     }
 }
 
@@ -391,22 +395,4 @@ extension View {
         _ configuration: ScrollTransitionConfiguration = .interactive, axis: Axis? = nil, reduced: MotionFallback = .fade,
         transition: @escaping @Sendable (EmptyVisualEffect, ScrollTransitionPhase) -> some VisualEffect
     ) -> some View { modifier(MotionScrollTransitionModifier(configuration: configuration, axis: axis, fallback: reduced, transition: transition)) }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-private struct MotionScrollTransitionModifier<ResultEffect: VisualEffect>: ViewModifier {
-    @Environment(\.motionPolicy) private var policy
-    let configuration: ScrollTransitionConfiguration
-    let axis: Axis?
-    let fallback: MotionFallback
-    let transition: @Sendable (EmptyVisualEffect, ScrollTransitionPhase) -> ResultEffect
-
-    func body(content: Content) -> some View {
-        switch policy.effectivePolicy(for: fallback) {
-        case .system: content.scrollTransition(configuration, axis: axis, transition: transition)
-        case .reduced: content.scrollTransition(.interactive, axis: axis) { effect, phase in effect.opacity(1 - abs(phase.value)) }
-        case .disabled: content
-        }
-    }
 }

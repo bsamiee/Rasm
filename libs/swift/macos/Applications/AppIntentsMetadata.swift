@@ -6,7 +6,7 @@ internal import Foundation
 internal import OrderedCollections
 internal import UniformTypeIdentifiers
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private struct Extract: Decodable {
     struct Action: Decodable {
@@ -57,8 +57,6 @@ extension Installation {
         package let parameters: [Parameter]
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Installation.AppIntent {
     static func declared(by application: Bundle) throws(ApplicationError) -> [Self] {

@@ -1,7 +1,7 @@
 public import CoreGraphics
 private import OrderedCollections
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SpatialEntry<ID: Hashable & Sendable>: Equatable, Hashable, Sendable {
     public let id: ID
@@ -21,19 +21,17 @@ public struct SpatialMatch<ID: Hashable & Sendable>: Equatable, Hashable, Sendab
     public let order: Int
     public let distanceSquared: CGFloat
 
-    public var distance: CGFloat { distanceSquared.squareRoot() }
-
     public init(id: ID, bounds: CGRect, order: Int, distanceSquared: CGFloat) {
         self.id = id
         self.bounds = bounds
         self.order = order
         self.distanceSquared = distanceSquared
     }
+
+    public var distance: CGFloat { distanceSquared.squareRoot() }
 }
 
 public struct SpatialIndex<ID: Hashable & Sendable>: Equatable, Sendable {
-    // --- [NODES]
-
     private enum NodeKind: Equatable, Sendable {
         case leaf(entryIndex: Int)
         case branch(left: Int, right: Int)
@@ -45,18 +43,12 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Equatable, Sendable {
         let kind: NodeKind
     }
 
-    // --- [STORAGE]
-
     public static var empty: Self { Self() }
 
     public let entries: [SpatialEntry<ID>]
     private let entryIndexByID: [ID: Int]
     private let leafNodeByEntry: [Int]
     private let nodes: [Node]
-
-    public var count: Int { entries.count }
-    public var isEmpty: Bool { entries.isEmpty }
-    public var contentBounds: CGRect? { nodes.first?.bounds }
 
     public init() {
         entries = []
@@ -98,6 +90,43 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Equatable, Sendable {
         self.nodes = nodes
     }
 
+    private static func buildNode(entries: [SpatialEntry<ID>], order: inout [Int], range: Range<Int>, parent: Int?, nodes: inout [Node], leafNodeByEntry: inout [Int]) -> Int {
+        switch range.count {
+        case 1:
+            let entryIndex = order[range.lowerBound]
+            let nodeIndex = nodes.count
+            nodes.append(Node(bounds: entries[entryIndex].bounds, parent: parent, kind: .leaf(entryIndex: entryIndex)))
+            leafNodeByEntry[entryIndex] = nodeIndex
+            return nodeIndex
+        default:
+            let centroids = range.reduce((minX: CGFloat.infinity, maxX: -CGFloat.infinity, minY: CGFloat.infinity, maxY: -CGFloat.infinity)) { span, position in
+                let rect = entries[order[position]].bounds
+                let cx = rect.midX
+                let cy = rect.midY
+                return (min(span.minX, cx), max(span.maxX, cx), min(span.minY, cy), max(span.maxY, cy))
+            }
+            let splitAlongX = (centroids.maxX - centroids.minX) >= (centroids.maxY - centroids.minY)
+            order[range].sort { lhs, rhs in
+                let leftBounds = entries[lhs].bounds
+                let rightBounds = entries[rhs].bounds
+                let leftKey = splitAlongX ? leftBounds.midX : leftBounds.midY
+                let rightKey = splitAlongX ? rightBounds.midX : rightBounds.midY
+                return leftKey == rightKey ? entries[lhs].order < entries[rhs].order : leftKey < rightKey
+            }
+            let middle = range.lowerBound + range.count / 2
+            let nodeIndex = nodes.count
+            nodes.append(Node(bounds: .zero, parent: parent, kind: .branch(left: -1, right: -1)))
+            let left = buildNode(entries: entries, order: &order, range: range.lowerBound..<middle, parent: nodeIndex, nodes: &nodes, leafNodeByEntry: &leafNodeByEntry)
+            let right = buildNode(entries: entries, order: &order, range: middle..<range.upperBound, parent: nodeIndex, nodes: &nodes, leafNodeByEntry: &leafNodeByEntry)
+            nodes[nodeIndex] = Node(bounds: unionBounds(nodes[left].bounds, nodes[right].bounds), parent: parent, kind: .branch(left: left, right: right))
+            return nodeIndex
+        }
+    }
+
+    public var count: Int { entries.count }
+    public var isEmpty: Bool { entries.isEmpty }
+    public var contentBounds: CGRect? { nodes.first?.bounds }
+
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.entries == rhs.entries }
 
     // --- [QUERIES]
@@ -113,6 +142,17 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Equatable, Sendable {
             collectIntersecting(nodeIndex: root, query: query, matches: &matches)
             return matches.sorted { lhs, rhs in lhs.order < rhs.order }
         default: return []
+        }
+    }
+
+    private func collectIntersecting(nodeIndex: Int, query: CGRect, matches: inout [SpatialEntry<ID>]) {
+        let node = nodes[nodeIndex]
+        switch Self.overlaps(node.bounds, query) ? node.kind : nil {
+        case .leaf(let entryIndex)?: matches.append(entries[entryIndex])
+        case .branch(let left, let right)?:
+            collectIntersecting(nodeIndex: left, query: query, matches: &matches)
+            collectIntersecting(nodeIndex: right, query: query, matches: &matches)
+        case nil: break
         }
     }
 
@@ -136,6 +176,23 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Equatable, Sendable {
         }
     }
 
+    private func collectWithin(nodeIndex: Int, point: CGPoint, limitSquared: CGFloat, excluding: Set<ID>, predicate: (SpatialEntry<ID>) -> Bool, matches: inout [SpatialMatch<ID>]) {
+        let node = nodes[nodeIndex]
+        let lowerBound = Self.distanceSquared(from: point, to: node.bounds)
+        switch lowerBound <= limitSquared ? node.kind : nil {
+        case .leaf(let entryIndex)?:
+            let entry = entries[entryIndex]
+            switch !excluding.contains(entry.id) && predicate(entry) ? entry : nil {
+            case let matched?: matches.append(SpatialMatch(id: matched.id, bounds: matched.bounds, order: matched.order, distanceSquared: lowerBound))
+            case nil: break
+            }
+        case .branch(let left, let right)?:
+            collectWithin(nodeIndex: left, point: point, limitSquared: limitSquared, excluding: excluding, predicate: predicate, matches: &matches)
+            collectWithin(nodeIndex: right, point: point, limitSquared: limitSquared, excluding: excluding, predicate: predicate, matches: &matches)
+        case nil: break
+        }
+    }
+
     public func nearest(to point: CGPoint, within radius: CGFloat = .infinity, excluding: Set<ID> = [], where predicate: (SpatialEntry<ID>) -> Bool = { _ in true }) -> SpatialMatch<ID>? {
         let validRadius = radius.isFinite ? (radius >= 0 ? radius : nil) : (radius == .infinity ? radius : nil)
         return switch (point.x.isFinite && point.y.isFinite ? validRadius : nil, nodes.isEmpty ? nil as Int? : 0) {
@@ -148,6 +205,36 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Equatable, Sendable {
             }()
         default: nil
         }
+    }
+
+    private func searchNearest(nodeIndex: Int, point: CGPoint, excluding: Set<ID>, predicate: (SpatialEntry<ID>) -> Bool, bestLimit: inout CGFloat, best: inout SpatialMatch<ID>?) {
+        let node = nodes[nodeIndex]
+        let lowerBound = Self.distanceSquared(from: point, to: node.bounds)
+        switch lowerBound <= bestLimit ? node.kind : nil {
+        case .leaf(let entryIndex)?:
+            let entry = entries[entryIndex]
+            let candidate = !excluding.contains(entry.id) && predicate(entry) ? SpatialMatch(id: entry.id, bounds: entry.bounds, order: entry.order, distanceSquared: lowerBound) : nil
+            switch (candidate, best) {
+            case (let found?, nil):
+                best = found
+                bestLimit = found.distanceSquared
+            case (let found?, let current?) where Self.matchPrecedes(found, current):
+                best = found
+                bestLimit = found.distanceSquared
+            default: break
+            }
+        case .branch(let left, let right)?:
+            let leftDistance = Self.distanceSquared(from: point, to: nodes[left].bounds)
+            let rightDistance = Self.distanceSquared(from: point, to: nodes[right].bounds)
+            let (first, second) = leftDistance <= rightDistance ? (left, right) : (right, left)
+            searchNearest(nodeIndex: first, point: point, excluding: excluding, predicate: predicate, bestLimit: &bestLimit, best: &best)
+            searchNearest(nodeIndex: second, point: point, excluding: excluding, predicate: predicate, bestLimit: &bestLimit, best: &best)
+        case nil: break
+        }
+    }
+
+    private static func matchPrecedes(_ lhs: SpatialMatch<ID>, _ rhs: SpatialMatch<ID>) -> Bool {
+        lhs.distanceSquared == rhs.distanceSquared ? lhs.order < rhs.order : lhs.distanceSquared < rhs.distanceSquared
     }
 
     // --- [UPDATES]
@@ -206,97 +293,6 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Equatable, Sendable {
             }()
     }
 
-    // --- [TRAVERSAL]
-
-    private func collectIntersecting(nodeIndex: Int, query: CGRect, matches: inout [SpatialEntry<ID>]) {
-        let node = nodes[nodeIndex]
-        switch Self.overlaps(node.bounds, query) ? node.kind : nil {
-        case .leaf(let entryIndex)?: matches.append(entries[entryIndex])
-        case .branch(let left, let right)?:
-            collectIntersecting(nodeIndex: left, query: query, matches: &matches)
-            collectIntersecting(nodeIndex: right, query: query, matches: &matches)
-        case nil: break
-        }
-    }
-
-    private func collectWithin(nodeIndex: Int, point: CGPoint, limitSquared: CGFloat, excluding: Set<ID>, predicate: (SpatialEntry<ID>) -> Bool, matches: inout [SpatialMatch<ID>]) {
-        let node = nodes[nodeIndex]
-        let lowerBound = Self.distanceSquared(from: point, to: node.bounds)
-        switch lowerBound <= limitSquared ? node.kind : nil {
-        case .leaf(let entryIndex)?:
-            let entry = entries[entryIndex]
-            switch !excluding.contains(entry.id) && predicate(entry) ? entry : nil {
-            case let matched?: matches.append(SpatialMatch(id: matched.id, bounds: matched.bounds, order: matched.order, distanceSquared: lowerBound))
-            case nil: break
-            }
-        case .branch(let left, let right)?:
-            collectWithin(nodeIndex: left, point: point, limitSquared: limitSquared, excluding: excluding, predicate: predicate, matches: &matches)
-            collectWithin(nodeIndex: right, point: point, limitSquared: limitSquared, excluding: excluding, predicate: predicate, matches: &matches)
-        case nil: break
-        }
-    }
-
-    private func searchNearest(nodeIndex: Int, point: CGPoint, excluding: Set<ID>, predicate: (SpatialEntry<ID>) -> Bool, bestLimit: inout CGFloat, best: inout SpatialMatch<ID>?) {
-        let node = nodes[nodeIndex]
-        let lowerBound = Self.distanceSquared(from: point, to: node.bounds)
-        switch lowerBound <= bestLimit ? node.kind : nil {
-        case .leaf(let entryIndex)?:
-            let entry = entries[entryIndex]
-            let candidate = !excluding.contains(entry.id) && predicate(entry) ? SpatialMatch(id: entry.id, bounds: entry.bounds, order: entry.order, distanceSquared: lowerBound) : nil
-            switch (candidate, best) {
-            case (let found?, nil):
-                best = found
-                bestLimit = found.distanceSquared
-            case (let found?, let current?) where Self.matchPrecedes(found, current):
-                best = found
-                bestLimit = found.distanceSquared
-            default: break
-            }
-        case .branch(let left, let right)?:
-            let leftDistance = Self.distanceSquared(from: point, to: nodes[left].bounds)
-            let rightDistance = Self.distanceSquared(from: point, to: nodes[right].bounds)
-            let (first, second) = leftDistance <= rightDistance ? (left, right) : (right, left)
-            searchNearest(nodeIndex: first, point: point, excluding: excluding, predicate: predicate, bestLimit: &bestLimit, best: &best)
-            searchNearest(nodeIndex: second, point: point, excluding: excluding, predicate: predicate, bestLimit: &bestLimit, best: &best)
-        case nil: break
-        }
-    }
-
-    // --- [CONSTRUCTION]
-
-    private static func buildNode(entries: [SpatialEntry<ID>], order: inout [Int], range: Range<Int>, parent: Int?, nodes: inout [Node], leafNodeByEntry: inout [Int]) -> Int {
-        switch range.count {
-        case 1:
-            let entryIndex = order[range.lowerBound]
-            let nodeIndex = nodes.count
-            nodes.append(Node(bounds: entries[entryIndex].bounds, parent: parent, kind: .leaf(entryIndex: entryIndex)))
-            leafNodeByEntry[entryIndex] = nodeIndex
-            return nodeIndex
-        default:
-            let centroids = range.reduce((minX: CGFloat.infinity, maxX: -CGFloat.infinity, minY: CGFloat.infinity, maxY: -CGFloat.infinity)) { span, position in
-                let rect = entries[order[position]].bounds
-                let cx = rect.midX
-                let cy = rect.midY
-                return (min(span.minX, cx), max(span.maxX, cx), min(span.minY, cy), max(span.maxY, cy))
-            }
-            let splitAlongX = (centroids.maxX - centroids.minX) >= (centroids.maxY - centroids.minY)
-            order[range].sort { lhs, rhs in
-                let leftBounds = entries[lhs].bounds
-                let rightBounds = entries[rhs].bounds
-                let leftKey = splitAlongX ? leftBounds.midX : leftBounds.midY
-                let rightKey = splitAlongX ? rightBounds.midX : rightBounds.midY
-                return leftKey == rightKey ? entries[lhs].order < entries[rhs].order : leftKey < rightKey
-            }
-            let middle = range.lowerBound + range.count / 2
-            let nodeIndex = nodes.count
-            nodes.append(Node(bounds: .zero, parent: parent, kind: .branch(left: -1, right: -1)))
-            let left = buildNode(entries: entries, order: &order, range: range.lowerBound..<middle, parent: nodeIndex, nodes: &nodes, leafNodeByEntry: &leafNodeByEntry)
-            let right = buildNode(entries: entries, order: &order, range: middle..<range.upperBound, parent: nodeIndex, nodes: &nodes, leafNodeByEntry: &leafNodeByEntry)
-            nodes[nodeIndex] = Node(bounds: unionBounds(nodes[left].bounds, nodes[right].bounds), parent: parent, kind: .branch(left: left, right: right))
-            return nodeIndex
-        }
-    }
-
     // --- [GEOMETRY]
 
     private static func sanitizedBounds(_ rect: CGRect) -> CGRect? {
@@ -326,9 +322,5 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Equatable, Sendable {
         let dx = max(rect.minX - point.x, max(0, point.x - rect.maxX))
         let dy = max(rect.minY - point.y, max(0, point.y - rect.maxY))
         return dx * dx + dy * dy
-    }
-
-    private static func matchPrecedes(_ lhs: SpatialMatch<ID>, _ rhs: SpatialMatch<ID>) -> Bool {
-        lhs.distanceSquared == rhs.distanceSquared ? lhs.order < rhs.order : lhs.distanceSquared < rhs.distanceSquared
     }
 }

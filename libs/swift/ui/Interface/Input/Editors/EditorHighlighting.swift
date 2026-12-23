@@ -1,7 +1,7 @@
 private import Containers
 internal import Foundation
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor final class EditorHighlighting {
     private struct Request: Hashable, Sendable {
@@ -20,6 +20,8 @@ internal import Foundation
     private var cache = BoundedCache<Request, Highlight>(capacity: 16)
     private var needsMarkdownLayout = false
 
+    isolated deinit { task?.cancel() }
+
     var spans: [CodeSyntaxSpan] {
         switch result {
         case .code(let spans): spans
@@ -33,20 +35,6 @@ internal import Foundation
         case .markdown(let markdown): markdown.runs
         case .code, nil: []
         }
-    }
-
-    isolated deinit { task?.cancel() }
-
-    func clear() {
-        task.take()?.cancel()
-        request = nil
-        result = nil
-        needsMarkdownLayout = false
-    }
-
-    func detach() {
-        clear()
-        cache.removeAll()
     }
 
     func takeMarkdownLayout() -> Bool { exchange(&needsMarkdownLayout, with: false) }
@@ -106,5 +94,17 @@ internal import Foundation
             case .markdown: true
             case .code, nil: false
             }
+    }
+
+    func clear() {
+        task.take()?.cancel()
+        request = nil
+        result = nil
+        needsMarkdownLayout = false
+    }
+
+    func detach() {
+        clear()
+        cache.removeAll()
     }
 }

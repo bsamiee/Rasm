@@ -21,7 +21,15 @@ public import SwiftUI
     case reset
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+extension FocusInputEvent {
+    fileprivate var modality: FocusModality {
+        switch self {
+        case .keyDown: .keyboard
+        case .accessibilityFocus: .accessibility
+        case .pointerDown, .reset: .pointer
+        }
+    }
+}
 
 public struct FocusModalityState: Equatable, Sendable {
     public private(set) var modality: FocusModality
@@ -36,21 +44,7 @@ public struct FocusModalityState: Equatable, Sendable {
     public func showsFocusRing(isFocused: Bool, alwaysVisible: Bool = false) -> Bool { isFocused && (alwaysVisible || modality != .pointer) }
 }
 
-extension FocusInputEvent {
-    fileprivate var modality: FocusModality {
-        switch self {
-        case .keyDown: .keyboard
-        case .accessibilityFocus: .accessibility
-        case .pointerDown, .reset: .pointer
-        }
-    }
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor @Observable package final class FocusModalityTracker {
-    // --- [STATE]
-
     struct PointerInput: Equatable {
         let buttons: MouseButton.Mask
         let modifiers: EventModifiers
@@ -58,15 +52,8 @@ extension FocusInputEvent {
 
     private struct Trap { weak var root: NSView? }
 
-    package private(set) var modality: FocusModality = .pointer
-    private(set) var isKey: Bool
-    private(set) var pointerInput = PointerInput(buttons: [], modifiers: EventModifiers(appKitFlags: NSEvent.modifierFlags))
-
-    @ObservationIgnored private var traps: [Trap] = []
-    @ObservationIgnored private var observation: WindowObservation?
     private static let trackers = NSMapTable<NSWindow, FocusModalityTracker>.weakToStrongObjects()
 
-    private init(window: NSWindow) { isKey = window.isKeyWindow }
     private static let monitor = EventMonitor.local(matching: [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp, .mouseCancelled])
     { event in
         let window =
@@ -88,7 +75,14 @@ extension FocusInputEvent {
         return event
     }
 
-    // --- [CONTROL]
+    package private(set) var modality: FocusModality = .pointer
+    private(set) var isKey: Bool
+    private(set) var pointerInput = PointerInput(buttons: [], modifiers: EventModifiers(appKitFlags: NSEvent.modifierFlags))
+
+    @ObservationIgnored private var traps: [Trap] = []
+    @ObservationIgnored private var observation: WindowObservation?
+
+    private init(window: NSWindow) { isKey = window.isKeyWindow }
 
     package static func `for`(_ window: NSWindow) -> FocusModalityTracker {
         _ = monitor
@@ -180,32 +174,6 @@ extension FocusInputEvent {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues {
-    @Entry public var focusModality: FocusModality?
-    @Entry package var windowFocusModality: FocusModality?
-    @Entry package var windowInputTracker: FocusModalityTracker?
-
-    package var resolvedFocusModality: FocusModality { focusModality ?? windowFocusModality ?? .pointer }
-}
-
-extension View {
-    public func focusModality(_ modality: FocusModality) -> some View { environment(\.focusModality, modality) }
-
-    package func windowFocusScope() -> some View { modifier(WindowFocusScopeModifier()) }
-
-    public func focusVisibleRing(isFocused: Bool, alwaysVisible: Bool = false, tier: SurfaceRadiusTier = .control) -> some View {
-        modifier(FocusVisibleRingModifier(isFocused: isFocused, alwaysVisible: alwaysVisible) { $0.surfaceShape(tier) }).windowFocusScope()
-    }
-
-    public func focusVisibleRing(isFocused: Bool, in shape: some Shape, alwaysVisible: Bool = false) -> some View {
-        modifier(FocusVisibleRingModifier(isFocused: isFocused, alwaysVisible: alwaysVisible) { _ in shape }).windowFocusScope()
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 private struct WindowFocusScopeModifier: ViewModifier {
     @Environment(\.windowFocusModality) private var inheritedModality
     @State private var tracker: FocusModalityTracker?
@@ -238,5 +206,29 @@ private struct FocusVisibleRingModifier<Outline: Shape>: ViewModifier {
         let color = appearsActive ? theme.colors.accent : theme.colors.muted
         let width = theme.controls.focusRingWidth(for: colorSchemeContrast)
         return content.overlay { (isVisible ? outline(theme) : nil).map { shape in shape.stroke(color, lineWidth: width * 2).clipShape(shape).allowsHitTesting(false).accessibilityHidden(true) } }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues {
+    @Entry public var focusModality: FocusModality?
+    @Entry package var windowFocusModality: FocusModality?
+    @Entry package var windowInputTracker: FocusModalityTracker?
+
+    package var resolvedFocusModality: FocusModality { focusModality ?? windowFocusModality ?? .pointer }
+}
+
+extension View {
+    public func focusModality(_ modality: FocusModality) -> some View { environment(\.focusModality, modality) }
+
+    package func windowFocusScope() -> some View { modifier(WindowFocusScopeModifier()) }
+
+    public func focusVisibleRing(isFocused: Bool, alwaysVisible: Bool = false, tier: SurfaceRadiusTier = .control) -> some View {
+        modifier(FocusVisibleRingModifier(isFocused: isFocused, alwaysVisible: alwaysVisible) { $0.surfaceShape(tier) }).windowFocusScope()
+    }
+
+    public func focusVisibleRing(isFocused: Bool, in shape: some Shape, alwaysVisible: Bool = false) -> some View {
+        modifier(FocusVisibleRingModifier(isFocused: isFocused, alwaysVisible: alwaysVisible) { _ in shape }).windowFocusScope()
     }
 }

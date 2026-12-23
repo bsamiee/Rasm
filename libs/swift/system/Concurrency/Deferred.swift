@@ -1,12 +1,15 @@
 private import Synchronization
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public final class Deferred<Value: Sendable>: Sendable {
-    // --- [STATE]
-
     private enum State {
         case pending([ObjectIdentifier: ContinuationSlot<Value, CancellationError>])
+        case resolved(Result<Value, CancellationError>)
+    }
+
+    private enum Wait {
+        case registered(ContinuationSlot<Value, CancellationError>)
         case resolved(Result<Value, CancellationError>)
     }
 
@@ -34,11 +37,6 @@ public final class Deferred<Value: Sendable>: Sendable {
     }
 
     // --- [WAITING]
-
-    private enum Wait {
-        case registered(ContinuationSlot<Value, CancellationError>)
-        case resolved(Result<Value, CancellationError>)
-    }
 
     public func wait() async throws(CancellationError) -> Value {
         do { try Task.checkCancellation() } catch { throw CancellationError() }

@@ -6,11 +6,9 @@ internal import Foundation
 internal import UniformTypeIdentifiers
 internal import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct Locator: Codable, Hashable, Sendable {
-    // --- [STEP]
-
     public enum Selector: Sendable {
         case identifier(String)
         case label(String)
@@ -96,22 +94,10 @@ public struct Locator: Codable, Hashable, Sendable {
         }
     }
 
-    // --- [CONSTANTS]
-
     private static let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
     private static let decoder = JSONDecoder()
 
-    // --- [PROPERTIES]
-
     let steps: [Step]
-
-    var positional: Bool { steps.last?.key.is(\.offset) == true }
-
-    var stored: Self { Self(steps: steps.map(\.stored)) }
-
-    private var json: String { get throws(EncodingError) { String(decoding: try EncodingError.converting(stored.steps, at: []) { try Self.encoder.encode(stored.steps) }, as: UTF8.self) } }
-
-    // --- [OPERATIONS]
 
     public init() { steps = [] }
 
@@ -120,6 +106,12 @@ public struct Locator: Codable, Hashable, Sendable {
     init(text: String) throws(DecodingError) { steps = try DecodingError.converting(at: []) { try Self.decoder.decode([Step].self, from: Data(text.utf8)) } }
 
     public init(from decoder: any Decoder) throws(DecodingError) { try self.init(text: DecodingError.converting(at: decoder.codingPath) { try String(from: decoder) }) }
+
+    var positional: Bool { steps.last?.key.is(\.offset) == true }
+
+    var stored: Self { Self(steps: steps.map(\.stored)) }
+
+    private var json: String { get throws(EncodingError) { String(decoding: try EncodingError.converting(stored.steps, at: []) { try Self.encoder.encode(stored.steps) }, as: UTF8.self) } }
 
     public func appending(_ role: NSAccessibility.Role, matching selector: Selector) throws(AutomationError) -> Self {
         let key: Step.Key =

@@ -14,7 +14,7 @@ internal import System
 internal import Tagged
 public import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ElementReference: Codable, Hashable, Sendable {
     let session: UUID
@@ -109,6 +109,17 @@ public struct InterfaceQuery: Decodable, Sendable {
         public let limits: [Limit]
     }
 
+    enum CodingKeys: CodingKey {
+        case root
+        case relation
+        case order
+        case matching
+        case attributes
+        case offset
+        case limit
+        case depth
+    }
+
     public static let defaultLimit = 32
 
     public let root: Root
@@ -133,17 +144,6 @@ public struct InterfaceQuery: Decodable, Sendable {
         (self.attributes, self.offset, self.limit, self.depth) = (attributes, offset, limit, depth)
     }
 
-    enum CodingKeys: CodingKey {
-        case root
-        case relation
-        case order
-        case matching
-        case attributes
-        case offset
-        case limit
-        case depth
-    }
-
     public init(from decoder: any Decoder) throws(DecodingError) {
         self = try DecodingError.converting(at: decoder.codingPath) {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -156,58 +156,6 @@ public struct InterfaceQuery: Decodable, Sendable {
         }
     }
 }
-
-struct ScopedQueryElement: Sendable {
-    let element: AXUIElement
-    let owner: ProcessInstance
-    let receiver: ProcessInstance
-
-    init?(_ element: AXUIElement, in scope: ProcessInstance) {
-        switch element.process.flatMap({ pid in Result { () throws(Errno) in try ProcessInstance(of: pid) }[case: \.success] }) {
-        case let owner? where Self.owns(owner, in: scope):
-            let pid = element.actualProcess ?? owner.pid
-            switch pid == owner.pid ? owner : Result(catching: { () throws(Errno) in try ProcessInstance(of: pid) })[case: \.success] {
-            case let receiver?: (self.element, self.owner, self.receiver) = (element, owner, receiver)
-            case nil: return nil
-            }
-        case .some, nil: return nil
-        }
-    }
-
-    private static func isLiving(_ process: ProcessInstance) -> Bool { Result { () throws(Errno) in try process.presence() }[case: \.success] == .living }
-
-    private static func owns(_ owner: ProcessInstance, in scope: ProcessInstance) -> Bool {
-        switch owner.pid == scope.pid {
-        case true: owner == scope && isLiving(scope)
-        case false:
-            switch Result(catching: { () throws(Errno) in try ProcessResponsibility.responsible(for: owner.pid) }) {
-            case .success(scope.pid): isLiving(owner) && isLiving(scope)
-            default: false
-            }
-        }
-    }
-
-    private func validate(in scope: ProcessInstance) throws(WindowServerError) {
-        switch element.actualProcess ?? owner.pid {
-        case receiver.pid where Self.owns(owner, in: scope) && (receiver == owner || Self.isLiving(receiver)): return
-        default: throw .init(.noSuchProcess)
-        }
-    }
-
-    func read<Value: Sendable>(
-        in scope: ProcessInstance, via workers: ProcessAXWorkerPool, _ operation: @escaping @Sendable (AXUIElement) throws(WindowServerError) -> Value
-    ) async throws(WindowServerError) -> Value {
-        let worker = try workers.worker(for: receiver.pid)
-        return try await worker.perform { () throws(WindowServerError) -> Value in
-            try validate(in: scope)
-            let value = try operation(worker.timed(element))
-            try validate(in: scope)
-            return value
-        }
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension InterfaceQuery {
     private struct ScanState: Sendable {
@@ -424,7 +372,60 @@ extension InterfaceQuery {
     }
 }
 
+struct ScopedQueryElement: Sendable {
+    let element: AXUIElement
+    let owner: ProcessInstance
+    let receiver: ProcessInstance
+
+    init?(_ element: AXUIElement, in scope: ProcessInstance) {
+        switch element.process.flatMap({ pid in Result { () throws(Errno) in try ProcessInstance(of: pid) }[case: \.success] }) {
+        case let owner? where Self.owns(owner, in: scope):
+            let pid = element.actualProcess ?? owner.pid
+            switch pid == owner.pid ? owner : Result(catching: { () throws(Errno) in try ProcessInstance(of: pid) })[case: \.success] {
+            case let receiver?: (self.element, self.owner, self.receiver) = (element, owner, receiver)
+            case nil: return nil
+            }
+        case .some, nil: return nil
+        }
+    }
+
+    private static func owns(_ owner: ProcessInstance, in scope: ProcessInstance) -> Bool {
+        switch owner.pid == scope.pid {
+        case true: owner == scope && isLiving(scope)
+        case false:
+            switch Result(catching: { () throws(Errno) in try ProcessResponsibility.responsible(for: owner.pid) }) {
+            case .success(scope.pid): isLiving(owner) && isLiving(scope)
+            default: false
+            }
+        }
+    }
+
+    private static func isLiving(_ process: ProcessInstance) -> Bool { Result { () throws(Errno) in try process.presence() }[case: \.success] == .living }
+
+    func read<Value: Sendable>(
+        in scope: ProcessInstance, via workers: ProcessAXWorkerPool, _ operation: @escaping @Sendable (AXUIElement) throws(WindowServerError) -> Value
+    ) async throws(WindowServerError) -> Value {
+        let worker = try workers.worker(for: receiver.pid)
+        return try await worker.perform { () throws(WindowServerError) -> Value in
+            try validate(in: scope)
+            let value = try operation(worker.timed(element))
+            try validate(in: scope)
+            return value
+        }
+    }
+
+    private func validate(in scope: ProcessInstance) throws(WindowServerError) {
+        switch element.actualProcess ?? owner.pid {
+        case receiver.pid where Self.owns(owner, in: scope) && (receiver == owner || Self.isLiving(receiver)): return
+        default: throw .init(.noSuchProcess)
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension ApplicationSession {
+
     // --- [ACTIONS]
 
     public func actions(for reference: ElementReference) async throws(AutomationError) -> [InterfaceAction] {
@@ -475,7 +476,7 @@ extension ApplicationSession {
         }
     }
 
-    // --- [QUERY]
+    // --- [QUERIES]
 
     public func query(_ request: InterfaceQuery) async throws(AutomationError) -> InterfaceQuery.Results {
         try requireOpen()
@@ -493,11 +494,6 @@ extension ApplicationSession {
         let matched = found.matches.map { match in InterfaceQuery.Results.Match(reference: bind(match.target), attributes: match.attributes) }
         pruneHandles()
         return InterfaceQuery.Results(matches: matched, visited: found.visited, limits: found.limits)
-    }
-
-    func worker(for element: AXUIElement) throws(AutomationError) -> ProcessAXWorker {
-        let pid = element.process.flatMap { pid in pid > 0 ? pid : nil } ?? instance.process.pid
-        return try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try axWorkers.worker(for: pid) }
     }
 
     private func queryRoot(_ root: InterfaceQuery.Root) async throws(AutomationError) -> ScopedQueryElement {
@@ -633,7 +629,12 @@ extension ApplicationSession {
         }
     }
 
-    // --- [BINDINGS]
+    func worker(for element: AXUIElement) throws(AutomationError) -> ProcessAXWorker {
+        let pid = element.process.flatMap { pid in pid > 0 ? pid : nil } ?? instance.process.pid
+        return try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try axWorkers.worker(for: pid) }
+    }
+
+    // --- [REFERENCES]
 
     func bind(_ element: AXUIElement) -> ElementReference? { (policy.handleLimit > 0 ? ScopedQueryElement(element, in: instance.process) : nil).map(bind) }
 

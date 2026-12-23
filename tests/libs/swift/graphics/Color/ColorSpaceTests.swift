@@ -4,11 +4,11 @@ internal import Testing
 
 @testable internal import Color
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private let roundTripSeeds: [SIMD3<Double>] = [SIMD3(0.0, 0.0, 0.0), SIMD3(1.0, 1.0, 1.0), SIMD3(0.85, 0.25, 0.15), SIMD3(0.12, 0.68, 0.44), SIMD3(0.18, 0.36, 0.92)]
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct ColorSpaceTests {
     @Test(arguments: ColorGamut.d65Gamuts) func gamutRoundTripsPreserveLinearRGBAndXYZ(gamut: ColorGamut) {

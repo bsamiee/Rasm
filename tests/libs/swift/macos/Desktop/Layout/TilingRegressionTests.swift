@@ -5,11 +5,9 @@ internal import Foundation
 internal import Synchronization
 internal import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct TilingRegressionTests {
-    private func leaf(_ id: Int) -> TilingNode<Int> { .leaf(members: [id], mruOrder: [id], activeIndex: 0) }
-
     private final class WorkCount: Sendable { let operations = Mutex(0) }
 
     private struct CountedID: Hashable, Sendable {
@@ -27,21 +25,7 @@ struct TilingRegressionTests {
         }
     }
 
-    @Test func absentRemovalVisitsSkewedMixedTreeWithinLinearMemberWorkBudget() {
-        let work = WorkCount()
-        let count = 16
-        let ids = (0..<count).map { CountedID(value: $0, work: work) }
-        let leaves = ids.map { TilingNode<CountedID>.leaf(members: [$0], mruOrder: [$0], activeIndex: 0) }
-        let tree = leaves.dropFirst().enumerated().reduce(leaves[0]) { branch, entry in
-            entry.offset.isMultiple(of: 2)
-                ? .container(style: .accordion, weights: [2, 3], children: [branch, entry.element], activeIndex: 1) : .split(axis: .vertical, ratio: 0.4, first: branch, second: entry.element)
-        }
-        let result = tree.normalized(removing: CountedID(value: -1, work: work))
-        let operations = work.operations.withLock { $0 }
-        let budget = count * 64
-        #expect(operations < budget, "Removal performed \(operations) ID comparisons and hashes for \(count) members")
-        expectNoDifference(result?.windowIDs.map(\.value), Array(0..<count))
-    }
+    private func leaf(_ id: Int) -> TilingNode<Int> { .leaf(members: [id], mruOrder: [id], activeIndex: 0) }
 
     @Test func legacyContainerStyleTokensRemainStableAndVerticalTokensRoundTrip() throws {
         let legacy = Data("\"tiles\"".utf8)
@@ -106,6 +90,22 @@ struct TilingRegressionTests {
         expectNoDifference(frames?[1], CGRect(x: 0, y: 0, width: 120, height: 300))
         expectNoDifference(frames?[2], CGRect(x: 120, y: 0, width: 120, height: 150))
         expectNoDifference(frames?[3], CGRect(x: 120, y: 150, width: 120, height: 150))
+    }
+
+    @Test func absentRemovalVisitsSkewedMixedTreeWithinLinearMemberWorkBudget() {
+        let work = WorkCount()
+        let count = 16
+        let ids = (0..<count).map { CountedID(value: $0, work: work) }
+        let leaves = ids.map { TilingNode<CountedID>.leaf(members: [$0], mruOrder: [$0], activeIndex: 0) }
+        let tree = leaves.dropFirst().enumerated().reduce(leaves[0]) { branch, entry in
+            entry.offset.isMultiple(of: 2)
+                ? .container(style: .accordion, weights: [2, 3], children: [branch, entry.element], activeIndex: 1) : .split(axis: .vertical, ratio: 0.4, first: branch, second: entry.element)
+        }
+        let result = tree.normalized(removing: CountedID(value: -1, work: work))
+        let operations = work.operations.withLock { $0 }
+        let budget = count * 64
+        #expect(operations < budget, "Removal performed \(operations) ID comparisons and hashes for \(count) members")
+        expectNoDifference(result?.windowIDs.map(\.value), Array(0..<count))
     }
 
     @Test func removingMixedBranchesPreservesSurvivorWeightsAndActiveMember() {

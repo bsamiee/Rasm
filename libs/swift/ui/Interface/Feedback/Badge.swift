@@ -11,21 +11,6 @@ public enum BadgeAppearance: Hashable, CaseIterable, Sendable {
     case glass
 }
 
-extension Palette.Role {
-    var status: (symbol: String?, wash: Palette.InteractionWash) {
-        switch self {
-        case .accent: (nil, .highlight)
-        case .info: ("info.circle.fill", .disabledSurface)
-        case .success: ("checkmark.circle.fill", .disabledSurface)
-        case .warning: ("exclamationmark.triangle.fill", .disabledSurface)
-        case .destructive: ("xmark.octagon.fill", .dangerSurface)
-        case .canvas, .surface, .panel, .raisedSurface, .overlay, .primary, .secondary, .muted, .disabled, .border, .borderSubtle, .selection, .scrim, .shadow: (nil, .disabledSurface)
-        }
-    }
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct BadgeMetrics: Equatable, Hashable, Sendable {
     public static let standard = Self()
 
@@ -54,12 +39,6 @@ public struct BadgeMetrics: Equatable, Hashable, Sendable {
         return (defaults.role, horizontalInset ?? defaults.horizontal, verticalInset ?? defaults.vertical)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var badgeMetrics: BadgeMetrics = .standard }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct Badge<Leading: View, Trailing: View>: View {
     private let title: Text
@@ -157,3 +136,20 @@ extension Badge where Leading == EmptyView, Trailing == EmptyView {
             leading: EmptyView(), trailing: EmptyView())
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Palette.Role {
+    var status: (symbol: String?, wash: Palette.InteractionWash) {
+        switch self {
+        case .accent: (nil, .highlight)
+        case .info: ("info.circle.fill", .disabledSurface)
+        case .success: ("checkmark.circle.fill", .disabledSurface)
+        case .warning: ("exclamationmark.triangle.fill", .disabledSurface)
+        case .destructive: ("xmark.octagon.fill", .dangerSurface)
+        case .canvas, .surface, .panel, .raisedSurface, .overlay, .primary, .secondary, .muted, .disabled, .border, .borderSubtle, .selection, .scrim, .shadow: (nil, .disabledSurface)
+        }
+    }
+}
+
+extension EnvironmentValues { @Entry public var badgeMetrics: BadgeMetrics = .standard }

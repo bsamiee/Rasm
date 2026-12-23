@@ -3,10 +3,20 @@ public import AppKit
 internal import CoreGraphics
 public import Keyboard
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct PhysicalShortcut: Hashable, Sendable {
-    // --- [CHORD]
+    fileprivate static let functionKey = Keyboard::Modifier.function.key.code
+    private static let modifierPairs: [(aggregate: NSEvent.ModifierFlags, sides: NSEvent.ModifierFlags)] = Keyboard::Modifier.allCases.compactMap { modifier in
+        modifier.rightKey.map { right in
+            let left = modifier.key
+            let sides = left.flag.union(right.flag).subtracting(left.logicalFlag)
+            return (NSEvent.ModifierFlags(rawValue: UInt(left.logicalFlag.rawValue)), NSEvent.ModifierFlags(rawValue: UInt(sides.rawValue)))
+        }
+    }
+    static let aggregateModifiers = NSEvent.ModifierFlags(rawValue: UInt(ModifierMask(modifiers: Keyboard::Modifier.allCases).cgEventFlags.rawValue))
+    private static let sideModifiers = Keyboard::Modifier.byCode.values.map { NSEvent.ModifierFlags(rawValue: UInt($0.rawValue)).subtracting(aggregateModifiers) }.filter { !$0.isEmpty }
+    private static let trackedModifiers = aggregateModifiers.union(NSEvent.ModifierFlags(sideModifiers))
 
     public let keyCodes: Set<UInt16>
     public let modifiers: NSEvent.ModifierFlags
@@ -26,31 +36,14 @@ public struct PhysicalShortcut: Hashable, Sendable {
         self.modifiers = NSEvent.ModifierFlags(rawValue: UInt(systemShortcut.modifierMask.cgEventFlags.rawValue)).intersection(Self.aggregateModifiers)
     }
 
+    private static func isModifier(_ code: UInt16) -> Bool { code == Key.Special.capsLock.codes.key || Keyboard::Modifier.byCode[code] != nil }
+
     public var systemShortcut: SystemShortcut? {
         switch (keyCodes.count, keyCodes.first) {
         case (1, let keyCode?): return SystemShortcut(keyCode: keyCode, modifierMask: ModifierMask(flags: CGEventFlags(rawValue: UInt64(modifiers.rawValue))))
         default: return nil
         }
     }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(keyCodes)
-        hasher.combine(modifiers.rawValue)
-    }
-
-    // --- [MODIFIERS]
-
-    fileprivate static let functionKey = Keyboard::Modifier.function.key.code
-    private static let modifierPairs: [(aggregate: NSEvent.ModifierFlags, sides: NSEvent.ModifierFlags)] = Keyboard::Modifier.allCases.compactMap { modifier in
-        modifier.rightKey.map { right in
-            let left = modifier.key
-            let sides = left.flag.union(right.flag).subtracting(left.logicalFlag)
-            return (NSEvent.ModifierFlags(rawValue: UInt(left.logicalFlag.rawValue)), NSEvent.ModifierFlags(rawValue: UInt(sides.rawValue)))
-        }
-    }
-    static let aggregateModifiers = NSEvent.ModifierFlags(rawValue: UInt(ModifierMask(modifiers: Keyboard::Modifier.allCases).cgEventFlags.rawValue))
-    private static let sideModifiers = Keyboard::Modifier.byCode.values.map { NSEvent.ModifierFlags(rawValue: UInt($0.rawValue)).subtracting(aggregateModifiers) }.filter { !$0.isEmpty }
-    private static let trackedModifiers = aggregateModifiers.union(NSEvent.ModifierFlags(sideModifiers))
 
     var matchModifiers: [NSEvent.ModifierFlags] {
         let active = Self.sideModifiers.filter(modifiers.contains)
@@ -59,7 +52,10 @@ public struct PhysicalShortcut: Hashable, Sendable {
 
     var specificity: Int { modifiers.subtracting(Self.aggregateModifiers).rawValue.nonzeroBitCount }
 
-    private static func isModifier(_ code: UInt16) -> Bool { code == Key.Special.capsLock.codes.key || Keyboard::Modifier.byCode[code] != nil }
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(keyCodes)
+        hasher.combine(modifiers.rawValue)
+    }
 
     public static func normalizedModifiers(_ flags: NSEvent.ModifierFlags) -> NSEvent.ModifierFlags {
         let base = flags.intersection(trackedModifiers)
@@ -76,8 +72,6 @@ public struct PhysicalShortcut: Hashable, Sendable {
 }
 
 struct PhysicalKeys: Equatable, Sendable {
-    // --- [STATE]
-
     private var pressed: [UInt16: UInt16] = [:]
     private var lastModifiers: NSEvent.ModifierFlags?
 
@@ -92,8 +86,6 @@ struct PhysicalKeys: Equatable, Sendable {
     }
 
     private static var isFunctionHeld: Bool { CGEventSource.keyState(.hidSystemState, key: PhysicalShortcut.functionKey) }
-
-    // --- [EVENTS]
 
     mutating func updateModifiers(_ event: NSEvent) -> NSEvent.ModifierFlags {
         let isModifierEvent = event.type == .flagsChanged
@@ -114,12 +106,6 @@ struct PhysicalKeys: Equatable, Sendable {
         }
     }
 
-    func hardwareKey(for key: UInt16) -> UInt16? { pressed[key] != nil ? key : pressed.first { entry in entry.value == key }?.key }
-
-    mutating func release(_ hardwareKey: UInt16) { pressed.removeValue(forKey: hardwareKey) }
-
-    mutating func releaseAll() { pressed.removeAll() }
-
     private static func keyBeforeFunctionTranslation(_ key: UInt16) -> UInt16 {
         switch Key.Special.byCode[key] {
         case .home: Key.Special.left.codes.key
@@ -130,4 +116,10 @@ struct PhysicalKeys: Equatable, Sendable {
         default: key
         }
     }
+
+    func hardwareKey(for key: UInt16) -> UInt16? { pressed[key] != nil ? key : pressed.first { entry in entry.value == key }?.key }
+
+    mutating func release(_ hardwareKey: UInt16) { pressed.removeValue(forKey: hardwareKey) }
+
+    mutating func releaseAll() { pressed.removeAll() }
 }

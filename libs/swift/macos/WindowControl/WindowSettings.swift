@@ -7,22 +7,9 @@ public import Keyboard
 public import System
 public import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct WindowSettings: Codable, Equatable, Sendable {
-    // --- [SETTINGS]
-
-    public static let `default` = Self()
-
-    public var policy: DesktopPolicy
-    public var bindings = BindingStore<KeyChord>()
-    public var rules = RuleMatcher()
-    public var zones = ZoneStore()
-    public var input = Input()
-    public var overlays = Overlays()
-    public var motion = WindowMotion.instant
-    public var socket = Socket()
-
     fileprivate enum CodingKeys: String, CodingKey, CaseIterable {
         case policy
         case bindings
@@ -41,43 +28,6 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         }
     }
 
-    public init(policy: DesktopPolicy = .standard, shortcuts: [KeyChord: WindowCommand] = [:]) {
-        self.policy = policy
-        self.shortcuts = shortcuts
-    }
-
-    public var shortcuts: [KeyChord: WindowCommand] {
-        get { Dictionary(uniqueKeysWithValues: bindings.bindings.map { link in (link.trigger, link.command) }) }
-        set {
-            bindings = BindingStore(
-                bindings: newValue.sorted { lhs, rhs in lhs.key.description < rhs.key.description }.map { key, command in
-                    let present = bindings.link(for: key)
-                    return BindingLink(
-                        trigger: key, command: command, id: present?.id ?? UUID(), sequenceOriginID: present?.sequenceOriginID, allowsReservedShortcut: present?.allowsReservedShortcut ?? false)
-                })
-        }
-    }
-
-    // --- [INVARIANTS]
-
-    mutating func clamp() {
-        policy.clamp()
-        input.eventTap.clamp()
-        input.multitouch.clamp()
-        input.reservedShortcutCacheTTL = max(.zero, input.reservedShortcutCacheTTL)
-        overlays.radial = overlays.radial.clamped
-        overlays.focusBorder.clamp()
-        overlays.navigation = overlays.navigation.clamped
-        overlays.zones.clamp()
-        overlays.switcher.clamp()
-        overlays.proxy.clamp()
-        socket.requestTimeout = socket.requestTimeout.map { duration in max(.zero, duration) }
-        socket.maxConcurrentCalls = socket.maxConcurrentCalls.map { count in max(1, count) }
-        socket.maxLineBytes = max(1, socket.maxLineBytes)
-    }
-
-    // --- [INPUT]
-
     public struct Input: Codable, Equatable, Sendable {
         public var eventTap = EventTapPolicy.default
         public var multitouch = MultitouchPolicy.default
@@ -88,8 +38,6 @@ public struct WindowSettings: Codable, Equatable, Sendable {
 
         public init() {}
     }
-
-    // --- [OVERLAYS]
 
     public struct Overlays: Codable, Equatable, Sendable {
         public var radial = RadialMenuConfiguration()
@@ -109,8 +57,6 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         public init() {}
     }
 
-    // --- [SOCKET]
-
     public struct Socket: Codable, Equatable, Sendable {
         public var enabled = true
         public var requestTimeout: Duration?
@@ -118,12 +64,56 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         public var maxLineBytes = Int.max
         public var allowedUID: UInt32?
 
+        public init() {}
+
         public var allowedUser: UserID? {
             get { allowedUID.map(UserID.init(rawValue:)) }
             set { allowedUID = newValue?.rawValue }
         }
+    }
 
-        public init() {}
+    public static let `default` = Self()
+
+    public var policy: DesktopPolicy
+    public var bindings = BindingStore<KeyChord>()
+    public var rules = RuleMatcher()
+    public var zones = ZoneStore()
+    public var input = Input()
+    public var overlays = Overlays()
+    public var motion = WindowMotion.instant
+    public var socket = Socket()
+
+    public init(policy: DesktopPolicy = .standard, shortcuts: [KeyChord: WindowCommand] = [:]) {
+        self.policy = policy
+        self.shortcuts = shortcuts
+    }
+
+    public var shortcuts: [KeyChord: WindowCommand] {
+        get { Dictionary(uniqueKeysWithValues: bindings.bindings.map { link in (link.trigger, link.command) }) }
+        set {
+            bindings = BindingStore(
+                bindings: newValue.sorted { lhs, rhs in lhs.key.description < rhs.key.description }.map { key, command in
+                    let present = bindings.link(for: key)
+                    return BindingLink(
+                        trigger: key, command: command, id: present?.id ?? UUID(), sequenceOriginID: present?.sequenceOriginID, allowsReservedShortcut: present?.allowsReservedShortcut ?? false)
+                })
+        }
+    }
+
+    mutating func clamp() {
+        policy.clamp()
+        input.eventTap.clamp()
+        input.multitouch.clamp()
+        input.reservedShortcutCacheTTL = max(.zero, input.reservedShortcutCacheTTL)
+        overlays.radial = overlays.radial.clamped
+        overlays.focusBorder.clamp()
+        overlays.navigation = overlays.navigation.clamped
+        overlays.zones.clamp()
+        overlays.switcher.clamp()
+        overlays.proxy.clamp()
+        socket.requestTimeout = socket.requestTimeout.map { duration in max(.zero, duration) }
+        socket.maxConcurrentCalls = socket.maxConcurrentCalls.map { count in max(1, count) }
+        socket.maxLineBytes = max(1, socket.maxLineBytes)
     }
 }
 
@@ -134,26 +124,20 @@ public enum WindowAccent: Codable, Equatable, Sendable {
 }
 
 public enum WindowMotion: Codable, Equatable, Sendable {
-    case instant
-    case frame(duration: Duration, interval: Duration)
-    case proxy(duration: Duration, interval: Duration, mode: WindowProxyMode = .card, rendering: ProxyRendering = .combined)
-
     public enum ProxyRendering: String, Codable, Equatable, Sendable {
         case native
         case shader
         case combined
     }
+
+    case instant
+    case frame(duration: Duration, interval: Duration)
+    case proxy(duration: Duration, interval: Duration, mode: WindowProxyMode = .card, rendering: ProxyRendering = .combined)
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 struct WindowSettingsFile: Sendable {
-    // --- [STATE]
-
     let path: FilePath
     let defaults: WindowSettings
-
-    // --- [PERSISTENCE]
 
     func load() throws(WindowControlError) -> WindowSettings? {
         let classify: (any Error) -> WindowControlError.Reason = { error in .statePersistenceFailed(path: path, cause: error as NSError) }

@@ -3,7 +3,7 @@ internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ViewportSplats: Sendable {
     public enum Harmonics: UInt32, Sendable {

@@ -2,19 +2,15 @@ internal import AsyncAlgorithms
 public import Dispatch
 internal import Encoding
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum SystemPressure: Sendable {
-    // --- [MODELS]
-
     @OptionSet<UInt> public struct MemoryLevel {
         public static let normal = Self(rawValue: DispatchSource.MemoryPressureEvent.normal.rawValue)
         public static let warning = Self(rawValue: DispatchSource.MemoryPressureEvent.warning.rawValue)
         public static let critical = Self(rawValue: DispatchSource.MemoryPressureEvent.critical.rawValue)
         public static let all = Self(rawValue: DispatchSource.MemoryPressureEvent.all.rawValue)
     }
-
-    // --- [OBSERVATION]
 
     public static func changes(
         matching mask: MemoryLevel = .all, queue: DispatchQueue? = nil, bufferingPolicy: AsyncStream<MemoryLevel>.Continuation.BufferingPolicy = .bufferingNewest(1)

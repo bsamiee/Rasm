@@ -6,7 +6,7 @@ public import Rendering
 internal import ShadingLayout
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 extension FieldEffect {
     public struct Starfield: Equatable, Sendable {
@@ -55,21 +55,6 @@ extension FieldEffect {
 
         var drivers: EffectDriver { stars.drivers.union(drift != .zero || flight != 0 || (twinkle != 0 && rate != 0) ? .clock : []) }
 
-        private func placement(in size: CGSize) -> Scatter {
-            let side = min(size.width, size.height)
-            switch expectedCount {
-            case let count?:
-                let area = side.isFinite && side > 0 ? max(size.width, size.height) / side : 0
-                let bands = (1 - exp2(-2 * Double(stars.effectiveLevels))) / (1 - 0.25)
-                let pitch = stars.effectiveSpacing
-                let occupancy = area.isFinite && area > 0 ? Double(max(0, count)) * pitch * pitch / (area * bands) : 0
-                var placement = stars
-                placement.density.value = min(max(stars.density.value, 0), occupancy)
-                return placement
-            case nil: return stars
-            }
-        }
-
         func draw(in size: CGSize, context: EffectContext, masks: (density: Bool, size: Bool, gain: Bool)? = nil) -> EffectDraw {
             func finite(_ value: Double) -> Float {
                 let packed = Float(value)
@@ -99,6 +84,21 @@ extension FieldEffect {
             return EffectDraw(
                 ProceduralFunction.starfield, record, colors: colors + [context.resolveColor(nebulaColor, fallback: \.accent)], images: masks == nil ? stars.pictures : [],
                 reach: stars.needsLight ? size : .zero)
+        }
+
+        private func placement(in size: CGSize) -> Scatter {
+            let side = min(size.width, size.height)
+            switch expectedCount {
+            case let count?:
+                let area = side.isFinite && side > 0 ? max(size.width, size.height) / side : 0
+                let bands = (1 - exp2(-2 * Double(stars.effectiveLevels))) / (1 - 0.25)
+                let pitch = stars.effectiveSpacing
+                let occupancy = area.isFinite && area > 0 ? Double(max(0, count)) * pitch * pitch / (area * bands) : 0
+                var placement = stars
+                placement.density.value = min(max(stars.density.value, 0), occupancy)
+                return placement
+            case nil: return stars
+            }
         }
 
         public func encode(

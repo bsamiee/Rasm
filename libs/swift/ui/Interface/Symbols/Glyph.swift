@@ -6,11 +6,9 @@ public import Foundation
 public import SwiftUI
 public import UniformTypeIdentifiers
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SymbolDrawing: Equatable, Sendable {
-    // --- [LAYERS]
-
     public struct Layer: Equatable, Sendable {
         public enum Paint: Equatable, Sendable {
             case fill(FillStyle = FillStyle())
@@ -27,8 +25,6 @@ public struct SymbolDrawing: Equatable, Sendable {
             self.color = color
         }
     }
-
-    // --- [GEOMETRY]
 
     public let bounds: CGRect
     public let layers: [Layer]
@@ -83,16 +79,6 @@ public enum SymbolSource: Equatable, Sendable {
     indirect case contentType(UTType, rules: FileIconRules = FileIconRules(), folderState: FileIconRules.FolderState? = nil)
 }
 
-public struct GlyphMetrics: Equatable, Hashable, Sendable {
-    public static let standard = Self()
-
-    public var defaultSize: CGFloat?
-
-    public init(defaultSize: CGFloat? = nil) { self.defaultSize = defaultSize.flatMap { value in value.isFinite && value >= 0 ? value : nil } }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension SymbolSource {
     var image: Image? {
         switch self {
@@ -104,9 +90,13 @@ extension SymbolSource {
     }
 }
 
-extension EnvironmentValues { @Entry public var glyphMetrics: GlyphMetrics = .standard }
+public struct GlyphMetrics: Equatable, Hashable, Sendable {
+    public static let standard = Self()
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+    public var defaultSize: CGFloat?
+
+    public init(defaultSize: CGFloat? = nil) { self.defaultSize = defaultSize.flatMap { value in value.isFinite && value >= 0 ? value : nil } }
+}
 
 public struct Glyph: View {
     private let source: SymbolSource
@@ -124,6 +114,8 @@ public struct Glyph: View {
     }
 
     private var resolvedSize: CGFloat? { size ?? metrics.defaultSize }
+
+    private var symbolFont: Font? { resolvedSize.map { .system(size: $0) } ?? font }
 
     public var body: some View {
         Group {
@@ -156,8 +148,6 @@ public struct Glyph: View {
             Image(systemName: name).font(symbolFont).accessibilityHidden(true)
         }
     }
-
-    private var symbolFont: Font? { resolvedSize.map { .system(size: $0) } ?? font }
 
     @ViewBuilder private func renderedImage(_ image: Image) -> some View {
         switch resolvedSize {
@@ -202,3 +192,7 @@ public struct Glyph: View {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var glyphMetrics: GlyphMetrics = .standard }

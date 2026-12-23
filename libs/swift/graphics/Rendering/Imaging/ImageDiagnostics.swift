@@ -3,7 +3,7 @@ public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ImageSampling: Sendable {
     case luminance(LuminanceSamples)

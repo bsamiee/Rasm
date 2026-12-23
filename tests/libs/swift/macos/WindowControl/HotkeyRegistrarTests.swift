@@ -12,7 +12,7 @@ internal import Testing
 
 @testable internal import WindowControl
 
-// --- [DOUBLES] -------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 @MainActor private final class TestHotKeyState {
     private final class Token {}

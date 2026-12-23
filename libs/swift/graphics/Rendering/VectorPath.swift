@@ -2,52 +2,13 @@ public import CoreGraphics
 public import ShadingLayout
 public import VectorLayout
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum VectorSegment: Equatable, Sendable {
     case line(SIMD2<Float>, SIMD2<Float>)
     case quadratic(SIMD2<Float>, SIMD2<Float>, SIMD2<Float>)
     case cubic(SIMD2<Float>, SIMD2<Float>, SIMD2<Float>, SIMD2<Float>)
 }
-
-public struct VectorClip: Equatable, Sendable {
-    public let segments: [VectorSegment]
-    public let fillRule: VectorFillRule
-    public let opacity: Float
-
-    public init(segments: [VectorSegment], fillRule: VectorFillRule = .nonZero, opacity: Float = 1) {
-        self.segments = segments
-        self.fillRule = fillRule
-        self.opacity = opacity.isFinite ? min(max(opacity, 0), 1) : 0
-    }
-}
-
-public struct VectorPath: Equatable, Sendable {
-    public let segments: [VectorSegment]
-    public let fillColor: SIMD4<Float>
-    public let strokeColor: SIMD4<Float>
-    public let strokeWidth: Float
-    public let strokeWidthUnit: VectorLengthUnit
-    public let fillRule: VectorFillRule
-    public let blendMode: ShaderBlendMode
-    public let clips: [VectorClip]
-
-    public init(
-        segments: [VectorSegment], fillColor: SIMD4<Float>, strokeColor: SIMD4<Float> = .zero, strokeWidth: Float = 0, strokeWidthUnit: VectorLengthUnit = .pixels,
-        fillRule: VectorFillRule = .nonZero, blendMode: ShaderBlendMode = .normal, clips: [VectorClip] = []
-    ) {
-        self.segments = segments
-        self.fillColor = fillColor
-        self.strokeColor = strokeColor
-        self.strokeWidth = strokeWidth
-        self.strokeWidthUnit = strokeWidthUnit
-        self.fillRule = fillRule
-        self.blendMode = blendMode
-        self.clips = clips
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension VectorSegment {
     public static func contours(of path: CGPath, transform: CGAffineTransform = .identity, closingOpenSubpaths: Bool = false) -> [[Self]] {
@@ -109,9 +70,46 @@ extension VectorSegment {
     }
 }
 
+public struct VectorClip: Equatable, Sendable {
+    public let segments: [VectorSegment]
+    public let fillRule: VectorFillRule
+    public let opacity: Float
+
+    public init(segments: [VectorSegment], fillRule: VectorFillRule = .nonZero, opacity: Float = 1) {
+        self.segments = segments
+        self.fillRule = fillRule
+        self.opacity = opacity.isFinite ? min(max(opacity, 0), 1) : 0
+    }
+}
+
 extension VectorClip {
     public init(_ path: CGPath, fillRule: VectorFillRule = .nonZero, opacity: Float = 1, transform: CGAffineTransform = .identity) {
         self.init(segments: VectorSegment.filled(path, rule: fillRule, transform: transform), fillRule: fillRule, opacity: opacity)
+    }
+}
+
+public struct VectorPath: Equatable, Sendable {
+    public let segments: [VectorSegment]
+    public let fillColor: SIMD4<Float>
+    public let strokeColor: SIMD4<Float>
+    public let strokeWidth: Float
+    public let strokeWidthUnit: VectorLengthUnit
+    public let fillRule: VectorFillRule
+    public let blendMode: ShaderBlendMode
+    public let clips: [VectorClip]
+
+    public init(
+        segments: [VectorSegment], fillColor: SIMD4<Float>, strokeColor: SIMD4<Float> = .zero, strokeWidth: Float = 0, strokeWidthUnit: VectorLengthUnit = .pixels,
+        fillRule: VectorFillRule = .nonZero, blendMode: ShaderBlendMode = .normal, clips: [VectorClip] = []
+    ) {
+        self.segments = segments
+        self.fillColor = fillColor
+        self.strokeColor = strokeColor
+        self.strokeWidth = strokeWidth
+        self.strokeWidthUnit = strokeWidthUnit
+        self.fillRule = fillRule
+        self.blendMode = blendMode
+        self.clips = clips
     }
 }
 

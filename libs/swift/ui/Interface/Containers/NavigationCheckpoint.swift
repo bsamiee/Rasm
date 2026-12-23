@@ -11,8 +11,6 @@ public enum NavigationReturnResult: Sendable {
     case checkpointNotFound
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct NavigationCheckpoint<Value: Sendable>: Hashable, Sendable {
     private let id: ConcurrencyExtras.AnyHashableSendable?
 
@@ -56,12 +54,7 @@ public struct NavigationCheckpoint<Value: Sendable>: Hashable, Sendable {
     let apply: @MainActor () -> Void
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor @Observable final class NavigationCheckpointRegistry {
-    // --- [CHECKPOINTS]
-
-    @ObservationIgnored private var claims: OrderedDictionary<UUID, Claim> = [:]
     private struct Claim {
         let checkpoint: AnyHashable
         let address: [UUID]
@@ -69,6 +62,9 @@ public struct NavigationCheckpoint<Value: Sendable>: Hashable, Sendable {
         let unwind: @MainActor () -> NavigationUnwind?
         let deliver: @MainActor (any Sendable) -> Void
     }
+
+    @ObservationIgnored private var claims: OrderedDictionary<UUID, Claim> = [:]
+    private var locks: [UUID: [UUID]] = [:]
 
     func register<Value: Sendable>(_ checkpoint: NavigationCheckpoint<Value>, token: UUID, context: NavigationContext, handler: @escaping @MainActor (Value) -> Void) {
         claims[token] = Claim(checkpoint: AnyHashable(checkpoint), address: context.address, isActive: context.isActive, unwind: context.unwind) { value in
@@ -86,10 +82,6 @@ public struct NavigationCheckpoint<Value: Sendable>: Hashable, Sendable {
         }
         return best.flatMap { candidate in candidate.element.unwind().map { unwind in (candidate.element.address, unwind, candidate.element.deliver) } }
     }
-
-    // --- [LOCKS]
-
-    private var locks: [UUID: [UUID]] = [:]
 
     func lock(_ token: UUID, at address: [UUID]?) {
         switch (locks[token], address) {
@@ -132,6 +124,28 @@ public struct NavigationCheckpoint<Value: Sendable>: Hashable, Sendable {
     }
 }
 
+private struct NavigationClaimModifier<Revision: Equatable>: ViewModifier {
+    let revision: Revision
+    let sync: @MainActor (NavigationClaim) -> Void
+    let install: @MainActor (NavigationContext, NavigationClaim) -> Void
+
+    @Environment(\.navigationContext) private var context
+    @State private var claim = NavigationClaim()
+
+    func body(content: Content) -> some View {
+        sync(claim)
+        return content.onChange(of: context?.address, initial: true) { update() }.onChange(of: revision) { update() }
+    }
+
+    private func update() {
+        claim.update(context)
+        switch context {
+        case let context?: install(context, claim)
+        case nil: break
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues { @Entry public var navigationContext: NavigationContext? }
@@ -153,29 +167,5 @@ extension View {
 
     public func navigationLocked(_ isLocked: Bool) -> some View {
         modifier(NavigationClaimModifier(revision: isLocked, sync: { _ in }, install: { context, claim in context.registry.lock(claim.token, at: isLocked ? context.address : nil) }))
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-private struct NavigationClaimModifier<Revision: Equatable>: ViewModifier {
-    let revision: Revision
-    let sync: @MainActor (NavigationClaim) -> Void
-    let install: @MainActor (NavigationContext, NavigationClaim) -> Void
-
-    @Environment(\.navigationContext) private var context
-    @State private var claim = NavigationClaim()
-
-    func body(content: Content) -> some View {
-        sync(claim)
-        return content.onChange(of: context?.address, initial: true) { update() }.onChange(of: revision) { update() }
-    }
-
-    private func update() {
-        claim.update(context)
-        switch context {
-        case let context?: install(context, claim)
-        case nil: break
-        }
     }
 }

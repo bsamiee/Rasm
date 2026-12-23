@@ -2,7 +2,7 @@ internal import Algorithms
 public import Foundation
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct CodeHighlighter: Sendable {
     let id = UUID()
@@ -153,8 +153,6 @@ struct MarkdownSourceRendering: Sendable {
         return Self(runs: runs, spans: spans.isEmpty ? [] : CodeSyntaxSnapshot(source: source, spans: spans).renderingSpans)
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct MarkdownEditor: View {
     private let title: LocalizedStringResource

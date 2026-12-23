@@ -1,7 +1,7 @@
 public import CoreFoundation
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ReadableFormMetrics: Equatable, Hashable, Sendable {
     public static let standard = Self()
@@ -10,33 +10,6 @@ public struct ReadableFormMetrics: Equatable, Hashable, Sendable {
 
     public init(maxWidth: CGFloat = 680) { self.maxWidth = maxWidth.isFinite && maxWidth > 0 ? maxWidth : 680 }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var readableFormMetrics: ReadableFormMetrics = .standard }
-
-extension Set {
-    public subscript(contains member: Element) -> Bool {
-        get { contains(member) }
-        set { formSymmetricDifference(contains(member) == newValue ? [] : [member]) }
-    }
-}
-
-extension GroupBoxStyle where Self == CardGroupBoxStyle { public static func card(tier: SurfaceTier = .opaque(.raisedSurface)) -> Self { Self(tier: tier) } }
-
-extension FormStyle where Self == ReadableFormStyle { public static func readable(maxWidth: CGFloat? = nil) -> Self { Self(maxWidth: maxWidth) } }
-
-extension LabeledContentStyle where Self == AdaptiveLabeledContentStyle { public static var adaptive: Self { Self() } }
-
-extension DisclosureGroupStyle where Self == HeaderDisclosureGroupStyle { public static var header: Self { Self() } }
-
-extension ControlGroupStyle where Self == GlassClusterControlGroupStyle {
-    public static func glassCluster(axis: Axis = .horizontal, spacing: CGFloat? = nil, shape: ControlShape = .capsule, interactivity: SurfaceInteractivity = .automatic) -> Self {
-        Self(axis: axis, spacing: spacing, shape: shape, interactivity: interactivity)
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct CardGroupBoxStyle: GroupBoxStyle {
     let tier: SurfaceTier
@@ -170,5 +143,30 @@ public struct GlassClusterControlGroupStyle: ControlGroupStyle {
                 }
             }
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var readableFormMetrics: ReadableFormMetrics = .standard }
+
+extension Set {
+    public subscript(contains member: Element) -> Bool {
+        get { contains(member) }
+        set { formSymmetricDifference(contains(member) == newValue ? [] : [member]) }
+    }
+}
+
+extension GroupBoxStyle where Self == CardGroupBoxStyle { public static func card(tier: SurfaceTier = .opaque(.raisedSurface)) -> Self { Self(tier: tier) } }
+
+extension FormStyle where Self == ReadableFormStyle { public static func readable(maxWidth: CGFloat? = nil) -> Self { Self(maxWidth: maxWidth) } }
+
+extension LabeledContentStyle where Self == AdaptiveLabeledContentStyle { public static var adaptive: Self { Self() } }
+
+extension DisclosureGroupStyle where Self == HeaderDisclosureGroupStyle { public static var header: Self { Self() } }
+
+extension ControlGroupStyle where Self == GlassClusterControlGroupStyle {
+    public static func glassCluster(axis: Axis = .horizontal, spacing: CGFloat? = nil, shape: ControlShape = .capsule, interactivity: SurfaceInteractivity = .automatic) -> Self {
+        Self(axis: axis, spacing: spacing, shape: shape, interactivity: interactivity)
     }
 }

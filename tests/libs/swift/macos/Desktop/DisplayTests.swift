@@ -46,6 +46,19 @@ struct DisplayTests {
         expectNoDifference(DisplayFrame.greatestOverlap(for: CGRect(x: 1800, y: 100, width: 1200, height: 500), in: displays)?.id, 2)
     }
 
+    @Test func stepSupportsBackwardDirectionNoWrapAndSmallLayouts() {
+        let left = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), isMain: true)
+        let right = DisplayFrame(id: 2, bounds: CGRect(x: 1920, y: 0, width: 1920, height: 1080))
+        let pair = [right, left]
+
+        expectNoDifference(DisplaySelector.previous.destination(from: 1, in: pair, wraps: false), nil)
+        expectNoDifference(DisplaySelector.previous.destination(from: 1, in: pair)?.id, 2)
+        expectNoDifference(DisplaySelector.next.destination(from: 99, in: pair, order: .rows), nil)
+        expectNoDifference(DisplayFrame.greatestOverlap(for: .zero, in: pair), nil)
+        expectNoDifference(DisplayFrame.greatestOverlap(for: .infinite, in: pair), nil)
+        expectNoDifference(DisplayFrame.greatestOverlap(for: CGRect(x: Double.nan, y: 0, width: 100, height: 100), in: pair), nil)
+    }
+
     @Test func edgeSnappingUsesPhysicalCornersAndExcludesTheMenuBarFromPreviews() throws {
         let withMenuBar = DisplayFrame(id: 3, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), usableBounds: CGRect(x: 0, y: 30, width: 1440, height: 870))
         let topRight = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1439, y: 1), on: withMenuBar))
@@ -76,18 +89,5 @@ struct DisplayTests {
         expectNoDifference(Display(displayFrame: frame).pixelSize, CGSize(width: 3840, height: 2160))
         expectNoDifference(DisplayFrame(id: 7, bounds: area.frame).uuid, frame.uuid)
         #expect(DisplayFrame(id: 8, bounds: area.frame).uuid != frame.uuid)
-    }
-
-    @Test func stepSupportsBackwardDirectionNoWrapAndSmallLayouts() {
-        let left = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), isMain: true)
-        let right = DisplayFrame(id: 2, bounds: CGRect(x: 1920, y: 0, width: 1920, height: 1080))
-        let pair = [right, left]
-
-        expectNoDifference(DisplaySelector.previous.destination(from: 1, in: pair, wraps: false), nil)
-        expectNoDifference(DisplaySelector.previous.destination(from: 1, in: pair)?.id, 2)
-        expectNoDifference(DisplaySelector.next.destination(from: 99, in: pair, order: .rows), nil)
-        expectNoDifference(DisplayFrame.greatestOverlap(for: .zero, in: pair), nil)
-        expectNoDifference(DisplayFrame.greatestOverlap(for: .infinite, in: pair), nil)
-        expectNoDifference(DisplayFrame.greatestOverlap(for: CGRect(x: Double.nan, y: 0, width: 100, height: 100), in: pair), nil)
     }
 }

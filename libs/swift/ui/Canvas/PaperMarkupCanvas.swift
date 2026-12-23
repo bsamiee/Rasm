@@ -8,18 +8,57 @@ public import PencilKit
 @unsafe @preconcurrency internal import QuartzCore
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum PaperMarkupAdornmentEvent: Sendable {
     case tapped(UUID)
     case moved(UUID, MarkupAdornment.Anchor)
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+public struct PaperMarkupCanvas<ID: Hashable>: View {
+    let markup: EditableField<ID, PaperMarkup>
+    let features: FeatureSet?
+    let maximumLinearExposure: CGFloat?
+    let configureInitialScroll: (@MainActor (PaperMarkupViewController.ScrollConfiguration) -> Void)?
+    let validZoomRange: ClosedRange<CGFloat>?
+    let selection: Binding<Set<MarkupOrderedSet.ElementID>>?
+    let visibleFrame: Binding<CGRect>?
+    let adornments: Binding<[MarkupAdornment]>?
+    let adornmentAnchor: (@MainActor (UUID, MarkupAdornment.Anchor) -> MarkupAdornment.Anchor?)?
+    let onAdornment: (@MainActor (PaperMarkupAdornmentEvent, PaperMarkup) -> PaperMarkup?)?
+
+    public init(
+        markup: EditableField<ID, PaperMarkup>, features: FeatureSet? = nil, maximumLinearExposure: CGFloat? = nil,
+        configureInitialScroll: (@MainActor (PaperMarkupViewController.ScrollConfiguration) -> Void)? = nil, zoomRange: ClosedRange<CGFloat>? = nil,
+        selection: Binding<Set<MarkupOrderedSet.ElementID>>? = nil, visibleFrame: Binding<CGRect>? = nil, adornments: Binding<[MarkupAdornment]>? = nil,
+        adornmentAnchor: (@MainActor (UUID, MarkupAdornment.Anchor) -> MarkupAdornment.Anchor?)? = nil, onAdornment: (@MainActor (PaperMarkupAdornmentEvent, PaperMarkup) -> PaperMarkup?)? = nil
+    ) {
+        self.markup = markup
+        self.features = features
+        self.maximumLinearExposure = maximumLinearExposure
+        self.configureInitialScroll = configureInitialScroll
+        validZoomRange = zoomRange.flatMap { range in range.lowerBound > 0 && range.upperBound.isFinite ? range : nil }
+        self.selection = selection
+        self.visibleFrame = visibleFrame
+        self.adornments = adornments
+        self.adornmentAnchor = adornmentAnchor
+        self.onAdornment = onAdornment
+    }
+
+    public var body: some View { markup.value.map { _ in PaperMarkupSurface(configuration: self).id(markup.id).accessibilityLabel(Text("Markup", bundle: .module)) } }
+}
+
+private struct PaperMarkupSurface<ID: Hashable>: NSViewControllerRepresentable {
+    let configuration: PaperMarkupCanvas<ID>
+
+    func makeNSViewController(context _: Context) -> PaperMarkupEditor<ID> { PaperMarkupEditor<ID>() }
+
+    func updateNSViewController(_ controller: PaperMarkupEditor<ID>, context: Context) { controller.update(configuration, environment: context.environment) }
+
+    static func dismantleNSViewController(_ controller: PaperMarkupEditor<ID>, coordinator _: Void) { controller.detach() }
+}
 
 @MainActor private final class PaperMarkupEditor<ID: Hashable>: NSViewController, @MainActor PaperMarkupViewController.Delegate {
-    // --- [STATE]
-
     private struct Session {
         let paper: PaperMarkupViewController
         let defaultZoomRange: ClosedRange<CGFloat>
@@ -377,49 +416,4 @@ extension PKDrawing {
         default: return nil
         }
     }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-public struct PaperMarkupCanvas<ID: Hashable>: View {
-    let markup: EditableField<ID, PaperMarkup>
-    let features: FeatureSet?
-    let maximumLinearExposure: CGFloat?
-    let configureInitialScroll: (@MainActor (PaperMarkupViewController.ScrollConfiguration) -> Void)?
-    let validZoomRange: ClosedRange<CGFloat>?
-    let selection: Binding<Set<MarkupOrderedSet.ElementID>>?
-    let visibleFrame: Binding<CGRect>?
-    let adornments: Binding<[MarkupAdornment]>?
-    let adornmentAnchor: (@MainActor (UUID, MarkupAdornment.Anchor) -> MarkupAdornment.Anchor?)?
-    let onAdornment: (@MainActor (PaperMarkupAdornmentEvent, PaperMarkup) -> PaperMarkup?)?
-
-    public init(
-        markup: EditableField<ID, PaperMarkup>, features: FeatureSet? = nil, maximumLinearExposure: CGFloat? = nil,
-        configureInitialScroll: (@MainActor (PaperMarkupViewController.ScrollConfiguration) -> Void)? = nil, zoomRange: ClosedRange<CGFloat>? = nil,
-        selection: Binding<Set<MarkupOrderedSet.ElementID>>? = nil, visibleFrame: Binding<CGRect>? = nil, adornments: Binding<[MarkupAdornment]>? = nil,
-        adornmentAnchor: (@MainActor (UUID, MarkupAdornment.Anchor) -> MarkupAdornment.Anchor?)? = nil, onAdornment: (@MainActor (PaperMarkupAdornmentEvent, PaperMarkup) -> PaperMarkup?)? = nil
-    ) {
-        self.markup = markup
-        self.features = features
-        self.maximumLinearExposure = maximumLinearExposure
-        self.configureInitialScroll = configureInitialScroll
-        validZoomRange = zoomRange.flatMap { range in range.lowerBound > 0 && range.upperBound.isFinite ? range : nil }
-        self.selection = selection
-        self.visibleFrame = visibleFrame
-        self.adornments = adornments
-        self.adornmentAnchor = adornmentAnchor
-        self.onAdornment = onAdornment
-    }
-
-    public var body: some View { markup.value.map { _ in PaperMarkupSurface(configuration: self).id(markup.id).accessibilityLabel(Text("Markup", bundle: .module)) } }
-}
-
-private struct PaperMarkupSurface<ID: Hashable>: NSViewControllerRepresentable {
-    let configuration: PaperMarkupCanvas<ID>
-
-    func makeNSViewController(context _: Context) -> PaperMarkupEditor<ID> { PaperMarkupEditor<ID>() }
-
-    func updateNSViewController(_ controller: PaperMarkupEditor<ID>, context: Context) { controller.update(configuration, environment: context.environment) }
-
-    static func dismantleNSViewController(_ controller: PaperMarkupEditor<ID>, coordinator _: Void) { controller.detach() }
 }

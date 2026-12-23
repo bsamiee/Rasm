@@ -6,9 +6,10 @@ internal import Foundation
 internal import Tagged
 internal import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension DesktopState {
+
     // --- [SNAPPING]
 
     func zoneSelection(_ command: WindowCommand, on display: DisplayFrame) -> (indices: [Int], frame: CGRect)? {

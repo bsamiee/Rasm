@@ -6,17 +6,13 @@ internal import Synchronization
 internal import VectorLayout
 internal import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct Point16: Hashable, BitwiseCopyable, Sendable {
     private static let coordinateMask = UInt32(Int16.max)
     private static let curveMask = coordinateMask + 1
 
     public let packed: UInt32
-
-    public var x: UInt16 { UInt16(packed & Self.coordinateMask) }
-    public var y: UInt16 { UInt16((packed >> UInt16.bitWidth) & Self.coordinateMask) }
-    public var isCurve: Bool { (packed & Self.curveMask) != 0 }
 
     public init(x: UInt16, y: UInt16, isCurve: Bool) {
         let clampedX = min(UInt32(x), Self.coordinateMask)
@@ -29,13 +25,15 @@ public struct Point16: Hashable, BitwiseCopyable, Sendable {
         let quantized = SIMD2<UInt16>(normalized * Float(Self.coordinateMask), rounding: .toNearestOrAwayFromZero)
         self.init(x: quantized.x, y: quantized.y, isCurve: isCurve)
     }
+
+    public var x: UInt16 { UInt16(packed & Self.coordinateMask) }
+    public var y: UInt16 { UInt16((packed >> UInt16.bitWidth) & Self.coordinateMask) }
+    public var isCurve: Bool { (packed & Self.curveMask) != 0 }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum VectorGeometry: Sendable {
-    // --- [CONSTANTS]
-
     public struct Configuration: Equatable, Sendable {
         public var tileSize: UInt32
         public var parallelPathThreshold: Int
@@ -61,8 +59,6 @@ public enum VectorGeometry: Sendable {
         }
     }
 
-    // --- [SCENE_BUILDING]
-
     private struct Shape: Hashable, Sendable {
         let extent: SIMD2<Float>
         let points: [Point16]
@@ -80,6 +76,8 @@ public enum VectorGeometry: Sendable {
         let geometry: PreparedGeometry
         let clips: [PreparedGeometry?]
     }
+
+    // --- [SCENES]
 
     public static func buildScene(
         paths: [VectorPath], viewportWidth: UInt32, viewportHeight: UInt32, backgroundColor: SIMD4<Float> = .zero, coverage: VectorCoverage = .init(), configuration: Configuration = .standard
@@ -153,7 +151,16 @@ public enum VectorGeometry: Sendable {
         }
     }
 
-    // --- [CURVE_OPERATIONS]
+    private static func computeBounds(of quadratics: [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)]) -> SIMD4<Float> {
+        let initial = (min: SIMD2<Float>(repeating: .greatestFiniteMagnitude), max: SIMD2<Float>(repeating: -.greatestFiniteMagnitude))
+        let extrema = quadratics.reduce(initial) { current, quad in
+            (min: simd_min(current.min, simd_min(quad.p0, simd_min(quad.p1, quad.p2))), max: simd_max(current.max, simd_max(quad.p0, simd_max(quad.p1, quad.p2))))
+        }
+        let extent = simd_max(extrema.max - extrema.min, .zero)
+        return SIMD4<Float>(extrema.min.x, extrema.min.y, extent.x, extent.y)
+    }
+
+    // --- [CURVES]
 
     public static func splitQuadraticMonotonic(_ p0: SIMD2<Float>, _ p1: SIMD2<Float>, _ p2: SIMD2<Float>) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
         let finite = isFinite(p0) && isFinite(p1) && isFinite(p2)
@@ -177,8 +184,6 @@ public enum VectorGeometry: Sendable {
     public static func subdivideOutliner(
         _ p0: SIMD2<Float>, _ p1: SIMD2<Float>, _ p2: SIMD2<Float>, configuration: Configuration = .standard
     ) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] { isFinite(p0) && isFinite(p1) && isFinite(p2) ? subdivideOutliner(p0, p1, p2, depth: 0, configuration: configuration) : [] }
-
-    // --- [PRIVATE]
 
     private static func subdivideOutliner(
         _ p0: SIMD2<Float>, _ p1: SIMD2<Float>, _ p2: SIMD2<Float>, depth: Int, configuration: Configuration
@@ -237,15 +242,6 @@ public enum VectorGeometry: Sendable {
             return quadratics(a, ab, first, middle, tolerance: tolerance, depth: depth - 1) + quadratics(middle, second, cd, d, tolerance: tolerance, depth: depth - 1)
         default: return [(a, 0.5 * (b + c) + 0.25 * ((b - a) + (c - d)), d)]
         }
-    }
-
-    private static func computeBounds(of quadratics: [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)]) -> SIMD4<Float> {
-        let initial = (min: SIMD2<Float>(repeating: .greatestFiniteMagnitude), max: SIMD2<Float>(repeating: -.greatestFiniteMagnitude))
-        let extrema = quadratics.reduce(initial) { current, quad in
-            (min: simd_min(current.min, simd_min(quad.p0, simd_min(quad.p1, quad.p2))), max: simd_max(current.max, simd_max(quad.p0, simd_max(quad.p1, quad.p2))))
-        }
-        let extent = simd_max(extrema.max - extrema.min, .zero)
-        return SIMD4<Float>(extrema.min.x, extrema.min.y, extent.x, extent.y)
     }
 
     private static func isFinite(_ point: SIMD2<Float>) -> Bool { point.x.isFinite && point.y.isFinite }

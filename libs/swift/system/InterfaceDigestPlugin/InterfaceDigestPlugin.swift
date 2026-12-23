@@ -1,7 +1,11 @@
 internal import Foundation
 internal import PackagePlugin
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension URL { fileprivate var filePath: String { path(percentEncoded: false) } }
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 @main struct InterfaceDigestPlugin: BuildToolPlugin {
     func createBuildCommands(context: PluginContext, target: any Target) throws(NSError) -> [Command] {
@@ -39,7 +43,3 @@ internal import PackagePlugin
         } catch { throw error as NSError }
     }
 }
-
-// --- [PROPERTIES] ----------------------------------------------------------------------
-
-extension URL { fileprivate var filePath: String { path(percentEncoded: false) } }

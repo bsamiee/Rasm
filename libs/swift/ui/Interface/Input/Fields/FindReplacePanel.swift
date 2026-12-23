@@ -14,8 +14,6 @@ public enum FindOption: String, Codable, Hashable, Sendable {
     case inSelection
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct FindReplacePanelMetrics: Codable, Hashable, Sendable {
     public static let standard = Self()
 
@@ -103,6 +101,8 @@ public struct FindQuery: Hashable, Sendable {
 
     public mutating func search(_ text: String, in ranges: [NSRange]? = nil) { publish(resolve(input(for: text, ranges: ranges))) }
 
+    @concurrent fileprivate func search(_ input: SearchInput) async -> Search? { resolve(input, cancellable: true) }
+
     public mutating func step(by offset: Int) {
         let indices = Array(matches.indices)
         selectedIndex = RovingFocus.step(in: indices, current: activeIndex, offset: offset, boundary: options.contains(.wrapAround) ? .wrap : .clamp)
@@ -139,8 +139,6 @@ public struct FindQuery: Hashable, Sendable {
         }
         return SearchInput(pattern: pattern, options: matchOptions, text: text, ranges: ranges)
     }
-
-    @concurrent fileprivate func search(_ input: SearchInput) async -> Search? { resolve(input, cancellable: true) }
 
     fileprivate func resolve(_ input: SearchInput, cancellable: Bool = false) -> Search? {
         switch input.pattern {
@@ -246,16 +244,7 @@ public struct FindQuery: Hashable, Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var findReplacePanelMetrics = FindReplacePanelMetrics.standard }
-
-extension View { public func findReplacePanelMetrics(_ metrics: FindReplacePanelMetrics) -> some View { environment(\.findReplacePanelMetrics, metrics) } }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct FindReplacePanel: View {
-    @Binding private var query: FindQuery
     @MainActor private enum Document {
         case readOnly(String)
         case editable(Binding<String>)
@@ -277,6 +266,14 @@ public struct FindReplacePanel: View {
         }
     }
 
+    private struct AnnouncementKey: Equatable {
+        let pattern: String
+        let matchCount: Int?
+        let activeIndex: Int?
+        let hasError: Bool
+    }
+
+    @Binding private var query: FindQuery
     private let document: Document
     private let onDismiss: @MainActor () -> Void
 
@@ -289,11 +286,9 @@ public struct FindReplacePanel: View {
     @FocusState private var focusedOption: FindOption?
     @FocusState private var isDismissFocused: Bool
 
-    private struct AnnouncementKey: Equatable {
-        let pattern: String
-        let matchCount: Int?
-        let activeIndex: Int?
-        let hasError: Bool
+    private var searchInput: FindQuery.SearchInput {
+        let ranges = query.options.contains(.inSelection) ? document.session?.selectedRanges : nil
+        return query.input(for: document.text, ranges: ranges)
     }
 
     public var body: some View {
@@ -338,11 +333,6 @@ public struct FindReplacePanel: View {
             default: break
             }
         }.motionAnimation(.snappy, value: isReplaceExpanded)
-    }
-
-    private var searchInput: FindQuery.SearchInput {
-        let ranges = query.options.contains(.inSelection) ? document.session?.selectedRanges : nil
-        return query.input(for: document.text, ranges: ranges)
     }
 
     private func replace(_ scope: FindQuery.Replacement, matching input: FindQuery.SearchInput, version: EditorDocumentVersion?) {
@@ -437,3 +427,9 @@ extension FindReplacePanel {
 
     public init(query: Binding<FindQuery>, session: EditorSession, onDismiss: @escaping @MainActor () -> Void) { self.init(query: query, document: .session(session), onDismiss: onDismiss) }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var findReplacePanelMetrics = FindReplacePanelMetrics.standard }
+
+extension View { public func findReplacePanelMetrics(_ metrics: FindReplacePanelMetrics) -> some View { environment(\.findReplacePanelMetrics, metrics) } }

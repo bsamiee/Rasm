@@ -15,7 +15,7 @@ internal import Subprocess
 public import System
 internal import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SpaceSnapshot: Encodable, Hashable, Sendable {
     public let id: UInt64
@@ -27,8 +27,6 @@ public struct SpaceSnapshot: Encodable, Hashable, Sendable {
 }
 
 @CasePathable @dynamicMemberLookup @TaggedEncodable public enum InstanceState: Equatable, Sendable {
-    // --- [TYPES]
-
     public struct Activity: Equatable, Sendable {
         @CasePathable @TaggedEncodable public enum Status: Equatable, Sendable {
             public enum StallSource: String, Encodable, Sendable {
@@ -124,16 +122,12 @@ public struct SpaceSnapshot: Encodable, Hashable, Sendable {
         }
     }
 
-    // --- [CASES]
-
     case running(Activity)
     case failed(failure: AutomationError)
     case exited(termination: Termination)
 }
 
 extension InstanceState {
-    // --- [LIFETIME]
-
     public static let defaultReportBackoff: [Duration] = [.milliseconds(250), .milliseconds(500), .seconds(1)]
 
     static func lifetime(
@@ -164,42 +158,6 @@ extension InstanceState {
     }
 }
 
-extension InstanceState.Termination: Encodable {
-    @TaggedEncodable fileprivate enum Status {
-        case status(status: TerminationStatus.Code)
-        case signal(signal: TerminationStatus.Code)
-        case unread(failure: AutomationError)
-    }
-
-    private enum CodingKeys: CodingKey {
-        case detail
-        case report
-        case reportPending
-    }
-
-    public func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            let (status, detail): (Status, [ProcessExit.Detail]) =
-                switch exit {
-                case .exited(.exited(let code), let detail): (.status(status: code), detail)
-                case .exited(.signaled(let signal), let detail): (.signal(signal: signal), detail)
-                case .statusWithheld(let detail): (.unread(failure: AutomationError(.refused)), detail)
-                case .unobserved(.exited(let code)?): (.status(status: code), [])
-                case .unobserved(.signaled(let signal)?): (.signal(signal: signal), [])
-                case .unobserved(nil): (.unread(failure: AutomationError(.absent)), [])
-                }
-            try status.encode(to: encoder)
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encodeIfPresent(detail.isEmpty ? nil : detail, forKey: .detail)
-            switch report {
-            case .pending: ()
-            case .completed(let read): try fields.encodeIfPresent(read.map(EncodedResult.init), forKey: .report)
-            }
-            try fields.encodeIfPresent(reportPending ? true : nil, forKey: .reportPending)
-        }
-    }
-}
-
 extension InstanceState.Activity: Encodable {
     private enum CodingKeys: CodingKey {
         case status
@@ -221,9 +179,30 @@ extension InstanceState.Activity: Encodable {
     }
 }
 
-extension InstanceState.Window {
-    // --- [CATALOG]
+extension InstanceState.Activity {
+    static func statusItems(using workers: ProcessAXWorkerPool) async throws(AutomationError) -> [pid_t: Int] {
+        let hosts = Array(await workers.statusItems())
+        let perHost: [[pid_t: Int]] = try await hosts.concurrentMap { entry async throws(AutomationError) -> [pid_t: Int] in
+            let counted = await Result { () async throws(WindowServerError) -> [pid_t: Int] in
+                let worker = try workers.worker(for: entry.key)
+                let items = try entry.value.get()
+                let owners: [pid_t?] = try await worker.accessBatch(of: items.map(\.element)) { target throws(WindowServerError) in
+                    let page = target.elementPage(.children, limit: 1)
+                    return (try page.answer.answered(page.elements, process: entry.key)?.first ?? target).process
+                }.map { outcome throws(WindowServerError) in try outcome.get() }
+                return Dictionary(grouping: owners.compactMap(\.self), by: \.self).mapValues(\.count)
+            }
+            return switch counted {
+            case .success(let counts): counts
+            case .failure(let failure) where failure.reason == .notOpen || failure.reason == .noSuchProcess: [:]
+            case .failure(let failure): throw AutomationError(failure)
+            }
+        }
+        return Dictionary(perHost.joined().map { owner, count in (owner, count) }, uniquingKeysWith: max)
+    }
+}
 
+extension InstanceState.Window {
     var statusBar: Bool { onScreen && layer == CGWindowLevelForKey(.mainMenuWindow) }
 
     static func front(among rows: [Self], in connection: ServerConnection) -> CGWindowID? {
@@ -282,8 +261,6 @@ extension InstanceState.Window {
         }
     }
 
-    // --- [CONTAINER]
-
     consuming func described(by held: [Container], blocked: Bool) -> Self {
         let container = held.first { container in container.parent == nil } ?? held.first
         minimized = container?.minimized ?? minimized
@@ -296,34 +273,45 @@ extension InstanceState.Window {
     }
 }
 
-extension InstanceState.Activity {
-    static func statusItems(using workers: ProcessAXWorkerPool) async throws(AutomationError) -> [pid_t: Int] {
-        let hosts = Array(await workers.statusItems())
-        let perHost: [[pid_t: Int]] = try await hosts.concurrentMap { entry async throws(AutomationError) -> [pid_t: Int] in
-            let counted = await Result { () async throws(WindowServerError) -> [pid_t: Int] in
-                let worker = try workers.worker(for: entry.key)
-                let items = try entry.value.get()
-                let owners: [pid_t?] = try await worker.accessBatch(of: items.map(\.element)) { target throws(WindowServerError) in
-                    let page = target.elementPage(.children, limit: 1)
-                    return (try page.answer.answered(page.elements, process: entry.key)?.first ?? target).process
-                }.map { outcome throws(WindowServerError) in try outcome.get() }
-                return Dictionary(grouping: owners.compactMap(\.self), by: \.self).mapValues(\.count)
+extension InstanceState.Termination: Encodable {
+    @TaggedEncodable fileprivate enum Status {
+        case status(status: TerminationStatus.Code)
+        case signal(signal: TerminationStatus.Code)
+        case unread(failure: AutomationError)
+    }
+
+    private enum CodingKeys: CodingKey {
+        case detail
+        case report
+        case reportPending
+    }
+
+    public func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(self, at: encoder.codingPath) {
+            let (status, detail): (Status, [ProcessExit.Detail]) =
+                switch exit {
+                case .exited(.exited(let code), let detail): (.status(status: code), detail)
+                case .exited(.signaled(let signal), let detail): (.signal(signal: signal), detail)
+                case .statusWithheld(let detail): (.unread(failure: AutomationError(.refused)), detail)
+                case .unobserved(.exited(let code)?): (.status(status: code), [])
+                case .unobserved(.signaled(let signal)?): (.signal(signal: signal), [])
+                case .unobserved(nil): (.unread(failure: AutomationError(.absent)), [])
+                }
+            try status.encode(to: encoder)
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encodeIfPresent(detail.isEmpty ? nil : detail, forKey: .detail)
+            switch report {
+            case .pending: ()
+            case .completed(let read): try fields.encodeIfPresent(read.map(EncodedResult.init), forKey: .report)
             }
-            return switch counted {
-            case .success(let counts): counts
-            case .failure(let failure) where failure.reason == .notOpen || failure.reason == .noSuchProcess: [:]
-            case .failure(let failure): throw AutomationError(failure)
-            }
+            try fields.encodeIfPresent(reportPending ? true : nil, forKey: .reportPending)
         }
-        return Dictionary(perHost.joined().map { owner, count in (owner, count) }, uniquingKeysWith: max)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RunningApplication {
-    // --- [SNAPSHOT]
-
     struct Snapshot: Encodable, Sendable {
         let instance: ProcessInstance
         let identifier: String
@@ -355,8 +343,6 @@ extension RunningApplication {
             self.listeningPorts = EncodedResult(listeningPorts ?? state.running.map { _ in Result { () throws(Errno) -> [in_port_t] in try instance.process.listeningPorts() } } ?? .success([]))
         }
     }
-
-    // --- [LIFETIME]
 
     func lifetime(clock: some Clock<Duration> & Sendable, reportBackoff: [Duration] = InstanceState.defaultReportBackoff) -> some AsyncSequence<InstanceState, Never> & Sendable {
         let (terminated, terminating) = AsyncStream<Bool>.makeStream()

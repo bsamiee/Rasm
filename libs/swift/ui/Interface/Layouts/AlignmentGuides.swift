@@ -5,36 +5,6 @@ public import SwiftUI
 
 private enum FirstTextMidlineAlignment: AlignmentID { static func defaultValue(in context: ViewDimensions) -> CGFloat { context[VerticalAlignment.center] } }
 
-enum VerticalTextMetrics: Sendable {
-    static func capHeight(of ctFont: CTFont) -> CGFloat {
-        let height = CTFontGetCapHeight(ctFont)
-        return height.isFinite && height > 0 ? height : 0
-    }
-
-    static func snappedToPixel(_ value: CGFloat, pixelLength: CGFloat) -> CGFloat {
-        let units = value / pixelLength
-        return units.isFinite && pixelLength > 0 && pixelLength.isFinite ? units.rounded() * pixelLength : value
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension VerticalAlignment { public static let firstTextMidline = VerticalAlignment(FirstTextMidlineAlignment.self) }
-
-extension View {
-    public func firstTextMidlineGuide(capHeight: CGFloat? = nil) -> some View { modifier(FirstTextMidlineGuideModifier(capHeight: capHeight)) }
-
-    public func firstTextMidlineGuide(font: Font) -> some View { modifier(FirstTextMidlineGuideModifier(font: font)) }
-
-    public func firstTextMidlineGuide(role: Typography.Role) -> some View { modifier(FirstTextMidlineGuideModifier(role: role)) }
-
-    public func alignmentGuideOffset(_ alignment: HorizontalAlignment, offset: CGFloat) -> some View { modifier(AlignmentGuideOffsetModifier(alignment, offset: offset)) }
-
-    public func alignmentGuideOffset(_ alignment: VerticalAlignment, offset: CGFloat) -> some View { modifier(AlignmentGuideOffsetModifier(alignment, offset: offset)) }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 private struct FirstTextMidlineGuideModifier: ViewModifier {
     private enum Reference {
         case inherited
@@ -97,4 +67,32 @@ private struct AlignmentGuideOffsetModifier: ViewModifier {
         case .vertical(let alignment): content.alignmentGuide(alignment) { dimensions in dimensions[alignment] + offset }
         }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+enum VerticalTextMetrics: Sendable {
+    static func capHeight(of ctFont: CTFont) -> CGFloat {
+        let height = CTFontGetCapHeight(ctFont)
+        return height.isFinite && height > 0 ? height : 0
+    }
+
+    static func snappedToPixel(_ value: CGFloat, pixelLength: CGFloat) -> CGFloat {
+        let units = value / pixelLength
+        return units.isFinite && pixelLength > 0 && pixelLength.isFinite ? units.rounded() * pixelLength : value
+    }
+}
+
+extension VerticalAlignment { public static let firstTextMidline = VerticalAlignment(FirstTextMidlineAlignment.self) }
+
+extension View {
+    public func firstTextMidlineGuide(capHeight: CGFloat? = nil) -> some View { modifier(FirstTextMidlineGuideModifier(capHeight: capHeight)) }
+
+    public func firstTextMidlineGuide(font: Font) -> some View { modifier(FirstTextMidlineGuideModifier(font: font)) }
+
+    public func firstTextMidlineGuide(role: Typography.Role) -> some View { modifier(FirstTextMidlineGuideModifier(role: role)) }
+
+    public func alignmentGuideOffset(_ alignment: HorizontalAlignment, offset: CGFloat) -> some View { modifier(AlignmentGuideOffsetModifier(alignment, offset: offset)) }
+
+    public func alignmentGuideOffset(_ alignment: VerticalAlignment, offset: CGFloat) -> some View { modifier(AlignmentGuideOffsetModifier(alignment, offset: offset)) }
 }

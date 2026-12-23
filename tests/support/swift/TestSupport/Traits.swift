@@ -3,7 +3,7 @@ package import Foundation
 package import Metal
 package import Testing
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package struct TemporaryDirectory: TestTrait, SuiteTrait, TestScoping {
     @TaskLocal package static var current: URL?
@@ -63,10 +63,10 @@ extension Trait where Self == TemporaryDirectory {
     package static var socketDirectory: Self { Self(root: URL(filePath: "/tmp", directoryHint: .isDirectory)) }
 }
 
-extension Tag { @Tag package static var metal: Self }
-
 extension Trait where Self == MetalDevice {
     package static var metal4: Self { Self() }
 
     package static func metal4(_ capability: Comment, supporting supports: @escaping @Sendable (any MTLDevice) -> Bool) -> Self { Self(capability, supporting: supports) }
 }
+
+extension Tag { @Tag package static var metal: Self }

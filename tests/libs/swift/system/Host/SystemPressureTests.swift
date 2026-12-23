@@ -4,7 +4,7 @@ import Testing
 
 @testable import Host
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct SystemPressureTests {
     @Test func filtersEmptyMemoryPressureEventsAndDeduplicatesConsecutiveLevels() async {

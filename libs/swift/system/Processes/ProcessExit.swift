@@ -4,7 +4,7 @@ internal import Files
 public import Subprocess
 internal import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ProcessExit: Equatable, Sendable {
     public enum Detail: String, CaseIterable, Encodable, Sendable {
@@ -42,8 +42,6 @@ public enum ProcessExit: Equatable, Sendable {
 }
 
 extension ProcessExit {
-    // --- [OBSERVATION]
-
     static func watch(_ process: ProcessInstance) -> AsyncStream<Result<Self, Errno>> {
         let (exits, exit) = AsyncStream<Result<Self, Errno>>.makeStream(bufferingPolicy: .bufferingOldest(1))
         do throws(Errno) {

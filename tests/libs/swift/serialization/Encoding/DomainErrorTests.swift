@@ -9,11 +9,9 @@ internal import TestSupport
 internal import Testing
 internal import notify
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private final class PhantomMarker {}
-
-// --- [ERRORS] --------------------------------------------------------------------------
 
 private struct SampleError: ModuleError {
     @ErrorReason enum Reason {
@@ -107,16 +105,16 @@ private final class CountingFact: ErrorFactFormattable, Equatable, Sendable {
     static func == (lhs: CountingFact, rhs: CountingFact) -> Bool { lhs === rhs }
 }
 
-private struct SampledError: DomainError {
-    let reason: CountingError.Reason
-
-    init(_ reason: CountingError.Reason) { self.reason = reason }
-}
-
 private struct CountingError: ModuleError {
     @ErrorReason(tag: "CounterError") enum Reason { case sampled(CountingFact) }
 
     let reason: Reason
+}
+
+private struct SampledError: DomainError {
+    let reason: CountingError.Reason
+
+    init(_ reason: CountingError.Reason) { self.reason = reason }
 }
 
 private struct PlainLocalizedFailure: LocalizedError, Equatable { var errorDescription: String? { "localized failure" } }
@@ -138,6 +136,7 @@ private struct PlainLocalizedFailure: LocalizedError, Equatable { var errorDescr
 private struct CustomLocalizedFailure: CustomNSError, LocalizedError {
     static let errorDomain = "com.rasm.tests.custom"
     let errorCode = 42
+
     var errorDescription: String? { "custom failure" }
     var errorUserInfo: [String: Any] { [NSDebugDescriptionErrorKey: "debug detail"] }
 }
@@ -145,12 +144,10 @@ private struct CustomLocalizedFailure: CustomNSError, LocalizedError {
 private final class CyclicClassError: CustomNSError, Sendable {
     private let underlying = Mutex<CyclicClassError?>(nil)
 
-    func setUnderlying(_ error: CyclicClassError?) { underlying.withLock { held in held = error } }
-
     var errorUserInfo: [String: Any] { underlying.withLock { held in held.map { error in [NSUnderlyingErrorKey: error] } ?? [:] } }
-}
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+    func setUnderlying(_ error: CyclicClassError?) { underlying.withLock { held in held = error } }
+}
 
 private let missDescriptionCases: [(SearchError.Reason, String?, [String], String)] = [
     (.missing, "9", [], "No window matching 9"), (.missing, "9", ["a"], "No window matching 9, candidates: a"), (.missing, "  ", [], "No window"),
@@ -163,7 +160,7 @@ private let missDescriptionCases: [(SearchError.Reason, String?, [String], Strin
     (.missing, "9", ["a", "b", "c", "d", "e", "f", "g", "h", "i"], "No window matching 9, none of 9 candidates is near")
 ]
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct ErrorsTests {
     @Test func expandsErrorReasonWordsAcronymsConditionalsGenericsVisibilityAndIsolation() async throws {

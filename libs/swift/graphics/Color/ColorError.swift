@@ -1,7 +1,7 @@
 public import CasePaths
 public import Encoding
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @ErrorStorage public struct ColorError: DomainError {
     @CasePathable @ErrorReason public enum Reason {

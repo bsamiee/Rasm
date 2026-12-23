@@ -37,8 +37,6 @@ internal enum WarpFunction: String, EffectFunction {
     var moves: Bool { self != .emboss }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
     public struct RippleWave: Hashable, Sendable {
         fileprivate let origin: SIMD2<Float>
@@ -330,51 +328,20 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
         }
     }
 
-    // --- [ENCODING]
-
-    public func encode(
-        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) { try encode(source: source, image: nil, destination: destination, context: context, budget: budget, session: session, into: &graph) }
-
-    public func encode(source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError)
-    { try encode(source: source, image: image, destination: destination, context: context, budget: budget, session: ComputeEffectSession(device: graph.commandQueue.device), into: &graph) }
-
-    private func encode(
-        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) {
-        switch self {
-        case .pixelSort(let low, let high, let spanLength, let axis, let descending, let jitter, let seed, let metric)
-        where isEnabled(context: context, budget: budget) && jitter.isFinite && (spanLength.map { $0.isFinite && $0 > 0 } ?? true):
-            let device = graph.commandQueue.device
-            try destination.validateWrite(inputs: [source], device: device)
-            try RenderingError.require(session.device === device, .sameDevice)
-            let pixel = Float(context.pixelLength)
-            let vertical = axis == .vertical
-            let lineLength = vertical ? source.height : source.width
-            let lineCount = vertical ? source.width : source.height
-            try RenderingError.require(pixel.isFinite && pixel > 0 && 1...Int(shader_sort_line_limit) ~= lineLength && lineCount > 0, .parameters)
-            let record = Self.sortRecord(
-                low: low, high: high, spanLength: spanLength, vertical: vertical, descending: descending, jitter: jitter, seed: seed, metric: metric, scale: Float(budget.sampleScale), pixel: pixel)
-            let padded = DescendingKeySort.paddedLength(for: lineLength)
-            let keys = try session.resources(of: Self.self, for: (lineCount, padded), in: graph) { allocator throws(RenderingError) in
-                try allocator.buffer(of: SIMD2<UInt32>.self, count: lineCount * padded, label: "Warp.SortKeys")
-            }
-            graph.residency.retain(keys)
-            let pipeline = try EffectLibrary.computePipeline("pixel_sort_keys", device: device)
-            let encoding = context.destination.stored(in: source.pixelFormat).displayEncoding
-            let keyPass = Pass(
-                pipeline: pipeline, bindings: Pass.bindings([source], buffers: [.buffer(keys), .value(encoding), .value(record), .value(UInt32(padded))]),
-                grid: .threadgroups(MTLSize(width: lineCount, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: pipeline.threadExecutionWidth, height: 1, depth: 1)))
-            let sortPasses = DescendingKeySort.passes(keys, length: padded, runs: lineCount) { kernel, arguments, grid in EffectLibrary.pass(kernel.function, buffers: arguments, grid: grid) }
-            let output = context.destination.stored(in: destination.pixelFormat).displayEncoding
-            let gatherPass = EffectLibrary.pass(
-                "pixel_sort_gather", textures: [destination, source], buffers: [.buffer(keys), .value(record), .value(UInt32(padded)), .value(encoding), .value(output)])
-            try EffectLibrary.encode([keyPass] + sortPasses + [gatherPass], into: &graph, label: "Effects.pixel_sort")
-        default:
-            let effect = isEnabled(context: context, budget: budget) ? draw(in: context.size(of: destination), context: context, budget: budget) : .unchanged
-            try effect.encode(source: source, destination: destination, context: context, into: &graph, image: image)
-        }
+    private static func sortRecord(
+        low: CGFloat, high: CGFloat, spanLength: CGFloat?, vertical: Bool, descending: Bool, jitter: CGFloat, seed: Int32, metric: SortMetric, scale: Float, pixel: Float
+    ) -> PixelSortRecord {
+        let clampedJitter = Float(min(max(0, jitter), 1))
+        let span: UInt32 =
+            spanLength.map { length in
+                let texels = (Float(length) * scale / pixel).rounded(.up)
+                return UInt32(min(max(1, texels), Float(Int32.max / 4)))
+            } ?? 0
+        return PixelSortRecord(
+            seed: Self.seed(seed, stream: 0), vertical: vertical ? 1 : 0, low: Float(low), high: Float(high), jitter: clampedJitter, span: span, descending: descending ? 1 : 0, metric: metric)
     }
+
+    private static func seed(_ value: Int32, stream: UInt32) -> SeedParameters { SeedParameters(seed: value, period: 0, stream: stream) }
 
     // --- [DRAWING]
 
@@ -500,52 +467,16 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
         }
     }
 
-    // --- [LENS]
-
-    private static func lensWindow(extent: SIMD2<Float>, lens: LensDistortionParameters, direction: LensDirection, zoom: Float, fit: Float) -> (center: SIMD2<Float>, scale: SIMD2<Float>) {
-        let baseScale = SIMD2<Float>(repeating: 1 / zoom)
-        switch fit > 0 && extent.x.isFinite && extent.y.isFinite && extent.x > 0 && extent.y > 0 {
-        case false: return (.zero, baseScale)
-        case true:
-            let aspect = extent / simd_length(extent)
-            let steps = 32
-            let offsets = (0...steps).map { 2 * Float($0) / Float(steps) - 1 }
-            let map = direction == .distort ? lens.undistorted : lens.distorted
-            func edge(_ normal: SIMD2<Float>) -> Float? {
-                let tangent = SIMD2(normal.y, normal.x)
-                let samples = offsets.compactMap { offset in map((normal + offset * tangent) * aspect).map { simd_dot($0, normal) } }
-                return samples.count == offsets.count ? samples.min() : nil
-            }
-            switch (edge(SIMD2(-1, 0)), edge(SIMD2(1, 0)), edge(SIMD2(0, -1)), edge(SIMD2(0, 1))) {
-            case let (left?, right?, top?, bottom?) where left + right > 0 && top + bottom > 0:
-                let center = 0.5 * SIMD2(right - left, bottom - top)
-                let scale = min((left + right) / (2 * aspect.x), (top + bottom) / (2 * aspect.y))
-                let corners = [SIMD2(-aspect.x, -aspect.y), SIMD2(aspect.x, -aspect.y), SIMD2(aspect.x, aspect.y), SIMD2(-aspect.x, aspect.y)]
-                let usable = direction == .correct || corners.allSatisfy { simd_length_squared(center + $0 * scale) <= lens.fold }
-                return scale.isFinite && usable ? (center * fit, SIMD2(repeating: (1 + (scale - 1) * fit) / zoom)) : (.zero, baseScale)
-            default: return (.zero, baseScale)
-            }
+    private static func active(_ waves: [RippleWave], scale: Float, time: Double) -> [RippleWaveRecord] {
+        waves.filter { $0.lifetime?.contains(time) == true }.map { wave in
+            let elapsed = time - wave.start
+            let attenuation = Float(exp(-elapsed * wave.damping))
+            let crest = wave.crest ?? min(1, abs(wave.amplitude) * scale / 32)
+            return RippleWaveRecord(
+                origin: wave.origin, elapsed: Float(elapsed), crest: crest * attenuation, amplitude: wave.amplitude * scale * attenuation, frequency: wave.frequency, speed: wave.speed,
+                decay: wave.decay)
         }
     }
-
-    // --- [COORDINATES]
-
-    private static func sortRecord(
-        low: CGFloat, high: CGFloat, spanLength: CGFloat?, vertical: Bool, descending: Bool, jitter: CGFloat, seed: Int32, metric: SortMetric, scale: Float, pixel: Float
-    ) -> PixelSortRecord {
-        let clampedJitter = Float(min(max(0, jitter), 1))
-        let span: UInt32 =
-            spanLength.map { length in
-                let texels = (Float(length) * scale / pixel).rounded(.up)
-                return UInt32(min(max(1, texels), Float(Int32.max / 4)))
-            } ?? 0
-        return PixelSortRecord(
-            seed: Self.seed(seed, stream: 0), vertical: vertical ? 1 : 0, low: Float(low), high: Float(high), jitter: clampedJitter, span: span, descending: descending ? 1 : 0, metric: metric)
-    }
-
-    private static func seed(_ value: Int32, stream: UInt32) -> SeedParameters { SeedParameters(seed: value, period: 0, stream: stream) }
-
-    private static func vector(_ point: UnitPoint) -> SIMD2<Float> { SIMD2(Float(point.x), Float(point.y)) }
 
     private static func drawn(_ function: WarpFunction, _ record: some BitwiseCopyable, reach: SIMD2<Float>, image: Image? = nil, payload: Data = Data()) -> EffectDraw {
         EffectDraw(function, record, payload: payload, images: [image], reach: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)))
@@ -554,6 +485,8 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
     private static func centered(_ function: WarpFunction, _ field: some BitwiseCopyable, at center: UnitPoint, reach: SIMD2<Float>) -> EffectDraw {
         drawn(function, vector(center), reach: reach, payload: Data(elements: [field]))
     }
+
+    private static func vector(_ point: UnitPoint) -> SIMD2<Float> { SIMD2(Float(point.x), Float(point.y)) }
 
     private static func planar(_ matrix: simd_float3x3, extent: SIMD2<Float>) -> EffectDraw {
         let (x, y, z) = matrix.columns
@@ -582,14 +515,75 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
         return determinant.isFinite && determinant > 0 && depths.x > 0 && depths.y > 0 && 1 + perspective.x + perspective.y > 0 ? matrix : nil
     }
 
-    private static func active(_ waves: [RippleWave], scale: Float, time: Double) -> [RippleWaveRecord] {
-        waves.filter { $0.lifetime?.contains(time) == true }.map { wave in
-            let elapsed = time - wave.start
-            let attenuation = Float(exp(-elapsed * wave.damping))
-            let crest = wave.crest ?? min(1, abs(wave.amplitude) * scale / 32)
-            return RippleWaveRecord(
-                origin: wave.origin, elapsed: Float(elapsed), crest: crest * attenuation, amplitude: wave.amplitude * scale * attenuation, frequency: wave.frequency, speed: wave.speed,
-                decay: wave.decay)
+    private static func lensWindow(extent: SIMD2<Float>, lens: LensDistortionParameters, direction: LensDirection, zoom: Float, fit: Float) -> (center: SIMD2<Float>, scale: SIMD2<Float>) {
+        let baseScale = SIMD2<Float>(repeating: 1 / zoom)
+        switch fit > 0 && extent.x.isFinite && extent.y.isFinite && extent.x > 0 && extent.y > 0 {
+        case false: return (.zero, baseScale)
+        case true:
+            let aspect = extent / simd_length(extent)
+            let steps = 32
+            let offsets = (0...steps).map { 2 * Float($0) / Float(steps) - 1 }
+            let map = direction == .distort ? lens.undistorted : lens.distorted
+            func edge(_ normal: SIMD2<Float>) -> Float? {
+                let tangent = SIMD2(normal.y, normal.x)
+                let samples = offsets.compactMap { offset in map((normal + offset * tangent) * aspect).map { simd_dot($0, normal) } }
+                return samples.count == offsets.count ? samples.min() : nil
+            }
+            switch (edge(SIMD2(-1, 0)), edge(SIMD2(1, 0)), edge(SIMD2(0, -1)), edge(SIMD2(0, 1))) {
+            case let (left?, right?, top?, bottom?) where left + right > 0 && top + bottom > 0:
+                let center = 0.5 * SIMD2(right - left, bottom - top)
+                let scale = min((left + right) / (2 * aspect.x), (top + bottom) / (2 * aspect.y))
+                let corners = [SIMD2(-aspect.x, -aspect.y), SIMD2(aspect.x, -aspect.y), SIMD2(aspect.x, aspect.y), SIMD2(-aspect.x, aspect.y)]
+                let usable = direction == .correct || corners.allSatisfy { simd_length_squared(center + $0 * scale) <= lens.fold }
+                return scale.isFinite && usable ? (center * fit, SIMD2(repeating: (1 + (scale - 1) * fit) / zoom)) : (.zero, baseScale)
+            default: return (.zero, baseScale)
+            }
+        }
+    }
+
+    // --- [ENCODING]
+
+    public func encode(
+        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) { try encode(source: source, image: nil, destination: destination, context: context, budget: budget, session: session, into: &graph) }
+
+    public func encode(source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError)
+    { try encode(source: source, image: image, destination: destination, context: context, budget: budget, session: ComputeEffectSession(device: graph.commandQueue.device), into: &graph) }
+
+    private func encode(
+        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) {
+        switch self {
+        case .pixelSort(let low, let high, let spanLength, let axis, let descending, let jitter, let seed, let metric)
+        where isEnabled(context: context, budget: budget) && jitter.isFinite && (spanLength.map { $0.isFinite && $0 > 0 } ?? true):
+            let device = graph.commandQueue.device
+            try destination.validateWrite(inputs: [source], device: device)
+            try RenderingError.require(session.device === device, .sameDevice)
+            let pixel = Float(context.pixelLength)
+            let vertical = axis == .vertical
+            let lineLength = vertical ? source.height : source.width
+            let lineCount = vertical ? source.width : source.height
+            try RenderingError.require(pixel.isFinite && pixel > 0 && 1...Int(shader_sort_line_limit) ~= lineLength && lineCount > 0, .parameters)
+            let record = Self.sortRecord(
+                low: low, high: high, spanLength: spanLength, vertical: vertical, descending: descending, jitter: jitter, seed: seed, metric: metric, scale: Float(budget.sampleScale), pixel: pixel)
+            let padded = DescendingKeySort.paddedLength(for: lineLength)
+            let keys = try session.resources(of: Self.self, for: (lineCount, padded), in: graph) { allocator throws(RenderingError) in
+                try allocator.buffer(of: SIMD2<UInt32>.self, count: lineCount * padded, label: "Warp.SortKeys")
+            }
+            graph.residency.retain(keys)
+            let pipeline = try EffectLibrary.computePipeline("pixel_sort_keys", device: device)
+            let encoding = context.destination.stored(in: source.pixelFormat).displayEncoding
+            let keyPass = Pass(
+                pipeline: pipeline, bindings: Pass.bindings([source], buffers: [.buffer(keys), .value(encoding), .value(record), .value(UInt32(padded))]),
+                grid: .threadgroups(MTLSize(width: lineCount, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: pipeline.threadExecutionWidth, height: 1, depth: 1)))
+            let sortPasses = DescendingKeySort.passes(keys, length: padded, runs: lineCount) { kernel, arguments, grid in EffectLibrary.pass(kernel.function, buffers: arguments, grid: grid) }
+            let output = context.destination.stored(in: destination.pixelFormat).displayEncoding
+            let gatherPass = EffectLibrary.pass(
+                "pixel_sort_gather", textures: [destination, source], buffers: [.buffer(keys), .value(record), .value(UInt32(padded)), .value(encoding), .value(output)])
+            try EffectLibrary.encode([keyPass] + sortPasses + [gatherPass], into: &graph, label: "Effects.pixel_sort")
+        default:
+            let effect = isEnabled(context: context, budget: budget) ? draw(in: context.size(of: destination), context: context, budget: budget) : .unchanged
+            try effect.encode(source: source, destination: destination, context: context, into: &graph, image: image)
         }
     }
 }

@@ -8,13 +8,11 @@ import Search
 internal import TestSupport
 internal import Testing
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-private enum NonCodableTag {}
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private struct Numbered: Codable, Equatable, Sendable { let number: Int }
+
+// --- [JSON_VALUES]
 
 private struct OptionalFieldsKnown: Codable, Equatable, Sendable {
     let a: Int
@@ -49,10 +47,10 @@ private struct TwoOptionalsKnown: Codable, Equatable, Sendable {
 }
 
 private struct ContainsCheckKnown: Codable, Equatable, Sendable {
+    private enum CodingKeys: String, CodingKey { case a, extra }
+
     let a: Int
     let extra: Int?
-
-    private enum CodingKeys: String, CodingKey { case a, extra }
 
     init(a: Int, extra: Int?) {
         self.a = a
@@ -96,12 +94,11 @@ private struct MatchedStringList: Decodable {
     init(from decoder: any Decoder) throws { items = try decoder.singleValueContainer().decodeIfMatching([String].self) }
 }
 
-private struct Stamp: Encodable {
-    let path: String
-    let at: Date
-}
-
 private enum Role: String, Sendable { case button = "AXButton" }
+
+// --- [CASE_ENCODING]
+
+private enum NonCodableTag {}
 
 @TaggedEncodable @TaggedDecodable private enum Event: Equatable {
     case opened(Numbered)
@@ -217,18 +214,6 @@ private struct EmptyContainerlessPayload: Encodable { func encode(to _: any Enco
 
 @MainActor @TaggedEncodable @TaggedDecodable private enum IsolatedTagged: Equatable { case ping(code: Int) }
 
-private struct NonFiniteSample: Encodable {
-    let double: Double
-    let float: Float
-    let nested: [Double]
-    let at: Date
-}
-
-private struct WideIntSample: Codable, Equatable {
-    let signed: Int128
-    let unsigned: UInt128
-}
-
 private struct SampleError: ModuleError {
     @ErrorReason enum Reason {
         case failed(Int)
@@ -241,7 +226,26 @@ private struct SampleError: ModuleError {
     init(_ reason: Reason, recoverySuggestion: String? = nil) { (self.reason, self.recoverySuggestion) = (reason, recoverySuggestion) }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [JSON_LINES]
+
+private struct Stamp: Encodable {
+    let path: String
+    let at: Date
+}
+
+private struct NonFiniteSample: Encodable {
+    let double: Double
+    let float: Float
+    let nested: [Double]
+    let at: Date
+}
+
+private struct WideIntSample: Codable, Equatable {
+    let signed: Int128
+    let unsigned: UInt128
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct HexTests {
     @Test func roundTrip() async {

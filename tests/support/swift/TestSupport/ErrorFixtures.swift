@@ -1,6 +1,6 @@
 package import Foundation
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package struct ChainedError: CustomNSError, LocalizedError {
     package let errorDescription: String?

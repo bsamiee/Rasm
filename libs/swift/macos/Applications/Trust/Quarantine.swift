@@ -3,11 +3,9 @@ internal import CoreServices.LaunchServices
 package import Encoding
 package import Foundation
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package struct Quarantine: Encodable, Hashable, Sendable {
-    // --- [TYPES]
-
     package enum Kind: CaseIterable, Hashable, RawRepresentable, Sendable {
         case webDownload
         case otherDownload
@@ -37,19 +35,13 @@ package struct Quarantine: Encodable, Hashable, Sendable {
         }
     }
 
-    // --- [CONSTANTS]
-
     package static let extendedAttributeName: String = unsafe quarantineExtendedAttributeName().map { name in unsafe String(cString: name) } ?? "com.apple.quarantine"
-
-    // --- [STATE]
 
     package let type: Lenient<Kind>?
     package let agentName: String?
     package let timeStamp: Date?
 
     package init(type: Lenient<Kind>?, agentName: String?, timeStamp: Date?) { (self.type, self.agentName, self.timeStamp) = (type, agentName, timeStamp) }
-
-    // --- [DECODING]
 
     package init(_ properties: [String: Any]) {
         self.init(

@@ -1,7 +1,7 @@
 internal import AppKit
 public import Foundation
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct WheelRoutingPolicy: Equatable, Sendable {
     public let momentumHandoff: Duration
@@ -20,8 +20,6 @@ public enum WheelOwnership<Owner> {
     case direct(Owner, timestamp: TimeInterval)
     case handoff(Owner, timestamp: TimeInterval)
     case momentum(Owner, timestamp: TimeInterval)
-
-    // --- [STATE]
 
     public var owner: Owner? {
         switch self {
@@ -45,8 +43,6 @@ public enum WheelOwnership<Owner> {
         case .momentum(let owner, let timestamp): .momentum(transform(owner), timestamp: timestamp)
         }
     }
-
-    // --- [ROUTING]
 
     public func routing(
         _ timing: WheelTiming, policy: WheelRoutingPolicy = .init(), interrupt: (Owner) -> Void = { _ in }, admit: () -> Owner?

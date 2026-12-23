@@ -15,10 +15,19 @@ public struct ZonePreviewHandle: Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor public final class WindowSnapHandle: NSView {
-    // --- [CONFIGURATION]
+    private struct Move {
+        weak var window: NSWindow?
+        let initialOrigin: CGPoint
+        let dragOrigin: CGPoint
+        var snap: EdgeSnapState?
+        var preview: Preview?
+    }
+
+    private enum Preview {
+        case custom(ZonePreviewHandle)
+        case fallback
+    }
 
     public static let defaultMinimumDragDistance: CGFloat = 1
 
@@ -26,6 +35,14 @@ public struct ZonePreviewHandle: Sendable {
     public var previewPresenter: (@MainActor @Sendable (CGRect, EdgeSnapState) -> ZonePreviewHandle?)?
     public var previewOrigin: (@MainActor () -> CGPoint)?
     public var acceptSnap: (@MainActor (CGRect, EdgeSnapState) -> Void)?
+
+    private let dragSession: Drag.Session
+    private var move: Move?
+    private lazy var fallbackPreviewPanel = {
+        var profile = PanelProfile.hud
+        profile.level = .floating
+        return SurfacePanel(profile: profile) { DefaultZonePreviewView() }
+    }()
 
     public init(
         policy: EdgeSnapPolicy = .standard, minimumDragDistance: CGFloat = defaultMinimumDragDistance, previewPresenter: (@MainActor @Sendable (CGRect, EdgeSnapState) -> ZonePreviewHandle?)? = nil,
@@ -43,32 +60,9 @@ public struct ZonePreviewHandle: Sendable {
 
     isolated deinit { cancelActiveDrag() }
 
-    // --- [STATE]
-
-    private struct Move {
-        weak var window: NSWindow?
-        let initialOrigin: CGPoint
-        let dragOrigin: CGPoint
-        var snap: EdgeSnapState?
-        var preview: Preview?
-    }
-
-    private enum Preview {
-        case custom(ZonePreviewHandle)
-        case fallback
-    }
-
-    private let dragSession: Drag.Session
-    private var move: Move?
-    private lazy var fallbackPreviewPanel = {
-        var profile = PanelProfile.hud
-        profile.level = .floating
-        return SurfacePanel(profile: profile) { DefaultZonePreviewView() }
-    }()
+    public static func isNonactivating(_ window: NSWindow) -> Bool { window.styleMask.contains(.nonactivatingPanel) }
 
     // --- [RESPONDER]
-
-    public static func isNonactivating(_ window: NSWindow) -> Bool { window.styleMask.contains(.nonactivatingPanel) }
 
     public override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
 
@@ -211,21 +205,6 @@ private struct DefaultZonePreviewView: View {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public enum WindowSnapCoordinateMath: Sendable {
-    public static func appKitOrigin(initialOrigin: CGPoint, quartzTranslation: CGSize) -> CGPoint {
-        CGPoint(x: initialOrigin.x + quartzTranslation.width, y: initialOrigin.y - quartzTranslation.height)
-    }
-
-    internal static func appKitRect(quartzRect: CGRect, in workArea: Desktop.Display.WorkArea) -> CGRect {
-        let converted = quartzRect.applying(workArea.toAppKit)
-        return converted.pixelAligned(scale: CGFloat(workArea.scale))
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct WindowSnapHandleView: NSViewRepresentable {
     private let policy: EdgeSnapPolicy
     private let previewPresenter: (@MainActor @Sendable (CGRect, EdgeSnapState) -> ZonePreviewHandle?)?
@@ -249,4 +228,17 @@ public struct WindowSnapHandleView: NSViewRepresentable {
     }
 
     public static func dismantleNSView(_ view: WindowSnapHandle, coordinator _: ()) { view.cancelActiveDrag() }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public enum WindowSnapCoordinateMath: Sendable {
+    public static func appKitOrigin(initialOrigin: CGPoint, quartzTranslation: CGSize) -> CGPoint {
+        CGPoint(x: initialOrigin.x + quartzTranslation.width, y: initialOrigin.y - quartzTranslation.height)
+    }
+
+    internal static func appKitRect(quartzRect: CGRect, in workArea: Desktop.Display.WorkArea) -> CGRect {
+        let converted = quartzRect.applying(workArea.toAppKit)
+        return converted.pixelAligned(scale: CGFloat(workArea.scale))
+    }
 }

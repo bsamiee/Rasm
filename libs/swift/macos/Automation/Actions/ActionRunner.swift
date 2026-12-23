@@ -19,8 +19,6 @@ internal import WindowServer
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ApplicationSession {
-    // --- [TYPES]
-
     public struct PerformedAction: Encodable, Sendable {
         public struct Diagnosis: Encodable, Sendable {
             public let usage: EncodedResult<ResourceUsage.Interval>
@@ -94,7 +92,105 @@ extension ApplicationSession {
         let released: [AutomationError]
     }
 
-    // --- [ACTING]
+    public nonisolated func perform(
+        _ steps: [ActionStep], record options: Recording.Options? = nil, policy: ActionPolicy = ActionPolicy(), clock: some Clock<Duration> = ContinuousClock()
+    ) async throws(AutomationError) -> PerformedAction {
+        try await requireOpen()
+        let limits: [Double] = [
+            Double(policy.stepLimit), Double(policy.rowSearchBudget), Double(policy.menuDepth), Double(policy.hostDepth), Double(policy.landingTolerance), Double(policy.frameTolerance),
+            Double(policy.resizeMargin)
+        ]
+        switch (limits.first(where: { value in !value.isFinite || value < 0 }), policy.through) {
+        case (let value?, _): throw .init(.invalidValue(.number(value)))
+        case (nil, .source): throw .init(.invalidValue(.text(InputRoute.Kind.source.rawValue)))
+        case (nil, _): ()
+        }
+        let cancelled = AutomationError(.cancelled)
+        return try await actionTurns.perform(for: 0, cancelled: cancelled) { [self] () async throws(AutomationError) -> PerformedAction in
+            try await requireOpen()
+            let observations = policy.observations
+            let readsPasteboard = !observations.isDisjoint(with: [.pasteboard, .pasteboardText])
+            let before = readsPasteboard ? NSPasteboard.general.changeCount : nil
+            let pid = instance.process.pid
+            let previous: RunningApplication? = try observations.contains(.foreground) ? RunningApplication.front.flatMap { front in front.process.pid == pid ? nil : front } : nil
+            let work = { () async throws(AutomationError) in
+                let run = { () async -> (Result<BatchReport, AutomationError>, Result<[Recording.KeyFrame], AutomationError>?, AutomationError?) in
+                    let executed: (Result<BatchReport, AutomationError>, Result<[Recording.KeyFrame], AutomationError>?, AutomationError?) =
+                        switch options {
+                        case let options?:
+                            await self.record(options, unrecorded: .run) { began async throws(AutomationError) in try await self.act(steps, policy: policy, clock: clock, stepping: began) }
+                        case nil: (await Result { () async throws(AutomationError) in try await self.act(steps, policy: policy, clock: clock) }, nil, nil)
+                        }
+                    let opened = executed.0[case: \.success]?.outcomes.contains { outcome in outcome[case: \.success]?.openedContainer != nil } == true
+                    let returning: RunningApplication? =
+                        switch (previous, opened) {
+                        case (let app?, false): await self.hasTransientSurface ? nil : app
+                        case (nil, _), (_, true): nil
+                        }
+                    let restored: Result<ActivationState?, AutomationError> = await withTaskCancellationShield {
+                        await Result { () async throws(AutomationError) -> ActivationState? in
+                            switch returning {
+                            case let back?: try await self.restoreFront(to: back, clock: clock)
+                            case nil: nil
+                            }
+                        }
+                    }
+                    let refreshed: Result<BatchReport, AutomationError> =
+                        switch (executed.0, restored[case: \.success].flatMap(\.self)) {
+                        case (.success(let report), let back?):
+                            .success(
+                                BatchReport(
+                                    outcomes: back == .restored(back: true)
+                                        ? report.outcomes.map { entry in
+                                            entry.map { outcome in
+                                                outcome.with { updated in
+                                                    updated.restored = updated.restored.flatMap { error in
+                                                        switch error.reason {
+                                                        case .frontKept: nil
+                                                        case .attempts(let failures): AutomationError.joined(failures.map { inner in inner.reason.is(\.frontKept) ? nil : inner })
+                                                        default: error
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        } : report.outcomes, state: await self.update(reconciling: false), diagnosis: report.diagnosis, released: report.released))
+                        default: executed.0
+                        }
+                    return (refreshed, executed.1, AutomationError.joined([executed.2, restored[case: \.failure]]))
+                }
+                return try await observations.contains(.foreground)
+                    ? self.foregroundGrant.holding(excluding: { application in application.processIdentifier == pid }, run) : (value: Result<_, Never>.success(run()), released: AutomationError?.none)
+            }
+            let observed = try await observations.contains(.files) ? FileEvent.written(await documentFiles, during: work) : nil
+            let hold =
+                switch observed {
+                case let observed?: observed.value
+                case nil: try await work()
+                }
+            let written = observed.map { monitored in monitored.written.mapError { error in AutomationError(.file(error)) } }
+            let (outcome, frames, unrestored) = hold.value.get()
+            let acted = try outcome.get()
+            let change = before.flatMap { baseline in
+                let after = NSPasteboard.general.changeCount
+                return baseline == after ? nil : PerformedAction.PasteboardChange(before: baseline, after: after, attribution: .unknown)
+            }
+            let snapshot: Result<Pasteboard, AutomationError>? =
+                switch change {
+                case let change?:
+                    await Result { () async throws(AutomationError) in
+                        let snapshot = try await Pasteboard(reading: observations.contains(.pasteboardText))
+                        return switch snapshot.changeCount {
+                        case change.after: snapshot
+                        case _: throw .init(.readBack(.number(Double(snapshot.changeCount))))
+                        }
+                    }
+                case nil: nil
+                }
+            return PerformedAction(
+                outcomes: acted.outcomes, state: acted.state, diagnosis: acted.diagnosis, written: written, pasteboard: snapshot, pasteboardChange: change, frames: frames,
+                released: acted.released + [unrestored, hold.released].compactMap(\.self))
+        }
+    }
 
     @concurrent private nonisolated func act(
         _ steps: [ActionStep], policy: ActionPolicy, clock: some Clock<Duration>, stepping: @escaping @Sendable (Int) -> Void = { _ in }
@@ -224,107 +320,5 @@ extension ApplicationSession {
     private nonisolated func popUps() -> [CGWindowID] {
         let level = CGWindowLevelForKey(.popUpMenuWindow)
         return InstanceState.Window.listed(in: connection, of: instance.process.pid, reading: []) { row in row.onScreen && row.layer >= level }.map(\.number)
-    }
-
-    // --- [PERFORMING]
-
-    public nonisolated func perform(
-        _ steps: [ActionStep], record options: Recording.Options? = nil, policy: ActionPolicy = ActionPolicy(), clock: some Clock<Duration> = ContinuousClock()
-    ) async throws(AutomationError) -> PerformedAction {
-        try await requireOpen()
-        let limits: [Double] = [
-            Double(policy.stepLimit), Double(policy.rowSearchBudget), Double(policy.menuDepth), Double(policy.hostDepth), Double(policy.landingTolerance), Double(policy.frameTolerance),
-            Double(policy.resizeMargin)
-        ]
-        switch (limits.first(where: { value in !value.isFinite || value < 0 }), policy.through) {
-        case (let value?, _): throw .init(.invalidValue(.number(value)))
-        case (nil, .source): throw .init(.invalidValue(.text(InputRoute.Kind.source.rawValue)))
-        case (nil, _): ()
-        }
-        let cancelled = AutomationError(.cancelled)
-        return try await actionTurns.perform(for: 0, cancelled: cancelled) { [self] () async throws(AutomationError) -> PerformedAction in
-            try await requireOpen()
-            let observations = policy.observations
-            let readsPasteboard = !observations.isDisjoint(with: [.pasteboard, .pasteboardText])
-            let before = readsPasteboard ? NSPasteboard.general.changeCount : nil
-            let pid = instance.process.pid
-            let previous: RunningApplication? = try observations.contains(.foreground) ? RunningApplication.front.flatMap { front in front.process.pid == pid ? nil : front } : nil
-            let work = { () async throws(AutomationError) in
-                let run = { () async -> (Result<BatchReport, AutomationError>, Result<[Recording.KeyFrame], AutomationError>?, AutomationError?) in
-                    let executed: (Result<BatchReport, AutomationError>, Result<[Recording.KeyFrame], AutomationError>?, AutomationError?) =
-                        switch options {
-                        case let options?:
-                            await self.record(options, unrecorded: .run) { began async throws(AutomationError) in try await self.act(steps, policy: policy, clock: clock, stepping: began) }
-                        case nil: (await Result { () async throws(AutomationError) in try await self.act(steps, policy: policy, clock: clock) }, nil, nil)
-                        }
-                    let opened = executed.0[case: \.success]?.outcomes.contains { outcome in outcome[case: \.success]?.openedContainer != nil } == true
-                    let returning: RunningApplication? =
-                        switch (previous, opened) {
-                        case (let app?, false): await self.hasTransientSurface ? nil : app
-                        case (nil, _), (_, true): nil
-                        }
-                    let restored: Result<ActivationState?, AutomationError> = await withTaskCancellationShield {
-                        await Result { () async throws(AutomationError) -> ActivationState? in
-                            switch returning {
-                            case let back?: try await self.restoreFront(to: back, clock: clock)
-                            case nil: nil
-                            }
-                        }
-                    }
-                    let refreshed: Result<BatchReport, AutomationError> =
-                        switch (executed.0, restored[case: \.success].flatMap(\.self)) {
-                        case (.success(let report), let back?):
-                            .success(
-                                BatchReport(
-                                    outcomes: back == .restored(back: true)
-                                        ? report.outcomes.map { entry in
-                                            entry.map { outcome in
-                                                outcome.with { updated in
-                                                    updated.restored = updated.restored.flatMap { error in
-                                                        switch error.reason {
-                                                        case .frontKept: nil
-                                                        case .attempts(let failures): AutomationError.joined(failures.map { inner in inner.reason.is(\.frontKept) ? nil : inner })
-                                                        default: error
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        } : report.outcomes, state: await self.update(reconciling: false), diagnosis: report.diagnosis, released: report.released))
-                        default: executed.0
-                        }
-                    return (refreshed, executed.1, AutomationError.joined([executed.2, restored[case: \.failure]]))
-                }
-                return try await observations.contains(.foreground)
-                    ? self.foregroundGrant.holding(excluding: { application in application.processIdentifier == pid }, run) : (value: Result<_, Never>.success(run()), released: AutomationError?.none)
-            }
-            let observed = try await observations.contains(.files) ? FileEvent.written(await documentFiles, during: work) : nil
-            let hold =
-                switch observed {
-                case let observed?: observed.value
-                case nil: try await work()
-                }
-            let written = observed.map { monitored in monitored.written.mapError { error in AutomationError(.file(error)) } }
-            let (outcome, frames, unrestored) = hold.value.get()
-            let acted = try outcome.get()
-            let change = before.flatMap { baseline in
-                let after = NSPasteboard.general.changeCount
-                return baseline == after ? nil : PerformedAction.PasteboardChange(before: baseline, after: after, attribution: .unknown)
-            }
-            let snapshot: Result<Pasteboard, AutomationError>? =
-                switch change {
-                case let change?:
-                    await Result { () async throws(AutomationError) in
-                        let snapshot = try await Pasteboard(reading: observations.contains(.pasteboardText))
-                        return switch snapshot.changeCount {
-                        case change.after: snapshot
-                        case _: throw .init(.readBack(.number(Double(snapshot.changeCount))))
-                        }
-                    }
-                case nil: nil
-                }
-            return PerformedAction(
-                outcomes: acted.outcomes, state: acted.state, diagnosis: acted.diagnosis, written: written, pasteboard: snapshot, pasteboardChange: change, frames: frames,
-                released: acted.released + [unrestored, hold.released].compactMap(\.self))
-        }
     }
 }

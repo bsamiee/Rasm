@@ -23,46 +23,6 @@ internal import WindowServer
 @testable internal import Hosting
 @testable internal import JSONRPC
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-private struct NonFiniteSample: Encodable {
-    let nanDouble: Double
-    let posInf: Double
-    let negInf: Double
-    let nanFloat: Float
-    let zero: Double
-}
-
-private enum WireFixture {
-    static let requests: [String] = [
-        #"{"jsonrpc":"2.0","id":"req-01","method":"subscribe"}"#, #"{"jsonrpc":"2.0","id":"req-02","method":"subscribe","params":null}"#,
-        #"{"jsonrpc":"2.0","id":"req-03","method":"installations","params":{"name":"Finder"}}"#,
-        #"{"jsonrpc":"2.0","id":"req-04","method":"installation","params":{"url":"file:///System/Applications/TextEdit.app"}}"#,
-        #"{"jsonrpc":"2.0","id":"req-05","method":"pasteboard","params":{"content":true}}"#, #"{"jsonrpc":"2.0","id":"req-06","method":"watch","params":{"instance":"42@1700000000","mode":"active"}}"#,
-        #"{"jsonrpc":"2.0","id":"req-07","method":"release","params":{"instance":"42@1700000000"}}"#,
-        #"{"jsonrpc":"2.0","id":"req-08","method":"interface","params":{"instance":"42@1700000000","scope":{"_tag":"rows","ref":3,"from":0,"count":25},"known":{"build":"2026.1","containers":["win:0/toolbar:0"],"labels":["Save"]}}}"#,
-        #"{"jsonrpc":"2.0","id":"req-09","method":"intern","params":{"instance":"42@1700000000","locators":["[{\"key\":{\"identifier\":{\"value\":\"toolbar\"}},\"role\":\"AXWindow\"}]","[{\"key\":{\"label\":{\"value\":\"saveas\"}},\"role\":\"AXMenuItem\"}]"]}}"#,
-        #"{"jsonrpc":"2.0","id":"req-10","method":"installationsOpening","params":{"document":"file:///tmp/notes.txt"}}"#,
-        #"{"jsonrpc":"2.0","id":"req-11","method":"launch","params":{"url":"file:///System/Applications/TextEdit.app","documents":["file:///tmp/notes.txt"],"arguments":["--clean"],"environment":{"LANG":"en_US.UTF-8"},"new":true,"opening":{"mode":"readOnly"}}}"#,
-        #"{"jsonrpc":"2.0","id":"req-12","method":"act","params":{"instance":"42@1700000000","steps":[{"_tag":"key","key":"k","modifiers":["command"],"hold":120,"count":1,"from":"accessibility"},{"_tag":"pointer","pointer":[12.5,48.0,0.75,0.1,-0.2],"path":[[20.0,50.0,0.5,0.0,0.0]],"button":"left","modifiers":[],"windows":[101],"from":"window"},{"_tag":"press","at":7,"action":"AXPress","to":"Updated","range":{"location":0,"length":4},"from":"accessibility"},{"_tag":"hold","modifiers":["shift"],"hold":250}],"record":{"source":{"_tag":"windows","numbers":[101]},"longestSide":1280,"keyFrameLimit":4},"observe":["files","pixels"],"through":"window","batch":"independent"}}"#,
-        #"{"jsonrpc":"2.0","id":"req-13","method":"activate","params":{"instance":"42@1700000000"}}"#,
-        #"{"jsonrpc":"2.0","id":"req-14","method":"quit","params":{"instance":"42@1700000000","mode":"discarding"}}"#,
-        #"{"jsonrpc":"2.0","id":"req-15","method":"dictionary","params":{"url":"file:///System/Applications/Finder.app"}}"#,
-        #"{"jsonrpc":"2.0","id":"req-16","method":"execute","params":{"instance":"42@1700000000","arguments":{"direct":{"_tag":"date","date":"2026-04-01T12:34:56.789Z"},"flag":true,"target":{"_tag":"file","url":"file:///tmp/notes.txt"}}}}"#,
-        #"{"jsonrpc":"2.0","id":"req-17","method":"capture","params":{"instance":"42@1700000000","source":{"_tag":"region","frame":[[0,0],[1920,1080]]},"longestSide":1440,"mode":{"_tag":"still","annotations":[{"frame":[[10,20],[100,40]],"label":"Submit"}],"text":true}}}"#,
-        #"{"jsonrpc":"2.0","id":"req-18","method":"capture","params":{"instance":"42@1700000000","source":{"_tag":"element","ref":9},"mode":{"_tag":"recording","keyFrameLimit":6,"duration":1500,"movie":"file:///tmp/capture.mov"}}}"#,
-        #"{"jsonrpc":"2.0","id":"req-19","method":"screen","params":{"longestSide":1024}}"#, #"{"jsonrpc":"2.0","id":"req-20","method":"scale","params":{"image":"AQIDBA==","longestSide":512}}"#,
-        #"{"jsonrpc":"2.0","id":"req-21","method":"diagnostics","params":{"application":{"url":"file:///System/Applications/TextEdit.app","instance":"42@1700000000"},"folders":[{"url":"file:///var/log/app","glob":"*.log"}],"since":5000,"limit":25,"find":"timeout"}}"#
-    ]
-
-    static let ambiguousSearchJSON =
-        #"{"_tag":"SearchError","reason":{"_tag":"Ambiguous"},"subject":"button","query":"Save","#
-        + #""candidates":["Save","Save As"],"message":"Multiple button matching Save, nearest: Save and Save As"}"#
-    static let appleEventDate = "2026-04-01T12:34:56.789Z"
-    static let logLineFile = "file:///tmp/app.log"
-    static let logLineText = #"{"timestamp":"2026-04-01T12:34:56.789Z","msg":"ok"}"#
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func written(_ value: some Encodable) throws -> String? {
@@ -100,6 +60,46 @@ private func assertDecodedRequest(_ method: String, _ request: AutomationRequest
     case ("diagnostics", .diagnostics(application: .some, folders: let folders, since: .some, limit: 25, find: "timeout")): expectNoDifference(folders.count, 1)
     default: Issue.record("Unexpected decoded request \(method) -> \(request)")
     }
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private struct NonFiniteSample: Encodable {
+    let nanDouble: Double
+    let posInf: Double
+    let negInf: Double
+    let nanFloat: Float
+    let zero: Double
+}
+
+private enum WireFixture {
+    static let requests: [String] = [
+        #"{"jsonrpc":"2.0","id":"req-01","method":"subscribe"}"#, #"{"jsonrpc":"2.0","id":"req-02","method":"subscribe","params":null}"#,
+        #"{"jsonrpc":"2.0","id":"req-03","method":"installations","params":{"name":"Finder"}}"#,
+        #"{"jsonrpc":"2.0","id":"req-04","method":"installation","params":{"url":"file:///System/Applications/TextEdit.app"}}"#,
+        #"{"jsonrpc":"2.0","id":"req-05","method":"pasteboard","params":{"content":true}}"#, #"{"jsonrpc":"2.0","id":"req-06","method":"watch","params":{"instance":"42@1700000000","mode":"active"}}"#,
+        #"{"jsonrpc":"2.0","id":"req-07","method":"release","params":{"instance":"42@1700000000"}}"#,
+        #"{"jsonrpc":"2.0","id":"req-08","method":"interface","params":{"instance":"42@1700000000","scope":{"_tag":"rows","ref":3,"from":0,"count":25},"known":{"build":"2026.1","containers":["win:0/toolbar:0"],"labels":["Save"]}}}"#,
+        #"{"jsonrpc":"2.0","id":"req-09","method":"intern","params":{"instance":"42@1700000000","locators":["[{\"key\":{\"identifier\":{\"value\":\"toolbar\"}},\"role\":\"AXWindow\"}]","[{\"key\":{\"label\":{\"value\":\"saveas\"}},\"role\":\"AXMenuItem\"}]"]}}"#,
+        #"{"jsonrpc":"2.0","id":"req-10","method":"installationsOpening","params":{"document":"file:///tmp/notes.txt"}}"#,
+        #"{"jsonrpc":"2.0","id":"req-11","method":"launch","params":{"url":"file:///System/Applications/TextEdit.app","documents":["file:///tmp/notes.txt"],"arguments":["--clean"],"environment":{"LANG":"en_US.UTF-8"},"new":true,"opening":{"mode":"readOnly"}}}"#,
+        #"{"jsonrpc":"2.0","id":"req-12","method":"act","params":{"instance":"42@1700000000","steps":[{"_tag":"key","key":"k","modifiers":["command"],"hold":120,"count":1,"from":"accessibility"},{"_tag":"pointer","pointer":[12.5,48.0,0.75,0.1,-0.2],"path":[[20.0,50.0,0.5,0.0,0.0]],"button":"left","modifiers":[],"windows":[101],"from":"window"},{"_tag":"press","at":7,"action":"AXPress","to":"Updated","range":{"location":0,"length":4},"from":"accessibility"},{"_tag":"hold","modifiers":["shift"],"hold":250}],"record":{"source":{"_tag":"windows","numbers":[101]},"longestSide":1280,"keyFrameLimit":4},"observe":["files","pixels"],"through":"window","batch":"independent"}}"#,
+        #"{"jsonrpc":"2.0","id":"req-13","method":"activate","params":{"instance":"42@1700000000"}}"#,
+        #"{"jsonrpc":"2.0","id":"req-14","method":"quit","params":{"instance":"42@1700000000","mode":"discarding"}}"#,
+        #"{"jsonrpc":"2.0","id":"req-15","method":"dictionary","params":{"url":"file:///System/Applications/Finder.app"}}"#,
+        #"{"jsonrpc":"2.0","id":"req-16","method":"execute","params":{"instance":"42@1700000000","arguments":{"direct":{"_tag":"date","date":"2026-04-01T12:34:56.789Z"},"flag":true,"target":{"_tag":"file","url":"file:///tmp/notes.txt"}}}}"#,
+        #"{"jsonrpc":"2.0","id":"req-17","method":"capture","params":{"instance":"42@1700000000","source":{"_tag":"region","frame":[[0,0],[1920,1080]]},"longestSide":1440,"mode":{"_tag":"still","annotations":[{"frame":[[10,20],[100,40]],"label":"Submit"}],"text":true}}}"#,
+        #"{"jsonrpc":"2.0","id":"req-18","method":"capture","params":{"instance":"42@1700000000","source":{"_tag":"element","ref":9},"mode":{"_tag":"recording","keyFrameLimit":6,"duration":1500,"movie":"file:///tmp/capture.mov"}}}"#,
+        #"{"jsonrpc":"2.0","id":"req-19","method":"screen","params":{"longestSide":1024}}"#, #"{"jsonrpc":"2.0","id":"req-20","method":"scale","params":{"image":"AQIDBA==","longestSide":512}}"#,
+        #"{"jsonrpc":"2.0","id":"req-21","method":"diagnostics","params":{"application":{"url":"file:///System/Applications/TextEdit.app","instance":"42@1700000000"},"folders":[{"url":"file:///var/log/app","glob":"*.log"}],"since":5000,"limit":25,"find":"timeout"}}"#
+    ]
+
+    static let ambiguousSearchJSON =
+        #"{"_tag":"SearchError","reason":{"_tag":"Ambiguous"},"subject":"button","query":"Save","#
+        + #""candidates":["Save","Save As"],"message":"Multiple button matching Save, nearest: Save and Save As"}"#
+    static let appleEventDate = "2026-04-01T12:34:56.789Z"
+    static let logLineFile = "file:///tmp/app.log"
+    static let logLineText = #"{"timestamp":"2026-04-01T12:34:56.789Z","msg":"ok"}"#
 }
 
 private func buildInstanceChanges(sampleURL: URL, window: InstanceState.Window, report: CrashReport, termination: InstanceState.Termination) -> [InstanceEvent.Change] {
@@ -142,31 +142,11 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationEr
     return core + interaction + display + nested
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct ProtocolTests {
-    // --- [WIRE]
 
-    @Test func writesRoutesActivationsAndPasteboardContentWithCaseAsTag() throws {
-        expectNoDifference(try written([InputRoute.window(number: 41), .focused(number: 7)]), #"[{"_tag":"window","number":41},{"_tag":"focused","number":7}]"#)
-        expectNoDifference(try written([ApplicationSession.ActivationState.foreground, .background]), #"[{"_tag":"foreground"},{"_tag":"background"}]"#)
-        expectNoDifference(try written([Pasteboard.Content.text(value: "copied"), .withheld]), #"[{"_tag":"text","value":"copied"},{"_tag":"withheld"}]"#)
-        expectNoDifference(Array(InputRoute.Kind.allowed(from: nil, through: nil)), [.accessibility, .window, .focused])
-        expectNoDifference(Array(InputRoute.Kind.allowed(from: nil, through: .window)), [.accessibility, .window])
-        expectNoDifference(Array(InputRoute.Kind.allowed(from: .focused, through: .window)), [])
-    }
-
-    @Test func writesEachInstanceChangeWithLabelsBesideTag() throws {
-        let changes: [InstanceEvent.Change] = [
-            .frontmost(active: false), .hidden(hidden: true), .started(identifier: nil, name: "Finder", url: nil), .status(status: .unresponsive(thread: .sleeping, source: .accessibility)),
-            .status(status: .launching), .prompting(container: 4, kind: .dialog, title: "Save", text: ["Save changes?"], answers: [], default: 7, cancel: 8, close: nil, secure: nil, activation: nil),
-            .announced(text: "Exported", priority: .high)
-        ]
-        expectNoDifference(
-            try written(changes),
-            #"[{"_tag":"frontmost","active":false},{"_tag":"hidden","hidden":true},{"_tag":"started","name":"Finder"},{"_tag":"status","status":{"_tag":"unresponsive","source":"accessibility","thread":"sleeping"}},{"_tag":"status","status":{"_tag":"launching"}},{"_tag":"prompting","answers":[],"cancel":8,"container":4,"default":7,"kind":"dialog","text":["Save changes?"],"title":"Save"},{"_tag":"announced","priority":"high","text":"Exported"}]"#
-        )
-    }
+    // --- [REQUESTS]
 
     @Test func readsEachScopeTypeScriptWritesByTag() throws {
         let scopes: [InterfaceTree.ReadScope] = try read(
@@ -213,22 +193,6 @@ struct ProtocolTests {
         #expect(throws: DecodingError.self) { try read(ActionStep.self, #"{"_tag":"hold","modifiers":[],"hold":100}"#) }
     }
 
-    @Test func preservesUndeliveredRouteFailuresInAttemptOrder() throws {
-        let attempts: [ActionStep.StepOutcome.Attempt] = [.init(route: .window, failure: .init(.covered(by: "Dock"))), .init(route: .focused, failure: .init(.refused))]
-        let error = AutomationError(.undelivered(routes: attempts))
-        expectNoDifference((error as NSError).userInfo[NSMultipleUnderlyingErrorsKey] as? [AutomationError], attempts.map(\.failure))
-        let expected: JSONValue = .object([
-            "_tag": .string("AutomationError"), "reason": .string("undelivered"), "values": .array([.string("window covered Dock, focused refused")]),
-            "message": .string("undelivered window covered Dock, focused refused")
-        ])
-        let encoder = JSONEncoder()
-        let decoder = JSONDecoder()
-        expectNoDifference(try decoder.decode(JSONValue.self, from: encoder.encode(error)), expected)
-        expectNoDifference(try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: error))), expected)
-    }
-
-    // --- [PROTOCOL]
-
     @Test func decodesRPCRequestsIncludingOmittedAndNullSubscriptionParameters() throws {
         let decoder = JSONDecoder()
         try WireFixture.requests.forEach { raw in
@@ -240,45 +204,27 @@ struct ProtocolTests {
         }
     }
 
-    @Test(.timeLimit(.minutes(1))) func writesSubscriptionItemsInWireOrderAndFinishesWithNull() async throws {
-        let transport = LineTransport()
-        async let serving: Void = { () async throws in
-            defer { transport.finishWriting() }
-            try await Server.serve(
-                reading: transport.lines, writing: transport.write, onDrop: { failure in Issue.record(failure) },
-                { (request: AutomationRequest) in
-                    switch request {
-                    case .subscribe:
-                        return .chunks(
-                            [[LoginSession(onConsole: true, locked: false, asleep: false, secureInput: true), LoginSession(onConsole: false, locked: true, asleep: false, secureInput: false)]].async)
-                    default:
-                        Issue.record("Expected a subscription, received \(request)")
-                        return .value(nil)
-                    }
-                })
-        }()
-        defer { transport.input.finish() }
-        let subscribe = #"{"jsonrpc":"2.0","id":"sub-1","method":"subscribe"}"#
-        let acknowledge = #"{"jsonrpc":"2.0","method":"@effect/rpc/Ack","params":{"requestId":"sub-1"}}"#
-        transport.input.yield(Data((subscribe + "\n").utf8))
-        let chunkFrame = try #require(await transport.written.first { _ in true }, "Expected a subscription chunk")
-        transport.input.yield(Data((acknowledge + "\n").utf8))
-        let completionFrame = try #require(await transport.written.first { _ in true }, "Expected the subscription to complete after acknowledgement")
-        transport.input.finish()
-        try await serving
-        let newline = UInt8(ascii: "\n")
-        let frames = [chunkFrame, completionFrame] + (await Array(transport.written))
-        frames.forEach { frame in #expect(frame.last == newline && !frame.dropLast().contains(newline)) }
-        let expected = [
-            #"""
-            {"jsonrpc":"2.0","id":"sub-1","chunk":true,"result":[
-              {"onConsole":true,"locked":false,"asleep":false,"secureInput":true},
-              {"onConsole":false,"locked":true,"asleep":false,"secureInput":false}
-            ]}
-            """#, #"{"jsonrpc":"2.0","id":"sub-1","result":null}"#
+    // --- [RESPONSES]
+
+    @Test func writesRoutesActivationsAndPasteboardContentWithCaseAsTag() throws {
+        expectNoDifference(try written([InputRoute.window(number: 41), .focused(number: 7)]), #"[{"_tag":"window","number":41},{"_tag":"focused","number":7}]"#)
+        expectNoDifference(try written([ApplicationSession.ActivationState.foreground, .background]), #"[{"_tag":"foreground"},{"_tag":"background"}]"#)
+        expectNoDifference(try written([Pasteboard.Content.text(value: "copied"), .withheld]), #"[{"_tag":"text","value":"copied"},{"_tag":"withheld"}]"#)
+        expectNoDifference(Array(InputRoute.Kind.allowed(from: nil, through: nil)), [.accessibility, .window, .focused])
+        expectNoDifference(Array(InputRoute.Kind.allowed(from: nil, through: .window)), [.accessibility, .window])
+        expectNoDifference(Array(InputRoute.Kind.allowed(from: .focused, through: .window)), [])
+    }
+
+    @Test func writesEachInstanceChangeWithLabelsBesideTag() throws {
+        let changes: [InstanceEvent.Change] = [
+            .frontmost(active: false), .hidden(hidden: true), .started(identifier: nil, name: "Finder", url: nil), .status(status: .unresponsive(thread: .sleeping, source: .accessibility)),
+            .status(status: .launching), .prompting(container: 4, kind: .dialog, title: "Save", text: ["Save changes?"], answers: [], default: 7, cancel: 8, close: nil, secure: nil, activation: nil),
+            .announced(text: "Exported", priority: .high)
         ]
-        let decoder = JSONDecoder()
-        expectNoDifference(try frames.map { try decoder.decode(JSONValue.self, from: $0) }, try expected.map { try decoder.decode(JSONValue.self, from: Data($0.utf8)) })
+        expectNoDifference(
+            try written(changes),
+            #"[{"_tag":"frontmost","active":false},{"_tag":"hidden","hidden":true},{"_tag":"started","name":"Finder"},{"_tag":"status","status":{"_tag":"unresponsive","source":"accessibility","thread":"sleeping"}},{"_tag":"status","status":{"_tag":"launching"}},{"_tag":"prompting","answers":[],"cancel":8,"container":4,"default":7,"kind":"dialog","text":["Save changes?"],"title":"Save"},{"_tag":"announced","priority":"high","text":"Exported"}]"#
+        )
     }
 
     @Test(.temporaryDirectory) func encodesAllInstanceEventChangesIncludingPriorities() throws {
@@ -328,6 +274,63 @@ struct ProtocolTests {
         expectNoDifference(fields["bundleIdentifier"], .string(bundleID))
         expectNoDifference(fields["date"], .string("2025-01-01T00:00:01.125Z"))
         expectNoDifference(fields["launched"], .string("2025-01-01T00:00:00.250Z"))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func writesSubscriptionItemsInWireOrderAndFinishesWithNull() async throws {
+        let transport = LineTransport()
+        async let serving: Void = { () async throws in
+            defer { transport.finishWriting() }
+            try await Server.serve(
+                reading: transport.lines, writing: transport.write, onDrop: { failure in Issue.record(failure) },
+                { (request: AutomationRequest) in
+                    switch request {
+                    case .subscribe:
+                        return .chunks(
+                            [[LoginSession(onConsole: true, locked: false, asleep: false, secureInput: true), LoginSession(onConsole: false, locked: true, asleep: false, secureInput: false)]].async)
+                    default:
+                        Issue.record("Expected a subscription, received \(request)")
+                        return .value(nil)
+                    }
+                })
+        }()
+        defer { transport.input.finish() }
+        let subscribe = #"{"jsonrpc":"2.0","id":"sub-1","method":"subscribe"}"#
+        let acknowledge = #"{"jsonrpc":"2.0","method":"@effect/rpc/Ack","params":{"requestId":"sub-1"}}"#
+        transport.input.yield(Data((subscribe + "\n").utf8))
+        let chunkFrame = try #require(await transport.written.first { _ in true }, "Expected a subscription chunk")
+        transport.input.yield(Data((acknowledge + "\n").utf8))
+        let completionFrame = try #require(await transport.written.first { _ in true }, "Expected the subscription to complete after acknowledgement")
+        transport.input.finish()
+        try await serving
+        let newline = UInt8(ascii: "\n")
+        let frames = [chunkFrame, completionFrame] + (await Array(transport.written))
+        frames.forEach { frame in #expect(frame.last == newline && !frame.dropLast().contains(newline)) }
+        let expected = [
+            #"""
+            {"jsonrpc":"2.0","id":"sub-1","chunk":true,"result":[
+              {"onConsole":true,"locked":false,"asleep":false,"secureInput":true},
+              {"onConsole":false,"locked":true,"asleep":false,"secureInput":false}
+            ]}
+            """#, #"{"jsonrpc":"2.0","id":"sub-1","result":null}"#
+        ]
+        let decoder = JSONDecoder()
+        expectNoDifference(try frames.map { try decoder.decode(JSONValue.self, from: $0) }, try expected.map { try decoder.decode(JSONValue.self, from: Data($0.utf8)) })
+    }
+
+    // --- [FAILURES]
+
+    @Test func preservesUndeliveredRouteFailuresInAttemptOrder() throws {
+        let attempts: [ActionStep.StepOutcome.Attempt] = [.init(route: .window, failure: .init(.covered(by: "Dock"))), .init(route: .focused, failure: .init(.refused))]
+        let error = AutomationError(.undelivered(routes: attempts))
+        expectNoDifference((error as NSError).userInfo[NSMultipleUnderlyingErrorsKey] as? [AutomationError], attempts.map(\.failure))
+        let expected: JSONValue = .object([
+            "_tag": .string("AutomationError"), "reason": .string("undelivered"), "values": .array([.string("window covered Dock, focused refused")]),
+            "message": .string("undelivered window covered Dock, focused refused")
+        ])
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        expectNoDifference(try decoder.decode(JSONValue.self, from: encoder.encode(error)), expected)
+        expectNoDifference(try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: error))), expected)
     }
 
     @Test func encodesAutomationErrorsApplicationsFailuresAndSearchErrorsToProtocolContract() throws {

@@ -19,8 +19,6 @@ public enum MinimumTextHeight: Hashable, Sendable {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 private struct RecognitionRegion: Decodable {
     let x: Double
     let y: Double

@@ -20,7 +20,7 @@ internal import System
 internal import Tagged
 internal import WindowServer
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 let sessionNotifications: [NSAccessibility.Notification] = [
     .focusedWindowChanged, .mainWindowChanged, .windowCreated, .windowMoved, .windowResized, .windowMiniaturized, .windowDeminiaturized, .focusedUIElementChanged, .valueChanged,
@@ -41,7 +41,7 @@ let windowSelectionNotifications: Set<NSAccessibility.Notification> = [.mainWind
 let menuVisibilityNotifications: Set<NSAccessibility.Notification> = [.menuOpened, .menuClosed]
 let movingNotifications: Set<NSAccessibility.Notification> = [.windowMoved, .windowResized, .moved, .resized]
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SessionPolicy: Sendable {
     public enum AccessibilityScope: Sendable {
@@ -68,11 +68,7 @@ public struct SessionPolicy: Sendable {
     public init() {}
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public actor ApplicationSession {
-    // --- [TYPES]
-
     enum ObservationMode: String, Decodable, Sendable {
         case passive
         case active
@@ -177,11 +173,7 @@ public actor ApplicationSession {
         }
     }
 
-    // --- [CONSTANTS]
-
     @TaskLocal static var stepping = false
-
-    // --- [PROPERTIES]
 
     nonisolated let instance: RunningApplication
     let connection: ServerConnection
@@ -193,7 +185,6 @@ public actor ApplicationSession {
     nonisolated let foregroundGrant: ForegroundGrant
     nonisolated let dictionaries: ScriptingDictionaries
     public nonisolated let build: String?
-    public nonisolated var identity: ApplicationIdentity { ApplicationIdentity(instance.process) }
     public internal(set) var language: Locale.Language
     let applicationElement: AXUIElement
     let serial: ProcessSerial?
@@ -238,10 +229,6 @@ public actor ApplicationSession {
     public internal(set) var state: InstanceState
     var openCommandDocuments: OrderedSet<URL> = []
 
-    public nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
-
-    // --- [INITIALIZATION]
-
     init(_ instance: RunningApplication, connection: ServerConnection, tables: URL, policy: SessionPolicy, foregroundGrant: ForegroundGrant, dictionaries: ScriptingDictionaries) {
         (self.instance, self.connection, self.policy, self.foregroundGrant, self.dictionaries) = (instance, connection, policy, foregroundGrant, dictionaries)
         let bundle: Bundle? = instance.bundleURL.flatMap(Bundle.init(url:))
@@ -258,7 +245,9 @@ public actor ApplicationSession {
         handleStore = HandleStore(instance.process, tables: tables)
     }
 
-    // --- [STREAMS]
+    public nonisolated var identity: ApplicationIdentity { ApplicationIdentity(instance.process) }
+
+    public nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
     func messages() -> AsyncStream<Message> {
         let replayed: [Message?] = [
@@ -293,8 +282,6 @@ public actor ApplicationSession {
 
 extension ApplicationSession {
     struct HandleStore: ~Copyable {
-        // --- [PROPERTIES]
-
         let tableFile: (url: URL, handle: Result<FileDescriptor, AutomationError>)
         private(set) var locators: OrderedSet<Locator>
         private(set) var table: [AXUIElement: AccessibilityElement.ID] = [:]
@@ -309,8 +296,6 @@ extension ApplicationSession {
         var controls: [Int: (control: Control, container: Int)] = [:]
         var optionOwners: [Int: (control: Int, container: Int)] = [:]
         var lists: [Int: Int] = [:]
-
-        // --- [LIFECYCLE]
 
         init(_ process: ProcessInstance, tables: URL) {
             let url: URL = tables.appending(component: process.rawValue)
@@ -381,7 +366,11 @@ extension ApplicationSession {
             }
         }
 
-        // --- [LOOKUP]
+        func element(_ ref: Int) -> AXUIElement? { located[ref].flatMap { id in handles[id] } }
+
+        func locator(_ ref: Int) -> Locator? { locators.indices.contains(ref) ? locators[ref] : nil }
+
+        // --- [REFERENCES]
 
         var liveHandleIDs: some Collection<AccessibilityElement.ID> { liveSlots.keys }
 
@@ -410,9 +399,5 @@ extension ApplicationSession {
                 }
             }
         }
-
-        func element(_ ref: Int) -> AXUIElement? { located[ref].flatMap { id in handles[id] } }
-
-        func locator(_ ref: Int) -> Locator? { locators.indices.contains(ref) ? locators[ref] : nil }
     }
 }

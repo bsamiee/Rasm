@@ -4,12 +4,27 @@ package import Files
 package import Foundation
 package import System
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package enum UnixSocket: Sendable {
     package struct Client: ~Copyable, Sendable {
-        private let socket: OwnedFileDescriptor
+        private enum Chunk {
+            case partial(Data)
+            case complete(Data, remaining: Data)
+            case end
+            case failure(Errno)
+
+            var lineBytes: Data? {
+                switch self {
+                case .partial(let bytes), .complete(let bytes, _): bytes
+                case .end, .failure: nil
+                }
+            }
+        }
+
         private static let delimiter = UInt8(ascii: "\n")
+
+        private let socket: OwnedFileDescriptor
         private var unread = Data()
 
         fileprivate init(_ socket: consuming OwnedFileDescriptor) { self.socket = socket }
@@ -41,20 +56,6 @@ package enum UnixSocket: Sendable {
 
         private static func perform<Value: Sendable>(_ operation: @escaping @Sendable () -> Value) async -> Value {
             await withCheckedContinuation { reply in DispatchQueue.global().async { reply.resume(returning: operation()) } }
-        }
-
-        private enum Chunk {
-            case partial(Data)
-            case complete(Data, remaining: Data)
-            case end
-            case failure(Errno)
-
-            var lineBytes: Data? {
-                switch self {
-                case .partial(let bytes), .complete(let bytes, _): bytes
-                case .end, .failure: nil
-                }
-            }
         }
 
         private static func receive(from descriptor: FileDescriptor) -> Chunk {

@@ -12,7 +12,7 @@ internal import Testing
 
 internal import struct os.OSLogType
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct JSONLogHandlerTests {
     private static let disabled: @Sendable (String?, String) -> UnifiedLogSink = { _, _ in

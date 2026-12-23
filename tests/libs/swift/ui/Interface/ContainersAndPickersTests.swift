@@ -8,9 +8,12 @@ internal import Testing
 
 @testable internal import Interface
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct ContainersAndPickersTests {
+
+    // --- [CONTAINERS]
+
     @MainActor @Test func fittedScrollHeightIncludesAccessoriesAndCapsLongContent() {
         let content = ScrollView { Color.clear.frame(width: 120, height: 88) }
         let panel = content.safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: 16) }.safeAreaBar(edge: .bottom, spacing: 0) { Color.clear.frame(height: 20) }
@@ -18,74 +21,6 @@ struct ContainersAndPickersTests {
         expectNoDifference(renderer.host(content.fittedScrollHeight(maxHeight: 960)).bounds.height, 88)
         expectNoDifference(renderer.host(panel.fittedScrollHeight(maxHeight: 960)).bounds.height, 124)
         expectNoDifference(renderer.host(panel.fittedScrollHeight(maxHeight: 100)).bounds.height, 100)
-    }
-
-    @MainActor @Test func dateControlCalendarMathAndRangeSelectionAreDeterministic() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .gmt
-        calendar.locale = .testPOSIX
-        calendar.firstWeekday = 2
-
-        let jan2025 = CalendarMonth(year: 2025, month: 1)
-        let dec2024 = jan2025.stepping(byMonths: -1, in: calendar)
-        let feb2025 = jan2025.stepping(byMonths: 1, in: calendar)
-        expectNoDifference(dec2024, CalendarMonth(year: 2024, month: 12))
-        expectNoDifference(feb2025, CalendarMonth(year: 2025, month: 2))
-
-        let firstDay = jan2025.firstDate(in: calendar)
-        let tenthDay = try #require(calendar.date(byAdding: .day, value: 9, to: firstDay))
-        let fifteenthDay = try #require(calendar.date(byAdding: .day, value: 14, to: firstDay))
-        let weeks = jan2025.weeks(in: calendar, referenceToday: firstDay, bounds: firstDay...fifteenthDay)
-
-        #expect(!weeks.isEmpty)
-        #expect(weeks.allSatisfy { week in week.count == 7 })
-        let allDays = weeks.flatMap(\.self)
-        #expect(allDays.contains { cell in cell.isToday && cell.isInDisplayedMonth })
-        #expect(allDays.contains { cell in !cell.isSelectable })
-
-        let firstTap = DateSelectionMath.applyRangeTap(fifteenthDay, anchor: nil, calendar: calendar)
-        expectNoDifference(firstTap.nextAnchor, calendar.startOfDay(for: fifteenthDay))
-        let secondTap = DateSelectionMath.applyRangeTap(firstDay, anchor: firstTap.nextAnchor, calendar: calendar)
-        expectNoDifference(secondTap.nextAnchor, nil)
-        expectNoDifference(secondTap.range.lowerBound, calendar.startOfDay(for: firstDay))
-        expectNoDifference(secondTap.range.upperBound, calendar.startOfDay(for: fifteenthDay))
-
-        expectNoDifference(DateSelectionMath.dayPosition(of: firstDay, in: secondTap.range, calendar: calendar), .rangeStart)
-        expectNoDifference(DateSelectionMath.dayPosition(of: tenthDay, in: secondTap.range, calendar: calendar), .rangeMiddle)
-        expectNoDifference(DateSelectionMath.dayPosition(of: fifteenthDay, in: secondTap.range, calendar: calendar), .rangeEnd)
-        expectNoDifference(DateSelectionMath.dayPosition(of: dec2024.firstDate(in: calendar), in: secondTap.range, calendar: calendar), .unselected)
-    }
-
-    @MainActor @Test func optionSelectionEnforcesSingleOptionalAndLimitedMultipleInvariants() {
-        var singleValue = "a"
-        let single = OptionSelection.single(Binding(get: { singleValue }, set: { updated in singleValue = updated }))
-        #expect(!single.allowsMultiple && !single.allowsEmpty)
-        single.toggle("b")
-        expectNoDifference(singleValue, "b")
-        single.clear()
-        expectNoDifference(singleValue, "b")
-
-        var optionalValue: String?
-        let optional = OptionSelection.optional(Binding(get: { optionalValue }, set: { updated in optionalValue = updated }))
-        #expect(optional.allowsEmpty)
-        optional.toggle("a")
-        expectNoDifference(optionalValue, "a")
-        optional.toggle("a")
-        expectNoDifference(optionalValue, nil)
-
-        var multiValue: Set<String> = ["a"]
-        let multi = OptionSelection.multiple(Binding(get: { multiValue }, set: { updated in multiValue = updated }), limit: 2)
-        #expect(multi.allowsMultiple)
-        expectNoDifference(multi.selectionLimit, 2)
-        multi.toggle("b")
-        expectNoDifference(multiValue, ["a", "b"])
-        #expect(!multi.canSelect("c"))
-        multi.toggle("c")
-        expectNoDifference(multiValue, ["a", "b"])
-        multi.toggle("a")
-        expectNoDifference(multiValue, ["b"])
-        multi.clear()
-        #expect(multiValue.isEmpty)
     }
 
     @MainActor @Test func navigationCheckpointIsolatesTypesStacksHandlersAndRespectsLocks() throws {
@@ -190,6 +125,76 @@ struct ContainersAndPickersTests {
             expectNoDifference(seen, [expected])
             expectNoDifference(current, expected)
         }
+    }
+
+    // --- [PICKERS]
+
+    @MainActor @Test func dateControlCalendarMathAndRangeSelectionAreDeterministic() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        calendar.locale = .testPOSIX
+        calendar.firstWeekday = 2
+
+        let jan2025 = CalendarMonth(year: 2025, month: 1)
+        let dec2024 = jan2025.stepping(byMonths: -1, in: calendar)
+        let feb2025 = jan2025.stepping(byMonths: 1, in: calendar)
+        expectNoDifference(dec2024, CalendarMonth(year: 2024, month: 12))
+        expectNoDifference(feb2025, CalendarMonth(year: 2025, month: 2))
+
+        let firstDay = jan2025.firstDate(in: calendar)
+        let tenthDay = try #require(calendar.date(byAdding: .day, value: 9, to: firstDay))
+        let fifteenthDay = try #require(calendar.date(byAdding: .day, value: 14, to: firstDay))
+        let weeks = jan2025.weeks(in: calendar, referenceToday: firstDay, bounds: firstDay...fifteenthDay)
+
+        #expect(!weeks.isEmpty)
+        #expect(weeks.allSatisfy { week in week.count == 7 })
+        let allDays = weeks.flatMap(\.self)
+        #expect(allDays.contains { cell in cell.isToday && cell.isInDisplayedMonth })
+        #expect(allDays.contains { cell in !cell.isSelectable })
+
+        let firstTap = DateSelectionMath.applyRangeTap(fifteenthDay, anchor: nil, calendar: calendar)
+        expectNoDifference(firstTap.nextAnchor, calendar.startOfDay(for: fifteenthDay))
+        let secondTap = DateSelectionMath.applyRangeTap(firstDay, anchor: firstTap.nextAnchor, calendar: calendar)
+        expectNoDifference(secondTap.nextAnchor, nil)
+        expectNoDifference(secondTap.range.lowerBound, calendar.startOfDay(for: firstDay))
+        expectNoDifference(secondTap.range.upperBound, calendar.startOfDay(for: fifteenthDay))
+
+        expectNoDifference(DateSelectionMath.dayPosition(of: firstDay, in: secondTap.range, calendar: calendar), .rangeStart)
+        expectNoDifference(DateSelectionMath.dayPosition(of: tenthDay, in: secondTap.range, calendar: calendar), .rangeMiddle)
+        expectNoDifference(DateSelectionMath.dayPosition(of: fifteenthDay, in: secondTap.range, calendar: calendar), .rangeEnd)
+        expectNoDifference(DateSelectionMath.dayPosition(of: dec2024.firstDate(in: calendar), in: secondTap.range, calendar: calendar), .unselected)
+    }
+
+    @MainActor @Test func optionSelectionEnforcesSingleOptionalAndLimitedMultipleInvariants() {
+        var singleValue = "a"
+        let single = OptionSelection.single(Binding(get: { singleValue }, set: { updated in singleValue = updated }))
+        #expect(!single.allowsMultiple && !single.allowsEmpty)
+        single.toggle("b")
+        expectNoDifference(singleValue, "b")
+        single.clear()
+        expectNoDifference(singleValue, "b")
+
+        var optionalValue: String?
+        let optional = OptionSelection.optional(Binding(get: { optionalValue }, set: { updated in optionalValue = updated }))
+        #expect(optional.allowsEmpty)
+        optional.toggle("a")
+        expectNoDifference(optionalValue, "a")
+        optional.toggle("a")
+        expectNoDifference(optionalValue, nil)
+
+        var multiValue: Set<String> = ["a"]
+        let multi = OptionSelection.multiple(Binding(get: { multiValue }, set: { updated in multiValue = updated }), limit: 2)
+        #expect(multi.allowsMultiple)
+        expectNoDifference(multi.selectionLimit, 2)
+        multi.toggle("b")
+        expectNoDifference(multiValue, ["a", "b"])
+        #expect(!multi.canSelect("c"))
+        multi.toggle("c")
+        expectNoDifference(multiValue, ["a", "b"])
+        multi.toggle("a")
+        expectNoDifference(multiValue, ["b"])
+        multi.clear()
+        #expect(multiValue.isEmpty)
     }
 
     @Test func colorSwatchSRGBEncoding() {

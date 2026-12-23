@@ -9,27 +9,42 @@ internal import Testing
 internal import VisionRecognition
 internal import os
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-private struct WireErrorEnvelope: Decodable {
-    let error: WireError
-
-    private enum CodingKeys: String, CodingKey { case error = "$error" }
+private func recognize<Response: Decodable>(_ image: CGImage, options: String, invoke: (CGImage, UnsafePointer<UInt8>, Int, UnsafeMutablePointer<CFString?>) -> RecognitionStatus) throws -> Response {
+    var result: CFString?
+    let bytes = Array(options.utf8) + [0xFF]
+    try bytes.withUnsafeBufferPointer { storage in
+        let pointer = try unsafe #require(storage.baseAddress)
+        let status = unsafe invoke(image, pointer, storage.count - 1, &result)
+        expectNoDifference(status, .ready)
+    }
+    let json = try #require(result) as String
+    return try JSONDecoder().decode(Response.self, from: Data(json.utf8))
 }
 
-private struct WireError: Decodable {
-    let tag: String
-    let reason: String
+// --- [FIXTURES] ------------------------------------------------------------------------
 
+private struct WireError: Decodable {
     private enum CodingKeys: String, CodingKey {
         case tag = "_tag"
         case reason
     }
+
+    let tag: String
+    let reason: String
+}
+
+private struct WireErrorEnvelope: Decodable {
+    private enum CodingKeys: String, CodingKey { case error = "$error" }
+
+    let error: WireError
 }
 
 private struct DocumentResult: Decodable {
     struct Container: Decodable {
         struct Text: Decodable { let transcript: String }
+
         let text: Text
     }
 
@@ -37,8 +52,6 @@ private struct DocumentResult: Decodable {
 }
 
 private struct Transcript: Decodable { let text: String }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func renderTextImage(_ text: String, height: Int = 160) throws -> CGImage {
     let width = 640
@@ -58,19 +71,7 @@ private func renderTextImage(_ text: String, height: Int = 160) throws -> CGImag
     return try #require(context.makeImage())
 }
 
-private func recognize<Response: Decodable>(_ image: CGImage, options: String, invoke: (CGImage, UnsafePointer<UInt8>, Int, UnsafeMutablePointer<CFString?>) -> RecognitionStatus) throws -> Response {
-    var result: CFString?
-    let bytes = Array(options.utf8) + [0xFF]
-    try bytes.withUnsafeBufferPointer { storage in
-        let pointer = try unsafe #require(storage.baseAddress)
-        let status = unsafe invoke(image, pointer, storage.count - 1, &result)
-        expectNoDifference(status, .ready)
-    }
-    let json = try #require(result) as String
-    return try JSONDecoder().decode(Response.self, from: Data(json.utf8))
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct DarwinExportsTests {
     @Test(arguments: [(UInt64.zero, IntegerRepresentation.signed), (42, .signed), (UInt64(Int64.max) + 1, .unsigned), (.max, .unsigned)]) func cfNumberUInt64PreservesBounds(

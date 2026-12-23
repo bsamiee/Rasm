@@ -3,7 +3,9 @@ internal import Color
 internal import Foundation
 internal import SwiftUI
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [HOSTING]
 
 struct OverlayEntryHostView: View {
     @Environment(\.windowObserver) private var windowObserver
@@ -87,6 +89,8 @@ struct OverlayEscapeCue: ViewModifier {
         }
     }
 }
+
+// --- [CARDS]
 
 private struct DialogCard<BodyContent: View, Actions: View>: View {
     @Environment(\.theme) private var theme

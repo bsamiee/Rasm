@@ -8,7 +8,7 @@ import Testing
 
 @testable import Applications
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct KeychainAndQuarantineTests {
     @Test func keychainItemAttributesAndOptionsBuildDataProtectionAndFileBasedQueries() throws {

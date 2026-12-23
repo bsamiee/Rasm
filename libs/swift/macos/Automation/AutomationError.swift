@@ -26,16 +26,7 @@ public struct NearestContainer: Codable, CustomStringConvertible, Hashable, Send
     public var description: String { title ?? kind.rawValue }
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
 @ErrorStorage public struct AutomationError: DomainError, Equatable {
-    public var underlyingErrors: [any Error] {
-        switch reason {
-        case .undelivered(let routes): routes.map(\.failure)
-        default: reason.underlyingErrors
-        }
-    }
-
     @CasePathable @ErrorReason public enum Reason: Equatable {
         case privacy(PrivacyError)
         case alreadyRunning
@@ -114,9 +105,14 @@ public struct NearestContainer: Codable, CustomStringConvertible, Hashable, Send
             }
         }
     }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    public var underlyingErrors: [any Error] {
+        switch reason {
+        case .undelivered(let routes): routes.map(\.failure)
+        default: reason.underlyingErrors
+        }
+    }
+}
 
 extension AutomationError.Reason {
     public init(_ error: PrivacyError) { self = .privacy(error) }

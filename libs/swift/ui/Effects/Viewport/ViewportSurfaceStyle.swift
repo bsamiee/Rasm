@@ -4,7 +4,7 @@ public import Rendering
 internal import ShadingLayout
 internal import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ViewportSurfaceStyle: Sendable {
     public enum Print: Sendable {

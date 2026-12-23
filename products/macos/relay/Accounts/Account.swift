@@ -40,38 +40,6 @@ nonisolated enum Provider: String, CaseIterable, Codable, ErrorFactFormattable, 
     }
 }
 
-@CasePathable nonisolated enum SignInCause: Codable, Equatable, Sendable {
-    case missing
-    case ended
-    case expired(Date)
-    case otherAccount
-}
-
-@CasePathable enum AccountOperation: Equatable, Sendable {
-    case refresh
-    case activate
-    case signIn
-    case remove
-
-    var name: StaticString {
-        switch self {
-        case .refresh: "Refreshing usage"
-        case .activate: "Switching account"
-        case .signIn: "Signing in"
-        case .remove: "Removing account"
-        }
-    }
-
-    var level: Logger.Level {
-        switch self {
-        case .refresh: .debug
-        case .activate, .signIn, .remove: .notice
-        }
-    }
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 nonisolated struct AccountIdentity: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey { case accountID, organizationID, email, plan, workspaceName }
 
@@ -106,11 +74,11 @@ nonisolated struct AccountIdentity: Codable, Equatable, Sendable {
         (self.email, self.plan, self.workspaceName) = (Self.nonempty(email) ?? identity.email, Self.nonempty(plan) ?? identity.plan, Self.nonempty(workspaceName) ?? identity.workspaceName)
     }
 
+    private static func nonempty(_ value: String?) -> String? { value.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 } }
+
     func enrich(email: String?, plan: String?, workspaceName: String?) -> Self { Self(identity: self, email: email, plan: plan, workspaceName: workspaceName) }
 
     func isSameAccount(as other: Self) -> Bool { accountID == other.accountID && organizationID == other.organizationID }
-
-    private static func nonempty(_ value: String?) -> String? { value.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 } }
 }
 
 nonisolated struct Account: Codable, Identifiable, Sendable {
@@ -129,6 +97,20 @@ nonisolated struct Account: Codable, Identifiable, Sendable {
         }
     }
 
+    var personLabel: String { identity.email ?? "Account \(id.uuidString.suffix(8))" }
+
+    var workspaceLabel: String? { provider == .openAI ? identity.workspaceName ?? workspaceReference : nil }
+
+    private var workspaceReference: String? { identity.organizationID.map { "Workspace \($0.suffix(8))" } }
+
+    var displayName: String { [personLabel, workspaceLabel].compactMap(\.self).joined(separator: readingSeparator) }
+
+    var identifyingName: String { [displayName, identity.workspaceName == nil ? nil : workspaceReference].compactMap(\.self).joined(separator: readingSeparator) }
+
+    func metadata(_ fields: Logger.Metadata = [:]) -> Logger.Metadata {
+        provider.metadata(id, fields.merging(identity.email.map { email in ["email": "\(email, privacy: .private)"] } ?? [:]) { stated, _ in stated })
+    }
+
     func encode(to encoder: any Encoder) throws(EncodingError) {
         try EncodingError.converting(self, at: encoder.codingPath) {
             var fields = encoder.container(keyedBy: CodingKeys.self)
@@ -137,20 +119,36 @@ nonisolated struct Account: Codable, Identifiable, Sendable {
             try identity.encode(to: encoder)
         }
     }
+}
 
-    var personLabel: String { identity.email ?? "Account \(id.uuidString.suffix(8))" }
+@CasePathable enum AccountOperation: Equatable, Sendable {
+    case refresh
+    case activate
+    case signIn
+    case remove
 
-    var workspaceLabel: String? { provider == .openAI ? identity.workspaceName ?? workspaceReference : nil }
-
-    var displayName: String { [personLabel, workspaceLabel].compactMap(\.self).joined(separator: readingSeparator) }
-
-    private var workspaceReference: String? { identity.organizationID.map { "Workspace \($0.suffix(8))" } }
-
-    var identifyingName: String { [displayName, identity.workspaceName == nil ? nil : workspaceReference].compactMap(\.self).joined(separator: readingSeparator) }
-
-    func metadata(_ fields: Logger.Metadata = [:]) -> Logger.Metadata {
-        provider.metadata(id, fields.merging(identity.email.map { email in ["email": "\(email, privacy: .private)"] } ?? [:]) { stated, _ in stated })
+    var name: StaticString {
+        switch self {
+        case .refresh: "Refreshing usage"
+        case .activate: "Switching account"
+        case .signIn: "Signing in"
+        case .remove: "Removing account"
+        }
     }
+
+    var level: Logger.Level {
+        switch self {
+        case .refresh: .debug
+        case .activate, .signIn, .remove: .notice
+        }
+    }
+}
+
+@CasePathable nonisolated enum SignInCause: Codable, Equatable, Sendable {
+    case missing
+    case ended
+    case expired(Date)
+    case otherAccount
 }
 
 @CasePathable enum AuthenticationRefusal: Sendable {
@@ -170,8 +168,6 @@ struct AuthenticationPresentation: Sendable {
     let provider: Provider
     var phase: AuthenticationPhase
 }
-
-// --- [ERRORS] --------------------------------------------------------------------------
 
 @ErrorStorage nonisolated struct AccountError: ClassifyingError {
     @CasePathable @ErrorReason enum Reason {
@@ -269,13 +265,6 @@ nonisolated extension AccountError {
 
     init(lockErrors causes: AggregateError<FileError>) { self.init(.file(causes.remaining.isEmpty ? causes.first : FileError(.aggregate(causes)))) }
 
-    func releasing(_ release: Result<Void, Self>) -> Self {
-        switch release {
-        case .success: self
-        case .failure(let error): Self(.cleanup(operation: self, release: error))
-        }
-    }
-
     var cause: Self { reason[case: \.cleanup]?.operation.cause ?? self }
 
     var signIn: SignInCause? { cause.reason[case: \.signInRequired]?.1 }
@@ -290,6 +279,13 @@ nonisolated extension AccountError {
         case .process(let failure): failure.reason.is(\.timedOut)
         case .rpc(let failure): failure.reason.is(\.timedOut) || isInternalRefusal
         default: false
+        }
+    }
+
+    func releasing(_ release: Result<Void, Self>) -> Self {
+        switch release {
+        case .success: self
+        case .failure(let error): Self(.cleanup(operation: self, release: error))
         }
     }
 }

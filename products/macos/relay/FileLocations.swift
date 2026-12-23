@@ -4,7 +4,7 @@ internal import Foundation
 internal import Subprocess
 internal import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 nonisolated struct FileLocations: Sendable {
     let home: URL

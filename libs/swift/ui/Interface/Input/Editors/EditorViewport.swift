@@ -2,11 +2,9 @@ internal import AppKit
 internal import Foundation
 internal import SwiftUI
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor final class EditorTextView: NSTextView {
-    // --- [STATE]
-
     var onFragmentLayout: (@MainActor (NSTextRange) -> Void)?
     var onViewportLayout: (@MainActor () -> Void)?
     var currentLineColor: NSColor?
@@ -16,10 +14,11 @@ internal import SwiftUI
     var onLineCommand: (@MainActor (CodeEditingCommand) -> Bool)?
     var openLink: (@MainActor (Int) -> Bool)?
     weak var documentUndoManager: UndoManager?
-    override var undoManager: UndoManager? { documentUndoManager ?? super.undoManager }
     private(set) var isHandlingInput = false
 
-    // --- [DRAWING]
+    override var undoManager: UndoManager? { documentUndoManager ?? super.undoManager }
+
+    // --- [RENDERING]
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
@@ -56,6 +55,21 @@ internal import SwiftUI
             }
         default: break
         }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onViewportLayout?()
+    }
+
+    override func textViewportLayoutController(_ controller: NSTextViewportLayoutController, configureRenderingSurfaceFor fragment: NSTextLayoutFragment) {
+        onFragmentLayout?(fragment.rangeInElement)
+        super.textViewportLayoutController(controller, configureRenderingSurfaceFor: fragment)
+    }
+
+    override func textViewportLayoutControllerDidLayout(_ controller: NSTextViewportLayoutController) {
+        super.textViewportLayoutControllerDidLayout(controller)
+        onViewportLayout?()
     }
 
     // --- [INPUT]
@@ -125,23 +139,6 @@ internal import SwiftUI
         default: super.keyDown(with: event)
         }
     }
-
-    // --- [VIEWPORT]
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        onViewportLayout?()
-    }
-
-    override func textViewportLayoutController(_ controller: NSTextViewportLayoutController, configureRenderingSurfaceFor fragment: NSTextLayoutFragment) {
-        onFragmentLayout?(fragment.rangeInElement)
-        super.textViewportLayoutController(controller, configureRenderingSurfaceFor: fragment)
-    }
-
-    override func textViewportLayoutControllerDidLayout(_ controller: NSTextViewportLayoutController) {
-        super.textViewportLayoutControllerDidLayout(controller)
-        onViewportLayout?()
-    }
 }
 
 @MainActor final class EditorViewport: NSScrollView {
@@ -173,8 +170,6 @@ internal import SwiftUI
     private var isSettling = false
     private var gutterWidth: CGFloat = 0
 
-    var scrollOrigin: CGPoint { restoreOrigin ?? contentView.bounds.origin }
-
     init(textContainer: NSTextContainer) {
         self.textContainer = textContainer
         textView = EditorTextView(frame: .zero, textContainer: textContainer)
@@ -204,6 +199,10 @@ internal import SwiftUI
         default: break
         }
     }
+
+    var scrollOrigin: CGPoint { restoreOrigin ?? contentView.bounds.origin }
+
+    // --- [LAYOUT]
 
     override func tile() {
         super.tile()
@@ -247,6 +246,8 @@ internal import SwiftUI
         (wrapping && usable > 0 && textView.frame.width != viewport ? textView : nil)?.setFrameSize(CGSize(width: viewport, height: textView.frame.height))
         (textContainer.size.width == width ? nil : textContainer)?.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
     }
+
+    // --- [SCROLLING]
 
     func restoreScroll(to origin: CGPoint?) {
         restoreOrigin = origin

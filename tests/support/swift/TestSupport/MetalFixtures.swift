@@ -2,6 +2,8 @@ internal import ImagingLayout
 package import Metal
 package import Testing
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 package enum TextureFixtureError: Error {
     case extent(width: Int, height: Int, limit: Int)
     case allocation(width: Int, height: Int, format: MTLPixelFormat, usage: MTLTextureUsage, storageMode: MTLStorageMode)
@@ -12,6 +14,39 @@ package enum TextureFixtureError: Error {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+private func texelByteCount<Pixel: ConvertibleFromBytes>(_ type: Pixel.Type, format: MTLPixelFormat) throws(TextureFixtureError) -> Int {
+    let layout = PixelLayout(format: format, options: [])
+    let block = layout.block
+
+    func matches<Scalar: SIMDScalar>(_ scalar: Scalar.Type) -> Bool {
+        switch layout.channels {
+        case 1: type == scalar
+        case 2: type == SIMD2<Scalar>.self
+        case 3: type == InlineArray<3, Scalar>.self
+        case 4: type == SIMD4<Scalar>.self
+        default: false
+        }
+    }
+
+    let matchesLayout =
+        switch layout.component {
+        case .uchar: matches(UInt8.self)
+        case .char: matches(Int8.self)
+        case .ushort: matches(UInt16.self)
+        case .short: matches(Int16.self)
+        case .uint: matches(UInt32.self)
+        case .int: matches(Int32.self)
+        case .half: matches(Float16.self)
+        case .float: matches(Float.self)
+        case .none: type == UInt16.self || type == UInt32.self || type == UInt64.self
+        default: false
+        }
+    return switch (block.width, block.height, matchesLayout) {
+    case (1, 1, true) where block.bytes == MemoryLayout<Pixel>.size && block.bytes == MemoryLayout<Pixel>.stride: block.bytes
+    default: throw .pixelType(format: format, requested: type)
+    }
+}
 
 extension MTLDevice {
     package func makeTexture(
@@ -116,38 +151,5 @@ extension Collection where Element == any MTLBinding {
             }
         case nil: ()
         }
-    }
-}
-
-private func texelByteCount<Pixel: ConvertibleFromBytes>(_ type: Pixel.Type, format: MTLPixelFormat) throws(TextureFixtureError) -> Int {
-    let layout = PixelLayout(format: format, options: [])
-    let block = layout.block
-
-    func matches<Scalar: SIMDScalar>(_ scalar: Scalar.Type) -> Bool {
-        switch layout.channels {
-        case 1: type == scalar
-        case 2: type == SIMD2<Scalar>.self
-        case 3: type == InlineArray<3, Scalar>.self
-        case 4: type == SIMD4<Scalar>.self
-        default: false
-        }
-    }
-
-    let matchesLayout =
-        switch layout.component {
-        case .uchar: matches(UInt8.self)
-        case .char: matches(Int8.self)
-        case .ushort: matches(UInt16.self)
-        case .short: matches(Int16.self)
-        case .uint: matches(UInt32.self)
-        case .int: matches(Int32.self)
-        case .half: matches(Float16.self)
-        case .float: matches(Float.self)
-        case .none: type == UInt16.self || type == UInt32.self || type == UInt64.self
-        default: false
-        }
-    return switch (block.width, block.height, matchesLayout) {
-    case (1, 1, true) where block.bytes == MemoryLayout<Pixel>.size && block.bytes == MemoryLayout<Pixel>.stride: block.bytes
-    default: throw .pixelType(format: format, requested: type)
     }
 }

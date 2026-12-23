@@ -4,7 +4,7 @@ internal import Rendering
 internal import SwiftUI
 internal import simd
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private let stone = (name: "stone", pattern: MaterialEffect.Pattern.stone(veinScale: 0.35, sharpness: 4, slabSize: SIMD2(0.6, 0.6), bookmatched: true, ground: .white, cloud: .gray, vein: .black))
 
@@ -52,8 +52,6 @@ private let worldMaps: KeyValuePairs<String, WorldTexture.Map> = ["color": .colo
 private let lighting = MaterialLighting(lights: [
     .init(direction: simd_normalize(SIMD3(0.5, 0.6, 1)), intensity: 1.2), .init(direction: simd_normalize(SIMD3(-0.6, -0.3, 0.8)), intensity: 0.6, color: .cyan)
 ])
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func backdrops(_ phase: Float) -> KeyValuePairs<String, BackgroundEffect> {
     let drift = SIMD2<Float>(0.05, -0.04) * (1 + phase)

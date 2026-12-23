@@ -30,8 +30,6 @@ extension Dictionary where Value == CGRect {
 }
 
 extension CGRect {
-    fileprivate func spanning(_ lower: CGFloat, _ upper: CGFloat) -> CGRect { CGRect(x: lower, y: minY, width: upper - lower, height: height) }
-
     fileprivate func resizing<Key>(
         _ anchor: Key, along direction: DisplayDirection, among frames: [Key: CGRect], to proposed: CGRect, in bounds: CGRect, tolerance: CGFloat, pinEnd: Bool?, sizing: (Key) -> AxisSolveRequest
     ) -> [Key: CGRect] {
@@ -80,6 +78,8 @@ extension CGRect {
             following.mapValues { neighbor in neighbor.frame.spanning(span.upper + neighbor.after, neighbor.frame.maxX).applying(back) }
         ) { $1 }.merging(coincident.mapValues { _ in current.spanning(span.lower, span.upper).applying(back) }) { $1 }
     }
+
+    fileprivate func spanning(_ lower: CGFloat, _ upper: CGFloat) -> CGRect { CGRect(x: lower, y: minY, width: upper - lower, height: height) }
 
     fileprivate func fittedSpan(origin: CGFloat, length: CGFloat, within bounds: CGRect) -> (lower: CGFloat, upper: CGFloat) {
         let start = min(max(origin, bounds.minX), bounds.maxX - length)

@@ -10,6 +10,18 @@ internal import MacOSSPI
 internal import Processes
 internal import Synchronization
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+extension CGEventField {
+    package static let windowNumber = Self(rawValue: 51)
+    package static let compoundSubtype = Self(rawValue: 83)
+}
+
+extension CGEventType {
+    package static let appKitDefined = Self(rawValue: UInt32(NSEvent.EventType.appKitDefined.rawValue))
+    package static let dockControl = Self(rawValue: 30)
+}
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 package enum WindowOrderPlacement: Int32, Hashable, Sendable {
@@ -66,11 +78,6 @@ public enum WindowServerEvent: Hashable, Sendable {
     case secureInputChanged(enabled: Bool)
 }
 
-public enum SpaceLayout: Equatable, Sendable {
-    case separate
-    case shared(primary: UUID?)
-}
-
 extension WindowServerEvent {
     fileprivate static func decoded(_ notification: WindowServerNotification, _ payload: RawSpan) -> Self? {
         let window = payload.loadUnaligned(fromByteOffset: 0, as: CGWindowID.self)
@@ -99,35 +106,22 @@ extension WindowServerEvent {
     }
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-extension CGEventField {
-    package static let windowNumber = Self(rawValue: 51)
-    package static let compoundSubtype = Self(rawValue: 83)
+public enum SpaceLayout: Equatable, Sendable {
+    case separate
+    case shared(primary: UUID?)
 }
-
-extension CGEventType {
-    package static let appKitDefined = Self(rawValue: UInt32(NSEvent.EventType.appKitDefined.rawValue))
-    package static let dockControl = Self(rawValue: 30)
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 package struct ProcessSerial: Hashable, Sendable {
-    // --- [TYPES]
-
     package struct FrontOptions: OptionSet, Hashable, Sendable {
-        package let rawValue: UInt32
-
-        package init(rawValue: UInt32) { self.rawValue = rawValue }
-
         package static let allWindows = Self(rawValue: 1 << 8)
         package static let causedByUser = Self(rawValue: 1 << 9)
         package static let noWindows = Self(rawValue: 1 << 10)
         package static let dontUnhide = Self(rawValue: 1 << 11)
-    }
 
-    // --- [IDENTITY]
+        package let rawValue: UInt32
+
+        package init(rawValue: UInt32) { self.rawValue = rawValue }
+    }
 
     package let number: UInt64
 
@@ -148,6 +142,8 @@ package struct ProcessSerial: Hashable, Sendable {
         case (nil, _), (_, nil): nil
         }
     }
+
+    private func call(_ body: (UnsafePointer<ProcessSerialNumber>) -> CGError?) -> CGError { withUnsafePointer(to: psn) { psn in unsafe body(psn) } ?? .notImplemented }
 
     // --- [QUERIES]
 
@@ -174,6 +170,11 @@ package struct ProcessSerial: Hashable, Sendable {
         }
     }
 
+    private static func read(_ query: (inout ProcessSerialNumber) -> CGError?) throws(WindowServerError) -> Self? {
+        var psn = ProcessSerialNumber()
+        return try present(query(&psn) ?? .notImplemented, Self(psn))
+    }
+
     package func owner(connectionID: Int32? = nil) throws(WindowServerError) -> (process: pid_t, version: UInt32)? {
         let resolved = try SkyLightRegistry.connectionID(connectionID)
         var connection: Int32 = 0
@@ -186,6 +187,14 @@ package struct ProcessSerial: Hashable, Sendable {
         var (seconds, flags): (Double, SLSApplicationResponsiveness) = (0, [])
         try WindowServerError.check(unsafe call { psn in unsafe SLSEventAppUnresponsiveStatus?(resolved, psn, &seconds, &flags) })
         return flags.contains(.unresponsive) && seconds.isFinite ? .seconds(seconds) : nil
+    }
+
+    private static func present<Value>(_ status: CGError, _ value: Value) throws(WindowServerError) -> Value? {
+        switch status {
+        case .success: value
+        case .invalidContext: nil
+        case let failed: throw WindowServerError(failed)
+        }
     }
 
     // --- [MUTATIONS]
@@ -235,31 +244,12 @@ package struct ProcessSerial: Hashable, Sendable {
 
     private func post(_ record: UnsafeRawPointer) -> CGError { unsafe call { psn in unsafe SLPSPostEventRecordTo?(psn, record) } }
 
-    private func call(_ body: (UnsafePointer<ProcessSerialNumber>) -> CGError?) -> CGError { withUnsafePointer(to: psn) { psn in unsafe body(psn) } ?? .notImplemented }
-
     private static func eventRecord(kind: UInt8, _ fields: [(offset: Int, bytes: [UInt8])]) -> [UInt8] {
         ([(0x04, [0xF8]), (0x08, [kind])] + fields).reduce(into: [UInt8](repeating: 0, count: 0x100)) { record, field in
             record.replaceSubrange(field.offset..<field.offset + field.bytes.count, with: field.bytes)
         }
     }
-
-    // --- [DECODING]
-
-    private static func read(_ query: (inout ProcessSerialNumber) -> CGError?) throws(WindowServerError) -> Self? {
-        var psn = ProcessSerialNumber()
-        return try present(query(&psn) ?? .notImplemented, Self(psn))
-    }
-
-    private static func present<Value>(_ status: CGError, _ value: Value) throws(WindowServerError) -> Value? {
-        switch status {
-        case .success: value
-        case .invalidContext: nil
-        case let failed: throw WindowServerError(failed)
-        }
-    }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 package struct ServerTransport: Sendable {
     package var mainConnectionID: @Sendable () throws(WindowServerError) -> Int32 = { 1 }
@@ -286,123 +276,6 @@ package struct ServerTransport: Sendable {
     var spaceChanges: @Sendable () -> AsyncStream<Void> = { AsyncStream(unfolding: { nil }) }
     package var setCurrentSpace: @Sendable (Int32, UUID, UInt64) -> Bool = { _, _, _ in true }
     package var setSpacesVisible: @Sendable (Int32, [UInt64], Bool) -> Bool = { _, _, _ in true }
-}
-
-enum SkyLightRegistry {
-    // --- [CONNECTIONS]
-
-    static func connectionID(_ given: Int32? = nil) throws(WindowServerError) -> Int32 {
-        switch given ?? SLSMainConnectionID?() {
-        case nil: throw WindowServerError(.absent)
-        case 0: throw WindowServerError(.notOpen)
-        case let resolved?: resolved
-        }
-    }
-
-    static func ignoreCapture(_ ignored: Bool, of window: CGWindowID, on connection: Int32) -> CGError {
-        SLSSetWindowProperty?(connection, window, "IgnoreForScreencaptureWindowSelection" as CFString, ignored ? kCFBooleanTrue : kCFBooleanFalse) ?? .notImplemented
-    }
-
-    static func connectionIdentity(of connection: Int32) throws(WindowServerError) -> (process: pid_t, version: UInt32)? {
-        var (process, version): (pid_t, UInt32) = (0, 0)
-        return switch unsafe SLSConnectionGetPIDAndVersion?(connection, &process, &version) ?? .notImplemented {
-        case .success: (process, version)
-        case .invalidContext: nil
-        case let status: throw WindowServerError(status)
-        }
-    }
-
-    // --- [TRANSACTIONS]
-
-    static func region(_ bounds: CGRect) throws(WindowServerError) -> CGSRegion {
-        var region: Unmanaged<CGSRegion>?
-        let status = withUnsafePointer(to: bounds) { rect in unsafe CGSNewRegionWithRect?(rect, &region) } ?? .notImplemented
-        return switch (status, unsafe region?.takeRetainedValue()) {
-        case (.success, let created?): created
-        case (.success, nil): throw WindowServerError(CGError.failure)
-        case (let failed, _): throw WindowServerError(failed)
-        }
-    }
-
-    static func commit(_ operations: [WindowTransactionOperation], on connection: Int32, synchronous: Bool) throws(WindowServerError) {
-        let transaction: SLSTransaction =
-            switch unsafe SLSTransactionCreate?(connection)?.takeRetainedValue() {
-            case let created?: created
-            case nil: throw WindowServerError(CGError.notImplemented)
-            }
-        let staged = try operations.map { operation throws(WindowServerError) -> Void? in
-            switch operation {
-            case .alpha(let window, let alpha): SLSTransactionSetWindowAlpha?(transaction, window, alpha)
-            case .transform(let window, let transform, let flags): withUnsafePointer(to: transform) { matrix in unsafe SLSTransactionSetWindowTransform?(transaction, window, 0, flags, matrix) }
-            case .order(let window, let other, let placement): SLSTransactionOrderWindow?(transaction, window, placement.rawValue, other)
-            case .shape(let window, let bounds): try SLSTransactionSetWindowShape?(transaction, window, region(bounds))
-            case .cornerRadius(let window, let radius): SLSTransactionSetWindowCornerRadius?(transaction, window, radius)
-            case .level(let window, let level): SLSTransactionSetWindowLevel?(transaction, window, level)
-            }
-        }
-        let status = staged.contains { applied in applied == nil } ? CGError.notImplemented : SLSTransactionCommit?(transaction, synchronous ? 1 : 0) ?? .notImplemented
-        try WindowServerError.check(status)
-    }
-
-    // --- [NOTIFICATIONS]
-
-    private static let handlers = CallbackRegistry<(missionControl: @Sendable () -> Void, event: @Sendable (WindowServerEvent) -> Void)>()
-
-    private static let notify: @Sendable @convention(c) (UInt32, UnsafeRawPointer?, Int, UnsafeMutableRawPointer?, Int32) -> Void = { raw, data, length, context, _ in
-        let delivery: (@Sendable () -> Void)? =
-            switch (unsafe handlers[context], WindowServerNotification(rawValue: raw)) {
-            case (let handler?, .missionControlStateChanged?): handler.missionControl
-            case (let handler?, let notification?):
-                unsafe WindowServerEvent.decoded(notification, RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: data, count: data == nil ? 0 : max(0, length)))).map {
-                    (event: WindowServerEvent) -> @Sendable () -> Void in { handler.event(event) }
-                }
-            case (nil, _), (_, nil): nil
-            }
-        delivery?()
-    }
-
-    static func subscribe(
-        _ kinds: Set<WindowServerNotification>, on connection: Int32, _ handler: (missionControl: @Sendable () -> Void, event: @Sendable (WindowServerEvent) -> Void)
-    ) throws(WindowServerError) -> @Sendable () -> Void {
-        let operations: (register: SLSConnectionNotifyProcRegistration, remove: SLSConnectionNotifyProcRegistration) =
-            switch unsafe (SLSRegisterConnectionNotifyProc, SLSRemoveConnectionNotifyProc) {
-            case (let register?, let remove?): unsafe (register, remove)
-            case (nil, _), (_, nil): throw .init(.absent)
-            }
-        let registration = handlers.register(handler)
-        let ordered = kinds.sorted { lhs, rhs in lhs.rawValue < rhs.rawValue }
-        let refusal = ordered.enumerated().lazy.map { index, kind in (index, kind, unsafe operations.register(connection, notify, kind.rawValue, registration.context)) }.first { _, _, status in
-            status != .success
-        }
-        let installed = ordered.prefix(refusal?.0 ?? ordered.count)
-        let stop: @Sendable () -> Void = {
-            registration.cancel()
-            installed.forEach { kind in _ = unsafe operations.remove(connection, notify, kind.rawValue, registration.context) }
-        }
-        return try refusal.map { _, _, status throws(WindowServerError) -> @Sendable () -> Void in
-            stop()
-            throw .init(status)
-        } ?? stop
-    }
-
-    // --- [MISSION_CONTROL]
-
-    static func exposeShieldVisible(on connection: Int32) -> Bool {
-        let dock = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").map(\.processIdentifier))
-        let windowManager = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.WindowManager").map(\.processIdentifier))
-        let displays: [CGRect] =
-            switch Result(catching: { () throws(DesktopError) in try Display.ids(.online).map(CGDisplayBounds) }) {
-            case .success(let bounds): bounds
-            case .failure: []
-            }
-        return !(dock.isEmpty && windowManager.isEmpty)
-            && windows([], reading: [.title], on: connection)?.contains { record in
-                (windowManager.contains(record.ownerPID) && record.level == CGWindowLevelForKey(.utilityWindow) && !record.tags.contains(.hidden)
-                    && displays.contains { display in record.bounds.contains(display) })
-                    || (dock.contains(record.ownerPID) && record.level == CGWindowLevelForKey(.dockWindow) && record.alpha > 0
-                        && record.title.map(["ExposeShieldWindow", "Mission Control"].contains) == true)
-            } == true
-    }
 }
 
 extension ServerTransport {
@@ -468,16 +341,14 @@ private final class ServerTransaction: Sendable {
 }
 
 public final class ServerConnection: Sendable {
-    // --- [STATE]
-
-    @TaskLocal private static var activeTransactions: [ObjectIdentifier: ServerTransaction] = [:]
-
     private struct State {
         var observed: Set<CGWindowID> = []
         var submitted: Result<Set<CGWindowID>, WindowServerError> = .success([])
         var missionControl: Bool?
         var subscribers: [UUID: (stop: @Sendable () -> Void, continuation: AsyncStream<Result<WindowServerEvent, WindowServerError>>.Continuation)] = [:]
     }
+
+    @TaskLocal private static var activeTransactions: [ObjectIdentifier: ServerTransaction] = [:]
 
     let transport: ServerTransport
     package let workers: ProcessAXWorkerPool
@@ -487,14 +358,7 @@ public final class ServerConnection: Sendable {
     private let state = Mutex(State())
     private let queryConnection: Mutex<OwnedConnection>
     private let eventConnection: OwnedConnection
-
     package let sharedConnectionID: Int32
-
-    package var queryConnectionID: Int32 { queryConnection.withLock { connection in connection.id } }
-
-    package var eventConnectionID: Int32 { eventConnection.id }
-
-    // --- [LIFECYCLE]
 
     public convenience init() throws(WindowServerError) { try self.init(transport: .live) }
 
@@ -523,6 +387,10 @@ public final class ServerConnection: Sendable {
 
     // --- [CONNECTIONS]
 
+    package var queryConnectionID: Int32 { queryConnection.withLock { connection in connection.id } }
+
+    package var eventConnectionID: Int32 { eventConnection.id }
+
     package func withQueryConnection<Value, Failure: Error>(_ body: (Int32) throws(Failure) -> Value) throws(Failure) -> Value {
         try queryConnection.withLock { connection throws(Failure) in try body(connection.id) }
     }
@@ -530,6 +398,10 @@ public final class ServerConnection: Sendable {
     package func connectionIdentity(of connectionID: Int32? = nil) throws(WindowServerError) -> (process: pid_t, version: UInt32)? {
         try transport.connectionIdentity(connectionID ?? sharedConnectionID)
     }
+
+    package static func processDisplayName(of pid: pid_t) -> String? { NSRunningApplication(processIdentifier: pid)?.localizedName ?? ProcessInstance.name(of: pid) }
+
+    package func processDisplayName(of pid: pid_t) -> String? { withQueryConnection { queryID in transport.processDisplayName(pid, queryID) } }
 
     // --- [TRANSACTIONS]
 
@@ -657,10 +529,6 @@ public final class ServerConnection: Sendable {
 
     // --- [EVENTS]
 
-    package static func processDisplayName(of pid: pid_t) -> String? { NSRunningApplication(processIdentifier: pid)?.localizedName ?? ProcessInstance.name(of: pid) }
-
-    package func processDisplayName(of pid: pid_t) -> String? { withQueryConnection { queryID in transport.processDisplayName(pid, queryID) } }
-
     package func authenticateEvent(_ event: CGEvent, pid: pid_t, version: UInt32) -> Bool { transport.authenticateEvent(event, pid, version) }
 
     package func post(_ event: CGEvent, to pid: pid_t) { transport.postEvent(event, pid) }
@@ -668,4 +536,124 @@ public final class ServerConnection: Sendable {
     package func holdsHardwareButton(_ button: CGMouseButton) -> Bool { transport.hardwareButtonHeld(button) }
 
     package static func setEventWindowLocation(_ event: CGEvent, _ location: CGPoint) { _ = SLEventSetWindowLocation?(event, location) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+enum SkyLightRegistry {
+
+    // --- [CONNECTIONS]
+
+    static func connectionID(_ given: Int32? = nil) throws(WindowServerError) -> Int32 {
+        switch given ?? SLSMainConnectionID?() {
+        case nil: throw WindowServerError(.absent)
+        case 0: throw WindowServerError(.notOpen)
+        case let resolved?: resolved
+        }
+    }
+
+    static func connectionIdentity(of connection: Int32) throws(WindowServerError) -> (process: pid_t, version: UInt32)? {
+        var (process, version): (pid_t, UInt32) = (0, 0)
+        return switch unsafe SLSConnectionGetPIDAndVersion?(connection, &process, &version) ?? .notImplemented {
+        case .success: (process, version)
+        case .invalidContext: nil
+        case let status: throw WindowServerError(status)
+        }
+    }
+
+    // --- [TRANSACTIONS]
+
+    static func region(_ bounds: CGRect) throws(WindowServerError) -> CGSRegion {
+        var region: Unmanaged<CGSRegion>?
+        let status = withUnsafePointer(to: bounds) { rect in unsafe CGSNewRegionWithRect?(rect, &region) } ?? .notImplemented
+        return switch (status, unsafe region?.takeRetainedValue()) {
+        case (.success, let created?): created
+        case (.success, nil): throw WindowServerError(CGError.failure)
+        case (let failed, _): throw WindowServerError(failed)
+        }
+    }
+
+    static func commit(_ operations: [WindowTransactionOperation], on connection: Int32, synchronous: Bool) throws(WindowServerError) {
+        let transaction: SLSTransaction =
+            switch unsafe SLSTransactionCreate?(connection)?.takeRetainedValue() {
+            case let created?: created
+            case nil: throw WindowServerError(CGError.notImplemented)
+            }
+        let staged = try operations.map { operation throws(WindowServerError) -> Void? in
+            switch operation {
+            case .alpha(let window, let alpha): SLSTransactionSetWindowAlpha?(transaction, window, alpha)
+            case .transform(let window, let transform, let flags): withUnsafePointer(to: transform) { matrix in unsafe SLSTransactionSetWindowTransform?(transaction, window, 0, flags, matrix) }
+            case .order(let window, let other, let placement): SLSTransactionOrderWindow?(transaction, window, placement.rawValue, other)
+            case .shape(let window, let bounds): try SLSTransactionSetWindowShape?(transaction, window, region(bounds))
+            case .cornerRadius(let window, let radius): SLSTransactionSetWindowCornerRadius?(transaction, window, radius)
+            case .level(let window, let level): SLSTransactionSetWindowLevel?(transaction, window, level)
+            }
+        }
+        let status = staged.contains { applied in applied == nil } ? CGError.notImplemented : SLSTransactionCommit?(transaction, synchronous ? 1 : 0) ?? .notImplemented
+        try WindowServerError.check(status)
+    }
+
+    static func ignoreCapture(_ ignored: Bool, of window: CGWindowID, on connection: Int32) -> CGError {
+        SLSSetWindowProperty?(connection, window, "IgnoreForScreencaptureWindowSelection" as CFString, ignored ? kCFBooleanTrue : kCFBooleanFalse) ?? .notImplemented
+    }
+
+    // --- [NOTIFICATIONS]
+
+    private static let handlers = CallbackRegistry<(missionControl: @Sendable () -> Void, event: @Sendable (WindowServerEvent) -> Void)>()
+
+    private static let notify: @Sendable @convention(c) (UInt32, UnsafeRawPointer?, Int, UnsafeMutableRawPointer?, Int32) -> Void = { raw, data, length, context, _ in
+        let delivery: (@Sendable () -> Void)? =
+            switch (unsafe handlers[context], WindowServerNotification(rawValue: raw)) {
+            case (let handler?, .missionControlStateChanged?): handler.missionControl
+            case (let handler?, let notification?):
+                unsafe WindowServerEvent.decoded(notification, RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: data, count: data == nil ? 0 : max(0, length)))).map {
+                    (event: WindowServerEvent) -> @Sendable () -> Void in { handler.event(event) }
+                }
+            case (nil, _), (_, nil): nil
+            }
+        delivery?()
+    }
+
+    static func subscribe(
+        _ kinds: Set<WindowServerNotification>, on connection: Int32, _ handler: (missionControl: @Sendable () -> Void, event: @Sendable (WindowServerEvent) -> Void)
+    ) throws(WindowServerError) -> @Sendable () -> Void {
+        let operations: (register: SLSConnectionNotifyProcRegistration, remove: SLSConnectionNotifyProcRegistration) =
+            switch unsafe (SLSRegisterConnectionNotifyProc, SLSRemoveConnectionNotifyProc) {
+            case (let register?, let remove?): unsafe (register, remove)
+            case (nil, _), (_, nil): throw .init(.absent)
+            }
+        let registration = handlers.register(handler)
+        let ordered = kinds.sorted { lhs, rhs in lhs.rawValue < rhs.rawValue }
+        let refusal = ordered.enumerated().lazy.map { index, kind in (index, kind, unsafe operations.register(connection, notify, kind.rawValue, registration.context)) }.first { _, _, status in
+            status != .success
+        }
+        let installed = ordered.prefix(refusal?.0 ?? ordered.count)
+        let stop: @Sendable () -> Void = {
+            registration.cancel()
+            installed.forEach { kind in _ = unsafe operations.remove(connection, notify, kind.rawValue, registration.context) }
+        }
+        return try refusal.map { _, _, status throws(WindowServerError) -> @Sendable () -> Void in
+            stop()
+            throw .init(status)
+        } ?? stop
+    }
+
+    // --- [MISSION_CONTROL]
+
+    static func exposeShieldVisible(on connection: Int32) -> Bool {
+        let dock = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").map(\.processIdentifier))
+        let windowManager = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.WindowManager").map(\.processIdentifier))
+        let displays: [CGRect] =
+            switch Result(catching: { () throws(DesktopError) in try Display.ids(.online).map(CGDisplayBounds) }) {
+            case .success(let bounds): bounds
+            case .failure: []
+            }
+        return !(dock.isEmpty && windowManager.isEmpty)
+            && windows([], reading: [.title], on: connection)?.contains { record in
+                (windowManager.contains(record.ownerPID) && record.level == CGWindowLevelForKey(.utilityWindow) && !record.tags.contains(.hidden)
+                    && displays.contains { display in record.bounds.contains(display) })
+                    || (dock.contains(record.ownerPID) && record.level == CGWindowLevelForKey(.dockWindow) && record.alpha > 0
+                        && record.title.map(["ExposeShieldWindow", "Mission Control"].contains) == true)
+            } == true
+    }
 }

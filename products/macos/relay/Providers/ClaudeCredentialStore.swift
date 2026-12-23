@@ -7,7 +7,7 @@ internal import Foundation
 internal import Subprocess
 internal import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 nonisolated struct ClaudeOAuthToken: Sendable {
     struct Attributes: Codable, Sendable {
@@ -65,10 +65,8 @@ nonisolated struct ClaudeCredential: ProviderLogin {
     var renewed: Date? { token.expires }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 nonisolated struct ClaudeCredentialStore: Sendable {
-    // --- [STATE]
+    private static let itemSuffixes: [String] = ["", "-overflow-a", "-overflow-b"]
 
     let directory: URL
     let configFile: URL
@@ -152,8 +150,6 @@ nonisolated struct ClaudeCredentialStore: Sendable {
     }
 
     // --- [KEYCHAIN_ITEM]
-
-    private static let itemSuffixes: [String] = ["", "-overflow-a", "-overflow-b"]
 
     private func item(_ service: String) -> KeychainItem { KeychainItem(service: service, account: username) }
 

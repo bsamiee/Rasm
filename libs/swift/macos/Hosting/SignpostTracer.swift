@@ -4,11 +4,9 @@ internal import Tracing
 internal import class os.OSSignpostIntervalState
 internal import struct os.OSSignposter
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct SignpostTracer: Tracer {
-    // --- [SPANS]
-
     struct Span: Tracing.Span {
         let name: StaticString
         let span: any Tracing.Span
@@ -59,8 +57,6 @@ struct SignpostTracer: Tracer {
     }
 
     @available(*, deprecated) func forceFlush() { tracer.forceFlush() }
-
-    // --- [PROPAGATION]
 
     func extract<Carrier, Extract: Extractor>(_ carrier: Carrier, into context: inout InstrumentationContext, using extractor: Extract) where Extract.Carrier == Carrier {
         tracer.extract(carrier, into: &context, using: extractor)

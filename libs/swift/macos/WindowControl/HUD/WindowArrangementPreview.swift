@@ -3,7 +3,7 @@ public import IdentifiedCollections
 public import Interface
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct WindowArrangementItem<WindowID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: WindowID
@@ -34,8 +34,6 @@ public struct WindowArrangementItem<WindowID: Hashable & Sendable>: Identifiable
         return String(localized: "\(widthText) wide, \(heightText) high, \(leftText) from left, \(topText) from top")
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct HUDTileFrame: LayoutValueKey { static let defaultValue = CGRect(x: 0, y: 0, width: 1, height: 1) }
 

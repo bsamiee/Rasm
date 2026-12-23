@@ -9,7 +9,7 @@ internal import Search
 internal import System
 internal import UniformTypeIdentifiers
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 extension Installation {
     package struct Listing: Encodable, Equatable, Sendable {
@@ -111,6 +111,27 @@ extension Installation {
         return listings.removeDuplicates()
     }
 
+    private static func spotlight(_ predicate: NSPredicate, within candidates: NSPredicate, unknown: NSPredicate) -> NSPredicate {
+        let compound: NSCompoundPredicate? =
+            predicate as? NSCompoundPredicate
+            ?? [NSPredicate(value: true): NSCompoundPredicate(andPredicateWithSubpredicates: []), NSPredicate(value: false): NSCompoundPredicate(orPredicateWithSubpredicates: [])][predicate]
+        let subpredicates: [NSPredicate] = compound?.subpredicates as? [NSPredicate] ?? []
+        let translated = { (unknown: NSPredicate) -> [NSPredicate] in subpredicates.map { subpredicate in spotlight(subpredicate, within: candidates, unknown: unknown) } }
+        return switch (compound?.compoundPredicateType, subpredicates.count, predicate) {
+        case (.and, 0, _): candidates
+        case (.or, 0, _): NSCompoundPredicate(notPredicateWithSubpredicate: candidates)
+        case (.and, 1, _), (.or, 1, _): translated(unknown)[0]
+        case (.not, _, _): NSCompoundPredicate(type: .not, subpredicates: translated(NSCompoundPredicate(notPredicateWithSubpredicate: unknown)))
+        case (let type?, _, _): NSCompoundPredicate(type: type, subpredicates: translated(unknown))
+        case (nil, _, let comparison as NSComparisonPredicate)
+        where [.keyPath, .anyKey].contains(comparison.leftExpression.expressionType) && comparison.rightExpression.expressionType == .constantValue
+            && comparison.rightExpression.constantValue.map({ value in value is String || value is NSNumber || value is Date }) == true
+            && ![.matches, .customSelector, .between, .in].contains(comparison.predicateOperatorType):
+            comparison
+        case (nil, _, _): unknown
+        }
+    }
+
     @MainActor private static func indexedApplications(in query: NSMetadataQuery) -> [URL] {
         query.disableUpdates()
         defer { query.enableUpdates() }
@@ -176,26 +197,5 @@ extension Installation {
         }
         let ordered = bundles.compactMap { bundle in refreshed[bundle]?.read }
         return (Listing(installations: ordered.compactMap { $0[case: \.success] }, unreadable: resolved.compactMap { $0[case: \.failure] } + ordered.compactMap { $0[case: \.failure] }), refreshed)
-    }
-
-    private static func spotlight(_ predicate: NSPredicate, within candidates: NSPredicate, unknown: NSPredicate) -> NSPredicate {
-        let compound: NSCompoundPredicate? =
-            predicate as? NSCompoundPredicate
-            ?? [NSPredicate(value: true): NSCompoundPredicate(andPredicateWithSubpredicates: []), NSPredicate(value: false): NSCompoundPredicate(orPredicateWithSubpredicates: [])][predicate]
-        let subpredicates: [NSPredicate] = compound?.subpredicates as? [NSPredicate] ?? []
-        let translated = { (unknown: NSPredicate) -> [NSPredicate] in subpredicates.map { subpredicate in spotlight(subpredicate, within: candidates, unknown: unknown) } }
-        return switch (compound?.compoundPredicateType, subpredicates.count, predicate) {
-        case (.and, 0, _): candidates
-        case (.or, 0, _): NSCompoundPredicate(notPredicateWithSubpredicate: candidates)
-        case (.and, 1, _), (.or, 1, _): translated(unknown)[0]
-        case (.not, _, _): NSCompoundPredicate(type: .not, subpredicates: translated(NSCompoundPredicate(notPredicateWithSubpredicate: unknown)))
-        case (let type?, _, _): NSCompoundPredicate(type: type, subpredicates: translated(unknown))
-        case (nil, _, let comparison as NSComparisonPredicate)
-        where [.keyPath, .anyKey].contains(comparison.leftExpression.expressionType) && comparison.rightExpression.expressionType == .constantValue
-            && comparison.rightExpression.constantValue.map({ value in value is String || value is NSNumber || value is Date }) == true
-            && ![.matches, .customSelector, .between, .in].contains(comparison.predicateOperatorType):
-            comparison
-        case (nil, _, _): unknown
-        }
     }
 }

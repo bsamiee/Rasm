@@ -7,7 +7,7 @@ internal import QuartzCore
 public import Rendering
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private struct ImageLayoutPolicy: Equatable {
     let aspectRatio: CGFloat
@@ -38,12 +38,15 @@ private struct ImageLayoutInput: Equatable {
     let viewportScale: CGFloat
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct ZoomableImage: View {
     private enum Source {
         case display(Image)
         case raster(RasterRevision, maximumPixelDimension: Int)
+    }
+
+    private enum ZoomTarget {
+        case fit
+        case scale
     }
 
     @Environment(\.canvasStyle) private var canvasStyle
@@ -56,11 +59,6 @@ public struct ZoomableImage: View {
     @Binding private var scale: CGFloat
     @State private var viewport: CanvasViewport
     @State private var appliedGeometry: ImageGeometry?
-    private enum ZoomTarget {
-        case fit
-        case scale
-    }
-
     @State private var zoom: (spring: LogZoomSpring, startedAt: TimeInterval, fits: ZoomTarget)?
 
     private let source: Source
@@ -138,6 +136,8 @@ public struct ZoomableImage: View {
     private var isZoomedIn: Bool { viewport.scale > fitsScale * canvasStyle.image.zoomedInTolerance }
 
     private var animates: Bool { motionPolicy == .system && !renderActivity.isPaused && isEnabled }
+
+    // --- [PRESENTATION]
 
     public var body: some View {
         let geometry = ImageGeometry(policy: layoutPolicy, size: viewport.viewportSize, displayScale: viewport.backingScale)
@@ -247,6 +247,8 @@ public struct ZoomableImage: View {
         }
     }
 
+    // --- [LAYOUT]
+
     private func reconcile(_ previous: ImageLayoutInput, _ next: ImageLayoutInput) {
         let externalRequest = next.requestedScale != previous.requestedScale && next.requestedScale != next.viewportScale
         let layoutChanged = appliedGeometry != next.geometry
@@ -298,6 +300,8 @@ public struct ZoomableImage: View {
             return (configured.placing(anchor, at: configured.center, scale: configured.scale, rotation: configured.rotation, followsFit: false) ?? configured).constrained(to: bounds)
         }
     }
+
+    // --- [ZOOMING]
 
     private func projected(_ action: CanvasZoomAction) -> CanvasViewport { action.applying(to: viewport, content: imageBounds, fit: fit, step: stepFactor) }
 

@@ -9,7 +9,7 @@ package import Processes
 package import Security
 package import System
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 extension SecCSFlags {
     package static let checkAllArchitectures = Self(rawValue: kSecCSCheckAllArchitectures)
@@ -18,11 +18,9 @@ extension SecCSFlags {
     package static let standardValidation: Self = [.strictValidate, .checkAllArchitectures, .checkNestedCode, .checkTrustedAnchors]
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package struct CodeSignature: Equatable, Sendable {
-    // --- [TYPES]
-
     package struct Certificate: Equatable, Sendable {
         package let commonName: String?
         package let summary: String
@@ -62,8 +60,6 @@ package struct CodeSignature: Equatable, Sendable {
         package let location: URL
     }
 
-    // --- [STATE]
-
     package let identifier: String
     package let teamIdentifier: String?
     package let bundleIdentifier: String?
@@ -78,6 +74,7 @@ package struct CodeSignature: Equatable, Sendable {
 }
 
 extension CodeSignature {
+
     // --- [STATIC_CODE]
 
     package static func of(_ executable: FilePath, validating flags: SecCSFlags? = nil) throws(ApplicationError) -> Self? {
@@ -222,13 +219,6 @@ extension CodeSignature {
         }
     }
 
-    private static func verify(_ report: (result: OSStatus, error: CFError?)?) throws(ApplicationError) {
-        switch report?.result {
-        case nil, errSecSuccess: ()
-        case let status?: throw .init(security: status, error: report?.error)
-        }
-    }
-
     static func decodeEntitlements(_ entitlements: Any?) throws(ApplicationError) -> [String: JSONValue] {
         switch try entitlements.map({ value throws(ApplicationError) in try json(value) }) {
         case nil: [:]
@@ -249,6 +239,15 @@ extension CodeSignature {
         case let items as [Any]: .array(try items.map { item throws(ApplicationError) in try json(item) })
         case let fields as [String: Any]: .object(try fields.mapValues { field throws(ApplicationError) in try json(field) })
         default: throw .init(.invalidData)
+        }
+    }
+
+    // --- [VALIDATION]
+
+    private static func verify(_ report: (result: OSStatus, error: CFError?)?) throws(ApplicationError) {
+        switch report?.result {
+        case nil, errSecSuccess: ()
+        case let status?: throw .init(security: status, error: report?.error)
         }
     }
 

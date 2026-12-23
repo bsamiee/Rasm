@@ -27,14 +27,8 @@ package enum OverlayCapability: CaseIterable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor package final class OverlaySurface {
-    // --- [CONSTANTS]
-
     package nonisolated static let capabilities = Set(OverlayCapability.allCases.filter(\.isPresent))
-
-    // --- [PROPERTIES]
 
     package let windowID: CGWindowID
     package let layer: CALayer
@@ -42,8 +36,6 @@ package enum OverlayCapability: CaseIterable, Sendable {
     private let connectionID: Int32
     private let context: CAContext
     private let releaseWindow: (Int32, CGWindowID) -> Void
-
-    // --- [INITIALIZATION]
 
     package init(
         frame: CGRect, connectionID: Int32? = nil, backingScale: CGFloat = 2, ignoreForScreenCapture: Bool = true, colorSpace: CGColorSpace? = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
@@ -89,8 +81,6 @@ package enum OverlayCapability: CaseIterable, Sendable {
         context.invalidate()
         releaseWindow(connectionID, windowID)
     }
-
-    // --- [OPERATIONS]
 
     package func updateFrame(_ nextFrame: CGRect, backingScale: CGFloat? = nil, synchronous: Bool = false) throws(WindowServerError) {
         let scale = backingScale ?? layer.contentsScale

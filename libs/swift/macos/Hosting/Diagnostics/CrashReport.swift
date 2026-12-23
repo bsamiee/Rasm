@@ -9,7 +9,7 @@ package import Processes
 internal import System
 internal import UniformTypeIdentifiers
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package struct CrashReport: Encodable, Hashable, Sendable {
     package struct Configuration: Equatable, Sendable {
@@ -144,9 +144,8 @@ package struct CrashReport: Encodable, Hashable, Sendable {
     package let faultingThread: [Frame]?
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension CrashReport {
+
     // --- [DECODING]
 
     package init?(_ file: URL, headerScanLimit: Int = Configuration.defaultHeaderScanLimit) throws(HostingError) {

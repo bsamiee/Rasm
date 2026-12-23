@@ -1,5 +1,11 @@
 internal import simd
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let ss2000FromXYZ = simd_double3x3(rows: [SIMD3(0.210576, 0.855098, -0.0396983), SIMD3(-0.417076, 1.17726, 0.0722496), SIMD3(0.0, 0.0, 0.516573)])
+
+private let ss2000ToXYZ = ss2000FromXYZ.inverse
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ConeType: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
@@ -16,22 +22,6 @@ public enum ConeType: String, CaseIterable, Codable, CodingKeyRepresentable, Has
     }
 }
 
-public enum ColorDeficiency: Hashable, Codable, Sendable {
-    case dichromacy(cone: ConeType)
-    case anomaly(cone: ConeType, severity: Double)
-    case monochromacy
-
-    public static let standardDichromacies: [Self] = ConeType.allCases.map { cone in .dichromacy(cone: cone) }
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let ss2000FromXYZ = simd_double3x3(rows: [SIMD3(0.210576, 0.855098, -0.0396983), SIMD3(-0.417076, 1.17726, 0.0722496), SIMD3(0.0, 0.0, 0.516573)])
-
-private let ss2000ToXYZ = ss2000FromXYZ.inverse
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension ConeType {
     private static let redGreenAnchors: [SIMD3<Double>] = [SIMD3(0.1421, 0.1126, 1.0419), SIMD3(0.8425, 0.9154, 0.0018)]
     private static let blueYellowAnchors: [SIMD3<Double>] = [SIMD3(0.05795, 0.1693, 0.6162), SIMD3(0.1649, 0.061, 0.0)]
@@ -42,17 +32,6 @@ extension ConeType {
             let anchors = cone == .s ? blueYellowAnchors : redGreenAnchors
             return (cone, anchors.map { simd_double3x3(cone.unitAxis, ss2000FromXYZ * $0, white).inverse })
         })
-
-    fileprivate func deprived(_ lms: SIMD3<Double>, severity: Double) -> SIMD3<Double> {
-        let coordinates = Self.projectionBases[self, default: []].map { $0 * lms }
-        let along = coordinates.max { lhs, rhs in lhs.y < rhs.y }?.x ?? 0
-        return lms - unitAxis * (severity * along)
-    }
-
-    fileprivate func redistribute(_ error: SIMD3<Double>) -> SIMD3<Double> {
-        let loss = simd_dot(error, unitAxis)
-        return (error + SIMD3(repeating: 0.7 * loss)) * (SIMD3.one - unitAxis)
-    }
 
     private static let protanomalyMatrices: [simd_double3x3] = [
         rowMatrix((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)), rowMatrix((0.856167, 0.182038, -0.038205), (0.029342, 0.955115, 0.015544), (-0.00288, -0.001563, 1.004443)),
@@ -88,9 +67,28 @@ extension ConeType {
         }
     }
 
+    fileprivate func deprived(_ lms: SIMD3<Double>, severity: Double) -> SIMD3<Double> {
+        let coordinates = Self.projectionBases[self, default: []].map { $0 * lms }
+        let along = coordinates.max { lhs, rhs in lhs.y < rhs.y }?.x ?? 0
+        return lms - unitAxis * (severity * along)
+    }
+
+    fileprivate func redistribute(_ error: SIMD3<Double>) -> SIMD3<Double> {
+        let loss = simd_dot(error, unitAxis)
+        return (error + SIMD3(repeating: 0.7 * loss)) * (SIMD3.one - unitAxis)
+    }
+
     private static func rowMatrix(_ r0: (Double, Double, Double), _ r1: (Double, Double, Double), _ r2: (Double, Double, Double)) -> simd_double3x3 {
         simd_double3x3(rows: [SIMD3(r0.0, r0.1, r0.2), SIMD3(r1.0, r1.1, r1.2), SIMD3(r2.0, r2.1, r2.2)])
     }
+}
+
+public enum ColorDeficiency: Hashable, Codable, Sendable {
+    case dichromacy(cone: ConeType)
+    case anomaly(cone: ConeType, severity: Double)
+    case monochromacy
+
+    public static let standardDichromacies: [Self] = ConeType.allCases.map { cone in .dichromacy(cone: cone) }
 }
 
 extension ColorDeficiency {
@@ -130,6 +128,8 @@ extension ColorDeficiency {
         return checked.contains { deficiency in deficiency.simulate(lhs).deltaE(to: deficiency.simulate(rhs), method: method) < minimumDistance }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func interpolatedMatrix(_ table: [simd_double3x3], severity: Double) -> simd_double3x3 {
     let scaled = min(max(severity, 0.0), 1.0) * Double(table.count - 1)

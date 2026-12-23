@@ -11,7 +11,7 @@ internal import Testing
 @testable internal import Automation
 @testable internal import WindowServer
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private let dragCases: [(record: WindowRecord, draggingFrame: CGRect?)] = [
     (
@@ -44,7 +44,7 @@ private let surfaces: [(surface: ActionStep.PressSurface, starts: Bool)] = [
     (ActionStep.PressSurface(point: CGPoint(x: 900, y: 254), window: panel, titled: 28, parts: [closeButton], bars: [], resizable: true, responsive: false), false)
 ]
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct PointerTests {
     @Test(arguments: [false, true]) func observesHoverWhenPixelsAreRequested(_ pixels: Bool) {

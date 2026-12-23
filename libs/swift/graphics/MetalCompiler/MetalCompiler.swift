@@ -6,7 +6,7 @@ internal import Foundation
 internal import Subprocess
 internal import System
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private enum CompilerError: LocalizedError {
     case underlying(any Error)
@@ -22,8 +22,6 @@ private enum CompilerError: LocalizedError {
 
     static func catching<Value>(_ body: () throws(any Error) -> Value) throws(Self) -> Value { try Result(catching: body).mapError(Self.underlying).get() }
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 private struct Library: Codable, Equatable, Sendable {
     struct Object: Codable, Equatable, Sendable {
@@ -43,7 +41,7 @@ private struct Library: Codable, Equatable, Sendable {
     let output: Data
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 @main private struct MetalCompiler: Sendable {
     let output: URL

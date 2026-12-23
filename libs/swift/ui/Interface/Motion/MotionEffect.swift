@@ -4,13 +4,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum MotionEffectKind: Equatable, Sendable {
-    case change(duration: Duration, cooldown: Duration = .zero, delay: Duration = .zero, repetitions: Int = 1, gap: Duration = .zero)
-    case conditional
-    case repeating(duration: Duration, every: Duration, delay: Duration = .zero)
-
-    public static let defaultBurstDuration: Duration = .milliseconds(280)
-}
+// --- [EFFECTS]
 
 public protocol MotionEffect: Equatable, Sendable {
     associatedtype EffectModifier: ViewModifier
@@ -21,7 +15,13 @@ public protocol MotionEffect: Equatable, Sendable {
 
 extension MotionEffect { public var requiresSpatialMotion: Bool { false } }
 
-// --- [MODELS] --------------------------------------------------------------------------
+public enum MotionEffectKind: Equatable, Sendable {
+    case change(duration: Duration, cooldown: Duration = .zero, delay: Duration = .zero, repetitions: Int = 1, gap: Duration = .zero)
+    case conditional
+    case repeating(duration: Duration, every: Duration, delay: Duration = .zero)
+
+    public static let defaultBurstDuration: Duration = .milliseconds(280)
+}
 
 public struct MotionEffectPhase: Equatable, Sendable {
     public static let idle = Self(progress: 0, isActive: false, policy: .system, activity: .active)
@@ -42,29 +42,21 @@ public struct MotionEffectPhase: Equatable, Sendable {
 public struct PulseMotionEffect: MotionEffect {
     public let scale: CGFloat
     public let kind: MotionEffectKind
-    public var requiresSpatialMotion: Bool { true }
 
     public init(scale: CGFloat = 1.06, duration: Duration = MotionEffectKind.defaultBurstDuration, cooldown: Duration = .zero, delay: Duration = .zero, repetitions: Int = 1, gap: Duration = .zero) {
         self.scale = scale.isFinite && scale > 0 ? scale : 1.06
         kind = .change(duration: duration, cooldown: cooldown, delay: delay, repetitions: repetitions, gap: gap)
     }
 
+    public var requiresSpatialMotion: Bool { true }
+
     public func makeModifier(phase: MotionEffectPhase) -> some ViewModifier { PulseEffectModifier(scale: scale, phase: phase) }
 }
 
-public struct ShakeMotionEffect: MotionEffect {
-    public let amplitude: CGFloat
-    public let cycles: Double
-    public let kind: MotionEffectKind
-    public var requiresSpatialMotion: Bool { true }
-
-    public init(amplitude: CGFloat = 6, cycles: Double = 3, duration: Duration = .milliseconds(320), cooldown: Duration = .zero, delay: Duration = .zero, repetitions: Int = 1, gap: Duration = .zero) {
-        self.amplitude = amplitude.isFinite ? amplitude : 6
-        self.cycles = cycles.isFinite && cycles > 0 ? cycles : 3
-        kind = .change(duration: duration, cooldown: cooldown, delay: delay, repetitions: repetitions, gap: gap)
-    }
-
-    public func makeModifier(phase: MotionEffectPhase) -> some ViewModifier { ShakeEffectModifier(amplitude: amplitude, cycles: cycles, phase: phase) }
+extension MotionEffect where Self == PulseMotionEffect {
+    public static func pulse(
+        scale: CGFloat = 1.06, duration: Duration = MotionEffectKind.defaultBurstDuration, cooldown: Duration = .zero, delay: Duration = .zero, repetitions: Int = 1, gap: Duration = .zero
+    ) -> PulseMotionEffect { PulseMotionEffect(scale: scale, duration: duration, cooldown: cooldown, delay: delay, repetitions: repetitions, gap: gap) }
 }
 
 private struct PulseEffectModifier: ViewModifier, Sendable {
@@ -76,6 +68,28 @@ private struct PulseEffectModifier: ViewModifier, Sendable {
         let factor = 1 + (scale - 1) * envelope
         content.scaleEffect(factor)
     }
+}
+
+public struct ShakeMotionEffect: MotionEffect {
+    public let amplitude: CGFloat
+    public let cycles: Double
+    public let kind: MotionEffectKind
+
+    public init(amplitude: CGFloat = 6, cycles: Double = 3, duration: Duration = .milliseconds(320), cooldown: Duration = .zero, delay: Duration = .zero, repetitions: Int = 1, gap: Duration = .zero) {
+        self.amplitude = amplitude.isFinite ? amplitude : 6
+        self.cycles = cycles.isFinite && cycles > 0 ? cycles : 3
+        kind = .change(duration: duration, cooldown: cooldown, delay: delay, repetitions: repetitions, gap: gap)
+    }
+
+    public var requiresSpatialMotion: Bool { true }
+
+    public func makeModifier(phase: MotionEffectPhase) -> some ViewModifier { ShakeEffectModifier(amplitude: amplitude, cycles: cycles, phase: phase) }
+}
+
+extension MotionEffect where Self == ShakeMotionEffect {
+    public static func shake(
+        amplitude: CGFloat = 6, cycles: Double = 3, duration: Duration = .milliseconds(320), cooldown: Duration = .zero, delay: Duration = .zero, repetitions: Int = 1, gap: Duration = .zero
+    ) -> ShakeMotionEffect { ShakeMotionEffect(amplitude: amplitude, cycles: cycles, duration: duration, cooldown: cooldown, delay: delay, repetitions: repetitions, gap: gap) }
 }
 
 private struct ShakeEffectModifier: ViewModifier, Sendable {
@@ -140,140 +154,6 @@ private struct MotionEffectPlayback: Equatable {
         }
     }
 }
-
-public struct PolicyTransition<Base: Transition>: Transition {
-    public let base: Base
-    public let policy: MotionPolicy
-    public let fallback: MotionFallback
-
-    public init(_ base: Base, policy: MotionPolicy, fallback: MotionFallback = .fade) {
-        self.base = base
-        self.policy = policy
-        self.fallback = fallback
-    }
-
-    public func body(content: Content, phase: TransitionPhase) -> some View {
-        switch policy.effectivePolicy(for: fallback) {
-        case .system: base.apply(content: content, phase: phase)
-        case .reduced: OpacityTransition().apply(content: content, phase: phase)
-        case .disabled: content
-        }
-    }
-}
-
-extension PolicyTransition: Sendable where Base: Sendable {}
-
-public struct ScaleFadeTransition: Transition, Sendable {
-    public let scale: CGFloat
-    public let anchor: UnitPoint
-    public let blur: CGFloat
-
-    public init(scale: CGFloat = MotionScale.defaultScaleFadeFactor, anchor: UnitPoint = .center, blur: CGFloat = 0) {
-        self.scale = scale.isFinite && scale > 0 ? scale : MotionScale.defaultScaleFadeFactor
-        self.anchor = anchor
-        self.blur = blur.isFinite && blur >= 0 ? blur : 0
-    }
-
-    public func body(content: Content, phase: TransitionPhase) -> some View {
-        content.scaleEffect(phase.isIdentity ? 1 : scale, anchor: anchor).blur(radius: phase.isIdentity ? 0 : blur).opacity(phase.isIdentity ? 1 : 0)
-    }
-}
-
-public struct SlideFadeTransition: Transition, Sendable {
-    @Environment(\.layoutDirection) private var layoutDirection
-
-    public let edge: Edge
-    public let offset: CGFloat
-
-    public init(edge: Edge, offset: CGFloat = MotionScale.defaultSlideFadeOffset) {
-        self.edge = edge
-        self.offset = offset.isFinite && offset >= 0 ? offset : MotionScale.defaultSlideFadeOffset
-    }
-
-    public func body(content: Content, phase: TransitionPhase) -> some View {
-        let sign: CGFloat = phase == .willAppear ? -1 : 1
-        let horizontal = layoutDirection == .rightToLeft ? -offset : offset
-        let shift: CGSize =
-            switch (phase.isIdentity, edge) {
-            case (true, _): .zero
-            case (false, .leading): CGSize(width: -horizontal * sign, height: 0)
-            case (false, .trailing): CGSize(width: horizontal * sign, height: 0)
-            case (false, .top): CGSize(width: 0, height: -offset * sign)
-            case (false, .bottom): CGSize(width: 0, height: offset * sign)
-            }
-        content.offset(shift).opacity(phase.isIdentity ? 1 : 0)
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension MotionEffect where Self == PulseMotionEffect {
-    public static func pulse(
-        scale: CGFloat = 1.06, duration: Duration = MotionEffectKind.defaultBurstDuration, cooldown: Duration = .zero, delay: Duration = .zero, repetitions: Int = 1, gap: Duration = .zero
-    ) -> PulseMotionEffect { PulseMotionEffect(scale: scale, duration: duration, cooldown: cooldown, delay: delay, repetitions: repetitions, gap: gap) }
-}
-
-extension MotionEffect where Self == ShakeMotionEffect {
-    public static func shake(
-        amplitude: CGFloat = 6, cycles: Double = 3, duration: Duration = .milliseconds(320), cooldown: Duration = .zero, delay: Duration = .zero, repetitions: Int = 1, gap: Duration = .zero
-    ) -> ShakeMotionEffect { ShakeMotionEffect(amplitude: amplitude, cycles: cycles, duration: duration, cooldown: cooldown, delay: delay, repetitions: repetitions, gap: gap) }
-}
-
-extension Transition where Self == ScaleFadeTransition {
-    public static func scaleFade(scale: CGFloat = MotionScale.defaultScaleFadeFactor, anchor: UnitPoint = .center, blur: CGFloat = 0) -> ScaleFadeTransition {
-        ScaleFadeTransition(scale: scale, anchor: anchor, blur: blur)
-    }
-}
-
-extension Transition where Self == SlideFadeTransition {
-    public static func slideFade(edge: Edge, offset: CGFloat = MotionScale.defaultSlideFadeOffset) -> SlideFadeTransition { SlideFadeTransition(edge: edge, offset: offset) }
-}
-
-extension Transition { public func respectingPolicy(_ policy: MotionPolicy, fallback: MotionFallback = .fade) -> PolicyTransition<Self> { PolicyTransition(self, policy: policy, fallback: fallback) } }
-
-extension CALayer {
-    @MainActor public func scrub(progress: Double, duration: CFTimeInterval) {
-        let clamped = progress.isFinite ? min(max(progress, 0), 1) : 0
-        speed = 0
-        timeOffset = duration.isFinite && duration > 0 ? clamped * duration : 0
-    }
-}
-
-extension CAAnimation {
-    public static func subrangeGroup(_ animations: [CAAnimation], startOffset: CFTimeInterval, duration: CFTimeInterval) -> CAAnimationGroup {
-        let group = CAAnimationGroup()
-        group.animations = animations
-        group.beginTime = startOffset.isFinite ? startOffset : 0
-        group.duration = duration.isFinite ? max(0, duration) : 0
-        return group
-    }
-
-    public static func keyframeSegments(keyPath: String, values: [some Sendable], keyTimes: [Double], duration: CFTimeInterval) -> CAKeyframeAnimation {
-        let animation = CAKeyframeAnimation(keyPath: keyPath)
-        animation.values = values
-        animation.keyTimes = keyTimes.map(NSNumber.init(value:))
-        animation.duration = duration.isFinite ? max(0, duration) : 0
-        return animation
-    }
-}
-
-extension View {
-    public func motionEffect<Effect: MotionEffect, Trigger: Equatable>(_ effect: Effect, trigger: Trigger) -> some View { modifier(MotionEffectHost(effect: effect, activation: .change(trigger))) }
-
-    public func motionEffect<Effect: MotionEffect>(_ effect: Effect, isActive: Bool, period: Duration = .seconds(1)) -> some View {
-        modifier(MotionEffectHost<Effect, Bool>(effect: effect, activation: .condition(isActive, period: period)))
-    }
-
-    public func policyGlassTransition(_ transition: GlassEffectTransition = .materialize, fallback: MotionFallback = .fade) -> some View {
-        modifier(PolicyGlassTransitionModifier(transition: transition, fallback: fallback))
-    }
-
-    public func motionContentTransition(_ transition: ContentTransition, value: some Equatable, animation: MotionScale.Token = .micro, fallback: MotionFallback = .fade) -> some View {
-        modifier(MotionContentTransitionModifier(transition: transition, value: value, animation: animation, fallback: fallback))
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct MotionEffectHost<Effect: MotionEffect, Trigger: Equatable>: ViewModifier {
     enum Activation: Equatable {
@@ -359,6 +239,72 @@ private struct MotionEffectHost<Effect: MotionEffect, Trigger: Equatable>: ViewM
     }
 }
 
+// --- [TRANSITIONS]
+
+public struct PolicyTransition<Base: Transition>: Transition {
+    public let base: Base
+    public let policy: MotionPolicy
+    public let fallback: MotionFallback
+
+    public init(_ base: Base, policy: MotionPolicy, fallback: MotionFallback = .fade) {
+        self.base = base
+        self.policy = policy
+        self.fallback = fallback
+    }
+
+    public func body(content: Content, phase: TransitionPhase) -> some View {
+        switch policy.effectivePolicy(for: fallback) {
+        case .system: base.apply(content: content, phase: phase)
+        case .reduced: OpacityTransition().apply(content: content, phase: phase)
+        case .disabled: content
+        }
+    }
+}
+
+extension PolicyTransition: Sendable where Base: Sendable {}
+
+public struct ScaleFadeTransition: Transition, Sendable {
+    public let scale: CGFloat
+    public let anchor: UnitPoint
+    public let blur: CGFloat
+
+    public init(scale: CGFloat = MotionScale.defaultScaleFadeFactor, anchor: UnitPoint = .center, blur: CGFloat = 0) {
+        self.scale = scale.isFinite && scale > 0 ? scale : MotionScale.defaultScaleFadeFactor
+        self.anchor = anchor
+        self.blur = blur.isFinite && blur >= 0 ? blur : 0
+    }
+
+    public func body(content: Content, phase: TransitionPhase) -> some View {
+        content.scaleEffect(phase.isIdentity ? 1 : scale, anchor: anchor).blur(radius: phase.isIdentity ? 0 : blur).opacity(phase.isIdentity ? 1 : 0)
+    }
+}
+
+public struct SlideFadeTransition: Transition, Sendable {
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    public let edge: Edge
+    public let offset: CGFloat
+
+    public init(edge: Edge, offset: CGFloat = MotionScale.defaultSlideFadeOffset) {
+        self.edge = edge
+        self.offset = offset.isFinite && offset >= 0 ? offset : MotionScale.defaultSlideFadeOffset
+    }
+
+    public func body(content: Content, phase: TransitionPhase) -> some View {
+        let sign: CGFloat = phase == .willAppear ? -1 : 1
+        let horizontal = layoutDirection == .rightToLeft ? -offset : offset
+        let shift: CGSize =
+            switch (phase.isIdentity, edge) {
+            case (true, _): .zero
+            case (false, .leading): CGSize(width: -horizontal * sign, height: 0)
+            case (false, .trailing): CGSize(width: horizontal * sign, height: 0)
+            case (false, .top): CGSize(width: 0, height: -offset * sign)
+            case (false, .bottom): CGSize(width: 0, height: offset * sign)
+            }
+        content.offset(shift).opacity(phase.isIdentity ? 1 : 0)
+    }
+}
+
 private struct MotionContentTransitionModifier<Value: Equatable>: ViewModifier {
     @Environment(\.motionPolicy) private var policy
     let transition: ContentTransition
@@ -390,5 +336,61 @@ private struct PolicyGlassTransitionModifier: ViewModifier {
             case .disabled: .identity
             }
         content.glassEffectTransition(effective)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Transition where Self == ScaleFadeTransition {
+    public static func scaleFade(scale: CGFloat = MotionScale.defaultScaleFadeFactor, anchor: UnitPoint = .center, blur: CGFloat = 0) -> ScaleFadeTransition {
+        ScaleFadeTransition(scale: scale, anchor: anchor, blur: blur)
+    }
+}
+
+extension Transition where Self == SlideFadeTransition {
+    public static func slideFade(edge: Edge, offset: CGFloat = MotionScale.defaultSlideFadeOffset) -> SlideFadeTransition { SlideFadeTransition(edge: edge, offset: offset) }
+}
+
+extension Transition { public func respectingPolicy(_ policy: MotionPolicy, fallback: MotionFallback = .fade) -> PolicyTransition<Self> { PolicyTransition(self, policy: policy, fallback: fallback) } }
+
+extension CALayer {
+    @MainActor public func scrub(progress: Double, duration: CFTimeInterval) {
+        let clamped = progress.isFinite ? min(max(progress, 0), 1) : 0
+        speed = 0
+        timeOffset = duration.isFinite && duration > 0 ? clamped * duration : 0
+    }
+}
+
+extension CAAnimation {
+    public static func subrangeGroup(_ animations: [CAAnimation], startOffset: CFTimeInterval, duration: CFTimeInterval) -> CAAnimationGroup {
+        let group = CAAnimationGroup()
+        group.animations = animations
+        group.beginTime = startOffset.isFinite ? startOffset : 0
+        group.duration = duration.isFinite ? max(0, duration) : 0
+        return group
+    }
+
+    public static func keyframeSegments(keyPath: String, values: [some Sendable], keyTimes: [Double], duration: CFTimeInterval) -> CAKeyframeAnimation {
+        let animation = CAKeyframeAnimation(keyPath: keyPath)
+        animation.values = values
+        animation.keyTimes = keyTimes.map(NSNumber.init(value:))
+        animation.duration = duration.isFinite ? max(0, duration) : 0
+        return animation
+    }
+}
+
+extension View {
+    public func motionEffect<Effect: MotionEffect, Trigger: Equatable>(_ effect: Effect, trigger: Trigger) -> some View { modifier(MotionEffectHost(effect: effect, activation: .change(trigger))) }
+
+    public func motionEffect<Effect: MotionEffect>(_ effect: Effect, isActive: Bool, period: Duration = .seconds(1)) -> some View {
+        modifier(MotionEffectHost<Effect, Bool>(effect: effect, activation: .condition(isActive, period: period)))
+    }
+
+    public func policyGlassTransition(_ transition: GlassEffectTransition = .materialize, fallback: MotionFallback = .fade) -> some View {
+        modifier(PolicyGlassTransitionModifier(transition: transition, fallback: fallback))
+    }
+
+    public func motionContentTransition(_ transition: ContentTransition, value: some Equatable, animation: MotionScale.Token = .micro, fallback: MotionFallback = .fade) -> some View {
+        modifier(MotionContentTransitionModifier(transition: transition, value: value, animation: animation, fallback: fallback))
     }
 }

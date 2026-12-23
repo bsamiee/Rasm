@@ -2,11 +2,9 @@ public import Darwin
 internal import Files
 public import System
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct Terminal: ~Copyable, Sendable {
-    // --- [MODELS]
-
     public struct Size: Equatable, Sendable {
         public let rows: UInt16
         public let columns: UInt16
@@ -23,20 +21,9 @@ public struct Terminal: ~Copyable, Sendable {
         var winsize: Darwin.winsize { Darwin.winsize(ws_row: rows, ws_col: columns, ws_xpixel: pixelWidth, ws_ypixel: pixelHeight) }
     }
 
-    // --- [LIFECYCLE]
-
     private let primaryDescriptor: OwnedFileDescriptor
     private var secondaryDescriptor: OwnedFileDescriptor?
     public let name: FilePath
-
-    public var primary: FileDescriptor { primaryDescriptor.descriptor }
-
-    public var secondary: FileDescriptor? {
-        switch secondaryDescriptor {
-        case let owner?: owner.descriptor
-        case nil: nil
-        }
-    }
 
     public init(size: Size? = nil, attributes: termios? = nil) throws(Errno) {
         let descriptor = try fileCall { posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC) }
@@ -68,6 +55,15 @@ public struct Terminal: ~Copyable, Sendable {
         primaryDescriptor = consume first
         secondaryDescriptor = consume second
         name = path
+    }
+
+    public var primary: FileDescriptor { primaryDescriptor.descriptor }
+
+    public var secondary: FileDescriptor? {
+        switch secondaryDescriptor {
+        case let owner?: owner.descriptor
+        case nil: nil
+        }
     }
 
     public var size: Size {

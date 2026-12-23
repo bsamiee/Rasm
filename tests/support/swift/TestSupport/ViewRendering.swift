@@ -3,7 +3,7 @@ internal import CoreGraphics
 package import Foundation
 package import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package struct ViewRendering: Equatable, Sendable {
     package enum CaptureError: Error, Equatable {

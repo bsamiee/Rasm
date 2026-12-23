@@ -1,26 +1,6 @@
 @unsafe @preconcurrency internal import Metal
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-extension Dictionary where Key == Pass.Binding, Value == Pass.Argument {
-    subscript(_ binding: any MTLBinding) -> Value? { Pass.Binding(binding).flatMap { self[$0] } ?? self[.named(binding.name)] }
-
-    func validate(in reflection: [any MTLBinding]) throws(RenderingError) {
-        let slots = isEmpty ? [] : Set(reflection.compactMap(Pass.Binding.init))
-        let invalid = keys.first { key in
-            switch key {
-            case .named(let name):
-                let matches = reflection.filter { $0.name == name }
-                return matches.isEmpty || matches.compactMap(Pass.Binding.init).contains { self[$0] != nil }
-            default: return !slots.contains(key)
-            }
-        }
-        switch invalid {
-        case let key?: throw .init(.unmet(.argument(key)))
-        case nil: ()
-        }
-    }
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct ReflectedArguments: Sendable {
     struct Binding: Sendable {
@@ -41,17 +21,6 @@ struct ReflectedArguments: Sendable {
     let textures: Int
     let samplers: Int
     let bindings: [Binding]
-
-    var usages: [PassResourceUsage] { bindings.flatMap(\.usages) }
-
-    var threadgroupMemory: [(index: Int, length: Int)] {
-        bindings.compactMap { binding in
-            switch binding.value {
-            case .threadgroupMemory(let length): (binding.index, length)
-            default: nil
-            }
-        }
-    }
 
     init(_ reflection: [any MTLBinding], arguments: [Pass.Binding: Pass.Argument], stages: MTLStages, device: any MTLDevice, shared: [Pass.Binding: Pass.Argument] = [:]) throws(RenderingError) {
         try arguments.validate(in: reflection)
@@ -75,6 +44,17 @@ struct ReflectedArguments: Sendable {
             switch arguments[binding] ?? shared[binding] {
             case let argument?: try Self.bind(argument, to: binding, stages: stages, device: device)
             case nil: throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
+            }
+        }
+    }
+
+    var usages: [PassResourceUsage] { bindings.flatMap(\.usages) }
+
+    var threadgroupMemory: [(index: Int, length: Int)] {
+        bindings.compactMap { binding in
+            switch binding.value {
+            case .threadgroupMemory(let length): (binding.index, length)
+            default: nil
             }
         }
     }
@@ -240,6 +220,28 @@ struct ReflectedArguments: Sendable {
         switch bytes {
         case let bytes? where offset >= 0 && offset <= bytes.count - width: bytes[offset..<(offset + width)].allSatisfy { $0 == 0 }
         default: false
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Dictionary where Key == Pass.Binding, Value == Pass.Argument {
+    subscript(_ binding: any MTLBinding) -> Value? { Pass.Binding(binding).flatMap { self[$0] } ?? self[.named(binding.name)] }
+
+    func validate(in reflection: [any MTLBinding]) throws(RenderingError) {
+        let slots = isEmpty ? [] : Set(reflection.compactMap(Pass.Binding.init))
+        let invalid = keys.first { key in
+            switch key {
+            case .named(let name):
+                let matches = reflection.filter { $0.name == name }
+                return matches.isEmpty || matches.compactMap(Pass.Binding.init).contains { self[$0] != nil }
+            default: return !slots.contains(key)
+            }
+        }
+        switch invalid {
+        case let key?: throw .init(.unmet(.argument(key)))
+        case nil: ()
         }
     }
 }

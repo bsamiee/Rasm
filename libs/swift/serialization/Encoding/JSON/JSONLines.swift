@@ -1,15 +1,8 @@
 public import Foundation
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum JSONLines: Sendable {
-    // --- [CONSTANTS]
-
-    private static let newline = UInt8(ascii: "\n")
-    private static let byteOrderMark: [UInt8] = [0xEF, 0xBB, 0xBF]
-
-    // --- [SEQUENCES]
-
     public struct Chunks<Source: AsyncSequence>: AsyncSequence where Source.Element == Data {
         public struct AsyncIterator: AsyncIteratorProtocol {
             private var frames: AsyncCompactMapSequence<Frames, Data>.AsyncIterator
@@ -76,7 +69,8 @@ public enum JSONLines: Sendable {
         public func makeAsyncIterator() -> AsyncIterator { AsyncIterator(source: source, maxBytes: maxBytes) }
     }
 
-    // --- [CODING]
+    private static let newline = UInt8(ascii: "\n")
+    private static let byteOrderMark: [UInt8] = [0xEF, 0xBB, 0xBF]
 
     public static func encode(
         _ value: some Encodable, using encoder: JSONEncoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)

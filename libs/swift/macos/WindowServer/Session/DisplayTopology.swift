@@ -4,17 +4,13 @@ internal import CoreGraphics
 package import Desktop
 package import Foundation
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package struct DisplayTopology: Equatable, Sendable {
-    // --- [STATE]
-
     package let workAreas: [Display.WorkArea]
     package let spacesByDisplay: [UUID: UInt64]
     package let activeDisplayID: UInt32?
     package var managedSpaces: [UUID: [UInt64]] = [:]
-
-    // --- [OBSERVATION]
 
     package static func changes(on connection: ServerConnection) -> some AsyncSequence<Self, any Error> & Sendable {
         changes(

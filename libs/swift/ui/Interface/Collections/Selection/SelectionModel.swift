@@ -10,11 +10,7 @@ public enum SelectionClickDisposition: Equatable, Hashable, Sendable {
     case activate
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor @Observable public final class SelectionModel<ID: Hashable & Sendable> {
-    // --- [STATE]
-
     public private(set) var selectedIDs: Set<ID>
     public private(set) var anchorID: ID?
     public private(set) var focusID: ID?
@@ -22,8 +18,6 @@ public enum SelectionClickDisposition: Equatable, Hashable, Sendable {
     public let selectionLimit: Int?
     public let allowsMultipleSelection: Bool
     public let allowsEmptySelection: Bool
-
-    private var capacity: Int { allowsMultipleSelection ? selectionLimit ?? .max : 1 }
 
     public init(selectedIDs: [ID] = [], selectionLimit: Int? = nil, allowsMultipleSelection: Bool = true, allowsEmptySelection: Bool = true) {
         let normalizedLimit = selectionLimit.flatMap { $0 > 0 ? $0 : nil }
@@ -38,21 +32,11 @@ public enum SelectionClickDisposition: Equatable, Hashable, Sendable {
         self.focusID = first
     }
 
-    // --- [QUERIES]
-
-    public static func clickDisposition(isWindowActive: Bool, clickCount: Int) -> SelectionClickDisposition {
-        switch (isWindowActive, clickCount) {
-        case (false, 2...): .ignore
-        case (true, 2...): .activate
-        default: .select
-        }
-    }
+    private var capacity: Int { allowsMultipleSelection ? selectionLimit ?? .max : 1 }
 
     public func isSelected(_ id: ID) -> Bool { selectedIDs.contains(id) }
 
     public func canSelect(_ id: ID) -> Bool { !allowsMultipleSelection || isSelected(id) || selectedIDs.count < capacity }
-
-    // --- [MUTATIONS]
 
     @discardableResult public func handleClick(on id: ID, in orderedIDs: [ID], modifiers: EventModifiers = [], isWindowActive: Bool = true, clickCount: Int = 1) -> SelectionClickDisposition {
         orderedIDs.firstIndex(of: id).map { index in handleClick(at: index, in: orderedIDs, anchor: nil, modifiers: modifiers, isWindowActive: isWindowActive, clickCount: clickCount) } ?? .ignore
@@ -86,6 +70,14 @@ public enum SelectionClickDisposition: Equatable, Hashable, Sendable {
         }
     }
 
+    public static func clickDisposition(isWindowActive: Bool, clickCount: Int) -> SelectionClickDisposition {
+        switch (isWindowActive, clickCount) {
+        case (false, 2...): .ignore
+        case (true, 2...): .activate
+        default: .select
+        }
+    }
+
     public func extendSelection(to id: ID, in orderedIDs: [ID]) {
         switch orderedIDs.firstIndex(of: id) {
         case let target?:
@@ -95,6 +87,13 @@ public enum SelectionClickDisposition: Equatable, Hashable, Sendable {
             (selectedIDs, anchorID, focusID) = (range ?? [id], start == nil ? id : anchor, id)
         case nil: break
         }
+    }
+
+    private func rangeSelection<Rows: RandomAccessCollection>(from anchor: Int, to target: Int, in orderedIDs: Rows, preserving existing: Set<ID>) -> Set<ID>
+    where Rows.Index == Int, Rows.Element == ID {
+        let positions = stride(from: anchor, through: target, by: anchor <= target ? 1 : -1)
+        let additions = positions.lazy.map { orderedIDs[$0] }.filter { !existing.contains($0) }.uniqued().prefix(max(0, capacity - existing.count))
+        return existing.union(additions)
     }
 
     public func replaceSelection(with ids: [ID]) {
@@ -129,12 +128,5 @@ public enum SelectionClickDisposition: Equatable, Hashable, Sendable {
         let selection = retained.isEmpty && !allowsEmptySelection ? fallback : retained
         let surviving = selection.count == 1 ? selection.first : nil
         (selectedIDs, anchorID, focusID) = (selection, anchor ?? surviving, focus ?? surviving)
-    }
-
-    private func rangeSelection<Rows: RandomAccessCollection>(from anchor: Int, to target: Int, in orderedIDs: Rows, preserving existing: Set<ID>) -> Set<ID>
-    where Rows.Index == Int, Rows.Element == ID {
-        let positions = stride(from: anchor, through: target, by: anchor <= target ? 1 : -1)
-        let additions = positions.lazy.map { orderedIDs[$0] }.filter { !existing.contains($0) }.uniqued().prefix(max(0, capacity - existing.count))
-        return existing.union(additions)
     }
 }

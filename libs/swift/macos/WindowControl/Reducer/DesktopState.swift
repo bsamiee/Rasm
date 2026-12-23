@@ -60,19 +60,6 @@ public enum GestureBinding: Hashable, Codable, Sendable {
     case rotateCounterclockwise(fingerCount: Int)
 }
 
-extension TrackpadGestureEvent.Kind {
-    var binding: GestureBinding? {
-        switch self {
-        case .swipe(let direction, let fingers): .swipe(direction: direction, fingerCount: fingers)
-        case .pinch(let scale, let fingers) where scale < 1: .pinchIn(fingerCount: fingers)
-        case .pinch(let scale, let fingers) where scale > 1: .pinchOut(fingerCount: fingers)
-        case .rotation(let angle, let fingers) where angle < 0: .rotateClockwise(fingerCount: fingers)
-        case .rotation(let angle, let fingers) where angle > 0: .rotateCounterclockwise(fingerCount: fingers)
-        case .pinch, .rotation: nil
-        }
-    }
-}
-
 enum DesktopEvent: Equatable, Sendable {
     case execute(command: WindowCommand, target: WindowTarget = .focused, shiftHeld: Bool = false)
     case input(InputEvent)
@@ -137,11 +124,7 @@ enum DesktopEvent: Equatable, Sendable {
     case cancelStashReveal(windowID: WindowSnapshot.ID)
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct WindowSnapshot: Identifiable, Hashable, Codable, Sendable {
-    // --- [PROPERTIES]
-
     public let id: Tagged<Self, CGWindowID>
     public let pid: pid_t
     public let bundleID: String
@@ -165,8 +148,6 @@ public struct WindowSnapshot: Identifiable, Hashable, Codable, Sendable {
     public internal(set) var tabGroupID: String?
     var process: ProcessInstance?
     public internal(set) var documentURL: URL?
-
-    // --- [PROJECTIONS]
 
     var isVisible: Bool { !isMinimized && !isHidden }
 
@@ -232,8 +213,6 @@ public struct StashInteractionPolicy: Hashable, Codable, Sendable {
 }
 
 public struct DesktopPolicy: Hashable, Codable, Sendable {
-    // --- [SETTINGS]
-
     public static let standard = Self()
 
     public var padding = PaddingPolicy.standard
@@ -281,8 +260,6 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
 
     public init() {}
 
-    // --- [LIMITS]
-
     mutating func clamp() {
         radialSlotCount = max(1, radialSlotCount)
         switcherProfiles = switcherProfiles.isEmpty ? Self.standard.switcherProfiles : switcherProfiles
@@ -306,8 +283,6 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
 }
 
 struct DesktopState: Equatable, Sendable {
-    // --- [PROPERTIES]
-
     var displays: [DisplayFrame] = []
     var activeDisplayID: DisplayFrame.ID?
     var managedSurfaces: Set<ZoneSurfaceKey> = []
@@ -384,6 +359,8 @@ struct DesktopState: Equatable, Sendable {
 
     var orderedWindows: [WindowSnapshot] { windows.values.sorted(by: Self.precedes) }
 
+    private static func precedes(_ lhs: WindowSnapshot, _ rhs: WindowSnapshot) -> Bool { (lhs.mruRank, lhs.id) < (rhs.mruRank, rhs.id) }
+
     var frontmostWindow: WindowSnapshot? { firstWindow { _ in true } }
 
     func resolveWindow(for target: WindowTarget) -> WindowSnapshot? {
@@ -398,13 +375,24 @@ struct DesktopState: Equatable, Sendable {
 
     private func firstWindow(where predicate: (WindowSnapshot) -> Bool) -> WindowSnapshot? { projectedWindows(where: predicate).min { lhs, rhs in lhs.stackingOrder < rhs.stackingOrder } }
 
-    private static func precedes(_ lhs: WindowSnapshot, _ rhs: WindowSnapshot) -> Bool { (lhs.mruRank, lhs.id) < (rhs.mruRank, rhs.id) }
-
-    // --- [FOCUS_BORDER]
-
     var focusBorder: DesktopEffect {
         focusedWindowID.flatMap { id in windows[id] }.flatMap { window in isProjectedVisible(window) ? DesktopEffect.presentFocusBorder(window) : nil } ?? .hideFocusBorder
     }
 
     func focusBorder(affecting windowIDs: Set<WindowSnapshot.ID>) -> [DesktopEffect] { focusedWindowID.map { id in windowIDs.contains(id) } == true ? [focusBorder] : [] }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension TrackpadGestureEvent.Kind {
+    var binding: GestureBinding? {
+        switch self {
+        case .swipe(let direction, let fingers): .swipe(direction: direction, fingerCount: fingers)
+        case .pinch(let scale, let fingers) where scale < 1: .pinchIn(fingerCount: fingers)
+        case .pinch(let scale, let fingers) where scale > 1: .pinchOut(fingerCount: fingers)
+        case .rotation(let angle, let fingers) where angle < 0: .rotateClockwise(fingerCount: fingers)
+        case .rotation(let angle, let fingers) where angle > 0: .rotateCounterclockwise(fingerCount: fingers)
+        case .pinch, .rotation: nil
+        }
+    }
 }

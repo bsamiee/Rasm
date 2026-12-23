@@ -2,7 +2,7 @@ internal import Encoding
 internal import Foundation
 internal import Testing
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private enum WideScalars: Encodable, Sendable {
     case signed
@@ -55,7 +55,7 @@ private struct RequiredTagPayload: Decodable {
     let tag: String
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct ContainerForwardingTests {
     @Test(arguments: [

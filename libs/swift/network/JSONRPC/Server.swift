@@ -10,9 +10,7 @@ public import System
 internal import Tracing
 internal import W3CTraceContext
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-private struct TraceContextCarrier: Extractor { func extract(key: String, from carrier: [String: String]) -> String? { carrier[key] } }
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private struct ChunkValues: Encodable, Sendable {
     let values: [any Encodable & Sendable]
@@ -21,8 +19,6 @@ private struct ChunkValues: Encodable, Sendable {
         try EncodingError.converting(values, at: encoder.codingPath) { _ = try values.reduce(into: encoder.unkeyedContainer()) { listed, value in try listed.encode(value) } }
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 public struct Server: Service {
     public struct Configuration: Equatable, Sendable {
@@ -132,9 +128,9 @@ public struct Server: Service {
     }
 }
 
-private final class Runner<Request: Decodable & Sendable, Failure: Error>: Sendable {
-    // --- [STATE]
+private struct TraceContextCarrier: Extractor { func extract(key: String, from carrier: [String: String]) -> String? { carrier[key] } }
 
+private final class Runner<Request: Decodable & Sendable, Failure: Error>: Sendable {
     private struct Call: Sendable {
         enum Phase {
             case handling
@@ -279,22 +275,6 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
         }
     }
 
-    private func complete(_ id: JSONValue, _ encode: () throws(JSONRPCError) -> Data) async {
-        let phase = state.withLock { held -> Call.Phase? in
-            switch held.running[id]?.phase {
-            case .streaming where held.inputEnded: return nil
-            case .handling, .streaming:
-                held.running[id]?.phase = .replying
-                return .replying
-            case .replying, .interruptedCall, .interruptedStream, nil: return nil
-            }
-        }
-        switch phase {
-        case .replying: await send(id, encode)
-        case .handling, .streaming, .interruptedCall, .interruptedStream, nil: ()
-        }
-    }
-
     private func traceContext(for trace: Incoming<Request>.Trace) -> InstrumentationContext {
         var context = InstrumentationContext.current ?? .topLevel
         let flags: TraceFlags = trace.sampled == false ? [] : .sampled
@@ -310,6 +290,22 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
         case nil: ()
         }
         return context
+    }
+
+    private func complete(_ id: JSONValue, _ encode: () throws(JSONRPCError) -> Data) async {
+        let phase = state.withLock { held -> Call.Phase? in
+            switch held.running[id]?.phase {
+            case .streaming where held.inputEnded: return nil
+            case .handling, .streaming:
+                held.running[id]?.phase = .replying
+                return .replying
+            case .replying, .interruptedCall, .interruptedStream, nil: return nil
+            }
+        }
+        switch phase {
+        case .replying: await send(id, encode)
+        case .handling, .streaming, .interruptedCall, .interruptedStream, nil: ()
+        }
     }
 
     private func stream(_ id: JSONValue, chunks: some AsyncSequence<ChunkValues, any Error> & Sendable, ownedBy owner: Deferred<Void>) async {
@@ -341,6 +337,8 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
         case .handling, .replying, .interruptedCall, .interruptedStream, nil: ()
         }
     }
+
+    // --- [OUTPUT]
 
     func prepare(_ frame: Frame) -> Data? {
         switch frame {

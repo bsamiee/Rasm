@@ -7,14 +7,12 @@ internal import JSONRPC
 internal import TestSupport
 internal import Testing
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private enum Method: String, Sendable {
     case sum
     case progress
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 private struct Peer: Sendable {
     let incoming: AsyncThrowingStream<Data, any Error>.Continuation
@@ -60,7 +58,7 @@ private struct Peer: Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct ConnectionTests {
     @Test func answersConcurrentRequestsByTheirIdsWhateverTheReplyOrder() async throws {

@@ -2,7 +2,7 @@ public import CoreServices.AE
 public import Encoding
 internal import Foundation
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @ErrorStorage(OSStatus.self, domain: NSOSStatusErrorDomain) public struct AppleEventStatus: StatusCode {
     public var name: String {

@@ -5,7 +5,7 @@ public import Foundation
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct Denoiser: Sendable {
     public struct Configuration: Equatable, Sendable {
@@ -23,6 +23,14 @@ public struct Denoiser: Sendable {
     public enum PixelFormat: Sendable {
         case float4
         case half4
+
+        fileprivate init?(metal format: MTLPixelFormat) {
+            switch format {
+            case .rgba32Float: self = .float4
+            case .rgba16Float: self = .half4
+            default: return nil
+            }
+        }
 
         fileprivate var native: DenoisePixelFormat {
             switch self {
@@ -42,14 +50,6 @@ public struct Denoiser: Sendable {
             switch self {
             case .float4: MemoryLayout<SIMD4<Float>>.stride
             case .half4: MemoryLayout<SIMD4<UInt16>>.stride
-            }
-        }
-
-        fileprivate init?(metal format: MTLPixelFormat) {
-            switch format {
-            case .rgba32Float: self = .float4
-            case .rgba16Float: self = .half4
-            default: return nil
             }
         }
     }
@@ -125,8 +125,6 @@ public struct Denoiser: Sendable {
         }
     }
 
-    // --- [STATE]
-
     public let device: any MTLDevice
     public let configuration: Configuration
     private let handle: DenoiserHandle
@@ -142,8 +140,6 @@ public struct Denoiser: Sendable {
         self.configuration = configuration
         self.handle = try DenoiserHandle(runtime: runtime, queue: queue)
     }
-
-    // --- [OPERATIONS]
 
     @concurrent public func denoise(_ job: Job) async throws(RenderingError) {
         try RenderingError.checkCancellation()
@@ -212,8 +208,6 @@ public struct Denoiser: Sendable {
         _ = try await renderer.run([download])
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 private final class DenoiserHandle: Sendable {
     private let runtime: DenoiserRuntime
@@ -396,8 +390,6 @@ private final class DenoiserHandle: Sendable {
         }
     }
 
-    @unsafe func destroy(_ denoiser: OpaquePointer) { unsafe destroyFn(denoiser) }
-
     @unsafe func execute(_ denoiser: OpaquePointer, request: DenoiseRequest) throws(RenderingError) {
         var error: OpaquePointer?
         let status = withUnsafePointer(to: request) { pointer in unsafe executeFn(denoiser, pointer, &error) }
@@ -432,4 +424,6 @@ private final class DenoiserHandle: Sendable {
             throw .init(.denoisingFailed(failure, underlying))
         }
     }
+
+    @unsafe func destroy(_ denoiser: OpaquePointer) { unsafe destroyFn(denoiser) }
 }

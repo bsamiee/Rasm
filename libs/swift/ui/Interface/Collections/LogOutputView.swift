@@ -3,7 +3,7 @@ public import Foundation
 internal import Search
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct LogOutputLine<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public enum Level: Hashable, CaseIterable, Sendable {
@@ -78,11 +78,7 @@ public struct LogOutputLine<ID: Hashable & Sendable>: Identifiable, Equatable, S
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct LogOutputView<ID: Hashable & Sendable>: View {
-    // --- [STATE]
-
     private let lines: [LogOutputLine<ID>]
     private let instanceToken = UUID()
     private let title: LocalizedStringResource
@@ -113,8 +109,6 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
         self.wrapsLines = wrapsLines
         self.isExpanded = isExpanded
     }
-
-    // --- [BODY]
 
     public var body: some View {
         let expansion = isExpanded ?? $localExpanded

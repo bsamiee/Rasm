@@ -50,8 +50,6 @@ package enum WriteLane: Comparable, Sendable {
     case failure(WindowServerError)
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 package struct FrameWriteRequest: Hashable, Sendable {
     package let windowID: CGWindowID
     package let pid: pid_t
@@ -86,20 +84,16 @@ package struct FrameWritePolicy: Equatable, Sendable {
 }
 
 package struct FocusDriver: Sendable {
-    package let serial: @Sendable (pid_t) -> ProcessSerial?
-    package let postHandoff: @Sendable (ProcessSerial) throws(WindowServerError) -> Void
-    package let focusKeyWindow: @Sendable (ProcessSerial, CGWindowID, ProcessSerial.FrontOptions) throws(WindowServerError) -> Void
-
     package static let skyLight = Self(
         serial: ProcessSerial.of, postHandoff: { serial throws(WindowServerError) in try serial.postFocusHandoff() },
         focusKeyWindow: { serial, windowID, options throws(WindowServerError) in try serial.focusKeyWindow(windowID, options: options) })
+
+    package let serial: @Sendable (pid_t) -> ProcessSerial?
+    package let postHandoff: @Sendable (ProcessSerial) throws(WindowServerError) -> Void
+    package let focusKeyWindow: @Sendable (ProcessSerial, CGWindowID, ProcessSerial.FrontOptions) throws(WindowServerError) -> Void
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 package final class FrameWriter: Sendable {
-    // --- [STATE]
-
     private struct Pending: Sendable {
         let generation = UUID()
         let request: FrameWriteRequest
@@ -118,6 +112,8 @@ package final class FrameWriter: Sendable {
         accessor: AXWindowAccess, policy: FrameWritePolicy = FrameWritePolicy(),
         isAssistiveTechnologyActive: @escaping @Sendable () async -> Bool = { await MainActor.run { NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled } }
     ) { (self.accessor, self.policy, self.isAssistiveTechnologyActive) = (accessor, policy, isAssistiveTechnologyActive) }
+
+    @MainActor private static func localWindow(_ id: CGWindowID) -> NSWindow? { NSApp?.window(withWindowNumber: Int(id)) }
 
     // --- [BATCH]
 
@@ -153,12 +149,6 @@ package final class FrameWriter: Sendable {
 
     // --- [WRITES]
 
-    package func apply(_ target: CGRect, to windowID: CGWindowID, pid: pid_t, workAreas: [DisplayFrame]? = nil) async -> (outcome: FrameWriteOutcome, restorationFailure: WindowServerError?) {
-        let pending = Pending(request: FrameWriteRequest(windowID: windowID, pid: pid, targetFrame: target))
-        let settled = await report(of: [pending], workAreas: workAreas, held: { _ in true })
-        return (settled.outcomes[windowID] ?? .skippedStale, settled.restorationFailures[pid])
-    }
-
     package func write(
         _ target: CGRect, to windowID: CGWindowID, pid: pid_t, mode: FrameWriteMode? = nil, workAreas: [DisplayFrame] = [], placement: WindowPlacement? = nil
     ) throws(WindowServerError) -> CGRect {
@@ -179,6 +169,36 @@ package final class FrameWriter: Sendable {
             let refused = try write(.position, frame)
             return (try accessor.frame(windowID, pid), refused)
         }
+    }
+
+    private func settle(
+        _ observed: CGRect?, against target: CGRect, placement: WindowPlacement?, verifying: Bool, move: (CGRect) throws(WindowServerError) -> (observed: CGRect?, uncertain: Bool)
+    ) throws(WindowServerError) -> CGRect {
+        let differs = { (lhs: CGPoint, rhs: CGPoint) in abs(lhs.x - rhs.x) > self.policy.readBackTolerance || abs(lhs.y - rhs.y) > self.policy.readBackTolerance }
+        switch (observed, placement) {
+        case (nil, _): throw .init(.unanswered)
+        case (let frame?, nil) where verifying && (differs(frame.origin, target.origin) || differs(CGPoint(x: frame.width, y: frame.height), CGPoint(x: target.width, y: target.height))):
+            throw .init(.readBack(.rect(frame)))
+        case (let frame?, nil): return frame
+        case (let frame?, let placement?):
+            switch placement.frame(accepting: frame.size) {
+            case let aligned? where differs(frame.origin, aligned.origin):
+                let repaired = try move(CGRect(origin: aligned.origin, size: frame.size))
+                return switch repaired.observed {
+                case let observed? where (verifying || repaired.uncertain) && differs(observed.origin, aligned.origin): throw .init(.readBack(.rect(observed)))
+                case let observed?: observed
+                case nil: throw .init(.unanswered)
+                }
+            case .some: return frame
+            case nil: throw .init(.readBack(.rect(frame)))
+            }
+        }
+    }
+
+    package func apply(_ target: CGRect, to windowID: CGWindowID, pid: pid_t, workAreas: [DisplayFrame]? = nil) async -> (outcome: FrameWriteOutcome, restorationFailure: WindowServerError?) {
+        let pending = Pending(request: FrameWriteRequest(windowID: windowID, pid: pid, targetFrame: target))
+        let settled = await report(of: [pending], workAreas: workAreas, held: { _ in true })
+        return (settled.outcomes[windowID] ?? .skippedStale, settled.restorationFailures[pid])
     }
 
     private func report(of requests: some Sequence<Pending>, workAreas: [DisplayFrame]?, held: @escaping @Sendable (Pending) -> Bool) async -> FrameWriteReport {
@@ -282,33 +302,7 @@ package final class FrameWriter: Sendable {
         }
     }
 
-    private func settle(
-        _ observed: CGRect?, against target: CGRect, placement: WindowPlacement?, verifying: Bool, move: (CGRect) throws(WindowServerError) -> (observed: CGRect?, uncertain: Bool)
-    ) throws(WindowServerError) -> CGRect {
-        let differs = { (lhs: CGPoint, rhs: CGPoint) in abs(lhs.x - rhs.x) > self.policy.readBackTolerance || abs(lhs.y - rhs.y) > self.policy.readBackTolerance }
-        switch (observed, placement) {
-        case (nil, _): throw .init(.unanswered)
-        case (let frame?, nil) where verifying && (differs(frame.origin, target.origin) || differs(CGPoint(x: frame.width, y: frame.height), CGPoint(x: target.width, y: target.height))):
-            throw .init(.readBack(.rect(frame)))
-        case (let frame?, nil): return frame
-        case (let frame?, let placement?):
-            switch placement.frame(accepting: frame.size) {
-            case let aligned? where differs(frame.origin, aligned.origin):
-                let repaired = try move(CGRect(origin: aligned.origin, size: frame.size))
-                return switch repaired.observed {
-                case let observed? where (verifying || repaired.uncertain) && differs(observed.origin, aligned.origin): throw .init(.readBack(.rect(observed)))
-                case let observed?: observed
-                case nil: throw .init(.unanswered)
-                }
-            case .some: return frame
-            case nil: throw .init(.readBack(.rect(frame)))
-            }
-        }
-    }
-
     // --- [FOCUS]
-
-    @MainActor private static func localWindow(_ id: CGWindowID) -> NSWindow? { NSApp?.window(withWindowNumber: Int(id)) }
 
     package func focus(
         windowID: CGWindowID, pid: pid_t, handoff: Duration? = nil, frontOptions: ProcessSerial.FrontOptions = .causedByUser, driver: FocusDriver = .skyLight,

@@ -9,11 +9,9 @@ public import Keyboard
 internal import OrderedCollections
 public import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @dynamicMemberLookup public struct Control: Encodable, Equatable, Sendable {
-    // --- [TYPES]
-
     public enum Kind: String, Codable, Sendable {
         case action
         case toggle
@@ -137,22 +135,6 @@ public import WindowServer
     }
 
     public struct Interaction: Encodable, Equatable, Sendable {
-        public internal(set) var value: AttributeValue?
-        public let enabled: Bool?
-        public let focused: Bool?
-        public let selected: Evidence?
-        public let options: [Option]?
-        public let range: Range?
-        public let opens: Int?
-        public let opensPopup: Bool?
-        public let popup: Popup?
-        public let expanded: Bool?
-        public let actions: [String]?
-        public let alternateUIVisible: Bool?
-        public let invalid: Invalid?
-        public let required: Bool?
-        public let current: Current?
-
         private enum CodingKeys: CodingKey {
             case value
             case enabled
@@ -169,6 +151,22 @@ public import WindowServer
             case required
             case current
         }
+
+        public internal(set) var value: AttributeValue?
+        public let enabled: Bool?
+        public let focused: Bool?
+        public let selected: Evidence?
+        public let options: [Option]?
+        public let range: Range?
+        public let opens: Int?
+        public let opensPopup: Bool?
+        public let popup: Popup?
+        public let expanded: Bool?
+        public let actions: [String]?
+        public let alternateUIVisible: Bool?
+        public let invalid: Invalid?
+        public let required: Bool?
+        public let current: Current?
     }
 
     public struct Menu: Encodable, Equatable, Sendable {
@@ -179,15 +177,6 @@ public import WindowServer
     }
 
     public struct Collection: Encodable, Equatable, Sendable {
-        public let level: Int?
-        public let index: Int?
-        public let parent: Int?
-        public let disclosedBy: Int?
-        public let total: Int?
-        public let sort: Sort?
-        public let column: String?
-        public let scroll: Scroll?
-
         private enum CodingKeys: CodingKey {
             case level
             case index
@@ -197,6 +186,15 @@ public import WindowServer
             case column
             case scroll
         }
+
+        public let level: Int?
+        public let index: Int?
+        public let parent: Int?
+        public let disclosedBy: Int?
+        public let total: Int?
+        public let sort: Sort?
+        public let column: String?
+        public let scroll: Scroll?
     }
 
     public struct Text: Encodable, Equatable, Sendable {
@@ -207,25 +205,28 @@ public import WindowServer
         public let runs: [Run]?
     }
 
-    // --- [IDENTITY]
+    private enum CodingKeys: CodingKey {
+        case ref
+        case locator
+        case kind
+        case group
+        case positional
+    }
 
     public let ref: Int
     public let locator: Locator
     public let kind: Kind
     public let role: NSAccessibility.Role
     public let subrole: NSAccessibility.Subrole?
-
-    public var positional: Bool { locator.positional }
-
-    var group: Bool? { role == .group ? true : nil }
-
-    // --- [DETAILS]
-
     public let presentation: Presentation
     public internal(set) var interaction: Interaction
     public let menu: Menu
     public let collection: Collection
     public internal(set) var text: Text
+
+    public var positional: Bool { locator.positional }
+
+    var group: Bool? { role == .group ? true : nil }
 
     public subscript<Value>(dynamicMember keyPath: KeyPath<Presentation, Value>) -> Value { presentation[keyPath: keyPath] }
 
@@ -247,16 +248,6 @@ public import WindowServer
         set { text[keyPath: keyPath] = newValue }
     }
 
-    // --- [CODING]
-
-    private enum CodingKeys: CodingKey {
-        case ref
-        case locator
-        case kind
-        case group
-        case positional
-    }
-
     public func encode(to encoder: any Encoder) throws(EncodingError) {
         try EncodingError.converting(self, at: encoder.codingPath) {
             var fields = encoder.container(keyedBy: CodingKeys.self)
@@ -271,8 +262,6 @@ public import WindowServer
 }
 
 public struct Container: Encodable, Equatable, Sendable {
-    // --- [TYPES]
-
     public enum Kind: String, Codable, Sendable {
         case window
         case dialog
@@ -294,37 +283,6 @@ public struct Container: Encodable, Equatable, Sendable {
             }
         }
     }
-
-    // --- [PROPERTIES]
-
-    public let ref: Int
-    public let locator: Locator
-    public let kind: Kind
-    public let title: String?
-    public let help: String?
-    public let document: URL?
-    public let edited: Bool?
-    public let fullScreen: Bool?
-    public let minimized: Bool?
-    public let loaded: Bool?
-    public let loadingProgress: Double?
-    public let window: CGWindowID?
-    public let frame: CGRect?
-    public let layer: CGWindowLevel?
-    public let closed: Bool
-    public let modal: Bool
-    public let prompting: Bool
-    public let focused: Bool?
-    public let parent: Int?
-    public let `default`: Int?
-    public let cancel: Int?
-    public let close: Int?
-    public let windowButtons: [Int]?
-    public let text: [String]
-    public let runs: [Control.Run]?
-    public let truncated: Bool
-    public let opaque: Bool
-    public internal(set) var controls: [Control]
 
     private enum CodingKeys: CodingKey {
         case ref
@@ -354,11 +312,41 @@ public struct Container: Encodable, Equatable, Sendable {
         case truncated
         case opaque
     }
+
+    public let ref: Int
+    public let locator: Locator
+    public let kind: Kind
+    public let title: String?
+    public let help: String?
+    public let document: URL?
+    public let edited: Bool?
+    public let fullScreen: Bool?
+    public let minimized: Bool?
+    public let loaded: Bool?
+    public let loadingProgress: Double?
+    public let window: CGWindowID?
+    public let frame: CGRect?
+    public let layer: CGWindowLevel?
+    public let closed: Bool
+    public let modal: Bool
+    public let prompting: Bool
+    public let focused: Bool?
+    public let parent: Int?
+    public let `default`: Int?
+    public let cancel: Int?
+    public let close: Int?
+    public let windowButtons: [Int]?
+    public let text: [String]
+    public let runs: [Control.Run]?
+    public let truncated: Bool
+    public let opaque: Bool
+    public internal(set) var controls: [Control]
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AccessibilityElement {
+
     // --- [CLASSIFICATION]
 
     private static let controlRoles: [NSAccessibility.Role: Control.Kind] = [
@@ -416,7 +404,7 @@ extension AccessibilityElement {
         }
     }
 
-    // --- [STRUCTURE]
+    // --- [HIERARCHY]
 
     var elementChildren: [ID] {
         let stated = children
@@ -464,7 +452,7 @@ extension AccessibilityElement {
         ((values[.tabs]?.elements ?? []).compactMap { tab in held[tab] } + elementChildren.compactMap { child in held[child] }.filter(\.statesSelection)).uniqued(on: \.id)
     }
 
-    // --- [FACTS]
+    // --- [ATTRIBUTES]
 
     var worded: Bool { text(.value)?.unicodeScalars.contains { scalar in !scalar.properties.isWhitespace && scalar.properties.generalCategory != .privateUse } == true }
 
@@ -483,14 +471,6 @@ extension AccessibilityElement {
         return clipped.map(AttributeValue.text(value:)) ?? values[.value]
     }
 
-    // --- [DETAILS]
-
-    private static let sortDirections: [NSAccessibility.SortDirectionValue: Control.Sort] = [.ascending: .ascending, .descending: .descending]
-
-    private static let shortcutKeys: [Key.Special] = Key.Special.allCases.filter { special in special.codes.glyph != nil && special != .capsLock }
-
-    private static let shortcutModifiers: [(mask: AXMenuItemModifiers, modifier: Modifier)] = [(.shift, .shift), (.option, .option), (.control, .control), (.function, .function)]
-
     var valueRange: Control.Range? {
         switch (values[.minValue]?.number, values[.maxValue]?.number, values[.valueIncrement]?.number, flag(.valueWraps)) {
         case (nil, nil, nil, nil): nil
@@ -498,7 +478,13 @@ extension AccessibilityElement {
         }
     }
 
+    private static let sortDirections: [NSAccessibility.SortDirectionValue: Control.Sort] = [.ascending: .ascending, .descending: .descending]
+
     var sort: Control.Sort? { text(.sortDirection).flatMap { direction in Self.sortDirections[NSAccessibility.SortDirectionValue(rawValue: direction)] } }
+
+    private static let shortcutKeys: [Key.Special] = Key.Special.allCases.filter { special in special.codes.glyph != nil && special != .capsLock }
+
+    private static let shortcutModifiers: [(mask: AXMenuItemModifiers, modifier: Modifier)] = [(.shift, .shift), (.option, .option), (.control, .control), (.function, .function)]
 
     var shortcut: Control.Shortcut? {
         let mask = AXMenuItemModifiers(rawValue: UInt32(clamping: values[.menuItemCmdModifiers]?.integer ?? 0))
@@ -526,7 +512,7 @@ extension AccessibilityElement {
         return role == .scrollArea ? Control.Scroll(contentSize: content, horizontalScrollBar: offsets[.horizontalScrollBar], verticalScrollBar: offsets[.verticalScrollBar]) : nil
     }
 
-    // --- [LABELS]
+    // --- [IDENTIFICATION]
 
     private static let labelSources: [NSAccessibility.Attribute: Control.Label.Source] = [.value: .value, .roleDescription: .roleDescription]
 
@@ -555,8 +541,6 @@ extension AccessibilityElement {
     }
 
     func optionText(recognized: RecognizedText? = nil) -> String? { label(recognized: recognized)?.text ?? text(.value) }
-
-    // --- [IDENTITY]
 
     func identify(by label: Control.Label?, reached attribute: NSAccessibility.Attribute? = nil, withholding withheld: (String) -> URL?) -> (role: NSAccessibility.Role, keys: [Locator.Step.Key]) {
         let keys: [Locator.Step.Key?] = [

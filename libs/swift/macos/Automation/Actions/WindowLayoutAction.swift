@@ -14,8 +14,6 @@ internal import WindowServer
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ApplicationSession {
-    // --- [FRAME_WRITES]
-
     func applyFrame(
         _ frame: CGRect, to number: CGWindowID, on element: AXUIElement, role: NSAccessibility.Role?, workAreas: [Display.WorkArea], policy: FrameWritePolicy,
         accepting placement: WindowPlacement? = nil, reportingRestorationFailure report: (AutomationError) -> Void
@@ -67,8 +65,6 @@ extension ApplicationSession {
         case nil: throw .init(.readBack(.rect(observed)))
         }
     }
-
-    // --- [WINDOW_ARRANGEMENT]
 
     func applyArrangement(
         _ request: WindowLayoutAction, at ref: Int, motion: ActionStep.WindowMotion, policy: ActionPolicy, clock: some Clock<Duration>

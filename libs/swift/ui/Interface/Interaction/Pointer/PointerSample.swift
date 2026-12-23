@@ -5,7 +5,7 @@ public import Foundation
 public import Pointer
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum PointerEventSource: Sendable {
     case appKit
@@ -28,8 +28,6 @@ public enum HoldPhase: Equatable, Hashable, Sendable {
 }
 
 public struct PointerVelocityFilter: Equatable, Sendable {
-    // --- [STATE]
-
     private struct Sample: Equatable, Sendable {
         let location: CGPoint
         let timestamp: TimeInterval
@@ -39,8 +37,6 @@ public struct PointerVelocityFilter: Equatable, Sendable {
     public let maximumSampleGap: TimeInterval
     public let smoothing: Double
     private var latest: Sample?
-
-    public var velocity: CGVector { latest?.velocity ?? .zero }
 
     public init(maximumSampleGap: TimeInterval = 0.2, smoothing: Double = 0.35) {
         self.maximumSampleGap = maximumSampleGap.isFinite && maximumSampleGap > 0 ? maximumSampleGap : 0.2
@@ -53,7 +49,7 @@ public struct PointerVelocityFilter: Equatable, Sendable {
         self.latest = latest
     }
 
-    // --- [TRANSITIONS]
+    public var velocity: CGVector { latest?.velocity ?? .zero }
 
     func advancing(to location: CGPoint, timestamp: TimeInterval) -> Self {
         let next: Sample? =
@@ -87,11 +83,7 @@ public struct PointerVelocityFilter: Equatable, Sendable {
 }
 
 public struct PointerSample: Equatable, Sendable {
-    // --- [PRESETS]
-
     public static let idle = Self()
-
-    // --- [FIELDS]
 
     public let location: CGPoint
     public let velocity: CGVector
@@ -107,8 +99,6 @@ public struct PointerSample: Equatable, Sendable {
         self.isInside = isInside
     }
 
-    // --- [PROJECTIONS]
-
     public func surfaceInteraction(in size: CGSize, at origin: CGPoint = .zero, phase: SurfaceInteraction.Phase? = nil) -> SurfaceInteraction {
         let defaultPhase: SurfaceInteraction.Phase =
             switch (isInside, pressedButtons.isEmpty) {
@@ -120,44 +110,6 @@ public struct PointerSample: Equatable, Sendable {
         return SurfaceInteraction(phase: phase ?? defaultPhase, normalizedLocation: local.normalized(in: size), velocity: velocity)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension CGPoint {
-    var finiteOrZero: Self { Self(x: x.isFinite ? x : 0, y: y.isFinite ? y : 0) }
-
-    func normalized(in size: CGSize) -> Self { size.isPositiveFinite && isFinite ? Self(x: x / size.width, y: y / size.height) : Self(x: 0.5, y: 0.5) }
-}
-
-extension CGSize { var finiteOrZero: Self { isFinite ? self : .zero } }
-
-extension EventModifiers {
-    private static let appKitMapping: [(flag: NSEvent.ModifierFlags, modifier: EventModifiers)] = [
-        (.capsLock, .capsLock), (.shift, .shift), (.control, .control), (.option, .option), (.command, .command), (.numericPad, .numericPad)
-    ]
-
-    public init(appKitFlags flags: NSEvent.ModifierFlags) { self = Self(Self.appKitMapping.compactMap { entry in flags.contains(entry.flag) ? entry.modifier : nil }) }
-}
-
-extension View {
-    @MainActor public func onAuxiliaryClick(_ button: MouseButton = .center, count: Int = 1, perform: @escaping @MainActor () -> Void) -> some View {
-        gesture(
-            AuxiliaryButtonRecognizer(
-                button: button, make: { NSClickGestureRecognizer(target: nil, action: nil) }, buttonMask: \.buttonMask, setting: \.numberOfClicksRequired, value: count, acceptsSetting: count > 0,
-                perform: { state in
-                    switch state {
-                    case .ended: perform()
-                    default: break
-                    }
-                }))
-    }
-
-    @MainActor public func onAuxiliaryHold(_ button: MouseButton = .center, minimumDuration: TimeInterval? = nil, perform: @escaping @MainActor (HoldPhase) -> Void) -> some View {
-        modifier(AuxiliaryButtonHold(button: button, minimumDuration: minimumDuration, perform: perform))
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct AuxiliaryButtonHold: ViewModifier {
     @MainActor private final class Tracker {
@@ -239,4 +191,40 @@ private struct AuxiliaryButtonRecognizer<Recognizer: NSGestureRecognizer, Value:
     }
 
     func handleNSGestureRecognizerAction(_ recognizer: Recognizer, context _: Context) { perform(recognizer.state) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CGPoint {
+    var finiteOrZero: Self { Self(x: x.isFinite ? x : 0, y: y.isFinite ? y : 0) }
+
+    func normalized(in size: CGSize) -> Self { size.isPositiveFinite && isFinite ? Self(x: x / size.width, y: y / size.height) : Self(x: 0.5, y: 0.5) }
+}
+
+extension CGSize { var finiteOrZero: Self { isFinite ? self : .zero } }
+
+extension EventModifiers {
+    private static let appKitMapping: [(flag: NSEvent.ModifierFlags, modifier: EventModifiers)] = [
+        (.capsLock, .capsLock), (.shift, .shift), (.control, .control), (.option, .option), (.command, .command), (.numericPad, .numericPad)
+    ]
+
+    public init(appKitFlags flags: NSEvent.ModifierFlags) { self = Self(Self.appKitMapping.compactMap { entry in flags.contains(entry.flag) ? entry.modifier : nil }) }
+}
+
+extension View {
+    @MainActor public func onAuxiliaryClick(_ button: MouseButton = .center, count: Int = 1, perform: @escaping @MainActor () -> Void) -> some View {
+        gesture(
+            AuxiliaryButtonRecognizer(
+                button: button, make: { NSClickGestureRecognizer(target: nil, action: nil) }, buttonMask: \.buttonMask, setting: \.numberOfClicksRequired, value: count, acceptsSetting: count > 0,
+                perform: { state in
+                    switch state {
+                    case .ended: perform()
+                    default: break
+                    }
+                }))
+    }
+
+    @MainActor public func onAuxiliaryHold(_ button: MouseButton = .center, minimumDuration: TimeInterval? = nil, perform: @escaping @MainActor (HoldPhase) -> Void) -> some View {
+        modifier(AuxiliaryButtonHold(button: button, minimumDuration: minimumDuration, perform: perform))
+    }
 }

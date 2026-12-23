@@ -5,7 +5,7 @@ internal import OrderedCollections
 package import Pointer
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct WheelSample: Equatable, Sendable {
     public let delta: CGFloat
@@ -15,9 +15,6 @@ public struct WheelSample: Equatable, Sendable {
 
     let timing: WheelTiming
 
-    public var phase: NSEvent.Phase { timing.phase }
-    public var isMomentum: Bool { timing.isMomentum }
-    public var timestamp: TimeInterval { timing.timestamp }
     public init(delta: CGFloat, isPrecise: Bool, isOnAxis: Bool = true, phase: NSEvent.Phase = [], isMomentum: Bool = false, timestamp: TimeInterval = 0) {
         self.delta = delta
         self.isPrecise = isPrecise
@@ -41,11 +38,13 @@ public struct WheelSample: Equatable, Sendable {
         timing = wheel.timing
         self.startsSequence = startsSequence
     }
+
+    public var phase: NSEvent.Phase { timing.phase }
+    public var isMomentum: Bool { timing.isMomentum }
+    public var timestamp: TimeInterval { timing.timestamp }
 }
 
 public struct WheelSequence<Position: Equatable>: Equatable {
-    // --- [STATE]
-
     private let ownership: WheelOwnership<Position?>
 
     private init(ownership: WheelOwnership<Position?>) { self.ownership = ownership }
@@ -63,8 +62,6 @@ public struct WheelSequence<Position: Equatable>: Equatable {
         case .idle, .handoff, .momentum: false
         }
     }
-
-    // --- [TRANSITIONS]
 
     public func rejectingWrite(for sample: WheelSample, committed: Bool) -> Self { sample.startsSequence && !committed ? .idle : withoutPosition }
 
@@ -94,11 +91,7 @@ package enum WheelDelivery {
     case interrupted
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor private final class WindowWheels {
-    // --- [STATE]
-
     private final class Receiver {
         weak var view: WheelReceiver?
         init(_ view: WheelReceiver) { self.view = view }
@@ -186,17 +179,9 @@ package enum WheelDelivery {
         retireIfIdle()
     }
 
-    // --- [ROUTING]
-
-    private func interrupt() {
-        let owner = ownership.owner
-        ownership = .idle
-        awaitingDirection = nil
-        owner?.receiver?.view?.interrupt()
-        retireIfIdle()
-    }
-
     private func retireIfIdle() { (receivers.isEmpty && ownership.owner == nil && awaitingDirection == nil ? window : nil).map(Self.windows.removeObject(forKey:)) }
+
+    // --- [ROUTING]
 
     private func handles(_ event: NSEvent) -> Bool {
         switch WheelEvent(event) {
@@ -285,6 +270,14 @@ package enum WheelDelivery {
         default: zip(lhs.zPath, rhs.zPath).first { left, right in left != right }.map { left, right in left > right } ?? (lhs.zPath.count > rhs.zPath.count)
         }
     }
+
+    private func interrupt() {
+        let owner = ownership.owner
+        ownership = .idle
+        awaitingDirection = nil
+        owner?.receiver?.view?.interrupt()
+        retireIfIdle()
+    }
 }
 
 @MainActor private final class WheelReceiver: NSView {
@@ -331,8 +324,6 @@ package enum WheelDelivery {
 
     func interrupt() { _ = onDelivery?(.interrupted) }
 
-    func disconnect() { wheels.take()?.detach(self) }
-
     private func reconcile() {
         switch (isReceiverEnabled, unsafe window, isHiddenOrHasHiddenAncestor, wheels) {
         case (true, let window?, false, nil): wheels = WindowWheels.attach(self, in: window)
@@ -340,28 +331,9 @@ package enum WheelDelivery {
         default: break
         }
     }
+
+    func disconnect() { wheels.take()?.detach(self) }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension View {
-    public func onWheelScroll(_ onScroll: @escaping @MainActor (NSEvent, CGPoint) -> Bool) -> some View {
-        onRoutedWheel { delivery in
-            switch delivery {
-            case .packet(_, let native, let location, _): onScroll(native, location)
-            case .interrupted: false
-            }
-        }
-    }
-
-    package func onRoutedWheel(_ receive: @escaping @MainActor (WheelDelivery) -> Bool) -> some View { background { WheelInput(receive: receive).allowsHitTesting(false).accessibilityHidden(true) } }
-
-    public func onWheelSteps(of distance: CGFloat, axis: Axis = .vertical, perform: @escaping @MainActor (Int) -> Bool) -> some View {
-        modifier(WheelSteps(distance: distance, axis: axis, perform: perform))
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct WheelInput: NSViewRepresentable {
     let receive: @MainActor (WheelDelivery) -> Bool
@@ -424,5 +396,24 @@ private struct WheelSteps: ViewModifier {
         }.onChange(of: isEnabled) { _, enabled in (accumulator, impulseAccumulator) = enabled ? (accumulator, impulseAccumulator) : (nil, nil) }.onDisappear {
             (accumulator, impulseAccumulator) = (nil, nil)
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension View {
+    public func onWheelScroll(_ onScroll: @escaping @MainActor (NSEvent, CGPoint) -> Bool) -> some View {
+        onRoutedWheel { delivery in
+            switch delivery {
+            case .packet(_, let native, let location, _): onScroll(native, location)
+            case .interrupted: false
+            }
+        }
+    }
+
+    package func onRoutedWheel(_ receive: @escaping @MainActor (WheelDelivery) -> Bool) -> some View { background { WheelInput(receive: receive).allowsHitTesting(false).accessibilityHidden(true) } }
+
+    public func onWheelSteps(of distance: CGFloat, axis: Axis = .vertical, perform: @escaping @MainActor (Int) -> Bool) -> some View {
+        modifier(WheelSteps(distance: distance, axis: axis, perform: perform))
     }
 }

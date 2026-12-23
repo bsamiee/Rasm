@@ -10,7 +10,7 @@ import Testing
 
 @testable import Host
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct SystemSleepTests {
     @Test func parsesActiveAssertionsAndPerProcessAssertionsFromReply() throws {

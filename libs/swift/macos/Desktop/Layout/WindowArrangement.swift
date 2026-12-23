@@ -1,10 +1,12 @@
 internal import Algorithms
 public import CoreGraphics
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum WindowArrangement: Hashable, Sendable {
-    // --- [DEFAULTS]
+    case tile(columns: Int? = nil)
+    case cascade(offset: CGVector? = nil, size: CGSize? = nil)
+    case reverse
 
     public struct CascadeMetrics: Hashable, Codable, Sendable {
         public static let standard = Self()
@@ -19,14 +21,6 @@ public enum WindowArrangement: Hashable, Sendable {
             self.heightRatio = min(max(0, heightRatio), 1)
         }
     }
-
-    // --- [CASES]
-
-    case tile(columns: Int? = nil)
-    case cascade(offset: CGVector? = nil, size: CGSize? = nil)
-    case reverse
-
-    // --- [OPERATIONS]
 
     public func frames<ID: Hashable>(
         of windows: [(id: ID, frame: CGRect, minSize: CGSize, maxSize: CGSize?)], in bounds: CGRect, gap: Double = 0, cascadeMetrics: CascadeMetrics = .standard

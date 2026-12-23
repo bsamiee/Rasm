@@ -10,7 +10,7 @@ package import Foundation
 internal import Synchronization
 internal import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package struct LogLine: Encodable, Sendable {
     package struct ReadConfiguration: Equatable, Sendable {
@@ -78,9 +78,8 @@ package struct LogLine: Encodable, Sendable {
     package var timestamp: Date? { Result { try Self.decoder.decode(Record.self, from: Data(text.utf8)) }[case: \.success]?.timestamp }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension LogLine {
+
     // --- [HISTORY]
 
     package static func newest(

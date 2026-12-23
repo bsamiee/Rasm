@@ -1,14 +1,12 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum Hex: Sendable {
-    // --- [CASE]
-
     public enum Case: Sendable {
         case lower
         case upper
     }
 
-    // --- [CODING]
+    // --- [ENCODING]
 
     public static func encode(_ bytes: some Sequence<UInt8>, letterCase: Case = .lower) -> String {
         let alphabeticStart =
@@ -17,13 +15,6 @@ public enum Hex: Sendable {
             case .upper: UInt8(ascii: "A")
             }
         return bytes.withContiguousStorageIfAvailable { buffer in unsafe encode(buffer.span, alphabeticStart: alphabeticStart) } ?? encode(Array(bytes).span, alphabeticStart: alphabeticStart)
-    }
-
-    public static func decode<Output: RangeReplaceableCollection<UInt8>>(_ text: some StringProtocol, as _: Output.Type = [UInt8].self) throws(CodingError) -> Output {
-        switch text.utf8.withContiguousStorageIfAvailable({ buffer in Result { () throws(CodingError) -> Output in try unsafe decode(buffer.span) } }) {
-        case let decoded?: try decoded.get()
-        case nil: try decode(String(text).utf8Span.span)
-        }
     }
 
     private static func encode(_ source: Span<UInt8>, alphabeticStart: UInt8) -> String {
@@ -38,14 +29,23 @@ public enum Hex: Sendable {
         }
     }
 
+    private static func digit(_ nibble: UInt8, alphabeticStart: UInt8) -> UInt8 { nibble < 10 ? UInt8(ascii: "0") &+ nibble : alphabeticStart &+ (nibble &- 10) }
+
+    // --- [DECODING]
+
+    public static func decode<Output: RangeReplaceableCollection<UInt8>>(_ text: some StringProtocol, as _: Output.Type = [UInt8].self) throws(CodingError) -> Output {
+        switch text.utf8.withContiguousStorageIfAvailable({ buffer in Result { () throws(CodingError) -> Output in try unsafe decode(buffer.span) } }) {
+        case let decoded?: try decoded.get()
+        case nil: try decode(String(text).utf8Span.span)
+        }
+    }
+
     private static func decode<Output: RangeReplaceableCollection<UInt8>>(_ source: Span<UInt8>) throws(CodingError) -> Output {
         switch source.count % 2 {
         case 0: Output(try stride(from: 0, to: source.count, by: 2).map { offset throws(CodingError) in try nibble(source, at: offset) << 4 | nibble(source, at: offset + 1) })
         default: throw CodingError(.oddLength(source.count))
         }
     }
-
-    private static func digit(_ nibble: UInt8, alphabeticStart: UInt8) -> UInt8 { nibble < 10 ? UInt8(ascii: "0") &+ nibble : alphabeticStart &+ (nibble &- 10) }
 
     private static func nibble(_ source: Span<UInt8>, at offset: Int) throws(CodingError) -> UInt8 {
         let byte = source[offset]

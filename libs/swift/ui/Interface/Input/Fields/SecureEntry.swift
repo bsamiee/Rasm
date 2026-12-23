@@ -9,38 +9,6 @@ public enum SecretReveal: Hashable, Sendable {
     case untilMasked
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension NSPasteboard.PasteboardType {
-    static let concealed = Self("org.nspasteboard.ConcealedType")
-    static let transient = Self("org.nspasteboard.TransientType")
-}
-
-extension NSPasteboard {
-    @MainActor func writeSecret(_ secret: String, expiringAfter ttl: Duration, on clock: some Clock<Duration> = ContinuousClock()) -> Int? {
-        let item = NSPasteboardItem()
-        item.setString(secret, forType: .string)
-        [.concealed, .transient].forEach { item.setData(Data(), forType: $0) }
-        clearContents()
-        let revision = writeObjects([item]) ? changeCount : nil
-        let expiration = clock.now.advanced(by: ttl)
-        switch (revision, ttl > .zero) {
-        case (let revision?, true):
-            Task {
-                let elapsed = await Result { try await clock.sleep(until: expiration, tolerance: nil) }
-                switch elapsed {
-                case .success where changeCount == revision: clearContents()
-                case .success, .failure: ()
-                }
-            }
-        case (nil, _), (.some, false): ()
-        }
-        return revision
-    }
-}
-
-// --- [NATIVE_FIELDS] -------------------------------------------------------------------
-
 @MainActor private final class SecureRevealContainerView: NSView {
     let maskedField = NSSecureTextField(frame: .zero)
     let plainField = NSTextField(frame: .zero)
@@ -54,16 +22,6 @@ extension NSPasteboard {
     var initiallyFocused = false
     private var didApplyInitialFocus = false
 
-    override var undoManager: UndoManager? { sharedUndoManager }
-
-    var activeField: NSTextField { isRevealed ? plainField : maskedField }
-
-    var activeEditor: NSTextView? { activeField.currentEditor() as? NSTextView }
-
-    var hasMarkedText: Bool { activeEditor?.hasMarkedText() == true }
-
-    var ownsFirstResponder: Bool { FocusRestoreStack.unwrapResponder((unsafe window)?.firstResponder) === activeField }
-
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         [maskedField, plainField].forEach { field in
@@ -74,6 +32,16 @@ extension NSPasteboard {
     }
 
     required init?(coder _: NSCoder) { nil }
+
+    override var undoManager: UndoManager? { sharedUndoManager }
+
+    var activeField: NSTextField { isRevealed ? plainField : maskedField }
+
+    var activeEditor: NSTextView? { activeField.currentEditor() as? NSTextView }
+
+    var hasMarkedText: Bool { activeEditor?.hasMarkedText() == true }
+
+    var ownsFirstResponder: Bool { FocusRestoreStack.unwrapResponder((unsafe window)?.firstResponder) === activeField }
 
     override func layout() {
         super.layout()
@@ -109,17 +77,6 @@ extension NSPasteboard {
 }
 
 @MainActor private struct SecureRevealFieldHost: NSViewRepresentable {
-    @Binding var text: String
-    @Binding var isRevealed: Bool
-    @Binding var isFocused: Bool
-    var isComposing: Binding<Bool>?
-    let accessibilityLabel: String
-    let font: NSFont
-    let textColor: NSColor
-    let isEnabled: Bool
-    let initiallyFocused: Bool
-    let onSubmit: @MainActor () -> Void
-
     @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: SecureRevealFieldHost
         weak var container: SecureRevealContainerView?
@@ -242,6 +199,17 @@ extension NSPasteboard {
         }
     }
 
+    @Binding var text: String
+    @Binding var isRevealed: Bool
+    @Binding var isFocused: Bool
+    var isComposing: Binding<Bool>?
+    let accessibilityLabel: String
+    let font: NSFont
+    let textColor: NSColor
+    let isEnabled: Bool
+    let initiallyFocused: Bool
+    let onSubmit: @MainActor () -> Void
+
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
     func makeNSView(context: Context) -> SecureRevealContainerView {
@@ -289,8 +257,6 @@ extension NSPasteboard {
         }
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct SecureEntry: View {
     let title: String
@@ -354,5 +320,35 @@ struct SecureEntry: View {
             isFocused = false
         case (.untilResigned, false), (.never, _), (.untilMasked, _): ()
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension NSPasteboard.PasteboardType {
+    static let concealed = Self("org.nspasteboard.ConcealedType")
+    static let transient = Self("org.nspasteboard.TransientType")
+}
+
+extension NSPasteboard {
+    @MainActor func writeSecret(_ secret: String, expiringAfter ttl: Duration, on clock: some Clock<Duration> = ContinuousClock()) -> Int? {
+        let item = NSPasteboardItem()
+        item.setString(secret, forType: .string)
+        [.concealed, .transient].forEach { item.setData(Data(), forType: $0) }
+        clearContents()
+        let revision = writeObjects([item]) ? changeCount : nil
+        let expiration = clock.now.advanced(by: ttl)
+        switch (revision, ttl > .zero) {
+        case (let revision?, true):
+            Task {
+                let elapsed = await Result { try await clock.sleep(until: expiration, tolerance: nil) }
+                switch elapsed {
+                case .success where changeCount == revision: clearContents()
+                case .success, .failure: ()
+                }
+            }
+        case (nil, _), (.some, false): ()
+        }
+        return revision
     }
 }

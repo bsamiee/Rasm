@@ -6,14 +6,12 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private enum CanvasPlacementKey: LayoutValueKey { static let defaultValue = CanvasPlacement.point(.zero) }
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 public enum CanvasPlacement: Equatable, Sendable {
     case bounds(CGRect)
     case point(CGPoint, anchor: UnitPoint = .topLeading)
 }
+
+private enum CanvasPlacementKey: LayoutValueKey { static let defaultValue = CanvasPlacement.point(.zero) }
 
 public struct CanvasAlignmentGuide: Equatable, Hashable, Sendable {
     public enum AxisKind: Equatable, Hashable, Sendable {
@@ -185,26 +183,6 @@ private struct CanvasPlacementDrag<ID: Comparable & Hashable & Sendable> {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry var canvasPlacementViewport: CanvasViewport? }
-
-extension View {
-    public func canvasPlacement(_ placement: CanvasPlacement) -> some View { modifier(CanvasPlacementModifier(placement: placement)) }
-
-    public func canvasPlacement<Handle: View, ID: Comparable & Hashable & Sendable>(
-        _ position: Binding<CGPoint>, handleAccessibilityLabel: LocalizedStringResource, anchor: UnitPoint = .topLeading, isDragEnabled: Bool = true, keyboardStep: CGFloat? = nil,
-        handleAlignment: Alignment = .topTrailing, snapping: CanvasPointSnapping<ID>? = Optional<CanvasPointSnapping<UUID>>.none, @ContentBuilder handle: () -> Handle
-    ) -> some View {
-        modifier(
-            MovableCanvasPlacement(
-                position: position, anchor: anchor, isDragEnabled: isDragEnabled, keyboardStep: keyboardStep, handleAlignment: handleAlignment, handleAccessibilityLabel: handleAccessibilityLabel,
-                snapping: snapping, handle: handle()))
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct CanvasSpatialCollection<ID: Hashable & Sendable, Content: View>: View {
     private let viewport: CanvasViewport
     private let index: SpatialIndex<ID>
@@ -259,8 +237,6 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
         var cancelled: Self { draft == nil ? self : .interrupted }
     }
 
-    // --- [CONFIGURATION]
-
     @Binding var position: CGPoint
     let anchor: UnitPoint
     let isDragEnabled: Bool
@@ -274,8 +250,6 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
     @Environment(\.isEnabled) private var isEnabled
     @FocusState private var handleFocused: Bool
     @State private var movement: Movement = .idle
-
-    // --- [PRESENTATION]
 
     private var resolvedKeyboardStep: CGFloat { keyboardStep ?? canvasStyle.keyboardNudgeStep }
 
@@ -293,6 +267,8 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
     private var placementContext: CanvasPlacementDrag<ID>.Context? { viewport.map { value in CanvasPlacementDrag<ID>.Context(viewport: value, snapping: snapping) } }
 
     private var displayedPosition: CGPoint { placementContext.flatMap { context in activeDrag?.point(in: context) } ?? position }
+
+    // --- [PRESENTATION]
 
     func body(content: Content) -> some View {
         content.overlay(alignment: handleAlignment) { movementHandle }.layoutDirectionBehavior(.fixed).canvasPlacement(.point(displayedPosition, anchor: anchor)).onChange(of: canMove ? position : nil)
@@ -421,5 +397,23 @@ struct CanvasPlacementLayout: Layout {
                 }
             }
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry var canvasPlacementViewport: CanvasViewport? }
+
+extension View {
+    public func canvasPlacement(_ placement: CanvasPlacement) -> some View { modifier(CanvasPlacementModifier(placement: placement)) }
+
+    public func canvasPlacement<Handle: View, ID: Comparable & Hashable & Sendable>(
+        _ position: Binding<CGPoint>, handleAccessibilityLabel: LocalizedStringResource, anchor: UnitPoint = .topLeading, isDragEnabled: Bool = true, keyboardStep: CGFloat? = nil,
+        handleAlignment: Alignment = .topTrailing, snapping: CanvasPointSnapping<ID>? = Optional<CanvasPointSnapping<UUID>>.none, @ContentBuilder handle: () -> Handle
+    ) -> some View {
+        modifier(
+            MovableCanvasPlacement(
+                position: position, anchor: anchor, isDragEnabled: isDragEnabled, keyboardStep: keyboardStep, handleAlignment: handleAlignment, handleAccessibilityLabel: handleAccessibilityLabel,
+                snapping: snapping, handle: handle()))
     }
 }

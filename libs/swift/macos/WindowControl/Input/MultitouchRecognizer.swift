@@ -16,9 +16,15 @@ public enum GestureActivationRegion: Codable, Hashable, Sendable {
     case titlebar(height: Double = MultitouchPolicy.Defaults.standard.titlebarHeight)
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct HapticActuation: Hashable, Codable, Sendable {
+    private enum CodingKeys: String, CodingKey {
+        case actuationID
+        case flags
+        case intensity
+        case duration
+        case fallback
+    }
+
     public static let generic = Self(fallback: .generic)
     public static let alignment = Self()
     public static let levelChange = Self(actuationID: 6, fallback: .levelChange)
@@ -28,14 +34,6 @@ public struct HapticActuation: Hashable, Codable, Sendable {
     public var intensity: Float
     public var duration: Float
     public var fallback: NSHapticFeedbackManager.FeedbackPattern
-
-    private enum CodingKeys: String, CodingKey {
-        case actuationID
-        case flags
-        case intensity
-        case duration
-        case fallback
-    }
 
     public init(actuationID: Int32 = 1, flags: UInt32 = 0, intensity: Float = 1, duration: Float = 0.01, fallback: NSHapticFeedbackManager.FeedbackPattern = .alignment) {
         self.actuationID = actuationID
@@ -153,8 +151,6 @@ struct MultitouchFrame: Equatable, Sendable {
 }
 
 struct MultitouchStateMachine: Sendable {
-    // --- [TRACK]
-
     private struct Identity: Hashable, Comparable, Sendable {
         let path: Int32
         let finger: Int32
@@ -246,8 +242,6 @@ struct MultitouchStateMachine: Sendable {
         }
     }
 
-    // --- [STATE]
-
     private enum Phase: Sendable {
         case idle
         case tracking(Track, gesture: TrackpadGestureEvent.Kind?)
@@ -265,8 +259,6 @@ struct MultitouchStateMachine: Sendable {
         case .idle, .tracking, .rejected, .lockedOut: false
         }
     }
-
-    // --- [PROCESSING]
 
     mutating func process(_ frame: MultitouchFrame, policy: MultitouchPolicy, titlebarDistance: () -> Double?, admitting: (TrackpadGestureEvent.Kind) -> Bool) -> TrackpadGestureEvent? {
         switch lastFrame {
@@ -318,8 +310,6 @@ struct MultitouchStateMachine: Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 struct MultitouchClient: Sendable {
     var attachedDevices: @Sendable (_ builtInOnly: Bool) -> [MultitouchDevice.Attachment]? = { _ in nil }
     var startDevice: @Sendable (MultitouchDevice.Attachment, @escaping @Sendable (MultitouchFrame) -> Void) throws(WindowControlError) -> @Sendable () -> Void = { _, _ in {} }
@@ -348,8 +338,6 @@ struct MultitouchClient: Sendable {
 }
 
 final class MultitouchRecognizer: Sendable {
-    // --- [DEVICES]
-
     private final class DeviceSession: Sendable {
         private struct Active {
             var policy: MultitouchPolicy
@@ -420,8 +408,6 @@ final class MultitouchRecognizer: Sendable {
         let close: @Sendable () -> Void
     }
 
-    // --- [STATE]
-
     private struct State {
         var policy: MultitouchPolicy
         var streams: [MultitouchDevice.Attachment: Stream] = [:]
@@ -432,18 +418,6 @@ final class MultitouchRecognizer: Sendable {
     private let broadcast: Broadcast<InputEvent>
     private let admitting: @Sendable (TrackpadGestureEvent.Kind) -> Bool
     private let state: Mutex<State>
-
-    var activeDeviceCount: Int { state.withLock { $0.streams.count } }
-
-    func canClaimSystemGesture(_ gesture: TrackpadGestureEvent) -> Bool {
-        switch (gesture.session, gesture.session?.senderID) {
-        case (let session?, let sender?):
-            state.withLock { state in
-                state.gestureSenders[gesture.deviceID] == sender && state.streams.first { $0.key.id == gesture.deviceID && $0.key.senderID == sender }?.value.session.recognizes(session.id) == true
-            }
-        default: false
-        }
-    }
 
     convenience init(
         connection: ServerConnection, policy: MultitouchPolicy = .default, broadcast: Broadcast<InputEvent> = Broadcast(), admitting: @escaping @Sendable (TrackpadGestureEvent.Kind) -> Bool
@@ -463,7 +437,17 @@ final class MultitouchRecognizer: Sendable {
 
     deinit { stop() }
 
-    // --- [LIFECYCLE]
+    var activeDeviceCount: Int { state.withLock { $0.streams.count } }
+
+    func canClaimSystemGesture(_ gesture: TrackpadGestureEvent) -> Bool {
+        switch (gesture.session, gesture.session?.senderID) {
+        case (let session?, let sender?):
+            state.withLock { state in
+                state.gestureSenders[gesture.deviceID] == sender && state.streams.first { $0.key.id == gesture.deviceID && $0.key.senderID == sender }?.value.session.recognizes(session.id) == true
+            }
+        default: false
+        }
+    }
 
     func start() throws(WindowControlError) { try refresh() }
 
@@ -472,8 +456,6 @@ final class MultitouchRecognizer: Sendable {
         policy.clamp()
         try refresh(with: policy)
     }
-
-    func stop() { state.withLock { state in retire(Set(state.streams.keys), from: &state) } }
 
     private func refresh(with configured: MultitouchPolicy? = nil) throws(WindowControlError) {
         try state.withLock { state throws(WindowControlError) in
@@ -528,4 +510,6 @@ final class MultitouchRecognizer: Sendable {
         retired.forEach { $0.session.update(nil) }
         retired.forEach { $0.close() }
     }
+
+    func stop() { state.withLock { state in retire(Set(state.streams.keys), from: &state) } }
 }

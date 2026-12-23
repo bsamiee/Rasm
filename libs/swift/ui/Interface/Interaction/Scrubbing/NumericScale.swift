@@ -1,11 +1,9 @@
 internal import Algorithms
 internal import Foundation
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct NumericScale: Equatable, Hashable, Sendable {
-    // --- [TYPES]
-
     public enum Bounds: Equatable, Hashable, Sendable {
         case bounded(ClosedRange<Double>)
         case unbounded
@@ -32,37 +30,11 @@ public struct NumericScale: Equatable, Hashable, Sendable {
         var indices: Range<Int>? { lastIndex.map { 0..<($0 + 1) } }
     }
 
-    // --- [STATE]
-
     public let snaps: Bool
     public let neutralDetent: NeutralDetent?
     private let domain: Bounds
     private let grid: Grid?
     private let restriction: ClosedRange<Double>?
-
-    public var bounds: Bounds { restriction.map(Bounds.bounded) ?? domain }
-    public var step: Double? { grid?.step }
-
-    public var boundedRange: ClosedRange<Double>? {
-        switch bounds {
-        case .bounded(let range): range
-        case .unbounded: nil
-        }
-    }
-
-    public var span: Double? { boundedRange.map { range in range.upperBound - range.lowerBound } }
-
-    private var domainRange: ClosedRange<Double>? {
-        switch domain {
-        case .bounded(let range): range
-        case .unbounded: nil
-        }
-    }
-
-    var origin: Double { domainRange?.lowerBound ?? 0 }
-    var hasBoundedDomain: Bool { domainRange != nil }
-
-    var increment: Double { step ?? domainRange.map { max(($0.upperBound - $0.lowerBound) / 100, .leastNonzeroMagnitude) } ?? 1 }
 
     public init?(bounds: Bounds = .unbounded, step: Double? = nil, snaps: Bool = true, neutralDetent: NeutralDetent? = nil) {
         let selectedGrid: Grid?
@@ -102,6 +74,32 @@ public struct NumericScale: Equatable, Hashable, Sendable {
         self.neutralDetent = neutralDetent
     }
 
+    public var bounds: Bounds { restriction.map(Bounds.bounded) ?? domain }
+    public var step: Double? { grid?.step }
+
+    public var boundedRange: ClosedRange<Double>? {
+        switch bounds {
+        case .bounded(let range): range
+        case .unbounded: nil
+        }
+    }
+
+    public var span: Double? { boundedRange.map { range in range.upperBound - range.lowerBound } }
+
+    private var domainRange: ClosedRange<Double>? {
+        switch domain {
+        case .bounded(let range): range
+        case .unbounded: nil
+        }
+    }
+
+    var origin: Double { domainRange?.lowerBound ?? 0 }
+    var hasBoundedDomain: Bool { domainRange != nil }
+
+    var increment: Double { step ?? domainRange.map { max(($0.upperBound - $0.lowerBound) / 100, .leastNonzeroMagnitude) } ?? 1 }
+
+    // --- [BOUNDS]
+
     func restricted(to limits: ClosedRange<Double>?) -> Self? {
         switch limits {
         case nil: return self
@@ -116,14 +114,14 @@ public struct NumericScale: Equatable, Hashable, Sendable {
         }
     }
 
-    // --- [GRID]
-
     public func clamp(_ value: Double) -> Double {
         switch bounds {
         case .bounded(let range): value.isNaN ? range.lowerBound : min(max(value, range.lowerBound), range.upperBound)
         case .unbounded: value.isNaN ? 0 : min(max(value, -Double.greatestFiniteMagnitude), Double.greatestFiniteMagnitude)
         }
     }
+
+    // --- [TICKS]
 
     public func coordinate(of value: Double) -> Double? {
         step.flatMap { step in
@@ -164,6 +162,25 @@ public struct NumericScale: Equatable, Hashable, Sendable {
         }
     }
 
+    private func nearestTick(to value: Double, within limits: ClosedRange<Double>, in grid: Grid, moving sign: FloatingPointSign) -> Double? {
+        switch domain {
+        case .bounded:
+            let first = firstStop(after: limits.lowerBound, in: grid, strict: false)
+            let last = firstStop(after: limits.upperBound, in: grid, strict: true) - 1
+            let index = firstStop(after: value, in: grid, strict: false)
+            return (first <= last ? first...last : nil).map { permitted in
+                let lower = stop(at: Double(min(max(index - 1, permitted.lowerBound), permitted.upperBound)), in: grid)
+                let upper = stop(at: Double(min(max(index, permitted.lowerBound), permitted.upperBound)), in: grid)
+                return nearestStop(to: value, between: (lower, upper), moving: sign)
+            }
+        case .unbounded:
+            let coordinate = coordinate(of: value)
+            let neighbors = coordinate.map { index in [index.rounded(.down), index.rounded(.up)] } ?? []
+            let allowed = neighbors.compactMap(tick(at:)).filter(limits.contains)
+            return allowed.min { left, right in (abs(value - left), sign == .plus ? -left : left) < (abs(value - right), sign == .plus ? -right : right) }
+        }
+    }
+
     public func ticks(fitting count: Int) -> [Double] {
         switch (grid, grid?.indices, restriction) {
         case (let grid?, let indices?, _) where count > 0:
@@ -185,14 +202,31 @@ public struct NumericScale: Equatable, Hashable, Sendable {
         }
     }
 
-    func formatted(_ value: Double, as style: FloatingPointFormatStyle<Double>) -> String {
-        let current = clamp(value)
-        let formatted = current.formatted(style)
-        let distinguishesSteps = [-1.0, 1.0].allSatisfy { direction in
-            let adjacent = advance(current, steps: direction)
-            return adjacent == current || adjacent.formatted(style) != formatted
+    private func nearestStop(to value: Double, between bounds: (lower: Double, upper: Double), moving sign: FloatingPointSign) -> Double {
+        let down = abs(value - bounds.lower)
+        let up = abs(bounds.upper - value)
+        return down < up || (down == up && sign == .minus) ? bounds.lower : bounds.upper
+    }
+
+    private func neighbors(around value: Double, in grid: Grid) -> (lower: Double, upper: Double) {
+        let index = firstStop(after: value, in: grid, strict: false)
+        let upper = stop(at: Double(index), in: grid)
+        return (upper == value ? upper : stop(at: Double(index - 1), in: grid), upper)
+    }
+
+    private func firstStop(after value: Double, in grid: Grid, strict: Bool) -> Int {
+        grid.indices?.partitioningIndex { index in
+            let point = stop(at: Double(index), in: grid)
+            return point > value || (!strict && point == value)
+        } ?? 0
+    }
+
+    private func stop(at index: Double, in grid: Grid) -> Double {
+        switch (domainRange, grid.lastIndex) {
+        case (let range?, let last?) where index >= Double(last): range.upperBound
+        case (.some, .some): origin.addingProduct(max(0, index), grid.step)
+        default: origin.addingProduct(index, grid.step)
         }
-        return distinguishesSteps ? formatted : current.formatted(style.precision(.significantDigits(1...17)))
     }
 
     // --- [ADJUSTMENT]
@@ -217,25 +251,6 @@ public struct NumericScale: Equatable, Hashable, Sendable {
         }
     }
 
-    private func nearestTick(to value: Double, within limits: ClosedRange<Double>, in grid: Grid, moving sign: FloatingPointSign) -> Double? {
-        switch domain {
-        case .bounded:
-            let first = firstStop(after: limits.lowerBound, in: grid, strict: false)
-            let last = firstStop(after: limits.upperBound, in: grid, strict: true) - 1
-            let index = firstStop(after: value, in: grid, strict: false)
-            return (first <= last ? first...last : nil).map { permitted in
-                let lower = stop(at: Double(min(max(index - 1, permitted.lowerBound), permitted.upperBound)), in: grid)
-                let upper = stop(at: Double(min(max(index, permitted.lowerBound), permitted.upperBound)), in: grid)
-                return nearestStop(to: value, between: (lower, upper), moving: sign)
-            }
-        case .unbounded:
-            let coordinate = coordinate(of: value)
-            let neighbors = coordinate.map { index in [index.rounded(.down), index.rounded(.up)] } ?? []
-            let allowed = neighbors.compactMap(tick(at:)).filter(limits.contains)
-            return allowed.min { left, right in (abs(value - left), sign == .plus ? -left : left) < (abs(value - right), sign == .plus ? -right : right) }
-        }
-    }
-
     public func advance(_ value: Double, steps: Double, scaleMultiplier: Double = 1) -> Double {
         let bounded = clamp(value)
         let scaled = steps * scaleMultiplier
@@ -249,41 +264,6 @@ public struct NumericScale: Equatable, Hashable, Sendable {
             return scaled > 0 ? max(bounded, next) : min(bounded, next)
         }
     }
-
-    public func dragged(from start: Double, by steps: Double, precision: ScrubPrecision = .standard) -> Double? {
-        shifted(from: start, by: steps).flatMap { cursor in cursor == start || precision == .fine ? cursor : selection(at: cursor, from: start, moving: steps.sign) }
-    }
-
-    public func scrolled(value: Double, cursor: Double, by steps: Double, isPrecise: Bool, precision: ScrubPrecision = .standard) -> (value: Double, cursor: Double)? {
-        let current = clamp(value)
-        let atLimit = boundedRange.map { range in (steps > 0 && current == range.upperBound) || (steps < 0 && current == range.lowerBound) } == true
-        return switch (atLimit || !steps.isFinite || steps == 0, precision, isPrecise || steps != steps.rounded(.towardZero)) {
-        case (true, _, _): nil
-        case (false, .fine, _): shifted(from: current, by: steps).flatMap { $0 == current ? nil : ($0, $0) }
-        case (false, _, false): advancingScroll(from: current, by: steps)
-        case (false, _, true):
-            shifted(from: cursor, by: steps).flatMap { next in next == cursor ? nil : selection(at: next, from: current, moving: steps.sign).map { ($0 == current ? value : $0, next) } }
-        }
-    }
-
-    // --- [FRACTIONS]
-
-    public func fraction(_ value: Double) -> Double? {
-        switch (boundedRange, span) {
-        case (let range?, let span?) where span > 0 && span.isFinite: (clamp(value) - range.lowerBound) / span
-        default: nil
-        }
-    }
-
-    public func value(atFraction fraction: Double) -> Double? {
-        switch (boundedRange, span, fraction) {
-        case (let range?, _, let fraction) where fraction.isFinite && fraction >= 1: range.upperBound
-        case (let range?, let span?, let fraction) where fraction.isFinite && span.isFinite: clamp(range.lowerBound.addingProduct(max(fraction, 0), span))
-        default: nil
-        }
-    }
-
-    // --- [PROJECTION]
 
     private func advancedContinuously(from value: Double, by steps: Double) -> Double {
         let next = clamp(value.addingProduct(steps, increment))
@@ -307,6 +287,22 @@ public struct NumericScale: Equatable, Hashable, Sendable {
                     }
                 return tick(at: start + steps)
             } ?? value
+        }
+    }
+
+    public func dragged(from start: Double, by steps: Double, precision: ScrubPrecision = .standard) -> Double? {
+        shifted(from: start, by: steps).flatMap { cursor in cursor == start || precision == .fine ? cursor : selection(at: cursor, from: start, moving: steps.sign) }
+    }
+
+    public func scrolled(value: Double, cursor: Double, by steps: Double, isPrecise: Bool, precision: ScrubPrecision = .standard) -> (value: Double, cursor: Double)? {
+        let current = clamp(value)
+        let atLimit = boundedRange.map { range in (steps > 0 && current == range.upperBound) || (steps < 0 && current == range.lowerBound) } == true
+        return switch (atLimit || !steps.isFinite || steps == 0, precision, isPrecise || steps != steps.rounded(.towardZero)) {
+        case (true, _, _): nil
+        case (false, .fine, _): shifted(from: current, by: steps).flatMap { $0 == current ? nil : ($0, $0) }
+        case (false, _, false): advancingScroll(from: current, by: steps)
+        case (false, _, true):
+            shifted(from: cursor, by: steps).flatMap { next in next == cursor ? nil : selection(at: next, from: current, moving: steps.sign).map { ($0 == current ? value : $0, next) } }
         }
     }
 
@@ -336,30 +332,30 @@ public struct NumericScale: Equatable, Hashable, Sendable {
         }
     }
 
-    private func nearestStop(to value: Double, between bounds: (lower: Double, upper: Double), moving sign: FloatingPointSign) -> Double {
-        let down = abs(value - bounds.lower)
-        let up = abs(bounds.upper - value)
-        return down < up || (down == up && sign == .minus) ? bounds.lower : bounds.upper
-    }
+    // --- [CONVERSION]
 
-    private func neighbors(around value: Double, in grid: Grid) -> (lower: Double, upper: Double) {
-        let index = firstStop(after: value, in: grid, strict: false)
-        let upper = stop(at: Double(index), in: grid)
-        return (upper == value ? upper : stop(at: Double(index - 1), in: grid), upper)
-    }
-
-    private func firstStop(after value: Double, in grid: Grid, strict: Bool) -> Int {
-        grid.indices?.partitioningIndex { index in
-            let point = stop(at: Double(index), in: grid)
-            return point > value || (!strict && point == value)
-        } ?? 0
-    }
-
-    private func stop(at index: Double, in grid: Grid) -> Double {
-        switch (domainRange, grid.lastIndex) {
-        case (let range?, let last?) where index >= Double(last): range.upperBound
-        case (.some, .some): origin.addingProduct(max(0, index), grid.step)
-        default: origin.addingProduct(index, grid.step)
+    public func fraction(_ value: Double) -> Double? {
+        switch (boundedRange, span) {
+        case (let range?, let span?) where span > 0 && span.isFinite: (clamp(value) - range.lowerBound) / span
+        default: nil
         }
+    }
+
+    public func value(atFraction fraction: Double) -> Double? {
+        switch (boundedRange, span, fraction) {
+        case (let range?, _, let fraction) where fraction.isFinite && fraction >= 1: range.upperBound
+        case (let range?, let span?, let fraction) where fraction.isFinite && span.isFinite: clamp(range.lowerBound.addingProduct(max(fraction, 0), span))
+        default: nil
+        }
+    }
+
+    func formatted(_ value: Double, as style: FloatingPointFormatStyle<Double>) -> String {
+        let current = clamp(value)
+        let formatted = current.formatted(style)
+        let distinguishesSteps = [-1.0, 1.0].allSatisfy { direction in
+            let adjacent = advance(current, steps: direction)
+            return adjacent == current || adjacent.formatted(style) != formatted
+        }
+        return distinguishesSteps ? formatted : current.formatted(style.precision(.significantDigits(1...17)))
     }
 }

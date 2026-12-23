@@ -7,7 +7,7 @@ internal import Processes
 internal import Subprocess
 internal import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 nonisolated struct AntigravityLogin: ProviderLogin {
     private struct Fields: Decodable {
@@ -28,8 +28,6 @@ nonisolated struct AntigravityLogin: ProviderLogin {
     let identity: AccountIdentity
     let renewed: Date?
 
-    var password: Data { Data((Self.keyringPrefix + document.base64EncodedString()).utf8) }
-
     init?(_ document: Data) throws(AccountError) {
         let fields = try AccountError.catching { try Self.decoder.decode(Fields.self, from: document) }
         switch fields.token?.refreshToken {
@@ -47,6 +45,8 @@ nonisolated struct AntigravityLogin: ProviderLogin {
         case nil: throw AccountError(.keychainItemUnreadable(item))
         }
     }
+
+    var password: Data { Data((Self.keyringPrefix + document.base64EncodedString()).utf8) }
 }
 
 nonisolated struct AntigravityUsageReport: Decodable, Sendable {
@@ -105,15 +105,30 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 actor AntigravityClient: ProviderClient {
-    // --- [STATE]
+    private enum ACPMethod: String, Sendable {
+        case initialize
+        case authenticate
+    }
+
+    private struct ACPInitializeParams: Encodable, Sendable {
+        struct ClientInfo: Encodable, Sendable {
+            let name = AppIdentity.current.identifier
+            let version: String
+        }
+
+        let protocolVersion = 1
+        let clientCapabilities: [String: JSONValue] = [:]
+        let clientInfo = AppIdentity.current.version.map { ClientInfo(version: $0) }
+    }
+
+    private struct ACPAuthenticateParams: Encodable, Sendable { let methodId = "oauth-personal" }
 
     nonisolated static let provider: Provider = .antigravity
     private static let usageLimit: Duration = .seconds(30)
     private static let signInLimit: Duration = .seconds(300)
     private static let activeItem = KeychainItem(service: "gemini", account: "antigravity")
+    private static let executable: Executable = .name("agy")
 
     var remembered: AntigravityLogin?
     private let locations: FileLocations
@@ -162,24 +177,6 @@ actor AntigravityClient: ProviderClient {
 
     // --- [SIGN_IN]
 
-    private enum ACPMethod: String, Sendable {
-        case initialize
-        case authenticate
-    }
-
-    private struct ACPInitializeParams: Encodable, Sendable {
-        struct ClientInfo: Encodable, Sendable {
-            let name = AppIdentity.current.identifier
-            let version: String
-        }
-
-        let protocolVersion = 1
-        let clientCapabilities: [String: JSONValue] = [:]
-        let clientInfo = AppIdentity.current.version.map { ClientInfo(version: $0) }
-    }
-
-    private struct ACPAuthenticateParams: Encodable, Sendable { let methodId = "oauth-personal" }
-
     func authenticate(id: UUID, as _: AccountIdentity?) async throws(AccountError) {
         let home = locations.antigravityHome(id)
         let executable = try await Result { () async throws(SubprocessError) in try await Self.executable.resolveExecutablePath(in: .custom(environment)) }.mapError { failure in
@@ -226,8 +223,6 @@ actor AntigravityClient: ProviderClient {
     }
 
     // --- [PROCESSES]
-
-    private static let executable: Executable = .name("agy")
 
     private func invocation(_ arguments: Arguments, in home: URL? = nil, executable: Executable = AntigravityClient.executable) throws(AccountError) -> Configuration {
         try home?.createDirectory(permissions: .ownerReadWriteExecute)

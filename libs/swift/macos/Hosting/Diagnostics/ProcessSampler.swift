@@ -5,7 +5,7 @@ package import Processes
 internal import Subprocess
 internal import System
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 package enum ProcessSampler: Sendable {
     package struct Configuration: Equatable, Sendable {

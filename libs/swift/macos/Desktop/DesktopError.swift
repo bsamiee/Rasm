@@ -2,7 +2,7 @@ public import CasePaths
 public import CoreGraphics
 public import Encoding
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @ErrorStorage(CGError.self, value: \.rawValue) public struct GraphicsStatus: StatusCode {
     public var name: String {

@@ -5,11 +5,9 @@ internal import Foundation
 internal import Host
 internal import Keyboard
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct LoginSession: Codable, Equatable, Sendable {
-    // --- [STATE]
-
     public enum Availability: Equatable, Sendable {
         case available
         case notOnConsole
@@ -32,8 +30,6 @@ public struct LoginSession: Codable, Equatable, Sendable {
         case (true, false, false): .available
         }
     }
-
-    // --- [OBSERVATION]
 
     public static func current() -> Self {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]

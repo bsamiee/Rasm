@@ -31,6 +31,22 @@ extension Task where Success == Never, Failure == Never {
         _ timeout: Duration, clock: some Clock<Duration> = SuspendingClock(), _ work: @escaping @Sendable () async throws(E) -> Value
     ) async throws(E) -> Value? { try await withDeadline(clock.now.advanced(by: timeout), clock: clock, work) }
 
+    public static func withTimeout<Value: Sendable, E: Error>(
+        _ timeout: Duration, expired: E, cancelled: E, clock: some Clock<Duration> = SuspendingClock(),
+        registering start: @escaping @Sendable (_ completionHandler: @escaping @Sendable (Result<Value, E>) -> Void) -> (@Sendable () -> Void)?
+    ) async throws(E) -> Value {
+        try await withTimeout(timeout, expired: expired, clock: clock) { () async throws(E) in
+            let slot = ContinuationSlot<Value, E>()
+            var stop: (@Sendable () -> Void)?
+            defer { stop?() }
+            return try await withTaskCancellationHandler { () async throws(E) in
+                try await slot.wait { stop = start(slot.resolve) }
+            } onCancel: {
+                slot.resolve(.failure(cancelled))
+            }
+        }
+    }
+
     public static func withDeadline<Value: Sendable, E: Error, C: Clock>(_ deadline: C.Instant, clock: C, _ work: @escaping @Sendable () async throws(E) -> Value) async throws(E) -> Value? {
         clock.now < deadline
             ? try await race(
@@ -46,21 +62,5 @@ extension Task where Success == Never, Failure == Never {
                         return .success(nil)
                     } catch { return nil }
                 }) : nil
-    }
-
-    public static func withTimeout<Value: Sendable, E: Error>(
-        _ timeout: Duration, expired: E, cancelled: E, clock: some Clock<Duration> = SuspendingClock(),
-        registering start: @escaping @Sendable (_ completionHandler: @escaping @Sendable (Result<Value, E>) -> Void) -> (@Sendable () -> Void)?
-    ) async throws(E) -> Value {
-        try await withTimeout(timeout, expired: expired, clock: clock) { () async throws(E) in
-            let slot = ContinuationSlot<Value, E>()
-            var stop: (@Sendable () -> Void)?
-            defer { stop?() }
-            return try await withTaskCancellationHandler { () async throws(E) in
-                try await slot.wait { stop = start(slot.resolve) }
-            } onCancel: {
-                slot.resolve(.failure(cancelled))
-            }
-        }
     }
 }

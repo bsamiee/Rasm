@@ -7,14 +7,10 @@ public import Tagged
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum DisplayDirection: String, Hashable, Codable, Sendable, CaseIterable {
-    // --- [CASES]
-
     case left
     case right
     case up
     case down
-
-    // --- [GEOMETRY]
 
     public var step: (dx: Int, dy: Int) { traits.step }
 
@@ -69,15 +65,13 @@ public enum DisplayOverlap: Equatable, Sendable {
     case disjoint
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct PaddingInsets: Hashable, Codable, Sendable {
+    public static let zero = uniform(0)
+
     public let top: Double
     public let bottom: Double
     public let left: Double
     public let right: Double
-
-    public static let zero = uniform(0)
 
     public init(top: Double, bottom: Double, left: Double, right: Double) {
         self.top = top
@@ -94,6 +88,8 @@ public struct PaddingInsets: Hashable, Codable, Sendable {
 }
 
 public struct PaddingPolicy: Hashable, Codable, Sendable {
+    public static let standard = Self()
+
     public let outer: PaddingInsets
     public let externalBar: Double
     public let windowGap: Double
@@ -101,8 +97,6 @@ public struct PaddingPolicy: Hashable, Codable, Sendable {
     public let minimumDiagonalInches: Double
     public let stageManagerStrip: ClosedRange<Double>
     public let skipInnerGapForCentering: Bool
-
-    public static let standard = Self()
 
     public init(
         outer: PaddingInsets = .zero, externalBar: Double = 0, windowGap: Double = 0, ignoreNotch: Bool = false, minimumDiagonalInches: Double = 0, stageManagerStrip: ClosedRange<Double> = 50...250,
@@ -119,13 +113,13 @@ public struct PaddingPolicy: Hashable, Codable, Sendable {
 }
 
 public struct BezelRadii: Hashable, Codable, Sendable {
+    public static let zero = uniform(0)
+    public static let standardWindowCorner = 16.0
+
     public let topLeading: Double
     public let topTrailing: Double
     public let bottomLeading: Double
     public let bottomTrailing: Double
-
-    public static let zero = uniform(0)
-    public static let standardWindowCorner = 16.0
 
     public init(topLeading: Double, topTrailing: Double, bottomLeading: Double, bottomTrailing: Double) {
         (self.topLeading, self.topTrailing, self.bottomLeading, self.bottomTrailing) = (topLeading, topTrailing, bottomLeading, bottomTrailing)
@@ -135,6 +129,21 @@ public struct BezelRadii: Hashable, Codable, Sendable {
 }
 
 public struct DisplayFrame: Identifiable, Hashable, Codable, Sendable {
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case uuid
+        case bounds
+        case usableBounds
+        case diagonalInches
+        case bezel = "bezelRadii"
+        case scale
+        case isMain
+        case isBuiltIn
+        case isAsleep
+        case isOnline
+        case rotation
+    }
+
     public let id: Tagged<Self, UInt32>
     public let uuid: UUID
     public let bounds: CGRect
@@ -172,26 +181,10 @@ public struct DisplayFrame: Identifiable, Hashable, Codable, Sendable {
     public var bezelRadii: BezelRadii { bezel ?? .zero }
 
     public var center: CGPoint { CGPoint(x: bounds.midX, y: bounds.midY) }
-
-    private enum CodingKeys: String, CodingKey {
-        case id
-        case uuid
-        case bounds
-        case usableBounds
-        case diagonalInches
-        case bezel = "bezelRadii"
-        case scale
-        case isMain
-        case isBuiltIn
-        case isAsleep
-        case isOnline
-        case rotation
-    }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension DisplayFrame {
+
     // --- [ORDERING]
 
     public static func clockwise<Item: Identifiable>(_ items: [Item], bounds: (Item) -> CGRect) -> [Item] where Item.ID: Comparable {
@@ -336,6 +329,8 @@ extension DisplayFrame {
         return CGRect(x: min(max(rect.minX, bounds.minX), bounds.maxX - size.width), y: min(max(rect.minY, bounds.minY), bounds.maxY - size.height), width: size.width, height: size.height)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CGRect {
     public func parked(beyond edge: DisplayDirection, of bounds: CGRect, peek: CGFloat, avoiding others: [CGRect] = []) -> CGRect {

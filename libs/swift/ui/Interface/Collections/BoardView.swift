@@ -2,7 +2,7 @@ internal import Foundation
 internal import IdentifiedCollections
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct BoardStyle: Equatable, Hashable, Sendable {
     public static let standard = Self()
@@ -12,15 +12,7 @@ public struct BoardStyle: Equatable, Hashable, Sendable {
     public init(columnWidth: CGFloat = 240) { self.columnWidth = columnWidth.isFinite && columnWidth > 0 ? columnWidth : 240 }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var boardStyle: BoardStyle = .standard }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardContent: View, Footer: View, Accessory: View>: View where Card.ID: Sendable {
-    // --- [STATE]
-
     private struct FocusTarget: Hashable {
         let card: Card.ID
         let column: ColumnID
@@ -69,8 +61,6 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
         board: Binding<BoardSnapshot<ColumnID, Card>>, columnWidth: CGFloat? = nil, canMove: @escaping (Card, ColumnID, ColumnID) -> Bool = { _, _, _ in true },
         onMove: (@MainActor (Card, ColumnID, ColumnID) -> Void)? = nil, onOpen: (@MainActor (Card) -> Void)? = nil, @ContentBuilder card: @escaping (Card) -> CardContent
     ) where Footer == EmptyView, Accessory == EmptyView { self.init(board: board, columnWidth: columnWidth, canMove: canMove, onMove: onMove, onOpen: onOpen, card: card) { _ in EmptyView() } }
-
-    // --- [BODY]
 
     public var body: some View {
         let snapshot = board
@@ -162,8 +152,6 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
         return ForEach(available, id: \.self) { direction in Button(direction.label) { _ = move(cardID, direction) } }
     }
 
-    // --- [MOVEMENT]
-
     private func moveFocus(from current: FocusTarget, delta: RovingDelta) -> Bool {
         let nextTarget = board.neighbor(of: current.card, toward: delta).map { FocusTarget(card: $0.card, column: $0.column) }
         switch nextTarget {
@@ -213,3 +201,7 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var boardStyle: BoardStyle = .standard }

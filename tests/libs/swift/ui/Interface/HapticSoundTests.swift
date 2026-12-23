@@ -8,7 +8,7 @@ internal import Interface
 internal import TestSupport
 internal import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct HapticSoundTests {
     @MainActor @Test func hapticGateEnforcesCooldownResetAndPolicyWithTestClock() async {

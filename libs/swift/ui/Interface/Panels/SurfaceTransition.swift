@@ -9,23 +9,26 @@ package enum SurfaceTransitionPhase: Equatable, Sendable {
     case closing
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+package struct SurfaceTransitionSample: Equatable, Sendable {
+    public let opacity: Double
+    public let scale: CGFloat
+}
 
 public struct SurfaceTransitionConfiguration: Equatable, Sendable {
     public static var defaultClosedScale: CGFloat { MotionScale.defaultScaleFadeFactor }
     private static var defaultOpenDuration: TimeInterval { MotionScale.defaultPanelOpenDuration }
     private static var defaultCloseDuration: TimeInterval { MotionScale.defaultPanelCloseDuration }
 
-    public let openDuration: TimeInterval
-    public let closeDuration: TimeInterval
-    public let closedScale: CGFloat
-    public let curve: UnitCurve
-
     public static let standard = Self(openDuration: defaultOpenDuration, closeDuration: defaultCloseDuration, closedScale: defaultClosedScale, curve: .easeOut)
 
     public static let reduced = resolved(for: .reduced)
 
     public static let instant = Self(openDuration: 0, closeDuration: 0, closedScale: 1, curve: .linear)
+
+    public let openDuration: TimeInterval
+    public let closeDuration: TimeInterval
+    public let closedScale: CGFloat
+    public let curve: UnitCurve
 
     public init(openDuration: TimeInterval, closeDuration: TimeInterval, closedScale: CGFloat = MotionScale.defaultScaleFadeFactor, curve: UnitCurve = .easeOut) {
         self.openDuration = openDuration.isFinite ? max(0, openDuration) : 0
@@ -53,12 +56,13 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
     }
 }
 
-package struct SurfaceTransitionSample: Equatable, Sendable {
-    public let opacity: Double
-    public let scale: CGFloat
+extension SurfaceTransitionConfiguration {
+    func sample(phase: SurfaceTransitionPhase, progress: Double) -> SurfaceTransitionSample {
+        let fraction = curve.value(at: min(max(progress, 0), 1))
+        let opacity = phase == .opening ? fraction : 1 - fraction
+        return SurfaceTransitionSample(opacity: opacity, scale: closedScale.addingProduct(1 - closedScale, CGFloat(opacity)))
+    }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor final class SurfaceTransitionAnimator {
     private struct Transition {
@@ -77,29 +81,6 @@ package struct SurfaceTransitionSample: Equatable, Sendable {
     private var active: Transition?
 
     isolated deinit { cancel() }
-
-    func cancel() {
-        switch active.take() {
-        case let transition?:
-            transition.pacer.stop()
-            Self.applyTransform(transition.transform, to: transition.layer)
-        case nil: break
-        }
-    }
-
-    func updateActivity(_ activity: RenderActivity) {
-        switch (active, activity) {
-        case (let transition?, .paused):
-            let window = transition.window
-            let final = transition.final
-            let completion = transition.onComplete
-            cancel()
-            window?.alphaValue = min(max(final.opacity, 0), 1)
-            completion?()
-        case (let transition?, _): transition.pacer.updateActivity(activity)
-        case (nil, _): break
-        }
-    }
 
     func stage(_ window: NSWindow, for configuration: SurfaceTransitionConfiguration) {
         switch active?.window {
@@ -194,14 +175,27 @@ package struct SurfaceTransitionSample: Equatable, Sendable {
         case nil: break
         }
     }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    func updateActivity(_ activity: RenderActivity) {
+        switch (active, activity) {
+        case (let transition?, .paused):
+            let window = transition.window
+            let final = transition.final
+            let completion = transition.onComplete
+            cancel()
+            window?.alphaValue = min(max(final.opacity, 0), 1)
+            completion?()
+        case (let transition?, _): transition.pacer.updateActivity(activity)
+        case (nil, _): break
+        }
+    }
 
-extension SurfaceTransitionConfiguration {
-    func sample(phase: SurfaceTransitionPhase, progress: Double) -> SurfaceTransitionSample {
-        let fraction = curve.value(at: min(max(progress, 0), 1))
-        let opacity = phase == .opening ? fraction : 1 - fraction
-        return SurfaceTransitionSample(opacity: opacity, scale: closedScale.addingProduct(1 - closedScale, CGFloat(opacity)))
+    func cancel() {
+        switch active.take() {
+        case let transition?:
+            transition.pacer.stop()
+            Self.applyTransform(transition.transform, to: transition.layer)
+        case nil: break
+        }
     }
 }

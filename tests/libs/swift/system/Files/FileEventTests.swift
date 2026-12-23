@@ -7,7 +7,7 @@ import Testing
 
 @testable import Files
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct FileEventTests {
     @Test func parsesExtendedEventBatchesAndSkipsEntriesWithoutAPath() {

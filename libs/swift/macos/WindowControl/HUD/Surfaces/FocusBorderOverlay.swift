@@ -11,7 +11,7 @@ internal import Tagged
 internal import WindowServer
 internal import os
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     public struct DashPattern: Codable, Equatable, Sendable {
@@ -29,8 +29,6 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
             return SIMD2(period, duty.isFinite ? min(1, max(0, duty)) : defaults.duty)
         }
     }
-
-    // --- [STROKE]
 
     public var style: FocusBorderStyle
     public var alignment: FocusBorderAlignment
@@ -51,6 +49,24 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     public var haloExtentMultiplier: CGFloat = 3
     public var softRimThicknessMultiplier: CGFloat = 0.5
     public var softRim = false
+
+    public var tabbedRail = false
+    public var stackedRail = false
+    public var railWidth: Float = 3
+    public var railOffset: Float = 0
+    public var railSpan: Float = 0
+
+    public var fadeDuration: CFTimeInterval
+    public var prefersLayer = true
+    public var ignoresScreenCapture = true
+
+    public init(style: FocusBorderStyle = .solid, alignment: FocusBorderAlignment = .outside, thickness: CGFloat = 1, glowRadius: CGFloat? = nil, fadeDuration: CFTimeInterval = 0.14) {
+        self.style = style
+        self.alignment = alignment
+        self.thickness = thickness
+        self.glowRadius = glowRadius
+        self.fadeDuration = fadeDuration
+    }
 
     var outset: CGFloat {
         switch alignment {
@@ -91,18 +107,12 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
         }
     }
 
-    // --- [RAILS]
-
-    public var tabbedRail = false
-    public var stackedRail = false
-    public var railWidth: Float = 3
-    public var railOffset: Float = 0
-    public var railSpan: Float = 0
-
     fileprivate var rails: BorderFlags {
         let requested: BorderFlags = [tabbedRail ? .tabbedRail : [], stackedRail ? .stackedRail : []]
         return railSpan > 0 && railWidth > 0 ? requested : []
     }
+
+    fileprivate var transition: SurfaceTransitionConfiguration { SurfaceTransitionConfiguration(openDuration: fadeDuration, closeDuration: fadeDuration, closedScale: 1, curve: .easeInOut) }
 
     fileprivate func resolved(for window: WindowSnapshot) -> Self {
         var resolved = self
@@ -118,24 +128,6 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
         return resolved
     }
 
-    // --- [PRESENTATION]
-
-    public var fadeDuration: CFTimeInterval
-    public var prefersLayer = true
-    public var ignoresScreenCapture = true
-
-    fileprivate var transition: SurfaceTransitionConfiguration { SurfaceTransitionConfiguration(openDuration: fadeDuration, closeDuration: fadeDuration, closedScale: 1, curve: .easeInOut) }
-
-    public init(style: FocusBorderStyle = .solid, alignment: FocusBorderAlignment = .outside, thickness: CGFloat = 1, glowRadius: CGFloat? = nil, fadeDuration: CFTimeInterval = 0.14) {
-        self.style = style
-        self.alignment = alignment
-        self.thickness = thickness
-        self.glowRadius = glowRadius
-        self.fadeDuration = fadeDuration
-    }
-
-    // --- [LIMITS]
-
     mutating func clamp() {
         (thickness, haloThicknessMultiplier, haloExtentMultiplier, softRimThicknessMultiplier, hdrBoost, animationSpeed, railWidth, railSpan, fadeDuration) = clampedHUDMetrics(
             thickness, haloThicknessMultiplier, haloExtentMultiplier, softRimThicknessMultiplier, hdrBoost, animationSpeed, railWidth, railSpan, fadeDuration)
@@ -144,8 +136,6 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
         railOffset = railOffset.isFinite ? railOffset : 0
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor final class FocusBorderOverlayController {
     private let logger = Logger(subsystem: "WindowControl", category: "FocusBorder")
@@ -240,23 +230,6 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
         }
     }
 
-    func hide() {
-        target = nil
-        surface.take()?.fade(to: 0, lasting: configuration.fadeDuration)
-        surfaceDisplay = nil
-        panel?.dismiss()
-    }
-
-    private func refreshAppearance() {
-        switch target {
-        case let current?:
-            do throws(WindowServerError) { try show(current.window, on: current.connection, accent: current.accent) } catch {
-                logger.debug("Focus border appearance refresh skipped: \(String(describing: error), privacy: .public)")
-            }
-        case nil: ()
-        }
-    }
-
     private func present(
         _ border: FocusBorderShaderView, covering outline: CGRect, above windowID: CGWindowID, level: Int32?, screen: NSScreen?, on connection: ServerConnection?
     ) throws(WindowServerError) {
@@ -275,6 +248,23 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
             panel.order(.above, relativeTo: Int(windowID))
             try connection?.setWindowCaptureIgnored(configuration.ignoresScreenCapture, for: number)
         default: ()
+        }
+    }
+
+    func hide() {
+        target = nil
+        surface.take()?.fade(to: 0, lasting: configuration.fadeDuration)
+        surfaceDisplay = nil
+        panel?.dismiss()
+    }
+
+    private func refreshAppearance() {
+        switch target {
+        case let current?:
+            do throws(WindowServerError) { try show(current.window, on: current.connection, accent: current.accent) } catch {
+                logger.debug("Focus border appearance refresh skipped: \(String(describing: error), privacy: .public)")
+            }
+        case nil: ()
         }
     }
 
@@ -357,31 +347,6 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     }
 }
 
-extension OverlaySurface {
-    fileprivate func fade(to opacity: Float, lasting duration: CFTimeInterval, from initial: Float? = nil) {
-        let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? min(duration, MotionScale.reducedDuration) : duration
-        let key = #keyPath(CALayer.opacity)
-        let start = initial ?? layer.presentation()?.opacity ?? layer.opacity
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.opacity = opacity
-        switch duration {
-        case let duration where duration > 0 && start != opacity:
-            let animation = CABasicAnimation(keyPath: key)
-            animation.fromValue = start
-            animation.toValue = opacity
-            animation.duration = duration
-            animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            CATransaction.setCompletionBlock(opacity == 0 ? { withExtendedLifetime(self) {} } : nil)
-            layer.add(animation, forKey: key)
-        default: layer.removeAnimation(forKey: key)
-        }
-        CATransaction.commit()
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 struct FocusBorderShaderView: View {
     @Environment(\.motionPolicy) private var motionPolicy
 
@@ -412,5 +377,30 @@ struct FocusBorderShaderView: View {
                 ] : []
             return [.focusBorders(FocusBorderPassInput(instances: rim + [border], time: Float(context.time), configuration: configuration, ramp: ramp))]
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension OverlaySurface {
+    fileprivate func fade(to opacity: Float, lasting duration: CFTimeInterval, from initial: Float? = nil) {
+        let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? min(duration, MotionScale.reducedDuration) : duration
+        let key = #keyPath(CALayer.opacity)
+        let start = initial ?? layer.presentation()?.opacity ?? layer.opacity
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.opacity = opacity
+        switch duration {
+        case let duration where duration > 0 && start != opacity:
+            let animation = CABasicAnimation(keyPath: key)
+            animation.fromValue = start
+            animation.toValue = opacity
+            animation.duration = duration
+            animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            CATransaction.setCompletionBlock(opacity == 0 ? { withExtendedLifetime(self) {} } : nil)
+            layer.add(animation, forKey: key)
+        default: layer.removeAnimation(forKey: key)
+        }
+        CATransaction.commit()
     }
 }

@@ -13,11 +13,9 @@ internal import MacOSSPI
 internal import Processes
 internal import System
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum Permission: String, CaseIterable, Hashable, Sendable {
-    // --- [TYPES]
-
     public enum Status: Hashable, Sendable {
         case granted
         case denied
@@ -56,8 +54,6 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    // --- [CASES]
-
     case accessibility
     case screenCapture
     case postEvent
@@ -74,13 +70,17 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
     case networkVolumes
     case removableVolumes
 
-    // --- [STATE]
-
     private static let responsible = Result { () throws(Errno) -> pid_t in try ProcessResponsibility.responsible(for: getpid()) }
 
     private static let hid: [IOHIDAccessType: Status] = [kIOHIDAccessTypeGranted: .granted, kIOHIDAccessTypeDenied: .denied]
 
     private static let automation: [OSStatus: Status] = [noErr: .granted, OSStatus(errAEEventNotPermitted): .denied, OSStatus(errAEEventWouldRequireUserConsent): .notDetermined]
+
+    private static let requests = TurnQueue<ObjectIdentifier>()
+
+    public var settingsURL: URL { URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(traits.anchor)") ?? URL(filePath: "/System/Applications/System Settings.app") }
+
+    public var isRestricted: Bool { traits.service.name.map { key in if #_hasSymbol(TCCAccessRestricted) { TCCAccessRestricted(key) } else { false } } ?? false }
 
     private var traits: (service: TCCServiceIdentifier, anchor: String, check: (() -> Status?)?, request: (() async -> Bool)?) {
         switch self {
@@ -124,19 +124,7 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    private var preflight: Status {
-        let status = traits.service.name.flatMap { key in if #_hasSymbol(TCCAccessPreflight) { Status(TCCAccessPreflight(key, nil)) } else { nil } } ?? .notDetermined
-        return switch status {
-        case .granted where self == .accessibility: .denied
-        case .granted, .denied, .notDetermined, .restricted: status
-        }
-    }
-
-    private func restricting(_ status: Status) -> Status { status != .granted && isRestricted ? .restricted : status }
-
-    public var settingsURL: URL { URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(traits.anchor)") ?? URL(filePath: "/System/Applications/System Settings.app") }
-
-    public var isRestricted: Bool { traits.service.name.map { key in if #_hasSymbol(TCCAccessRestricted) { TCCAccessRestricted(key) } else { false } } ?? false }
+    // --- [STATUS]
 
     public func status(for process: audit_token_t? = nil) -> Status {
         let access: Status =
@@ -156,36 +144,15 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
         of target: NSAppleEventDescriptor, eventClass: AEEventClass = AEEventClass(typeWildCard), eventID: AEEventID = AEEventID(typeWildCard), prompt: Bool = false
     ) -> Status { appleEvents.restricting(automation[unsafe AEDeterminePermissionToAutomateTarget(target.aeDesc, eventClass, eventID, prompt)] ?? appleEvents.preflight) }
 
-    public var missing: PrivacyError? { missing(for: status()) }
-
-    public func missing(for access: Status) -> PrivacyError? {
-        let reason: PrivacyError.Reason? =
-            switch (access, Self.responsible) {
-            case (.granted, _): nil
-            case (.restricted, _): .denied(Denial(permission: self, access: .restricted))
-            case (.denied, .failure(let error)), (.notDetermined, .failure(let error)): .system(error)
-            case (.denied, .success(let responsible)): .denied(Denial(permission: self, access: .denied(responsible: ProcessInstance.name(of: responsible))))
-            case (.notDetermined, .success(let responsible)): .denied(Denial(permission: self, access: .notDetermined(responsible: ProcessInstance.name(of: responsible))))
-            }
-        return reason.map(PrivacyError.init)
-    }
-
-    // --- [REQUESTS]
-
-    private static let requests = TurnQueue<ObjectIdentifier>()
-
-    @concurrent public static func request(_ permissions: [Self]) async -> [PrivacyError] {
-        let requested = Set(permissions)
-        let ordered = allCases.filter(requested.contains)
-        _ = await Result { () async throws(CancellationError) in
-            try await requests.perform(for: ObjectIdentifier(Self.self), cancelled: CancellationError()) { () async throws(CancellationError) in
-                await (responsible == .success(getpid()) ? ordered : []).async.forEach { permission in
-                    _ = await (!Task.isCancelled && permission.status() == .notDetermined ? permission.traits.request : nil)?()
-                }
-            }
+    private var preflight: Status {
+        let status = traits.service.name.flatMap { key in if #_hasSymbol(TCCAccessPreflight) { Status(TCCAccessPreflight(key, nil)) } else { nil } } ?? .notDetermined
+        return switch status {
+        case .granted where self == .accessibility: .denied
+        case .granted, .denied, .notDetermined, .restricted: status
         }
-        return ordered.compactMap(\.missing)
     }
+
+    private func restricting(_ status: Status) -> Status { status != .granted && isRestricted ? .restricted : status }
 
     public static func changes(of permissions: [Self]) throws(PrivacyError) -> some AsyncSequence<[Self: Status], Never> & Sendable {
         let requested = Set(permissions)
@@ -215,5 +182,34 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
         }
         let wakes = try PrivacyError.catching(as: PrivacyError.Reason.host) { () throws(HostError) in try DarwinNotification.observe(names) }
         return chain([()].async, wakes).map { _ in Dictionary(uniqueKeysWithValues: tracked.map { permission in (permission, permission.status()) }) }.removeDuplicates()
+    }
+
+    // --- [REQUESTS]
+
+    @concurrent public static func request(_ permissions: [Self]) async -> [PrivacyError] {
+        let requested = Set(permissions)
+        let ordered = allCases.filter(requested.contains)
+        _ = await Result { () async throws(CancellationError) in
+            try await requests.perform(for: ObjectIdentifier(Self.self), cancelled: CancellationError()) { () async throws(CancellationError) in
+                await (responsible == .success(getpid()) ? ordered : []).async.forEach { permission in
+                    _ = await (!Task.isCancelled && permission.status() == .notDetermined ? permission.traits.request : nil)?()
+                }
+            }
+        }
+        return ordered.compactMap(\.missing)
+    }
+
+    public var missing: PrivacyError? { missing(for: status()) }
+
+    public func missing(for access: Status) -> PrivacyError? {
+        let reason: PrivacyError.Reason? =
+            switch (access, Self.responsible) {
+            case (.granted, _): nil
+            case (.restricted, _): .denied(Denial(permission: self, access: .restricted))
+            case (.denied, .failure(let error)), (.notDetermined, .failure(let error)): .system(error)
+            case (.denied, .success(let responsible)): .denied(Denial(permission: self, access: .denied(responsible: ProcessInstance.name(of: responsible))))
+            case (.notDetermined, .success(let responsible)): .denied(Denial(permission: self, access: .notDetermined(responsible: ProcessInstance.name(of: responsible))))
+            }
+        return reason.map(PrivacyError.init)
     }
 }

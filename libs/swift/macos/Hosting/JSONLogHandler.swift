@@ -9,7 +9,7 @@ internal import Subprocess
 internal import System
 package import os
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private struct LogRecord: Encodable {
     private enum CodingKeys: String, CodingKey {
@@ -54,8 +54,6 @@ private struct LogRecord: Encodable {
     let resource: [String: Attribute]
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 package struct UnifiedLogSink: Sendable {
     package let isEnabled: @Sendable (OSLogType) -> Bool
     package let write: @Sendable (_ level: OSLogType, _ message: String, _ publicFields: String, _ privateFields: String) -> Void
@@ -76,8 +74,6 @@ package struct UnifiedLogSink: Sendable {
 }
 
 package struct JSONLogHandler: LogHandler {
-    // --- [CONFIGURATION]
-
     package struct Configuration: Equatable, Sendable {
         package static let defaultRedactionMarker = "<private>"
 
@@ -96,8 +92,6 @@ package struct JSONLogHandler: LogHandler {
             self.errorMaximumCauseDepth = max(0, errorMaximumCauseDepth)
         }
     }
-
-    // --- [STATE]
 
     package var metadata: Logging.Logger.Metadata = [:] { didSet { terminal?.metadata = metadata } }
     package var metadataProvider: Logging.Logger.MetadataProvider?
@@ -135,8 +129,6 @@ package struct JSONLogHandler: LogHandler {
         get { metadata[key] }
         set { metadata[key] = newValue }
     }
-
-    // --- [RECORDS]
 
     package func log(event: LogEvent) {
         let system = unified.isEnabled(event.level.logType) ? unified : nil
@@ -237,15 +229,6 @@ extension Logging.Logger.Level {
 }
 
 extension LogEvent {
-    private func backtraceDescriptions() -> [String] {
-        do {
-            let backtrace = try Backtrace.capture(images: ImageMap.capture())
-            return backtrace.frames.map(\.description)
-                + (backtrace.images.map { images in images[RangeSet(backtrace.frames.compactMap { frame in images.indexOfImage(at: frame.adjustedProgramCounter) }, within: images)].map(\.description)
-                } ?? [])
-        } catch { return ["Backtrace capture failed: \(error)"] }
-    }
-
     func attributes(configuration: JSONLogHandler.Configuration = .init()) -> Logging.Logger.Metadata {
         let location: Logging.Logger.Metadata =
             level >= configuration.sourceLocationMinimumLevel
@@ -265,5 +248,14 @@ extension LogEvent {
             ]
             return location.merging(exception.compactMapValues(\.self)) { _, stated in stated }
         } ?? location
+    }
+
+    private func backtraceDescriptions() -> [String] {
+        do {
+            let backtrace = try Backtrace.capture(images: ImageMap.capture())
+            return backtrace.frames.map(\.description)
+                + (backtrace.images.map { images in images[RangeSet(backtrace.frames.compactMap { frame in images.indexOfImage(at: frame.adjustedProgramCounter) }, within: images)].map(\.description)
+                } ?? [])
+        } catch { return ["Backtrace capture failed: \(error)"] }
     }
 }

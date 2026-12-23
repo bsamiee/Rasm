@@ -3,7 +3,7 @@ internal import Desktop
 public import Interface
 public import SwiftUI
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct GraphOverview: View {
     @Environment(\.graphStyle) private var graphStyle
@@ -84,6 +84,8 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
         self.onConnectionRejected = onConnectionRejected
         self.nodeContent = nodeContent
     }
+
+    // --- [PRESENTATION]
 
     public var body: some View {
         let previewOrigins: [NodeID: CGPoint] = draggingNode.map { [$0.id: $0.previewOrigin] } ?? [:]
@@ -204,6 +206,8 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
             outcome: outcome.applying(local), fallbackStart: request.start.applying(local), fallbackEnd: request.end.applying(local), isSelected: isSelected, isViewportScaled: true, action: action
         ).canvasPlacement(.bounds(envelope))
     }
+
+    // --- [INPUT]
 
     private func handleNodeDrag(spec: GraphNodeSpec<NodeID, PortID, PortKind>, transition: Drag.Transition, viewport: CanvasViewport) {
         switch (transition.phase, transition.sample) {

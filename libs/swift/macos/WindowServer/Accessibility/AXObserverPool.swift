@@ -11,13 +11,9 @@ internal import OrderedCollections
 internal import Processes
 internal import Synchronization
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package final class AXObserverSession: Sendable {
-    // --- [STATE]
-
-    private static let handlers = CallbackRegistry<@Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void>()
-
     private struct Target: Hashable, Sendable {
         let element: AXUIElement
         let name: NSAccessibility.Notification
@@ -70,14 +66,14 @@ package final class AXObserverSession: Sendable {
     private struct Pooled: Sendable { weak var observer: Shared? }
 
     private final class Shared: Sendable {
-        let registrations: Registrations
-        private let source: RunLoopSource
-
         private static let callback: AXObserverCallbackWithInfo = { _, element, notification, info, context in
             unsafe AXObserverSession.handlers[context]?(
                 element, NSAccessibility.Notification(rawValue: notification as String),
                 Dictionary(uniqueKeysWithValues: (info as? [String: Any] ?? [:]).map { key, value in (NSAccessibility.NotificationUserInfoKey(rawValue: key), value) }))
         }
+
+        let registrations: Registrations
+        private let source: RunLoopSource
 
         init(process: ProcessInstance, runLoop: CFRunLoop?) throws(WindowServerError) {
             let pid = process.pid
@@ -234,11 +230,10 @@ package final class AXObserverSession: Sendable {
         }
     }
 
+    private static let handlers = CallbackRegistry<@Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void>()
     private static let pool = Mutex<[ProcessInstance: Pooled]>([:])
     private let shared: Mutex<Shared?>
     private let id = UUID()
-
-    // --- [INITIALIZATION]
 
     package init(
         pid: pid_t, runLoop: CFRunLoop? = nil, handler: @escaping @Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void
@@ -269,8 +264,6 @@ package final class AXObserverSession: Sendable {
             }
         }
     }
-
-    // --- [OPERATIONS]
 
     @discardableResult package func addNotification(_ notification: NSAccessibility.Notification, for element: AXUIElement) -> AXError {
         shared.withLock { $0?.registrations }?.add(Target(element: element, name: notification), for: id) ?? .invalidUIElementObserver
@@ -310,8 +303,6 @@ package final class AXObserverSession: Sendable {
 }
 
 final class AXWindowIdentityCache: Sendable {
-    // --- [STATE]
-
     private struct State: Sendable {
         var observer: AXObserverSession?
         var windows: BoundedCache<CGWindowID, AXUIElement>
@@ -338,16 +329,12 @@ final class AXWindowIdentityCache: Sendable {
     private let pid: pid_t
     private let state: Mutex<State?>
 
-    // --- [INITIALIZATION]
-
     init(pid: pid_t, policy: AXWorkerPolicy) {
         self.pid = pid
         state = Mutex(State(windows: BoundedCache(capacity: policy.windowCacheCapacity), destroyed: BoundedCache(capacity: policy.windowCacheCapacity)))
     }
 
     deinit { invalidate() }
-
-    // --- [OPERATIONS]
 
     func element(for id: CGWindowID) -> AXUIElement? { state.withLock { current in current?.windows.touch(id) } }
 

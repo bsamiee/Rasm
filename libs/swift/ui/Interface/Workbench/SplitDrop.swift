@@ -57,15 +57,11 @@ enum SplitDropZone: Hashable, CaseIterable, Sendable {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 struct SplitDropPayload: Codable, Identifiable, Sendable, Transferable {
     let id: UUID
 
     static var transferRepresentation: some TransferRepresentation { CodableRepresentation(contentType: .data) }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct WorkbenchZoneDrop: ViewModifier {
     let validate: (UUID, SplitDropZone) -> Bool

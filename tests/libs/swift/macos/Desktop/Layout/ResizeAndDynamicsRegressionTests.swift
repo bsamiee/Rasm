@@ -3,7 +3,7 @@ internal import CustomDump
 internal import Desktop
 internal import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct ResizeAndDynamicsRegressionTests {
     @Test func sharedCornersFollowBothEdgesAndPreserveGaps() {

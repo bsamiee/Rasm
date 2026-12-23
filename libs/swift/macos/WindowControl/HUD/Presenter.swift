@@ -13,7 +13,7 @@ internal import Tagged
 internal import WindowServer
 internal import os
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class GlassVariantPanel: SurfacePanelWindow {
     private let glassVariant: @MainActor () -> Int?
@@ -48,21 +48,19 @@ class GlassVariantPanel: SurfacePanelWindow {
 }
 
 final class ActiveGlassPanel: GlassVariantPanel {
-    static var isSupported: Bool { NSPanel.instancesRespond(to: #selector(getter: Self.activeAppearanceIgnoringKeyFocus)) }
-
     private let forcesActiveAppearance: @MainActor () -> Bool
-
-    @objc(_hasActiveAppearanceIgnoringKeyFocus) private var activeAppearanceIgnoringKeyFocus: Bool { forcesActiveAppearance() }
 
     init(glassVariant: @escaping @MainActor () -> Int?, forcesActiveAppearance: @escaping @MainActor () -> Bool = { false }) {
         self.forcesActiveAppearance = forcesActiveAppearance
         super.init(glassVariant: glassVariant)
     }
+
+    static var isSupported: Bool { NSPanel.instancesRespond(to: #selector(getter: Self.activeAppearanceIgnoringKeyFocus)) }
+
+    @objc(_hasActiveAppearanceIgnoringKeyFocus) private var activeAppearanceIgnoringKeyFocus: Bool { forcesActiveAppearance() }
 }
 
 @MainActor final class HUDPresenter {
-    // --- [SURFACES]
-
     private let clock: any Clock<Duration>
     private let send: @Sendable (DesktopEvent) -> Void
     private let logger = Logger(subsystem: "WindowControl", category: "HUD")
@@ -94,6 +92,12 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private var toastDismissal: Task<Void, any Error>?
     private var toastSwitcherSession: UInt64?
 
+    nonisolated init(clock: any Clock<Duration>, settings: WindowSettings.Overlays, send: @escaping @Sendable (DesktopEvent) -> Void) {
+        self.clock = clock
+        self.send = send
+        self.settings = settings
+    }
+
     private var makePanel: @MainActor () -> SurfacePanelWindow {
         { [weak self] in
             let variant: @MainActor () -> Int? = { [weak self] in self?.settings.glassVariant }
@@ -114,13 +118,121 @@ final class ActiveGlassPanel: GlassVariantPanel {
         }
     }
 
-    nonisolated init(clock: any Clock<Duration>, settings: WindowSettings.Overlays, send: @escaping @Sendable (DesktopEvent) -> Void) {
-        self.clock = clock
-        self.send = send
-        self.settings = settings
+    private func bindingFailure(for window: NSWindow) -> WindowServerError? {
+        switch (lockScreen?.spaceID, window.windowNumber) {
+        case (.some, 1...) where lockScreen?.bind(window) == false: .init(.refused)
+        default: nil
+        }
+    }
+
+    private static var editorProfile: PanelProfile {
+        var profile = PanelProfile.launcher
+        profile.dismissal = PanelDismissalPolicy(dismissOnResignKey: false, dismissOnOutsideClick: false)
+        return profile
+    }
+
+    // --- [LIFECYCLE]
+
+    func configure(_ next: WindowSettings.Overlays) throws(WindowServerError) {
+        let supportedLevel = next.lockScreenLevel.flatMap { LockScreenSpace.isAvailable() ? $0 : nil }
+        switch supportedLevel {
+        case let level? where settings.lockScreenLevel != level || lockScreen == nil:
+            let replacement = try LockScreenSpace(level: level)
+            let windows = managedPanels.allObjects.filter(\.isVisible)
+            let ids = windows.compactMap { window in CGWindowID(exactly: window.windowNumber) }.filter { $0 != kCGNullWindowID }
+            let rejected: WindowServerError? = ids.isEmpty || replacement.bind(ids) ? nil : .init(.refused)
+            switch rejected {
+            case let error?:
+                let rollback: WindowServerError? = lockScreen?.bind(ids) == false ? .init(.refused) : nil
+                throw rollback.map { failure in WindowServerError(.attempts([error, failure])) } ?? error
+            case nil: ()
+            }
+            lockScreen = consume replacement
+        case _?: ()
+        case nil: lockScreen = nil
+        }
+        let previous = exchange(&settings, with: next)
+        switch (previous.glassVariant != next.glassVariant, previous.forcesActiveAppearance != next.forcesActiveAppearance) {
+        case (false, false): ()
+        default: managedPanels.allObjects.forEach { $0.refreshGlass() }
+        }
+        switch previous.radial {
+        case let prior where prior == next.radial: ()
+        default: radial.configure(next.radial)
+        }
+        switch previous.zones {
+        case let prior where prior == next.zones: ()
+        default: zonePreview.configuration = next.zones
+        }
+        switch previous.focusBorder {
+        case let prior where prior == next.focusBorder: ()
+        default: do throws(WindowServerError) { try focusBorder.configure(next.focusBorder) } catch { logger.error("\(String(describing: error), privacy: .public)") }
+        }
+    }
+
+    func shutdown() {
+        latestSwitcherSession = nil
+        dismissToast()
+        lockScreen = nil
     }
 
     // --- [PRESENTATION]
+
+    func perform(_ effect: DesktopEffect, policy: DesktopPolicy, connection: ServerConnection, accent: PerceptualColor? = nil, clearance: MenuBarClearance? = nil) throws(WindowServerError) {
+        switch effect {
+        case .presentRadialMenu(let state, let selection, let canAdvance):
+            radial.show(state, selection: selection, metrics: policy.radialMetrics, canAdvance: canAdvance, accent: accent.map(AdaptiveColor.init(uniform:)))
+        case .hideRadialMenu: radial.hide()
+        case .presentZonePreview(let snapshot, let cursor): zonePreview.present(snapshot, cursor: cursor, accent: accent.map(AdaptiveColor.init(uniform:)))
+        case .hideZonePreview: zonePreview.dismiss()
+        case .presentFocusBorder(let window): try focusBorder.show(window, on: connection, accent: accent)
+        case .hideFocusBorder: focusBorder.hide()
+        case .hideWorkspaceNavigation: exchange(&navigation, with: [:]).values.forEach { $0.hide() }
+        case .presentSwitcher(let state):
+            latestSwitcherSession = state.id
+            switch toastSwitcherSession {
+            case let session? where session != state.id: dismissToast()
+            default: ()
+            }
+            let view = SwitcherPanelView(state: state, policy: policy, configuration: settings.switcher, capture: CaptureService(connection: connection), send: send)
+            switcher.updateContent(view)
+            switch switcherPresentation {
+            case let current? where current == (state.id, policy.switcherColumns, state.displayID): ()
+            default:
+                switcherPresentation = (state.id, policy.switcherColumns, state.displayID)
+                switcher.onInteractiveDismissRequest = { [send, id = state.id] _ in send(.switcherInteraction(session: id, action: .cancel)) }
+                let screen = NSScreen.screens.first { $0.cgDirectDisplayID == state.displayID?.rawValue } ?? NSScreen.main
+                let size = SwitcherPanelView.preferredSize(in: screen?.visibleFrame.size ?? .zero, columns: policy.switcherColumns, configuration: settings.switcher)
+                switcher.show(at: .center(displayID: state.displayID?.rawValue), size: size, referenceScreen: screen)
+            }
+        case .hideSwitcher:
+            switcherPresentation = nil
+            switcher.onInteractiveDismissRequest = nil
+            hide(switcher)
+        case .presentZoneEditor(let edit):
+            show(
+                zoneEditor, ZoneEditorPanel(model: ZoneEditorModel(layout: edit.layout, referenceSize: edit.displayBounds.size, selection: edit.selectedZoneIndices), send: send),
+                at: .center(displayID: edit.displayID.rawValue))
+        case .hideZoneEditor: hide(zoneEditor)
+        case .presentWorkspaceCapture(let capture): show(workspaceCapture, DesktopCapturePanel(draft: capture, send: send), at: .center())
+        case .hideWorkspaceCapture: hide(workspaceCapture)
+        case .flashToast(let title, let subtitle, let displayID): flash(FlashToast(title: title, subtitle: subtitle), on: displayID, for: policy.flashDuration, clearance: clearance)
+        case .animateStrip, .refreshWorkspaceNavigation, .writeFrames, .focusWindow, .activateApplication, .hideApplication, .quitApplication, .warpCursor, .setWindowAlpha, .performSystemCommand,
+            .parkWindow, .unparkWindow, .switchNativeSpace, .launchTarget, .persistWorkspaceLayout, .deleteWorkspaceLayout, .syncWindowNotifications, .reconcileHotKeys, .scheduleStashReveal,
+            .cancelStashReveal, .scheduleWorkspacePlacementExpiry:
+            ()
+        }
+    }
+
+    func refreshNavigation(_ projection: WorkspaceNavigation?, on display: UUID, accent: PerceptualColor?) {
+        switch projection {
+        case let projection?:
+            let overlay = navigation[display] ?? WorkspaceNavigationController(makePanel: makePanel, spaceBinder: bindSpace, send: send)
+            navigation[display] = overlay
+            overlay.show(projection, configuration: settings.navigation, accent: accent.map(AdaptiveColor.init(uniform:)))
+        case nil: navigation.removeValue(forKey: display)?.hide()
+        }
+    }
 
     func animateProxy(
         _ items: [ProxyAnimationItem], policy: FrameMotionPolicy, rendering: WindowMotion.ProxyRendering, on connection: ServerConnection,
@@ -173,43 +285,6 @@ final class ActiveGlassPanel: GlassVariantPanel {
         return (written.writes, failures)
     }
 
-    func configure(_ next: WindowSettings.Overlays) throws(WindowServerError) {
-        let supportedLevel = next.lockScreenLevel.flatMap { LockScreenSpace.isAvailable() ? $0 : nil }
-        switch supportedLevel {
-        case let level? where settings.lockScreenLevel != level || lockScreen == nil:
-            let replacement = try LockScreenSpace(level: level)
-            let windows = managedPanels.allObjects.filter(\.isVisible)
-            let ids = windows.compactMap { window in CGWindowID(exactly: window.windowNumber) }.filter { $0 != kCGNullWindowID }
-            let rejected: WindowServerError? = ids.isEmpty || replacement.bind(ids) ? nil : .init(.refused)
-            switch rejected {
-            case let error?:
-                let rollback: WindowServerError? = lockScreen?.bind(ids) == false ? .init(.refused) : nil
-                throw rollback.map { failure in WindowServerError(.attempts([error, failure])) } ?? error
-            case nil: ()
-            }
-            lockScreen = consume replacement
-        case _?: ()
-        case nil: lockScreen = nil
-        }
-        let previous = exchange(&settings, with: next)
-        switch (previous.glassVariant != next.glassVariant, previous.forcesActiveAppearance != next.forcesActiveAppearance) {
-        case (false, false): ()
-        default: managedPanels.allObjects.forEach { $0.refreshGlass() }
-        }
-        switch previous.radial {
-        case let prior where prior == next.radial: ()
-        default: radial.configure(next.radial)
-        }
-        switch previous.zones {
-        case let prior where prior == next.zones: ()
-        default: zonePreview.configuration = next.zones
-        }
-        switch previous.focusBorder {
-        case let prior where prior == next.focusBorder: ()
-        default: do throws(WindowServerError) { try focusBorder.configure(next.focusBorder) } catch { logger.error("\(String(describing: error), privacy: .public)") }
-        }
-    }
-
     private func proxyPaintOrder(_ items: [ProxyAnimationItem], on connection: ServerConnection) -> [ProxyAnimationItem] {
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ordered = connection.windows(reading: [.onscreen]).reversed().compactMap { byID[$0.id] }
@@ -217,28 +292,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         return items.filter { !orderedIDs.contains($0.id) } + ordered
     }
 
-    private func bindingFailure(for window: NSWindow) -> WindowServerError? {
-        switch (lockScreen?.spaceID, window.windowNumber) {
-        case (.some, 1...) where lockScreen?.bind(window) == false: .init(.refused)
-        default: nil
-        }
-    }
-
-    func refreshNavigation(_ projection: WorkspaceNavigation?, on display: UUID, accent: PerceptualColor?) {
-        switch projection {
-        case let projection?:
-            let overlay = navigation[display] ?? WorkspaceNavigationController(makePanel: makePanel, spaceBinder: bindSpace, send: send)
-            navigation[display] = overlay
-            overlay.show(projection, configuration: settings.navigation, accent: accent.map(AdaptiveColor.init(uniform:)))
-        case nil: navigation.removeValue(forKey: display)?.hide()
-        }
-    }
-
-    func shutdown() {
-        latestSwitcherSession = nil
-        dismissToast()
-        lockScreen = nil
-    }
+    // --- [TOASTS]
 
     func presentSwitcherActivationFailure(_ failure: WindowControlError, session: UInt64, on displayID: DisplayFrame.ID?, for duration: Duration, clearance: MenuBarClearance?) {
         let detail: String? =
@@ -251,52 +305,6 @@ final class ActiveGlassPanel: GlassVariantPanel {
         switch detail {
         case let subtitle?: flash(FlashToast(title: String(localized: "Couldn’t switch"), subtitle: subtitle), on: displayID, for: duration, clearance: clearance, switcherSession: session)
         case nil: ()
-        }
-    }
-
-    func perform(_ effect: DesktopEffect, policy: DesktopPolicy, connection: ServerConnection, accent: PerceptualColor? = nil, clearance: MenuBarClearance? = nil) throws(WindowServerError) {
-        switch effect {
-        case .presentRadialMenu(let state, let selection, let canAdvance):
-            radial.show(state, selection: selection, metrics: policy.radialMetrics, canAdvance: canAdvance, accent: accent.map(AdaptiveColor.init(uniform:)))
-        case .hideRadialMenu: radial.hide()
-        case .presentZonePreview(let snapshot, let cursor): zonePreview.present(snapshot, cursor: cursor, accent: accent.map(AdaptiveColor.init(uniform:)))
-        case .hideZonePreview: zonePreview.dismiss()
-        case .presentFocusBorder(let window): try focusBorder.show(window, on: connection, accent: accent)
-        case .hideFocusBorder: focusBorder.hide()
-        case .hideWorkspaceNavigation: exchange(&navigation, with: [:]).values.forEach { $0.hide() }
-        case .presentSwitcher(let state):
-            latestSwitcherSession = state.id
-            switch toastSwitcherSession {
-            case let session? where session != state.id: dismissToast()
-            default: ()
-            }
-            let view = SwitcherPanelView(state: state, policy: policy, configuration: settings.switcher, capture: CaptureService(connection: connection), send: send)
-            switcher.updateContent(view)
-            switch switcherPresentation {
-            case let current? where current == (state.id, policy.switcherColumns, state.displayID): ()
-            default:
-                switcherPresentation = (state.id, policy.switcherColumns, state.displayID)
-                switcher.onInteractiveDismissRequest = { [send, id = state.id] _ in send(.switcherInteraction(session: id, action: .cancel)) }
-                let screen = NSScreen.screens.first { $0.cgDirectDisplayID == state.displayID?.rawValue } ?? NSScreen.main
-                let size = SwitcherPanelView.preferredSize(in: screen?.visibleFrame.size ?? .zero, columns: policy.switcherColumns, configuration: settings.switcher)
-                switcher.show(at: .center(displayID: state.displayID?.rawValue), size: size, referenceScreen: screen)
-            }
-        case .hideSwitcher:
-            switcherPresentation = nil
-            switcher.onInteractiveDismissRequest = nil
-            hide(switcher)
-        case .presentZoneEditor(let edit):
-            show(
-                zoneEditor, ZoneEditorPanel(model: ZoneEditorModel(layout: edit.layout, referenceSize: edit.displayBounds.size, selection: edit.selectedZoneIndices), send: send),
-                at: .center(displayID: edit.displayID.rawValue))
-        case .hideZoneEditor: hide(zoneEditor)
-        case .presentWorkspaceCapture(let capture): show(workspaceCapture, DesktopCapturePanel(draft: capture, send: send), at: .center())
-        case .hideWorkspaceCapture: hide(workspaceCapture)
-        case .flashToast(let title, let subtitle, let displayID): flash(FlashToast(title: title, subtitle: subtitle), on: displayID, for: policy.flashDuration, clearance: clearance)
-        case .animateStrip, .refreshWorkspaceNavigation, .writeFrames, .focusWindow, .activateApplication, .hideApplication, .quitApplication, .warpCursor, .setWindowAlpha, .performSystemCommand,
-            .parkWindow, .unparkWindow, .switchNativeSpace, .launchTarget, .persistWorkspaceLayout, .deleteWorkspaceLayout, .syncWindowNotifications, .reconcileHotKeys, .scheduleStashReveal,
-            .cancelStashReveal, .scheduleWorkspacePlacementExpiry:
-            ()
         }
     }
 
@@ -337,6 +345,14 @@ final class ActiveGlassPanel: GlassVariantPanel {
         notchToast.dismiss(animated: false)
     }
 
+    // --- [PANELS]
+
+    private func panel<Content: View>(_ profile: PanelProfile, cancelling cancel: DesktopEvent? = nil) -> SurfacePanel<Content?> {
+        let panel = SurfacePanel(profile: profile, makePanel: makePanel, spaceBinder: bindSpace) { Content?.none }
+        panel.onInteractiveDismissRequest = cancel.map { [send] event in { @MainActor _ in send(event) } }
+        return panel
+    }
+
     private func show<Content: View>(_ panel: SurfacePanel<Content?>, _ content: Content, at placement: PanelPlacement, size: CGSize? = nil) {
         panel.updateContent(content)
         panel.show(at: placement, size: size)
@@ -346,21 +362,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         panel.dismiss(animated: false)
         panel.updateContent(nil)
     }
-
-    private static var editorProfile: PanelProfile {
-        var profile = PanelProfile.launcher
-        profile.dismissal = PanelDismissalPolicy(dismissOnResignKey: false, dismissOnOutsideClick: false)
-        return profile
-    }
-
-    private func panel<Content: View>(_ profile: PanelProfile, cancelling cancel: DesktopEvent? = nil) -> SurfacePanel<Content?> {
-        let panel = SurfacePanel(profile: profile, makePanel: makePanel, spaceBinder: bindSpace) { Content?.none }
-        panel.onInteractiveDismissRequest = cancel.map { [send] event in { @MainActor _ in send(event) } }
-        return panel
-    }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct FlashToast: View {
     @Environment(\.theme) private var theme

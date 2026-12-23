@@ -2,7 +2,11 @@ internal import Desktop
 public import Foundation
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let springRestEpsilon = 0.001 / 64
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SecondOrderDynamicsParameters: Hashable, Sendable {
     public static let snappy = Self(uncheckedFrequency: 3.4, damping: 0.92, response: 0)
@@ -125,10 +129,6 @@ extension BallisticSpring.State {
 
 extension BallisticSpring.State: Equatable where Value: Equatable {}
 extension BallisticSpring.State: Sendable where Value: Sendable {}
-
-// --- [ANIMATION] -----------------------------------------------------------------------
-
-private let springRestEpsilon = 0.001 / 64
 
 private enum SpringAnimation: CustomAnimation {
     case dynamics(SecondOrderDynamics)

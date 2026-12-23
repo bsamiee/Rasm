@@ -16,8 +16,6 @@ public enum FieldMode: ~Sendable {
     case code(Binding<String>, format: OneTimeCodeFormat = OneTimeCodeFormat(), presentation: OneTimeCodePresentation = .inline, onComplete: @MainActor (String) -> Void = { _ in })
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct FieldControlMetrics: Codable, Hashable, Sendable {
     public static let standard = Self()
 
@@ -31,39 +29,6 @@ public struct FieldControlMetrics: Codable, Hashable, Sendable {
         self.segmentedCellVerticalPadding = segmentedCellVerticalPadding.flatMap { value in value.isFinite && value >= 0 ? value : nil }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues {
-    @Entry public var fieldControlMetrics = FieldControlMetrics.standard
-    @Entry var fieldCompositionBinding: Binding<Bool>?
-    @Entry var fieldCommandInterceptor: NativeFieldCommands?
-}
-
-extension View {
-    public func fieldControlMetrics(_ metrics: FieldControlMetrics) -> some View { environment(\.fieldControlMetrics, metrics) }
-
-    func fieldComposing(_ binding: Binding<Bool>) -> some View { environment(\.fieldCompositionBinding, binding) }
-
-    func fieldCommands(_ commands: NativeFieldCommands) -> some View { environment(\.fieldCommandInterceptor, commands) }
-}
-
-extension Binding where Value: Equatable {
-    @MainActor func trackingEdits(_ field: FormFieldEvents?) -> Self {
-        field.map { field in
-            Self(
-                get: { wrappedValue },
-                set: { proposed, transaction in
-                    let target = self.transaction(transaction)
-                    let previous = target.wrappedValue
-                    target.wrappedValue = proposed
-                    (target.wrappedValue == previous ? nil : field)?.record(.change)
-                })
-        } ?? self
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct FieldControl<Leading: View, Trailing: View>: View {
     private let titleResource: LocalizedStringResource
@@ -91,18 +56,6 @@ public struct FieldControl<Leading: View, Trailing: View>: View {
     @State private var numericValidation: FieldValidation = .valid
     @State private var focusID = UUID()
 
-    private var usesMultilineSwiftUI: Bool {
-        switch mode {
-        case .multiline: true
-        case .plain(_, _, .vertical): true
-        case .plain(_, _, .horizontal), .secure, .search, .numeric, .code: false
-        }
-    }
-
-    private var isFieldFocused: Bool { usesMultilineSwiftUI ? multilineFocus : nativeFocus }
-
-    private var bodyFont: NSFont { theme.typography.body.resolve(in: fontContext).ctFont as NSFont }
-
     public init(
         _ title: LocalizedStringResource, mode: FieldMode, validation: FieldValidation? = nil, chrome: FieldChrome? = nil, focus: Binding<Bool>? = nil, initiallyFocused: Bool = false,
         @ContentBuilder leading: () -> Leading = { EmptyView() }, @ContentBuilder trailing: () -> Trailing = { EmptyView() }
@@ -116,6 +69,18 @@ public struct FieldControl<Leading: View, Trailing: View>: View {
         self.leading = leading()
         self.trailing = trailing()
     }
+
+    private var usesMultilineSwiftUI: Bool {
+        switch mode {
+        case .multiline: true
+        case .plain(_, _, .vertical): true
+        case .plain(_, _, .horizontal), .secure, .search, .numeric, .code: false
+        }
+    }
+
+    private var isFieldFocused: Bool { usesMultilineSwiftUI ? multilineFocus : nativeFocus }
+
+    private var bodyFont: NSFont { theme.typography.body.resolve(in: fontContext).ctFont as NSFont }
 
     public var body: some View {
         let label = titleResource.resolved(in: locale)
@@ -265,8 +230,6 @@ private struct SearchEntry: View {
 }
 
 private struct NumericEntry: View {
-    // --- [STATE]
-
     let title: Text
     let accessibilityTitle: String
     @Binding var value: Double
@@ -290,8 +253,6 @@ private struct NumericEntry: View {
     @FocusState private var isScrubFocused: Bool
 
     private var displayedValue: String { scale.formatted(value, as: format) }
-
-    // --- [BODY]
 
     var body: some View {
         let text = Binding(
@@ -362,8 +323,6 @@ private struct NumericEntry: View {
         }
     }
 
-    // --- [EDITS]
-
     private func step(by offset: Double) -> Bool {
         let old = value
         let updated = commit(applying: { scale.advance($0, steps: 1, scaleMultiplier: offset) })
@@ -405,5 +364,36 @@ private struct NumericEntry: View {
         let changed = isEditing != began
         isEditing = began
         (changed ? onEditingChanged : nil)?(began)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues {
+    @Entry public var fieldControlMetrics = FieldControlMetrics.standard
+    @Entry var fieldCompositionBinding: Binding<Bool>?
+    @Entry var fieldCommandInterceptor: NativeFieldCommands?
+}
+
+extension View {
+    public func fieldControlMetrics(_ metrics: FieldControlMetrics) -> some View { environment(\.fieldControlMetrics, metrics) }
+
+    func fieldComposing(_ binding: Binding<Bool>) -> some View { environment(\.fieldCompositionBinding, binding) }
+
+    func fieldCommands(_ commands: NativeFieldCommands) -> some View { environment(\.fieldCommandInterceptor, commands) }
+}
+
+extension Binding where Value: Equatable {
+    @MainActor func trackingEdits(_ field: FormFieldEvents?) -> Self {
+        field.map { field in
+            Self(
+                get: { wrappedValue },
+                set: { proposed, transaction in
+                    let target = self.transaction(transaction)
+                    let previous = target.wrappedValue
+                    target.wrappedValue = proposed
+                    (target.wrappedValue == previous ? nil : field)?.record(.change)
+                })
+        } ?? self
     }
 }

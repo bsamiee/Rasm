@@ -5,7 +5,7 @@ internal import Encoding
 public import Foundation
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum SoundSource: Hashable, Sendable {
     case file(URL)
@@ -25,8 +25,6 @@ public struct SoundSamples: Hashable, Sendable {
         }
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor public final class HapticGate<ClockType: Clock<Duration>> {
     public nonisolated static var defaultMinimumInterval: Duration { .milliseconds(20) }
@@ -76,8 +74,6 @@ extension HapticGate where ClockType == ContinuousClock {
 }
 
 public actor SoundEffectPlayer {
-    public static let shared = SoundEffectPlayer()
-
     private struct Voice {
         struct Playback {
             let id: UInt64
@@ -94,6 +90,8 @@ public actor SoundEffectPlayer {
             active?.completion.finish()
         }
     }
+
+    public static let shared = SoundEffectPlayer()
 
     private let engine: AVAudioEngine
     private let poolCapacity: Int
@@ -148,13 +146,6 @@ public actor SoundEffectPlayer {
         _ = await iterator.next(isolation: self)
         try InterfaceError.checkCancellation()
     }
-
-    public func stopAll() {
-        voices.indices.forEach { voices[$0].stop() }
-        engine.stop()
-    }
-
-    public func clearCache() { buffers?.removeAll() }
 
     private func loadBuffer(for source: SoundSource) throws(InterfaceError) -> AVReadOnlyAudioPCMBuffer {
         switch buffers?.touch(source) {
@@ -226,6 +217,21 @@ public actor SoundEffectPlayer {
     }
 
     private static func driving<Value>(_ body: () throws(any Error) -> Value) throws(InterfaceError) -> Value { try InterfaceError.catching(as: { failure in .audioEngine(failure as NSError) }, body) }
+
+    public func stopAll() {
+        voices.indices.forEach { voices[$0].stop() }
+        engine.stop()
+    }
+
+    public func clearCache() { buffers?.removeAll() }
+}
+
+private struct MotionSensoryFeedbackModifier<Trigger: Equatable>: ViewModifier {
+    @Environment(\.motionPolicy) private var policy
+    let feedback: SensoryFeedback
+    let trigger: Trigger
+
+    func body(content: Content) -> some View { content.sensoryFeedback(feedback, trigger: trigger) { _, _ in policy != .disabled } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -241,14 +247,4 @@ extension View {
     public func soundEffectPlayer(_ player: SoundEffectPlayer) -> some View { environment(\.soundEffectPlayer, player) }
 
     public func motionSensoryFeedback<Trigger: Equatable>(_ feedback: SensoryFeedback, trigger: Trigger) -> some View { modifier(MotionSensoryFeedbackModifier(feedback: feedback, trigger: trigger)) }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-private struct MotionSensoryFeedbackModifier<Trigger: Equatable>: ViewModifier {
-    @Environment(\.motionPolicy) private var policy
-    let feedback: SensoryFeedback
-    let trigger: Trigger
-
-    func body(content: Content) -> some View { content.sensoryFeedback(feedback, trigger: trigger) { _, _ in policy != .disabled } }
 }

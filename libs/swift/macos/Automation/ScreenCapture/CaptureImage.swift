@@ -3,7 +3,7 @@ internal import CoreText
 internal import Desktop
 internal import Foundation
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 extension Capture {
     public struct AnnotationStyle: Sendable {

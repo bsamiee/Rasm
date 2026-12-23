@@ -15,12 +15,10 @@ internal import System
 internal import Tagged
 internal import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 extension ActionStep {
     fileprivate struct Planner {
-        // --- [CONTEXT]
-
         private static let windowChromeSubroles: Set<NSAccessibility.Subrole> = [.closeButton, .minimizeButton, .zoomButton, .fullScreenButton]
 
         let step: ActionStep
@@ -35,8 +33,6 @@ extension ActionStep {
         let drawn: (number: CGWindowID, host: pid_t?)?
 
         var from: InputRoute.Kind { step.from ?? .accessibility }
-
-        func planned(_ plan: ExecutionPlan, _ tried: [StepOutcome.Attempt] = []) -> Planned { Planned(window: located, plan: plan, tried: tried) }
         var accessible: Bool { from == .accessibility }
         var masked: Bool { read.subrole == .secureTextField }
         var emptyAllowsNewline: Bool { read.role == .textArea || asyncValueWrite }
@@ -46,7 +42,9 @@ extension ActionStep {
         var shown: AttributeValue.Scalar? { read.values[attribute]?.scalar }
         var increment: Double? { read.values[.valueIncrement]?.number.flatMap { increment in increment > 0 ? increment : nil } }
 
-        // --- [FOCUS]
+        func planned(_ plan: ExecutionPlan, _ tried: [StepOutcome.Attempt] = []) -> Planned { Planned(window: located, plan: plan, tried: tried) }
+
+        // --- [INPUT]
 
         var receiving: InputRoute {
             get throws(AutomationError) {
@@ -75,13 +73,6 @@ extension ActionStep {
             }
         }
 
-        func opened<Value>(_ target: AXUIElement, by action: NSAccessibility.Action, then: () async throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
-            switch try await session.press(target, action: action) {
-            case .success: try await then()
-            case let refused: throw .init(refused, process: target.process, call: .action)
-            }
-        }
-
         func aim(_ typed: [Input], readBack: ReadBack, tried: [StepOutcome.Attempt] = []) throws(AutomationError) -> Planned {
             let remote = element.isRemoteWebContent
             let selection = read.values[.selectedTextRange]?.range.flatMap { range in AXValue.encode(CFRange(location: range.location, length: range.length)) }
@@ -105,7 +96,7 @@ extension ActionStep {
             }
         }
 
-        // --- [PRESSING]
+        // --- [PRESSES]
 
         func press(_ action: NSAccessibility.Action) async throws(AutomationError) -> Planned {
             let children: [AXUIElement] = !presented && accessible && action == .press && !read.actions.contains(.press) && read.role != .row ? read.children.map { id in handles[id.rawValue] } : []
@@ -142,6 +133,13 @@ extension ActionStep {
             return switch inner.plan {
             case .opening(let opening): Planned(window: inner.window ?? located, plan: try await opened(child, by: opening) { () -> ExecutionPlan in .answered(.change) })
             case .proven, .answered, .pressing, .posting: inner
+            }
+        }
+
+        func opened<Value>(_ target: AXUIElement, by action: NSAccessibility.Action, then: () async throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
+            switch try await session.press(target, action: action) {
+            case .success: try await then()
+            case let refused: throw .init(refused, process: target.process, call: .action)
             }
         }
 
@@ -229,7 +227,7 @@ extension ActionStep {
             }
         }
 
-        // --- [VALUES]
+        // --- [ASSIGNMENT]
 
         func assign(_ target: AttributeValue.Scalar, at ref: Int) async throws(AutomationError) -> Planned {
             let allowed = read.values[.allowedValues]?.list?.compactMap(\.scalar) ?? []
@@ -547,8 +545,6 @@ extension ActionStep {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ActionStep {
-    // --- [PLANNING]
-
     private static let planRequest = AXElementRequest(
         attributes: [
             .role, .subrole, .position, .size, .activationPoint, .window, .enabled, .chromeAXNodeId, .domIdentifier, .editableAncestor, .hasPopup, .value, .selected, .valueIncrement, .allowedValues,
@@ -587,8 +583,6 @@ extension ActionStep {
 }
 
 extension ApplicationSession {
-    // --- [SESSION_PLANNING]
-
     private static let placeRequest = AXElementRequest(
         attributes: [.role, .subrole, .enabled, .position, .size], includeActions: false, includeSettableValue: true, includeRowCount: false, includeWindowID: true)
 
@@ -704,6 +698,11 @@ extension AXUIElement {
         } as? String
     }
 
+    fileprivate func index(of marker: AXTextMarker) throws(AutomationError) -> Int? {
+        let raw: CFTypeRef? = try parameterized(.indexForTextMarker, marker)
+        return (raw as? NSNumber).map(\.intValue).flatMap { index in index == NSNotFound ? nil : index }
+    }
+
     func changed(by action: NSAccessibility.Action, expectation: ActionStep.PressExpectation) -> Bool {
         let attributes: [NSAccessibility.Attribute] = (action == .press && expectation.checkMark ? [.menuItemMarkChar] : []) + (action == .press && expectation.beforeValue != nil ? [.value] : [])
         return (attributes.isEmpty ? nil : attributeBatch(attributes)).map { batch in
@@ -778,11 +777,6 @@ extension AXUIElement {
             }
         ).map { outcome throws(AutomationError) in try outcome.get() }
         return Array((direct + nested.joined().map(\.element)).uniqued())
-    }
-
-    fileprivate func index(of marker: AXTextMarker) throws(AutomationError) -> Int? {
-        let raw: CFTypeRef? = try parameterized(.indexForTextMarker, marker)
-        return (raw as? NSNumber).map(\.intValue).flatMap { index in index == NSNotFound ? nil : index }
     }
 }
 

@@ -1,7 +1,7 @@
 public import CoreGraphics
 internal import MacOSSPI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct DockSwipe: Equatable, Sendable {
     public enum Motion: Int64, Equatable, Sendable {

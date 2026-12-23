@@ -3,7 +3,7 @@ internal import Color
 public import Foundation
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct CommandPaletteConfiguration: Sendable {
     public var shortcut: KeyboardShortcut?
@@ -28,21 +28,6 @@ public struct CommandPaletteConfiguration: Sendable {
         self.onFailure = onFailure
     }
 }
-
-extension EnvironmentValues { @Entry public var commandPaletteConfiguration = CommandPaletteConfiguration() }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Command.Presentation {
-    @MainActor var shortcutLabel: String? {
-        let physical = physicalShortcut ?? physicalAliases.first
-        return shortcut.map { ShortcutDisplayFormatter.format($0) } ?? physical.map { ShortcutDisplayFormatter.format($0) }
-    }
-}
-
-extension View { func commandPalette(using overlays: OverlayController?, commands center: CommandCenter) -> some View { modifier(WindowCommandPalette(overlays: overlays, center: center)) } }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct PanelSections<Primary: View, Results: View>: View {
     @Environment(\.theme) private var theme
@@ -130,8 +115,6 @@ private struct WindowCommandPalette: ViewModifier {
 }
 
 struct CommandPaletteView: View {
-    // --- [STATE]
-
     let center: CommandCenter
     let configuration: CommandPaletteConfiguration
     let onSelect: @MainActor (CommandID) -> Void
@@ -146,8 +129,6 @@ struct CommandPaletteView: View {
     @State private var highlightedID: CommandID?
     @State private var searchFocused = false
     @State private var isComposing = false
-
-    // --- [PRESENTATION]
 
     var body: some View {
         let matches = center.inventory.results(query: query, recent: center.recent, recentLimit: configuration.recentLimit, locale: locale) { command in command.id != .palette }
@@ -243,3 +224,16 @@ struct CommandPaletteView: View {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var commandPaletteConfiguration = CommandPaletteConfiguration() }
+
+extension Command.Presentation {
+    @MainActor var shortcutLabel: String? {
+        let physical = physicalShortcut ?? physicalAliases.first
+        return shortcut.map { ShortcutDisplayFormatter.format($0) } ?? physical.map { ShortcutDisplayFormatter.format($0) }
+    }
+}
+
+extension View { func commandPalette(using overlays: OverlayController?, commands center: CommandCenter) -> some View { modifier(WindowCommandPalette(overlays: overlays, center: center)) } }

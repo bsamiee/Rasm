@@ -18,11 +18,6 @@ internal import Tagged
 // --- [TYPES] ---------------------------------------------------------------------------
 
 package enum SystemWindowAction: Sendable {
-    case enterFullScreen, minimize, minimizeAll, close, zoom
-    case fill, center, returnToPreviousSize
-    case leftHalf, rightHalf, topHalf, bottomHalf
-    case topLeftQuarter, topRightQuarter, bottomLeftQuarter, bottomRightQuarter
-
     fileprivate enum Direct {
         case attribute(NSAccessibility.Attribute)
         case button(NSAccessibility.Attribute)
@@ -34,6 +29,11 @@ package enum SystemWindowAction: Sendable {
             }
         }
     }
+
+    case enterFullScreen, minimize, minimizeAll, close, zoom
+    case fill, center, returnToPreviousSize
+    case leftHalf, rightHalf, topHalf, bottomHalf
+    case topLeftQuarter, topRightQuarter, bottomLeftQuarter, bottomRightQuarter
 
     fileprivate var route: (direct: Direct?, selector: Selector) {
         switch self {
@@ -71,15 +71,13 @@ package enum AXCallPriority: Comparable, CaseIterable, Sendable {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 package struct AXNotification: Sendable {
     package let name: NSAccessibility.Notification
     package let window: Result<CGWindowID?, WindowServerError>
 }
 
 package struct AXWorkerPolicy: Equatable, Sendable {
-    // --- [PROPERTIES]
+    package static let `default` = Self()
 
     package let messagingTimeout: Duration
     package let unresponsiveStallThreshold: Duration
@@ -89,10 +87,6 @@ package struct AXWorkerPolicy: Equatable, Sendable {
     package let menuSearchMaxDepth: Int
     package let maxConcurrentRequests: Int
     package let factsCapacity: Int
-
-    package static let `default` = Self()
-
-    // --- [INITIALIZATION]
 
     package init(
         messagingTimeout: Duration = .seconds(1), unresponsiveStallThreshold: Duration = .seconds(1), circuitBreakerFailureThreshold: Int = 3, circuitBreakerCooldown: Duration = .seconds(5),
@@ -104,11 +98,7 @@ package struct AXWorkerPolicy: Equatable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 package final class ProcessAXWorker: Sendable {
-    // --- [TYPES]
-
     private enum Circuit: Sendable {
         enum Observation: Sendable {
             case answered
@@ -191,8 +181,6 @@ package final class ProcessAXWorker: Sendable {
         }
     }
 
-    // --- [STATE]
-
     @TaskLocal private static var entered: Set<ObjectIdentifier> = []
 
     private let pid: pid_t
@@ -204,10 +192,6 @@ package final class ProcessAXWorker: Sendable {
     private let startObserver: (@Sendable (pid_t, [NSAccessibility.Notification], @escaping @Sendable (AXNotification) -> Void) throws(WindowServerError) -> @Sendable () -> Void)?
     private let windows: AXWindowIdentityCache
     private let state: Mutex<State>
-
-    private var cancellation: WindowServerError { WindowServerError(.cancelled) }
-
-    // --- [INITIALIZATION]
 
     package init(
         pid: pid_t, connectionID: Int32, policy: AXWorkerPolicy = .default, responsivenessProbe: (@Sendable (pid_t, Int32) throws(WindowServerError) -> Duration?)? = nil,
@@ -236,8 +220,6 @@ package final class ProcessAXWorker: Sendable {
 
     deinit { shutdown() }
 
-    // --- [LIFECYCLE]
-
     package func shutdown() {
         let ended = state.withLock { held in held.live.take() }
         ended?.inFlight.values.forEach { cancel in cancel() }
@@ -245,7 +227,7 @@ package final class ProcessAXWorker: Sendable {
         windows.invalidate()
     }
 
-    package func resetCircuit() { state.withLock { held in held.circuit = .closed(failures: 0) } }
+    private var cancellation: WindowServerError { WindowServerError(.cancelled) }
 
     // --- [SCHEDULING]
 
@@ -261,6 +243,168 @@ package final class ProcessAXWorker: Sendable {
         case (false, false, false): execute(operation)
         }
     }
+
+    package func performBatch<Key: Hashable & Sendable, Value: Sendable>(
+        of subjects: [Key], priority: AXCallPriority = .medium, maxConcurrent: Int? = nil, _ operation: @escaping @Sendable (Key) throws(WindowServerError) -> Value
+    ) async -> [Result<Value, WindowServerError>] {
+        let gate: WindowServerError?? = subjects.isEmpty ? nil : .some(preflight())
+        switch gate {
+        case nil: return []
+        case let refusal??:
+            recordCircuit(observeCircuitFailure(refusal, elapsed: .zero))
+            return subjects.map { _ in .failure(refusal) }
+        case .some(nil):
+            let unique = OrderedSet(subjects)
+            let failures = Atomic<Int>(0)
+            let settled: [(outcome: Result<Value, WindowServerError>, observation: Circuit.Observation)] = await unique.concurrentMap(
+                maxConcurrent: max(1, maxConcurrent ?? policy.maxConcurrentRequests)
+            ) { [self] subject in
+                let scheduled = await schedule(priority: priority) { [self] () -> Result<(outcome: Result<Value, WindowServerError>, observation: Circuit.Observation), WindowServerError> in
+                    switch failures.load(ordering: .relaxed) {
+                    case policy.circuitBreakerFailureThreshold...: return .success((.failure(WindowServerError(.unresponsive(stall: .zero))), .ignored))
+                    default:
+                        let started = currentInstant()
+                        let outcome = Result(catching: { () throws(WindowServerError) in try operation(subject) })
+                        let observation = observeCircuit(outcome, elapsed: started.duration(to: currentInstant()))
+                        switch observation {
+                        case .failed(let count): failures.add(count, ordering: .relaxed)
+                        case .answered, .ignored: ()
+                        }
+                        return .success((outcome, observation))
+                    }
+                }
+                return switch scheduled {
+                case .success(let entry): entry
+                case .failure(let error): (.failure(error), .ignored)
+                }
+            }
+            recordCircuit(settled.reduce(Circuit.Observation.ignored) { observation, entry in observation.combined(with: entry.observation) })
+            let outcomes = Dictionary(zip(unique, settled.map(\.outcome))) { first, _ in first }
+            return subjects.compactMap { subject in outcomes[subject] }
+        }
+    }
+
+    private func schedule<Value: Sendable>(priority: AXCallPriority, _ work: @escaping @Sendable () -> Result<Value, WindowServerError>) async -> Result<Value, WindowServerError> {
+        switch own {
+        case true: await MainActor.run(body: work)
+        case false: await dispatch(priority: priority, work)
+        }
+    }
+
+    private func dispatch<Value: Sendable>(priority: AXCallPriority, _ work: @escaping @Sendable () -> Result<Value, WindowServerError>) async -> Result<Value, WindowServerError> {
+        let id = UUID()
+        let slot = ContinuationSlot<Result<Value, WindowServerError>, Never>()
+        let cancel: @Sendable () -> Void = { [cancellation] in slot.resolve(.success(.failure(cancellation))) }
+        let run: @Sendable () -> Void = { [weak self, priority] in
+            priority.queue.async { [weak self] in
+                let outcome = slot.isWaiting ? work() : nil
+                let next = self?.state.withLock { held -> (@Sendable () -> Void)? in
+                    _ = held.live?.inFlight.removeValue(forKey: id)
+                    return held.live?.release()
+                }
+                next?()
+                switch outcome {
+                case let outcome?: slot.resolve(.success(outcome))
+                case nil: ()
+                }
+            }
+        }
+        let outcome = await withTaskCancellationHandler {
+            await slot.wait {
+                let admission: (admitted: Bool, start: (@Sendable () -> Void)?) = state.withLock { held in
+                    switch held.live {
+                    case nil: (false, nil)
+                    case .some: (true, held.live?.enqueue(Queued(id: id, priority: priority, run: run), cancel: cancel, limit: policy.maxConcurrentRequests))
+                    }
+                }
+                switch admission {
+                case (false, _): cancel()
+                case (true, let start?): start()
+                case (true, nil): ()
+                }
+            }
+        } onCancel: {
+            state.withLock { held in held.live?.removeQueued(id) }
+            cancel()
+        }
+        state.withLock { held in
+            held.live?.removeQueued(id)
+            _ = held.live?.inFlight.removeValue(forKey: id)
+        }
+        return outcome
+    }
+
+    private func execute<Value: Sendable>(_ operation: () throws(WindowServerError) -> Value) -> Result<Value, WindowServerError> {
+        let started = currentInstant()
+        let outcome = preflight().map(Result<Value, WindowServerError>.failure) ?? Self.$entered.withValue(Self.entered.union([ObjectIdentifier(self)])) { Result(catching: operation) }
+        recordCircuit(observeCircuit(outcome, elapsed: started.duration(to: currentInstant())))
+        return outcome
+    }
+
+    // --- [CIRCUIT]
+
+    package func resetCircuit() { state.withLock { held in held.circuit = .closed(failures: 0) } }
+
+    private func preflight() -> WindowServerError? {
+        let now = currentInstant()
+        let (running, circuit) = state.withLock { held in (held.live != nil, held.circuit) }
+        return switch (Task.isCancelled || !running, identity?.hasExited == true, circuit) {
+        case (true, _, _): cancellation
+        case (false, true, _): WindowServerError(.noSuchProcess)
+        case (false, false, .open(let until)) where now < until: WindowServerError(.circuitOpen(retryAfter: now.duration(to: until)))
+        case (false, false, .open), (false, false, .closed):
+            switch stall() {
+            case .success(let age?) where age >= policy.unresponsiveStallThreshold: WindowServerError(.unresponsive(stall: age))
+            case .success: nil
+            case .failure(let error): error
+            }
+        }
+    }
+
+    private func observeCircuit<Value>(_ outcome: Result<Value, WindowServerError>, elapsed: Duration) -> Circuit.Observation {
+        switch outcome {
+        case .success: .answered
+        case .failure(let error): observeCircuitFailure(error, elapsed: elapsed)
+        }
+    }
+
+    private func observeCircuitFailure(_ error: WindowServerError, elapsed: Duration) -> Circuit.Observation {
+        switch error.reason {
+        case .unresponsive: .failed(1)
+        case .unanswered, .unansweredMayHaveRun: elapsed >= policy.messagingTimeout / 2 || stalled ? .failed(1) : .ignored
+        case .privacy, .accessibility, .windowServer, .system, .foundation, .rendering, .absent, .invalidValue, .notOpen, .refused, .readBack, .attempts, .noSuchProcess, .circuitOpen, .noBackingStore,
+            .cancelled:
+            .ignored
+        }
+    }
+
+    private var stalled: Bool {
+        switch stall() {
+        case .success(let age?): age >= policy.unresponsiveStallThreshold
+        case .success(nil), .failure: false
+        }
+    }
+
+    private func recordCircuit(_ observation: Circuit.Observation) {
+        switch observation {
+        case .answered: resetCircuit()
+        case .failed(let count):
+            let deadline = currentInstant().advanced(by: policy.circuitBreakerCooldown)
+            state.withLock { held in held.circuit = held.circuit.tripped(policy.circuitBreakerFailureThreshold, by: count, until: deadline) }
+        case .ignored: ()
+        }
+    }
+
+    // --- [ELEMENTS]
+
+    package var application: AXUIElement { timed(AXUIElementCreateApplication(pid)) }
+
+    package func timed(_ element: AXUIElement) -> AXUIElement {
+        _ = AXUIElementSetMessagingTimeout(element, Float(policy.messagingTimeout / .seconds(1)))
+        return element
+    }
+
+    package func bounded(_ element: AXUIElement, within allowance: Duration) -> AXError { AXUIElementSetMessagingTimeout(element, Float(min(allowance, policy.messagingTimeout) / .seconds(1))) }
 
     package func access<Value: Sendable>(
         _ element: AXUIElement, priority: AXCallPriority = .medium, _ operation: @escaping @Sendable (AXUIElement) throws(WindowServerError) -> Value
@@ -290,7 +434,79 @@ package final class ProcessAXWorker: Sendable {
         await accessBatch(of: elements, priority: priority, maxConcurrent: maxConcurrent) { [self] element throws(WindowServerError) in try decodeElement(element, requesting: request(element)) }
     }
 
+    private func decodeElement(_ element: AXUIElement, requesting request: AXElementRequest) throws(WindowServerError) -> AXElementRead {
+        let known = state.withLock { held in held.live?.facts.touch(element) }
+        let read = element.snapshot(requesting: request, known: known)
+        switch read.facts {
+        case let facts?: state.withLock { held in held.live?.facts[element] = facts }
+        case nil: ()
+        }
+        return switch read.answer {
+        case .success: AXElementRead(element: read.element, handles: read.handles)
+        case let refused: throw WindowServerError(refused, process: pid)
+        }
+    }
+
     package func forget(_ elements: some Sequence<AXUIElement>) { state.withLock { held in elements.forEach { element in held.live?.facts[element] = nil } } }
+
+    fileprivate func menuItem(_ selector: Selector) throws(WindowServerError) -> AXUIElement {
+        let identifier = NSStringFromSelector(selector)
+        let bar = application.rawAttribute(.menuBar).value.flatMap(AXUIElement.decode)
+        let item = bar.flatMap { (bar: AXUIElement) -> AXUIElement? in
+            let levels = sequence(first: (frontier: [bar], seen: Set([bar]), match: AXUIElement?.none)) { level in
+                let scanned: [(element: AXUIElement, matched: Bool, children: [AXUIElement])] = level.frontier.map { node in
+                    let batch = self.timed(node).attributeBatch([.identifier, .children])
+                    return (node, batch.values[.identifier]?.text == identifier, (batch.values[.children]?.elements ?? []).map { id in batch.handles[id.rawValue] })
+                }
+                let matched = scanned.first(where: \.matched)?.element
+                let next = matched == nil ? scanned.flatMap(\.children).filter { child in !level.seen.contains(child) } : []
+                return switch (level.match, matched, next.isEmpty) {
+                case (.some, _, _), (nil, nil, true): nil
+                case (nil, let hit?, _): (frontier: [], seen: level.seen, match: hit)
+                case (nil, nil, false): (frontier: next, seen: level.seen.union(next), match: nil)
+                }
+            }
+            return levels.prefix(policy.menuSearchMaxDepth + 2).lazy.compactMap(\.match).first
+        }
+        return switch item {
+        case let item?: item
+        case nil: throw .init(.absent)
+        }
+    }
+
+    // --- [WINDOWS]
+
+    fileprivate func window(_ id: CGWindowID) throws(WindowServerError) -> AXUIElement? {
+        switch windows.element(for: id) {
+        case let cached?: cached
+        case nil:
+            switch application.elements(.windows) {
+            case (.success, let listed):
+                try (listed ?? []).first { element in timed(element).drawingWindowID == id }.map { (element: AXUIElement) throws(WindowServerError) -> AXUIElement in
+                    try windows.store(element, for: id)
+                    return element
+                }
+            case (let refused, _): throw WindowServerError(refused, process: pid)
+            }
+        }
+    }
+
+    fileprivate func failure(_ status: AXError, window: CGWindowID, call: AccessibilityCall = .read) -> WindowServerError {
+        switch status {
+        case .invalidUIElement: windows.remove(window)
+        default: ()
+        }
+        return WindowServerError(status, process: pid, call: call)
+    }
+
+    fileprivate func check(_ status: AXError, window: CGWindowID, call: AccessibilityCall = .read) throws(WindowServerError) {
+        switch status {
+        case .success: ()
+        case let failed: throw failure(failed, window: window, call: call)
+        }
+    }
+
+    // --- [NOTIFICATIONS]
 
     package func notifications(for events: [NSAccessibility.Notification]) async throws(WindowServerError) -> AsyncStream<AXNotification> {
         let (stream, continuation) = AsyncStream.makeStream(of: AXNotification.self)
@@ -346,239 +562,9 @@ package final class ProcessAXWorker: Sendable {
             relay.cancel()
         }
     }
-
-    // --- [EXECUTION]
-
-    private func schedule<Value: Sendable>(priority: AXCallPriority, _ work: @escaping @Sendable () -> Result<Value, WindowServerError>) async -> Result<Value, WindowServerError> {
-        switch own {
-        case true: await MainActor.run(body: work)
-        case false: await dispatch(priority: priority, work)
-        }
-    }
-
-    package func performBatch<Key: Hashable & Sendable, Value: Sendable>(
-        of subjects: [Key], priority: AXCallPriority = .medium, maxConcurrent: Int? = nil, _ operation: @escaping @Sendable (Key) throws(WindowServerError) -> Value
-    ) async -> [Result<Value, WindowServerError>] {
-        let gate: WindowServerError?? = subjects.isEmpty ? nil : .some(preflight())
-        switch gate {
-        case nil: return []
-        case let refusal??:
-            recordCircuit(observeCircuitFailure(refusal, elapsed: .zero))
-            return subjects.map { _ in .failure(refusal) }
-        case .some(nil):
-            let unique = OrderedSet(subjects)
-            let failures = Atomic<Int>(0)
-            let settled: [(outcome: Result<Value, WindowServerError>, observation: Circuit.Observation)] = await unique.concurrentMap(
-                maxConcurrent: max(1, maxConcurrent ?? policy.maxConcurrentRequests)
-            ) { [self] subject in
-                let scheduled = await schedule(priority: priority) { [self] () -> Result<(outcome: Result<Value, WindowServerError>, observation: Circuit.Observation), WindowServerError> in
-                    switch failures.load(ordering: .relaxed) {
-                    case policy.circuitBreakerFailureThreshold...: return .success((.failure(WindowServerError(.unresponsive(stall: .zero))), .ignored))
-                    default:
-                        let started = currentInstant()
-                        let outcome = Result(catching: { () throws(WindowServerError) in try operation(subject) })
-                        let observation = observeCircuit(outcome, elapsed: started.duration(to: currentInstant()))
-                        switch observation {
-                        case .failed(let count): failures.add(count, ordering: .relaxed)
-                        case .answered, .ignored: ()
-                        }
-                        return .success((outcome, observation))
-                    }
-                }
-                return switch scheduled {
-                case .success(let entry): entry
-                case .failure(let error): (.failure(error), .ignored)
-                }
-            }
-            recordCircuit(settled.reduce(Circuit.Observation.ignored) { observation, entry in observation.combined(with: entry.observation) })
-            let outcomes = Dictionary(zip(unique, settled.map(\.outcome))) { first, _ in first }
-            return subjects.compactMap { subject in outcomes[subject] }
-        }
-    }
-
-    private func dispatch<Value: Sendable>(priority: AXCallPriority, _ work: @escaping @Sendable () -> Result<Value, WindowServerError>) async -> Result<Value, WindowServerError> {
-        let id = UUID()
-        let slot = ContinuationSlot<Result<Value, WindowServerError>, Never>()
-        let cancel: @Sendable () -> Void = { [cancellation] in slot.resolve(.success(.failure(cancellation))) }
-        let run: @Sendable () -> Void = { [weak self, priority] in
-            priority.queue.async { [weak self] in
-                let outcome = slot.isWaiting ? work() : nil
-                let next = self?.state.withLock { held -> (@Sendable () -> Void)? in
-                    _ = held.live?.inFlight.removeValue(forKey: id)
-                    return held.live?.release()
-                }
-                next?()
-                switch outcome {
-                case let outcome?: slot.resolve(.success(outcome))
-                case nil: ()
-                }
-            }
-        }
-        let outcome = await withTaskCancellationHandler {
-            await slot.wait {
-                let admission: (admitted: Bool, start: (@Sendable () -> Void)?) = state.withLock { held in
-                    switch held.live {
-                    case nil: (false, nil)
-                    case .some: (true, held.live?.enqueue(Queued(id: id, priority: priority, run: run), cancel: cancel, limit: policy.maxConcurrentRequests))
-                    }
-                }
-                switch admission {
-                case (false, _): cancel()
-                case (true, let start?): start()
-                case (true, nil): ()
-                }
-            }
-        } onCancel: {
-            state.withLock { held in held.live?.removeQueued(id) }
-            cancel()
-        }
-        state.withLock { held in
-            held.live?.removeQueued(id)
-            _ = held.live?.inFlight.removeValue(forKey: id)
-        }
-        return outcome
-    }
-
-    private func preflight() -> WindowServerError? {
-        let now = currentInstant()
-        let (running, circuit) = state.withLock { held in (held.live != nil, held.circuit) }
-        return switch (Task.isCancelled || !running, identity?.hasExited == true, circuit) {
-        case (true, _, _): cancellation
-        case (false, true, _): WindowServerError(.noSuchProcess)
-        case (false, false, .open(let until)) where now < until: WindowServerError(.circuitOpen(retryAfter: now.duration(to: until)))
-        case (false, false, .open), (false, false, .closed):
-            switch stall() {
-            case .success(let age?) where age >= policy.unresponsiveStallThreshold: WindowServerError(.unresponsive(stall: age))
-            case .success: nil
-            case .failure(let error): error
-            }
-        }
-    }
-
-    private var stalled: Bool {
-        switch stall() {
-        case .success(let age?): age >= policy.unresponsiveStallThreshold
-        case .success(nil), .failure: false
-        }
-    }
-
-    private func observeCircuitFailure(_ error: WindowServerError, elapsed: Duration) -> Circuit.Observation {
-        switch error.reason {
-        case .unresponsive: .failed(1)
-        case .unanswered, .unansweredMayHaveRun: elapsed >= policy.messagingTimeout / 2 || stalled ? .failed(1) : .ignored
-        case .privacy, .accessibility, .windowServer, .system, .foundation, .rendering, .absent, .invalidValue, .notOpen, .refused, .readBack, .attempts, .noSuchProcess, .circuitOpen, .noBackingStore,
-            .cancelled:
-            .ignored
-        }
-    }
-
-    private func observeCircuit<Value>(_ outcome: Result<Value, WindowServerError>, elapsed: Duration) -> Circuit.Observation {
-        switch outcome {
-        case .success: .answered
-        case .failure(let error): observeCircuitFailure(error, elapsed: elapsed)
-        }
-    }
-
-    private func recordCircuit(_ observation: Circuit.Observation) {
-        switch observation {
-        case .answered: resetCircuit()
-        case .failed(let count):
-            let deadline = currentInstant().advanced(by: policy.circuitBreakerCooldown)
-            state.withLock { held in held.circuit = held.circuit.tripped(policy.circuitBreakerFailureThreshold, by: count, until: deadline) }
-        case .ignored: ()
-        }
-    }
-
-    private func execute<Value: Sendable>(_ operation: () throws(WindowServerError) -> Value) -> Result<Value, WindowServerError> {
-        let started = currentInstant()
-        let outcome = preflight().map(Result<Value, WindowServerError>.failure) ?? Self.$entered.withValue(Self.entered.union([ObjectIdentifier(self)])) { Result(catching: operation) }
-        recordCircuit(observeCircuit(outcome, elapsed: started.duration(to: currentInstant())))
-        return outcome
-    }
-
-    // --- [ACCESSIBILITY]
-
-    package var application: AXUIElement { timed(AXUIElementCreateApplication(pid)) }
-
-    package func timed(_ element: AXUIElement) -> AXUIElement {
-        _ = AXUIElementSetMessagingTimeout(element, Float(policy.messagingTimeout / .seconds(1)))
-        return element
-    }
-
-    package func bounded(_ element: AXUIElement, within allowance: Duration) -> AXError { AXUIElementSetMessagingTimeout(element, Float(min(allowance, policy.messagingTimeout) / .seconds(1))) }
-
-    private func decodeElement(_ element: AXUIElement, requesting request: AXElementRequest) throws(WindowServerError) -> AXElementRead {
-        let known = state.withLock { held in held.live?.facts.touch(element) }
-        let read = element.snapshot(requesting: request, known: known)
-        switch read.facts {
-        case let facts?: state.withLock { held in held.live?.facts[element] = facts }
-        case nil: ()
-        }
-        return switch read.answer {
-        case .success: AXElementRead(element: read.element, handles: read.handles)
-        case let refused: throw WindowServerError(refused, process: pid)
-        }
-    }
-
-    fileprivate func window(_ id: CGWindowID) throws(WindowServerError) -> AXUIElement? {
-        switch windows.element(for: id) {
-        case let cached?: cached
-        case nil:
-            switch application.elements(.windows) {
-            case (.success, let listed):
-                try (listed ?? []).first { element in timed(element).drawingWindowID == id }.map { (element: AXUIElement) throws(WindowServerError) -> AXUIElement in
-                    try windows.store(element, for: id)
-                    return element
-                }
-            case (let refused, _): throw WindowServerError(refused, process: pid)
-            }
-        }
-    }
-
-    fileprivate func menuItem(_ selector: Selector) throws(WindowServerError) -> AXUIElement {
-        let identifier = NSStringFromSelector(selector)
-        let bar = application.rawAttribute(.menuBar).value.flatMap(AXUIElement.decode)
-        let item = bar.flatMap { (bar: AXUIElement) -> AXUIElement? in
-            let levels = sequence(first: (frontier: [bar], seen: Set([bar]), match: AXUIElement?.none)) { level in
-                let scanned: [(element: AXUIElement, matched: Bool, children: [AXUIElement])] = level.frontier.map { node in
-                    let batch = self.timed(node).attributeBatch([.identifier, .children])
-                    return (node, batch.values[.identifier]?.text == identifier, (batch.values[.children]?.elements ?? []).map { id in batch.handles[id.rawValue] })
-                }
-                let matched = scanned.first(where: \.matched)?.element
-                let next = matched == nil ? scanned.flatMap(\.children).filter { child in !level.seen.contains(child) } : []
-                return switch (level.match, matched, next.isEmpty) {
-                case (.some, _, _), (nil, nil, true): nil
-                case (nil, let hit?, _): (frontier: [], seen: level.seen, match: hit)
-                case (nil, nil, false): (frontier: next, seen: level.seen.union(next), match: nil)
-                }
-            }
-            return levels.prefix(policy.menuSearchMaxDepth + 2).lazy.compactMap(\.match).first
-        }
-        return switch item {
-        case let item?: item
-        case nil: throw .init(.absent)
-        }
-    }
-
-    fileprivate func failure(_ status: AXError, window: CGWindowID, call: AccessibilityCall = .read) -> WindowServerError {
-        switch status {
-        case .invalidUIElement: windows.remove(window)
-        default: ()
-        }
-        return WindowServerError(status, process: pid, call: call)
-    }
-
-    fileprivate func check(_ status: AXError, window: CGWindowID, call: AccessibilityCall = .read) throws(WindowServerError) {
-        switch status {
-        case .success: ()
-        case let failed: throw failure(failed, window: window, call: call)
-        }
-    }
 }
 
 package final class ProcessAXWorkerPool: Sendable {
-    // --- [STATE]
-
     private struct Worker: Sendable {
         let worker: ProcessAXWorker
         let identity: ProcessInstance
@@ -594,19 +580,9 @@ package final class ProcessAXWorkerPool: Sendable {
     package let policy: AXWorkerPolicy
     private let workers = Mutex<[pid_t: Worker]?>([:])
 
-    // --- [INITIALIZATION]
-
     package init(connectionID: Int32, policy: AXWorkerPolicy = .default) { (self.connectionID, self.policy) = (connectionID, policy) }
 
     deinit { shutdown() }
-
-    // --- [OPERATIONS]
-
-    package func shutdown() { workers.withLock { table in table.take() }?.values.forEach { held in held.retire() } }
-
-    package func resetCircuit(for pid: pid_t) { workers.withLock { table in table?[pid]?.worker }?.resetCircuit() }
-
-    package func forget(_ elements: some Sequence<AXUIElement>, of pid: pid_t) { workers.withLock { table in table?[pid]?.worker }?.forget(elements) }
 
     package func worker(for pid: pid_t) throws(WindowServerError) -> ProcessAXWorker {
         let (held, retired) = try workers.withLock { table throws(WindowServerError) -> (Worker, Worker?) in
@@ -624,9 +600,27 @@ package final class ProcessAXWorkerPool: Sendable {
         return held.worker
     }
 
+    private func watch(_ identity: ProcessInstance) -> Task<Void, Never> {
+        Task { [weak self] in
+            let exited = await identity.exits().first { outcome in outcome.is(\.success) || identity.hasExited }
+            let retired = exited.flatMap { _ in
+                self?.workers.withLock { table in
+                    table.flatMap { current in current[identity.pid] }.flatMap { held in held.identity == identity ? held : nil }.flatMap { _ in table?.removeValue(forKey: identity.pid) }
+                }
+            }
+            retired?.retire()
+        }
+    }
+
     package func accessBatch<Value: Sendable>(
         of elements: [AXUIElement], priority: AXCallPriority = .medium, maxConcurrent: Int? = nil, _ operation: @escaping @Sendable (AXUIElement) throws(WindowServerError) -> Value
     ) async -> [Result<Value, WindowServerError>] { await fanOut(elements) { worker, group in await worker.accessBatch(of: group, priority: priority, maxConcurrent: maxConcurrent, operation) } }
+
+    package func readAttributes(
+        of elements: [AXUIElement], attributes requested: [NSAccessibility.Attribute], priority: AXCallPriority = .medium, maxConcurrent: Int? = nil
+    ) async -> [Result<AXAttributeBatch, WindowServerError>] {
+        await fanOut(elements) { worker, group in await worker.readAttributes(of: group, attributes: requested, priority: priority, maxConcurrent: maxConcurrent) }
+    }
 
     package func readElements(
         _ elements: [AXUIElement], requesting request: @escaping @Sendable (AXUIElement) -> AXElementRequest = { _ in .standard }, priority: AXCallPriority = .medium, maxConcurrent: Int? = nil
@@ -634,10 +628,21 @@ package final class ProcessAXWorkerPool: Sendable {
         await fanOut(elements) { worker, group in await worker.readElements(of: group, requesting: request, priority: priority, maxConcurrent: maxConcurrent) }
     }
 
-    package func readAttributes(
-        of elements: [AXUIElement], attributes requested: [NSAccessibility.Attribute], priority: AXCallPriority = .medium, maxConcurrent: Int? = nil
-    ) async -> [Result<AXAttributeBatch, WindowServerError>] {
-        await fanOut(elements) { worker, group in await worker.readAttributes(of: group, attributes: requested, priority: priority, maxConcurrent: maxConcurrent) }
+    private func fanOut<Value: Sendable>(
+        _ elements: [AXUIElement], reading: @escaping @Sendable (ProcessAXWorker, [AXUIElement]) async -> [Result<Value, WindowServerError>]
+    ) async -> [Result<Value, WindowServerError>] {
+        let grouped = Dictionary(grouping: OrderedSet(elements).map(AXElementHandle.init)) { handle in handle.element.process }
+        let cohorts: [[(AXElementHandle, Result<Value, WindowServerError>)]] = await grouped.concurrentMap(maxConcurrent: max(1, grouped.count)) { [self] entry in
+            let reads: [Result<Value, WindowServerError>] =
+                switch entry.key.map({ pid in Result { () throws(WindowServerError) in try worker(for: pid) } }) {
+                case .success(let worker)?: await reading(worker, entry.value.map(\.element))
+                case .failure(let error)?: entry.value.map { _ in .failure(error) }
+                case nil: entry.value.map { _ in .failure(WindowServerError(.notOpen)) }
+                }
+            return Array(zip(entry.value, reads))
+        }
+        let settled = Dictionary(cohorts.joined().map { handle, read in (handle.element, read) }) { first, _ in first }
+        return elements.compactMap { element in settled[element] }
     }
 
     package func statusItems(priority: AXCallPriority = .medium) async -> [pid_t: Result<[AXElementHandle], WindowServerError>] {
@@ -661,39 +666,14 @@ package final class ProcessAXWorkerPool: Sendable {
         return Dictionary(read) { first, _ in first }
     }
 
-    private func fanOut<Value: Sendable>(
-        _ elements: [AXUIElement], reading: @escaping @Sendable (ProcessAXWorker, [AXUIElement]) async -> [Result<Value, WindowServerError>]
-    ) async -> [Result<Value, WindowServerError>] {
-        let grouped = Dictionary(grouping: OrderedSet(elements).map(AXElementHandle.init)) { handle in handle.element.process }
-        let cohorts: [[(AXElementHandle, Result<Value, WindowServerError>)]] = await grouped.concurrentMap(maxConcurrent: max(1, grouped.count)) { [self] entry in
-            let reads: [Result<Value, WindowServerError>] =
-                switch entry.key.map({ pid in Result { () throws(WindowServerError) in try worker(for: pid) } }) {
-                case .success(let worker)?: await reading(worker, entry.value.map(\.element))
-                case .failure(let error)?: entry.value.map { _ in .failure(error) }
-                case nil: entry.value.map { _ in .failure(WindowServerError(.notOpen)) }
-                }
-            return Array(zip(entry.value, reads))
-        }
-        let settled = Dictionary(cohorts.joined().map { handle, read in (handle.element, read) }) { first, _ in first }
-        return elements.compactMap { element in settled[element] }
-    }
+    package func forget(_ elements: some Sequence<AXUIElement>, of pid: pid_t) { workers.withLock { table in table?[pid]?.worker }?.forget(elements) }
 
-    private func watch(_ identity: ProcessInstance) -> Task<Void, Never> {
-        Task { [weak self] in
-            let exited = await identity.exits().first { outcome in outcome.is(\.success) || identity.hasExited }
-            let retired = exited.flatMap { _ in
-                self?.workers.withLock { table in
-                    table.flatMap { current in current[identity.pid] }.flatMap { held in held.identity == identity ? held : nil }.flatMap { _ in table?.removeValue(forKey: identity.pid) }
-                }
-            }
-            retired?.retire()
-        }
-    }
+    package func resetCircuit(for pid: pid_t) { workers.withLock { table in table?[pid]?.worker }?.resetCircuit() }
+
+    package func shutdown() { workers.withLock { table in table.take() }?.values.forEach { held in held.retire() } }
 }
 
 package struct AXWindowAccess: Sendable {
-    // --- [CALLS]
-
     package let frame: @Sendable (CGWindowID, pid_t) throws(WindowServerError) -> CGRect?
     package let role: @Sendable (CGWindowID, pid_t) throws(WindowServerError) -> NSAccessibility.Role?
     package let isSettable: @Sendable (NSAccessibility.Attribute, CGWindowID, pid_t) throws(WindowServerError) -> Bool
@@ -703,8 +683,6 @@ package struct AXWindowAccess: Sendable {
     package let performRaise: @Sendable (CGWindowID, pid_t) throws(WindowServerError) -> Void
     package let performSystemMenuAction: @Sendable (SystemWindowAction, CGWindowID, pid_t) throws(WindowServerError) -> Void
     var workers: (@Sendable (pid_t) throws(WindowServerError) -> ProcessAXWorker)?
-
-    // --- [FACTORIES]
 
     package static func live(in pool: ProcessAXWorkerPool) -> Self { hosted(by: pool.worker(for:), target: nil) }
 
@@ -719,15 +697,6 @@ package struct AXWindowAccess: Sendable {
                 default: throw WindowServerError(.noSuchProcess)
                 }
             }, target: (element, windowID))
-    }
-
-    // --- [EXECUTION]
-
-    package func perform<Value: Sendable>(pid: pid_t, priority: AXCallPriority = .high, operation: @escaping @Sendable () throws(WindowServerError) -> Value) async throws(WindowServerError) -> Value {
-        switch workers {
-        case let workers?: try await workers(pid).perform(priority: priority, operation: operation)
-        case nil: try operation()
-        }
     }
 
     private static func hosted(by workers: @escaping @Sendable (pid_t) throws(WindowServerError) -> ProcessAXWorker, target: (element: AXUIElement, id: CGWindowID)?) -> Self {
@@ -837,6 +806,13 @@ package struct AXWindowAccess: Sendable {
                     try worker.check(status, window: id, call: .action)
                 }
             }, workers: workers)
+    }
+
+    package func perform<Value: Sendable>(pid: pid_t, priority: AXCallPriority = .high, operation: @escaping @Sendable () throws(WindowServerError) -> Value) async throws(WindowServerError) -> Value {
+        switch workers {
+        case let workers?: try await workers(pid).perform(priority: priority, operation: operation)
+        case nil: try operation()
+        }
     }
 }
 

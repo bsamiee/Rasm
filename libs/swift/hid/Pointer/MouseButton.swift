@@ -1,11 +1,9 @@
 public import AppKit
 public import CoreGraphics
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct MouseButton: RawRepresentable, Codable, Hashable, Sendable {
-    // --- [MASK]
-
     public struct Mask: OptionSet, Hashable, Sendable {
         public static let left = Self(MouseButton.left)
         public static let right = Self(MouseButton.right)
@@ -22,42 +20,11 @@ public struct MouseButton: RawRepresentable, Codable, Hashable, Sendable {
         public func contains(_ button: MouseButton) -> Bool { contains(Self(button)) }
     }
 
-    // --- [BUTTON]
-
-    public static let left = Self(index: Int(CGMouseButton.left.rawValue))
-    public static let right = Self(index: Int(CGMouseButton.right.rawValue))
-    public static let center = Self(index: Int(CGMouseButton.center.rawValue))
-
-    public let rawValue: Int
-
-    public init?(rawValue: Int) {
-        switch rawValue {
-        case 0..<CGMouseButton.RawValue.bitWidth: self.init(index: rawValue)
-        default: return nil
-        }
-    }
-
-    public init?(_ button: CGMouseButton) { self.init(rawValue: Int(button.rawValue)) }
-
-    private init(index: Int) { rawValue = index }
-
-    public var mask: Int { 1 << rawValue }
-    public var isAuxiliary: Bool { rawValue >= Self.center.rawValue }
-
-    // --- [EVENTS]
-
     public enum Change: Equatable, Sendable {
         case down(MouseButton)
         case dragged(MouseButton)
         case up(MouseButton)
         case cancelled
-
-        public var button: MouseButton? {
-            switch self {
-            case .down(let button), .dragged(let button), .up(let button): button
-            case .cancelled: nil
-            }
-        }
 
         public init?(_ event: NSEvent) {
             switch event.type {
@@ -86,5 +53,32 @@ public struct MouseButton: RawRepresentable, Codable, Hashable, Sendable {
             default: return nil
             }
         }
+
+        public var button: MouseButton? {
+            switch self {
+            case .down(let button), .dragged(let button), .up(let button): button
+            case .cancelled: nil
+            }
+        }
     }
+
+    public static let left = Self(index: Int(CGMouseButton.left.rawValue))
+    public static let right = Self(index: Int(CGMouseButton.right.rawValue))
+    public static let center = Self(index: Int(CGMouseButton.center.rawValue))
+
+    public let rawValue: Int
+
+    public init?(rawValue: Int) {
+        switch rawValue {
+        case 0..<CGMouseButton.RawValue.bitWidth: self.init(index: rawValue)
+        default: return nil
+        }
+    }
+
+    public init?(_ button: CGMouseButton) { self.init(rawValue: Int(button.rawValue)) }
+
+    private init(index: Int) { rawValue = index }
+
+    public var mask: Int { 1 << rawValue }
+    public var isAuxiliary: Bool { rawValue >= Self.center.rawValue }
 }

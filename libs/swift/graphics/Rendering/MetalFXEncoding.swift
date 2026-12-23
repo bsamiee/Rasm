@@ -3,7 +3,7 @@ internal import Containers
 @unsafe @preconcurrency public import MetalFX
 internal import Synchronization
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private struct ScalingLayout: Hashable, Sendable {
     let inputFormat: MTLPixelFormat
@@ -18,8 +18,6 @@ private struct ScalingLayout: Hashable, Sendable {
         self.output = output.pixelExtent
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 final class MetalFXResources: Sendable {
     private struct SpatialKey: Hashable, Sendable {
@@ -77,8 +75,6 @@ final class MetalFXResources: Sendable {
 }
 
 public final class TemporalUpscaler: Sendable {
-    // --- [FRAME]
-
     public enum Exposure: Sendable {
         case automatic
         case texture(any MTLTexture)
@@ -122,8 +118,6 @@ public final class TemporalUpscaler: Sendable {
         }
     }
 
-    // --- [HISTORY]
-
     private struct Configuration: Equatable, Sendable {
         let layout: ScalingLayout
         let depth: MTLPixelFormat
@@ -162,8 +156,6 @@ public final class TemporalUpscaler: Sendable {
     public init() {}
 
     public func reset() { state.withLock { $0 = State() } }
-
-    // --- [ENCODING]
 
     fileprivate func encode(_ frame: Frame, into graph: inout PassGraph) throws(RenderingError) {
         let identity = ObjectIdentifier(self)

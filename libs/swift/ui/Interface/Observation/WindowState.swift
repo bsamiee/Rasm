@@ -1,9 +1,11 @@
 public import AppKit
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct WindowState: Equatable, Sendable {
+    public static let detached = Self()
+
     public let windowNumber: Int
     public let frame: CGRect
     public let contentLayoutRect: CGRect
@@ -18,8 +20,6 @@ public struct WindowState: Equatable, Sendable {
     public let isLiveResizing: Bool
     public let isOccluded: Bool
     public let isActiveApplication: Bool
-
-    public static let detached = Self()
 
     public init(
         windowNumber: Int = 0, frame: CGRect = .zero, contentLayoutRect: CGRect = .zero, screenFrame: CGRect = .zero, screenVisibleFrame: CGRect = .zero, backingScaleFactor: CGFloat = 1,
@@ -66,12 +66,12 @@ public struct WindowState: Equatable, Sendable {
 }
 
 public struct WindowVisibility: Equatable, Hashable, Sendable {
+    public static let detached = Self(windowNumber: 0, isVisible: false, isOccluded: true, isMiniaturized: false)
+
     public let windowNumber: Int
     public let isVisible: Bool
     public let isOccluded: Bool
     public let isMiniaturized: Bool
-
-    public static let detached = Self(windowNumber: 0, isVisible: false, isOccluded: true, isMiniaturized: false)
 
     public init(windowNumber: Int = 0, isVisible: Bool = false, isOccluded: Bool = true, isMiniaturized: Bool = false) {
         self.windowNumber = windowNumber
@@ -85,7 +85,7 @@ public struct WindowVisibility: Equatable, Hashable, Sendable {
     public var isEffectivelyVisible: Bool { isVisible && !isOccluded && !isMiniaturized }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues {
     @Entry public var windowState: WindowState = .detached

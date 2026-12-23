@@ -14,7 +14,8 @@ internal import WindowServer
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct WindowControlReducerTests {
-    // --- [PLACEMENT_AND_CYCLES]
+
+    // --- [PLACEMENT]
 
     @Test func placesWindowInLeftHalfRecordsUndoUpdatesFocusBorderAndRestoresInitial() {
         let initialFrame = CGRect(x: 200, y: 180, width: 700, height: 500)
@@ -62,6 +63,14 @@ struct WindowControlReducerTests {
         expectNoDifference(state.windows[7]?.frame, CGRect(x: 0, y: 40, width: 960, height: 1_040))
     }
 
+    @Test func pairedCommandSelectsOppositeWhenShiftHeld() {
+        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 3)])
+        let paired: WindowCommand = .paired(primary: .place(action: .region(rect: WindowPlacement.leftHalf)), opposite: .place(action: .region(rect: WindowPlacement.rightHalf)))
+
+        _ = state.reduce(.execute(command: paired, shiftHeld: true))
+        expectNoDifference(state.windows[3]?.frame, CGRect(x: 960, y: 40, width: 960, height: 1_040))
+    }
+
     @Test func fillActionWithEmptyObstaclesAvoidsVisibleSiblingWindows() {
         let obstacle = DesktopFixtures.makeWindow(id: 1, frame: CGRect(x: 0, y: 40, width: 960, height: 1_040))
         let target = DesktopFixtures.makeWindow(id: 2, frame: CGRect(x: 100, y: 100, width: 400, height: 300))
@@ -86,13 +95,6 @@ struct WindowControlReducerTests {
         expectNoDifference(state.windows[2]?.frame, hidden.frame)
     }
 
-    @Test func transitioningDisplayDoesNotAdoptAnotherDisplaysSpace() {
-        var state = DesktopFixtures.makeState()
-        _ = state.reduce(.displaysChanged(displays: state.displays, activeDisplayID: state.activeDisplayID, spacesByDisplay: [DesktopFixtures.secondaryUUID: 20]))
-        expectNoDifference(state.activeSpaceID, nil)
-        expectNoDifference(state.activeWorkspace, nil)
-    }
-
     @Test func minimizeOthersTargetsEveryOtherVisibleWindowOnSameSpace() {
         let focused = DesktopFixtures.makeWindow(id: 1, pid: 101, spaceID: 10)
         let siblingA = DesktopFixtures.makeWindow(id: 2, pid: 102, bundleID: "com.example.B", spaceID: 10, mruRank: 2)
@@ -104,14 +106,6 @@ struct WindowControlReducerTests {
         expectNoDifference(effects, [.performSystemCommand(windowID: 2, pid: 102, command: .minimize), .performSystemCommand(windowID: 3, pid: 103, command: .minimize)])
     }
 
-    @Test func pairedCommandSelectsOppositeWhenShiftHeld() {
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 3)])
-        let paired: WindowCommand = .paired(primary: .place(action: .region(rect: WindowPlacement.leftHalf)), opposite: .place(action: .region(rect: WindowPlacement.rightHalf)))
-
-        _ = state.reduce(.execute(command: paired, shiftHeld: true))
-        expectNoDifference(state.windows[3]?.frame, CGRect(x: 960, y: 40, width: 960, height: 1_040))
-    }
-
     @Test func movesWindowToNextDisplayProportionallyAndUpdatesSpaceID() {
         let leftHalf = CGRect(x: 0, y: 40, width: 960, height: 1_040)
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 5, frame: leftHalf)])
@@ -120,6 +114,13 @@ struct WindowControlReducerTests {
         expectNoDifference(state.windows[5]?.displayID, 2)
         expectNoDifference(state.windows[5]?.spaceID, 20)
         expectNoDifference(state.windows[5]?.frame, CGRect(x: 1_920, y: 40, width: 720, height: 860))
+    }
+
+    @Test func transitioningDisplayDoesNotAdoptAnotherDisplaysSpace() {
+        var state = DesktopFixtures.makeState()
+        _ = state.reduce(.displaysChanged(displays: state.displays, activeDisplayID: state.activeDisplayID, spacesByDisplay: [DesktopFixtures.secondaryUUID: 20]))
+        expectNoDifference(state.activeSpaceID, nil)
+        expectNoDifference(state.activeWorkspace, nil)
     }
 
     @Test func cooperativeResizeAdjustsAdjacentSibling() {

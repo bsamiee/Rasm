@@ -7,7 +7,7 @@ internal import MetricKit
 internal import OTelSemanticConventions
 internal import ServiceLifecycle
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct MetricKitReports: Service {
     private let manager = MetricManager()

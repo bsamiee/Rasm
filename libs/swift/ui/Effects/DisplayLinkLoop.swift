@@ -3,7 +3,7 @@ internal import Foundation
 @unsafe @preconcurrency internal import QuartzCore
 internal import Synchronization
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 final class DisplayLinkLoop: Thread {
     struct Playback: Sendable {

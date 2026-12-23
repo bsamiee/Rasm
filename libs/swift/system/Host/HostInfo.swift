@@ -7,7 +7,7 @@ internal import IOKit
 internal import IOKit.pwr_mgt
 internal import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct HostInfo: Sendable {
     public struct PerformanceLevel: Equatable, Hashable, Sendable {
@@ -50,8 +50,6 @@ extension HostInfo.PerformanceLevel {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension HostInfo {
     public init() {
         self.init(
@@ -59,6 +57,16 @@ extension HostInfo {
             machine: Result { () throws(HostError) in try Self.machine() }, productVersion: Result { () throws(HostError) in try Self.productVersion() },
             buildVersion: Result { () throws(HostError) in try Self.buildVersion() }, bootSessionUUID: Result { () throws(HostError) in try Self.bootSessionUUID() },
             hvVMMPresent: Result { () throws(HostError) in try Self.isVMMPresent() }, performanceLevels: Result { () throws(HostError) in try Self.performanceLevels() })
+    }
+
+    public static var isClamshellClosed: Bool? {
+        let root = unsafe IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        switch root {
+        case IO_OBJECT_NULL: return nil
+        default:
+            defer { _ = IOObjectRelease(root) }
+            return (unsafe IORegistryEntryCreateCFProperty(root, kAppleClamshellStateKey as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Bool)
+        }
     }
 
     public static func platformUUID() throws(HostError) -> UUID {
@@ -97,16 +105,6 @@ extension HostInfo {
         switch count {
         case 0...: return try (0..<count).map(PerformanceLevel.init(level:))
         default: throw .init(.outOfRange(.sysctl("hw.nperflevels"), Double(count)))
-        }
-    }
-
-    public static var isClamshellClosed: Bool? {
-        let root = unsafe IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
-        switch root {
-        case IO_OBJECT_NULL: return nil
-        default:
-            defer { _ = IOObjectRelease(root) }
-            return (unsafe IORegistryEntryCreateCFProperty(root, kAppleClamshellStateKey as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Bool)
         }
     }
 }

@@ -1,6 +1,6 @@
 @unsafe @preconcurrency internal import Metal
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct RenderAttachments: Sendable {
     let colorFormats: [MTLPixelFormat]

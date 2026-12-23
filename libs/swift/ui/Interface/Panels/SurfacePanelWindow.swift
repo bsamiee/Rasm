@@ -1,7 +1,7 @@
 public import AppKit
 private import Keyboard
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 open class SurfacePanelWindow: NSPanel {
     private enum CancellationDisposition { case handled, forward }
@@ -39,6 +39,12 @@ open class SurfacePanelWindow: NSPanel {
         }
     }
 
+    func handleEscape() -> Bool { cancellationDisposition() == .handled }
+
+    private func cancellationDisposition() -> CancellationDisposition {
+        attachedSheet == nil && (firstResponder as? any NSTextInputClient)?.hasMarkedText() != true && onEscapeKey?() == true ? .handled : .forward
+    }
+
     public override func sendEvent(_ event: NSEvent) {
         switch (event.type, firstResponder, contentView) {
         case (.leftMouseDown, let editor as NSTextView, let content?) where editor.isEditable && (unsafe editor.window) === self:
@@ -55,11 +61,5 @@ open class SurfacePanelWindow: NSPanel {
         super.sendEvent(event)
     }
 
-    private func cancellationDisposition() -> CancellationDisposition {
-        attachedSheet == nil && (firstResponder as? any NSTextInputClient)?.hasMarkedText() != true && onEscapeKey?() == true ? .handled : .forward
-    }
-
     func owns(_ candidate: NSWindow) -> Bool { sequence(first: candidate) { $0.sheetParent ?? $0.parent }.contains { $0 === self } }
-
-    func handleEscape() -> Bool { cancellationDisposition() == .handled }
 }

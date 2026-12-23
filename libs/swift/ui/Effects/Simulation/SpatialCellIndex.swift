@@ -2,7 +2,7 @@ internal import Algorithms
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SpatialCellIndex: Sendable {
     public let offsets: any MTLBuffer
@@ -12,8 +12,6 @@ public struct SpatialCellIndex: Sendable {
 
     private static let kernels = (count: "cell_sort_count", reduce: "cell_sort_reduce", scan: "cell_sort_scan", scatter: "cell_sort_scatter")
     internal static let pipelines: [EffectLibrary.Pipeline] = [kernels.count, kernels.reduce, kernels.scan, kernels.scatter].map { .compute($0) }
-
-    // --- [ENCODING]
 
     public static func encode(points: any MTLBuffer, count: Int, cellSize: Float, size: SIMD2<UInt32>, into graph: inout PassGraph, session: ComputeEffectSession? = nil) throws(RenderingError) -> Self
     {

@@ -11,8 +11,6 @@ enum StorageState: Sendable {
     case unavailable(AccountError)
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 @Observable final class AccountModel: Identifiable, Codable {
     private enum CodingKeys: CodingKey { case signIn, usage, usageIsStale }
 
@@ -21,7 +19,6 @@ enum StorageState: Sendable {
     nonisolated let id: UUID
     nonisolated let provider: Provider
     private(set) var identity: AccountIdentity
-    var account: Account { Account(id: id, provider: provider, identity: identity) }
     var signIn: SignInCause?
     var usage: UsageState
     var isActive: Bool = false
@@ -30,13 +27,6 @@ enum StorageState: Sendable {
     @ObservationIgnored var usageReadAt: Date?
 
     init(account: Account, usage: UsageState, signIn: SignInCause? = nil) { (id, provider, identity, self.usage, self.signIn) = (account.id, account.provider, account.identity, usage, signIn) }
-
-    func update(_ current: AccountIdentity) throws(AccountError) {
-        switch current {
-        case _ where identity.isSameAccount(as: current): identity = identity.enrich(email: current.email, plan: current.plan, workspaceName: current.workspaceName)
-        default: throw AccountError(.activeAccountChanged(provider))
-        }
-    }
 
     convenience init(from decoder: any Decoder) throws(DecodingError) {
         let (account, usage, signIn) = try DecodingError.converting(at: decoder.codingPath) {
@@ -49,16 +39,7 @@ enum StorageState: Sendable {
         self.init(account: account, usage: usage, signIn: signIn)
     }
 
-    func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try account.encode(to: encoder)
-            try fields.encodeIfPresent(signIn, forKey: .signIn)
-            try fields.encodeIfPresent(usage.usage, forKey: .usage)
-            try fields.encodeIfPresent(usage.is(\.stale) ? true : nil, forKey: .usageIsStale)
-        }
-    }
-
+    var account: Account { Account(id: id, provider: provider, identity: identity) }
     var loginStore: LoginStore { isActive ? .active : .saved(id) }
     var isBusy: Bool { running != nil }
     var isConnected: Bool { signInPresentation(at: .now).cause == nil }
@@ -75,6 +56,17 @@ enum StorageState: Sendable {
         }
     }
 
+    func update(_ current: AccountIdentity) throws(AccountError) {
+        switch current {
+        case _ where identity.isSameAccount(as: current): identity = identity.enrich(email: current.email, plan: current.plan, workspaceName: current.workspaceName)
+        default: throw AccountError(.activeAccountChanged(provider))
+        }
+    }
+
+    func recordUsage(_ reading: AccountUsage) { usage = .current(reading.retainingWindows(from: usage.usage)) }
+
+    func needsUsage(at now: Date) -> Bool { !isBusy && usageReadAfter.map { due in due <= now } ?? true }
+
     private var usageReadAfter: Date? {
         [usage.usage?.observedAt, usageReadAt].compactMap(\.self).max().map { read in
             let spacing = isActive || failure?.cause.isTransient == true ? Self.usageReadSpacing.active : Self.usageReadSpacing.inactive
@@ -83,9 +75,15 @@ enum StorageState: Sendable {
         }
     }
 
-    func recordUsage(_ reading: AccountUsage) { usage = .current(reading.retainingWindows(from: usage.usage)) }
-
-    func needsUsage(at now: Date) -> Bool { !isBusy && usageReadAfter.map { due in due <= now } ?? true }
+    func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(self, at: encoder.codingPath) {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try account.encode(to: encoder)
+            try fields.encodeIfPresent(signIn, forKey: .signIn)
+            try fields.encodeIfPresent(usage.usage, forKey: .usage)
+            try fields.encodeIfPresent(usage.is(\.stale) ? true : nil, forKey: .usageIsStale)
+        }
+    }
 }
 
 struct FailureRecord {

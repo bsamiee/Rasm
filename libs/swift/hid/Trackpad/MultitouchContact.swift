@@ -1,13 +1,9 @@
 internal import MacOSSPI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct MultitouchContact: Hashable, Sendable {
     public struct State: RawRepresentable, Hashable, Codable, Sendable, CaseIterable {
-        public let rawValue: UInt32
-
-        public init(rawValue: UInt32) { self.rawValue = rawValue }
-
         public static let notTracking = Self(rawValue: 0)
         public static let startInRange = Self(rawValue: 1)
         public static let hoverInRange = Self(rawValue: 2)
@@ -18,6 +14,10 @@ public struct MultitouchContact: Hashable, Sendable {
         public static let outOfRange = Self(rawValue: 7)
 
         public static let allCases: [Self] = [.notTracking, .startInRange, .hoverInRange, .makeTouch, .touching, .breakTouch, .lingerInRange, .outOfRange]
+
+        public let rawValue: UInt32
+
+        public init(rawValue: UInt32) { self.rawValue = rawValue }
 
         public var isTouching: Bool { self == .makeTouch || self == .touching }
     }

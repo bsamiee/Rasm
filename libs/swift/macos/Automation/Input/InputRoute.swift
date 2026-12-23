@@ -15,11 +15,9 @@ internal import Synchronization
 internal import System
 internal import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @TaggedEncodable public enum InputRoute: Hashable, Sendable {
-    // --- [TYPES]
-
     public enum Kind: String, CaseIterable, Codable, Sendable {
         case source
         case accessibility
@@ -35,12 +33,8 @@ internal import WindowServer
         }
     }
 
-    // --- [CASES]
-
     case window(number: CGWindowID)
     case focused(number: CGWindowID)
-
-    // --- [PROPERTIES]
 
     var kind: Kind {
         switch self {
@@ -56,11 +50,7 @@ internal import WindowServer
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension InputRoute {
-    // --- [TYPES]
-
     struct WindowActivation: Sendable {
         let process: ProcessInstance
         let serial: ProcessSerial
@@ -132,8 +122,6 @@ extension InputRoute {
             return (last, failures)
         }
     }
-
-    // --- [CONSTANTS]
 
     private static let issued = Atomic<Int64>(0)
     private static let keyed: Set<CGEventType> = [.keyDown, .keyUp, .flagsChanged]
@@ -373,8 +361,6 @@ extension InputRoute {
         }
     }
 
-    // --- [RESOLUTION]
-
     private static func pace<Pacing: Clock<Duration>>(_ clock: Pacing, until deadline: Pacing.Instant) async throws(AutomationError) {
         switch clock.now.duration(to: deadline) {
         case ...Duration.zero: ()
@@ -448,6 +434,8 @@ extension InputRoute {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension ProcessSerial {
     static var frontPID: pid_t? { get throws(AutomationError) { try AutomationError.catching(as: AutomationError.Reason.init, frontProcess) } }
 
@@ -471,12 +459,12 @@ extension ServerConnection {
 extension WindowRecord {
     var isVisible: Bool { isOrderedIn && alpha > 0 && !bounds.isEmpty && tags.isDisjoint(with: [.hidden, .minimized, .desktopPicture]) }
 
-    func isDocumentWindow(of process: pid_t) -> Bool {
-        ownerPID == process && isVisible && !isTransientSurface && level >= CGWindowLevelForKey(.normalWindow) && level != CGWindowLevelForKey(.mainMenuWindow)
-    }
-
     var isTransientSurface: Bool {
         !tags.isDisjoint(with: [.hideOnDeactivate, .attachesToMenuBar]) || level >= CGWindowLevelForKey(.popUpMenuWindow)
             || (level == CGWindowLevelForKey(.statusWindow) && !tags.contains(.mergesWithMenuBar))
+    }
+
+    func isDocumentWindow(of process: pid_t) -> Bool {
+        ownerPID == process && isVisible && !isTransientSurface && level >= CGWindowLevelForKey(.normalWindow) && level != CGWindowLevelForKey(.mainMenuWindow)
     }
 }

@@ -3,11 +3,9 @@ internal import Concurrency
 public import Foundation
 internal import OrderedCollections
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum DistributedNotification: Sendable {
-    // --- [STATE]
-
     private static let registry = CallbackRegistry<@Sendable (Notification) -> Void>()
 
     private static let callback: CFNotificationCallback = { _, observer, name, object, userInfo in
@@ -19,8 +17,6 @@ public enum DistributedNotification: Sendable {
         case nil: ()
         }
     }
-
-    // --- [STREAMS]
 
     package static func stream(names: some Sequence<String>, object: String? = nil, bufferingPolicy: AsyncStream<Void>.Continuation.BufferingPolicy = .bufferingNewest(1)) -> AsyncStream<Void> {
         notifications(names: names, object: object, bufferingPolicy: bufferingPolicy) { _ in () }

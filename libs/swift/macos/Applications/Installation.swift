@@ -7,7 +7,7 @@ public import Foundation
 internal import OrderedCollections
 internal import UniformTypeIdentifiers
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private struct KeyedValue<Value: Decodable>: DecodableWithConfiguration {
     let value: Value?
@@ -44,6 +44,37 @@ private struct TypeEntry: Decodable {
     let extensions: [String]?
     let contentTypes: [String]?
     let schemes: [String]?
+}
+
+private struct BundleInfo: Decodable {
+    let metadata: Installation.Info
+
+    init(from decoder: any Decoder) throws(DecodingError) {
+        let plist = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: StringCodingKey.self) }
+        let text = { (key: String) throws(DecodingError) -> String? in try plist.decodeField(forKey: StringCodingKey(stringValue: key)) }
+        let flag = { (key: String) throws(DecodingError) -> Bool? in try plist.decodeField(forKey: StringCodingKey(stringValue: key), as: Flag?.self)?.value }
+        let entries = { (key: String) throws(DecodingError) -> [TypeEntry]? in try plist.decodeField(forKey: StringCodingKey(stringValue: key)) }
+        let policies: [(key: String, policy: NSApplication.ActivationPolicy)] = [("LSBackgroundOnly", .prohibited), ("LSUIElement", .accessory)]
+        let declarations: [TypeEntry] = try (entries("UTExportedTypeDeclarations") ?? []) + (entries("UTImportedTypeDeclarations") ?? [])
+        let declared: [String: [String]] = Dictionary(
+            declarations.compactMap { declaration in declaration.identifier.map { identifier in (identifier, declaration.tags?[UTTagClass.filenameExtension.rawValue]?.elements ?? []) } },
+            uniquingKeysWith: { first, _ in first })
+        let tags = { (entry: TypeEntry) -> [String] in
+            (entry.extensions ?? []) + (entry.contentTypes ?? []).flatMap { (content: String) -> [String] in declared[content] ?? UTType(content)?.tags[.filenameExtension] ?? [] }
+        }
+        let documentTypes = try entries("CFBundleDocumentTypes").map { found in
+            OrderedDictionary(grouping: found, by: \.role).map { role, grouped in
+                Installation.DocumentType(role: role, extensions: Array(grouped.flatMap(tags).map { tag in tag.lowercased() }.uniqued()))
+            }
+        }
+        let activationPolicy = try policies.map { entry throws(DecodingError) in (policy: entry.policy, set: try flag(entry.key) == true) }.first(where: \.set)?.policy ?? .regular
+        metadata = try Installation.Info(
+            identifier: text(kCFBundleIdentifierKey as String), executableName: text(kCFBundleExecutableKey as String), bundleName: text(kCFBundleNameKey as String),
+            version: text("CFBundleShortVersionString"), build: text(kCFBundleVersionKey as String), scriptingDefinitionFile: text("OSAScriptingDefinition"),
+            scriptingDefinitionIsDynamic: flag("OSAScriptingDefinitionIsDynamic") == true, activationPolicy: activationPolicy, documentTypes: documentTypes,
+            urlSchemes: entries("CFBundleURLTypes").map { found in Array(found.flatMap { entry in entry.schemes ?? [] }.uniqued()) }, multipleInstancesProhibited: flag("LSMultipleInstancesProhibited")
+        )
+    }
 }
 
 @dynamicMemberLookup public struct Installation: Encodable, Hashable, Sendable {
@@ -129,39 +160,6 @@ private struct TypeEntry: Decodable {
         try fields.encodeField(unread.isEmpty ? nil : unread, forKey: .unread)
     }
 }
-
-private struct BundleInfo: Decodable {
-    let metadata: Installation.Info
-
-    init(from decoder: any Decoder) throws(DecodingError) {
-        let plist = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: StringCodingKey.self) }
-        let text = { (key: String) throws(DecodingError) -> String? in try plist.decodeField(forKey: StringCodingKey(stringValue: key)) }
-        let flag = { (key: String) throws(DecodingError) -> Bool? in try plist.decodeField(forKey: StringCodingKey(stringValue: key), as: Flag?.self)?.value }
-        let entries = { (key: String) throws(DecodingError) -> [TypeEntry]? in try plist.decodeField(forKey: StringCodingKey(stringValue: key)) }
-        let policies: [(key: String, policy: NSApplication.ActivationPolicy)] = [("LSBackgroundOnly", .prohibited), ("LSUIElement", .accessory)]
-        let declarations: [TypeEntry] = try (entries("UTExportedTypeDeclarations") ?? []) + (entries("UTImportedTypeDeclarations") ?? [])
-        let declared: [String: [String]] = Dictionary(
-            declarations.compactMap { declaration in declaration.identifier.map { identifier in (identifier, declaration.tags?[UTTagClass.filenameExtension.rawValue]?.elements ?? []) } },
-            uniquingKeysWith: { first, _ in first })
-        let tags = { (entry: TypeEntry) -> [String] in
-            (entry.extensions ?? []) + (entry.contentTypes ?? []).flatMap { (content: String) -> [String] in declared[content] ?? UTType(content)?.tags[.filenameExtension] ?? [] }
-        }
-        let documentTypes = try entries("CFBundleDocumentTypes").map { found in
-            OrderedDictionary(grouping: found, by: \.role).map { role, grouped in
-                Installation.DocumentType(role: role, extensions: Array(grouped.flatMap(tags).map { tag in tag.lowercased() }.uniqued()))
-            }
-        }
-        let activationPolicy = try policies.map { entry throws(DecodingError) in (policy: entry.policy, set: try flag(entry.key) == true) }.first(where: \.set)?.policy ?? .regular
-        metadata = try Installation.Info(
-            identifier: text(kCFBundleIdentifierKey as String), executableName: text(kCFBundleExecutableKey as String), bundleName: text(kCFBundleNameKey as String),
-            version: text("CFBundleShortVersionString"), build: text(kCFBundleVersionKey as String), scriptingDefinitionFile: text("OSAScriptingDefinition"),
-            scriptingDefinitionIsDynamic: flag("OSAScriptingDefinitionIsDynamic") == true, activationPolicy: activationPolicy, documentTypes: documentTypes,
-            urlSchemes: entries("CFBundleURLTypes").map { found in Array(found.flatMap { entry in entry.schemes ?? [] }.uniqued()) }, multipleInstancesProhibited: flag("LSMultipleInstancesProhibited")
-        )
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Installation {
     package init(at url: URL, matching predicate: NSPredicate = NSPredicate(value: true)) throws(ApplicationError) { try self.init(resolvedDirectory: Self.resolvedBundle(url), matching: predicate) }

@@ -17,11 +17,9 @@ internal import Synchronization
 internal import System
 internal import WindowServer
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ApplicationSession {
-    // --- [NOTIFICATION_HANDLE]
-
     final class NoticeElement: Hashable, Sendable {
         private let address: UInt
 
@@ -41,6 +39,22 @@ extension ApplicationSession {
         static func == (left: NoticeElement, right: NoticeElement) -> Bool { left.element == right.element }
 
         func hash(into hasher: inout Hasher) { hasher.combine(element) }
+    }
+
+    public enum QuitMode: String, Decodable, Sendable {
+        case asking
+        case saving
+        case discarding
+        case forcing
+
+        var saveOptions: (quitting: OSType, closing: OSType?)? {
+            switch self {
+            case .asking: (OSType(kAEAsk), nil)
+            case .saving: (OSType(kAEYes), OSType(kAEYes))
+            case .discarding: (OSType(kAENo), OSType(kAENo))
+            case .forcing: nil
+            }
+        }
     }
 
     // --- [LIFECYCLE]
@@ -118,66 +132,102 @@ extension ApplicationSession {
         await sample?.value
     }
 
+    public func quit(_ mode: QuitMode) async throws(AutomationError) -> (state: InstanceState, released: AutomationError?) {
+        try requireOpen()
+        let options = mode.saveOptions
+        let scripted: Installation? = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in
+            try options.flatMap { _ in instance.bundleURL }.map { url throws(ApplicationError) in try Installation(at: url) }.flatMap { installation throws(ApplicationError) in
+                try installation.scriptable ? installation : nil
+            }
+        }
+        let commands: [ScriptingDictionary.Command] =
+            switch scripted {
+            case let scripted?: try await dictionaries.dictionary(of: scripted).commands
+            case nil: []
+            }
+        let accepts = { (eventClass: AEEventClass, eventID: AEEventID) in
+            commands.contains { command in command.eventClass == eventClass && command.eventID == eventID && command.parameters.contains { parameter in parameter.code == AEKeyword(keyAESaveOptions) }
+            }
+        }
+        let quitting: OSType? = accepts(AEEventClass(kCoreEventClass), AEEventID(kAEQuitApplication)) ? options?.quitting : nil
+        let closing: OSType? = quitting == nil && accepts(AEEventClass(kAECoreSuite), AEEventID(kAEClose)) ? options?.closing : nil
+        let pid = instance.process.pid
+        let excluding: @Sendable (NSRunningApplication) -> Bool = { application in application.processIdentifier == pid }
+        let hold = try await foregroundGrant.holding(excluding: excluding) { () async throws(AutomationError) -> InstanceState in
+            let stream = messages()
+            quitSent = true
+            defer { quitSent = false }
+            return switch (mode, open.values.first(where: \.prompting)) {
+            case (.asking, _?), (.saving, _?), (.discarding, _?): state
+            case (.forcing, _), (_, nil):
+                try await Task.race(
+                    { () async throws(AutomationError) -> InstanceState in
+                        let settled = await stream.reductions((state: InstanceState?.none, prompted: false)) { watch, message in
+                            (message.state, watch.prompted || message.event?.change.is(\.prompting) == true)
+                        }.first { watch in
+                            switch (watch.state, mode) {
+                            case (.exited(let termination), _): !termination.reportPending
+                            case (.failed, .forcing): false
+                            case (.failed, _): true
+                            case (.running, .asking), (.running, .saving), (.running, .discarding): watch.prompted
+                            case (.running, .forcing), (nil, _): false
+                            }
+                        }
+                        return switch settled?.state {
+                        case .failed(let failure) where mode != .forcing: throw failure
+                        case let state?: state
+                        case nil: await self.state
+                        }
+                    },
+                    until: { [instance, deadline = policy.messagingTimeout * 5] () async -> Result<InstanceState, AutomationError>? in
+                        let deliver = { (eventClass: AEEventClass, eventID: AEEventID, parameters: sending [(AEKeyword, NSAppleEventDescriptor)]) async -> Result<Void, ApplicationError> in
+                            let event = NSAppleEventDescriptor.event(class: eventClass, id: eventID, target: NSAppleEventDescriptor(processIdentifier: pid), parameters: parameters)
+                            do throws(ApplicationError) { return .success(try await NSAppleEventDescriptor.send(event, within: deadline, reading: { _ in })) } catch { return .failure(error) }
+                        }
+                        let kill = { (signal: Int32) -> AutomationError? in
+                            switch Result(catching: { () throws(ProcessError) in try instance.process.signal(signal) }) {
+                            case .success: nil
+                            case .failure(let error) where error.reason[case: \.system] == .noSuchProcess: nil
+                            case .failure(let error): AutomationError(.process(error))
+                            }
+                        }
+                        let closed: Result<Void, ApplicationError> =
+                            switch (closing, AppleEventValue.Ordinal.every.specifier(DescType(cDocument))) {
+                            case (let saving?, let every?):
+                                await deliver(
+                                    AEEventClass(kAECoreSuite), AEEventID(kAEClose), [(AEKeyword(keyDirectObject), every), (AEKeyword(keyAESaveOptions), NSAppleEventDescriptor(enumCode: saving))])
+                            case (nil, _), (_, nil): .success(())
+                            }
+                        let asked: Result<Void, ApplicationError>? =
+                            switch (mode, closed) {
+                            case (.forcing, _): nil
+                            case (_, .failure(let error)) where error.reason[case: \.replied]?.0.code != OSStatus(errAENoSuchObject): .failure(error)
+                            case (_, .success), (_, .failure):
+                                await deliver(
+                                    AEEventClass(kCoreEventClass), AEEventID(kAEQuitApplication),
+                                    quitting.map { saving in [(AEKeyword(keyAESaveOptions), NSAppleEventDescriptor(enumCode: saving))] } ?? [])
+                            }
+                        let refusal: AutomationError? =
+                            switch asked {
+                            case nil: kill(SIGKILL)
+                            case .success: nil
+                            case .failure where instance.process.hasExited: nil
+                            case .failure(let error) where error.reason[case: \.undelivered] == AppleEventStatus(OSStatus(procNotFound)): kill(SIGTERM)
+                            case .failure(let error) where mode == .asking && error.reason.is(\.notPermitted): instance.application.terminate() ? nil : AutomationError(.event(error))
+                            case .failure(let error): AutomationError(.event(error))
+                            }
+                        return refusal.map(Result.failure)
+                    })
+            }
+        }
+        return (try hold.value.get(), hold.released)
+    }
+
     func requireOpen() throws(AutomationError) {
         switch (closed || instance.process.hasExited, Task.isCancelled) {
         case (_, true): throw .init(.cancelled)
         case (true, false): throw .init(.system(.noSuchProcess))
         case (false, false): ()
-        }
-    }
-
-    private nonisolated func noticed(_ element: AXUIElement, _ name: NSAccessibility.Notification, _ fields: [NSAccessibility.NotificationUserInfoKey: Any]) {
-        switch name {
-        case .eventProcessed: _ = EventReceipt.decode(fields, from: getpid()).map(eventReceipts.yield)
-        default:
-            let named = [NSAccessibility.NotificationUserInfoKey.uiElements, .remoteApplicationElements].flatMap { key in (fields[key] as? [AnyObject])?.compactMap(AXUIElement.decode) ?? [] }
-            let cleared: Set<NSAccessibility.Notification> = menuVisibilityNotifications.contains(name) ? menuVisibilityNotifications : []
-            let arrived: ContinuousClock.Instant = .now
-            let changed: [(NoticeElement, (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant))] = (named.isEmpty ? [element] : named).map { changed in
-                (NoticeElement(retaining: changed), (names: [name], since: arrived))
-            }
-            let announcement: String? = (name == .announcementRequested ? (fields[.announcement] as? NSAttributedString)?.string ?? (fields[.announcement] as? String) : nil).flatMap { text in
-                text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
-            }
-            pendingNotifications.withLock { pending in pending.merge(changed) { held, arrived in (names: held.names.subtracting(cleared).union(arrived.names), since: arrived.since) } }
-            absorbing.yield(false)
-            switch announcement {
-            case let text?: announced.withLock { held in held.append((text, (fields[.priority] as? Int).flatMap(InstanceEvent.Change.Priority.level))) }
-            case nil: ()
-            }
-            notified[name]?.yield(())
-            updates.continuation.yield()
-        }
-    }
-
-    private func note(_ notice: Result<SessionRegistry.Notice, AutomationError>) async {
-        switch notice.map(\.notification) {
-        case .failure(let failure): send(.failure(failure))
-        case .success(.appUnresponsive):
-            updates.continuation.yield()
-            _ = await update(reconciling: false)
-        case .success(.appResponsive):
-            axWorkers.resetCircuit(for: instance.process.pid)
-            updates.continuation.yield()
-            _ = await update(reconciling: false)
-        case .success(.created), .success(.shown):
-            reconciliation.windowsChanged = true
-            absorbing.yield(false)
-            let untracked = notice[case: \.success]?.window.map { number in !open.values.contains { container in container.window == number } } ?? true
-            _ = untracked ? windowAppeared.yield(()) : nil
-            windowUpdates.continuation.yield()
-            updates.continuation.yield()
-        case .success(.destroyed), .success(.hidden):
-            reconciliation.windowsChanged = true
-            absorbing.yield(false)
-            windowUpdates.continuation.yield()
-            updates.continuation.yield()
-        case .success(.reordered):
-            reconciliation.reordered = true
-            windowUpdates.continuation.yield()
-        case .success(.moved), .success(.resized), .success(.levelChanged), .success(.addedToSpace), .success(.removedFromSpace), .success(.activeSpaceChanged), .success(.secureInputEnabled),
-            .success(.secureInputDisabled):
-            windowUpdates.continuation.yield()
         }
     }
 
@@ -254,6 +304,61 @@ extension ApplicationSession {
             removals.forEach { notification, answer in rejected[notification] = answer == .cannotComplete ? answer : nil }
             let routine: Set<AXError> = [.success, .cannotComplete, .notificationUnsupported, .notificationAlreadyRegistered, .notificationNotRegistered]
             (Array(additions) + Array(removals)).filter { _, answer in !routine.contains(answer) }.forEach { _, answer in send(.failure(AutomationError(answer, process: instance.process))) }
+        }
+    }
+
+    private nonisolated func noticed(_ element: AXUIElement, _ name: NSAccessibility.Notification, _ fields: [NSAccessibility.NotificationUserInfoKey: Any]) {
+        switch name {
+        case .eventProcessed: _ = EventReceipt.decode(fields, from: getpid()).map(eventReceipts.yield)
+        default:
+            let named = [NSAccessibility.NotificationUserInfoKey.uiElements, .remoteApplicationElements].flatMap { key in (fields[key] as? [AnyObject])?.compactMap(AXUIElement.decode) ?? [] }
+            let cleared: Set<NSAccessibility.Notification> = menuVisibilityNotifications.contains(name) ? menuVisibilityNotifications : []
+            let arrived: ContinuousClock.Instant = .now
+            let changed: [(NoticeElement, (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant))] = (named.isEmpty ? [element] : named).map { changed in
+                (NoticeElement(retaining: changed), (names: [name], since: arrived))
+            }
+            let announcement: String? = (name == .announcementRequested ? (fields[.announcement] as? NSAttributedString)?.string ?? (fields[.announcement] as? String) : nil).flatMap { text in
+                text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+            }
+            pendingNotifications.withLock { pending in pending.merge(changed) { held, arrived in (names: held.names.subtracting(cleared).union(arrived.names), since: arrived.since) } }
+            absorbing.yield(false)
+            switch announcement {
+            case let text?: announced.withLock { held in held.append((text, (fields[.priority] as? Int).flatMap(InstanceEvent.Change.Priority.level))) }
+            case nil: ()
+            }
+            notified[name]?.yield(())
+            updates.continuation.yield()
+        }
+    }
+
+    private func note(_ notice: Result<SessionRegistry.Notice, AutomationError>) async {
+        switch notice.map(\.notification) {
+        case .failure(let failure): send(.failure(failure))
+        case .success(.appUnresponsive):
+            updates.continuation.yield()
+            _ = await update(reconciling: false)
+        case .success(.appResponsive):
+            axWorkers.resetCircuit(for: instance.process.pid)
+            updates.continuation.yield()
+            _ = await update(reconciling: false)
+        case .success(.created), .success(.shown):
+            reconciliation.windowsChanged = true
+            absorbing.yield(false)
+            let untracked = notice[case: \.success]?.window.map { number in !open.values.contains { container in container.window == number } } ?? true
+            _ = untracked ? windowAppeared.yield(()) : nil
+            windowUpdates.continuation.yield()
+            updates.continuation.yield()
+        case .success(.destroyed), .success(.hidden):
+            reconciliation.windowsChanged = true
+            absorbing.yield(false)
+            windowUpdates.continuation.yield()
+            updates.continuation.yield()
+        case .success(.reordered):
+            reconciliation.reordered = true
+            windowUpdates.continuation.yield()
+        case .success(.moved), .success(.resized), .success(.levelChanged), .success(.addedToSpace), .success(.removedFromSpace), .success(.activeSpaceChanged), .success(.secureInputEnabled),
+            .success(.secureInputDisabled):
+            windowUpdates.continuation.yield()
         }
     }
 
@@ -335,7 +440,7 @@ extension ApplicationSession {
         return reconciliation.rows.map { row in row.described(by: placed[row.number] ?? [], blocked: blocking || quitSent) }
     }
 
-    // --- [STATE]
+    // --- [STATUS]
 
     private var reportedInputStall: Bool { state.running?.status[case: \.unresponsive]?.source == .windowServer }
 
@@ -571,114 +676,5 @@ extension ApplicationSession {
         let changed: Bool = assisted.map { assisted in assisted != (assistance == .manual) } ?? false
         assistance = assisted == true ? .manual : assistance
         return changed
-    }
-
-    // --- [QUIT]
-
-    public enum QuitMode: String, Decodable, Sendable {
-        case asking
-        case saving
-        case discarding
-        case forcing
-
-        var saveOptions: (quitting: OSType, closing: OSType?)? {
-            switch self {
-            case .asking: (OSType(kAEAsk), nil)
-            case .saving: (OSType(kAEYes), OSType(kAEYes))
-            case .discarding: (OSType(kAENo), OSType(kAENo))
-            case .forcing: nil
-            }
-        }
-    }
-
-    public func quit(_ mode: QuitMode) async throws(AutomationError) -> (state: InstanceState, released: AutomationError?) {
-        try requireOpen()
-        let options = mode.saveOptions
-        let scripted: Installation? = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in
-            try options.flatMap { _ in instance.bundleURL }.map { url throws(ApplicationError) in try Installation(at: url) }.flatMap { installation throws(ApplicationError) in
-                try installation.scriptable ? installation : nil
-            }
-        }
-        let commands: [ScriptingDictionary.Command] =
-            switch scripted {
-            case let scripted?: try await dictionaries.dictionary(of: scripted).commands
-            case nil: []
-            }
-        let accepts = { (eventClass: AEEventClass, eventID: AEEventID) in
-            commands.contains { command in command.eventClass == eventClass && command.eventID == eventID && command.parameters.contains { parameter in parameter.code == AEKeyword(keyAESaveOptions) }
-            }
-        }
-        let quitting: OSType? = accepts(AEEventClass(kCoreEventClass), AEEventID(kAEQuitApplication)) ? options?.quitting : nil
-        let closing: OSType? = quitting == nil && accepts(AEEventClass(kAECoreSuite), AEEventID(kAEClose)) ? options?.closing : nil
-        let pid = instance.process.pid
-        let excluding: @Sendable (NSRunningApplication) -> Bool = { application in application.processIdentifier == pid }
-        let hold = try await foregroundGrant.holding(excluding: excluding) { () async throws(AutomationError) -> InstanceState in
-            let stream = messages()
-            quitSent = true
-            defer { quitSent = false }
-            return switch (mode, open.values.first(where: \.prompting)) {
-            case (.asking, _?), (.saving, _?), (.discarding, _?): state
-            case (.forcing, _), (_, nil):
-                try await Task.race(
-                    { () async throws(AutomationError) -> InstanceState in
-                        let settled = await stream.reductions((state: InstanceState?.none, prompted: false)) { watch, message in
-                            (message.state, watch.prompted || message.event?.change.is(\.prompting) == true)
-                        }.first { watch in
-                            switch (watch.state, mode) {
-                            case (.exited(let termination), _): !termination.reportPending
-                            case (.failed, .forcing): false
-                            case (.failed, _): true
-                            case (.running, .asking), (.running, .saving), (.running, .discarding): watch.prompted
-                            case (.running, .forcing), (nil, _): false
-                            }
-                        }
-                        return switch settled?.state {
-                        case .failed(let failure) where mode != .forcing: throw failure
-                        case let state?: state
-                        case nil: await self.state
-                        }
-                    },
-                    until: { [instance, deadline = policy.messagingTimeout * 5] () async -> Result<InstanceState, AutomationError>? in
-                        let deliver = { (eventClass: AEEventClass, eventID: AEEventID, parameters: sending [(AEKeyword, NSAppleEventDescriptor)]) async -> Result<Void, ApplicationError> in
-                            let event = NSAppleEventDescriptor.event(class: eventClass, id: eventID, target: NSAppleEventDescriptor(processIdentifier: pid), parameters: parameters)
-                            do throws(ApplicationError) { return .success(try await NSAppleEventDescriptor.send(event, within: deadline, reading: { _ in })) } catch { return .failure(error) }
-                        }
-                        let kill = { (signal: Int32) -> AutomationError? in
-                            switch Result(catching: { () throws(ProcessError) in try instance.process.signal(signal) }) {
-                            case .success: nil
-                            case .failure(let error) where error.reason[case: \.system] == .noSuchProcess: nil
-                            case .failure(let error): AutomationError(.process(error))
-                            }
-                        }
-                        let closed: Result<Void, ApplicationError> =
-                            switch (closing, AppleEventValue.Ordinal.every.specifier(DescType(cDocument))) {
-                            case (let saving?, let every?):
-                                await deliver(
-                                    AEEventClass(kAECoreSuite), AEEventID(kAEClose), [(AEKeyword(keyDirectObject), every), (AEKeyword(keyAESaveOptions), NSAppleEventDescriptor(enumCode: saving))])
-                            case (nil, _), (_, nil): .success(())
-                            }
-                        let asked: Result<Void, ApplicationError>? =
-                            switch (mode, closed) {
-                            case (.forcing, _): nil
-                            case (_, .failure(let error)) where error.reason[case: \.replied]?.0.code != OSStatus(errAENoSuchObject): .failure(error)
-                            case (_, .success), (_, .failure):
-                                await deliver(
-                                    AEEventClass(kCoreEventClass), AEEventID(kAEQuitApplication),
-                                    quitting.map { saving in [(AEKeyword(keyAESaveOptions), NSAppleEventDescriptor(enumCode: saving))] } ?? [])
-                            }
-                        let refusal: AutomationError? =
-                            switch asked {
-                            case nil: kill(SIGKILL)
-                            case .success: nil
-                            case .failure where instance.process.hasExited: nil
-                            case .failure(let error) where error.reason[case: \.undelivered] == AppleEventStatus(OSStatus(procNotFound)): kill(SIGTERM)
-                            case .failure(let error) where mode == .asking && error.reason.is(\.notPermitted): instance.application.terminate() ? nil : AutomationError(.event(error))
-                            case .failure(let error): AutomationError(.event(error))
-                            }
-                        return refusal.map(Result.failure)
-                    })
-            }
-        }
-        return (try hold.value.get(), hold.released)
     }
 }

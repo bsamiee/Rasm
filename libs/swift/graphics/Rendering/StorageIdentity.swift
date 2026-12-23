@@ -1,18 +1,7 @@
 internal import IOSurface
 @unsafe @preconcurrency public import Metal
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-internal func storage(of resource: any MTLAllocation) -> any MTLAllocation {
-    switch resource as? any MTLTexture {
-    case let texture?:
-        switch texture.parent {
-        case let parent?: storage(of: parent)
-        case nil: texture.buffer ?? resource
-        }
-    case nil: (resource as? any MTLTensor)?.buffer ?? resource
-    }
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package enum StorageIdentity: Hashable {
     case allocation(ObjectIdentifier)
@@ -106,6 +95,19 @@ package enum StorageIdentity: Hashable {
 
     static func overlaps(_ source: [(Self, Region)], _ target: [(Self, Region)]) -> Bool {
         source.contains { left, leftRegion in target.contains { right, rightRegion in left == right && leftRegion.overlaps(rightRegion) } }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal func storage(of resource: any MTLAllocation) -> any MTLAllocation {
+    switch resource as? any MTLTexture {
+    case let texture?:
+        switch texture.parent {
+        case let parent?: storage(of: parent)
+        case nil: texture.buffer ?? resource
+        }
+    case nil: (resource as? any MTLTensor)?.buffer ?? resource
     }
 }
 

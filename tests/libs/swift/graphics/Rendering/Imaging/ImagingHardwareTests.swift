@@ -9,11 +9,9 @@ internal import Rendering
 internal import TestSupport
 internal import Testing
 
-// --- [SUITES] --------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.tags(.metal), .metal4, .serialized) struct ImagingHardwareTests {
-    // --- [TESTS]
-
     @Test(arguments: [false, true]) func featureProjectionAcrossPartialTiles(spatial: Bool) async throws {
         let device = try MetalDevice.current
         let renderer = try Renderer.shared(for: device)
@@ -162,6 +160,14 @@ internal import Testing
         queue.stopObservingPressure()
     }
 
+    private func makeTestPixelBuffer() throws -> sending CVPixelBuffer {
+        var pixelBuffer: CVPixelBuffer?
+        let attributes: [CFString: Any] = [kCVPixelBufferMetalCompatibilityKey: true, kCVPixelBufferIOSurfacePropertiesKey: [:] as [CFString: Any]]
+        let status = unsafe CVPixelBufferCreate(kCFAllocatorDefault, 16, 16, kCVPixelFormatType_32BGRA, attributes as CFDictionary, &pixelBuffer)
+        expectNoDifference(status, kCVReturnSuccess)
+        return try #require(pixelBuffer)
+    }
+
     @Test func stagesPaddedRowsAtAnOffsetWithoutTouchingAdjacentTexels() async throws {
         let device = try MetalDevice.current
         let queue = try ImagingQueue(device: device, depth: .double)
@@ -225,15 +231,5 @@ internal import Testing
         let surfaceTexture = try queue.makeTexture(from: surface, pixelFormat: .rgba16Float)
         expectNoDifference(surfaceTexture.width, 8)
         expectNoDifference(surfaceTexture.height, 8)
-    }
-
-    // --- [FIXTURES]
-
-    private func makeTestPixelBuffer() throws -> sending CVPixelBuffer {
-        var pixelBuffer: CVPixelBuffer?
-        let attributes: [CFString: Any] = [kCVPixelBufferMetalCompatibilityKey: true, kCVPixelBufferIOSurfacePropertiesKey: [:] as [CFString: Any]]
-        let status = unsafe CVPixelBufferCreate(kCFAllocatorDefault, 16, 16, kCVPixelFormatType_32BGRA, attributes as CFDictionary, &pixelBuffer)
-        expectNoDifference(status, kCVReturnSuccess)
-        return try #require(pixelBuffer)
     }
 }

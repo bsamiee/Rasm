@@ -40,8 +40,6 @@ public enum MetalSurfaceStatus: Equatable, Sendable {
     case unavailable(RenderingError)
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct SurfaceDisplayMetrics: Equatable, Hashable, Sendable {
     public let maximumFramesPerSecond: Int
     public let minimumRefreshInterval: TimeInterval
@@ -125,8 +123,6 @@ public struct SurfaceCapabilities: Equatable, Hashable, Sendable {
     @MainActor public init(device: any MTLDevice, screen: NSScreen?) { self.init(device: device, display: screen.map(SurfaceDisplayMetrics.init(screen:)) ?? .standard) }
 
     public var supportsInteractiveMetalSurface: Bool { supportsMetal4 }
-
-    // --- [RESOLUTION]
 
     public func resolvedPixels(for requested: PixelContract) -> PixelContract {
         let format: MTLPixelFormat = requested.drawablePixelFormat == .rgba32Float && !supports32BitFloatFiltering ? .rgba16Float : requested.drawablePixelFormat

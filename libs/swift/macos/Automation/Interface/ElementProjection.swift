@@ -11,7 +11,7 @@ internal import Processes
 internal import System
 public import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum InterfaceCondition: Sendable {
     case focused
@@ -37,6 +37,8 @@ public struct TextProjection<Value: Sendable>: Sendable {
     public static func bounds(of range: Range<Int>) -> Self where Value == CGRect { Self(.boundsForRange, range) }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension AXParameterizedAttribute where Parameter == Int {
     static var lineForIndex: AXParameterizedAttribute<Int, Int> {
         .init(.lineForIndex, encoding: Self.index, decoding: { raw in AttributeValue.decode(raw)?.integer.flatMap { line in Self.index(line).map { _ in line } } })
@@ -60,8 +62,6 @@ extension AXParameterizedAttribute where Parameter == Range<Int> {
 
     private static func range(_ span: Range<Int>) -> CFTypeRef? { span.lowerBound >= 0 && span.upperBound != NSNotFound ? AXValue.encode(CFRange(location: span.lowerBound, length: span.count)) : nil }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ApplicationSession {
     public func wait(for condition: InterfaceCondition, on reference: ElementReference, within deadline: Duration, clock: some Clock<Duration> = SuspendingClock()) async throws(AutomationError) {

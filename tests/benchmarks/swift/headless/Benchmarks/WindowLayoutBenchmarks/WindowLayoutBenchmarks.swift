@@ -6,7 +6,7 @@ internal import Foundation
 internal import Interface
 internal import Tagged
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private let displayBounds = CGRect(x: 0, y: 0, width: 3_840, height: 2_160)
 private let probes: [CGPoint] = (0..<32).map { index in
@@ -14,8 +14,6 @@ private let probes: [CGPoint] = (0..<32).map { index in
     return CGPoint(x: 40 + (displayBounds.width - 80) * turn.truncatingRemainder(dividingBy: 1), y: 40 + (displayBounds.height - 80) * (turn * 1.7).truncatingRemainder(dividingBy: 1))
 }
 private let frameTimes: [Double] = (1...240).map { frame in Double(frame) / 120 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func obstacles(_ count: Int) -> [CGRect] {
     (0..<count).map { index in

@@ -6,7 +6,7 @@ internal import Testing
 
 @testable internal import Hosting
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryDirectory) struct ProcessSamplerTests {
     let folder: URL

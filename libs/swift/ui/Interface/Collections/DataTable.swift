@@ -4,7 +4,7 @@ internal import Color
 public import Foundation
 public import SwiftUI
 
-// --- [CACHE] ---------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @MainActor private final class DataTableProjectionCache<Row: Identifiable & Sendable> where Row.ID: Sendable {
     enum DataKey: Equatable {
@@ -40,11 +40,7 @@ public import SwiftUI
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct DataTable<Row: Identifiable & Sendable, Columns: TableColumnContent<Row, KeyPathComparator<Row>>, Actions: View>: View where Row.ID: Sendable {
-    // --- [CONFIGURATION]
-
     private let rows: [Row]
     private let revision: AnyHashable?
     private let instanceToken = UUID()
@@ -95,8 +91,6 @@ public struct DataTable<Row: Identifiable & Sendable, Columns: TableColumnConten
             columnCustomization: columnCustomization, showsBulkSelection: showsBulkSelection, columns: columns
         ) { _ in EmptyView() }
     }
-
-    // --- [PRESENTATION]
 
     public var body: some View {
         let dataKey: DataTableProjectionCache<Row>.DataKey = revision.map(DataTableProjectionCache<Row>.DataKey.explicit) ?? .instance(instanceToken)
@@ -152,8 +146,6 @@ public struct DataTable<Row: Identifiable & Sendable, Columns: TableColumnConten
 }
 
 public struct ValidatedTableField<ID: Hashable, Value: Equatable>: View {
-    // --- [DRAFT]
-
     private struct Cell: Equatable {
         let id: ID
         let value: Value
@@ -184,8 +176,6 @@ public struct ValidatedTableField<ID: Hashable, Value: Equatable>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.effectiveColorSchemeContrast) private var contrast
 
-    private var cell: Cell? { field.value.map { Cell(id: field.id, value: $0) } }
-
     public init(_ title: Text, field: EditableField<ID, Value>, format: @escaping (Value) -> String, parse: @escaping (String) -> Value?, rule: FieldRule<Value>? = nil) {
         self.title = title
         self.field = field
@@ -194,7 +184,7 @@ public struct ValidatedTableField<ID: Hashable, Value: Equatable>: View {
         self.rule = rule
     }
 
-    // --- [PRESENTATION]
+    private var cell: Cell? { field.value.map { Cell(id: field.id, value: $0) } }
 
     public var body: some View {
         let live = cell
@@ -253,8 +243,6 @@ public struct ValidatedTableField<ID: Hashable, Value: Equatable>: View {
             isComposing = false
         }
     }
-
-    // --- [COMMIT]
 
     private func commit() {
         switch (draft, isEnabled, isComposing) {

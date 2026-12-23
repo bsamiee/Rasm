@@ -3,7 +3,7 @@ internal import EffectsLayout
 public import Rendering
 internal import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct LiquifyStroke: BitwiseCopyable, Equatable, Sendable {
     public let center: SIMD2<Float>
@@ -30,9 +30,9 @@ public struct LiquifyStroke: BitwiseCopyable, Equatable, Sendable {
     }
 }
 
-public enum FieldSimulation: Sendable {
-    // --- [CONFIGURATION]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
+public enum FieldSimulation: Sendable {
     public struct Fluid: Equatable, Sendable {
         public var damping: Float
         public var dissipation: Float
@@ -77,8 +77,6 @@ public enum FieldSimulation: Sendable {
             self.maximumSubsteps = maximumSubsteps
         }
     }
-
-    // --- [FLUID]
 
     public static func fluid(
         _ fluid: Fluid, deltaTime: Float, force: any MTLTexture, injection: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph,
@@ -143,8 +141,6 @@ public enum FieldSimulation: Sendable {
         return sequence(first: (0, Float(1))) { half, factor in (half + 1, 1 / (1 - squared * factor / (half == 0 ? 2 : 4))) }.lazy.prefix(halves)
     }
 
-    // --- [LIQUIFY]
-
     public static func liquify(_ strokes: [LiquifyStroke], source: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) {
         try destination.validateField(inputs: [source], device: graph.commandQueue.device)
         try RenderingError.require(strokes.allSatisfy(\.isValid), .parameters)
@@ -158,8 +154,6 @@ public enum FieldSimulation: Sendable {
         ]
         try EffectLibrary.encode(passes, into: &graph, retiring: field.seeds, preserving: [(displaced, held)])
     }
-
-    // --- [WAVE]
 
     public static func wave(
         _ wave: Wave, deltaTime: Float, initialElevation: any MTLTexture, forcing: any MTLTexture, gradient: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph,
@@ -189,8 +183,6 @@ public enum FieldSimulation: Sendable {
         let resolve = EffectLibrary.pass("field_wave_gradient", textures: [gradient, latest, mask], buffers: [.value(0.5 * wave.gradientStrength)])
         try EffectLibrary.encode([seed] + integrate + [resolve], into: &graph, retiring: field.seeds, preserving: preserve)
     }
-
-    // --- [STATE]
 
     private static func blocked(
         by coverage: Coverage?, image: (any MTLTexture)?, over source: any MTLTexture, in context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph

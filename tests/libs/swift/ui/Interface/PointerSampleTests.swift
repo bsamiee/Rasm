@@ -6,7 +6,7 @@ internal import Pointer
 internal import SwiftUI
 internal import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct PointerSampleTests {
     @Test func velocityFilterSmoothsResetsAcrossGapsAndRejectsNonFiniteInputs() {

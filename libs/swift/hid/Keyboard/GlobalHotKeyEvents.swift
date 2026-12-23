@@ -1,7 +1,7 @@
 internal import Algorithms
 internal import Synchronization
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 extension GlobalHotKey {
     public struct Events: AsyncSequence, Sendable {
@@ -77,16 +77,6 @@ extension GlobalHotKey {
             continuation.yield(event)
         }
 
-        func stop() {
-            switch open.take() {
-            case let active?:
-                active.forEach { enqueue(GlobalHotKeyEvent(shortcut: $0, kind: .cancelled)) }
-                exchange(&registrations, with: []).forEach { $0.cancel() }
-                continuation.finish()
-            case nil: ()
-            }
-        }
-
         func consume(_ event: GlobalHotKeyEvent) -> GlobalHotKeyEvent {
             outstanding -= 1
             return event
@@ -98,6 +88,16 @@ extension GlobalHotKey {
             return switch Task.isCancelled ? nil : failure {
             case let error?: throw error
             case nil: nil
+            }
+        }
+
+        func stop() {
+            switch open.take() {
+            case let active?:
+                active.forEach { enqueue(GlobalHotKeyEvent(shortcut: $0, kind: .cancelled)) }
+                exchange(&registrations, with: []).forEach { $0.cancel() }
+                continuation.finish()
+            case nil: ()
             }
         }
     }

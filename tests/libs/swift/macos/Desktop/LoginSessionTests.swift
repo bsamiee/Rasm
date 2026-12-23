@@ -3,7 +3,7 @@ internal import Desktop
 internal import Synchronization
 internal import Testing
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private let availabilityCases: [(onConsole: Bool, locked: Bool, asleep: Bool, expected: LoginSession.Availability)] = [
     (false, false, false, .notOnConsole), (false, true, false, .notOnConsole), (false, false, true, .notOnConsole), (false, true, true, .notOnConsole), (true, true, false, .screenLocked),

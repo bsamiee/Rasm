@@ -2,11 +2,9 @@ internal import Accessibility
 public import Foundation
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct Notice: Sendable {
-    // --- [SEVERITY]
-
     public enum Severity: Hashable, CaseIterable, Sendable {
         case information
         case success
@@ -22,8 +20,6 @@ public struct Notice: Sendable {
             }
         }
     }
-
-    // --- [LIFETIME]
 
     public enum Lifetime: Equatable, Sendable {
         case automatic
@@ -42,8 +38,6 @@ public struct Notice: Sendable {
             }
         }
     }
-
-    // --- [CONTENT]
 
     fileprivate let title: LocalizedStringResource
     fileprivate let message: LocalizedStringResource?
@@ -81,30 +75,6 @@ public struct NoticeMetrics: Equatable, Hashable, Sendable {
         self.slideOffset = slideOffset.isFinite && slideOffset >= 0 ? slideOffset : MotionScale.defaultSlideFadeOffset
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var noticeMetrics: NoticeMetrics = .standard }
-
-extension OverlayController {
-    @discardableResult public func presentNotice(
-        _ notice: Notice, replacing previous: OverlayHandle<Void>? = nil, lane: OverlayLane = .toast, lifetime: Notice.Lifetime = .automatic, announces: Bool = true, metrics: NoticeMetrics? = nil
-    ) -> OverlayHandle<Void> {
-        let defaults = metrics ?? .standard
-        let timeout: Duration? =
-            switch (lifetime, notice.severity, notice.details, notice.progress, notice.action) {
-            case (.after(let duration), _, _, _, _): duration
-            case (.automatic, .information, nil, nil, nil), (.automatic, .success, nil, nil, nil): defaults.automaticTimeout
-            case (.automatic, _, _, _, _), (.persistent, _, _, _, _): nil
-            }
-        let descriptor = OverlayDescriptor<Void>(
-            lane: lane, priority: notice.severity.traits.priority, timeout: timeout, transition: .slide(edge: .bottom, offset: defaults.slideOffset),
-            announcement: announces ? notice.announcement : nil)
-        return present(descriptor, replacing: previous) { NoticeOverlayContainer(notice: notice, maxWidth: metrics?.overlayMaxWidth) }
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct NoticeBanner: View {
     fileprivate enum Presentation {
@@ -196,4 +166,26 @@ private struct NoticeOverlayContainer: View {
     @Environment(\.noticeMetrics) private var metrics
 
     var body: some View { NoticeBanner(notice: notice, presentation: .overlay).frame(maxWidth: maxWidth ?? metrics.overlayMaxWidth).padding(theme.spacing.contentPadding) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var noticeMetrics: NoticeMetrics = .standard }
+
+extension OverlayController {
+    @discardableResult public func presentNotice(
+        _ notice: Notice, replacing previous: OverlayHandle<Void>? = nil, lane: OverlayLane = .toast, lifetime: Notice.Lifetime = .automatic, announces: Bool = true, metrics: NoticeMetrics? = nil
+    ) -> OverlayHandle<Void> {
+        let defaults = metrics ?? .standard
+        let timeout: Duration? =
+            switch (lifetime, notice.severity, notice.details, notice.progress, notice.action) {
+            case (.after(let duration), _, _, _, _): duration
+            case (.automatic, .information, nil, nil, nil), (.automatic, .success, nil, nil, nil): defaults.automaticTimeout
+            case (.automatic, _, _, _, _), (.persistent, _, _, _, _): nil
+            }
+        let descriptor = OverlayDescriptor<Void>(
+            lane: lane, priority: notice.severity.traits.priority, timeout: timeout, transition: .slide(edge: .bottom, offset: defaults.slideOffset),
+            announcement: announces ? notice.announcement : nil)
+        return present(descriptor, replacing: previous) { NoticeOverlayContainer(notice: notice, maxWidth: metrics?.overlayMaxWidth) }
+    }
 }

@@ -4,7 +4,7 @@ public import Encoding
 internal import OrderedCollections
 internal import notify
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @DomainError(UInt32.self, domain: "com.apple.notify") public struct NotifyStatus {
     public var name: String {
@@ -26,10 +26,19 @@ internal import notify
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public struct DarwinNotification: ~Copyable, Sendable {
-    // --- [REGISTRATION]
+    private final class Subscription: Sendable {
+        private let token: Int32
+
+        init(name: String, queue: DispatchQueue, delivery: AsyncStream<Void>.Continuation) throws(NotifyStatus) {
+            try DarwinNotification.validate(name)
+            var registered: Int32 = NOTIFY_TOKEN_INVALID
+            try DarwinNotification.check(unsafe notify_register_dispatch(name, &registered, queue) { _ in delivery.yield() })
+            token = registered
+        }
+
+        deinit { _ = notify_cancel(token) }
+    }
 
     public let name: String
     private var token: Int32?
@@ -43,9 +52,17 @@ public struct DarwinNotification: ~Copyable, Sendable {
         }
     }
 
-    // --- [STATE]
-
     private static func mapNotify(_ name: String) -> (NotifyStatus) -> HostError.Reason { { status in .notify(.notification(name), status) } }
+
+    private static func check(_ status: UInt32) throws(NotifyStatus) {
+        let outcome: Result<Void, NotifyStatus> = status == UInt32(NOTIFY_STATUS_OK) ? .success(()) : .failure(NotifyStatus(status))
+        try outcome.get()
+    }
+
+    private static func validate(_ name: String) throws(NotifyStatus) {
+        let outcome: Result<Void, NotifyStatus> = !name.utf8.contains(0) ? .success(()) : .failure(NotifyStatus(UInt32(NOTIFY_STATUS_INVALID_NAME)))
+        try outcome.get()
+    }
 
     public var state: UInt64 {
         get throws(HostError) {
@@ -78,16 +95,6 @@ public struct DarwinNotification: ~Copyable, Sendable {
         try outcome.get()
     }
 
-    private static func check(_ status: UInt32) throws(NotifyStatus) {
-        let outcome: Result<Void, NotifyStatus> = status == UInt32(NOTIFY_STATUS_OK) ? .success(()) : .failure(NotifyStatus(status))
-        try outcome.get()
-    }
-
-    private static func validate(_ name: String) throws(NotifyStatus) {
-        let outcome: Result<Void, NotifyStatus> = !name.utf8.contains(0) ? .success(()) : .failure(NotifyStatus(UInt32(NOTIFY_STATUS_INVALID_NAME)))
-        try outcome.get()
-    }
-
     private static func register(_ name: String) throws(NotifyStatus) -> Int32 {
         try validate(name)
         var token: Int32 = NOTIFY_TOKEN_INVALID
@@ -100,8 +107,6 @@ public struct DarwinNotification: ~Copyable, Sendable {
         try check(unsafe notify_get_state(token, &state))
         return state
     }
-
-    // --- [DELIVERY]
 
     public func post() throws(HostError) {
         try Self.validatePostPermission(name: name, euid: geteuid())
@@ -136,18 +141,5 @@ public struct DarwinNotification: ~Copyable, Sendable {
             delivery.onTermination = { _ in withExtendedLifetime(registrations) {} }
         }
         return wakes
-    }
-
-    private final class Subscription: Sendable {
-        private let token: Int32
-
-        init(name: String, queue: DispatchQueue, delivery: AsyncStream<Void>.Continuation) throws(NotifyStatus) {
-            try DarwinNotification.validate(name)
-            var registered: Int32 = NOTIFY_TOKEN_INVALID
-            try DarwinNotification.check(unsafe notify_register_dispatch(name, &registered, queue) { _ in delivery.yield() })
-            token = registered
-        }
-
-        deinit { _ = notify_cancel(token) }
     }
 }

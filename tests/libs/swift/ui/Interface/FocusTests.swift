@@ -5,7 +5,7 @@ internal import Interface
 internal import SwiftUI
 internal import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct FocusTests {
     @Test func focusModalityStateTransitionsAndCasePaths() {
@@ -79,32 +79,6 @@ struct FocusTests {
         expectNoDifference(FocusTrap.nextTarget(in: ["a", "b", "c"], current: "b", backward: false), "c")
     }
 
-    @Test func rovingFocus1DAnd2DRespectsBoundariesAndLayoutDirection() {
-        expectNoDifference(RovingFocus.step(in: [1, 2, 3], current: 3, offset: 1, boundary: .clamp), 3)
-        expectNoDifference(RovingFocus.step(in: [1, 2, 3], current: 3, offset: 1, boundary: .wrap), 1)
-        expectNoDifference(RovingFocus.step(in: [1, 2, 3], current: 1, offset: -1, boundary: .wrap), 3)
-
-        let rows = [["a1", "a2", "a3"], ["b1", "b2"], ["c1", "c2", "c3"]]
-        expectNoDifference(RovingFocus.step2D(in: rows, current: "a3", delta: .down, boundary: .clamp), "b2")
-        expectNoDifference(RovingFocus.step2D(in: rows, current: "b2", delta: .down, boundary: .clamp), "c2")
-        expectNoDifference(RovingFocus.step2D(in: rows, current: "a1", delta: .up, boundary: .wrap), "c1")
-        expectNoDifference(RovingFocus.step2D(in: rows, current: "a1", delta: .right, layoutDirection: .leftToRight), "a2")
-        expectNoDifference(RovingFocus.step2D(in: rows, current: "a2", delta: .right, layoutDirection: .rightToLeft), "a1")
-        expectNoDifference(RovingFocus.step2D(in: rows, current: "b1", delta: .home), "a1")
-        expectNoDifference(RovingFocus.step2D(in: rows, current: "b1", delta: .end), "c3")
-    }
-
-    @Test func rovingFocusSpatialNearestSelectsAlignedNeighbor() {
-        let items: [(id: String, frame: CGRect)] = [
-            ("origin", CGRect(x: 0, y: 0, width: 40, height: 40)), ("alignedRight", CGRect(x: 60, y: 0, width: 40, height: 40)), ("diagonalFar", CGRect(x: 60, y: 80, width: 40, height: 40)),
-            ("below", CGRect(x: 0, y: 60, width: 40, height: 40))
-        ]
-        expectNoDifference(RovingFocus.nearest(from: "origin", direction: .right, in: items), "alignedRight")
-        expectNoDifference(RovingFocus.nearest(from: "origin", direction: .down, in: items), "below")
-        expectNoDifference(RovingFocus.nearest(from: "origin", direction: .left, in: items, layoutDirection: .rightToLeft), "alignedRight")
-        expectNoDifference(RovingFocus.nearest(from: "origin", direction: .left, in: items, layoutDirection: .leftToRight), nil)
-    }
-
     @MainActor @Test func focusTrapContainsResponderAndStepsWithinSubtree() {
         @MainActor final class KeyView: NSView {
             override var acceptsFirstResponder: Bool { true }
@@ -133,5 +107,31 @@ struct FocusTests {
         #expect(FocusTrap.nextTarget(in: views, current: outside, backward: false) === first)
         #expect(FocusTrap.nextTarget(in: views, current: first, backward: true) === second)
         #expect(FocusTrap.nextTarget(in: views, current: second, backward: false) === first)
+    }
+
+    @Test func rovingFocus1DAnd2DRespectsBoundariesAndLayoutDirection() {
+        expectNoDifference(RovingFocus.step(in: [1, 2, 3], current: 3, offset: 1, boundary: .clamp), 3)
+        expectNoDifference(RovingFocus.step(in: [1, 2, 3], current: 3, offset: 1, boundary: .wrap), 1)
+        expectNoDifference(RovingFocus.step(in: [1, 2, 3], current: 1, offset: -1, boundary: .wrap), 3)
+
+        let rows = [["a1", "a2", "a3"], ["b1", "b2"], ["c1", "c2", "c3"]]
+        expectNoDifference(RovingFocus.step2D(in: rows, current: "a3", delta: .down, boundary: .clamp), "b2")
+        expectNoDifference(RovingFocus.step2D(in: rows, current: "b2", delta: .down, boundary: .clamp), "c2")
+        expectNoDifference(RovingFocus.step2D(in: rows, current: "a1", delta: .up, boundary: .wrap), "c1")
+        expectNoDifference(RovingFocus.step2D(in: rows, current: "a1", delta: .right, layoutDirection: .leftToRight), "a2")
+        expectNoDifference(RovingFocus.step2D(in: rows, current: "a2", delta: .right, layoutDirection: .rightToLeft), "a1")
+        expectNoDifference(RovingFocus.step2D(in: rows, current: "b1", delta: .home), "a1")
+        expectNoDifference(RovingFocus.step2D(in: rows, current: "b1", delta: .end), "c3")
+    }
+
+    @Test func rovingFocusSpatialNearestSelectsAlignedNeighbor() {
+        let items: [(id: String, frame: CGRect)] = [
+            ("origin", CGRect(x: 0, y: 0, width: 40, height: 40)), ("alignedRight", CGRect(x: 60, y: 0, width: 40, height: 40)), ("diagonalFar", CGRect(x: 60, y: 80, width: 40, height: 40)),
+            ("below", CGRect(x: 0, y: 60, width: 40, height: 40))
+        ]
+        expectNoDifference(RovingFocus.nearest(from: "origin", direction: .right, in: items), "alignedRight")
+        expectNoDifference(RovingFocus.nearest(from: "origin", direction: .down, in: items), "below")
+        expectNoDifference(RovingFocus.nearest(from: "origin", direction: .left, in: items, layoutDirection: .rightToLeft), "alignedRight")
+        expectNoDifference(RovingFocus.nearest(from: "origin", direction: .left, in: items, layoutDirection: .leftToRight), nil)
     }
 }

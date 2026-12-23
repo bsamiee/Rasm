@@ -6,6 +6,8 @@ internal import ShadingLayout
 enum ImageGPU {
     static let origin = Pass.Argument.value(GridOrigin())
 
+    // --- [TEXTURES]
+
     static func surface(_ reference: any MTLTexture, width: Int? = nil, height: Int? = nil, format: MTLPixelFormat = .rgba32Float) throws(RenderingError) -> any MTLTexture {
         try texture(on: reference.device, width: width ?? reference.width, height: height ?? reference.height, format: format, storage: .private, usage: [.shaderRead, .shaderWrite])
     }
@@ -46,6 +48,8 @@ enum ImageGPU {
         return try device.texture(descriptor)
     }
 
+    // --- [VALIDATION]
+
     static func match(_ inputs: [any MTLTexture], _ target: any MTLTexture, sampling tables: [any MTLTexture] = [], type: MTLTextureType = .type2D) throws(RenderingError) {
         try requireMatchingExtent(inputs, target, sampling: tables, type: type)
         try requireDisjoint(inputs + tables, from: target)
@@ -64,6 +68,8 @@ enum ImageGPU {
     static func requireDisjoint(_ inputs: [any MTLTexture], from target: any MTLTexture) throws(RenderingError) {
         try RenderingError.require(!inputs.contains { StorageIdentity.overlaps($0, target) }, .disjointStorage)
     }
+
+    // --- [KERNELS]
 
     static func attach<T>(_ parameters: T, _ resources: [(WritableKeyPath<T, TextureTableHandle>, (any MTLTexture)?)]) -> T {
         var record = parameters

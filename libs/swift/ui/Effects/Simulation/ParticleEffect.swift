@@ -8,7 +8,7 @@ public import Rendering
 internal import ShadingLayout
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ParticleEffect: DrawnEffect {
     public struct Dynamics: Equatable, Sendable {
@@ -246,8 +246,6 @@ public enum ParticleEffect: DrawnEffect {
         primaryColor: Color = Color(.sRGBLinear, red: 1, green: 0.46, blue: 0.09), secondaryColor: Color = Color(.sRGBLinear, red: 0.16, green: 0.52, blue: 1), depth: Double = 2.6,
         variation: Double = 0.85, focus: Double = 1, defocus: Double = 0.018, fringe: Double = 0.05)
 
-    // --- [SURFACE]
-
     private static let stepFunction = "particle_step"
     private static let pointsFunction = "particle_points"
     private static let neighborsFunction = "particle_neighbors"
@@ -267,6 +265,8 @@ public enum ParticleEffect: DrawnEffect {
         case .bokehParticles(_, _, _, _, _, _, _, let primary, let secondary, _, _, _, _, _): [primary, secondary]
         }
     }
+
+    // --- [DRAWING]
 
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         switch self {
@@ -309,7 +309,7 @@ public enum ParticleEffect: DrawnEffect {
         }
     }
 
-    // --- [SIMULATION]
+    // --- [ENCODING]
 
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph

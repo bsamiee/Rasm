@@ -6,7 +6,7 @@ internal import Testing
 
 @testable import Interface
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @Test(arguments: [(DrawerExtent.points(120), CGFloat(120)), (.points(500), 400), (.fraction(0.25), 100)]) func resolvesDrawerExtentWithinLimit(extent: DrawerExtent, expected: CGFloat) {
     expectNoDifference(extent.resolve(in: 400), expected)
@@ -49,6 +49,21 @@ internal import Testing
         #expect(velocity < 0)
     case .dismiss: Issue.record("Expected snap when dismissal is unavailable")
     }
+}
+
+@Test func drawerStopsHandlesZeroLimitAndNearestPredicateFiltering() {
+    let empty = DrawerStops([.points(120), .points(240)], selection: .points(120), limit: 0, allowsDismissal: true)
+    expectNoDifference(empty.limit, 0)
+    expectNoDifference(empty.gripDepth, 0)
+    #expect(!empty.canResize)
+
+    let stops = DrawerStops([.points(100), .points(200), .points(300)], selection: .points(200), limit: 424, allowsDismissal: true)
+    let nextLarger = stops.nearest(to: stops.selected.extent) { extent in extent > stops.selected.extent }
+    let nextSmaller = stops.nearest(to: stops.selected.extent) { extent in extent < stops.selected.extent }
+    let nothingBeyondMax = stops.nearest(to: stops.maximum) { extent in extent > stops.maximum }
+    expectNoDifference(nextLarger, .points(300))
+    expectNoDifference(nextSmaller, .points(100))
+    expectNoDifference(nothingBeyondMax, nil)
 }
 
 @Test func drawerScrollHandoffOnlyBeginsOutwardDragAtBoundary() {
@@ -116,19 +131,4 @@ internal import Testing
     let cancelled = try #require(
         handoff.evaluateWheel(sample: WheelSample(delta: 0, isPrecise: true, phase: .cancelled, timestamp: 2.02), sequence: cancelledStart.sequence, outwardOffset: 15, sign: 1))
     expectNoDifference(cancelled.step, .cancel)
-}
-
-@Test func drawerStopsHandlesZeroLimitAndNearestPredicateFiltering() {
-    let empty = DrawerStops([.points(120), .points(240)], selection: .points(120), limit: 0, allowsDismissal: true)
-    expectNoDifference(empty.limit, 0)
-    expectNoDifference(empty.gripDepth, 0)
-    #expect(!empty.canResize)
-
-    let stops = DrawerStops([.points(100), .points(200), .points(300)], selection: .points(200), limit: 424, allowsDismissal: true)
-    let nextLarger = stops.nearest(to: stops.selected.extent) { extent in extent > stops.selected.extent }
-    let nextSmaller = stops.nearest(to: stops.selected.extent) { extent in extent < stops.selected.extent }
-    let nothingBeyondMax = stops.nearest(to: stops.maximum) { extent in extent > stops.maximum }
-    expectNoDifference(nextLarger, .points(300))
-    expectNoDifference(nextSmaller, .points(100))
-    expectNoDifference(nothingBeyondMax, nil)
 }

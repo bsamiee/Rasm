@@ -36,9 +36,41 @@ public enum RovingDelta: Equatable, Hashable, Sendable {
     }
 }
 
+private struct RovingMoveModifier: ViewModifier {
+    let axes: Axis.Set
+    let perform: @MainActor (RovingDelta) -> Bool
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    func body(content: Content) -> some View {
+        content.onKeyPress(keys: RovingDelta.keys, phases: [.down, .repeat]) { press in
+            let allowed = isEnabled && press.modifiers.isDisjoint(with: [.command, .control, .option])
+            let delta = allowed ? RovingDelta.movement(for: press.key, axes: axes, layoutDirection: layoutDirection) : nil
+            return delta.map(perform) == true ? .handled : .ignored
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum RovingFocus: Sendable {
+    private static func index(advancing index: Int, count: Int, by offset: Int, boundary: RovingBoundary) -> Int {
+        let lower = -index
+        let upper = count - index - 1
+        let displacement =
+            switch boundary {
+            case .clamp: min(max(offset, lower), upper)
+            case .wrap:
+                switch offset % count {
+                case let remainder where remainder < lower: remainder + count
+                case let remainder where remainder > upper: remainder - count
+                case let remainder: remainder
+                }
+            }
+        return index + displacement
+    }
+
     // --- [ONE_DIMENSIONAL]
 
     public static func step<ID: Equatable>(in eligible: [ID], current: ID?, offset: Int, boundary: RovingBoundary = .clamp) -> ID? {
@@ -60,22 +92,6 @@ public enum RovingFocus: Sendable {
         }
     }
 
-    private static func index(advancing index: Int, count: Int, by offset: Int, boundary: RovingBoundary) -> Int {
-        let lower = -index
-        let upper = count - index - 1
-        let displacement =
-            switch boundary {
-            case .clamp: min(max(offset, lower), upper)
-            case .wrap:
-                switch offset % count {
-                case let remainder where remainder < lower: remainder + count
-                case let remainder where remainder > upper: remainder - count
-                case let remainder: remainder
-                }
-            }
-        return index + displacement
-    }
-
     // --- [TWO_DIMENSIONAL]
 
     public static func step2D<ID: Equatable>(in rows: [[ID]], current: ID?, delta: RovingDelta, boundary: RovingBoundary = .clamp, layoutDirection: LayoutDirection = .leftToRight) -> ID? {
@@ -92,6 +108,15 @@ public enum RovingFocus: Sendable {
         case (let position?, .pageUp(let count)): verticalStep(in: nonEmptyRows, from: position, rowDelta: -max(1, count), boundary: boundary)
         case (let position?, .pageDown(let count)): verticalStep(in: nonEmptyRows, from: position, rowDelta: max(1, count), boundary: boundary)
         }
+    }
+
+    private static func coordinates<ID: Equatable>(of target: ID, in rows: [[ID]]) -> (row: Int, column: Int)? {
+        rows.enumerated().firstNonNil { rowIndex, row in row.firstIndex(of: target).map { columnIndex in (rowIndex, columnIndex) } }
+    }
+
+    private static func verticalStep<ID>(in rows: [[ID]], from location: (row: Int, column: Int), rowDelta: Int, boundary: RovingBoundary) -> ID {
+        let row = rows[index(advancing: location.row, count: rows.count, by: rowDelta, boundary: boundary)]
+        return row[min(location.column, row.count - 1)]
     }
 
     public static func nearest<ID: Equatable>(from current: ID?, direction: MoveCommandDirection, in items: [(id: ID, frame: CGRect)], layoutDirection: LayoutDirection = .leftToRight) -> ID? {
@@ -118,37 +143,10 @@ public enum RovingFocus: Sendable {
             }.min { first, second in first.score < second.score }?.id
         }
     }
-
-    private static func coordinates<ID: Equatable>(of target: ID, in rows: [[ID]]) -> (row: Int, column: Int)? {
-        rows.enumerated().firstNonNil { rowIndex, row in row.firstIndex(of: target).map { columnIndex in (rowIndex, columnIndex) } }
-    }
-
-    private static func verticalStep<ID>(in rows: [[ID]], from location: (row: Int, column: Int), rowDelta: Int, boundary: RovingBoundary) -> ID {
-        let row = rows[index(advancing: location.row, count: rows.count, by: rowDelta, boundary: boundary)]
-        return row[min(location.column, row.count - 1)]
-    }
 }
 
 extension View {
     public func onRovingMoveCommand(axes: Axis.Set = [.vertical, .horizontal], perform: @escaping @MainActor (RovingDelta) -> Bool) -> some View {
         modifier(RovingMoveModifier(axes: axes, perform: perform))
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-private struct RovingMoveModifier: ViewModifier {
-    let axes: Axis.Set
-    let perform: @MainActor (RovingDelta) -> Bool
-
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.layoutDirection) private var layoutDirection
-
-    func body(content: Content) -> some View {
-        content.onKeyPress(keys: RovingDelta.keys, phases: [.down, .repeat]) { press in
-            let allowed = isEnabled && press.modifiers.isDisjoint(with: [.command, .control, .option])
-            let delta = allowed ? RovingDelta.movement(for: press.key, axes: axes, layoutDirection: layoutDirection) : nil
-            return delta.map(perform) == true ? .handled : .ignored
-        }
     }
 }

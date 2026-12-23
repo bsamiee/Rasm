@@ -5,7 +5,7 @@ internal import Interface
 internal import SwiftUI
 internal import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct SelectionTests {
     @Test func interactionStateVisualPhaseExhaustivePrecedenceAndCasePaths() {

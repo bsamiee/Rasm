@@ -12,6 +12,48 @@ public import ServiceLifecycle
 internal import System
 public import UnixSignals
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@MainActor private final class Delegate: NSObject, NSApplicationDelegate {
+    private enum State {
+        case running
+        case waitingForServices
+        case readyToTerminate
+    }
+
+    private let requests = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    private let launch: @MainActor (Delegate) async -> Void
+    private var state = State.running
+
+    init(launch: @escaping @MainActor (Delegate) async -> Void) { self.launch = launch }
+
+    var quitting: AsyncStream<Void> { requests.stream }
+
+    func applicationDidFinishLaunching(_: Notification) { Task { await launch(self) } }
+
+    func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
+        switch state {
+        case .running:
+            state = .waitingForServices
+            requests.continuation.yield()
+            return .terminateLater
+        case .waitingForServices: return .terminateLater
+        case .readyToTerminate: return .terminateNow
+        }
+    }
+
+    func finish(in application: NSApplication) {
+        requests.continuation.finish()
+        let complete: (() -> Void)? =
+            switch exchange(&state, with: .readyToTerminate) {
+            case .running: { application.terminate(nil) }
+            case .waitingForServices: { application.reply(toApplicationShouldTerminate: true) }
+            case .readyToTerminate: nil
+            }
+        complete?()
+    }
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 @MainActor public enum AppLifecycle {
@@ -113,15 +155,8 @@ public import UnixSignals
             maximumShutdownDuration: maximumShutdownDuration, quitting: nil, services)
     }
 
-    private static func installTelemetry(observability: Observability, scopes: [Any.Type]) throws(HostingError) -> (telemetry: any Service, watchdog: WatchdogConfiguration)? {
-        switch observability {
-        case .process where processObservabilityInstalled: throw HostingError(.observabilityInstalled)
-        case .process(let logRetention, let logging, let watchdog):
-            processObservabilityInstalled = true
-            let telemetry = Telemetry.bootstrap(scopes: scopes, identity: .current, logRetention: logRetention, logging: logging)
-            return (telemetry, watchdog)
-        case .inherited: return nil
-        }
+    private static func disclaim(_ required: Bool) throws(HostingError) {
+        try HostingError.catching(as: HostingError.Reason.system) { () throws(Errno) in try (required ? ProcessResponsibility.disclaim : nil)?() }
     }
 
     private static func host(
@@ -159,8 +194,15 @@ public import UnixSignals
         try await HostingError.catching { try await InstrumentationContext.withValue(context) { try await ServiceGroup(configuration: configuration).run() } }
     }
 
-    private static func disclaim(_ required: Bool) throws(HostingError) {
-        try HostingError.catching(as: HostingError.Reason.system) { () throws(Errno) in try (required ? ProcessResponsibility.disclaim : nil)?() }
+    private static func installTelemetry(observability: Observability, scopes: [Any.Type]) throws(HostingError) -> (telemetry: any Service, watchdog: WatchdogConfiguration)? {
+        switch observability {
+        case .process where processObservabilityInstalled: throw HostingError(.observabilityInstalled)
+        case .process(let logRetention, let logging, let watchdog):
+            processObservabilityInstalled = true
+            let telemetry = Telemetry.bootstrap(scopes: scopes, identity: .current, logRetention: logRetention, logging: logging)
+            return (telemetry, watchdog)
+        case .inherited: return nil
+        }
     }
 
     private static func register(_ services: [LaunchdService], to logger: Logger) async throws(HostingError) {
@@ -210,45 +252,5 @@ public import UnixSignals
             }
         }
         defaults.set(scan.scannedAt, forKey: CrashReportMonitor.sinceKey)
-    }
-}
-
-@MainActor private final class Delegate: NSObject, NSApplicationDelegate {
-    private enum State {
-        case running
-        case waitingForServices
-        case readyToTerminate
-    }
-
-    private let requests = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    private let launch: @MainActor (Delegate) async -> Void
-    private var state = State.running
-
-    init(launch: @escaping @MainActor (Delegate) async -> Void) { self.launch = launch }
-
-    var quitting: AsyncStream<Void> { requests.stream }
-
-    func applicationDidFinishLaunching(_: Notification) { Task { await launch(self) } }
-
-    func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
-        switch state {
-        case .running:
-            state = .waitingForServices
-            requests.continuation.yield()
-            return .terminateLater
-        case .waitingForServices: return .terminateLater
-        case .readyToTerminate: return .terminateNow
-        }
-    }
-
-    func finish(in application: NSApplication) {
-        requests.continuation.finish()
-        let complete: (() -> Void)? =
-            switch exchange(&state, with: .readyToTerminate) {
-            case .running: { application.terminate(nil) }
-            case .waitingForServices: { application.reply(toApplicationShouldTerminate: true) }
-            case .readyToTerminate: nil
-            }
-        complete?()
     }
 }

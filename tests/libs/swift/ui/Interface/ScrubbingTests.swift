@@ -3,7 +3,7 @@ internal import Interface
 internal import SwiftUI
 internal import Testing
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct ScrubbingTests {
     @Test func numericScaleValidatesBoundsDetentsSnappingAndTicks() throws {

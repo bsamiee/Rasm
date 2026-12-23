@@ -8,11 +8,9 @@ package import Desktop
 internal import Encoding
 internal import Synchronization
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package final class MenuBarClearanceMonitor: Sendable {
-    // --- [PROPERTIES]
-
     private struct Geometry: Sendable {
         let id: CGDirectDisplayID
         let bar: CGRect
@@ -26,8 +24,6 @@ package final class MenuBarClearanceMonitor: Sendable {
     private let latest = Mutex<[MenuBarClearance]?>(nil)
     private let samples = Broadcast<Result<[MenuBarClearance], WindowServerError>>()
 
-    // --- [INITIALIZATION]
-
     package init(connection: ServerConnection, messagingTimeout: Duration = .milliseconds(250), settlingInterval: Duration = .milliseconds(50), maximumStatusWindowWidthFraction: Double = 0.5) {
         self.connection = connection
         workers = ProcessAXWorkerPool(connectionID: connection.sharedConnectionID, policy: AXWorkerPolicy(messagingTimeout: max(.milliseconds(1), messagingTimeout)))
@@ -36,8 +32,6 @@ package final class MenuBarClearanceMonitor: Sendable {
     }
 
     deinit { workers.shutdown() }
-
-    // --- [SAMPLING]
 
     package var clearances: [MenuBarClearance] { latest.withLock { $0 ?? [] } }
 
@@ -62,16 +56,6 @@ package final class MenuBarClearanceMonitor: Sendable {
         let sampled = clearance(in: Geometry(id: displayID, bar: bar, notch: notch), occupied: occupied)
         publish { current in (current.filter { area in area.displayID != displayID } + [sampled]).sorted { first, second in first.displayID < second.displayID } }
         return sampled
-    }
-
-    private func publish(_ update: ([MenuBarClearance]) -> [MenuBarClearance]) {
-        latest.withLock { current in
-            let next = update(current ?? [])
-            switch exchange(&current, with: next) {
-            case let previous? where previous == next: ()
-            case .some, nil: samples.yield(.success(next))
-            }
-        }
     }
 
     private func occupancy(owner: pid_t?) async -> (menus: [CGRect], statusItems: [CGRect]) {
@@ -107,6 +91,16 @@ package final class MenuBarClearanceMonitor: Sendable {
         let right = occupied.statusItems.lazy.filter { item in item.width < bar.width * self.maximumStatusWindowWidthFraction && bar.intersects(item) }.map(\.minX).min() ?? bar.maxX
         return MenuBarClearance(
             displayID: area.id, menuBarHeight: bar.height, leftOccupiedMaxX: min(bar.maxX, left), rightOccupiedMinX: max(bar.minX, right), notch: area.notch.map { $0.minX..<$0.maxX })
+    }
+
+    private func publish(_ update: ([MenuBarClearance]) -> [MenuBarClearance]) {
+        latest.withLock { current in
+            let next = update(current ?? [])
+            switch exchange(&current, with: next) {
+            case let previous? where previous == next: ()
+            case .some, nil: samples.yield(.success(next))
+            }
+        }
     }
 
     package func updates(clock: some Clock<Duration> = ContinuousClock()) throws(WindowServerError) -> some AsyncSequence<[MenuBarClearance], WindowServerError> & Sendable {

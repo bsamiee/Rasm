@@ -1,7 +1,7 @@
 internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct TextureUpload {
     let block: PixelBlock

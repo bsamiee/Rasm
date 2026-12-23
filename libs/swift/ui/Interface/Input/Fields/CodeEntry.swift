@@ -3,7 +3,7 @@ internal import Color
 public import Foundation
 internal import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum OneTimeCodePresentation: Hashable, Sendable {
     case inline
@@ -21,8 +21,6 @@ public struct OneTimeCodeFormat: Hashable, Sendable {
 
     public func normalized(_ candidate: String) -> String { String(candidate.lazy.filter { character in character.unicodeScalars.allSatisfy(allowed.contains) }.prefix(length)) }
 }
-
-// --- [NATIVE_FIELDS] -------------------------------------------------------------------
 
 @MainActor private final class SegmentedCodeTextView: NSTextView {
     struct PaletteStyle {
@@ -66,8 +64,6 @@ public struct OneTimeCodeFormat: Hashable, Sendable {
     var onFocusChange: (@MainActor (Bool) -> Void)?
     var onSubmit: (@MainActor () -> Void)?
 
-    override var acceptsFirstResponder: Bool { isControlEnabled }
-
     override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
         super.init(frame: frameRect, textContainer: container)
         contentType = .oneTimeCode
@@ -81,7 +77,17 @@ public struct OneTimeCodeFormat: Hashable, Sendable {
     }
     required init?(coder _: NSCoder) { nil }
 
+    override var acceptsFirstResponder: Bool { isControlEnabled }
+
     override func accessibilityRole() -> NSAccessibility.Role? { .textField }
+
+    private func characterOffset(forUTF16 utf16Offset: Int, in text: String) -> Int {
+        let range = NSRange(location: utf16Offset, length: 0).clamped(to: text)
+        let index = String.Index(utf16Offset: range.location, in: text)
+        return text.distance(from: text.startIndex, to: index)
+    }
+
+    // --- [INPUT]
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -165,6 +171,17 @@ public struct OneTimeCodeFormat: Hashable, Sendable {
         }
     }
 
+    private func utf16Offset(at point: NSPoint) -> Int {
+        let count = codeFormat.length
+        let advance = slotGeometry.advance
+        let offset = advance > 0 ? ((point.x - bounds.minX) / advance).rounded(.down) : 0
+        let rawSlot = Int(exactly: min(max(0, offset), CGFloat(count - 1))) ?? count - 1
+        let logicalSlot = isRightToLeft ? (count - 1 - rawSlot) : rawSlot
+        let slot = slotRect(at: logicalSlot)
+        let afterSlot = isRightToLeft ? point.x < slot.midX : point.x > slot.midX
+        return string.prefix(logicalSlot + (afterSlot ? 1 : 0)).utf16.count
+    }
+
     override func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
         let text = string
         let bounded = range.clamped(to: text)
@@ -176,6 +193,8 @@ public struct OneTimeCodeFormat: Hashable, Sendable {
         let windowRect = convert(slot, to: nil)
         return (unsafe window)?.convertToScreen(windowRect) ?? .zero
     }
+
+    // --- [DRAWING]
 
     override func draw(_ dirtyRect: NSRect) {
         let count = codeFormat.length
@@ -240,38 +259,9 @@ public struct OneTimeCodeFormat: Hashable, Sendable {
         let visualIndex = isRightToLeft ? codeFormat.length - 1 - index : index
         return NSRect(x: bounds.minX + CGFloat(visualIndex) * geometry.advance, y: bounds.minY, width: geometry.width, height: bounds.height)
     }
-
-    private func utf16Offset(at point: NSPoint) -> Int {
-        let count = codeFormat.length
-        let advance = slotGeometry.advance
-        let offset = advance > 0 ? ((point.x - bounds.minX) / advance).rounded(.down) : 0
-        let rawSlot = Int(exactly: min(max(0, offset), CGFloat(count - 1))) ?? count - 1
-        let logicalSlot = isRightToLeft ? (count - 1 - rawSlot) : rawSlot
-        let slot = slotRect(at: logicalSlot)
-        let afterSlot = isRightToLeft ? point.x < slot.midX : point.x > slot.midX
-        return string.prefix(logicalSlot + (afterSlot ? 1 : 0)).utf16.count
-    }
-
-    private func characterOffset(forUTF16 utf16Offset: Int, in text: String) -> Int {
-        let range = NSRange(location: utf16Offset, length: 0).clamped(to: text)
-        let index = String.Index(utf16Offset: range.location, in: text)
-        return text.distance(from: text.startIndex, to: index)
-    }
 }
 
 @MainActor private struct SegmentedCodeFieldHost: NSViewRepresentable {
-    @Binding var text: String
-    let format: OneTimeCodeFormat
-    let accessibilityLabel: String
-    let font: NSFont
-    let style: SegmentedCodeTextView.PaletteStyle
-    let isRightToLeft: Bool
-    let isEnabled: Bool
-    let initiallyFocused: Bool
-    @Binding var isFocused: Bool
-    var isComposing: Binding<Bool>?
-    let onSubmit: @MainActor () -> Void
-
     @MainActor final class Coordinator {
         var parent: SegmentedCodeFieldHost
         var isUpdatingFromSwiftUI = false
@@ -307,6 +297,18 @@ public struct OneTimeCodeFormat: Hashable, Sendable {
             }
         }
     }
+
+    @Binding var text: String
+    let format: OneTimeCodeFormat
+    let accessibilityLabel: String
+    let font: NSFont
+    let style: SegmentedCodeTextView.PaletteStyle
+    let isRightToLeft: Bool
+    let isEnabled: Bool
+    let initiallyFocused: Bool
+    @Binding var isFocused: Bool
+    var isComposing: Binding<Bool>?
+    let onSubmit: @MainActor () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
@@ -351,8 +353,6 @@ public struct OneTimeCodeFormat: Hashable, Sendable {
         }
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct CodeEntry: View {
     let accessibilityTitle: String

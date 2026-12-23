@@ -1,12 +1,6 @@
 @unsafe @preconcurrency public import Metal
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-extension MTLIndirectCommandBuffer {
-    fileprivate func validateExecution(_ range: Range<Int>) throws(RenderingError) {
-        try RenderingError.require((0...size).contains(range.lowerBound) && (0...size).contains(range.upperBound), .capacity(range.upperBound, limit: size))
-    }
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 protocol RecordingScope: ~Copyable {
     var accesses: BarrierTracker.Accesses { get }
@@ -17,8 +11,6 @@ protocol RecordingScope: ~Copyable {
 extension RecordingScope where Self: ~Copyable { var recordingFailure: RenderingError? { nil } }
 
 public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
-    // --- [STATE]
-
     public let encoder: any MTL4RenderCommandEncoder
     var residency: RecordingResidency
     private let queue: BarrierTracker
@@ -62,7 +54,16 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
         encoder.setArgumentTable(table, stages: stages)
     }
 
-    // --- [DRAW_AND_BARRIERS]
+    // --- [COMMANDS]
+
+    package mutating func prepareDraw(_ usages: [PassResourceUsage]) throws(RenderingError) {
+        switch usages.first(where: { StorageIdentity.overlaps($0.storageRegions, attachments) }) {
+        case .some: throw .init(.unmet(.disjointStorage))
+        case nil:
+            let access = try commands.prepareCommand(usages, in: encoder, following: queue, accessed: &accesses, residency: &residency)
+            commands.record(access, source: .encoder)
+        }
+    }
 
     public mutating func drawPrimitives(primitiveType: MTLPrimitiveType, indirectBuffer: any MTLBuffer, indirectOffset: Int = 0, usages: [PassResourceUsage] = []) throws(RenderingError) {
         let arguments = try PassResourceUsage(
@@ -97,6 +98,19 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
             indirectBuffer: indirectBuffer.gpuAddress + UInt64(indirectOffset))
     }
 
+    private func indexBytes(_ indices: Range<Int>, in buffer: any MTLBuffer, type: MTLIndexType) throws(RenderingError) -> Range<Int> {
+        let stride =
+            switch type {
+            case .uint16: MemoryLayout<UInt16>.stride
+            case .uint32: MemoryLayout<UInt32>.stride
+            @unknown default: throw .init(.unmet(.parameters))
+            }
+        return switch indices.lowerBound {
+        case 0... where indices.upperBound <= buffer.length / stride && buffer.gpuAddress.isMultiple(of: UInt64(stride)): (indices.lowerBound * stride)..<(indices.upperBound * stride)
+        default: throw .init(.unmet(.region))
+        }
+    }
+
     public mutating func executeCommands(buffer: any MTLIndirectCommandBuffer, range: Range<Int>, usages: [PassResourceUsage]) throws(RenderingError) {
         try buffer.validateExecution(range)
         try prepareDraw([PassResourceUsage(resource: buffer, access: .read(stages: [.vertex, .object, .mesh]))] + usages)
@@ -112,27 +126,12 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
         encoder.executeCommands(buffer: buffer, indirectBuffer: rangeBuffer.gpuAddress + UInt64(rangeOffset))
     }
 
-    private func indexBytes(_ indices: Range<Int>, in buffer: any MTLBuffer, type: MTLIndexType) throws(RenderingError) -> Range<Int> {
-        let stride =
-            switch type {
-            case .uint16: MemoryLayout<UInt16>.stride
-            case .uint32: MemoryLayout<UInt32>.stride
-            @unknown default: throw .init(.unmet(.parameters))
-            }
-        return switch indices.lowerBound {
-        case 0... where indices.upperBound <= buffer.length / stride && buffer.gpuAddress.isMultiple(of: UInt64(stride)): (indices.lowerBound * stride)..<(indices.upperBound * stride)
-        default: throw .init(.unmet(.region))
-        }
+    public mutating func writeTimestamp(after stage: MTLRenderStages, counterHeap: any MTL4CounterHeap, index: Int, granularity: MTL4TimestampGranularity = .precise) {
+        residency.retain(counterHeap: counterHeap)
+        encoder.writeTimestamp(granularity: granularity, after: stage, counterHeap: counterHeap, index: index)
     }
 
-    package mutating func prepareDraw(_ usages: [PassResourceUsage]) throws(RenderingError) {
-        switch usages.first(where: { StorageIdentity.overlaps($0.storageRegions, attachments) }) {
-        case .some: throw .init(.unmet(.disjointStorage))
-        case nil:
-            let access = try commands.prepareCommand(usages, in: encoder, following: queue, accessed: &accesses, residency: &residency)
-            commands.record(access, source: .encoder)
-        }
-    }
+    // --- [SYNCHRONIZATION]
 
     public func barrier(afterEncoderStages: MTLStages, beforeEncoderStages: MTLStages, visibilityOptions: MTL4VisibilityOptions = [.device]) throws(RenderingError) {
         try BarrierTracker.validate(afterEncoderStages, stages: BarrierTracker.renderStages.subtracting([.fragment, .tile]))
@@ -151,16 +150,9 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
         residency.retain(fence: fence)
         encoder.waitForFence(fence, beforeEncoderStages: beforeEncoderStages)
     }
-
-    public mutating func writeTimestamp(after stage: MTLRenderStages, counterHeap: any MTL4CounterHeap, index: Int, granularity: MTL4TimestampGranularity = .precise) {
-        residency.retain(counterHeap: counterHeap)
-        encoder.writeTimestamp(granularity: granularity, after: stage, counterHeap: counterHeap, index: index)
-    }
 }
 
 public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
-    // --- [STATE]
-
     public let encoder: any MTL4ComputeCommandEncoder
     var residency: RecordingResidency
     private let queue: BarrierTracker
@@ -175,17 +167,7 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
         self.accesses = accesses
     }
 
-    // --- [DISPATCH_AND_BLIT]
-
-    package mutating func encode(accessing usages: [PassResourceUsage], _ command: (inout Self) -> Void) {
-        do throws(RenderingError) { try record(accessing: usages, command) } catch { recordingFailure = recordingFailure ?? error }
-    }
-
-    private mutating func record(accessing usages: [PassResourceUsage], _ command: (inout Self) -> Void) throws(RenderingError) {
-        let access = try commands.prepareCommand(usages, in: encoder, following: queue, accessed: &accesses, residency: &residency)
-        command(&self)
-        commands.record(access, source: .encoder)
-    }
+    // --- [CONFIGURATION]
 
     public mutating func setComputePipelineState(_ pipelineState: any MTLComputePipelineState) {
         residency.retain(computePipeline: pipelineState)
@@ -195,6 +177,18 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
     public mutating func setArgumentTable(_ table: (any MTL4ArgumentTable)?) {
         _ = table.map { residency.retain(table: $0) }
         encoder.setArgumentTable(table)
+    }
+
+    // --- [COMMANDS]
+
+    package mutating func encode(accessing usages: [PassResourceUsage], _ command: (inout Self) -> Void) {
+        do throws(RenderingError) { try record(accessing: usages, command) } catch { recordingFailure = recordingFailure ?? error }
+    }
+
+    private mutating func record(accessing usages: [PassResourceUsage], _ command: (inout Self) -> Void) throws(RenderingError) {
+        let access = try commands.prepareCommand(usages, in: encoder, following: queue, accessed: &accesses, residency: &residency)
+        command(&self)
+        commands.record(access, source: .encoder)
     }
 
     public mutating func copy(from sourceBuffer: any MTLBuffer, sourceOffset: Int, to destinationBuffer: any MTLBuffer, destinationOffset: Int, size: Int) {
@@ -244,6 +238,13 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
         }
     }
 
+    public mutating func writeTimestamp(counterHeap: any MTL4CounterHeap, index: Int, granularity: MTL4TimestampGranularity = .precise) {
+        residency.retain(counterHeap: counterHeap)
+        encoder.writeTimestamp(granularity: granularity, counterHeap: counterHeap, index: index)
+    }
+
+    // --- [SYNCHRONIZATION]
+
     public func barrier(afterEncoderStages: MTLStages, beforeEncoderStages: MTLStages, visibilityOptions: MTL4VisibilityOptions = [.device]) throws(RenderingError) {
         try BarrierTracker.validate(afterEncoderStages.union(beforeEncoderStages), stages: BarrierTracker.computeStages)
         encoder.barrier(afterEncoderStages: afterEncoderStages, beforeEncoderStages: beforeEncoderStages, visibilityOptions: visibilityOptions)
@@ -259,11 +260,6 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
         try BarrierTracker.validate(beforeEncoderStages, stages: BarrierTracker.computeStages)
         residency.retain(fence: fence)
         encoder.waitForFence(fence, beforeEncoderStages: beforeEncoderStages)
-    }
-
-    public mutating func writeTimestamp(counterHeap: any MTL4CounterHeap, index: Int, granularity: MTL4TimestampGranularity = .precise) {
-        residency.retain(counterHeap: counterHeap)
-        encoder.writeTimestamp(granularity: granularity, counterHeap: counterHeap, index: index)
     }
 }
 
@@ -296,5 +292,13 @@ public struct MachineLearningPassScope: ~Copyable, ~Sendable, RecordingScope {
     public func barrier(afterEncoderStages: MTLStages, beforeEncoderStages: MTLStages, visibilityOptions: MTL4VisibilityOptions = [.device]) throws(RenderingError) {
         try BarrierTracker.validate(afterEncoderStages.union(beforeEncoderStages), stages: BarrierTracker.machineLearningStages)
         encoder.barrier(afterEncoderStages: afterEncoderStages, beforeEncoderStages: beforeEncoderStages, visibilityOptions: visibilityOptions)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MTLIndirectCommandBuffer {
+    fileprivate func validateExecution(_ range: Range<Int>) throws(RenderingError) {
+        try RenderingError.require((0...size).contains(range.lowerBound) && (0...size).contains(range.upperBound), .capacity(range.upperBound, limit: size))
     }
 }

@@ -3,11 +3,11 @@ internal import Encoding
 internal import Foundation
 internal import OrderedCollections
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 nonisolated let readingSeparator: String = " · "
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @CasePathable nonisolated enum RateLimitKind: Hashable, Codable, Sendable {
     fileprivate enum Bucket: Hashable {
@@ -17,8 +17,6 @@ nonisolated let readingSeparator: String = " · "
         case spendControl(String?)
     }
 
-    static let weeklyMinutes = 7 * 24 * 60
-
     case weekly
     case secondaryWeekly
     case interval(minutes: Int?)
@@ -26,6 +24,8 @@ nonisolated let readingSeparator: String = " · "
     case model(String)
     case metered(id: String, minutes: Int?)
     case spendControl(id: String?)
+
+    static let weeklyMinutes = 7 * 24 * 60
 
     var name: String {
         switch self {
@@ -277,22 +277,6 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
         }
     }
 
-    func encode(to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(self, at: encoder.codingPath) {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(Array(windows.values), forKey: .windows)
-            try fields.encodeIfPresent(ordinaryUsageAllowed, forKey: .ordinaryUsageAllowed)
-            try fields.encodeIfPresent(spendControlReached, forKey: .spendControlReached)
-            try fields.encodeIfPresent(restriction, forKey: .restriction)
-            try fields.encodeIfPresent(retainedRestriction, forKey: .retainedRestriction)
-            try fields.encodeIfPresent(retainedWindows.isEmpty ? nil : Array(windows.keys.filter { retainedWindows.contains($0) }), forKey: .retainedWindows)
-            try fields.encodeIfPresent(unlimitedSpend, forKey: .unlimitedSpend)
-            try fields.encodeIfPresent(balance, forKey: .balance)
-            try fields.encode(observedAt, forKey: .observedAt)
-            try fields.encodeIfPresent(signInExpiresAt, forKey: .signInExpiresAt)
-        }
-    }
-
     private var currentWindows: some Sequence<RateLimitWindow> { windows.values.lazy.filter { !retainedWindows.contains($0.kind) } }
     var nextReset: Date? { currentWindows.lazy.compactMap(\.resetsAt).filter { reset in reset > observedAt }.min() }
     var reportedRestriction: Restriction? { spendControlReached == true ? .spendControl : restriction ?? (ordinaryUsageAllowed == false ? .includedUsage : nil) }
@@ -326,6 +310,22 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
         return Self(
             windows: Array(windows.values) + retained, ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: signInExpiresAt, spendControlReached: spendControlReached,
             restriction: restriction, unlimitedSpend: unlimitedSpend, balance: balance, retainedWindows: Set(retained.map(\.kind)), retainedRestriction: retainedRestriction)
+    }
+
+    func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(self, at: encoder.codingPath) {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(Array(windows.values), forKey: .windows)
+            try fields.encodeIfPresent(ordinaryUsageAllowed, forKey: .ordinaryUsageAllowed)
+            try fields.encodeIfPresent(spendControlReached, forKey: .spendControlReached)
+            try fields.encodeIfPresent(restriction, forKey: .restriction)
+            try fields.encodeIfPresent(retainedRestriction, forKey: .retainedRestriction)
+            try fields.encodeIfPresent(retainedWindows.isEmpty ? nil : Array(windows.keys.filter { retainedWindows.contains($0) }), forKey: .retainedWindows)
+            try fields.encodeIfPresent(unlimitedSpend, forKey: .unlimitedSpend)
+            try fields.encodeIfPresent(balance, forKey: .balance)
+            try fields.encode(observedAt, forKey: .observedAt)
+            try fields.encodeIfPresent(signInExpiresAt, forKey: .signInExpiresAt)
+        }
     }
 }
 

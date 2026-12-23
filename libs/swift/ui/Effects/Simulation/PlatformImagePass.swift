@@ -3,7 +3,7 @@ internal import EffectsLayout
 public import Rendering
 public import simd
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum PlatformImagePass: Sendable {
     public enum PyramidReduction: UInt32, Sendable {
@@ -12,7 +12,13 @@ public enum PlatformImagePass: Sendable {
         case maximum
     }
 
-    // --- [PYRAMID]
+    private struct BounceHistory: Sendable {
+        let previous: any MTLTexture
+        let position: any MTLTexture
+        let sample: any MTLTexture
+        let resolved: any MTLTexture
+        let seeds: any MTLBuffer
+    }
 
     public static func imagePyramid(
         source: any MTLTexture, levels: Int, session: ComputeEffectSession, into graph: inout PassGraph, reduction: PyramidReduction = .average, pixelFormat: MTLPixelFormat = .rgba16Float
@@ -27,8 +33,6 @@ public enum PlatformImagePass: Sendable {
         try EffectLibrary.encode([EffectLibrary.pass(importBase, textures: [base, source])] + reduce, into: &graph)
         return pyramid.texture
     }
-
-    // --- [FRAME_INPUTS]
 
     public static func frameInputs(
         depth: any MTLTexture, objectIDs: any MTLTexture, motion: any MTLTexture, reactive: any MTLTexture, inverseViewProjection: simd_float4x4, previousViewProjection: simd_float4x4,
@@ -67,8 +71,6 @@ public enum PlatformImagePass: Sendable {
         try graph.encode(frame, using: upscaler)
     }
 
-    // --- [BOUNCE_LIGHT]
-
     public static func bounceLight(
         lighting: any MTLTexture, position: any MTLTexture, normals: any MTLTexture, motion: any MTLTexture, destination: any MTLTexture, frame: UInt32, radiusPixels: Float, radiusWorld: Float,
         positionTolerance: Float, session: ComputeEffectSession, into graph: inout PassGraph, historyWeight: Float = 0.86,
@@ -99,16 +101,6 @@ public enum PlatformImagePass: Sendable {
         ]
         try EffectLibrary.encode(passes, into: &graph, retiring: cache.seeds, preserving: [(cache.resolved, cache.previous)])
     }
-
-    private struct BounceHistory: Sendable {
-        let previous: any MTLTexture
-        let position: any MTLTexture
-        let sample: any MTLTexture
-        let resolved: any MTLTexture
-        let seeds: any MTLBuffer
-    }
-
-    // --- [TONE]
 
     public static var learnedToneWeightCount: Int { MemoryLayout<shader_learned_tone_model>.size / MemoryLayout<Float>.stride }
 
@@ -142,8 +134,6 @@ public enum PlatformImagePass: Sendable {
         try EffectLibrary.encode([prediction, apply], into: &graph)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MTLPixelFormat {
     fileprivate var proceduralDepth: Bool {

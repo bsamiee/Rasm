@@ -12,11 +12,11 @@ internal import Processes
 internal import Tagged
 internal import WindowServer
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 private let menuRoles: Set<NSAccessibility.Role> = [.menuBar, .menuBarItem, .menu, .menuItem]
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AccessibilityElement {
     var menuBars: OrderedDictionary<ID, NSAccessibility.Attribute> {
@@ -30,29 +30,7 @@ extension AccessibilityElement {
     }
 }
 
-extension InterfaceTree {
-    fileprivate func filter(_ isIncluded: (Container) -> Bool, controls shown: (Control) -> Bool = { _ in true }) -> Self {
-        InterfaceTree(
-            sequence: sequence,
-            containers: containers.filter(isIncluded).map { container in
-                var kept = container
-                kept.controls = container.controls.filter(shown)
-                return kept
-            }, located: located, drawn: drawn, pointer: pointer)
-    }
-
-    fileprivate func appending(_ trees: [Self]) -> Self {
-        InterfaceTree(
-            sequence: sequence, containers: containers + trees.flatMap(\.containers), located: trees.reduce(located) { held, tree in held.merging(tree.located) { _, read in read } },
-            drawn: trees.reduce(drawn) { held, tree in held.merging(tree.drawn) { _, read in read } }, pointer: pointer)
-    }
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
 extension ApplicationSession {
-    // --- [TYPES]
-
     enum Reach: Sendable {
         case application
         case leaf
@@ -78,14 +56,14 @@ extension ApplicationSession {
         }
     }
 
-    private static let discoveredSurfaceRoles: Set<NSAccessibility.Role> = [.sheet, .drawer, .popover]
-
     private struct WalkEntry: Sendable {
         let id: AccessibilityElement.ID
         let parent: AccessibilityElement.ID?
         let reach: Reach
         let depth: Int
     }
+
+    private static let discoveredSurfaceRoles: Set<NSAccessibility.Role> = [.sheet, .drawer, .popover]
 
     // --- [SNAPSHOTS]
 
@@ -123,8 +101,6 @@ extension ApplicationSession {
     func windows(of app: AccessibilityElement) -> OrderedSet<AccessibilityElement.ID> {
         OrderedSet((app.values[.windows]?.elements ?? []) + reconciliation.notifiedWindows.values.map { element in intern(element) })
     }
-
-    func hasOpenMenus() -> Bool { open.values.contains { container in container.kind == .menu } }
 
     func walk(
         _ starts: [(id: AccessibilityElement.ID, reach: Reach, depth: Int)], page: AccessibilitySnapshot.Page?, preferNewSurfaces: Bool = false
@@ -336,6 +312,8 @@ extension ApplicationSession {
 
     // --- [CONTAINERS]
 
+    func hasOpenMenus() -> Bool { open.values.contains { container in container.kind == .menu } }
+
     func merged(_ snapshot: AccessibilitySnapshot) async throws(AutomationError) -> InterfaceTree {
         reconciliation.scrolled.subtract(snapshot.full)
         let read = InterfaceTree(snapshot, sequence: sequence, windowFrameTolerance: policy.windowFrameMatchTolerance, ref: intern)
@@ -449,7 +427,7 @@ extension ApplicationSession {
         _ = closed.contains { container in container.kind != .menu } ? refresh() : nil
     }
 
-    // --- [INTERFACE]
+    // --- [QUERIES]
 
     public func interfaceChanges() async throws(AutomationError) -> some AsyncSequence<InterfaceSnapshot, Never> & Sendable {
         try requireOpen()
@@ -474,8 +452,6 @@ extension ApplicationSession {
         case nil: throw .init(.absent)
         }
     }
-
-    private var interfaceReady: Bool { closed || steps == 0 }
 
     public func interface(_ scope: InterfaceTree.ReadScope = .application, known: InterfaceTree.CachedContainers? = nil) async throws(AutomationError) -> InterfaceTree {
         _ = await stepped.stream(initial: [()]).first { @Sendable _ in Self.stepping ? true : await self.interfaceReady }
@@ -609,11 +585,31 @@ extension ApplicationSession {
         }
     }
 
+    private var interfaceReady: Bool { closed || steps == 0 }
+
     private func held(_ ref: Int) throws(AutomationError) -> (id: AccessibilityElement.ID, element: AXUIElement, control: Control, container: Int, root: AccessibilityElement.ID) {
         let held: (control: Control, container: Int)? = handleStore.controls[ref]
         return switch (handleStore.located[ref], handleStore.element(ref), held, held.flatMap { held in root(of: held.control.locator) }) {
         case (let id?, let element?, let held?, let root?): (id, element, held.control, held.container, root)
         case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): throw stale(ref)
         }
+    }
+}
+
+extension InterfaceTree {
+    fileprivate func filter(_ isIncluded: (Container) -> Bool, controls shown: (Control) -> Bool = { _ in true }) -> Self {
+        InterfaceTree(
+            sequence: sequence,
+            containers: containers.filter(isIncluded).map { container in
+                var kept = container
+                kept.controls = container.controls.filter(shown)
+                return kept
+            }, located: located, drawn: drawn, pointer: pointer)
+    }
+
+    fileprivate func appending(_ trees: [Self]) -> Self {
+        InterfaceTree(
+            sequence: sequence, containers: containers + trees.flatMap(\.containers), located: trees.reduce(located) { held, tree in held.merging(tree.located) { _, read in read } },
+            drawn: trees.reduce(drawn) { held, tree in held.merging(tree.drawn) { _, read in read } }, pointer: pointer)
     }
 }

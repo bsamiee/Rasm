@@ -9,8 +9,6 @@ public enum GuidedFlowOutcome: Sendable {
     case dismissed
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct GuidedStep<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: ID
     public let title: LocalizedStringResource
@@ -28,8 +26,6 @@ public struct GuidedStep<ID: Hashable & Sendable>: Identifiable, Equatable, Send
         self.isOptional = isOptional
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
     private let steps: IdentifiedArrayOf<GuidedStep<ID>>

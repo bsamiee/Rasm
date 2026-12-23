@@ -1,7 +1,7 @@
 @unsafe @preconcurrency public import Metal
 internal import Rendering
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ViewportSurfaces: Sendable {
     public let worldPosition: any MTLTexture

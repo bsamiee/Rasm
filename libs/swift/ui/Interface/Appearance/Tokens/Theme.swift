@@ -4,7 +4,7 @@ public import CoreFoundation
 public import SwiftUI
 private import Synchronization
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ResolvedTheme: Equatable, Sendable {
     public let appearance: ResolvedAppearance
@@ -73,8 +73,6 @@ public struct ThemeUniforms: Equatable, Hashable, Sendable, BitwiseCopyable {
 }
 
 public struct Theme: Equatable, Sendable {
-    // --- [STORAGE]
-
     private struct Values: Equatable, Sendable {
         var typography: Typography
         var elevation: Elevation
@@ -128,21 +126,31 @@ public struct Theme: Equatable, Sendable {
         static func == (lhs: Storage, rhs: Storage) -> Bool { lhs === rhs || lhs.values == rhs.values }
     }
 
+    public static let `default` = Self()
+    public static let system = Self(colors: .system)
+
     private var storage: Storage
+    public var colors: Palette
+
+    public init(
+        colors: Palette = .default, typography: Typography = Typography(), spacing: SpacingScale? = nil, radii: CornerRadii? = nil, elevation: Elevation = .standard, motion: MotionScale = .standard,
+        surface: SurfaceConfiguration = .default, controls: ControlMetrics = .standard, panels: PanelMetrics = .standard
+    ) {
+        self.colors = colors
+        storage = Storage(Values(typography: typography, elevation: elevation, motion: motion, surface: surface, controls: controls, panels: panels, spacing: spacing, radii: radii))
+    }
+
+    public init(accent: SwiftUI.Color) {
+        var palette = Palette.system
+        palette.accentSource = .fixed(AdaptiveColor(accent))
+        self.init(colors: palette)
+    }
 
     private var values: Values {
         get { storage.values }
         set { storage = Storage(newValue) }
     }
 
-    // --- [PRESETS]
-
-    public static let `default` = Self()
-    public static let system = Self(colors: .system)
-
-    // --- [NAMESPACES]
-
-    public var colors: Palette
     public var typography: Typography {
         get { values.typography }
         set { values.typography = newValue }
@@ -187,22 +195,6 @@ public struct Theme: Equatable, Sendable {
         set { values.panels = newValue }
     }
 
-    public init(
-        colors: Palette = .default, typography: Typography = Typography(), spacing: SpacingScale? = nil, radii: CornerRadii? = nil, elevation: Elevation = .standard, motion: MotionScale = .standard,
-        surface: SurfaceConfiguration = .default, controls: ControlMetrics = .standard, panels: PanelMetrics = .standard
-    ) {
-        self.colors = colors
-        storage = Storage(Values(typography: typography, elevation: elevation, motion: motion, surface: surface, controls: controls, panels: panels, spacing: spacing, radii: radii))
-    }
-
-    public init(accent: SwiftUI.Color) {
-        var palette = Palette.system
-        palette.accentSource = .fixed(AdaptiveColor(accent))
-        self.init(colors: palette)
-    }
-
-    public func surfaceShape(_ tier: SurfaceRadiusTier) -> ConcentricRectangle { ConcentricRectangle(corners: cornerPolicy(for: tier).cornerStyle, isUniform: true) }
-
     mutating func apply(_ updates: MetricsOverride) {
         var updated = values
         switch updates.density {
@@ -219,6 +211,8 @@ public struct Theme: Equatable, Sendable {
         values = updated
     }
 
+    public func surfaceShape(_ tier: SurfaceRadiusTier) -> ConcentricRectangle { ConcentricRectangle(corners: cornerPolicy(for: tier).cornerStyle, isUniform: true) }
+
     func cornerPolicy(for tier: SurfaceRadiusTier) -> SurfaceCornerPolicy {
         let radius = radii.value(for: tier)
         return surface.usesConcentricCorners ? .concentricMinimum(radius) : .fixed(radius)
@@ -234,35 +228,6 @@ public struct Theme: Equatable, Sendable {
     }
 
     public func uniforms(in environment: EnvironmentValues) -> ThemeUniforms { resolved(in: environment).uniforms }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-extension EnvironmentValues {
-    @Entry package var configuredTheme: Theme = .system
-    @Entry public var themeAccent: AdaptiveColor?
-    @Entry public var colorSchemeContrastOverride: ColorSchemeContrast?
-
-    public var effectiveColorSchemeContrast: ColorSchemeContrast { colorSchemeContrastOverride ?? colorSchemeContrast }
-
-    public var resolvedAppearance: ResolvedAppearance { ResolvedAppearance(environment: self) }
-
-    public var resolvedTheme: ResolvedTheme { theme.resolved(in: self) }
-
-    public var theme: Theme {
-        get {
-            var effective = configuredTheme
-            effective.colors.systemColors = systemColors
-            effective.colors.scopedAccent = themeAccent
-            return effective
-        }
-        set {
-            var configured = newValue
-            configured.colors.systemColors = nil
-            configured.colors.scopedAccent = nil
-            configuredTheme = configured
-        }
-    }
 }
 
 private struct MotionPolicyScope: ViewModifier {
@@ -289,6 +254,35 @@ private struct MotionAnimationModifier<Value: Equatable>: ViewModifier {
         let reduced = motion.reducedCrossfadeAnimation
         return content.transaction(value: value) { transaction in
             transaction = policy.resolving(transaction, animation: requested, fallback: fallback, isTracking: isTracking, reducedAnimation: reduced)
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues {
+    @Entry package var configuredTheme: Theme = .system
+    @Entry public var themeAccent: AdaptiveColor?
+    @Entry public var colorSchemeContrastOverride: ColorSchemeContrast?
+
+    public var effectiveColorSchemeContrast: ColorSchemeContrast { colorSchemeContrastOverride ?? colorSchemeContrast }
+
+    public var resolvedAppearance: ResolvedAppearance { ResolvedAppearance(environment: self) }
+
+    public var resolvedTheme: ResolvedTheme { theme.resolved(in: self) }
+
+    public var theme: Theme {
+        get {
+            var effective = configuredTheme
+            effective.colors.systemColors = systemColors
+            effective.colors.scopedAccent = themeAccent
+            return effective
+        }
+        set {
+            var configured = newValue
+            configured.colors.systemColors = nil
+            configured.colors.scopedAccent = nil
+            configuredTheme = configured
         }
     }
 }

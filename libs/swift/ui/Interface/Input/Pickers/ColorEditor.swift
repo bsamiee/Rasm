@@ -7,20 +7,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-extension ColorGamut {
-    fileprivate var title: LocalizedStringResource {
-        switch self {
-        case .sRGB: LocalizedStringResource("sRGB", bundle: .module)
-        case .displayP3: LocalizedStringResource("Display P3", bundle: .module)
-        case .rec2020: LocalizedStringResource("Rec. 2020", bundle: .module)
-        case .a98RGB: LocalizedStringResource("Adobe RGB", bundle: .module)
-        case .proPhoto: LocalizedStringResource("ProPhoto RGB", bundle: .module)
-        }
-    }
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct ColorEditorMetrics: Codable, Hashable, Sendable {
     public static let standard = Self()
 
@@ -77,12 +63,6 @@ public struct ColorSwatch: Equatable, Hashable, Sendable {
         self.label = label
     }
 
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(color)
-        hasher.combine(weight)
-        hasher.combine(label?.key)
-    }
-
     var encodedSRGBBytes: (red: Int, green: Int, blue: Int) {
         let encoded = ColorGamut.sRGB.encodeTransfer(color.linear(.sRGB))
         let red = Self.quantizedByte(encoded.x)
@@ -91,19 +71,19 @@ public struct ColorSwatch: Equatable, Hashable, Sendable {
         return (red: red, green: green, blue: blue)
     }
 
-    var prefersLightForeground: Bool { PerceptualColor.prefersLightForeground(linearSRGB: color.linear(.sRGB)) }
-
     private static func quantizedByte(_ channel: Double) -> Int {
         let clamped = min(max(channel, 0), 1)
         return Int((clamped * 255).rounded())
     }
+
+    var prefersLightForeground: Bool { PerceptualColor.prefersLightForeground(linearSRGB: color.linear(.sRGB)) }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(color)
+        hasher.combine(weight)
+        hasher.combine(label?.key)
+    }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var colorEditorMetrics = ColorEditorMetrics.standard }
-
-extension View { public func colorEditorMetrics(_ metrics: ColorEditorMetrics) -> some View { environment(\.colorEditorMetrics, metrics) } }
 
 @MainActor private final class ColorEditorMeshCache {
     struct PlaneKey: Equatable {
@@ -146,20 +126,20 @@ extension View { public func colorEditorMetrics(_ metrics: ColorEditorMetrics) -
     }
 }
 
-private enum HexColorFormat: Sendable {
-    static func parse(_ raw: String, supportsOpacity: Bool, gamut: ColorGamut) -> PerceptualColor? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return PerceptualColor(hex: trimmed).map { parsed in
-            let adjusted = supportsOpacity ? parsed : parsed.withAlpha(1)
-            return adjusted.gamutMapped(to: gamut)
-        }
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct ColorEditor: View {
-    // --- [STATE]
+    private static let unitScale: NumericScale = {
+        switch NumericScale(in: 0...1, snaps: false) {
+        case let scale?: scale
+        case nil: preconditionFailure("Invalid unit domain")
+        }
+    }()
+
+    private static let hueScale: NumericScale = {
+        switch NumericScale(in: 0...360, snaps: false) {
+        case let scale?: scale
+        case nil: preconditionFailure("Invalid hue domain")
+        }
+    }()
 
     private let title: LocalizedStringResource
     @Binding private var color: PerceptualColor
@@ -217,7 +197,12 @@ public struct ColorEditor: View {
 
     private var effectiveHue: Double { oklch.hue ?? retainedHue }
 
-    // --- [BODY]
+    private var chromaScale: NumericScale {
+        switch NumericScale(in: 0...selectedGamut.oogChroma, snaps: false) {
+        case let scale?: scale
+        case nil: preconditionFailure("Invalid gamut chroma domain")
+        }
+    }
 
     public var body: some View {
         let shape = theme.surfaceShape(.card)
@@ -296,29 +281,6 @@ public struct ColorEditor: View {
         return "L \(l)%  C \(c)  H \(h)°"
     }
 
-    // --- [PLANE_AND_SLIDERS]
-
-    private var chromaScale: NumericScale {
-        switch NumericScale(in: 0...selectedGamut.oogChroma, snaps: false) {
-        case let scale?: scale
-        case nil: preconditionFailure("Invalid gamut chroma domain")
-        }
-    }
-
-    private static let unitScale: NumericScale = {
-        switch NumericScale(in: 0...1, snaps: false) {
-        case let scale?: scale
-        case nil: preconditionFailure("Invalid unit domain")
-        }
-    }()
-
-    private static let hueScale: NumericScale = {
-        switch NumericScale(in: 0...360, snaps: false) {
-        case let scale?: scale
-        case nil: preconditionFailure("Invalid hue domain")
-        }
-    }()
-
     private var readoutPoint: SIMD2<Double> { readoutSession?.point.current ?? SIMD2(oklch.chroma, oklch.lightness) }
 
     private func planeBinding(_ channel: WritableKeyPath<SIMD2<Double>, Double>) -> Binding<Double> {
@@ -334,6 +296,8 @@ public struct ColorEditor: View {
                 }
             })
     }
+
+    // --- [PLANE]
 
     private var lightnessChromaPlane: some View {
         let shape = theme.surfaceShape(.control)
@@ -414,6 +378,12 @@ public struct ColorEditor: View {
         }.frame(height: metrics.planeHeight)
     }
 
+    private func updatePlane(lightness: Double, chroma: Double) {
+        color = PerceptualColor(oklchLightness: lightness, chroma: chroma, hue: effectiveHue, alpha: supportsOpacity ? color.alpha : 1).gamutMapped(to: selectedGamut)
+    }
+
+    // --- [SLIDERS]
+
     private var hueSlider: some View {
         let hueBinding = Binding<Double>(
             get: { effectiveHue },
@@ -452,6 +422,8 @@ public struct ColorEditor: View {
             TrackSlider(mode: .single(value), scale: scale, track: track(), title: label, onEditingChanged: onEditingChanged)
         }
     }
+
+    // --- [COLOR_ENTRY]
 
     private var hexAndGamutRow: some View {
         HStack(spacing: theme.spacing.xs) {
@@ -499,18 +471,6 @@ public struct ColorEditor: View {
         }
     }
 
-    private var swatchStrip: some View {
-        ColorSwatchBar(colors: supportsOpacity ? swatches : swatches.map { swatch in swatch.withAlpha(1) }, selectedColor: color, swatchSize: metrics.editorSwatchSize) { swatch in
-            color = (supportsOpacity ? swatch : swatch.withAlpha(1)).gamutMapped(to: selectedGamut)
-        }
-    }
-
-    // --- [ACTIONS]
-
-    private func updatePlane(lightness: Double, chroma: Double) {
-        color = PerceptualColor(oklchLightness: lightness, chroma: chroma, hue: effectiveHue, alpha: supportsOpacity ? color.alpha : 1).gamutMapped(to: selectedGamut)
-    }
-
     private func commitHexDraft() {
         switch (isEnabled && !isHexComposing, hexDraft) {
         case (true, let draft?) where draft.expected != color:
@@ -525,6 +485,12 @@ public struct ColorEditor: View {
             case nil: hexValidation = .invalid(Text("Enter a hexadecimal color.", bundle: .module))
             }
         case (false, _), (true, nil): ()
+        }
+    }
+
+    private var swatchStrip: some View {
+        ColorSwatchBar(colors: supportsOpacity ? swatches : swatches.map { swatch in swatch.withAlpha(1) }, selectedColor: color, swatchSize: metrics.editorSwatchSize) { swatch in
+            color = (supportsOpacity ? swatch : swatch.withAlpha(1)).gamutMapped(to: selectedGamut)
         }
     }
 }
@@ -623,5 +589,33 @@ public struct ColorSwatchBar: View {
             base = Text("RGB(\(bytes.red), \(bytes.green), \(bytes.blue))", bundle: .module)
         }
         return swatch.weight.map { Text("\(base) \($0, format: Self.weightFormat)", bundle: .module) } ?? base
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var colorEditorMetrics = ColorEditorMetrics.standard }
+
+extension View { public func colorEditorMetrics(_ metrics: ColorEditorMetrics) -> some View { environment(\.colorEditorMetrics, metrics) } }
+
+extension ColorGamut {
+    fileprivate var title: LocalizedStringResource {
+        switch self {
+        case .sRGB: LocalizedStringResource("sRGB", bundle: .module)
+        case .displayP3: LocalizedStringResource("Display P3", bundle: .module)
+        case .rec2020: LocalizedStringResource("Rec. 2020", bundle: .module)
+        case .a98RGB: LocalizedStringResource("Adobe RGB", bundle: .module)
+        case .proPhoto: LocalizedStringResource("ProPhoto RGB", bundle: .module)
+        }
+    }
+}
+
+private enum HexColorFormat: Sendable {
+    static func parse(_ raw: String, supportsOpacity: Bool, gamut: ColorGamut) -> PerceptualColor? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return PerceptualColor(hex: trimmed).map { parsed in
+            let adjusted = supportsOpacity ? parsed : parsed.withAlpha(1)
+            return adjusted.gamutMapped(to: gamut)
+        }
     }
 }

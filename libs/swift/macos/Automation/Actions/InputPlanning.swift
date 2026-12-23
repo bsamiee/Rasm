@@ -12,7 +12,7 @@ internal import System
 internal import Tagged
 internal import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 extension ActionStep {
     struct PressSurface: Equatable, Sendable {
@@ -36,6 +36,62 @@ extension ActionStep {
             case (true, _): true
             case (false, true): false
             case (false, false): point.y - window.minY < band || bars.contains { bar in bar.contains(point) }
+            }
+        }
+    }
+}
+
+extension ActionStep.PressSurface {
+    static func inspect(windows numbers: Set<CGWindowID>, under hit: AXUIElement?, at point: CGPoint, in session: ApplicationSession) async throws(AutomationError) -> Self? {
+        let listed = try AXUIElementCreateApplication(session.instance.process.pid).elements(.windows).first { window in window.drawingWindowID.map(numbers.contains) == true }
+        let window: AXUIElement? =
+            switch listed {
+            case let found?: found
+            case nil: try hit.flatMap { hit throws(AutomationError) in try hit.role == .window ? hit : hit.elements(.window).first }
+            }
+        switch window {
+        case nil: return nil
+        case let window?:
+            let batch = window.attributeBatch([.subrole, .position, .size, .children] + Self.chrome)
+            let values = try window.answered(batch.answer, batch.values) ?? [:]
+            switch values.frame {
+            case nil: return nil
+            case let frame?:
+                let framed = values[.subrole]?.text.map { subrole in NSAccessibility.Subrole(rawValue: subrole) != .unknown } ?? false
+                let titled = framed ? await Self.titleBar : 0
+                let chrome = Self.chrome.compactMap { attribute in values[attribute]?.elements.first.map { id in batch.handles[id.rawValue] } }
+                let children = (values[.children]?.elements ?? []).map { id in batch.handles[id.rawValue] }
+                let inspected = Array(OrderedSet(chrome + children))
+                let reads = inspected.isEmpty ? [] : await session.axWorkers.readAttributes(of: inspected, attributes: [.role, .position, .size])
+                let shapes: [AXUIElement: (role: NSAccessibility.Role?, frame: CGRect?)] = Dictionary(
+                    zip(inspected, reads).compactMap { element, outcome in
+                        outcome[case: \.success].map { read in (element, (read.values[.role]?.text.map(NSAccessibility.Role.init(rawValue:)), read.values.frame)) }
+                    }
+                ) { first, _ in first }
+                let parts = chrome.compactMap { element in shapes[element]?.frame }
+                let bars = children.compactMap { child in shapes[child]?.role == .toolbar ? shapes[child]?.frame : nil }
+                let responsive: Bool =
+                    try hit.flatMap { hit throws(AutomationError) -> Bool? in
+                        try ActionStep.nearest(along: hit.parentChain) { ancestor throws(AutomationError) -> Bool? in
+                            switch (ancestor == window, (shapes[ancestor]?.role ?? ancestor.role).map(Self.stops.contains) == true) {
+                            case (true, _), (_, true): return false
+                            case (false, false):
+                                let active = ancestor.actions().actions.contains { action in !Self.passive.contains(action) }
+                                let found: Result<Bool, AutomationError>? =
+                                    active
+                                    ? nil
+                                    : Self.taking.lazy.map { attribute in Result { () throws(AutomationError) in try ancestor.settable(attribute) } }.first { outcome in outcome != .success(false) }
+                                let taking: Bool =
+                                    switch (active, found) {
+                                    case (true, _): true
+                                    case (false, let outcome?): try outcome.get()
+                                    case (false, nil): false
+                                    }
+                                return taking ? true : nil
+                            }
+                        }
+                    } ?? false
+                return try Self(point: point, window: frame, titled: titled, parts: parts, bars: bars, resizable: window.settable(.size), responsive: responsive)
             }
         }
     }
@@ -215,61 +271,5 @@ extension ActionStep {
             case (_, nil): throw AutomationError(.absent)
             }
         return ReadyStep(planned: planned, landing: landing, resolution: resolution, revealed: reached.compactMap(\.scrolled).last, aimed: aimed)
-    }
-}
-
-extension ActionStep.PressSurface {
-    static func inspect(windows numbers: Set<CGWindowID>, under hit: AXUIElement?, at point: CGPoint, in session: ApplicationSession) async throws(AutomationError) -> Self? {
-        let listed = try AXUIElementCreateApplication(session.instance.process.pid).elements(.windows).first { window in window.drawingWindowID.map(numbers.contains) == true }
-        let window: AXUIElement? =
-            switch listed {
-            case let found?: found
-            case nil: try hit.flatMap { hit throws(AutomationError) in try hit.role == .window ? hit : hit.elements(.window).first }
-            }
-        switch window {
-        case nil: return nil
-        case let window?:
-            let batch = window.attributeBatch([.subrole, .position, .size, .children] + Self.chrome)
-            let values = try window.answered(batch.answer, batch.values) ?? [:]
-            switch values.frame {
-            case nil: return nil
-            case let frame?:
-                let framed = values[.subrole]?.text.map { subrole in NSAccessibility.Subrole(rawValue: subrole) != .unknown } ?? false
-                let titled = framed ? await Self.titleBar : 0
-                let chrome = Self.chrome.compactMap { attribute in values[attribute]?.elements.first.map { id in batch.handles[id.rawValue] } }
-                let children = (values[.children]?.elements ?? []).map { id in batch.handles[id.rawValue] }
-                let inspected = Array(OrderedSet(chrome + children))
-                let reads = inspected.isEmpty ? [] : await session.axWorkers.readAttributes(of: inspected, attributes: [.role, .position, .size])
-                let shapes: [AXUIElement: (role: NSAccessibility.Role?, frame: CGRect?)] = Dictionary(
-                    zip(inspected, reads).compactMap { element, outcome in
-                        outcome[case: \.success].map { read in (element, (read.values[.role]?.text.map(NSAccessibility.Role.init(rawValue:)), read.values.frame)) }
-                    }
-                ) { first, _ in first }
-                let parts = chrome.compactMap { element in shapes[element]?.frame }
-                let bars = children.compactMap { child in shapes[child]?.role == .toolbar ? shapes[child]?.frame : nil }
-                let responsive: Bool =
-                    try hit.flatMap { hit throws(AutomationError) -> Bool? in
-                        try ActionStep.nearest(along: hit.parentChain) { ancestor throws(AutomationError) -> Bool? in
-                            switch (ancestor == window, (shapes[ancestor]?.role ?? ancestor.role).map(Self.stops.contains) == true) {
-                            case (true, _), (_, true): return false
-                            case (false, false):
-                                let active = ancestor.actions().actions.contains { action in !Self.passive.contains(action) }
-                                let found: Result<Bool, AutomationError>? =
-                                    active
-                                    ? nil
-                                    : Self.taking.lazy.map { attribute in Result { () throws(AutomationError) in try ancestor.settable(attribute) } }.first { outcome in outcome != .success(false) }
-                                let taking: Bool =
-                                    switch (active, found) {
-                                    case (true, _): true
-                                    case (false, let outcome?): try outcome.get()
-                                    case (false, nil): false
-                                    }
-                                return taking ? true : nil
-                            }
-                        }
-                    } ?? false
-                return try Self(point: point, window: frame, titled: titled, parts: parts, bars: bars, resizable: window.settable(.size), responsive: responsive)
-            }
-        }
     }
 }

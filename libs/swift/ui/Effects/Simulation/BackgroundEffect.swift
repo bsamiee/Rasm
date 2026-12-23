@@ -23,8 +23,6 @@ internal enum BackdropFunction: String, EffectFunction {
     var generator: String { "generated_\(rawValue)" }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
     public enum Tiling: Equatable, Sendable {
         case square
@@ -160,13 +158,6 @@ public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
         }
     }
 
-    internal func animationWindows(in size: CGSize, budget _: EffectBudget) -> [Range<Double>]? {
-        switch self {
-        case .hexPulse(let cell, let events, _, let speed, let decay, _, _, _, _, let attack): events.compactMap { $0.window(in: size, cell: cell, speed: speed, decay: decay, attack: attack) }
-        case .colorField, .girih, .studio, .aurora, .silk, .threads, .truchet, .layeredRidges: nil
-        }
-    }
-
     fileprivate var function: BackdropFunction {
         switch self {
         case .colorField: .colorField
@@ -181,17 +172,12 @@ public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
         }
     }
 
-    public func encode(to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle) throws(RenderingError) {
-        try output.validateField(inputs: [], device: graph.commandQueue.device)
-        let record = draw(in: context.size(of: output), context: context, budget: .full).record
-        let frame = EffectFrameRecord(context, in: output.pixelFormat, size: record.count)
-        try EffectLibrary.encode(
-            [EffectLibrary.pass(function.generator, textures: [output], buffers: [.value(frame), .bytes(Array(record), accesses: [])])], into: &graph, label: "Effects.\(function.generator)")
+    internal func animationWindows(in size: CGSize, budget _: EffectBudget) -> [Range<Double>]? {
+        switch self {
+        case .hexPulse(let cell, let events, _, let speed, let decay, _, _, _, _, let attack): events.compactMap { $0.window(in: size, cell: cell, speed: speed, decay: decay, attack: attack) }
+        case .colorField, .girih, .studio, .aurora, .silk, .threads, .truchet, .layeredRidges: nil
+        }
     }
-
-    @MainActor public func view(configuration: MetalSurfaceConfiguration = .init()) -> some View { Color.clear.surfaceEffect(BackdropSurface(effect: self, configuration: configuration)) }
-
-    // --- [DRAWING]
 
     public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
         let least: Float = 0.0001
@@ -268,6 +254,16 @@ public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
             return EffectDraw(function, record)
         }
     }
+
+    public func encode(to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle) throws(RenderingError) {
+        try output.validateField(inputs: [], device: graph.commandQueue.device)
+        let record = draw(in: context.size(of: output), context: context, budget: .full).record
+        let frame = EffectFrameRecord(context, in: output.pixelFormat, size: record.count)
+        try EffectLibrary.encode(
+            [EffectLibrary.pass(function.generator, textures: [output], buffers: [.value(frame), .bytes(Array(record), accesses: [])])], into: &graph, label: "Effects.\(function.generator)")
+    }
+
+    @MainActor public func view(configuration: MetalSurfaceConfiguration = .init()) -> some View { Color.clear.surfaceEffect(BackdropSurface(effect: self, configuration: configuration)) }
 }
 
 private struct BackdropSurface: FiniteSurfaceEffect {

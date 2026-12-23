@@ -3,7 +3,7 @@ internal import Algorithms
 public import Rendering
 public import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ViewportGeometryBuffer<Element: BitwiseCopyable & Sendable>: Sendable {
     public let buffer: any MTLBuffer

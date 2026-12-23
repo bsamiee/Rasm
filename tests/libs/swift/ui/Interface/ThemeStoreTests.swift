@@ -10,7 +10,7 @@ internal import Testing
 
 @testable internal import Interface
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct ThemeStoreTests {
     @Test func documentRoundTripsDagDiamondSelfAndMultiHopCyclesAndUnknownKeys() throws {

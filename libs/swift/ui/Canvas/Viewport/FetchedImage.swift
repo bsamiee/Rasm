@@ -3,7 +3,7 @@ internal import Interface
 public import Rendering
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum FetchedImagePhase<Failure: Error>: ~Sendable {
     case empty
@@ -33,8 +33,6 @@ public enum FetchedImagePhase<Failure: Error>: ~Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 private struct ImageFetchKey<Request: Equatable & Sendable>: Equatable, Sendable {
     let request: Request
     let scale: CGFloat?
@@ -52,8 +50,6 @@ private enum ImageFetchScale {
     case unscaled
     case display(override: CGFloat?)
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct FetchedImage<Request: Equatable & Sendable, Failure: Error, Content: View>: View {
     @Environment(\.displayScale) private var displayScale

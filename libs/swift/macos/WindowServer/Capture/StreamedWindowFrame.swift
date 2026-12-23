@@ -10,7 +10,7 @@ internal import Foundation
 internal import Synchronization
 internal import VideoToolbox
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 package struct ScreenFrameInfo: Sendable {
     package let status: SCFrameStatus
@@ -46,8 +46,6 @@ package struct ScreenFrameInfo: Sendable {
 }
 
 package struct StreamedWindowFrame: Sendable {
-    // --- [TYPES]
-
     package enum Scope: Sendable {
         case window(CGWindowID, initialBounds: CGRect)
         case region(CGRect)
@@ -60,63 +58,10 @@ package struct StreamedWindowFrame: Sendable {
         }
     }
 
-    // --- [STATE]
-
-    package let scope: Scope
-    package let info: ScreenFrameInfo?
     private enum Backing: Sendable {
         case surface(IOSurfaceRef)
         case pixels(CVReadOnlyPixelBuffer)
     }
-    private let backing: Backing
-
-    package var surface: IOSurfaceRef? {
-        switch backing {
-        case .surface(let surface): surface
-        case .pixels(let pixels): pixels.withUnsafeBuffer { buffer in unsafe CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue() }
-        }
-    }
-
-    package var bounds: CGRect { scope.bounds(for: info) }
-
-    private func contentPixels(in extent: CGRect) -> CGRect {
-        let density = info?.scaleFactor ?? 1
-        let region = info?.contentRect?.applying(CGAffineTransform(scaleX: density, y: density)).integral.intersection(extent)
-        return region.flatMap { $0.isFiniteNonEmpty ? $0 : nil } ?? extent
-    }
-
-    package var image: CIImage {
-        let raster =
-            switch backing {
-            case .surface(let surface): CIImage(ioSurface: surface)
-            case .pixels(let pixels): pixels.withUnsafeBuffer { CIImage(cvPixelBuffer: $0) }
-            }
-        let content = contentPixels(in: raster.extent)
-        let crop = CGRect(x: content.minX, y: raster.extent.maxY - content.maxY, width: content.width, height: content.height)
-        return crop == raster.extent ? raster : raster.cropped(to: crop)
-    }
-
-    package var dirtyBounds: CGRect? {
-        let region = bounds
-        let size =
-            switch backing {
-            case .surface(let surface): CGSize(width: IOSurfaceGetWidth(surface), height: IOSurfaceGetHeight(surface))
-            case .pixels(let pixels): CGSize(pixels.size)
-            }
-        let content = contentPixels(in: CGRect(origin: .zero, size: size))
-        let placing = CGAffineTransform(translationX: region.minX, y: region.minY).scaledBy(x: region.width / content.width, y: region.height / content.height).translatedBy(
-            x: -content.minX, y: -content.minY)
-        let dirty = (info?.dirtyRects ?? []).map { $0.applying(placing).intersection(region) }.reduce(CGRect.null) { joint, rect in joint.union(rect) }
-        return dirty.isFiniteNonEmpty ? dirty : nil
-    }
-
-    // --- [INITIALIZATION]
-
-    package init(windowID: CGWindowID, bounds: CGRect, surface: IOSurfaceRef) { (scope, info, backing) = (.window(windowID, initialBounds: bounds), nil, .surface(surface)) }
-
-    private init(scope: Scope, info: ScreenFrameInfo, pixels: CVReadOnlyPixelBuffer) { (self.scope, self.info, backing) = (scope, info, .pixels(pixels)) }
-
-    // --- [STREAM]
 
     package final class Receiver: Sendable {
         private let scope: Scope
@@ -172,5 +117,53 @@ package struct StreamedWindowFrame: Sendable {
             }
             return StreamedWindowFrame(scope: scope, info: info, pixels: pixels)
         }
+    }
+
+    package let scope: Scope
+    package let info: ScreenFrameInfo?
+    private let backing: Backing
+
+    package init(windowID: CGWindowID, bounds: CGRect, surface: IOSurfaceRef) { (scope, info, backing) = (.window(windowID, initialBounds: bounds), nil, .surface(surface)) }
+
+    private init(scope: Scope, info: ScreenFrameInfo, pixels: CVReadOnlyPixelBuffer) { (self.scope, self.info, backing) = (scope, info, .pixels(pixels)) }
+
+    package var surface: IOSurfaceRef? {
+        switch backing {
+        case .surface(let surface): surface
+        case .pixels(let pixels): pixels.withUnsafeBuffer { buffer in unsafe CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue() }
+        }
+    }
+
+    package var bounds: CGRect { scope.bounds(for: info) }
+
+    package var image: CIImage {
+        let raster =
+            switch backing {
+            case .surface(let surface): CIImage(ioSurface: surface)
+            case .pixels(let pixels): pixels.withUnsafeBuffer { CIImage(cvPixelBuffer: $0) }
+            }
+        let content = contentPixels(in: raster.extent)
+        let crop = CGRect(x: content.minX, y: raster.extent.maxY - content.maxY, width: content.width, height: content.height)
+        return crop == raster.extent ? raster : raster.cropped(to: crop)
+    }
+
+    package var dirtyBounds: CGRect? {
+        let region = bounds
+        let size =
+            switch backing {
+            case .surface(let surface): CGSize(width: IOSurfaceGetWidth(surface), height: IOSurfaceGetHeight(surface))
+            case .pixels(let pixels): CGSize(pixels.size)
+            }
+        let content = contentPixels(in: CGRect(origin: .zero, size: size))
+        let placing = CGAffineTransform(translationX: region.minX, y: region.minY).scaledBy(x: region.width / content.width, y: region.height / content.height).translatedBy(
+            x: -content.minX, y: -content.minY)
+        let dirty = (info?.dirtyRects ?? []).map { $0.applying(placing).intersection(region) }.reduce(CGRect.null) { joint, rect in joint.union(rect) }
+        return dirty.isFiniteNonEmpty ? dirty : nil
+    }
+
+    private func contentPixels(in extent: CGRect) -> CGRect {
+        let density = info?.scaleFactor ?? 1
+        let region = info?.contentRect?.applying(CGAffineTransform(scaleX: density, y: density)).integral.intersection(extent)
+        return region.flatMap { $0.isFiniteNonEmpty ? $0 : nil } ?? extent
     }
 }

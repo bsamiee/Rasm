@@ -6,11 +6,9 @@ public import Encoding
 public import Foundation
 public import Tagged
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @CasePathable @dynamicMemberLookup @TaggedEncodable public enum AttributeValue: Hashable, Sendable {
-    // --- [SCALAR]
-
     public enum Scalar: Codable, CustomStringConvertible, Hashable, Sendable {
         case bool(Bool)
         case number(Double)
@@ -77,8 +75,6 @@ public import Tagged
             }
         }
     }
-
-    // --- [CASES]
 
     case bool(value: Bool)
     case integer(value: Int)

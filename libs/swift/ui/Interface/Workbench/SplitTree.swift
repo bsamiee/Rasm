@@ -29,11 +29,7 @@ public enum SplitPlacement: Hashable, Codable, CaseIterable, Sendable {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
-    // --- [TOPOLOGY]
-
     public enum Branch: Hashable, Codable, Sendable {
         case first
         case second
@@ -137,11 +133,10 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
 
     public static var ratioLimits: ClosedRange<Double> { Double.ulpOfOne...Double(1).nextDown }
     public static var unitBounds: CGRect { CGRect(x: 0, y: 0, width: 1, height: 1) }
+    public static var empty: Self { Self() }
 
     public let root: Node
     public let zoomedPane: PaneID?
-
-    public static var empty: Self { Self() }
 
     public init() { self.init(admitted: .empty, zoomedPane: nil) }
 
@@ -172,6 +167,8 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
 
     public init(pane: PaneID) { self.init(admitted: .leaf(pane), zoomedPane: nil) }
 
+    // --- [TOPOLOGY]
+
     public var isEmpty: Bool { root == .empty }
 
     public var leaves: [PaneID] { leafIdentities(visibleOnly: false) }
@@ -181,6 +178,17 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
             switch node {
             case .leaf: true
             case .empty, .split: false
+            }
+        }
+    }
+
+    var visiblePanes: [PaneID] { zoomedPane.map { [$0] } ?? leafIdentities(visibleOnly: true) }
+
+    private func leafIdentities(visibleOnly: Bool) -> [PaneID] {
+        root.nodes(visibleOnly: visibleOnly).compactMap { node in
+            switch node {
+            case .leaf(let pane): pane
+            case .empty, .split: nil
             }
         }
     }
@@ -251,6 +259,34 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
                 }), zoomedPane: zoomedPane)
     }
 
+    public func resizing(_ pane: PaneID, toward direction: MoveCommandDirection, by distance: CGFloat, in bounds: CGRect) -> Self {
+        let edge: (axis: LayoutAxis, branch: Branch)? =
+            switch direction {
+            case .left: (.horizontal, .second)
+            case .right: (.horizontal, .first)
+            case .up: (.vertical, .second)
+            case .down: (.vertical, .first)
+            @unknown default: nil
+            }
+        switch (zoomedPane, distance.isFinite && !bounds.isEmpty, edge, path(to: pane)) {
+        case (nil, true, let edge?, let path?):
+            func divider(in node: Node, path: ArraySlice<Branch>, bounds: CGRect) -> (Split, CGFloat)? {
+                switch (node, path.first) {
+                case (.split(let split), let branch?) where split.collapsedBranch != branch:
+                    let partition = split.partition(bounds)
+                    let candidate = branch == edge.branch && split.axis == edge.axis && split.collapsedBranch == nil
+                    let child = branch == .first ? (split.first, partition.slice) : (split.second, partition.remainder)
+                    return divider(in: child.0, path: path.dropFirst(), bounds: child.1) ?? (candidate ? (split, bounds.size[keyPath: edge.axis.lanes.length]) : nil)
+                default: return nil
+                }
+            }
+            return divider(in: root, path: path[...], bounds: bounds).flatMap { split, extent in
+                extent > 0 && extent.isFinite ? resizing(splitID: split.id, ratio: split.ratio + (edge.branch == .first ? distance : -distance) / extent) : nil
+            } ?? self
+        default: return self
+        }
+    }
+
     public func swapping(_ firstPane: PaneID, with secondPane: PaneID) -> Self {
         let swapped = root.fold(
             empty: Node.empty, leaf: { pane in .leaf(pane == firstPane ? secondPane : pane == secondPane ? firstPane : pane) }, split: { split, first, second in split.joining(first, second) })
@@ -302,44 +338,25 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
         zoomedPane.map { [$0: bounds] } ?? OrderedDictionary(uniqueKeysWithValues: Self.frameEntries(node: root, bounds: bounds))
     }
 
-    var visiblePanes: [PaneID] { zoomedPane.map { [$0] } ?? leafIdentities(visibleOnly: true) }
-
-    private func leafIdentities(visibleOnly: Bool) -> [PaneID] {
-        root.nodes(visibleOnly: visibleOnly).compactMap { node in
+    private static func frameEntries(node: Node, bounds: CGRect) -> some Sequence<(PaneID, CGRect)> {
+        sequence(state: [(node, bounds)]) { pending -> (Node, CGRect)? in
+            switch pending.popLast() {
+            case let entry?:
+                switch entry.0 {
+                case .split(let split):
+                    let (first, second) = split.partition(entry.1)
+                    pending.append((split.second, second))
+                    pending.append((split.first, first))
+                    return entry
+                case .empty, .leaf: return entry
+                }
+            case nil: return nil
+            }
+        }.lazy.compactMap { node, rect in
             switch node {
-            case .leaf(let pane): pane
+            case .leaf(let pane): (pane, rect)
             case .empty, .split: nil
             }
-        }
-    }
-
-    public func orderedNeighbor(of pane: PaneID?, direction: NavigationDirection) -> PaneID? { FocusTrap.nextTarget(in: visiblePanes, current: pane, backward: direction == .back) }
-
-    public func resizing(_ pane: PaneID, toward direction: MoveCommandDirection, by distance: CGFloat, in bounds: CGRect) -> Self {
-        let edge: (axis: LayoutAxis, branch: Branch)? =
-            switch direction {
-            case .left: (.horizontal, .second)
-            case .right: (.horizontal, .first)
-            case .up: (.vertical, .second)
-            case .down: (.vertical, .first)
-            @unknown default: nil
-            }
-        switch (zoomedPane, distance.isFinite && !bounds.isEmpty, edge, path(to: pane)) {
-        case (nil, true, let edge?, let path?):
-            func divider(in node: Node, path: ArraySlice<Branch>, bounds: CGRect) -> (Split, CGFloat)? {
-                switch (node, path.first) {
-                case (.split(let split), let branch?) where split.collapsedBranch != branch:
-                    let partition = split.partition(bounds)
-                    let candidate = branch == edge.branch && split.axis == edge.axis && split.collapsedBranch == nil
-                    let child = branch == .first ? (split.first, partition.slice) : (split.second, partition.remainder)
-                    return divider(in: child.0, path: path.dropFirst(), bounds: child.1) ?? (candidate ? (split, bounds.size[keyPath: edge.axis.lanes.length]) : nil)
-                default: return nil
-                }
-            }
-            return divider(in: root, path: path[...], bounds: bounds).flatMap { split, extent in
-                extent > 0 && extent.isFinite ? resizing(splitID: split.id, ratio: split.ratio + (edge.branch == .first ? distance : -distance) / extent) : nil
-            } ?? self
-        default: return self
         }
     }
 
@@ -372,27 +389,7 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
         }
     }
 
-    private static func frameEntries(node: Node, bounds: CGRect) -> some Sequence<(PaneID, CGRect)> {
-        sequence(state: [(node, bounds)]) { pending -> (Node, CGRect)? in
-            switch pending.popLast() {
-            case let entry?:
-                switch entry.0 {
-                case .split(let split):
-                    let (first, second) = split.partition(entry.1)
-                    pending.append((split.second, second))
-                    pending.append((split.first, first))
-                    return entry
-                case .empty, .leaf: return entry
-                }
-            case nil: return nil
-            }
-        }.lazy.compactMap { node, rect in
-            switch node {
-            case .leaf(let pane): (pane, rect)
-            case .empty, .split: nil
-            }
-        }
-    }
+    public func orderedNeighbor(of pane: PaneID?, direction: NavigationDirection) -> PaneID? { FocusTrap.nextTarget(in: visiblePanes, current: pane, backward: direction == .back) }
 }
 
 extension SplitTree.Split: Codable where PaneID: Codable {
@@ -475,15 +472,15 @@ struct SplitTreeHistory<PaneID: Hashable & Sendable>: Equatable, Sendable {
     let redoStack: [SplitTree<PaneID>]
     let maxDepth: Int
 
-    var canUndo: Bool { !undoStack.isEmpty }
-    var canRedo: Bool { !redoStack.isEmpty }
-
     init(initial: SplitTree<PaneID> = .empty, maxDepth: Int = 64, undoStack: [SplitTree<PaneID>] = [], redoStack: [SplitTree<PaneID>] = []) {
         current = initial
         self.maxDepth = max(1, maxDepth)
         self.undoStack = undoStack
         self.redoStack = redoStack
     }
+
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
 
     func committing(_ next: SplitTree<PaneID>) -> Self { next == current ? self : Self(initial: next, maxDepth: maxDepth, undoStack: Array((undoStack + [current]).suffix(maxDepth))) }
 

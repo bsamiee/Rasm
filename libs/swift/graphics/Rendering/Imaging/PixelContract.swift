@@ -5,6 +5,20 @@ internal import ImagingLayout
 public import Metal
 public import ShadingLayout
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum ImagingContextCache {
+    private static let software = MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) != true
+    static let linearSRGBSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+    static let displayP3 = context(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
+    static let linearSRGBUnpremultiplied = linearSRGBSpace.map { space in context(space, premultiplied: false) }
+
+    private static func context(_ space: CGColorSpace?, premultiplied: Bool = true) -> CIContext {
+        let options: [CIContextOption: Any?] = [.workingColorSpace: space, .cacheIntermediates: false, .useSoftwareRenderer: software, .outputPremultiplied: premultiplied]
+        return CIContext(options: options.compactMapValues { $0 })
+    }
+}
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ColorRole: CaseIterable, Hashable, Sendable {
@@ -80,42 +94,13 @@ public enum HighlightMapping: Sendable {
     case compress(sourceHeadroom: Float? = nil, peakHeadroom: Float? = nil)
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-extension PixelEncoding {
-    public init(space: PixelColorSpace, alpha: PixelAlpha = .premultiplied) { self.init(encoding: space.displayEncoding, alpha: alpha) }
-
-    public init?(contract: PixelContract, role: ColorRole) {
-        switch contract.pixelColorSpace(for: role) {
-        case let space?: self.init(space: space)
-        case nil: return nil
-        }
-    }
-
-    package func stored(in format: MTLPixelFormat) -> Self { format.appliesSRGBTransfer ? Self(encoding: encoding.linear, alpha: alpha) : self }
-}
-
-extension DisplayEncoding {
-    package var linear: Self {
-        switch self {
-        case .linearSRGB, .srgb: .linearSRGB
-        case .linearDisplayP3, .displayP3: .linearDisplayP3
-        }
-    }
-}
-
 public struct PixelContract: Hashable, Sendable {
-    // --- [CONSTANTS]
-
     public static let sdr = Self(dynamicRange: .sdr)
     public static let edr = Self(dynamicRange: .edr(headroom: 2.0))
-
-    // --- [PROPERTIES]
 
     public let dynamicRange: DynamicRangeMode
     public let drawablePixelFormat: MTLPixelFormat
     public let drawableColorSpace: PixelColorSpace
-    public var prefersDisplayP3: Bool { drawableColorSpace.linear == .extendedLinearDisplayP3 }
 
     public init(dynamicRange: DynamicRangeMode = .sdr, prefersDisplayP3: Bool = true) {
         let space: PixelColorSpace = prefersDisplayP3 ? .displayP3 : .sRGB
@@ -127,6 +112,8 @@ public struct PixelContract: Hashable, Sendable {
         self.drawablePixelFormat = drawablePixelFormat
         self.drawableColorSpace = colorSpace
     }
+
+    public var prefersDisplayP3: Bool { drawableColorSpace.linear == .extendedLinearDisplayP3 }
 
     // --- [FORMATS]
 
@@ -162,7 +149,7 @@ public struct PixelContract: Hashable, Sendable {
         }
     }
 
-    // --- [OPERATIONS]
+    // --- [RENDERING]
 
     public func normalizedHDRImage(_ image: CIImage, peakHeadroom: Float? = nil) -> CIImage {
         let ceiling = CGFloat(peakHeadroom.map(DynamicRangeMode.clampedHeadroom) ?? dynamicRange.effectiveHeadroom)
@@ -227,21 +214,29 @@ public struct PixelContract: Hashable, Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-enum ImagingContextCache {
-    private static let software = MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) != true
-    static let linearSRGBSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
-    static let displayP3 = context(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
-    static let linearSRGBUnpremultiplied = linearSRGBSpace.map { space in context(space, premultiplied: false) }
+extension PixelEncoding {
+    public init(space: PixelColorSpace, alpha: PixelAlpha = .premultiplied) { self.init(encoding: space.displayEncoding, alpha: alpha) }
 
-    private static func context(_ space: CGColorSpace?, premultiplied: Bool = true) -> CIContext {
-        let options: [CIContextOption: Any?] = [.workingColorSpace: space, .cacheIntermediates: false, .useSoftwareRenderer: software, .outputPremultiplied: premultiplied]
-        return CIContext(options: options.compactMapValues { $0 })
+    public init?(contract: PixelContract, role: ColorRole) {
+        switch contract.pixelColorSpace(for: role) {
+        case let space?: self.init(space: space)
+        case nil: return nil
+        }
     }
+
+    package func stored(in format: MTLPixelFormat) -> Self { format.appliesSRGBTransfer ? Self(encoding: encoding.linear, alpha: alpha) : self }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+extension DisplayEncoding {
+    package var linear: Self {
+        switch self {
+        case .linearSRGB, .srgb: .linearSRGB
+        case .linearDisplayP3, .displayP3: .linearDisplayP3
+        }
+    }
+}
 
 extension MTLPixelFormat {
     package var appliesSRGBTransfer: Bool { PixelLayout(format: self, options: []).srgb }

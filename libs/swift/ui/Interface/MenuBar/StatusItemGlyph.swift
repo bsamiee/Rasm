@@ -5,22 +5,7 @@ internal import CoreText
 internal import Desktop
 public import DeveloperToolsSupport
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-public enum StatusItemGlyphBadge: Hashable, Sendable {
-    case dot
-    case pill(String)
-}
-
-public struct StatusItemStackedLines: Hashable, Sendable {
-    public let top: String
-    public let bottom: String
-
-    public init(top: String, bottom: String) {
-        self.top = top
-        self.bottom = bottom
-    }
-}
+// --- [VALUES] --------------------------------------------------------------------------
 
 private enum StatusItemGlyphMetrics {
     static let defaultPointSize = CGSize(width: 22, height: 18)
@@ -39,6 +24,23 @@ private enum StatusItemGlyphMetrics {
     static let haloInset: CGFloat = 1
 }
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum StatusItemGlyphBadge: Hashable, Sendable {
+    case dot
+    case pill(String)
+}
+
+public struct StatusItemStackedLines: Hashable, Sendable {
+    public let top: String
+    public let bottom: String
+
+    public init(top: String, bottom: String) {
+        self.top = top
+        self.bottom = bottom
+    }
+}
+
 public struct StatusItemGlyphSpec: Hashable, Sendable {
     public let pointWidth: CGFloat
     public let pointHeight: CGFloat
@@ -51,9 +53,6 @@ public struct StatusItemGlyphSpec: Hashable, Sendable {
     public let sparklineValues: [Double]
     public let isTemplate: Bool
     fileprivate let usesDefaultSize: Bool
-
-    public var pointSize: CGSize { CGSize(width: pointWidth, height: pointHeight) }
-    public var symbolName: String? { symbol?.name }
 
     public init(
         pointSize: CGSize? = nil, symbolName: String? = nil, symbol: SystemSymbol? = nil, resource: ImageResource? = nil, baseImage: NSImage? = nil, badge: StatusItemGlyphBadge? = nil,
@@ -72,9 +71,10 @@ public struct StatusItemGlyphSpec: Hashable, Sendable {
         self.isTemplate = isTemplate
         usesDefaultSize = pointSize == nil
     }
-}
 
-// --- [SERVICES] ------------------------------------------------------------------------
+    public var pointSize: CGSize { CGSize(width: pointWidth, height: pointHeight) }
+    public var symbolName: String? { symbol?.name }
+}
 
 @MainActor package final class StatusItemGlyphRenderer {
     public static let maximumCacheCount = 64
@@ -99,8 +99,6 @@ public struct StatusItemGlyphSpec: Hashable, Sendable {
     }
 
     public func image(baseImage: NSImage, spec: StatusItemGlyphSpec, inset: CGFloat = 1) -> NSImage { render(spec, at: spec.pointSize, baseImage: baseImage, inset: inset) }
-
-    public func clearCache() { cache.removeAll() }
 
     private func render(_ spec: StatusItemGlyphSpec, at size: CGSize, baseImage: NSImage? = nil, inset: CGFloat = StatusItemGlyphMetrics.symbolInset) -> NSImage {
         let asset = spec.symbol?.fallback ?? spec.resource
@@ -217,6 +215,8 @@ public struct StatusItemGlyphSpec: Hashable, Sendable {
         default: break
         }
     }
+
+    public func clearCache() { cache.removeAll() }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

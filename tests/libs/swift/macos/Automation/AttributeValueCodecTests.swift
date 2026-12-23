@@ -8,7 +8,7 @@ internal import WindowServer
 
 @testable internal import Automation
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct AttributeValueCodecTests {
     @Test func encodesTaggedVariantsMatchingProtocolContract() throws {

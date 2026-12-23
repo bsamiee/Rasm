@@ -4,7 +4,7 @@ internal import Interface
 internal import QuartzCore
 public import Rendering
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct CelebrationBurst: SurfaceEffect, FiniteSurfaceEffect {
     private static let functions = (vertex: "celebration_burst", fragment: "celebration_paper")
@@ -97,11 +97,9 @@ public struct CelebrationBurst: SurfaceEffect, FiniteSurfaceEffect {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum ParticleLayers: Sendable {
-    // --- [IMAGE]
-
     public enum ImageOrder: UInt32, Sendable {
         case position
         case luminance
@@ -181,6 +179,83 @@ public enum ParticleLayers: Sendable {
             count = grids.map { UInt64($0.x) * UInt64($0.y) }.max() ?? 0
         }
     }
+
+    public enum RibbonFlow: Sendable {
+        case curl(scale: Float)
+        case planar(normalizedVelocity: any MTLTexture)
+        case volume(normalizedVelocity: any MTLTexture, minimum: SIMD3<Float>, maximum: SIMD3<Float>, camera: ViewportCamera)
+    }
+
+    public enum RibbonWidth: Sendable {
+        case fraction(Float)
+        case pixels(Float)
+        case world(Float)
+    }
+
+    public enum RibbonStep: Sendable {
+        case authored(seconds: Float)
+        case elapsed(seconds: Double, maximumSeconds: Double)
+    }
+
+    private struct RibbonHistory: Sendable {
+        let samples: any MTLBuffer
+        let head: any MTLBuffer
+    }
+
+    private static let particleStride = 2 * MemoryLayout<SIMD4<Float>>.stride
+    private static let imageParticleVertices = 4
+
+    fileprivate static func draw(
+        _ functions: (vertex: String, fragment: String), destination: any MTLTexture, vertices: Int, instances: Int, buffers: [BufferBinding], into graph: inout PassGraph,
+        primitive: MTLPrimitiveType = .triangleStrip, constants: FunctionConstants = [:], indirect: (buffer: any MTLBuffer, offset: Int)? = nil
+    ) throws(RenderingError) {
+        let device = graph.commandQueue.device
+        try RenderingError.require(destination.device === device, .sameDevice)
+        try RenderingError.require(destination.textureType == .type2D, .textureType(destination.textureType))
+        try RenderingError.require(destination.usage.contains(.renderTarget), .textureUsage(destination.usage))
+        let drawing: (any MTLRenderPipelineState, any MTL4ArgumentTable)? =
+            switch instances {
+            case 0: nil
+            default:
+                (
+                    try EffectLibrary.additivePipeline(vertex: functions.vertex, fragment: functions.fragment, pixelFormat: destination.pixelFormat, device: device, constants: constants),
+                    try graph.argumentTable(buffers: buffers)
+                )
+            }
+        let descriptor = MTL4RenderPassDescriptor.color(destination, load: .clear)
+        let usages = buffers.compactMap(\.allocation).map { PassResourceUsage(resource: $0, access: .read(stages: .vertex)) }
+        let indirectUsage = indirect.map { PassResourceUsage(resource: $0.buffer, access: .read(stages: .vertex)) }
+        try graph.renderPass(descriptor: descriptor, label: functions.vertex, usages: usages + [indirectUsage].compactMap(\.self)) { scope throws(RenderingError) in
+            switch drawing {
+            case nil: ()
+            case (let pipeline, let table)?:
+                scope.setRenderPipelineState(pipeline)
+                scope.setArgumentTable(table, atStages: .vertex)
+                switch indirect {
+                case let arguments?: try scope.drawPrimitives(primitiveType: primitive, indirectBuffer: arguments.buffer, indirectOffset: arguments.offset)
+                case nil: scope.encoder.drawPrimitives(primitiveType: primitive, vertexStart: 0, vertexCount: vertices, instanceCount: instances)
+                }
+            }
+        }
+    }
+
+    private static func validateImageTextures(_ images: [any MTLTexture], device: any MTLDevice) throws(RenderingError) {
+        try RenderingError.require(images.allSatisfy { image in image.device === device }, .sameDevice)
+        switch images.first(where: { $0.textureType != .type2D }) {
+        case let invalid?: throw .init(.unmet(.textureType(invalid.textureType)))
+        case nil: ()
+        }
+        switch images.first(where: { $0.storageMode == .memoryless }) {
+        case let invalid?: throw .init(.unmet(.storageMode(invalid.storageMode)))
+        case nil: ()
+        }
+        switch images.first(where: { $0.isFramebufferOnly || (!$0.usage.isEmpty && !$0.usage.contains(.shaderRead)) }) {
+        case let invalid?: throw .init(.unmet(.textureUsage(invalid.usage)))
+        case nil: ()
+        }
+    }
+
+    // --- [IMAGES]
 
     @concurrent public static func prepareCoveredImageCorrespondence(
         from source: any MTLTexture, sourceRevision: UInt64, to target: any MTLTexture, targetRevision: UInt64, extent: SIMD2<Int>, spacing: Float, order: ImageOrder, on ring: FrameRing,
@@ -285,26 +360,7 @@ public enum ParticleLayers: Sendable {
         }
     }
 
-    private static let particleStride = 2 * MemoryLayout<SIMD4<Float>>.stride
-    private static let imageParticleVertices = 4
-
     private static func particleLimit(on device: any MTLDevice) -> Int { min(Int(UInt32.max), device.maxBufferLength / particleStride) }
-
-    private static func validateImageTextures(_ images: [any MTLTexture], device: any MTLDevice) throws(RenderingError) {
-        try RenderingError.require(images.allSatisfy { image in image.device === device }, .sameDevice)
-        switch images.first(where: { $0.textureType != .type2D }) {
-        case let invalid?: throw .init(.unmet(.textureType(invalid.textureType)))
-        case nil: ()
-        }
-        switch images.first(where: { $0.storageMode == .memoryless }) {
-        case let invalid?: throw .init(.unmet(.storageMode(invalid.storageMode)))
-        case nil: ()
-        }
-        switch images.first(where: { $0.isFramebufferOnly || (!$0.usage.isEmpty && !$0.usage.contains(.shaderRead)) }) {
-        case let invalid?: throw .init(.unmet(.textureUsage(invalid.usage)))
-        case nil: ()
-        }
-    }
 
     private static func sortImagePoints(_ images: [any MTLTexture], keys: ImageKeys, order: ImageOrder, minimumAlpha: Float, layout: ImageLattice, groupWidth: UInt32) -> [Pass] {
         let halfSlots = keys.halfSlots
@@ -322,28 +378,6 @@ public enum ParticleLayers: Sendable {
     }
 
     // --- [RIBBONS]
-
-    public enum RibbonFlow: Sendable {
-        case curl(scale: Float)
-        case planar(normalizedVelocity: any MTLTexture)
-        case volume(normalizedVelocity: any MTLTexture, minimum: SIMD3<Float>, maximum: SIMD3<Float>, camera: ViewportCamera)
-    }
-
-    public enum RibbonWidth: Sendable {
-        case fraction(Float)
-        case pixels(Float)
-        case world(Float)
-    }
-
-    public enum RibbonStep: Sendable {
-        case authored(seconds: Float)
-        case elapsed(seconds: Double, maximumSeconds: Double)
-    }
-
-    private struct RibbonHistory: Sendable {
-        let samples: any MTLBuffer
-        let head: any MTLBuffer
-    }
 
     public static func curlRibbons(
         destination: any MTLTexture, session: ComputeEffectSession, count: Int, halfWidth: RibbonWidth, step: RibbonStep, root: SIMD4<Float>, tip: SIMD4<Float>, flow: RibbonFlow,
@@ -446,41 +480,5 @@ public enum ParticleLayers: Sendable {
         try draw(
             ("curl_ribbons", "curl_ribbons_ink"), destination: destination, vertices: (length - 1) * verticesPerSegment, instances: count, buffers: ring + [layout] + [view].compactMap(\.self),
             into: &graph, primitive: .triangle, constants: constants, indirect: (cache.head, drawOffset))
-    }
-
-    // --- [DRAWING]
-
-    fileprivate static func draw(
-        _ functions: (vertex: String, fragment: String), destination: any MTLTexture, vertices: Int, instances: Int, buffers: [BufferBinding], into graph: inout PassGraph,
-        primitive: MTLPrimitiveType = .triangleStrip, constants: FunctionConstants = [:], indirect: (buffer: any MTLBuffer, offset: Int)? = nil
-    ) throws(RenderingError) {
-        let device = graph.commandQueue.device
-        try RenderingError.require(destination.device === device, .sameDevice)
-        try RenderingError.require(destination.textureType == .type2D, .textureType(destination.textureType))
-        try RenderingError.require(destination.usage.contains(.renderTarget), .textureUsage(destination.usage))
-        let drawing: (any MTLRenderPipelineState, any MTL4ArgumentTable)? =
-            switch instances {
-            case 0: nil
-            default:
-                (
-                    try EffectLibrary.additivePipeline(vertex: functions.vertex, fragment: functions.fragment, pixelFormat: destination.pixelFormat, device: device, constants: constants),
-                    try graph.argumentTable(buffers: buffers)
-                )
-            }
-        let descriptor = MTL4RenderPassDescriptor.color(destination, load: .clear)
-        let usages = buffers.compactMap(\.allocation).map { PassResourceUsage(resource: $0, access: .read(stages: .vertex)) }
-        let indirectUsage = indirect.map { PassResourceUsage(resource: $0.buffer, access: .read(stages: .vertex)) }
-        try graph.renderPass(descriptor: descriptor, label: functions.vertex, usages: usages + [indirectUsage].compactMap(\.self)) { scope throws(RenderingError) in
-            switch drawing {
-            case nil: ()
-            case (let pipeline, let table)?:
-                scope.setRenderPipelineState(pipeline)
-                scope.setArgumentTable(table, atStages: .vertex)
-                switch indirect {
-                case let arguments?: try scope.drawPrimitives(primitiveType: primitive, indirectBuffer: arguments.buffer, indirectOffset: arguments.offset)
-                case nil: scope.encoder.drawPrimitives(primitiveType: primitive, vertexStart: 0, vertexCount: vertices, instanceCount: instances)
-                }
-            }
-        }
     }
 }

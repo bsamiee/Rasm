@@ -10,30 +10,6 @@ public import SwiftUI
 
 private protocol TransitionRecord: Sendable { static var name: String { get } }
 
-extension LiquidWipe: TransitionRecord { fileprivate static var name: String { "liquid_wipe" } }
-extension GenieWarp: TransitionRecord { fileprivate static var name: String { "genie_warp" } }
-extension Crosswarp: TransitionRecord { fileprivate static var name: String { "crosswarp" } }
-extension Swirl: TransitionRecord { fileprivate static var name: String { "swirl" } }
-extension Pixelate: TransitionRecord { fileprivate static var name: String { "pixelate" } }
-extension RadialSweep: TransitionRecord { fileprivate static var name: String { "radial_sweep" } }
-extension WindDissolve: TransitionRecord { fileprivate static var name: String { "wind_dissolve" } }
-extension GeometricGrid: TransitionRecord { fileprivate static var name: String { "geometric_grid" } }
-extension FluidDust: TransitionRecord { fileprivate static var name: String { "fluid_dust" } }
-extension LinearCrossfade: TransitionRecord { fileprivate static var name: String { "linear_crossfade" } }
-extension MapWipe: TransitionRecord { fileprivate static var name: String { "map_wipe" } }
-extension ContainerMorph: TransitionRecord { fileprivate static var name: String { "container_morph" } }
-extension DisplaceCrossfade: TransitionRecord { fileprivate static var name: String { "displace_crossfade" } }
-extension CrossZoom: TransitionRecord { fileprivate static var name: String { "cross_zoom" } }
-extension WhipPan: TransitionRecord { fileprivate static var name: String { "whip_pan" } }
-extension PageCurl: TransitionRecord { fileprivate static var name: String { "page_curl" } }
-extension TileFlip: TransitionRecord { fileprivate static var name: String { "tile_flip" } }
-extension PanelFold: TransitionRecord { fileprivate static var name: String { "panel_fold" } }
-extension BokehDissolve: TransitionRecord { fileprivate static var name: String { "bokeh_dissolve" } }
-extension FlowMorph: TransitionRecord { fileprivate static var name: String { "flow_morph" } }
-extension DepthPush: TransitionRecord { fileprivate static var name: String { "depth_push" } }
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct TransitionFieldGrid: Equatable, Sendable {
     public let columns: Int
     public let rows: Int
@@ -80,18 +56,6 @@ public enum ImageTransition: Equatable, Sendable {
             return value.isFinite ? max(0, value) : 0
         }
     }
-
-    case liquidWipe(
-        edge: SwiftUI.Edge = .leading, amplitude: CGFloat = 0.06, refraction: CGFloat = 8, feather: WipeWidth = .fraction(0.04), meniscus: WipeWidth = .fraction(1.0 / 24.0), frequency: CGFloat = 6,
-        seed: UInt32 = 71)
-    case genie(targetX: CGFloat = 0.5, pinch: CGFloat = 0.92, lift: CGFloat = 0.85)
-    case crosswarp(compression: CGFloat = 0.35, curvature: CGFloat = 0.15, feather: WipeWidth = .fraction(0.09))
-    case swirl(radius: CGFloat = 0.75, angle: Angle = .radians(8), center: UnitPoint = .center, falloff: Float = 2)
-    case pixelate(maxBlockSize: CGFloat = 42)
-    case radialSweep(feather: CGFloat = 0.06, center: UnitPoint = .center, start: Angle = .degrees(-180), clockwise: Bool = true)
-    case windDissolve(distance: CGFloat = 18, grain: CGFloat = 2, feather: CGFloat = 0.08, seed: UInt32 = 37, edgeNoise: CGFloat = 0.3)
-    case geometricGrid(cellSize: CGFloat = 24, stagger: CGFloat = 0.4, feather: CGFloat = 0.04, order: Map = .direction(.degrees(45)))
-    case fluidDust(drift: CGFloat = 32, frequency: CGFloat = 5, seed: UInt32 = 91, edgeNoise: CGFloat = 0.85, feather: CGFloat = 0.1)
 
     public enum Map: Equatable, Sendable {
         case coverage(Coverage, along: Angle = .zero, influence: CGFloat = 0.35)
@@ -173,6 +137,42 @@ public enum ImageTransition: Equatable, Sendable {
         }
     }
 
+    public struct Frame: InlineSurfaceEffect {
+        public let transition: ImageTransition
+        public let progress: CGFloat
+        public let destination: Image?
+
+        public var authoredColors: Set<Color> { transition.authoredColors }
+        public var drivers: EffectDriver { transition.order?.drivers ?? [] }
+
+        public func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
+            transition.pass(in: size, progress: progress, destination: destination, context: context, budget: budget)
+        }
+    }
+
+    private struct Resolved {
+        let record: any TransitionRecord & BitwiseCopyable
+        let reach: SIMD2<Double>
+        let grid: TransitionFieldGrid?
+
+        init(_ record: some TransitionRecord & BitwiseCopyable, reach: SIMD2<Double> = .zero, grid: TransitionFieldGrid? = nil) {
+            self.record = record
+            self.reach = reach
+            self.grid = grid
+        }
+    }
+
+    case liquidWipe(
+        edge: SwiftUI.Edge = .leading, amplitude: CGFloat = 0.06, refraction: CGFloat = 8, feather: WipeWidth = .fraction(0.04), meniscus: WipeWidth = .fraction(1.0 / 24.0), frequency: CGFloat = 6,
+        seed: UInt32 = 71)
+    case genie(targetX: CGFloat = 0.5, pinch: CGFloat = 0.92, lift: CGFloat = 0.85)
+    case crosswarp(compression: CGFloat = 0.35, curvature: CGFloat = 0.15, feather: WipeWidth = .fraction(0.09))
+    case swirl(radius: CGFloat = 0.75, angle: Angle = .radians(8), center: UnitPoint = .center, falloff: Float = 2)
+    case pixelate(maxBlockSize: CGFloat = 42)
+    case radialSweep(feather: CGFloat = 0.06, center: UnitPoint = .center, start: Angle = .degrees(-180), clockwise: Bool = true)
+    case windDissolve(distance: CGFloat = 18, grain: CGFloat = 2, feather: CGFloat = 0.08, seed: UInt32 = 37, edgeNoise: CGFloat = 0.3)
+    case geometricGrid(cellSize: CGFloat = 24, stagger: CGFloat = 0.4, feather: CGFloat = 0.04, order: Map = .direction(.degrees(45)))
+    case fluidDust(drift: CGFloat = 32, frequency: CGFloat = 5, seed: UInt32 = 91, edgeNoise: CGFloat = 0.85, feather: CGFloat = 0.1)
     case linearCrossfade(highlightWeight: CGFloat = 0)
     case mapWipe(Map, softness: CGFloat = 0.04, edge: Edge? = nil, inverted: Bool = false)
     case containerMorph(from: CGRect, to: CGRect, fromRadius: CGFloat = 12, toRadius: CGFloat = 20, overlap: CGFloat = 0.65, shadow: Color = .clear, shadowFeather: CGFloat = 8)
@@ -191,21 +191,6 @@ public enum ImageTransition: Equatable, Sendable {
     public static let glassWipe = Self.mapWipe(
         .coverage(.clusters(spacing: 0.18, size: 0.09, share: 0.75), influence: 0.18), softness: 0.045, edge: Edge(width: 0.055, leading: .white.opacity(0.25), trailing: .clear, refraction: 9))
 
-    public struct Frame: InlineSurfaceEffect {
-        public let transition: ImageTransition
-        public let progress: CGFloat
-        public let destination: Image?
-
-        public var authoredColors: Set<Color> { transition.authoredColors }
-        public var drivers: EffectDriver { transition.order?.drivers ?? [] }
-
-        public func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
-            transition.pass(in: size, progress: progress, destination: destination, context: context, budget: budget)
-        }
-    }
-
-    public func frame(at progress: CGFloat, to destination: Image? = nil) -> Frame { Frame(transition: self, progress: progress, destination: destination) }
-
     var authoredColors: Set<Color> {
         switch self {
         case .mapWipe(_, _, let edge?, _): [edge.leading, edge.trailing]
@@ -216,6 +201,33 @@ public enum ImageTransition: Equatable, Sendable {
         case .linearCrossfade, .mapWipe, .displaceCrossfade, .crossZoom, .whipPan, .liquidWipe, .genie, .crosswarp, .swirl, .pixelate, .radialSweep, .windDissolve, .geometricGrid, .fluidDust: []
         }
     }
+
+    private var order: Coverage? {
+        switch self {
+        case .mapWipe(.coverage(let coverage, _, _), _, _, _), .geometricGrid(_, _, _, .coverage(let coverage, _, _)), .tileFlip(_, _, _, .coverage(let coverage, _, _), _, _, _, _, _): coverage
+        default: nil
+        }
+    }
+
+    internal var maskImage: Image? { order?.picture?.image }
+
+    private var readsField: Bool {
+        switch self {
+        case .mapWipe, .displaceCrossfade, .tileFlip, .geometricGrid: true
+        case .linearCrossfade, .containerMorph, .crossZoom, .whipPan, .pageCurl, .panelFold, .liquidWipe, .genie, .crosswarp, .swirl, .pixelate, .radialSweep, .windDissolve, .fluidDust: false
+        }
+    }
+
+    private var minifies: Bool {
+        switch self {
+        case .crossZoom, .whipPan: true
+        case .linearCrossfade, .mapWipe, .containerMorph, .displaceCrossfade, .pageCurl, .tileFlip, .panelFold, .liquidWipe, .genie, .crosswarp, .swirl, .pixelate, .radialSweep, .windDissolve,
+            .geometricGrid, .fluidDust:
+            false
+        }
+    }
+
+    public func frame(at progress: CGFloat, to destination: Image? = nil) -> Frame { Frame(transition: self, progress: progress, destination: destination) }
 
     internal func pass(in size: CGSize, progress: CGFloat, destination: Image?, context: EffectContext, budget: EffectBudget) -> InlinePass {
         let transition = budget.prefersTransitionCrossfade || (destination != nil && maskImage != nil) ? Self.linearCrossfade() : self
@@ -250,43 +262,6 @@ public enum ImageTransition: Equatable, Sendable {
             case (nil, nil): nil
             }
         try encodePaired(resolved.record, frame: frame, from: source, to: destination, into: output, graph: &graph, maps: (map, nil, nil), filtering: transition.minifies ? 0 : nil)
-    }
-
-    private var order: Coverage? {
-        switch self {
-        case .mapWipe(.coverage(let coverage, _, _), _, _, _), .geometricGrid(_, _, _, .coverage(let coverage, _, _)), .tileFlip(_, _, _, .coverage(let coverage, _, _), _, _, _, _, _): coverage
-        default: nil
-        }
-    }
-
-    internal var maskImage: Image? { order?.picture?.image }
-
-    private var readsField: Bool {
-        switch self {
-        case .mapWipe, .displaceCrossfade, .tileFlip, .geometricGrid: true
-        case .linearCrossfade, .containerMorph, .crossZoom, .whipPan, .pageCurl, .panelFold, .liquidWipe, .genie, .crosswarp, .swirl, .pixelate, .radialSweep, .windDissolve, .fluidDust: false
-        }
-    }
-
-    private var minifies: Bool {
-        switch self {
-        case .crossZoom, .whipPan: true
-        case .linearCrossfade, .mapWipe, .containerMorph, .displaceCrossfade, .pageCurl, .tileFlip, .panelFold, .liquidWipe, .genie, .crosswarp, .swirl, .pixelate, .radialSweep, .windDissolve,
-            .geometricGrid, .fluidDust:
-            false
-        }
-    }
-
-    private struct Resolved {
-        let record: any TransitionRecord & BitwiseCopyable
-        let reach: SIMD2<Double>
-        let grid: TransitionFieldGrid?
-
-        init(_ record: some TransitionRecord & BitwiseCopyable, reach: SIMD2<Double> = .zero, grid: TransitionFieldGrid? = nil) {
-            self.record = record
-            self.reach = reach
-            self.grid = grid
-        }
     }
 
     private func resolve(at progress: CGFloat, size: CGSize, context: EffectContext, budget: EffectBudget, sampled: Bool = false) -> Resolved {
@@ -454,39 +429,6 @@ extension ImageTransition.Map {
     }
 }
 
-extension TransitionMap { fileprivate static let sampled = Self(coverage: CoverageRecord(), origin: .zero, angle: 0, frequency: 0, kind: .sampled, seed: 0, influence: 0) }
-
-extension TransitionFrame {
-    fileprivate init(
-        _ pixels: (source: PixelEncoding?, destination: PixelEncoding?, output: PixelEncoding?), progress: Float, from source: any MTLTexture, to destination: (any MTLTexture)?,
-        into output: any MTLTexture
-    ) {
-        func resolve(_ encoding: PixelEncoding?, _ format: MTLPixelFormat) -> PixelEncoding {
-            switch (encoding, format) {
-            case (let value?, _): value.stored(in: format)
-            case (nil, _) where format.appliesSRGBTransfer: .init(encoding: .linearSRGB, alpha: .premultiplied)
-            case (nil, .r8Unorm), (nil, .rg8Unorm), (nil, .rgba8Unorm), (nil, .bgra8Unorm): .init(space: .sRGB)
-            case (nil, PixelContract.sdr.drawablePixelFormat): .init(space: PixelContract.sdr.drawableColorSpace)
-            default: .init(space: .extendedLinearDisplayP3)
-            }
-        }
-        self.init(
-            progress: progress, source: resolve(pixels.source, source.pixelFormat), destination: destination.map { resolve(pixels.destination, $0.pixelFormat) } ?? PixelEncoding(),
-            output: resolve(pixels.output, output.pixelFormat))
-    }
-}
-
-extension PixelEncoding {
-    fileprivate var filtersLinearly: Bool {
-        switch (encoding, alpha) {
-        case (.displayP3, _), (.srgb, _), (_, .straight): false
-        case (.linearSRGB, _), (.linearDisplayP3, _): true
-        }
-    }
-}
-
-extension UnitPoint { fileprivate var normalized: SIMD2<Float> { SIMD2(transitionProgress(x), transitionProgress(y)) } }
-
 public enum RenderedImageTransition: Sendable {
     case bokehDissolve(aperture: Aperture = Aperture(), radius: CGFloat = 33, highlightGain: CGFloat = 0.45, taps: Int = 24, seed: UInt32 = 1)
     case flowMorph(forward: any MTLTexture, backward: any MTLTexture, confidence: (any MTLTexture)? = nil, strength: CGFloat = 1, consistency: CGFloat = 0.015, maximumTravel: CGFloat = 0.4)
@@ -526,6 +468,65 @@ public enum RenderedImageTransition: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal func transitionProgress(_ value: CGFloat) -> Float { value.isFinite ? Float(min(max(value, 0), 1)) : 0 }
+
+extension UnitPoint { fileprivate var normalized: SIMD2<Float> { SIMD2(transitionProgress(x), transitionProgress(y)) } }
+
+// --- [RECORDS]
+
+extension LiquidWipe: TransitionRecord { fileprivate static var name: String { "liquid_wipe" } }
+extension GenieWarp: TransitionRecord { fileprivate static var name: String { "genie_warp" } }
+extension Crosswarp: TransitionRecord { fileprivate static var name: String { "crosswarp" } }
+extension Swirl: TransitionRecord { fileprivate static var name: String { "swirl" } }
+extension Pixelate: TransitionRecord { fileprivate static var name: String { "pixelate" } }
+extension RadialSweep: TransitionRecord { fileprivate static var name: String { "radial_sweep" } }
+extension WindDissolve: TransitionRecord { fileprivate static var name: String { "wind_dissolve" } }
+extension GeometricGrid: TransitionRecord { fileprivate static var name: String { "geometric_grid" } }
+extension FluidDust: TransitionRecord { fileprivate static var name: String { "fluid_dust" } }
+extension LinearCrossfade: TransitionRecord { fileprivate static var name: String { "linear_crossfade" } }
+extension MapWipe: TransitionRecord { fileprivate static var name: String { "map_wipe" } }
+extension ContainerMorph: TransitionRecord { fileprivate static var name: String { "container_morph" } }
+extension DisplaceCrossfade: TransitionRecord { fileprivate static var name: String { "displace_crossfade" } }
+extension CrossZoom: TransitionRecord { fileprivate static var name: String { "cross_zoom" } }
+extension WhipPan: TransitionRecord { fileprivate static var name: String { "whip_pan" } }
+extension PageCurl: TransitionRecord { fileprivate static var name: String { "page_curl" } }
+extension TileFlip: TransitionRecord { fileprivate static var name: String { "tile_flip" } }
+extension PanelFold: TransitionRecord { fileprivate static var name: String { "panel_fold" } }
+extension BokehDissolve: TransitionRecord { fileprivate static var name: String { "bokeh_dissolve" } }
+extension FlowMorph: TransitionRecord { fileprivate static var name: String { "flow_morph" } }
+extension DepthPush: TransitionRecord { fileprivate static var name: String { "depth_push" } }
+
+extension TransitionMap { fileprivate static let sampled = Self(coverage: CoverageRecord(), origin: .zero, angle: 0, frequency: 0, kind: .sampled, seed: 0, influence: 0) }
+
+extension TransitionFrame {
+    fileprivate init(
+        _ pixels: (source: PixelEncoding?, destination: PixelEncoding?, output: PixelEncoding?), progress: Float, from source: any MTLTexture, to destination: (any MTLTexture)?,
+        into output: any MTLTexture
+    ) {
+        func resolve(_ encoding: PixelEncoding?, _ format: MTLPixelFormat) -> PixelEncoding {
+            switch (encoding, format) {
+            case (let value?, _): value.stored(in: format)
+            case (nil, _) where format.appliesSRGBTransfer: .init(encoding: .linearSRGB, alpha: .premultiplied)
+            case (nil, .r8Unorm), (nil, .rg8Unorm), (nil, .rgba8Unorm), (nil, .bgra8Unorm): .init(space: .sRGB)
+            case (nil, PixelContract.sdr.drawablePixelFormat): .init(space: PixelContract.sdr.drawableColorSpace)
+            default: .init(space: .extendedLinearDisplayP3)
+            }
+        }
+        self.init(
+            progress: progress, source: resolve(pixels.source, source.pixelFormat), destination: destination.map { resolve(pixels.destination, $0.pixelFormat) } ?? PixelEncoding(),
+            output: resolve(pixels.output, output.pixelFormat))
+    }
+}
+
+// --- [ENCODING]
+
+extension PixelEncoding {
+    fileprivate var filtersLinearly: Bool {
+        switch (encoding, alpha) {
+        case (.displayP3, _), (.srgb, _), (_, .straight): false
+        case (.linearSRGB, _), (.linearDisplayP3, _): true
+        }
+    }
+}
 
 private func encodePaired(
     _ record: some TransitionRecord & BitwiseCopyable, frame: TransitionFrame, from source: any MTLTexture, to destination: (any MTLTexture)?, into output: any MTLTexture, graph: inout PassGraph,

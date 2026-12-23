@@ -18,7 +18,7 @@ internal import System
 internal import Tagged
 internal import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RunningApplication {
     static var front: Self? {
@@ -30,10 +30,21 @@ extension RunningApplication {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 extension ApplicationSession {
-    // --- [PROCESSING]
+    private enum AncestorScope: Sendable {
+        case open(Int)
+        case surface(AXElementHandle)
+    }
+
+    private static let surfaceRoles: Set<NSAccessibility.Role> = [.sheet, .drawer, .popover]
+    private static let dialogSubroles: Set<NSAccessibility.Subrole> = [.dialog, .systemDialog, .applicationDialog, .applicationAlertDialog]
+    private static let unplacedRequest = AXElementRequest(
+        attributes: [.role, .subrole, .parent, .topLevelUIElement, .window, .modal], includeActions: false, includeSettableValue: false, includeRowCount: false, includeWindowID: false)
+    private static let valueChangedRequest = AXElementRequest(
+        attributes: [.role, .topLevelUIElement, .value, .visibleCharacterRange, .numberOfCharacters], includeActions: false, includeSettableValue: false, includeRowCount: false, includeWindowID: false
+    )
+
+    // --- [EVENTS]
 
     func eventReports() async -> AsyncStream<EventReceipt>? {
         await register()
@@ -54,12 +65,6 @@ extension ApplicationSession {
         case (nil, _), (_, nil): return false
         }
     }
-
-    var absorbed: Bool { reconciling == 0 && !reconciliation.windowsChanged && reconciliation.deferredNotifications.isEmpty && pendingNotifications.withLock { queued in queued.isEmpty } }
-
-    func quiescence() -> AsyncStream<Bool> { absorbing.stream(initial: [absorbed]) }
-
-    // --- [EVENTS]
 
     nonisolated func next<Matched: Sendable>(
         _ match: @escaping @Sendable (InstanceEvent.Change) async -> Matched?, in stream: some AsyncSequence<Message, Never> & Sendable, clock: some Clock<Duration>, within timeout: Duration? = nil
@@ -130,6 +135,8 @@ extension ApplicationSession {
             nil
         }
     }
+
+    // --- [CONTAINERS]
 
     func requireReachable(control: Int?, window: CGWindowID?, point: CGPoint? = nil) throws(AutomationError) {
         let owner = container(of: control) ?? control.flatMap(holder)
@@ -221,7 +228,11 @@ extension ApplicationSession {
         return drawn ?? window.flatMap { window in open.values.first { container in container.opaque && container.window == window } }?.ref ?? held?.control.ref
     }
 
-    // --- [TABLES]
+    private func enclosing(_ ref: Int) -> [Int] { Array(Swift.sequence(first: ref) { held in self.open[held]?.parent.flatMap { parent in parent == held ? nil : parent } }.prefix(open.count + 1)) }
+
+    private func holder(_ ref: Int) -> Int? { open[ref] != nil || bars[ref] != nil ? ref : handleStore.controls[ref]?.container }
+
+    // --- [HANDLES]
 
     func intern(_ element: AXUIElement) -> AccessibilityElement.ID { handleStore.intern(element) }
 
@@ -275,18 +286,9 @@ extension ApplicationSession {
 
     // --- [RECONCILIATION]
 
-    private enum AncestorScope: Sendable {
-        case open(Int)
-        case surface(AXElementHandle)
-    }
+    var absorbed: Bool { reconciling == 0 && !reconciliation.windowsChanged && reconciliation.deferredNotifications.isEmpty && pendingNotifications.withLock { queued in queued.isEmpty } }
 
-    private static let surfaceRoles: Set<NSAccessibility.Role> = [.sheet, .drawer, .popover]
-    private static let dialogSubroles: Set<NSAccessibility.Subrole> = [.dialog, .systemDialog, .applicationDialog, .applicationAlertDialog]
-    private static let unplacedRequest = AXElementRequest(
-        attributes: [.role, .subrole, .parent, .topLevelUIElement, .window, .modal], includeActions: false, includeSettableValue: false, includeRowCount: false, includeWindowID: false)
-    private static let valueChangedRequest = AXElementRequest(
-        attributes: [.role, .topLevelUIElement, .value, .visibleCharacterRange, .numberOfCharacters], includeActions: false, includeSettableValue: false, includeRowCount: false, includeWindowID: false
-    )
+    func quiescence() -> AsyncStream<Bool> { absorbing.stream(initial: [absorbed]) }
 
     func reconcile(
         _ marked: [AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)]
@@ -516,10 +518,6 @@ extension ApplicationSession {
         return marked.filter { element, _ in waiting.contains(element) }
     }
 
-    private func enclosing(_ ref: Int) -> [Int] { Array(Swift.sequence(first: ref) { held in self.open[held]?.parent.flatMap { parent in parent == held ? nil : parent } }.prefix(open.count + 1)) }
-
-    private func holder(_ ref: Int) -> Int? { open[ref] != nil || bars[ref] != nil ? ref : handleStore.controls[ref]?.container }
-
     func invalidate(window number: CGWindowID?) {
         switch number.flatMap({ number in open.values.first { container in container.window == number } }).flatMap({ container in handleStore.located[container.ref] }) {
         case let element?: reconciliation.scrolled.insert(element)
@@ -638,14 +636,6 @@ extension ApplicationSession {
         return try outcome.get()
     }
 
-    func documents() -> [CGWindowID: URL] {
-        Dictionary(open.values.compactMap { container in container.window.flatMap { window in container.document.map { url in (window, url) } } }) { first, _ in first }
-    }
-
-    func addOpenCommandDocuments(_ documents: [URL]) { openCommandDocuments.append(contentsOf: documents) }
-
-    var documentFiles: [URL] { openCommandDocuments.union(open.values.compactMap(\.document)).elements.filter(\.isFileURL) }
-
     nonisolated func execute(arguments: [String: AppleEventValue]) async throws(AutomationError) -> (reply: AppleEventValue, written: Result<[URL], AutomationError>, released: AutomationError?) {
         let pid = instance.process.pid
         let url: URL =
@@ -670,4 +660,14 @@ extension ApplicationSession {
         let reply = hold.value.mapError(lift)
         return (try reply.get(), written.mapError { error in AutomationError(.file(error)) }, hold.released)
     }
+
+    // --- [DOCUMENTS]
+
+    func documents() -> [CGWindowID: URL] {
+        Dictionary(open.values.compactMap { container in container.window.flatMap { window in container.document.map { url in (window, url) } } }) { first, _ in first }
+    }
+
+    func addOpenCommandDocuments(_ documents: [URL]) { openCommandDocuments.append(contentsOf: documents) }
+
+    var documentFiles: [URL] { openCommandDocuments.union(open.values.compactMap(\.document)).elements.filter(\.isFileURL) }
 }

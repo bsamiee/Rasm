@@ -98,12 +98,6 @@ public struct GraphRouteRequest: Equatable, Hashable, Sendable {
     public let obstacles: [CGRect]
     public let edgeStyle: GraphStyle.Edge
 
-    var extent: CGRect { Self.bounds(of: [start] + relays + [end]) }
-
-    static func bounds(of points: some Sequence<CGPoint>) -> CGRect { points.reduce(.null) { bounds, point in bounds.union(CGRect(origin: point, size: .zero)) } }
-
-    static func clearance(_ proposed: CGFloat?, default fallback: CGFloat) -> CGFloat { max(2, proposed.flatMap { $0.isFinite ? $0 : nil } ?? fallback) }
-
     public init(
         start: CGPoint, end: CGPoint, startEdge: Edge = .trailing, endEdge: Edge = .leading, startTangent: CGVector? = nil, endTangent: CGVector? = nil, relays: [CGPoint] = [],
         style: GraphEdgeStyle = .bezier(), clearance: CGFloat? = nil, obstacles: [CGRect] = [], edgeStyle: GraphStyle.Edge = .standard
@@ -124,9 +118,13 @@ public struct GraphRouteRequest: Equatable, Hashable, Sendable {
         self.obstacles = obstacles.filter(\.isFiniteNonEmpty).map(\.standardized).sorted { lhs, rhs in (lhs.minX, lhs.minY, lhs.maxX, lhs.maxY) < (rhs.minX, rhs.minY, rhs.maxX, rhs.maxY) }
         self.edgeStyle = edgeStyle
     }
-}
 
-// --- [MODELS] --------------------------------------------------------------------------
+    var extent: CGRect { Self.bounds(of: [start] + relays + [end]) }
+
+    static func bounds(of points: some Sequence<CGPoint>) -> CGRect { points.reduce(.null) { bounds, point in bounds.union(CGRect(origin: point, size: .zero)) } }
+
+    static func clearance(_ proposed: CGFloat?, default fallback: CGFloat) -> CGFloat { max(2, proposed.flatMap { $0.isFinite ? $0 : nil } ?? fallback) }
+}
 
 struct GraphEdgeGeometry: Equatable, Sendable {
     let start: CGPoint
@@ -273,6 +271,165 @@ struct GraphEdgeGeometry: Equatable, Sendable {
         }
     }
 }
+
+public struct GraphRouteCache<EdgeID: Hashable & Sendable>: Equatable, Sendable {
+    private struct Entry: Equatable, Sendable {
+        let request: GraphRouteRequest
+        let outcome: GraphRouteOutcome
+    }
+
+    private var entries: [EdgeID: Entry] = [:]
+
+    public init() {}
+
+    public var count: Int { entries.count }
+
+    public func cachedOutcome(for edgeID: EdgeID) -> GraphRouteOutcome? { entries[edgeID]?.outcome }
+
+    public func cachedRoute(for edgeID: EdgeID) -> GraphEdgeRoute? { entries[edgeID]?.outcome.route }
+
+    func cachedOutcome(for edgeID: EdgeID, request: GraphRouteRequest) -> GraphRouteOutcome? { entries[edgeID].flatMap { $0.request == request ? $0.outcome : nil } }
+
+    public mutating func resolve(edgeID: EdgeID, request: GraphRouteRequest) -> GraphRouteOutcome {
+        switch cachedOutcome(for: edgeID, request: request) {
+        case let outcome?: return outcome
+        case nil:
+            let outcome = GraphEdgeRouter.route(request, previous: cachedRoute(for: edgeID))
+            entries[edgeID] = Entry(request: request, outcome: outcome)
+            return outcome
+        }
+    }
+
+    @concurrent func resolving(_ requests: [EdgeID: GraphRouteRequest]) async -> Self {
+        var updated = self
+        updated.prune(keeping: Set(requests.keys))
+        requests.prefix { _ in !Task.isCancelled }.forEach { id, request in _ = updated.resolve(edgeID: id, request: request) }
+        return updated
+    }
+
+    public mutating func invalidate(_ edgeIDs: some Sequence<EdgeID>) { edgeIDs.forEach { entries.removeValue(forKey: $0) } }
+
+    public mutating func prune(keeping activeIDs: Set<EdgeID>) { entries = entries.filter { activeIDs.contains($0.key) } }
+
+    public mutating func clear() { entries.removeAll() }
+}
+
+public struct GraphEdge<Label: View>: View {
+    private enum Source {
+        case endpoints(start: CGPoint, end: CGPoint, startEdge: Edge, endEdge: Edge, style: GraphEdgeStyle, clearance: CGFloat?)
+        case precomputed(GraphRouteOutcome, fallbackStart: CGPoint, fallbackEnd: CGPoint)
+    }
+
+    @Environment(\.graphStyle) private var graphStyle
+    @Environment(\.theme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.effectiveColorSchemeContrast) private var contrast
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.suppressesPointerHover) private var suppressesPointerHover
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var usesNonColorCue
+    @Environment(\.canvasPlacementViewport) private var viewport
+    @State private var isHovered = false
+
+    private let source: Source
+    private let isSelected: Bool
+    private let requestedLineWidth: CGFloat?
+    private let dash: [CGFloat]
+    private let accessibilityLabel: LocalizedStringResource?
+    private let color: Color?
+    private let isViewportScaled: Bool
+    private let action: (() -> Void)?
+    private let label: Label
+
+    public init(
+        from start: CGPoint, to end: CGPoint, startEdge: Edge = .trailing, endEdge: Edge = .leading, style: GraphEdgeStyle = .bezier(), clearance: CGFloat? = nil, isSelected: Bool = false,
+        lineWidth: CGFloat? = nil, dash: [CGFloat] = [], color: Color? = nil, accessibilityLabel: LocalizedStringResource? = nil, isViewportScaled: Bool = false, action: (() -> Void)? = nil,
+        @ContentBuilder label: () -> Label = { EmptyView() }
+    ) {
+        source = .endpoints(start: start, end: end, startEdge: startEdge, endEdge: endEdge, style: style, clearance: clearance)
+        self.isSelected = isSelected
+        requestedLineWidth = lineWidth
+        self.color = color
+        self.dash = dash.filter { length in length.isFinite && length > 0 }
+        self.accessibilityLabel = accessibilityLabel
+        self.isViewportScaled = isViewportScaled
+        self.action = action
+        self.label = label()
+    }
+
+    public init(
+        outcome: GraphRouteOutcome, fallbackStart: CGPoint = .zero, fallbackEnd: CGPoint = .zero, isSelected: Bool = false, lineWidth: CGFloat? = nil, dash: [CGFloat] = [], color: Color? = nil,
+        accessibilityLabel: LocalizedStringResource? = nil, isViewportScaled: Bool = false, action: (() -> Void)? = nil, @ContentBuilder label: () -> Label = { EmptyView() }
+    ) {
+        source = .precomputed(outcome, fallbackStart: fallbackStart, fallbackEnd: fallbackEnd)
+        self.isSelected = isSelected
+        requestedLineWidth = lineWidth
+        self.color = color
+        self.dash = dash.filter { length in length.isFinite && length > 0 }
+        self.accessibilityLabel = accessibilityLabel
+        self.isViewportScaled = isViewportScaled
+        self.action = action
+        self.label = label()
+    }
+
+    public var body: some View {
+        let edgeStyle = graphStyle.edge
+        let resolved: (path: Path, anchor: CGPoint?, failure: GraphRouteFailure?) =
+            switch source {
+            case .endpoints(let start, let end, let startEdge, let endEdge, let style, let clearance):
+                {
+                    let geometry = GraphEdgeGeometry(start: start, end: end, startEdge: startEdge, endEdge: endEdge, style: style, clearance: clearance, edgeStyle: edgeStyle)
+                    return (geometry.path, geometry.isValid ? geometry.midpoint : nil, nil)
+                }()
+            case .precomputed(.routed(let route), _, _): (route.path, route.labelAnchor, nil)
+            case .precomputed(.noRoute(let failure), let fallbackStart, let fallbackEnd):
+                {
+                    let fallbackPath =
+                        fallbackStart.isFinite && fallbackEnd.isFinite
+                        ? Path { path in
+                            path.move(to: fallbackStart)
+                            path.addLine(to: fallbackEnd)
+                        } : Path()
+                    let mid = fallbackStart.isFinite && fallbackEnd.isFinite ? CGPoint(x: (fallbackStart.x + fallbackEnd.x) * 0.5, y: (fallbackStart.y + fallbackEnd.y) * 0.5) : nil
+                    return (fallbackPath, mid, failure)
+                }()
+            }
+        let adaptiveStroke: AdaptiveColor =
+            switch (resolved.failure, isSelected || isHovered) {
+            case (.some, _): theme.colors.warning
+            case (nil, true): theme.colors.accent
+            case (nil, false): theme.colors.border
+            }
+        let resolvedColor = color ?? adaptiveStroke.color(for: colorScheme, contrast: contrast).swiftUIColor
+        let lineWidth = requestedLineWidth.flatMap { width in width.isFinite ? max(edgeStyle.minimumLineWidth, width) : nil } ?? edgeStyle.lineWidth
+        let selectedMinimum = edgeStyle.selectedLineWidthMinimum ?? theme.controls.focusRingWidth
+        let strokeWidth = isSelected ? max(selectedMinimum, lineWidth + edgeStyle.selectedLineWidthIncrement) : lineWidth
+        let viewportScale = isViewportScaled ? CGFloat(1) : (viewport.map { max(0.001, $0.scale) } ?? 1)
+        let hitWidth = max(edgeStyle.minimumHitWidth, strokeWidth * edgeStyle.hitWidthMultiplier) / viewportScale
+        let hitPath = resolved.path.strokedPath(StrokeStyle(lineWidth: hitWidth))
+        let strokeDash: [CGFloat] =
+            switch (resolved.failure, usesNonColorCue && isSelected && dash.isEmpty) {
+            case (.some, _): [theme.spacing.xs, theme.spacing.xs]
+            case (nil, true): edgeStyle.selectedDashPattern ?? [theme.spacing.xxs, theme.spacing.xxs]
+            case (nil, false): dash
+            }
+        let interactivePath = resolved.path.stroke(resolvedColor, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round, dash: strokeDash)).contentShape(hitPath).onHoverIntent {
+            admitted in isHovered = admitted
+        }.pointerStyle(isEnabled && !suppressesPointerHover && action != nil ? .link : nil)
+
+        ZStack {
+            switch action {
+            case let activate?:
+                Button(action: activate) { interactivePath }.buttonStyle(.plain).accessibilityLabel(accessibilityLabel.map(Text.init) ?? Text("Connection", bundle: .module)).accessibilityValue(
+                    resolved.failure.map { Text($0.label) } ?? Text(verbatim: ""), isEnabled: resolved.failure != nil
+                ).accessibilityAddTraits(isSelected ? .isSelected : [])
+            case nil: interactivePath.allowsHitTesting(false).accessibilityHidden(resolved.failure == nil).accessibilityLabel(resolved.failure.map { Text($0.label) } ?? Text(verbatim: ""))
+            }
+            resolved.anchor.map { label.position($0) }
+        }.layoutDirectionBehavior(.fixed)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum GraphEdgeRouter: Sendable {
     private enum AxisDirection: Int, Hashable, Sendable {
@@ -507,164 +664,5 @@ public enum GraphEdgeRouter: Sendable {
         return GraphEdgeRoute(
             waypoints: waypoints, style: request.style, startEdge: request.startEdge, endEdge: request.endEdge, cornerRadius: cornerRadius, curvature: curvature, path: builtPath, labelAnchor: anchor,
             boundingBox: bounds, cost: cost)
-    }
-}
-
-public struct GraphRouteCache<EdgeID: Hashable & Sendable>: Equatable, Sendable {
-    private struct Entry: Equatable, Sendable {
-        let request: GraphRouteRequest
-        let outcome: GraphRouteOutcome
-    }
-
-    private var entries: [EdgeID: Entry] = [:]
-
-    public init() {}
-
-    public var count: Int { entries.count }
-
-    public func cachedOutcome(for edgeID: EdgeID) -> GraphRouteOutcome? { entries[edgeID]?.outcome }
-
-    public func cachedRoute(for edgeID: EdgeID) -> GraphEdgeRoute? { entries[edgeID]?.outcome.route }
-
-    func cachedOutcome(for edgeID: EdgeID, request: GraphRouteRequest) -> GraphRouteOutcome? { entries[edgeID].flatMap { $0.request == request ? $0.outcome : nil } }
-
-    public mutating func resolve(edgeID: EdgeID, request: GraphRouteRequest) -> GraphRouteOutcome {
-        switch cachedOutcome(for: edgeID, request: request) {
-        case let outcome?: return outcome
-        case nil:
-            let outcome = GraphEdgeRouter.route(request, previous: cachedRoute(for: edgeID))
-            entries[edgeID] = Entry(request: request, outcome: outcome)
-            return outcome
-        }
-    }
-
-    @concurrent func resolving(_ requests: [EdgeID: GraphRouteRequest]) async -> Self {
-        var updated = self
-        updated.prune(keeping: Set(requests.keys))
-        requests.prefix { _ in !Task.isCancelled }.forEach { id, request in _ = updated.resolve(edgeID: id, request: request) }
-        return updated
-    }
-
-    public mutating func invalidate(_ edgeIDs: some Sequence<EdgeID>) { edgeIDs.forEach { entries.removeValue(forKey: $0) } }
-
-    public mutating func prune(keeping activeIDs: Set<EdgeID>) { entries = entries.filter { activeIDs.contains($0.key) } }
-
-    public mutating func clear() { entries.removeAll() }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-public struct GraphEdge<Label: View>: View {
-    private enum Source {
-        case endpoints(start: CGPoint, end: CGPoint, startEdge: Edge, endEdge: Edge, style: GraphEdgeStyle, clearance: CGFloat?)
-        case precomputed(GraphRouteOutcome, fallbackStart: CGPoint, fallbackEnd: CGPoint)
-    }
-
-    @Environment(\.graphStyle) private var graphStyle
-    @Environment(\.theme) private var theme
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.effectiveColorSchemeContrast) private var contrast
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.suppressesPointerHover) private var suppressesPointerHover
-    @Environment(\.accessibilityDifferentiateWithoutColor) private var usesNonColorCue
-    @Environment(\.canvasPlacementViewport) private var viewport
-    @State private var isHovered = false
-
-    private let source: Source
-    private let isSelected: Bool
-    private let requestedLineWidth: CGFloat?
-    private let dash: [CGFloat]
-    private let accessibilityLabel: LocalizedStringResource?
-    private let color: Color?
-    private let isViewportScaled: Bool
-    private let action: (() -> Void)?
-    private let label: Label
-
-    public init(
-        from start: CGPoint, to end: CGPoint, startEdge: Edge = .trailing, endEdge: Edge = .leading, style: GraphEdgeStyle = .bezier(), clearance: CGFloat? = nil, isSelected: Bool = false,
-        lineWidth: CGFloat? = nil, dash: [CGFloat] = [], color: Color? = nil, accessibilityLabel: LocalizedStringResource? = nil, isViewportScaled: Bool = false, action: (() -> Void)? = nil,
-        @ContentBuilder label: () -> Label = { EmptyView() }
-    ) {
-        source = .endpoints(start: start, end: end, startEdge: startEdge, endEdge: endEdge, style: style, clearance: clearance)
-        self.isSelected = isSelected
-        requestedLineWidth = lineWidth
-        self.color = color
-        self.dash = dash.filter { length in length.isFinite && length > 0 }
-        self.accessibilityLabel = accessibilityLabel
-        self.isViewportScaled = isViewportScaled
-        self.action = action
-        self.label = label()
-    }
-
-    public init(
-        outcome: GraphRouteOutcome, fallbackStart: CGPoint = .zero, fallbackEnd: CGPoint = .zero, isSelected: Bool = false, lineWidth: CGFloat? = nil, dash: [CGFloat] = [], color: Color? = nil,
-        accessibilityLabel: LocalizedStringResource? = nil, isViewportScaled: Bool = false, action: (() -> Void)? = nil, @ContentBuilder label: () -> Label = { EmptyView() }
-    ) {
-        source = .precomputed(outcome, fallbackStart: fallbackStart, fallbackEnd: fallbackEnd)
-        self.isSelected = isSelected
-        requestedLineWidth = lineWidth
-        self.color = color
-        self.dash = dash.filter { length in length.isFinite && length > 0 }
-        self.accessibilityLabel = accessibilityLabel
-        self.isViewportScaled = isViewportScaled
-        self.action = action
-        self.label = label()
-    }
-
-    public var body: some View {
-        let edgeStyle = graphStyle.edge
-        let resolved: (path: Path, anchor: CGPoint?, failure: GraphRouteFailure?) =
-            switch source {
-            case .endpoints(let start, let end, let startEdge, let endEdge, let style, let clearance):
-                {
-                    let geometry = GraphEdgeGeometry(start: start, end: end, startEdge: startEdge, endEdge: endEdge, style: style, clearance: clearance, edgeStyle: edgeStyle)
-                    return (geometry.path, geometry.isValid ? geometry.midpoint : nil, nil)
-                }()
-            case .precomputed(.routed(let route), _, _): (route.path, route.labelAnchor, nil)
-            case .precomputed(.noRoute(let failure), let fallbackStart, let fallbackEnd):
-                {
-                    let fallbackPath =
-                        fallbackStart.isFinite && fallbackEnd.isFinite
-                        ? Path { path in
-                            path.move(to: fallbackStart)
-                            path.addLine(to: fallbackEnd)
-                        } : Path()
-                    let mid = fallbackStart.isFinite && fallbackEnd.isFinite ? CGPoint(x: (fallbackStart.x + fallbackEnd.x) * 0.5, y: (fallbackStart.y + fallbackEnd.y) * 0.5) : nil
-                    return (fallbackPath, mid, failure)
-                }()
-            }
-        let adaptiveStroke: AdaptiveColor =
-            switch (resolved.failure, isSelected || isHovered) {
-            case (.some, _): theme.colors.warning
-            case (nil, true): theme.colors.accent
-            case (nil, false): theme.colors.border
-            }
-        let resolvedColor = color ?? adaptiveStroke.color(for: colorScheme, contrast: contrast).swiftUIColor
-        let lineWidth = requestedLineWidth.flatMap { width in width.isFinite ? max(edgeStyle.minimumLineWidth, width) : nil } ?? edgeStyle.lineWidth
-        let selectedMinimum = edgeStyle.selectedLineWidthMinimum ?? theme.controls.focusRingWidth
-        let strokeWidth = isSelected ? max(selectedMinimum, lineWidth + edgeStyle.selectedLineWidthIncrement) : lineWidth
-        let viewportScale = isViewportScaled ? CGFloat(1) : (viewport.map { max(0.001, $0.scale) } ?? 1)
-        let hitWidth = max(edgeStyle.minimumHitWidth, strokeWidth * edgeStyle.hitWidthMultiplier) / viewportScale
-        let hitPath = resolved.path.strokedPath(StrokeStyle(lineWidth: hitWidth))
-        let strokeDash: [CGFloat] =
-            switch (resolved.failure, usesNonColorCue && isSelected && dash.isEmpty) {
-            case (.some, _): [theme.spacing.xs, theme.spacing.xs]
-            case (nil, true): edgeStyle.selectedDashPattern ?? [theme.spacing.xxs, theme.spacing.xxs]
-            case (nil, false): dash
-            }
-        let interactivePath = resolved.path.stroke(resolvedColor, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round, dash: strokeDash)).contentShape(hitPath).onHoverIntent {
-            admitted in isHovered = admitted
-        }.pointerStyle(isEnabled && !suppressesPointerHover && action != nil ? .link : nil)
-
-        ZStack {
-            switch action {
-            case let activate?:
-                Button(action: activate) { interactivePath }.buttonStyle(.plain).accessibilityLabel(accessibilityLabel.map(Text.init) ?? Text("Connection", bundle: .module)).accessibilityValue(
-                    resolved.failure.map { Text($0.label) } ?? Text(verbatim: ""), isEnabled: resolved.failure != nil
-                ).accessibilityAddTraits(isSelected ? .isSelected : [])
-            case nil: interactivePath.allowsHitTesting(false).accessibilityHidden(resolved.failure == nil).accessibilityLabel(resolved.failure.map { Text($0.label) } ?? Text(verbatim: ""))
-            }
-            resolved.anchor.map { label.position($0) }
-        }.layoutDirectionBehavior(.fixed)
     }
 }

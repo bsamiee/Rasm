@@ -6,7 +6,7 @@ internal import UniformTypeIdentifiers
 
 @testable internal import Automation
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct LocatorTests {
     @Test func distinguishesSiblingsByFirstUniqueKey() {

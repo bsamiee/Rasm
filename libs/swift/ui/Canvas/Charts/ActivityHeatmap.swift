@@ -6,7 +6,7 @@ internal import Interface
 internal import OrderedCollections
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ActivityDay: Equatable, Sendable {
     public let date: Date
@@ -30,6 +30,7 @@ struct ActivityCell: Equatable, Sendable {
     let labelText: String
     let valueText: String
     let fillRatio: Double
+
     var start: Double { week + (1 - fillRatio) / 2 }
     var end: Double { week + (1 + fillRatio) / 2 }
 }
@@ -179,11 +180,7 @@ struct ActivityHeatmapModel: Equatable, Sendable {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct ActivityHeatmap: View {
-    // --- [DATA]
-
     private let days: [ActivityDay]
     private let range: ClosedRange<Date>
     private let calendarOverride: Calendar?
@@ -249,7 +246,7 @@ public struct ActivityHeatmap: View {
         return stops.map { ratio in base.mixed(with: accent, ratio: ratio, in: .oklab).swiftUIColor }
     }
 
-    // --- [VIEW]
+    // --- [PRESENTATION]
 
     public var body: some View {
         switch ActivityHeatmapModel(days: days, range: range, calendar: calendar) {
@@ -363,6 +360,19 @@ public struct ActivityHeatmap: View {
         }.background(theme.colors.canvas)
     }
 
+    private func legend(colors: [SwiftUI.Color]) -> some View {
+        let heatmap = chartStyle.heatmap
+        let swatchSide = max(theme.spacing.sm, cellMetric * heatmap.legendSwatchScale)
+        let corner = min(theme.radii.control, swatchSide * heatmap.legendSwatchCornerRatio)
+        return HStack(spacing: theme.spacing.xxs) {
+            Text("Less", bundle: .module)
+            ForEach(colors.enumerated(), id: \.offset) { _, color in RoundedRectangle(cornerRadius: corner, style: .continuous).fill(color).frame(width: swatchSide, height: swatchSide) }
+            Text("More", bundle: .module)
+        }.font(theme.typography.caption2).accessibilityHidden(true)
+    }
+
+    // --- [SELECTION]
+
     private func probedDate(at point: CGPoint, in model: ActivityHeatmapModel, using proxy: ChartProxy) -> Date? {
         proxy.value(at: point, as: (Double, Int).self).flatMap { week, weekday in
             switch model.probe(week: week, weekday: weekday) {
@@ -397,17 +407,6 @@ public struct ActivityHeatmap: View {
             }
         case nil: break
         }
-    }
-
-    private func legend(colors: [SwiftUI.Color]) -> some View {
-        let heatmap = chartStyle.heatmap
-        let swatchSide = max(theme.spacing.sm, cellMetric * heatmap.legendSwatchScale)
-        let corner = min(theme.radii.control, swatchSide * heatmap.legendSwatchCornerRatio)
-        return HStack(spacing: theme.spacing.xxs) {
-            Text("Less", bundle: .module)
-            ForEach(colors.enumerated(), id: \.offset) { _, color in RoundedRectangle(cornerRadius: corner, style: .continuous).fill(color).frame(width: swatchSide, height: swatchSide) }
-            Text("More", bundle: .module)
-        }.font(theme.typography.caption2).accessibilityHidden(true)
     }
 }
 

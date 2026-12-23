@@ -4,9 +4,11 @@ public import Rendering
 public import SwiftUI
 internal import simd
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 private let terrestrialRadius: Float = 6360
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct BackgroundCamera: Equatable, Sendable {
     public var direction: SIMD3<Float>
@@ -136,6 +138,17 @@ public struct ClearSky: Equatable, Sendable {
         self.showSolarDisc = showSolarDisc
     }
 
+    fileprivate var record: SkyAirRecord {
+        SkyAirRecord(
+            medium: air.record, irradiance: pointwiseMax(solarIrradiance, .zero), sun: normalizedSun, altitude: max(air.observerAltitude, 0),
+            solar_radius: Float(simd_clamp(solarAngularRadius.radians, 0, Double.pi / 4)), samples: UInt32(min(max(samples, 4), 256)))
+    }
+
+    private var normalizedSun: SIMD3<Float> {
+        let length = simd_length(sun)
+        return length.isFinite && length > 0 ? sun / length : SIMD3(0, 1, 0)
+    }
+
     public func prepare(into graph: inout PassGraph, optics: Optics? = nil, width: Int = 192, height: Int = 160) throws(RenderingError) -> Lookup {
         let optics = try air.prepare(into: &graph, reusing: optics)
         let session = ComputeEffectSession(device: graph.commandQueue.device)
@@ -176,17 +189,6 @@ public struct ClearSky: Equatable, Sendable {
             scheduling: .onDemand { graph, drawable, _, _, _, _ throws(RenderingError) in try encode(table, to: drawable.texture, into: &graph, colorSpace: configuration.pixels.drawableColorSpace) },
             configuration: configuration)
     }
-
-    private var normalizedSun: SIMD3<Float> {
-        let length = simd_length(sun)
-        return length.isFinite && length > 0 ? sun / length : SIMD3(0, 1, 0)
-    }
-
-    fileprivate var record: SkyAirRecord {
-        SkyAirRecord(
-            medium: air.record, irradiance: pointwiseMax(solarIrradiance, .zero), sun: normalizedSun, altitude: max(air.observerAltitude, 0),
-            solar_radius: Float(simd_clamp(solarAngularRadius.radians, 0, Double.pi / 4)), samples: UInt32(min(max(samples, 4), 256)))
-    }
 }
 
 public struct CloudLayer: Equatable, Sendable {
@@ -210,6 +212,11 @@ public struct CloudLayer: Equatable, Sendable {
             case .cirrus: SIMD4(0.3, 0.45, 0.25, 1.25)
             }
         }
+    }
+
+    private struct Lighting {
+        let optics: ClearSky.Optics
+        let air: SkyAirRecord
     }
 
     public var genus: Genus
@@ -282,9 +289,12 @@ public struct CloudLayer: Equatable, Sendable {
         }
     }
 
-    private struct Lighting {
-        let optics: ClearSky.Optics
-        let air: SkyAirRecord
+    public func encodeQuarterSize(
+        width: Int, height: Int, at time: Double, session: ComputeEffectSession, into graph: inout PassGraph, history: (any MTLTexture)? = nil, sky: ClearSky.Lookup? = nil,
+        optics: ClearSky.Optics? = nil
+    ) throws(RenderingError) -> any MTLTexture {
+        let lighting = try lighting(sky: sky, optics: optics, into: &graph)
+        return try sampled(width: width, height: height, scale: 0.25, at: time, history: history, historyWeight: 0.8, lighting: lighting, session: session, into: &graph)
     }
 
     private func lighting(sky: ClearSky.Lookup?, optics: ClearSky.Optics?, into graph: inout PassGraph) throws(RenderingError) -> Lighting {
@@ -295,6 +305,19 @@ public struct CloudLayer: Equatable, Sendable {
             let optics = try atmosphere.prepare(into: &graph, reusing: optics)
             return Lighting(optics: optics, air: clear.record)
         }
+    }
+
+    private func sampled(
+        width: Int, height: Int, scale: Double, at time: Double, history: (any MTLTexture)?, historyWeight: Float, lighting: Lighting, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) -> any MTLTexture {
+        let (width, height) = (max(1, Int(Double(width) * scale)), max(1, Int(Double(height) * scale)))
+        let layers = try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
+            try (0..<2).map { layer throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Effects.CloudLayer.\(layer)") }
+        }
+        let output = history.map { StorageIdentity.overlaps($0, layers[0]) } == true ? layers[1] : layers[0]
+        try output.validateWrite(inputs: [history].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
+        try march(to: output, at: time, history: history, historyWeight: historyWeight, lighting: lighting, session: session, into: &graph)
+        return output
     }
 
     private func march(
@@ -324,26 +347,5 @@ public struct CloudLayer: Equatable, Sendable {
         let march = EffectLibrary.pass(
             history == nil ? "cloud_layer" : "cloud_layer_temporal", textures: [output, shading, history, lighting.optics.depth, lighting.optics.scattered], buffers: parameters)
         try EffectLibrary.encode([shade, march], into: &graph, label: "Effects.CloudLayer")
-    }
-
-    public func encodeQuarterSize(
-        width: Int, height: Int, at time: Double, session: ComputeEffectSession, into graph: inout PassGraph, history: (any MTLTexture)? = nil, sky: ClearSky.Lookup? = nil,
-        optics: ClearSky.Optics? = nil
-    ) throws(RenderingError) -> any MTLTexture {
-        let lighting = try lighting(sky: sky, optics: optics, into: &graph)
-        return try sampled(width: width, height: height, scale: 0.25, at: time, history: history, historyWeight: 0.8, lighting: lighting, session: session, into: &graph)
-    }
-
-    private func sampled(
-        width: Int, height: Int, scale: Double, at time: Double, history: (any MTLTexture)?, historyWeight: Float, lighting: Lighting, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) -> any MTLTexture {
-        let (width, height) = (max(1, Int(Double(width) * scale)), max(1, Int(Double(height) * scale)))
-        let layers = try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
-            try (0..<2).map { layer throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Effects.CloudLayer.\(layer)") }
-        }
-        let output = history.map { StorageIdentity.overlaps($0, layers[0]) } == true ? layers[1] : layers[0]
-        try output.validateWrite(inputs: [history].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
-        try march(to: output, at: time, history: history, historyWeight: historyWeight, lighting: lighting, session: session, into: &graph)
-        return output
     }
 }

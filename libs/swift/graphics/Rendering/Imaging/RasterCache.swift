@@ -20,8 +20,6 @@ public enum CacheTier: CaseIterable, Hashable, Sendable {
     case postCrop
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct RasterCacheKey: Hashable, Sendable {
     public let tier: CacheTier
     public let color: PixelContract?
@@ -41,8 +39,6 @@ public struct RasterCacheKey: Hashable, Sendable {
 }
 
 public struct RasterRevision: Hashable, Sendable {
-    // --- [PROPERTIES]
-
     fileprivate struct ID: Hashable, Sendable {
         let value: UUID
         let level: UInt16
@@ -82,13 +78,11 @@ public struct RasterRevision: Hashable, Sendable {
         self.renderRegion = renderRegion
     }
 
-    // --- [OPERATIONS]
+    public var metadata: CGImageMetadata? { metadataPacket.flatMap { CGImageMetadataCreateFromXMPData($0 as CFData) } }
 
     public static func == (left: Self, right: Self) -> Bool { left.id == right.id }
 
     public func hash(into hasher: inout Hasher) { hasher.combine(id) }
-
-    public var metadata: CGImageMetadata? { metadataPacket.flatMap { CGImageMetadataCreateFromXMPData($0 as CFData) } }
 
     public func image(in region: CGRect? = nil) -> CIImage {
         switch pixelBounds(in: region) {
@@ -117,16 +111,10 @@ public struct TileCoordinate: Hashable, Sendable {
 }
 
 public struct RasterSnapshot: Equatable, Sendable {
-    // --- [CONSTANTS]
-
-    public static let tileDimension = 256
-
     public enum Patch: Sendable {
         case replace(Data)
         case clear
     }
-
-    // --- [PROPERTIES]
 
     private struct Tile: Equatable, Sendable {
         let data: Data
@@ -148,6 +136,14 @@ public struct RasterSnapshot: Equatable, Sendable {
         }
     }
 
+    private struct TileSlice: Sendable {
+        let coordinate: TileCoordinate
+        let source: CGRect
+        let destination: CGRect
+        let data: Data
+    }
+
+    public static let tileDimension = 256
     public let pixelWidth: Int
     public let pixelHeight: Int
     public let pixelFormat: MTLPixelFormat
@@ -176,11 +172,17 @@ public struct RasterSnapshot: Equatable, Sendable {
         revisionID = UUID()
     }
 
-    // --- [OPERATIONS]
-
     public var storedTileCount: Int { tiles.count }
 
     public var dirtyCoordinates: [TileCoordinate] { Array(tiles.keys) }
+
+    private func extent(at level: UInt16) -> (width: Int, height: Int) { (min(pixelWidth, max(1, pixelWidth >> level)), min(pixelHeight, max(1, pixelHeight >> level))) }
+
+    private func payloadRectangles(byteCount: Int) -> [CGRect] {
+        let dimension = Self.tileDimension
+        let (rows, trailingBytes) = byteCount.quotientAndRemainder(dividingBy: dimension * bytesPerPixel)
+        return [CGRect(x: 0, y: 0, width: dimension, height: rows), CGRect(x: 0, y: rows, width: trailingBytes / bytesPerPixel, height: 1)].filter(\.hasFinitePixels)
+    }
 
     public func tile(at coordinate: TileCoordinate) -> Data? { tiles[coordinate]?.data }
 
@@ -189,6 +191,8 @@ public struct RasterSnapshot: Equatable, Sendable {
             || (left.pixelWidth == right.pixelWidth && left.pixelHeight == right.pixelHeight && left.pixelFormat == right.pixelFormat && left.colorSpace == right.colorSpace
                 && left.tiles == right.tiles)
     }
+
+    // --- [RENDERING]
 
     public func revision(at level: UInt16 = 0) throws(RenderingError) -> RasterRevision {
         let format: CIFormat =
@@ -253,12 +257,6 @@ public struct RasterSnapshot: Equatable, Sendable {
             }
     }
 
-    private func payloadRectangles(byteCount: Int) -> [CGRect] {
-        let dimension = Self.tileDimension
-        let (rows, trailingBytes) = byteCount.quotientAndRemainder(dividingBy: dimension * bytesPerPixel)
-        return [CGRect(x: 0, y: 0, width: dimension, height: rows), CGRect(x: 0, y: rows, width: trailingBytes / bytesPerPixel, height: 1)].filter(\.hasFinitePixels)
-    }
-
     private static func composite(_ images: ArraySlice<CIImage>) -> CIImage {
         switch images.count {
         case 0: return .empty()
@@ -268,6 +266,8 @@ public struct RasterSnapshot: Equatable, Sendable {
             return composite(images[..<middle]).composited(over: composite(images[middle...]))
         }
     }
+
+    // --- [PATCHING]
 
     public func applying(_ patches: [TileCoordinate: Patch]) throws(RenderingError) -> Self {
         let replacements = try patches.map { coordinate, patch throws(RenderingError) -> (TileCoordinate, Tile?) in
@@ -317,9 +317,7 @@ public struct RasterSnapshot: Equatable, Sendable {
         }
     }
 
-    private func extent(at level: UInt16) -> (width: Int, height: Int) { (min(pixelWidth, max(1, pixelWidth >> level)), min(pixelHeight, max(1, pixelHeight >> level))) }
-
-    private func empty(width: Int = 0, height: Int = 0) -> Self { Self(width: width, height: height, format: pixelFormat, bytesPerPixel: bytesPerPixel, colorSpace: colorSpace, tiles: [:]) }
+    // --- [CROPPING]
 
     public func cropped(to topLeftPixelRect: CGRect) -> Self {
         let image = CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight)
@@ -329,13 +327,6 @@ public struct RasterSnapshot: Equatable, Sendable {
         case let area where area.hasFinitePixels: cropped(overlap: area)
         default: empty()
         }
-    }
-
-    private struct TileSlice: Sendable {
-        let coordinate: TileCoordinate
-        let source: CGRect
-        let destination: CGRect
-        let data: Data
     }
 
     private func cropped(overlap: CGRect) -> Self {
@@ -396,13 +387,11 @@ public struct RasterSnapshot: Equatable, Sendable {
             }
         }
     }
+
+    private func empty(width: Int = 0, height: Int = 0) -> Self { Self(width: width, height: height, format: pixelFormat, bytesPerPixel: bytesPerPixel, colorSpace: colorSpace, tiles: [:]) }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public final class RasterCache: Sendable {
-    // --- [CONSTANTS]
-
     public struct Configuration: Equatable, Sendable {
         public var frameTTL: UInt64
         public var idleDuration: Duration
@@ -425,8 +414,6 @@ public final class RasterCache: Sendable {
             self.pressurePolicy = pressurePolicy
         }
     }
-
-    // --- [MODELS]
 
     private struct CacheEntry: Sendable {
         let texture: any MTLTexture
@@ -485,8 +472,6 @@ public final class RasterCache: Sendable {
         }
     }
 
-    // --- [STATE]
-
     private let frameTTL: UInt64
     private let idleDuration: Duration
     private let editBakeDimensionLimit: Int
@@ -508,9 +493,9 @@ public final class RasterCache: Sendable {
         }
     }
 
-    // --- [LOOKUPS]
-
     public var count: Int { state.withLock { held in held.count } }
+
+    // --- [LOOKUPS]
 
     public func count(in tier: CacheTier) -> Int { state.withLock { held in held.entries[tier]?.count ?? 0 } }
 
@@ -630,6 +615,8 @@ public final class RasterCache: Sendable {
         state.withLock { held in held.insert(texture, for: key, pinned: pinned, at: now) }
     }
 
+    private static func validate(_ texture: any MTLTexture, for key: RasterCacheKey) throws(RenderingError) { try RenderingError.require(ObjectIdentifier(texture.device) == key.device, .sameDevice) }
+
     // --- [EVICTION]
 
     @discardableResult public func advanceFrame() -> Int {
@@ -645,22 +632,12 @@ public final class RasterCache: Sendable {
         return state.withLock { held in evictExpired(in: &held, now: now) }
     }
 
-    @discardableResult public func applyMemoryPressure(_ level: MemoryPressure) -> Int {
-        state.withLock { held in
-            let initialCount = held.count
-            held.removeEntries { key, entry in !Self.shouldRetain(tier: key.tier, pinned: entry.pinned, under: level) }
-            held.discardPublications { key, entry in !Self.shouldRetain(tier: key.tier, pinned: entry.pinned, under: level) }
-            return initialCount - held.count
-        }
+    private func evictExpired(in held: inout CacheState, now: Duration) -> Int {
+        let currentFrame = held.currentFrame
+        let before = held.count
+        held.removeEntries { _, entry in !entry.pinned && (currentFrame &- entry.lastFrame >= frameTTL || now - entry.lastElapsed >= idleDuration) }
+        return before - held.count
     }
-
-    public func observeSystemPressure() { observePressure(MemoryPressure.systemLevels()) }
-
-    @discardableResult public func observePressure<S: AsyncSequence<MemoryPressure, Never> & Sendable>(_ levels: S) -> Task<Void, Never> {
-        pressure.observe(levels) { [weak self] level in self?.applyMemoryPressure(level) }
-    }
-
-    public func stopObservingPressure() { pressure.stop() }
 
     public func invalidate(_ revision: RasterRevision, tier: CacheTier? = nil) {
         state.withLock { held in
@@ -670,9 +647,22 @@ public final class RasterCache: Sendable {
         }
     }
 
-    // --- [CACHE_MAINTENANCE]
+    // --- [MEMORY_PRESSURE]
 
-    private static func validate(_ texture: any MTLTexture, for key: RasterCacheKey) throws(RenderingError) { try RenderingError.require(ObjectIdentifier(texture.device) == key.device, .sameDevice) }
+    public func observeSystemPressure() { observePressure(MemoryPressure.systemLevels()) }
+
+    @discardableResult public func observePressure<S: AsyncSequence<MemoryPressure, Never> & Sendable>(_ levels: S) -> Task<Void, Never> {
+        pressure.observe(levels) { [weak self] level in self?.applyMemoryPressure(level) }
+    }
+
+    @discardableResult public func applyMemoryPressure(_ level: MemoryPressure) -> Int {
+        state.withLock { held in
+            let initialCount = held.count
+            held.removeEntries { key, entry in !Self.shouldRetain(tier: key.tier, pinned: entry.pinned, under: level) }
+            held.discardPublications { key, entry in !Self.shouldRetain(tier: key.tier, pinned: entry.pinned, under: level) }
+            return initialCount - held.count
+        }
+    }
 
     private static func shouldRetain(tier: CacheTier, pinned: Bool, under level: MemoryPressure) -> Bool {
         switch level {
@@ -681,10 +671,5 @@ public final class RasterCache: Sendable {
         }
     }
 
-    private func evictExpired(in held: inout CacheState, now: Duration) -> Int {
-        let currentFrame = held.currentFrame
-        let before = held.count
-        held.removeEntries { _, entry in !entry.pinned && (currentFrame &- entry.lastFrame >= frameTTL || now - entry.lastElapsed >= idleDuration) }
-        return before - held.count
-    }
+    public func stopObservingPressure() { pressure.stop() }
 }

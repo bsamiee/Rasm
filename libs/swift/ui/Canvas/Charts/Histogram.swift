@@ -4,14 +4,14 @@ internal import Foundation
 internal import Interface
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct HistogramBin: Equatable, Identifiable, Sendable {
     let lowerBound: Double
     let upperBound: Double
     let count: Int
-    var id: Double { lowerBound }
 
+    var id: Double { lowerBound }
     var midpoint: Double { lowerBound / 2 + upperBound / 2 }
     var range: ClosedRange<Double> { lowerBound...upperBound }
 
@@ -116,8 +116,6 @@ struct HistogramModel: Equatable, Sendable {
         }
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct Histogram: View {
     private let model: HistogramModel

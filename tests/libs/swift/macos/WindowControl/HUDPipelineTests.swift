@@ -6,7 +6,7 @@ internal import Testing
 
 @testable internal import WindowControl
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension HUDPipelineRegistry.Entry {
     @MainActor func completed() async throws(RenderingError) -> any MTLRenderPipelineState {
@@ -18,7 +18,7 @@ extension HUDPipelineRegistry.Entry {
     }
 }
 
-// --- [SUITES] --------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.tags(.metal), .metal4, .serialized) @MainActor struct HUDPipelineTests {
     @Test(arguments: [

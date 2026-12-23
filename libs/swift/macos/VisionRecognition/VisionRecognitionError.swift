@@ -1,6 +1,6 @@
 public import Foundation
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct VisionRecognitionError: CustomNSError, Error, LocalizedError, Sendable {
     public enum Reason: Equatable, Sendable {
@@ -9,11 +9,11 @@ public struct VisionRecognitionError: CustomNSError, Error, LocalizedError, Send
         case vision(NSError)
     }
 
-    public static var errorDomain: String { "VisionRecognitionError" }
-
     public let reason: Reason
 
     public init(_ reason: Reason) { self.reason = reason }
+
+    public static var errorDomain: String { "VisionRecognitionError" }
 
     public var errorDescription: String? {
         switch reason {

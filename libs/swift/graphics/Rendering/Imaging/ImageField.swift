@@ -2,7 +2,7 @@ public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ImageField: Sendable {
     case noise(NoiseParameters)
@@ -208,6 +208,8 @@ public struct ImageDistanceProgram: Sendable {
         return ImageGPU.kernel("shape_copies", into: target, reading: [colors.texture], buffers: [.buffer(data)], indirectReads: reads)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum ImageShapeLayer: Sendable {
     public static func paint(_ distances: any MTLTexture, colors: ImageColorTable, settings: ShapeLayer, into target: any MTLTexture) throws(RenderingError) -> Pass {

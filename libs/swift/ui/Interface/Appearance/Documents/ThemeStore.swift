@@ -10,11 +10,9 @@ internal import Logging
 internal import System
 internal import UniformTypeIdentifiers
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public actor ThemeStore {
-    // --- [CATALOG]
-
     fileprivate struct Revision: Equatable, Sendable {
         let metadata: Stat
         let digest: SHA256.Digest?
@@ -85,8 +83,6 @@ public actor ThemeStore {
         }
     }
 
-    // --- [DIRECTORY]
-
     private enum Scan {
         case directory(reloadBytes: Bool)
         case files(Set<URL>)
@@ -118,7 +114,7 @@ public actor ThemeStore {
 
     public nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe fileExecutor.asUnownedSerialExecutor() }
 
-    // --- [OPERATIONS]
+    // --- [DOCUMENTS]
 
     public func read() throws(InterfaceError) -> Catalog { try reconcile(in: directory) }
 

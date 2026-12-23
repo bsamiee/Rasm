@@ -8,7 +8,7 @@ public import ServiceManagement
 internal import Subprocess
 public import System
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @ErrorStorage public struct HostingError: ClassifyingError {
     @CasePathable @ErrorReason public enum Reason {

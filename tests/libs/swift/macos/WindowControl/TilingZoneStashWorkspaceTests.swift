@@ -15,7 +15,8 @@ internal import WindowServer
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct TilingZoneStashWorkspaceTests {
-    // --- [TILING_AND_STRIP]
+
+    // --- [TILING]
 
     @Test func bspTilingBalancesFocusesAndWarpsCursorWhenEnabled() throws {
         var policy = DesktopPolicy.standard
@@ -77,6 +78,8 @@ struct TilingZoneStashWorkspaceTests {
         }
     }
 
+    // --- [VISIBILITY]
+
     @Test func rulesApplyOpacityOnceAndParkScratchpadsInTheirWorkspace() {
         let opacityRuleID = UUID()
         let opacityRule = WindowRule(outcome: WindowRuleOutcome(opacity: 0.85, isOneShot: true), id: opacityRuleID, appBundlePattern: RulePattern(rawValue: "^com\\.example\\.HUD$"))
@@ -136,68 +139,6 @@ struct TilingZoneStashWorkspaceTests {
         #expect(!effects.contains(.parkWindow(windowID: 2, displayBounds: DesktopFixtures.primaryDisplay.bounds)))
         #expect(effects.contains(.unparkWindow(windowID: 3, targetSpaceID: 10)))
     }
-
-    // --- [FANCYZONES]
-
-    @Test func fancyZonesQuickHotkeyAppMemoryDisplayChangeOpenOnActiveMonitorAndInZoneTabbing() {
-        let surface = ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10)
-        let columnsLayout = ZoneLayout(name: "Three Columns", kind: .columns(count: 3), spacing: 10, quickHotkey: 3)
-        var policy = DesktopPolicy.standard
-        policy.openWindowOnActiveMonitor = true
-        var state = DesktopFixtures.makeState(
-            windows: [DesktopFixtures.makeWindow(id: 1, bundleID: "com.example.Browser"), DesktopFixtures.makeWindow(id: 2, bundleID: "com.example.Docs")], policy: policy)
-
-        let assignEffects = state.reduce(.execute(command: .zones(action: .assign(layout: columnsLayout, surface: surface))))
-        #expect(assignEffects.contains { effect in effect.is(\.flashToast) })
-
-        let quickEffects = state.reduce(.execute(command: .zones(action: .quickSwitch(hotkey: 3, displayID: 1))))
-        #expect(quickEffects.contains { effect in effect.is(\.flashToast) })
-
-        _ = state.reduce(.execute(command: .zone(index: 0), target: .window(id: 1)))
-        _ = state.reduce(.execute(command: .zone(index: 0), target: .window(id: 2)))
-
-        let tabEffects = state.reduce(.execute(command: .zones(action: .cycleTab(surface: surface, zoneIndex: 0, reverse: false))))
-        expectNoDifference(state.focusedWindowID, 1)
-        #expect(tabEffects.contains { effect in effect.is(\.focusWindow) })
-
-        _ = state.reduce(.execute(command: .zone(index: 1), target: .window(id: 2)))
-        expectNoDifference(state.zoneTabs[ZoneSlotKey(surface: surface, zoneIndex: 0)]?.windowIDs, [1])
-        expectNoDifference(state.zoneTabs[ZoneSlotKey(surface: surface, zoneIndex: 1)]?.windowIDs, [2])
-
-        let offMonitorNewWindow = DesktopFixtures.makeWindow(id: 4, bundleID: "com.example.Fresh", frame: CGRect(x: 2_000, y: 100, width: 400, height: 300), displayID: 2, spaceID: 20)
-        _ = state.reduce(.windowObserved(offMonitorNewWindow))
-        expectNoDifference(state.windows[4]?.displayID, 1)
-        expectNoDifference(state.windows[4]?.spaceID, 10)
-
-        let newBrowser = DesktopFixtures.makeWindow(id: 3, bundleID: "com.example.Browser", frame: CGRect(x: 50, y: 50, width: 300, height: 300))
-        _ = state.reduce(.windowObserved(newBrowser))
-        expectNoDifference(state.windows[3]?.frame, state.windows[1]?.frame)
-
-        let shrunkDisplay = DisplayFrame(
-            id: 1, bounds: CGRect(x: 0, y: 0, width: 1_280, height: 800), uuid: DesktopFixtures.primaryUUID, usableBounds: CGRect(x: 0, y: 40, width: 1_280, height: 760), isMain: true)
-        let repositionEffects = state.reduce(.displaysChanged(displays: [shrunkDisplay], activeDisplayID: 1, spacesByDisplay: [DesktopFixtures.primaryUUID: 10]))
-        #expect(repositionEffects.contains { effect in effect.is(\.writeFrames) })
-        let expectedZone = columnsLayout.combinedZonesRect([0], in: shrunkDisplay.usableBounds)
-        expectNoDifference(state.windows[1]?.frame, expectedZone)
-    }
-
-    @Test func zoneEditorCommitsUpdatedLayout() {
-        let surface = ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10)
-        var state = DesktopFixtures.makeState()
-
-        _ = state.reduce(.execute(command: .zones(action: .edit(surface: surface))))
-        #expect(state.interactionMode.is(\.zoneEditing))
-
-        let edited = ZoneLayout(name: "Priority Focus", kind: .priorityGrid(count: 3), spacing: 12, quickHotkey: 1)
-        _ = state.reduce(.zoneEditUpdate(layout: edited, selectedIndices: [0, 1]))
-        let commitEffects = state.reduce(.zoneEditCommit)
-
-        expectNoDifference(state.interactionMode, .idle)
-        expectNoDifference(state.zones.layout(for: surface)?.id, edited.id)
-        #expect(commitEffects.contains(.hideZoneEditor))
-    }
-
-    // --- [STASH]
 
     @Test func stashDebouncedHoverCancelRevealDragDropCrossSpaceDeferredAndShutdownRestore() {
         let initialFrame = CGRect(x: 300, y: 200, width: 500, height: 400)
@@ -259,6 +200,66 @@ struct TilingZoneStashWorkspaceTests {
         #expect(state.stash.entries.isEmpty)
         expectNoDifference(state.windows[40]?.frame, initialFrame)
         #expect(shutdownEffects.contains(.writeFrames([FrameWriteRequest(windowID: 40, pid: 400, targetFrame: initialFrame, lane: .closing)])))
+    }
+
+    // --- [ZONES]
+
+    @Test func fancyZonesQuickHotkeyAppMemoryDisplayChangeOpenOnActiveMonitorAndInZoneTabbing() {
+        let surface = ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10)
+        let columnsLayout = ZoneLayout(name: "Three Columns", kind: .columns(count: 3), spacing: 10, quickHotkey: 3)
+        var policy = DesktopPolicy.standard
+        policy.openWindowOnActiveMonitor = true
+        var state = DesktopFixtures.makeState(
+            windows: [DesktopFixtures.makeWindow(id: 1, bundleID: "com.example.Browser"), DesktopFixtures.makeWindow(id: 2, bundleID: "com.example.Docs")], policy: policy)
+
+        let assignEffects = state.reduce(.execute(command: .zones(action: .assign(layout: columnsLayout, surface: surface))))
+        #expect(assignEffects.contains { effect in effect.is(\.flashToast) })
+
+        let quickEffects = state.reduce(.execute(command: .zones(action: .quickSwitch(hotkey: 3, displayID: 1))))
+        #expect(quickEffects.contains { effect in effect.is(\.flashToast) })
+
+        _ = state.reduce(.execute(command: .zone(index: 0), target: .window(id: 1)))
+        _ = state.reduce(.execute(command: .zone(index: 0), target: .window(id: 2)))
+
+        let tabEffects = state.reduce(.execute(command: .zones(action: .cycleTab(surface: surface, zoneIndex: 0, reverse: false))))
+        expectNoDifference(state.focusedWindowID, 1)
+        #expect(tabEffects.contains { effect in effect.is(\.focusWindow) })
+
+        _ = state.reduce(.execute(command: .zone(index: 1), target: .window(id: 2)))
+        expectNoDifference(state.zoneTabs[ZoneSlotKey(surface: surface, zoneIndex: 0)]?.windowIDs, [1])
+        expectNoDifference(state.zoneTabs[ZoneSlotKey(surface: surface, zoneIndex: 1)]?.windowIDs, [2])
+
+        let offMonitorNewWindow = DesktopFixtures.makeWindow(id: 4, bundleID: "com.example.Fresh", frame: CGRect(x: 2_000, y: 100, width: 400, height: 300), displayID: 2, spaceID: 20)
+        _ = state.reduce(.windowObserved(offMonitorNewWindow))
+        expectNoDifference(state.windows[4]?.displayID, 1)
+        expectNoDifference(state.windows[4]?.spaceID, 10)
+
+        let newBrowser = DesktopFixtures.makeWindow(id: 3, bundleID: "com.example.Browser", frame: CGRect(x: 50, y: 50, width: 300, height: 300))
+        _ = state.reduce(.windowObserved(newBrowser))
+        expectNoDifference(state.windows[3]?.frame, state.windows[1]?.frame)
+
+        let shrunkDisplay = DisplayFrame(
+            id: 1, bounds: CGRect(x: 0, y: 0, width: 1_280, height: 800), uuid: DesktopFixtures.primaryUUID, usableBounds: CGRect(x: 0, y: 40, width: 1_280, height: 760), isMain: true)
+        let repositionEffects = state.reduce(.displaysChanged(displays: [shrunkDisplay], activeDisplayID: 1, spacesByDisplay: [DesktopFixtures.primaryUUID: 10]))
+        #expect(repositionEffects.contains { effect in effect.is(\.writeFrames) })
+        let expectedZone = columnsLayout.combinedZonesRect([0], in: shrunkDisplay.usableBounds)
+        expectNoDifference(state.windows[1]?.frame, expectedZone)
+    }
+
+    @Test func zoneEditorCommitsUpdatedLayout() {
+        let surface = ZoneSurfaceKey(displayUUID: DesktopFixtures.primaryUUID, spaceID: 10)
+        var state = DesktopFixtures.makeState()
+
+        _ = state.reduce(.execute(command: .zones(action: .edit(surface: surface))))
+        #expect(state.interactionMode.is(\.zoneEditing))
+
+        let edited = ZoneLayout(name: "Priority Focus", kind: .priorityGrid(count: 3), spacing: 12, quickHotkey: 1)
+        _ = state.reduce(.zoneEditUpdate(layout: edited, selectedIndices: [0, 1]))
+        let commitEffects = state.reduce(.zoneEditCommit)
+
+        expectNoDifference(state.interactionMode, .idle)
+        expectNoDifference(state.zones.layout(for: surface)?.id, edited.id)
+        #expect(commitEffects.contains(.hideZoneEditor))
     }
 
     // --- [WORKSPACE_LAYOUTS]

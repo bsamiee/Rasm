@@ -3,7 +3,7 @@ public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ImageComposite: Sendable {
     public struct Mask: Sendable {
@@ -54,6 +54,8 @@ public struct ImageComposite: Sendable {
         return ImageGPU.kernel("composited", into: target, reading: [backdrop, layer], buffers: [.buffer(buffer), ImageGPU.origin], indirectReads: record.reads)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ImageGlassRelief {
     public func refract(

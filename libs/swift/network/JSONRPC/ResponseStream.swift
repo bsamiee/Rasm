@@ -2,7 +2,7 @@ internal import Concurrency
 internal import Foundation
 internal import Synchronization
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 enum StreamReply: Sendable {
     case chunk(Data)
@@ -54,8 +54,6 @@ final class StreamInbox: Sendable {
         return (reply, acknowledge)
     }
 }
-
-// --- [SEQUENCES] -----------------------------------------------------------------------
 
 public struct ResponseStream<Item: Decodable & Sendable, Failure: Error>: AsyncSequence, Sendable {
     public struct AsyncIterator: AsyncIteratorProtocol {

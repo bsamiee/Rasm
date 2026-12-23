@@ -8,7 +8,7 @@ internal import Testing
 
 @testable internal import Effects
 
-// --- [SUITES] --------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.tags(.metal), .metal4) struct ComputeSessionResidencyTests {
     private enum SlotA {}

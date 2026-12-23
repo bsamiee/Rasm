@@ -12,8 +12,6 @@ public enum FieldImageEffect: ComputeEffect {
     case signedDistance(alphaThreshold: Float = 0.5)
     case radiance(baseInterval: Float = 4, probeSpacing: Int = 2, maximumLevels: Int = 6, falloff: Float = 0)
 
-    // --- [ENCODING]
-
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
@@ -24,8 +22,6 @@ public enum FieldImageEffect: ComputeEffect {
         case .signedDistance, .radiance: throw .init(.unmet(.parameters))
         }
     }
-
-    // --- [DISTANCE]
 
     private func distance(threshold: Float, mask: any MTLTexture, output: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) {
         try output.validateField(inputs: [mask], device: session.device, formats: [.r16Float, .r32Float, .rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
@@ -42,8 +38,6 @@ public enum FieldImageEffect: ComputeEffect {
         let seed = EffectLibrary.pass("field_jump_flood_seed", textures: [seedTarget, mask], buffers: [.value(threshold), .value(mask.pixelFormat.defaultCoverageChannel)])
         return (field, [seed] + flood)
     }
-
-    // --- [RADIANCE]
 
     private func radiance(
         interval: Float, spacing: Int, levelLimit: Int, falloff: Float, scene: any MTLTexture, output: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph
@@ -130,8 +124,6 @@ public struct AlphaOutline: ComputeEffect, Equatable {
         try RenderingError.require(width.follows?.picture == nil, .parameters)
         return Frame(outline: self, distance: distance, range: Float(range))
     }
-
-    // --- [ENCODING]
 
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph

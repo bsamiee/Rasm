@@ -3,7 +3,7 @@ internal import EffectsLayout
 public import Rendering
 internal import ShadingLayout
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct FlowTrails: Sendable {
     public let texture: any MTLTexture

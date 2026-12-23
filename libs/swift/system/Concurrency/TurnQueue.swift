@@ -1,7 +1,7 @@
 private import DequeModule
 private import Synchronization
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public final class TurnQueue<Key: Hashable & Sendable>: Sendable {
     public enum CancellationPolicy: Sendable {
@@ -9,13 +9,9 @@ public final class TurnQueue<Key: Hashable & Sendable>: Sendable {
         case shield
     }
 
-    // --- [STATE]
-
     private let state = Mutex<[Key: Deque<ContinuationSlot<Void, CancellationError>>]>([:])
 
     public init() {}
-
-    // --- [EXECUTION]
 
     public func perform<Value>(for key: Key, cancellation: CancellationPolicy = .propagate, _ operation: () async throws(CancellationError) -> Value) async throws(CancellationError) -> Value {
         try await perform(for: key, cancelled: CancellationError(), cancellation: cancellation, operation)
@@ -34,8 +30,6 @@ public final class TurnQueue<Key: Hashable & Sendable>: Sendable {
     }
 
     public func wait(for key: Key) async throws(CancellationError) { try await perform(for: key) {} }
-
-    // --- [ADMISSION]
 
     private func acquire(for key: Key) async throws(CancellationError) {
         do { try Task.checkCancellation() } catch { throw CancellationError() }

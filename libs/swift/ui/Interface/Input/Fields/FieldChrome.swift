@@ -10,14 +10,6 @@ public enum FieldChrome: Hashable, CaseIterable, Sendable {
     case plain
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry public var fieldChrome: FieldChrome = .glass }
-
-extension TextFieldStyle where Self == FramedTextFieldStyle { public static var framed: Self { Self() } }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public struct FramedTextFieldStyle: TextFieldStyle, Sendable {
     public func _body(configuration: TextField<Self._Label>) -> some View { configuration.textFieldStyle(.plain).focusEffectDisabled().modifier(FieldChromeModifier()) }
 }
@@ -77,3 +69,9 @@ struct FieldClearButton: View {
             .focusEffectDisabled().focusVisibleRing(isFocused: isFocused, tier: .pill)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var fieldChrome: FieldChrome = .glass }
+
+extension TextFieldStyle where Self == FramedTextFieldStyle { public static var framed: Self { Self() } }

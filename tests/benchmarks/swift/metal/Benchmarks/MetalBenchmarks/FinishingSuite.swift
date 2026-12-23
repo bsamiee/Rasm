@@ -6,25 +6,7 @@ internal import ShadingLayout
 internal import SwiftUI
 internal import simd
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let engraving = FinishingEngraving(spacing: 6, primaryAngle: .degrees(30), crossAngle: .degrees(-45), bend: 0.4, ink: .black, paper: .white)
-
-private let finishingEffects: KeyValuePairs<String, FinishingEffect> = [
-    "lightLeak": .lightLeak(FinishingLightLeak(color: .orange)), "deband": .deband(FinishingDeband()), "edgeAntialias": .edgeAntialias(FinishingAntialiasing(threshold: 0.05, searchLength: 24)),
-    "lineEngraving": .lineEngraving(engraving)
-]
-
-private let mediaCatalog: KeyValuePairs<String, MediaEffect> = [
-    "grain": .grain(), "damage": .damage(), "crtRaster": .crtRaster(), "vhsStatic": .vhsStatic(), "blockGlitch": .blockGlitch(), "jpegDegrade": .jpegDegrade(), "halftone": .halftone(),
-    "mosaic": .mosaic(), "asciiMosaic": .asciiMosaic()
-]
-
-private let ditherModes: KeyValuePairs<String, MediaEffect.DitherMode> = ["bayer4x4": .bayer4x4, "interleavedGradientNoise": .interleavedGradientNoise, "pcgWhiteNoise": .pcgWhiteNoise]
-
-private let gainChannels: KeyValuePairs<String, FinishingGainMap.Channels> = ["rgb": .rgb, "luminance": .luminance]
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private enum ReliefMap: String, CaseIterable, Sendable {
     case height
@@ -45,7 +27,21 @@ private enum ReliefMap: String, CaseIterable, Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+private let engraving = FinishingEngraving(spacing: 6, primaryAngle: .degrees(30), crossAngle: .degrees(-45), bend: 0.4, ink: .black, paper: .white)
+
+private let finishingEffects: KeyValuePairs<String, FinishingEffect> = [
+    "lightLeak": .lightLeak(FinishingLightLeak(color: .orange)), "deband": .deband(FinishingDeband()), "edgeAntialias": .edgeAntialias(FinishingAntialiasing(threshold: 0.05, searchLength: 24)),
+    "lineEngraving": .lineEngraving(engraving)
+]
+
+private let mediaCatalog: KeyValuePairs<String, MediaEffect> = [
+    "grain": .grain(), "damage": .damage(), "crtRaster": .crtRaster(), "vhsStatic": .vhsStatic(), "blockGlitch": .blockGlitch(), "jpegDegrade": .jpegDegrade(), "halftone": .halftone(),
+    "mosaic": .mosaic(), "asciiMosaic": .asciiMosaic()
+]
+
+private let ditherModes: KeyValuePairs<String, MediaEffect.DitherMode> = ["bayer4x4": .bayer4x4, "interleavedGradientNoise": .interleavedGradientNoise, "pcgWhiteNoise": .pcgWhiteNoise]
+
+private let gainChannels: KeyValuePairs<String, FinishingGainMap.Channels> = ["rgb": .rgb, "luminance": .luminance]
 
 private func depth(_ surfaces: SharedSurfaces) throws(RenderingError) -> FinishingDepth {
     try FinishingDepth(texture: depthFloatTexture(device: surfaces.device, width: surfaces.width, height: surfaces.height, frame: 0), direction: .forward, clearValue: 1, discontinuity: 0.02)

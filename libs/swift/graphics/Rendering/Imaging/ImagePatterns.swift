@@ -4,7 +4,7 @@ public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ImageColorTable: Sendable {
     public let count: Int
@@ -13,24 +13,6 @@ public struct ImageColorTable: Sendable {
     public init(_ samples: [SIMD4<Float>], on device: any MTLDevice, rowWidth: Int? = nil) throws(RenderingError) {
         count = samples.count
         texture = try ImageGPU.table(samples, on: device, rowWidth: rowWidth)
-    }
-}
-
-extension StarfieldLayer {
-    public init(
-        stars: StarParameters, frame: PackedFloat3x2, within: PackedFloat3x2, starColorCount: UInt32, nebula: NoiseSourceParameters, nebulaDensity: Float = 0.5, nebulaGain: Float = 0, dust: Float = 0,
-        dimming: Float = 0, dustNoise: NoiseSourceParameters? = nil, dustBand: ClosedRange<Float> = 0.42...0.68, extinction: SIMD3<Float> = SIMD3(0.8, 1, 1.3), nebulaPower: Float = 2,
-        densityAlignment: (nebula: Float, dust: Float) = (1, 1), placementJitter: Float? = nil, variationInStops: (size: Float, gain: Float) = (0, 0), spikeRotation: Float = 0, spikeWidth: Float = 1
-    ) {
-        func magnitude(_ value: Float) -> Float { value.isFinite ? max(0, value) : 0 }
-        let low = ImageAtmosphere.unit(dustBand.lowerBound)
-        self.init(
-            stars: stars, nebula: nebula, frame: frame, within: within, starColorCount: starColorCount, nebulaDensity: nebulaDensity, nebulaGain: nebulaGain, dust: dust, dimming: dimming,
-            jitter: placementJitter.map(ImageAtmosphere.unit) ?? -1, dustNoise: dustNoise ?? nebula, nebulaMask: .init(), dustMask: .init(),
-            dustBand: SIMD2(low, max(low, ImageAtmosphere.unit(dustBand.upperBound))), extinction: .init(x: magnitude(extinction.x), y: magnitude(extinction.y), z: magnitude(extinction.z)),
-            nebulaPower: nebulaPower.isFinite ? max(Float.ulpOfOne, nebulaPower) : 2, nebulaAlignment: ImageAtmosphere.unit(densityAlignment.nebula),
-            dustAlignment: ImageAtmosphere.unit(densityAlignment.dust), variation: SIMD2(magnitude(abs(variationInStops.size)), magnitude(abs(variationInStops.gain))),
-            spikeRotation: spikeRotation.isFinite ? spikeRotation.truncatingRemainder(dividingBy: 2 * .pi) : 0, spikeWidth: magnitude(spikeWidth))
     }
 }
 
@@ -284,5 +266,25 @@ public enum ImageGlassRelief: Sendable {
         }
         try RenderingError.require(specification.surface.scale.isFinite && specification.surface.scale > 0, .parameters)
         return ImageGPU.kernel(specification.function, into: target, buffers: [specification.record])
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension StarfieldLayer {
+    public init(
+        stars: StarParameters, frame: PackedFloat3x2, within: PackedFloat3x2, starColorCount: UInt32, nebula: NoiseSourceParameters, nebulaDensity: Float = 0.5, nebulaGain: Float = 0, dust: Float = 0,
+        dimming: Float = 0, dustNoise: NoiseSourceParameters? = nil, dustBand: ClosedRange<Float> = 0.42...0.68, extinction: SIMD3<Float> = SIMD3(0.8, 1, 1.3), nebulaPower: Float = 2,
+        densityAlignment: (nebula: Float, dust: Float) = (1, 1), placementJitter: Float? = nil, variationInStops: (size: Float, gain: Float) = (0, 0), spikeRotation: Float = 0, spikeWidth: Float = 1
+    ) {
+        func magnitude(_ value: Float) -> Float { value.isFinite ? max(0, value) : 0 }
+        let low = ImageAtmosphere.unit(dustBand.lowerBound)
+        self.init(
+            stars: stars, nebula: nebula, frame: frame, within: within, starColorCount: starColorCount, nebulaDensity: nebulaDensity, nebulaGain: nebulaGain, dust: dust, dimming: dimming,
+            jitter: placementJitter.map(ImageAtmosphere.unit) ?? -1, dustNoise: dustNoise ?? nebula, nebulaMask: .init(), dustMask: .init(),
+            dustBand: SIMD2(low, max(low, ImageAtmosphere.unit(dustBand.upperBound))), extinction: .init(x: magnitude(extinction.x), y: magnitude(extinction.y), z: magnitude(extinction.z)),
+            nebulaPower: nebulaPower.isFinite ? max(Float.ulpOfOne, nebulaPower) : 2, nebulaAlignment: ImageAtmosphere.unit(densityAlignment.nebula),
+            dustAlignment: ImageAtmosphere.unit(densityAlignment.dust), variation: SIMD2(magnitude(abs(variationInStops.size)), magnitude(abs(variationInStops.gain))),
+            spikeRotation: spikeRotation.isFinite ? spikeRotation.truncatingRemainder(dividingBy: 2 * .pi) : 0, spikeWidth: magnitude(spikeWidth))
     }
 }

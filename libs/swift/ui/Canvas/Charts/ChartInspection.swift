@@ -3,7 +3,7 @@ internal import Interface
 internal import Observation
 internal import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct ChartPlotFrames: Equatable {
     let plot: CGRect
@@ -12,17 +12,7 @@ struct ChartPlotFrames: Equatable {
     func plotPoint(at location: CGPoint) -> CGPoint { CGPoint(x: location.x + container.minX - plot.minX, y: location.y + container.minY - plot.minY) }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 @MainActor @Observable final class ChartPlotPointer { var location: CGPoint? }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension EnvironmentValues { @Entry var chartPlotPointer: ChartPlotPointer? }
-
-extension View { func chartPlotHover(_ isInteractive: Bool) -> some View { modifier(ChartPlotHover(isInteractive: isInteractive)) } }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct ChartInspectionCallout<Body: View>: View {
     @Environment(\.theme) private var theme
@@ -82,18 +72,18 @@ struct ChartInspectionRuleOverlay<Callout: View>: View {
 }
 
 struct ChartPlotHoverOverlay<Revision: Equatable>: View {
+    private struct Projection: Equatable {
+        let location: CGPoint?
+        let frames: ChartPlotFrames?
+        let revision: Revision
+    }
+
     let proxy: ChartProxy
     let revision: Revision
     let onFramesChange: (ChartPlotFrames?) -> Void
     let onHover: (CGPoint?, ChartPlotFrames?) -> Void
 
     @Environment(\.chartPlotPointer) private var pointer
-
-    private struct Projection: Equatable {
-        let location: CGPoint?
-        let frames: ChartPlotFrames?
-        let revision: Revision
-    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -118,3 +108,9 @@ private struct ChartPlotHover: ViewModifier {
         content.environment(\.chartPlotPointer, pointer).onPointerSample(isEnabled: isInteractive && appearsActive) { sample in pointer.location = sample.isInside ? sample.location : nil }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry var chartPlotPointer: ChartPlotPointer? }
+
+extension View { func chartPlotHover(_ isInteractive: Bool) -> some View { modifier(ChartPlotHover(isInteractive: isInteractive)) } }

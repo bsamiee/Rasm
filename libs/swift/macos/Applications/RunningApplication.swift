@@ -7,7 +7,7 @@ package import Foundation
 public import Processes
 internal import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 @dynamicMemberLookup public struct RunningApplication: Hashable, Sendable {
     public let application: NSRunningApplication
@@ -20,19 +20,7 @@ internal import System
     public subscript<Value>(dynamicMember keyPath: KeyPath<NSRunningApplication, Value>) -> Value { application[keyPath: keyPath] }
 }
 
-extension NSRunningApplication {
-    package var displayName: String { localizedName ?? bundleIdentifier ?? "process \(processIdentifier)" }
-
-    package func matches(_ predicate: NSPredicate) -> Bool { Installation.matches(predicate, bundleIdentifier: bundleIdentifier, displayName: localizedName, bundle: bundleURL) }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension RunningApplication {
-    public static var frontmost: Self? { get throws(ApplicationError) { try NSWorkspace.shared.frontmostApplication.flatMap(live) } }
-
-    public static var menuBarOwner: Self? { get throws(ApplicationError) { try NSWorkspace.shared.menuBarOwningApplication.flatMap(live) } }
-
     public init(_ application: NSRunningApplication) throws(ApplicationError) {
         let process: ProcessInstance =
             switch application.isTerminated || application.processIdentifier < 1 ? nil : application.processIdentifier {
@@ -55,6 +43,10 @@ extension RunningApplication {
             default: throw .init(.notRunning)
             }
     }
+
+    public static var frontmost: Self? { get throws(ApplicationError) { try NSWorkspace.shared.frontmostApplication.flatMap(live) } }
+
+    public static var menuBarOwner: Self? { get throws(ApplicationError) { try NSWorkspace.shared.menuBarOwningApplication.flatMap(live) } }
 
     public static func all(matching filter: (NSRunningApplication) -> Bool = { _ in true }) throws(ApplicationError) -> [Self] {
         try NSWorkspace.shared.runningApplications.filter(filter).map(live).compactMap(\.self)
@@ -167,4 +159,12 @@ extension RunningApplication {
         case (.failure(let failure), .some): throw .init(.attempts([failure] + failures))
         }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension NSRunningApplication {
+    package var displayName: String { localizedName ?? bundleIdentifier ?? "process \(processIdentifier)" }
+
+    package func matches(_ predicate: NSPredicate) -> Bool { Installation.matches(predicate, bundleIdentifier: bundleIdentifier, displayName: localizedName, bundle: bundleURL) }
 }

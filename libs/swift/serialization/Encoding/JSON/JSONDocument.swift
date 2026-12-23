@@ -1,10 +1,8 @@
 public import Foundation
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public struct JSONDocument<Known: Codable & Sendable>: Codable, DecodableWithConfiguration, EncodableWithConfiguration, Sendable {
-    // --- [KEYS]
-
     public struct Keys: Sendable {
         public struct Field: Sendable {
             public let name: String
@@ -44,8 +42,6 @@ public struct JSONDocument<Known: Codable & Sendable>: Codable, DecodableWithCon
         fileprivate func permits(_ spelling: String, for modelKey: String) -> Bool { modelKeys[spelling].map { $0 == modelKey } ?? true }
     }
 
-    // --- [FIELDS]
-
     public let fields: [String: JSONValue]
     public var known: Known
     private let keys: Keys
@@ -55,13 +51,6 @@ public struct JSONDocument<Known: Codable & Sendable>: Codable, DecodableWithCon
         self.known = known
         self.keys = keys
     }
-
-    public consuming func replacingKnown(_ known: Known) -> Self {
-        self.known = known
-        return self
-    }
-
-    // --- [CODING]
 
     public init(from decoder: any Decoder) throws(DecodingError) { try self.init(from: decoder, configuration: Keys()) }
 
@@ -78,6 +67,11 @@ public struct JSONDocument<Known: Codable & Sendable>: Codable, DecodableWithCon
         keys = configuration
     }
 
+    public consuming func replacingKnown(_ known: Known) -> Self {
+        self.known = known
+        return self
+    }
+
     public func encode(to encoder: any Encoder) throws(EncodingError) { try encode(to: encoder, configuration: keys) }
 
     public func encode(to encoder: any Encoder, configuration: Keys) throws(EncodingError) {
@@ -92,19 +86,7 @@ public struct JSONDocument<Known: Codable & Sendable>: Codable, DecodableWithCon
     }
 }
 
-private enum DocumentShape {
-    case unwritten
-    case keyed
-    case incompatible
-
-    mutating func openKeyedContainer() {
-        self =
-            switch self {
-            case .unwritten: .keyed
-            case .keyed, .incompatible: self
-            }
-    }
-}
+// --- [DECODERS]
 
 private final class DocumentDecoder<Known: Codable & Sendable>: Decoder {
     let base: any Decoder
@@ -112,14 +94,14 @@ private final class DocumentDecoder<Known: Codable & Sendable>: Decoder {
     let keys: JSONDocument<Known>.Keys
     private var openedFields = false
 
-    var codingPath: [any CodingKey] { base.codingPath }
-    var userInfo: [CodingUserInfoKey: Any] { base.userInfo }
-
     init(base: any Decoder, fields: KeyedDecodingContainer<StringCodingKey>, keys: JSONDocument<Known>.Keys) {
         self.base = base
         self.fields = fields
         self.keys = keys
     }
+
+    var codingPath: [any CodingKey] { base.codingPath }
+    var userInfo: [CodingUserInfoKey: Any] { base.userInfo }
 
     func container<Key: CodingKey>(keyedBy _: Key.Type) -> KeyedDecodingContainer<Key> {
         openedFields = true
@@ -171,6 +153,22 @@ private struct DocumentDecodingFields<Key: CodingKey, Known: Codable & Sendable>
     }
 }
 
+// --- [ENCODERS]
+
+private enum DocumentShape {
+    case unwritten
+    case keyed
+    case incompatible
+
+    mutating func openKeyedContainer() {
+        self =
+            switch self {
+            case .unwritten: .keyed
+            case .keyed, .incompatible: self
+            }
+    }
+}
+
 private enum WireField: Encodable {
     case value(any Encodable)
     case object(RecordedValue)
@@ -200,8 +198,6 @@ private struct EncodingContext {
 }
 
 private final class DocumentEncoder<Known: Codable & Sendable>: Encoder {
-    // --- [STATE]
-
     let source: JSONDocument<Known>.Keys
     let destination: JSONDocument<Known>.Keys
     let context: EncodingContext
@@ -210,16 +206,14 @@ private final class DocumentEncoder<Known: Codable & Sendable>: Encoder {
     private(set) var owners: [String: String] = [:]
     private(set) var values: [String: WireField] = [:]
 
-    var codingPath: [any CodingKey] { context.codingPath }
-    var userInfo: [CodingUserInfoKey: Any] { context.userInfo }
-
     init(source: JSONDocument<Known>.Keys, destination: JSONDocument<Known>.Keys, context: EncodingContext) {
         self.source = source
         self.destination = destination
         self.context = context
     }
 
-    // --- [CAPTURE]
+    var codingPath: [any CodingKey] { context.codingPath }
+    var userInfo: [CodingUserInfoKey: Any] { context.userInfo }
 
     func container<Key: CodingKey>(keyedBy _: Key.Type) -> KeyedEncodingContainer<Key> {
         shape.openKeyedContainer()
@@ -332,10 +326,10 @@ private final class RecordedValue: Encoder, Encodable, SingleValueEncodingContai
     private var writes: [(any Encoder) throws(EncodingError) -> Void] = []
     private var fields: [String: WireField] = [:]
 
+    init(context: EncodingContext) { self.context = context }
+
     var codingPath: [any CodingKey] { context.codingPath }
     var userInfo: [CodingUserInfoKey: Any] { context.userInfo }
-
-    init(context: EncodingContext) { self.context = context }
 
     func container<Key: CodingKey>(keyedBy type: Key.Type) -> KeyedEncodingContainer<Key> {
         writes.append { encoder in _ = encoder.container(keyedBy: type) }
@@ -383,10 +377,10 @@ private final class RecordedArray: UnkeyedEncodingContainer, Encodable {
     let context: EncodingContext
     private var values: [any Encodable] = []
 
+    init(context: EncodingContext) { self.context = context }
+
     var codingPath: [any CodingKey] { context.codingPath }
     var count: Int { values.count }
-
-    init(context: EncodingContext) { self.context = context }
 
     func encodeNil() { values.append(Optional<Never>.none) }
     func encode<Value: Encodable>(_ value: Value) { values.append(value) }

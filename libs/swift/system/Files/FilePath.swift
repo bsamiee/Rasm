@@ -4,11 +4,9 @@ public import Foundation
 internal import Synchronization
 public import System
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 private final class Copying: Sendable {
-    // --- [STATE]
-
     private struct Totals {
         let bytes: UInt64
         let files: Int
@@ -45,6 +43,11 @@ private final class Copying: Sendable {
         self.ignoreExtendedAttribute = ignoreExtendedAttribute
         self.progress = progress
         self.elapsed = elapsed
+    }
+
+    private func checkCancellation() throws(FileError) {
+        let result: Result<Void, FileError> = cancelled.load(ordering: .relaxed) ? .failure(.init(.cancelled)) : .success(())
+        try result.get()
     }
 
     // --- [MEASUREMENT]
@@ -163,11 +166,6 @@ private final class Copying: Sendable {
 
     // --- [TRANSFER]
 
-    private func checkCancellation() throws(FileError) {
-        let result: Result<Void, FileError> = cancelled.load(ordering: .relaxed) ? .failure(.init(.cancelled)) : .success(())
-        try result.get()
-    }
-
     func copy() throws(FileError) {
         try checkCancellation()
         let expected = try progress.map { (progress: ProgressManager) throws(FileError) -> Totals in
@@ -272,8 +270,6 @@ private final class Copying: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FilePath {
-    // --- [OPTIONS]
-
     @OptionSet<copyfile_flags_t> public struct CopyOptions {
         public static let acl = Self(rawValue: copyfile_flags_t(COPYFILE_ACL))
         public static let stat = Self(rawValue: copyfile_flags_t(COPYFILE_STAT))
@@ -307,10 +303,6 @@ extension FilePath {
         public static let resolveBeneath = Self(rawValue: UInt32(RENAME_RESOLVE_BENEATH))
     }
 
-    // --- [IDENTITY]
-
-    package var url: URL { unsafe withPlatformString { path in unsafe URL(fileURLWithFileSystemRepresentation: path, isDirectory: false, relativeTo: nil) } }
-
     public init(inode: Inode, fileSystemOf path: FilePath) throws(Errno) {
         var fileSystem = statfs()
         _ = try fileCall { unsafe path.withPlatformString { path in unsafe statfs(path, &fileSystem) } }
@@ -325,9 +317,9 @@ extension FilePath {
         }
     }
 
-    public func setFlags(_ flags: FileFlags) throws(Errno) { _ = try fileCall { unsafe withPlatformString { path in unsafe chflags(path, flags.rawValue) } } }
+    package var url: URL { unsafe withPlatformString { path in unsafe URL(fileURLWithFileSystemRepresentation: path, isDirectory: false, relativeTo: nil) } }
 
-    // --- [TRANSFER]
+    public func setFlags(_ flags: FileFlags) throws(Errno) { _ = try fileCall { unsafe withPlatformString { path in unsafe chflags(path, flags.rawValue) } } }
 
     public func rename(
         to destination: FilePath, relativeTo directory: FileDescriptor? = nil, destinationRelativeTo destinationDirectory: FileDescriptor? = nil, options: RenameOptions = []

@@ -6,7 +6,7 @@ internal import Foundation
 internal import Rendering
 internal import Synchronization
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 internal enum MetalMetrics {
     internal static let gpuNs = BenchmarkMetric.custom("gpu_ns", useScalingFactor: false)
@@ -22,7 +22,7 @@ internal enum MetalMetrics {
 private let fnvOffsetBasis: UInt64 = 14_695_981_039_346_656_037
 private let fnvPrime: UInt64 = 1_099_511_628_211
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum WorkloadOutput: Sendable {
     case texture(any MTLTexture)
@@ -47,6 +47,13 @@ extension WorkloadDescriptor {
     }
 }
 
+internal enum WorkloadFailure: Error {
+    case framesAlike(String)
+    case frameChanged(String)
+    case pixelsInvalid(String)
+    case intervalMissing(String)
+}
+
 private struct Submitted: Sendable {
     let submission: GPUSubmission
     let frame: Int
@@ -62,17 +69,6 @@ private struct Sample: Sendable {
     let gpuBytes: Int
     let argumentTables: Int
 }
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-internal enum WorkloadFailure: Error {
-    case framesAlike(String)
-    case frameChanged(String)
-    case pixelsInvalid(String)
-    case intervalMissing(String)
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal actor PipelinedSession {
     private let workload: WorkloadDescriptor
@@ -111,35 +107,6 @@ internal actor PipelinedSession {
         }
     }
 
-    internal func step(_ benchmark: Benchmark) async throws(any Error) {
-        let sample = try await advance()
-        benchmark.stopMeasurement()
-        benchmark.measurement(MetalMetrics.gpuNs, sample.gpuNs)
-        benchmark.measurement(MetalMetrics.encodeNs, sample.encodeNs)
-        switch benchmark.configuration.metrics.first(where: { $0 == MetalMetrics.gpuAllocatedBytes }) {
-        case let metric?: benchmark.measurement(metric, max(0, renderer.device.currentAllocatedSize - allocatedBytes))
-        case nil: ()
-        }
-        benchmark.measurement(MetalMetrics.gpuBytes, sample.gpuBytes)
-        benchmark.measurement(MetalMetrics.gpuArgumentTables, sample.argumentTables)
-    }
-
-    internal func finish() async throws(any Error) {
-        defer { releaseResidency(residency, from: ring.commandQueue) }
-        _ = try await ring.awaitCompletion(inFlight.submission)
-        let last = try await digest(of: inFlight.output, for: workload.label, on: renderer)
-        try requireWorkload(workload.evolves || last == digests[inFlight.frame], or: .frameChanged(workload.label))
-    }
-
-    private func advance() async throws(any Error) -> Sample {
-        let prior = inFlight
-        inFlight = try await ring.submitted(workload, frame: 1 - prior.frame)
-        let metrics = try await ring.awaitCompletion(prior.submission)
-        let gpuNs = try gpuNanoseconds(metrics, after: gpuEnd, for: workload.label)
-        gpuEnd = metrics.gpuEndTime
-        return Sample(gpuNs: gpuNs, encodeNs: prior.encodeNs, gpuBytes: prior.gpuBytes, argumentTables: prior.argumentTables)
-    }
-
     private func settle() async throws(any Error) {
         try await settle(after: median(of: 8), rounds: 12)
         allocatedBytes = renderer.device.currentAllocatedSize
@@ -159,6 +126,35 @@ internal actor PipelinedSession {
         case 0: held.sorted()[held.count / 2]
         default: try await median(of: remaining - 1, held + [advance().gpuNs])
         }
+    }
+
+    internal func step(_ benchmark: Benchmark) async throws(any Error) {
+        let sample = try await advance()
+        benchmark.stopMeasurement()
+        benchmark.measurement(MetalMetrics.gpuNs, sample.gpuNs)
+        benchmark.measurement(MetalMetrics.encodeNs, sample.encodeNs)
+        switch benchmark.configuration.metrics.first(where: { $0 == MetalMetrics.gpuAllocatedBytes }) {
+        case let metric?: benchmark.measurement(metric, max(0, renderer.device.currentAllocatedSize - allocatedBytes))
+        case nil: ()
+        }
+        benchmark.measurement(MetalMetrics.gpuBytes, sample.gpuBytes)
+        benchmark.measurement(MetalMetrics.gpuArgumentTables, sample.argumentTables)
+    }
+
+    private func advance() async throws(any Error) -> Sample {
+        let prior = inFlight
+        inFlight = try await ring.submitted(workload, frame: 1 - prior.frame)
+        let metrics = try await ring.awaitCompletion(prior.submission)
+        let gpuNs = try gpuNanoseconds(metrics, after: gpuEnd, for: workload.label)
+        gpuEnd = metrics.gpuEndTime
+        return Sample(gpuNs: gpuNs, encodeNs: prior.encodeNs, gpuBytes: prior.gpuBytes, argumentTables: prior.argumentTables)
+    }
+
+    internal func finish() async throws(any Error) {
+        defer { releaseResidency(residency, from: ring.commandQueue) }
+        _ = try await ring.awaitCompletion(inFlight.submission)
+        let last = try await digest(of: inFlight.output, for: workload.label, on: renderer)
+        try requireWorkload(workload.evolves || last == digests[inFlight.frame], or: .frameChanged(workload.label))
     }
 }
 

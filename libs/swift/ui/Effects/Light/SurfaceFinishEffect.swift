@@ -27,11 +27,7 @@ internal enum FinishFunction: String, EffectFunction {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public enum SurfaceFinishEffect: DrawnEffect {
-    // --- [INPUTS]
-
     public enum Position: Equatable, Sendable {
         case fixed(UnitPoint)
         case pointer(resting: UnitPoint = .center)
@@ -86,8 +82,6 @@ public enum SurfaceFinishEffect: DrawnEffect {
         }
     }
 
-    // --- [PATTERNS]
-
     case foil(
         variant: FoilPattern = .rainbow, intensity: CGFloat = 0.35, scale: CGFloat = 1.5, phaseShift: CGFloat = 0, tint: Color? = nil,
         orientation: Position = .pointer(resting: UnitPoint(x: 0.8, y: 0.7)), phaseCyclesPerSecond: Double = 0.15, patternDepth: Float = 1, seed: UInt32 = 0, hueRange: ClosedRange<Float> = 0...1,
@@ -103,8 +97,6 @@ public enum SurfaceFinishEffect: DrawnEffect {
         seed: UInt32 = 0)
     case specularSweep(angle: Angle = .degrees(35), progress: CGFloat? = nil, width: CGFloat = 0.18, intensity: CGFloat = 0.6, tint: Color? = nil, sweepsPerSecond: Double = 0.45, pause: Double = 0)
     case pointGlare(radius: CGFloat, position: Position = .pointer(), intensity: CGFloat = 0.6, tint: Color? = nil)
-
-    // --- [ROUTES]
 
     public var drivers: EffectDriver {
         switch self {
@@ -174,6 +166,8 @@ public enum SurfaceFinishEffect: DrawnEffect {
 
     private static func turn(_ value: Double) -> Float { value.isFinite ? Float(value - floor(value)) : 0 }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FoilPattern {
     public static let allCases: [Self] = [.rainbow, .etched, .liquid, .crackedIce, .cosmos, .galaxy, .sunburst]

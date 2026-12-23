@@ -7,7 +7,7 @@ internal import Testing
 
 @testable internal import Hosting
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private let tree = #"{"callStackThreads":[],"callStackPerThread":true,"binaryInfo":[]}"#
 private let environment =
@@ -23,7 +23,7 @@ private func makeMetricReportJSON(hitchSeconds: Double) -> String {
     #"{"stateEntries":[],"intervalEntries":[{"states":[],"duration":{"value":60,"unit":"s"},"values":[{"hitchTimeMetric":{"ratio":{"value":12.5,"unit":"\#(HitchTimeRatio.baseUnit().symbol)"},"totalHitchTime":{"value":\#(hitchSeconds),"unit":"s"},"totalAnimationTime":{"value":60.0,"unit":"s"}}}]}],"timeRange":{"begin":0,"end":60},"environment":{"regionFormat":"US","osVersion":{"platform":"macOS","number":"27.3","buildNumber":"27C47"},"deviceType":"Mac16,1","platformArchitecture":"arm64e","lowPowerModeEnabled":false,"isTestFlightApp":false,"applicationBuildVersion":"14","bundleIdentifier":"example.reporting","latestApplicationVersion":"1.4","includesMultipleApplicationVersions":false,"hasExceededStateLimit":false}}"#
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 struct MetricKitReportsTests {
     @Test func logsEachReportAtItsOwnLevelWithItsBodyOrItsEncodingFailure() {

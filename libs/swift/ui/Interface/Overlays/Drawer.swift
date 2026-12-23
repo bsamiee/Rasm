@@ -24,8 +24,6 @@ public enum DrawerDragResolution: Equatable, Sendable {
     case dismiss(departureExtent: CGFloat, velocity: Double)
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public struct DrawerStops: Equatable, Sendable {
     public struct Stop: Equatable, Sendable {
         public let detent: DrawerExtent
@@ -75,6 +73,19 @@ public struct DrawerStops: Equatable, Sendable {
         selected = stops.first { stop in stop.detent == selection } ?? bounds?.min ?? Stop(detent: .fraction(1), extent: minStop)
     }
 
+    private static func resolvedStops(_ detents: [DrawerExtent], in limit: CGFloat) -> [Stop] {
+        detents.uniqued().compactMap { detent in detent.resolve(in: limit).map { Stop(detent: detent, extent: $0) } }
+    }
+
+    private static func inlineStops(_ detents: [DrawerExtent], limit: CGFloat, preferredDepth: CGFloat, allowsDismissal: Bool, insetStops: [Stop]) -> (CGFloat, [Stop]) {
+        let full = resolvedStops(detents, in: limit)
+        return switch full.minAndMax(by: { lhs, rhs in lhs.extent < rhs.extent }) {
+        case let extrema? where extrema.min.extent < extrema.max.extent: (min(preferredDepth, extrema.min.extent * 0.5), full)
+        case _ where allowsDismissal: (preferredDepth, insetStops.map { stop in Stop(detent: stop.detent, extent: stop.extent + preferredDepth) })
+        default: (0, full)
+        }
+    }
+
     public func resolved(in limit: CGFloat) -> Self { limit == self.limit ? self : Self(detents, selection: selection, limit: limit, allowsDismissal: allowsDismissal, gripDepth: preferredGripDepth) }
 
     public func visibleExtent(outwardOffset: CGFloat, canDismiss: Bool, rubberBand: RubberBand = .standard) -> CGFloat {
@@ -114,19 +125,6 @@ public struct DrawerStops: Equatable, Sendable {
                 .snap(detent: target.detent, velocity: MotionScale.relativeVelocity(gestureVelocity: Double(-velocity), from: Double(current), to: Double(target.extent)))
             } ?? .snap(detent: selected.detent, velocity: 0)
         case (false, false): .snap(detent: selected.detent, velocity: 0)
-        }
-    }
-
-    private static func resolvedStops(_ detents: [DrawerExtent], in limit: CGFloat) -> [Stop] {
-        detents.uniqued().compactMap { detent in detent.resolve(in: limit).map { Stop(detent: detent, extent: $0) } }
-    }
-
-    private static func inlineStops(_ detents: [DrawerExtent], limit: CGFloat, preferredDepth: CGFloat, allowsDismissal: Bool, insetStops: [Stop]) -> (CGFloat, [Stop]) {
-        let full = resolvedStops(detents, in: limit)
-        return switch full.minAndMax(by: { lhs, rhs in lhs.extent < rhs.extent }) {
-        case let extrema? where extrema.min.extent < extrema.max.extent: (min(preferredDepth, extrema.min.extent * 0.5), full)
-        case _ where allowsDismissal: (preferredDepth, insetStops.map { stop in Stop(detent: stop.detent, extent: stop.extent + preferredDepth) })
-        default: (0, full)
         }
     }
 }
@@ -182,8 +180,6 @@ public struct DrawerScrollHandoff: Equatable, Sendable {
         }
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct Drawer<Content: View>: View {
     private enum InputSource: Equatable {

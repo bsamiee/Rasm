@@ -8,7 +8,7 @@ internal import SwiftUI
 internal import Tagged
 internal import UniformTypeIdentifiers
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct ZoneEditorMetrics: Equatable, Sendable {
     static let standard = Self()
@@ -25,14 +25,16 @@ struct ZoneEditorMetrics: Equatable, Sendable {
     var argumentLineLimit: ClosedRange<Int> = 1...3
 }
 
-enum ZoneEditorMode: Equatable, Sendable {
-    case grid(GridZoneModel)
-    case canvas(CanvasZoneModel)
+// --- [ZONE_LAYOUTS]
 
+enum ZoneEditorMode: Equatable, Sendable {
     enum Kind: Hashable, Sendable, CaseIterable {
         case grid
         case canvas
     }
+
+    case grid(GridZoneModel)
+    case canvas(CanvasZoneModel)
 
     var kind: Kind {
         switch self {
@@ -148,169 +150,6 @@ struct ZoneEditorModel: Equatable, Sendable {
 
     func offers(_ edit: ZoneEdit) -> Bool { applying(edit) != self }
 }
-
-struct DesktopCaptureCandidate<WindowID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
-    let id: WindowID
-    let bundleID: String
-    let title: String
-    let frame: CGRect
-    let displayFrame: DisplayFrame
-    var launchTarget: WorkspaceLaunchTarget?
-    var isIncluded = true
-    var zones: [Int] = []
-    var documentURL: URL?
-}
-
-struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatable, Sendable {
-    let snapshotID: WorkspaceLayoutSnapshot.ID
-    let displays: [DisplayFrame]
-    var name: String
-    var candidates: [DesktopCaptureCandidate<WindowID>]
-    var selectedID: WindowID?
-    fileprivate var launchDrafts: [WindowID: WorkspaceLaunchDraft] = [:]
-
-    init(name: String, displays: [DisplayFrame], windows: [DesktopCaptureCandidate<WindowID>], activeLayout: ZoneLayout? = nil, snapshotID: WorkspaceLayoutSnapshot.ID = .init(UUID())) {
-        (self.snapshotID, self.displays, self.name, selectedID) = (snapshotID, displays, name, windows.first?.id)
-        candidates = windows.map { window in
-            var matched = window
-            matched.zones =
-                window.zones.isEmpty
-                ? activeLayout?.selectZone(at: CGPoint(x: window.frame.midX, y: window.frame.midY), in: window.displayFrame.usableBounds).map { index in [index] } ?? [] : window.zones
-            return matched
-        }
-    }
-
-    var hasValidLaunchTargets: Bool { candidates.lazy.filter(\.isIncluded).allSatisfy { candidate in launchDrafts[candidate.id].map { $0.target != nil } ?? true } }
-
-    var snapshot: WorkspaceLayoutSnapshot {
-        let apps = candidates.filter(\.isIncluded).map { candidate in
-            let target = launchDrafts[candidate.id]?.target ?? candidate.launchTarget
-            let sameTarget = target == candidate.launchTarget
-            return WorkspaceAppSnapshot(
-                bundleID: candidate.bundleID, displayUUID: candidate.displayFrame.uuid, normalizedFrame: DisplayFrame.normalizedRect(candidate.frame, within: candidate.displayFrame.usableBounds),
-                zoneIndices: candidate.zones, launchTarget: target, windowTitle: sameTarget && !candidate.title.isEmpty ? candidate.title : nil, documentURL: sameTarget ? candidate.documentURL : nil)
-        }
-        return WorkspaceLayoutSnapshot(id: snapshotID, name: name, displays: displays, apps: apps)
-    }
-}
-
-private struct WorkspaceLaunchDraft: Equatable, Sendable {
-    enum Kind: CaseIterable, Sendable {
-        case application
-        case document
-        case url
-        case executable
-
-        var traits: (title: LocalizedStringKey, field: LocalizedStringKey) {
-            switch self {
-            case .application: ("Application", "Bundle Identifier")
-            case .document: ("Document", "File Path")
-            case .url: ("URL", "URL")
-            case .executable: ("Executable", "Executable Path")
-            }
-        }
-    }
-
-    struct Argument: Identifiable, Equatable, Sendable {
-        let id: Int
-        var value: String
-    }
-
-    var kind: Kind
-    var arguments: IdentifiedArrayOf<Argument>
-    private var nextArgumentID: Int
-    private var values: [Kind: String]
-
-    init(_ target: WorkspaceLaunchTarget?, defaultBundleID: String) {
-        let input: (Kind, String, [String]) =
-            switch target ?? .appBundle(bundleID: defaultBundleID) {
-            case .appBundle(let bundleID): (.application, bundleID, [])
-            case .file(let url): (.document, url.absoluteString, [])
-            case .url(let url): (.url, url.absoluteString, [])
-            case .executable(let url, let arguments): (.executable, url.absoluteString, arguments)
-            }
-        kind = input.0
-        arguments = IdentifiedArray(uniqueElements: input.2.enumerated().map { offset, value in Argument(id: offset, value: value) })
-        nextArgumentID = input.2.count
-        values = [.application: defaultBundleID].merging([input.0: input.1]) { _, authored in authored }
-    }
-
-    var value: String {
-        get { values[kind, default: ""] }
-        set { values[kind] = newValue }
-    }
-
-    var target: WorkspaceLaunchTarget? {
-        switch kind {
-        case .application:
-            let bundleID = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            return bundleID.isEmpty || bundleID.contains(where: \.isWhitespace) ? nil : .appBundle(bundleID: bundleID)
-        case .document: return file.map { .file(url: $0) }
-        case .url:
-            let url = URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines))
-            return url.flatMap { $0.scheme == nil || $0.isFileURL ? nil : .url(url: $0) }
-        case .executable: return file.map { .executable(url: $0, arguments: arguments.map(\.value)) }
-        }
-    }
-
-    mutating func addArgument() {
-        arguments.append(Argument(id: nextArgumentID, value: ""))
-        nextArgumentID += 1
-    }
-
-    private var file: URL? { value.hasPrefix("/") ? URL(filePath: value) : URL(string: value).flatMap { $0.isFileURL && $0.path(percentEncoded: false).hasPrefix("/") ? $0 : nil } }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension CanvasZoneModel {
-    fileprivate func holding(_ zones: some Sequence<CGRect>) -> ZoneEditorMode { .canvas(CanvasZoneModel(referenceSize: referenceSize, zones: Array(zones))) }
-
-    fileprivate func fitting(_ rect: CGRect, minimumSize: CGSize = ZoneEditorMetrics.standard.minimumZoneSize) -> CGRect {
-        DisplayFrame.clampedRect(rect, to: CGRect(origin: .zero, size: referenceSize), minSize: minimumSize)
-    }
-}
-
-extension GridZoneModel {
-    fileprivate func selection(_ selected: Set<Int>, merging zones: Set<Int>) -> Set<Int> {
-        let ids = Set(cellChildMap.joined().filter { $0 >= 0 })
-        let merged = zones.intersection(ids)
-        return merged.min().map { survivor in
-            let order = ids.subtracting(merged.subtracting([survivor])).sorted()
-            return Set(selected.compactMap { zone in order.firstIndex(of: merged.contains(zone) ? survivor : zone) })
-        } ?? selected
-    }
-
-    fileprivate func dividers(along axis: LayoutAxis) -> [(index: Int, position: Double, crossPosition: Double)] {
-        let (primary, cross) = axis == .horizontal ? (columnsPercents, rowsPercents) : (rowsPercents, columnsPercents)
-        let edges = primary.reductions(0, +)
-        let crossEdges = cross.reductions(0, +)
-        let extent = edges.last ?? 0
-        let crossExtent = crossEdges.last ?? 0
-        return edges.indices.dropFirst().dropLast().compactMap { edge in
-            let index = edge - 1
-            return cross.indices.filter { lane in
-                switch axis {
-                case .horizontal: cellChildMap[lane][index] != cellChildMap[lane][edge]
-                case .vertical: cellChildMap[index][lane] != cellChildMap[edge][lane]
-                }
-            }.max { lhs, rhs in cross[lhs] < cross[rhs] }.map { lane in (index, edges[edge] / extent, (crossEdges[lane] + cross[lane] / 2) / crossExtent) }
-        }
-    }
-}
-
-extension OverlappingZonesAlgorithm {
-    fileprivate var title: LocalizedStringKey {
-        switch self {
-        case .smallest: "Smallest"
-        case .largest: "Largest"
-        case .positional: "Positional"
-        case .closestCenter: "Closest Center"
-        }
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct ZoneLayoutEditorView: View {
     @Environment(\.theme) private var theme
@@ -520,23 +359,117 @@ private struct ZoneGeometryHandle: View {
     private func nudge(_ direction: DisplayDirection, step: CGFloat) { adjust(CGSize(width: CGFloat(direction.step.dx) * step, height: CGFloat(direction.step.dy) * step)) }
 }
 
-extension DisplayDirection {
-    fileprivate var editorKey: KeyEquivalent {
-        switch self {
-        case .left: .leftArrow
-        case .right: .rightArrow
-        case .up: .upArrow
-        case .down: .downArrow
+// --- [DESKTOP_CAPTURE]
+
+struct DesktopCaptureCandidate<WindowID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
+    let id: WindowID
+    let bundleID: String
+    let title: String
+    let frame: CGRect
+    let displayFrame: DisplayFrame
+    var launchTarget: WorkspaceLaunchTarget?
+    var isIncluded = true
+    var zones: [Int] = []
+    var documentURL: URL?
+}
+
+struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatable, Sendable {
+    let snapshotID: WorkspaceLayoutSnapshot.ID
+    let displays: [DisplayFrame]
+    var name: String
+    var candidates: [DesktopCaptureCandidate<WindowID>]
+    var selectedID: WindowID?
+    fileprivate var launchDrafts: [WindowID: WorkspaceLaunchDraft] = [:]
+
+    init(name: String, displays: [DisplayFrame], windows: [DesktopCaptureCandidate<WindowID>], activeLayout: ZoneLayout? = nil, snapshotID: WorkspaceLayoutSnapshot.ID = .init(UUID())) {
+        (self.snapshotID, self.displays, self.name, selectedID) = (snapshotID, displays, name, windows.first?.id)
+        candidates = windows.map { window in
+            var matched = window
+            matched.zones =
+                window.zones.isEmpty
+                ? activeLayout?.selectZone(at: CGPoint(x: window.frame.midX, y: window.frame.midY), in: window.displayFrame.usableBounds).map { index in [index] } ?? [] : window.zones
+            return matched
         }
     }
 
-    fileprivate var editorTitle: LocalizedStringKey {
-        switch self {
-        case .left: "Adjust Left"
-        case .right: "Adjust Right"
-        case .up: "Adjust Up"
-        case .down: "Adjust Down"
+    var hasValidLaunchTargets: Bool { candidates.lazy.filter(\.isIncluded).allSatisfy { candidate in launchDrafts[candidate.id].map { $0.target != nil } ?? true } }
+
+    var snapshot: WorkspaceLayoutSnapshot {
+        let apps = candidates.filter(\.isIncluded).map { candidate in
+            let target = launchDrafts[candidate.id]?.target ?? candidate.launchTarget
+            let sameTarget = target == candidate.launchTarget
+            return WorkspaceAppSnapshot(
+                bundleID: candidate.bundleID, displayUUID: candidate.displayFrame.uuid, normalizedFrame: DisplayFrame.normalizedRect(candidate.frame, within: candidate.displayFrame.usableBounds),
+                zoneIndices: candidate.zones, launchTarget: target, windowTitle: sameTarget && !candidate.title.isEmpty ? candidate.title : nil, documentURL: sameTarget ? candidate.documentURL : nil)
         }
+        return WorkspaceLayoutSnapshot(id: snapshotID, name: name, displays: displays, apps: apps)
+    }
+}
+
+private struct WorkspaceLaunchDraft: Equatable, Sendable {
+    enum Kind: CaseIterable, Sendable {
+        case application
+        case document
+        case url
+        case executable
+
+        var traits: (title: LocalizedStringKey, field: LocalizedStringKey) {
+            switch self {
+            case .application: ("Application", "Bundle Identifier")
+            case .document: ("Document", "File Path")
+            case .url: ("URL", "URL")
+            case .executable: ("Executable", "Executable Path")
+            }
+        }
+    }
+
+    struct Argument: Identifiable, Equatable, Sendable {
+        let id: Int
+        var value: String
+    }
+
+    var kind: Kind
+    var arguments: IdentifiedArrayOf<Argument>
+    private var nextArgumentID: Int
+    private var values: [Kind: String]
+
+    init(_ target: WorkspaceLaunchTarget?, defaultBundleID: String) {
+        let input: (Kind, String, [String]) =
+            switch target ?? .appBundle(bundleID: defaultBundleID) {
+            case .appBundle(let bundleID): (.application, bundleID, [])
+            case .file(let url): (.document, url.absoluteString, [])
+            case .url(let url): (.url, url.absoluteString, [])
+            case .executable(let url, let arguments): (.executable, url.absoluteString, arguments)
+            }
+        kind = input.0
+        arguments = IdentifiedArray(uniqueElements: input.2.enumerated().map { offset, value in Argument(id: offset, value: value) })
+        nextArgumentID = input.2.count
+        values = [.application: defaultBundleID].merging([input.0: input.1]) { _, authored in authored }
+    }
+
+    var value: String {
+        get { values[kind, default: ""] }
+        set { values[kind] = newValue }
+    }
+
+    var target: WorkspaceLaunchTarget? {
+        switch kind {
+        case .application:
+            let bundleID = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return bundleID.isEmpty || bundleID.contains(where: \.isWhitespace) ? nil : .appBundle(bundleID: bundleID)
+        case .document: return file.map { .file(url: $0) }
+        case .url:
+            let url = URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines))
+            return url.flatMap { $0.scheme == nil || $0.isFileURL ? nil : .url(url: $0) }
+        case .executable: return file.map { .executable(url: $0, arguments: arguments.map(\.value)) }
+        }
+    }
+
+    private var file: URL? { value.hasPrefix("/") ? URL(filePath: value) : URL(string: value).flatMap { $0.isFileURL && $0.path(percentEncoded: false).hasPrefix("/") ? $0 : nil } }
+
+    mutating func addArgument() {
+        arguments.append(Argument(id: nextArgumentID, value: ""))
+        nextArgumentID += 1
     }
 }
 
@@ -644,5 +577,74 @@ private struct WorkspaceLaunchTargetEditor: View {
             case .failure(let error): fileError = error.localizedDescription
             }
         }.onChange(of: draft.kind) { fileError = nil }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CanvasZoneModel {
+    fileprivate func holding(_ zones: some Sequence<CGRect>) -> ZoneEditorMode { .canvas(CanvasZoneModel(referenceSize: referenceSize, zones: Array(zones))) }
+
+    fileprivate func fitting(_ rect: CGRect, minimumSize: CGSize = ZoneEditorMetrics.standard.minimumZoneSize) -> CGRect {
+        DisplayFrame.clampedRect(rect, to: CGRect(origin: .zero, size: referenceSize), minSize: minimumSize)
+    }
+}
+
+extension GridZoneModel {
+    fileprivate func selection(_ selected: Set<Int>, merging zones: Set<Int>) -> Set<Int> {
+        let ids = Set(cellChildMap.joined().filter { $0 >= 0 })
+        let merged = zones.intersection(ids)
+        return merged.min().map { survivor in
+            let order = ids.subtracting(merged.subtracting([survivor])).sorted()
+            return Set(selected.compactMap { zone in order.firstIndex(of: merged.contains(zone) ? survivor : zone) })
+        } ?? selected
+    }
+
+    fileprivate func dividers(along axis: LayoutAxis) -> [(index: Int, position: Double, crossPosition: Double)] {
+        let (primary, cross) = axis == .horizontal ? (columnsPercents, rowsPercents) : (rowsPercents, columnsPercents)
+        let edges = primary.reductions(0, +)
+        let crossEdges = cross.reductions(0, +)
+        let extent = edges.last ?? 0
+        let crossExtent = crossEdges.last ?? 0
+        return edges.indices.dropFirst().dropLast().compactMap { edge in
+            let index = edge - 1
+            return cross.indices.filter { lane in
+                switch axis {
+                case .horizontal: cellChildMap[lane][index] != cellChildMap[lane][edge]
+                case .vertical: cellChildMap[index][lane] != cellChildMap[edge][lane]
+                }
+            }.max { lhs, rhs in cross[lhs] < cross[rhs] }.map { lane in (index, edges[edge] / extent, (crossEdges[lane] + cross[lane] / 2) / crossExtent) }
+        }
+    }
+}
+
+extension OverlappingZonesAlgorithm {
+    fileprivate var title: LocalizedStringKey {
+        switch self {
+        case .smallest: "Smallest"
+        case .largest: "Largest"
+        case .positional: "Positional"
+        case .closestCenter: "Closest Center"
+        }
+    }
+}
+
+extension DisplayDirection {
+    fileprivate var editorKey: KeyEquivalent {
+        switch self {
+        case .left: .leftArrow
+        case .right: .rightArrow
+        case .up: .upArrow
+        case .down: .downArrow
+        }
+    }
+
+    fileprivate var editorTitle: LocalizedStringKey {
+        switch self {
+        case .left: "Adjust Left"
+        case .right: "Adjust Right"
+        case .up: "Adjust Up"
+        case .down: "Adjust Down"
+        }
     }
 }

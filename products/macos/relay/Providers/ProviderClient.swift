@@ -6,12 +6,7 @@ internal import Files
 internal import Foundation
 internal import Logging
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-nonisolated enum LoginStore: Hashable, Sendable {
-    case active
-    case saved(UUID)
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 nonisolated protocol ProviderLogin: Sendable {
     var identity: AccountIdentity { get }
@@ -19,6 +14,11 @@ nonisolated protocol ProviderLogin: Sendable {
 }
 
 nonisolated extension ProviderLogin { func belongs(to account: Account) -> Bool { identity.isSameAccount(as: account.identity) } }
+
+nonisolated enum LoginStore: Hashable, Sendable {
+    case active
+    case saved(UUID)
+}
 
 nonisolated struct ActiveLogin: Sendable {
     let identity: AccountIdentity
@@ -78,8 +78,6 @@ nonisolated enum StoredLogin<Login: ProviderLogin>: Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 protocol ProviderClient: Actor {
     associatedtype Login: ProviderLogin
 
@@ -103,9 +101,8 @@ protocol ProviderClient: Actor {
     func shutdown() async
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension ProviderClient {
+
     // --- [DEFAULTS]
 
     func locking<Value: Sendable>(_: [LoginStore], _ work: @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value { try await work() }
@@ -210,6 +207,8 @@ extension ProviderClient {
         do throws(AccountError) { try await endLogin(of: account, in: store) } catch where error.signIn != nil {}
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 nonisolated extension Provider {
     func relaunchDesktop<Value>(
