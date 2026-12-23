@@ -175,7 +175,6 @@
                 packages = [
                   pkgs.local.jscpd
                   pkgs.local.pkl
-                  pkgs.editorconfig-checker
                   (pkgs.callPackage inputs.arbitre-recipe.outPath { })
                   pkgs.gh-actions-lock
                   pkgs.nixfmt

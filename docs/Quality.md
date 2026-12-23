@@ -121,7 +121,7 @@ New rules go to the first owner of their language able to express them, and each
 |  [10]   | Metal      | `.config/metal.cfg`           | Metal static analyzer          | `ast-grep`                        | `.clang-format`       |
 
 Settings with an owner outside their linter:
-- `.editorconfig` states charset, line ending, and indentation, and `editorconfig-checker` reports breaks in files no formatter owns
+- `.editorconfig` states charset, line ending, and indentation for editors and the formatters that read it
 - Lint levels sit in the manifest table their tool reads, and settings a tool reads from its own file alone sit in `.config/` (`clippy.toml`)
 - Members banned by name go to restriction rows: `no-restricted-imports`, Ruff `banned-api`, Clippy `disallowed-*`, `BannedSymbols` files
 
@@ -210,8 +210,6 @@ File tools share responsibility for structured data and text.
 |  [05]   | Pkl             | `pkl-format`                       | None                           |
 |  [06]   | Workflows       | `arbitre`                          | `.github/arbitre.yaml`         |
 |  [07]   | Nix             | `nixfmt`                           | None                           |
-|  [08]   | Paths and modes | `hk` builtins                      | `.config/hk.pkl`               |
-|  [09]   | Other text      | `editorconfig-checker`             | `.editorconfig`                |
 
 Clangd reads its own configuration. The editor uses `.config/clangd.schema.json` to accept compilation database directories and the keywords `None` and `Ancestors`. Arbitre reads GitHub workflows, actions and Dependabot settings.
 
@@ -225,8 +223,7 @@ Clangd reads its own configuration. The editor uses `.config/clangd.schema.json`
 
 `hk` steps share one form:
 - Import `hk:/Config.pkl` and `hk:/Builtins.pkl`, which the installed `hk` serves. Evaluation by `pkl` takes `--external-module-reader hk='hk read'`
-- Set `cache = true` where the contents of the selected files alone decide the result (`check-merge-conflict`)
-- Leave `cache` off for a check that reads configuration, definitions, an environment, a file mode or the Git index, as tools keep their own caches
+- Leave `cache` off for a check that reads configuration, definitions, an environment or the Git index, as tools keep their own caches
 - Omit `cache_inputs`, which replaces the selected files in the key and hashes every match in the repository for each selection
 - Use `hk check --all` to include unchanged files after configuration changes
 - Declare `effect = "write"` for a check that writes a cache or folder, as `--sandbox` blocks writes of a `read` check

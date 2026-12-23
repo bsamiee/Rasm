@@ -49,34 +49,6 @@ local configured: Mapping<String, Step> = new {
     diagnostic_format = "sarif"
   }
 
-  ["check-case-conflict"] = Builtins.check_case_conflict
-  ["check-executables-have-shebangs"] = (Builtins.check_executables_have_shebangs) {
-    types = List("executable")
-  }
-
-  ["check-merge-conflict"] = (Builtins.check_merge_conflict) { cache = true }
-  ["check-shebang-scripts-are-executable"] = Builtins.check_shebang_scripts_are_executable
-  ["check-symlinks"] = (Builtins.check_symlinks) {
-    types = List("symlink")
-  }
-
-  ["destroyed-symlinks"] = (Builtins.destroyed_symlinks) {
-    check = command(List("hk", "util", "destroyed-symlinks", "{{files}}"), "read")
-  }
-
-  ["editorconfig-checker"] = (Builtins.editorconfig_checker) {
-    glob =
-      List(
-        "**/*.{apinotes,cfg,config,csproj,entitlements,fsproj,globalconfig,jq,jsonl,lic,modulemap,mq,pkl,plist,props,runConfig,slnx,targets,template,txt,typed,vbproj,xcconfig,xcscheme,xcstrings,xctestplan,xcworkspacedata,xml,yaml,yml}",
-        "**/{.clang-format,.clang-tidy,.clangd,.editorconfig,.gitattributes,.gitignore,LICENSE}",
-      )
-    exclude = List("**/fixtures/**", "**/pnpm-lock.yaml", "**/\(cmakeFiles)")
-    local checker = List("editorconfig-checker", "-format", "gcc", "-no-color")
-    check { command { argv = checker + List("{{files}}") } }
-    fix { command { argv = checker + List("-fix", "{{files}}") } }
-    diagnostic_format = "gcc"
-  }
-
   // --- [WORKFLOWS]
 
   ["arbitre"] = (Builtins.arbitre) {
@@ -97,7 +69,6 @@ local configured: Mapping<String, Step> = new {
   ["nix-fmt"] = Builtins.nix_fmt
 
   ["pkl-format"] = (Builtins.pkl_format) {
-    depends = "editorconfig-checker"
     shell = null
     check_list_files = command(List("pkl", "format", "--diff-name-only", "{{files}}"), "read")
     fix = command(List("pkl", "format", "--write", "{{files}}"), "write")

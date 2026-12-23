@@ -13,9 +13,6 @@ trim_trailing_whitespace = true
 [*.{entitlements,plist}]
 indent_style = tab
 
-[{*.apinotes,*.yaml,*.yml,.clang-format,.clang-tidy,.clangd}]
-indent_size = unset
-
 [{*.pkl,*.xcstrings,*.xctestplan,vcpkg.json}]
 indent_size = 2
 
