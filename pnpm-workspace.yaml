@@ -136,7 +136,7 @@ catalog:
 
     '@types/which': 3.0.5
     npm-run-path: 6.0.0 # PATH with every node_modules/.bin from a folder up, as nx:run-commands builds it
-    rimraf: 6.1.6 # Current glob under the rimraf 5 that @confluentinc/schemaregistry and @libpdf/core pull with a deprecated glob 10
+    rimraf: 6.1.6 # Current glob in place of the deprecated glob 10 under rimraf 5, which gaxios and google-gax pull
     which: 7.0.0 # Executable lookup over PATH and PATHEXT
 
     # --- [FORMATTING]
