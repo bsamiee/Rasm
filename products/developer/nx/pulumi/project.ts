@@ -26,13 +26,9 @@ const PulumiProject = {
     Document: Schema.fromJsonString(Schema.Struct({ packages: Packages.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) })),
     Package: Schema.Struct({
         nx: Schema.Struct({
-            metadata: Schema.Struct({
-                pulumi: Schema.Struct({
-                    appConfig: Schema.optionalKey(Schema.NonEmptyString),
-                    builds: Schema.Record(Schema.String, Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-                    assets: Schema.Record(Schema.String, ReleaseAsset).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-                }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-            }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+            metadata: Schema.Struct({ pulumi: Schema.Struct({ appConfig: Schema.optionalKey(Schema.NonEmptyString), assets: Schema.Record(Schema.String, ReleaseAsset).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }).pipe(
+                Schema.withDecodingDefaultKey(Effect.succeed({})),
+            ),
         }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     }),
 } as const;
