@@ -12,7 +12,6 @@ const main = { branchPattern: 'main' };
 const pins = { policy: main, secrets: ['PINS_APP_CLIENT_ID', 'PINS_APP_PRIVATE_KEY'] };
 const deploy = { policy: main, secrets: ['NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN'] };
 const configs = {
-    ci: [],
     dev: ['AUTHELIA_OWNER_PASSWORD_HASH', 'AUTHELIA_SESSION_SECRET', 'AUTHELIA_STORAGE_ENCRYPTION_KEY', 'CLOUDFLARE_API_TOKEN', 'DOCKERHUB_TOKEN', 'DOCKERHUB_USERNAME'],
     release: ['APPLE_DEVELOPMENT_P12', 'APPLE_DEVELOPMENT_P12_PASSWORD', 'ASC_API_ISSUER_ID', 'ASC_API_KEY_ID', 'ASC_API_KEY_P8', 'BLENDER_EXTENSIONS_TOKEN', 'DEVELOPER_ID_P12', 'DEVELOPER_ID_P12_PASSWORD', 'GH_PROJECTS_TOKEN', 'SPARKLE_ED_PRIVATE_KEY', 'YAK_TOKEN'],
     deploy: ['CLOUDFLARE_API_TOKEN', 'DOPPLER_IAC_TOKEN', 'GITHUB_TOKEN', 'OP_SERVICE_ACCOUNT_TOKEN', 'PULUMI_ACCESS_TOKEN', 'TAILSCALE_OAUTH_CLIENT_ID', 'TAILSCALE_OAUTH_CLIENT_SECRET'],
@@ -66,7 +65,6 @@ const createRepositories = Effect.fnUntraced(function* ({ owner, name, project, 
         { environments, variables, ...settings }: github.RepositoryArgs & { readonly environments: Record.ReadonlyRecord<K, { readonly policy: { readonly branchPattern: string } | { readonly tagPattern: string }; readonly secrets: readonly string[] }>; readonly variables: Record.ReadonlyRecord<string, Input<string>> },
     ) => {
         const prefix = key.toLowerCase().replaceAll('_', '-');
-        const adopted = key === 'mazan-group' && { import: key, ignoreChanges: ['description', 'allowMergeCommit', 'allowUpdateBranch', 'deleteBranchOnMerge', 'squashMergeCommitTitle', 'squashMergeCommitMessage'] };
         const {
             name: repository,
             fullName,
@@ -84,7 +82,7 @@ const createRepositories = Effect.fnUntraced(function* ({ owner, name, project, 
                 ...(settings.visibility === undefined && { visibility: 'public', securityAndAnalysis: { secretScanning: { status: 'disabled' }, secretScanningPushProtection: { status: 'disabled' } } }),
                 ...settings,
             },
-            { ...resource, ...describe(settings), ...adopted },
+            { ...resource, ...describe(settings) },
         );
         const runners = Record.mapEntries(
             Record.filter(inventory.selfHostedRunners, (runner) => runner.repository === key),
@@ -134,7 +132,7 @@ const createRepositories = Effect.fnUntraced(function* ({ owner, name, project, 
     };
     const projects = Record.collect(inventory.repositories, (key, { doppler: local }) =>
         Array.fromNullishOr(key === name ? null : local).map(({ project: slug, config }) => {
-            const { dopplerProject, configs: created } = createProject(slug, { ci: [], dev: [] });
+            const { dopplerProject, configs: created } = createProject(slug, { dev: [] });
             return config in created ? created : new doppler.Config(`${slug}-${config}`, { project: dopplerProject, environment: created.dev.config, name: config }, { protect: true });
         }),
     );
