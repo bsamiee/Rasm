@@ -115,6 +115,8 @@ nix develop
 - `devEnvs.routes` in `flake.nix` sends Blender lock members to shell `blender` and every other path to `default`
 - `nix run .#<shell>-setup` prepares another shell (`blender`), and `dev-setup <step>` inside a shell reruns one setup step
 - `nix build .#rustc-source --no-link --print-out-paths` prints Rust tool sources beside the toolchain's compiler and library sources
+- Name a checkout `git+file://$PWD` in flake references and `builtins.getFlake`, as a bare path copies ignored files into the Nix store
+- `nix flake metadata --inputs-from . nixpkgs --json | jq -r .path` prints an input's store path
 - Use `docs/Workflows.md` for deployment and release runners
 
 ## [04]-[WORKSPACES]
