@@ -51,9 +51,8 @@ Sources of each tool and variable:
 |  [02]   | Forge `swift` row of `swift`    | Swift toolchain bundle `TOOLCHAINS` and `EXTERNAL_TOOLCHAINS_DIR` select, host libraries patched |
 |  [03]   | Flake slices `base` and `swift` | `CACHE_DIR`, `ARTIFACTS_DIR`, `SWIFT_BACKTRACE`, `NX_SWIFT_REQUIRE_PROJECT_GRAPH`                |
 |  [04]   | Slice `native-build` on macOS   | `XCODE_XCCONFIG_FILE`; Forge `cpp` row: `SDKROOT`, `Package.swift`'s `MACOSX_DEPLOYMENT_TARGET`  |
-|  [05]   | Flake slice `apple`             | Forge's patched `swiftlint`, `app-store-connect`                                                 |
-|  [06]   | Shell `ci-release`              | `rclone` and Sparkle tools (`generate_appcast`) for `nx-release-publish`                         |
-|  [07]   | Shell `default` `editorTools`   | `clangd`, Forge's patched `metal-analyzer` and `swiftlint`, run with the shell environment       |
+|  [05]   | Flake slice `apple`             | Forge's patched `swiftlint`, `app-store-connect`, `rclone`, Sparkle tools (`generate_appcast`)   |
+|  [06]   | Shell `default` `editorTools`   | `clangd`, Forge's patched `metal-analyzer` and `swiftlint`, run with the shell environment       |
 
 On macOS the default shell includes `apple`. The same slice supplies `ci-apple` with Swift, C++ and TypeScript tools.
 - `swift`, `swift format`, and compilers `xcodebuild` runs come from the toolchain bundle, and other Swift tools go in slice `apple`
@@ -309,7 +308,8 @@ Apps are release projects:
 - Notarization reads `ASC_API_KEY_P8`, `ASC_API_KEY_ID`, and `ASC_API_ISSUER_ID` from Doppler config `release`
 - `SPARKLE_FEED_URL` and `SPARKLE_PUBLIC_KEY` in `app.xcconfig` fill `SUFeedURL` and `SUPublicEDKey`, and `infra` reads the feed URL there
 - `nx-release-publish` syncs the rclone remote `SPARKLE_REMOTE` and writes the appcast with `generate_appcast` and `SPARKLE_ED_PRIVATE_KEY`
-- `infra` sets `SPARKLE_REMOTE`, `RCLONE_S3_PROVIDER`, and `RCLONE_S3_ENDPOINT` on environment `release`, and Doppler holds the R2 keys
+- `infra` writes `SPARKLE_REMOTE` and the `RCLONE_S3_*` values of the feed bucket to Doppler config `release`
+- Apps release from a Mac. Use `docs/Workflows.md` for the commands
 - `install` copies the app to its `INSTALL_PATH`, keeps its dSYM in `.artifacts/swift/<App>/dSYMs`, and opens it in the background
 - `install` restarts each LaunchAgent the app registers through `SMAppService`, and names each app LaunchServices still runs from the replaced bundle
 

@@ -59,7 +59,8 @@ jobs:
                   filter: blob:none
                   persist-credentials: false
                   ref: ${{ github.ref }}
-            - name: Set up Nix
+            - id: nix
+              name: Set up Nix
               uses: bsamiee/Parametric_Forge/.github/actions/nix-env@22ff3808165370efb7e859cab0612d474c10969e # main
               with:
                   dev-shell: ci-deploy
@@ -79,18 +80,20 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
                   PROJECTS: ${{ inputs.projects }}
               run: |-
-                  selection=(--projects="${PROJECTS:-*}") touched=
+                  selection=(--projects="${PROJECTS:-*}") reverted=
                   if [[ "${GITHUB_EVENT_NAME}" == push ]] &&
                       runs="$(gh run list --workflow "${GITHUB_WORKFLOW}" --branch "${GITHUB_REF_NAME}" --limit 100 --json conclusion,event,headSha | jq -er -L .github 'include "delivery"; runs_since_deploy')" &&
                       dropped="$(git rev-list --max-count=1 --stdin <<< "${runs}"$'\n^HEAD')" && [[ -z "${dropped}" ]]; then
                       base="${runs##*$'\n'}"
                       touched="$(git -c core.quotePath=false log --first-parent --no-renames --format= --name-only "${base}..HEAD" | sort -u)"
                       changed="$(git -c core.quotePath=false diff --no-renames --name-only "${base}" HEAD | sort)"
-                      selection=(--affected --stdin)
-                      [[ "${touched}" != "${changed}" ]] || selection=(--affected --base="${base}" --head=HEAD)
+                      reverted="$(comm -23 - /dev/fd/3 <<< "${touched}" 3<<< "${changed}")"
+                      selection=(--affected --base="${base}" --head=HEAD)
                   fi
-                  nx show projects -t deploy --json "${selection[@]}" <<< "${touched}" |
-                      jq -er -L .github 'include "delivery"; stacks($ENV.PROGRAM; $ENV.PROJECTS)' >> "${GITHUB_OUTPUT}"
+                  {
+                      nx show projects -t deploy --json "${selection[@]}"
+                      [[ -z "${reverted}" ]] || nx show projects -t deploy --json --affected --stdin <<< "${reverted}"
+                  } | jq -ers -L .github 'include "delivery"; add | unique | stacks($ENV.PROGRAM; $ENV.PROJECTS)' >> "${GITHUB_OUTPUT}"
 
             # --- [DEPLOYMENT]
 
@@ -107,7 +110,7 @@ jobs:
                   INFRA: ${{ steps.cloud.outputs.infra }}
               run: |-
                   DEFER_WEBHOOK_ENDPOINT=true nx run "${INFRA}:deploy"
-                  jq -r --arg project "${INFRA}" 'select(.project == $project) | "receiver=\(.outputs.pendingReceiver.value)"' "${RUNNER_TEMP}"/stacks/*.ndjson >> "${GITHUB_OUTPUT}"
+                  jq -r --arg project "${INFRA}" 'select(.project == $project) | .outputs.pendingReceiver.value | select(. // "" | length > 0) | "receiver=\(.)"' "${RUNNER_TEMP}"/stacks/*.ndjson >> "${GITHUB_OUTPUT}"
             - name: ${{ steps.cloud.outputs.title }}
               if: ${{ inputs.preview == true && steps.cloud.outputs.projects != '' }}
               env:
@@ -128,6 +131,31 @@ jobs:
                   RECEIVER: ${{ steps.infrastructure.outputs.receiver }}
               run: nx run-many --targets=deploy --projects="${PROJECTS}${PROJECTS:+${RECEIVER:+,}}${RECEIVER}"
 
+            # --- [CACHE]
+
+            - id: cache
+              name: Connect the Nix cache
+              if: ${{ github.event_name == 'schedule' }}
+              uses: Mic92/niks3-action@v1.12.0
+              env:
+                  NODE_OPTIONS: --network-family-autoselection-attempt-timeout=10000
+              with:
+                  server-url: ${{ steps.nix.outputs.upload-url }}
+                  skip-push: 'true'
+            - name: Keep the packages code generation reads
+              if: ${{ github.event_name == 'schedule' }}
+              env:
+                  NIKS3: ${{ steps.cache.outputs.binary-dir }}/niks3
+                  NIKS3_SERVER_URL: ${{ steps.nix.outputs.upload-url }}
+                  TOKEN: ${{ steps.cache.outputs.auth-token-script }}
+              run: |-
+                  git ls-files -z '*package.json' | xargs -0 jq -r '.nx?.targets?.codegen?.options?.package? | strings | select(startswith("packages."))' |
+                      while read -r package; do
+                          path="$(nix build --no-link --print-out-paths ".#${package}")"
+                          "${NIKS3}" push --auth-token-script "${TOKEN}" "${path}"
+                          "${NIKS3}" pins create --auth-token-script "${TOKEN}" "${GITHUB_REPOSITORY#*/}-${package##*.}" "${path}"
+                      done
+
             # --- [REPORTS]
 
             - name: Write stack summary
@@ -136,4 +164,7 @@ jobs:
                   PROJECTS: ${{ steps.cloud.outputs.projects }}
               run: |-
                   shopt -s nullglob
-                  jq -sr -L .github 'include "delivery"; stack_summary($ENV.PROJECTS | split(",") - [""])' "${RUNNER_TEMP}/stacks/"*.ndjson < /dev/null >> "${GITHUB_STEP_SUMMARY}"
+                  checkout="$(git rev-parse HEAD)"
+                  platform="$(jq -r .nodes.platform.locked.rev flake.lock)"
+                  jq -sr -L .github --arg checkout "${checkout}" --arg platform "${platform}" \
+                      'include "delivery"; stack_summary($ENV.PROJECTS | split(",") - [""]; $checkout; $platform)' "${RUNNER_TEMP}/stacks/"*.ndjson < /dev/null >> "${GITHUB_STEP_SUMMARY}"
