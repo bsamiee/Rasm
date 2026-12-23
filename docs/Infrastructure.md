@@ -23,9 +23,10 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 
 - `nx install` uses the engine of the host Forge's `dockerHost` names, over SSH, or the machine's own. `DOCKER_HOST` overrides both
 - T3 Code tunnels previews from the engine host's loopback
-- Containers use the engine's default log driver, and apps take CPU and memory limits only from `limits` in their hosting config
-- Suites with the `containers` channel need their engine on the same machine for its sockets, mapped ports and loopback addresses
-- Suites pull images with the registry configuration in `DOCKER_CONFIG`
+- Containers use the engine's default log driver, and apps take CPU and memory limits from `limits` in their hosting config alone
+- Packages reaching a Docker client hold `containers` in `metadata.channels`, which opens the channel to each suite and benchmark they run
+- Suites with the channel run on their engine's machine, where its socket, mapped ports and bind paths resolve
+- Suites pull images with the machine's registry configuration, in `DOCKER_CONFIG` or `~/.docker`
 - Pulumi places the development CA certificate in 1Password. Forge installs it in the Mac system keychain. Doppler `dev` carries the wildcard leaf and key. Docker uploads both files and the TLS configuration to Traefik
 - Authelia supplies `Remote-User` and `Remote-Email`. Gotenberg answers at `https://gotenberg.rasm.localhost`. Run `nx install <project>` to add an app to the same network
 - `nx codegen @rasm/infra` generates the Doppler and 1Password providers. `nx upgrade @rasm/infra` updates provider and image pins
