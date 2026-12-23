@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Rhino.Documents;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class SingleUseInstanceRule() : CompilationStartAnalyzer(Descriptors.SingleUseInstance) {

@@ -14,8 +14,6 @@ public enum ChangeKind {
     Channel,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record ChangeNotice(string Channel, string Key, ChangeKind Kind, Option<string> Data, Instant At) {
     public bool Matches(Option<string> prefix, StringComparison comparison = StringComparison.Ordinal)
         => Kind is ChangeKind.Invalidated or ChangeKind.Channel || prefix.ForAll(stated => Key.StartsWith(stated, comparison));

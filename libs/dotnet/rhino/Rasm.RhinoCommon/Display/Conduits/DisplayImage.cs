@@ -10,7 +10,7 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Display.Conduits;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<uint>]
 public sealed partial class DisplayPixelFormat {
@@ -118,8 +118,6 @@ public closed record DisplayImage {
         public Option<DisplayPen> Stroke { get; init; }
     }
 
-    // --- [DRAWING]
-
     internal IO<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>> Loaded
         => Native.Available
             ? Added.Map<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>>(handle => (pipeline, area) => Draw(pipeline, handle, area))
@@ -129,8 +127,6 @@ public closed record DisplayImage {
                 Path => IO.fail<DisplayBitmap>(Fault.Of(RhinoReason.Unavailable, typeof(Path))),
             }).Map<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>>(bitmap => (pipeline, area) =>
                 Try.lift(() => pipeline.DrawBitmap(bitmap, area.X, area.Y, area.Width, area.Height)).Run());
-
-    // --- [NATIVE]
 
     internal unsafe IO<rhino_handle> Added
         => this switch {

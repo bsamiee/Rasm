@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class StaticAppKitStateTests : CSharpRuleTest<StaticAppKitStateRule> {
     [Fact]
     public Task AStaticInitializerTouchesAppKitOnlyWhenItEvaluatesTheColor()

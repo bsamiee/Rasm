@@ -12,7 +12,7 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.UI.Views;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record PageSubject {
     public sealed record Objects : PageSubject {
@@ -24,8 +24,6 @@ public closed record PageSubject {
 
     public sealed record Viewport(Seq<ViewportType> ViewportTypes) : PageSubject;
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable {
     private sealed record PageContext(uint Serial, Seq<RhinoObject> Objects, Selection Selection, Option<RhinoViewport> Viewport) {

@@ -28,6 +28,8 @@ using Wacton.Unicolour;
 
 namespace Darkroom.Interface.Filmstrips;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class ComparisonStrip {
     private static readonly TimeSpan s_fillTime = TimeSpan.FromMilliseconds(300);
     private static readonly TimingCurve s_fillMotion = new TimingCurve.Eased(NodaTime.Duration.FromTimeSpan(s_fillTime),

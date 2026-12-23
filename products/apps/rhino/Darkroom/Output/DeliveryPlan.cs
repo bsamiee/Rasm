@@ -22,6 +22,8 @@ using Rhino;
 
 namespace Darkroom.Output;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal closed record FileIdentity {
     internal sealed record Print(KeptGeneration Frame, Guid Recipe) : FileIdentity;
     internal sealed record Companion(OutputExport Export, Option<KeptGeneration> Frame, Option<CameraView> Camera) : FileIdentity;
@@ -143,8 +145,6 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
             .IfNone(() => entry.Series.IsSome ? KeptFrames.Index(entry.Id) : KeptFrames.At(entry.Id, 0).Map(static written => written.ToSeq()))
             .Map(moments => moments.Filter(frame => selected.Map(positions => positions.Contains(frame.Moment))
                 .IfNone(pinned.IsSome || frame.Moment.To() < entry.Frames)).Strict());
-
-    // --- [PLANNING]
 
     public static IO<DeliveryPlan> Of(DarkroomState room) => Selection.Of(room).Build(room.Document);
 

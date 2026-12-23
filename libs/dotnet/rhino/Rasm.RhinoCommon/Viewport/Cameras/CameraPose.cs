@@ -8,7 +8,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Viewport.Cameras;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SensorGate(double WidthMillimeters, double HeightMillimeters) {
     public static SensorGate FullFrame { get; } = new(36d, 24d);
@@ -123,9 +123,6 @@ public closed record CameraLens {
 }
 
 public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
-
-    // --- [COMPARISON]
-
     public bool Matches(CameraPose other, Tolerances tolerances)
         => tolerances.Matches(Frame, other.Frame)
         && Target.DistanceTo(other.Target) <= tolerances.Absolute

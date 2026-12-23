@@ -8,6 +8,8 @@ using Xunit;
 
 namespace Rasm.Databases.Tests.Postgres;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Collection<PostgresFixture>]
 public sealed class SearchTests(PostgresCluster cluster) {
     private sealed record PageText(int Id, string Title, string Body);

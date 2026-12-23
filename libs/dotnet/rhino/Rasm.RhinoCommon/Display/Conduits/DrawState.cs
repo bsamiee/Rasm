@@ -8,7 +8,7 @@ using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Display.Conduits;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record DrawState {
     public sealed record Testing(bool Enabled) : DrawState;
@@ -162,8 +162,6 @@ public closed record DrawState {
 
     private static Fin<Unit> Popped(DisplayPipeline pipeline, Func<DisplayPipeline, Fin<Unit>> body, Func<Fin<Unit>> pop)
         => (Try.lift(() => body(pipeline)).Run(), Try.lift(pop).Run()).Apply(static (_, _) => unit).As();
-
-    // --- [NATIVE]
 
     private static unsafe Fin<Unit> Framed(DisplayPipeline pipeline, object subject, rhino_frame_scope scope, Func<DisplayPipeline, Fin<Unit>> body)
         => Native.Available

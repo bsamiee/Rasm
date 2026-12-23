@@ -7,12 +7,9 @@ using UnitsNet;
 
 namespace Rasm.Drafting.Scales;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed partial record ScaleSeries {
-
-    // --- [NOTATION]
-
     private ScaleSeries(Seq<DrawingScale> members, Func<DrawingScale, Option<string>> notation, Seq<(string Key, DrawingScale Scale)> aliases = default) {
         Members = members.Distinct().Strict();
         _ordered = [.. Members.Order()];
@@ -91,8 +88,6 @@ public sealed partial record ScaleSeries {
                 && _names.Count == other._names.Count && _names.All(entry => other._names.TryGetValue(entry.Key, out DrawingScale? scale) && scale == entry.Value)));
 
     public override int GetHashCode() => _hashCode;
-
-    // --- [SCALES]
 
     public static readonly ScaleSeries Iso5455 = new(
         from exponent in toSeq(Range(-4, 6))

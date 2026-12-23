@@ -4,6 +4,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.EffectExecution;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class LeaseIdentityTests : CSharpRuleTest<EffectReleaseRule> {
     private static readonly (string Path, string Content) s_roles = MetadataReferences.Table(typeof(CSharpCodeFix).Assembly, "MemberRoles.txt");
 

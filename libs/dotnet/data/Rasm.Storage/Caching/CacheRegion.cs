@@ -5,6 +5,8 @@ using NodaTime;
 
 namespace Rasm.Storage.Caching;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal abstract class CacheRegion : IAsyncDisposable {
     internal abstract IO<Unit> Remove<TKey>(TKey key, bool cancelRunning);
 
@@ -16,6 +18,53 @@ internal abstract class CacheRegion : IAsyncDisposable {
 }
 
 internal sealed class CacheRegion<TKey, TValue> : CacheRegion where TKey : notnull {
+    private closed class Entry(ImmutableArray<string> tags) {
+        internal ImmutableArray<string> Tags { get; } = tags;
+    }
+
+    private sealed class Value(TValue item, Instant written, Option<CacheEntryPolicy> policy, Option<NodaTime.Duration> fallback) : Entry(PolicyTags(policy)) {
+        internal TValue Item { get; } = item;
+
+        internal Option<NodaTime.Duration> Lifetime { get; } = policy.Bind(static configured => configured.Expiry) || fallback;
+
+        internal bool Expired(Instant at) => Lifetime.Exists(span => at - written >= span);
+    }
+
+    private sealed class Fill(ImmutableArray<string> tags) : Entry(tags), IDisposable {
+        internal CancellationTokenSource Producer { get; } = new();
+
+        internal TaskCompletionSource<Fin<TValue>> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal Value? Published { get; set; }
+
+        internal TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal Task Cancellation { get; private set; } = Task.CompletedTask;
+
+        internal int Waiters { get; set; }
+
+        internal bool Settled { get; set; }
+
+        public void Dispose() => Producer.Dispose();
+
+        internal Task CancelAsync() => Settled || Producer.IsCancellationRequested ? Cancellation : Cancellation = Producer.CancelAsync();
+    }
+
+    private sealed class Expiry : IExpiryCalculator<TKey, Value> {
+        private static readonly TimeSpan s_horizon = Horizon(BitFaster.Caching.Duration.SinceEpoch(), TimeSpan.MaxValue / 2);
+        private static readonly NodaTime.Duration s_maximum = NodaTime.Duration.FromTimeSpan(s_horizon);
+
+        private static TimeSpan Horizon(BitFaster.Caching.Duration epoch, TimeSpan span)
+            => epoch + BitFaster.Caching.Duration.FromTimeSpan(span) > epoch ? span : Horizon(epoch, span / 2);
+
+        public BitFaster.Caching.Duration GetExpireAfterCreate(TKey key, Value value)
+            => BitFaster.Caching.Duration.FromTimeSpan(value.Lifetime.Map(static span => NodaTime.Duration.Min(span, s_maximum).ToTimeSpan()).IfNone(s_horizon));
+
+        public BitFaster.Caching.Duration GetExpireAfterRead(TKey key, Value value, BitFaster.Caching.Duration current) => current;
+
+        public BitFaster.Caching.Duration GetExpireAfterUpdate(TKey key, Value value, BitFaster.Caching.Duration current) => GetExpireAfterCreate(key, value);
+    }
+
     private readonly Lock _gate = new();
     private readonly string _name;
     private readonly ICache<TKey, Value> _entries;
@@ -181,19 +230,6 @@ internal sealed class CacheRegion<TKey, TValue> : CacheRegion where TKey : notnu
                 .Distinct()).Strict());
     }
 
-    public override ValueTask DisposeAsync() {
-        lock (_gate)
-            return new(_closing ??= CloseAsync());
-    }
-
-    private Task CloseAsync() {
-        Seq<Fill> pending = toSeq(_active).Strict();
-        _pending.Clear();
-        _entries.Clear();
-        _tags.Clear();
-        return Task.WhenAll(pending.SelectMany(static fill => new[] { fill.CancelAsync(), fill.Finished.Task }));
-    }
-
     private bool Owns(TKey key, Fill fill) => _pending.TryGetValue(key, out Fill? held) && ReferenceEquals(held, fill);
 
     private bool Detach(TKey key) {
@@ -230,50 +266,16 @@ internal sealed class CacheRegion<TKey, TValue> : CacheRegion where TKey : notnu
     private static ImmutableArray<string> PolicyTags(Option<CacheEntryPolicy> policy)
         => [.. policy.ToSeq().Bind(static configured => configured.Tags).Distinct(StringComparer.Ordinal)];
 
-    private closed class Entry(ImmutableArray<string> tags) {
-        internal ImmutableArray<string> Tags { get; } = tags;
+    public override ValueTask DisposeAsync() {
+        lock (_gate)
+            return new(_closing ??= CloseAsync());
     }
 
-    private sealed class Value(TValue item, Instant written, Option<CacheEntryPolicy> policy, Option<NodaTime.Duration> fallback) : Entry(PolicyTags(policy)) {
-        internal TValue Item { get; } = item;
-
-        internal Option<NodaTime.Duration> Lifetime { get; } = policy.Bind(static configured => configured.Expiry) || fallback;
-
-        internal bool Expired(Instant at) => Lifetime.Exists(span => at - written >= span);
-    }
-
-    private sealed class Fill(ImmutableArray<string> tags) : Entry(tags), IDisposable {
-        internal CancellationTokenSource Producer { get; } = new();
-
-        internal TaskCompletionSource<Fin<TValue>> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        internal Value? Published { get; set; }
-
-        internal TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        internal Task Cancellation { get; private set; } = Task.CompletedTask;
-
-        internal int Waiters { get; set; }
-
-        internal bool Settled { get; set; }
-
-        public void Dispose() => Producer.Dispose();
-
-        internal Task CancelAsync() => Settled || Producer.IsCancellationRequested ? Cancellation : Cancellation = Producer.CancelAsync();
-    }
-
-    private sealed class Expiry : IExpiryCalculator<TKey, Value> {
-        private static readonly TimeSpan s_horizon = Horizon(BitFaster.Caching.Duration.SinceEpoch(), TimeSpan.MaxValue / 2);
-        private static readonly NodaTime.Duration s_maximum = NodaTime.Duration.FromTimeSpan(s_horizon);
-
-        private static TimeSpan Horizon(BitFaster.Caching.Duration epoch, TimeSpan span)
-            => epoch + BitFaster.Caching.Duration.FromTimeSpan(span) > epoch ? span : Horizon(epoch, span / 2);
-
-        public BitFaster.Caching.Duration GetExpireAfterCreate(TKey key, Value value)
-            => BitFaster.Caching.Duration.FromTimeSpan(value.Lifetime.Map(static span => NodaTime.Duration.Min(span, s_maximum).ToTimeSpan()).IfNone(s_horizon));
-
-        public BitFaster.Caching.Duration GetExpireAfterRead(TKey key, Value value, BitFaster.Caching.Duration current) => current;
-
-        public BitFaster.Caching.Duration GetExpireAfterUpdate(TKey key, Value value, BitFaster.Caching.Duration current) => GetExpireAfterCreate(key, value);
+    private Task CloseAsync() {
+        Seq<Fill> pending = toSeq(_active).Strict();
+        _pending.Clear();
+        _entries.Clear();
+        _tags.Clear();
+        return Task.WhenAll(pending.SelectMany(static fill => new[] { fill.CancelAsync(), fill.Finished.Task }));
     }
 }

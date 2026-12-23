@@ -8,9 +8,6 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Solids;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class BrepFormTests {
-
-    // --- [CONVERSION]
-
     [Fact]
     public async Task ConvertingABrepDoesNotHandOwnershipOfTheOriginalToTheCaller() {
         using Brep original = new BoundingBox(0, 0, 0, 2, 3, 5).ToBrep();
@@ -22,8 +19,6 @@ public sealed class BrepFormTests {
 
         RhinoHost.PointsClose(new Point3d(1, 1.5, 2.5), original.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute);
     }
-
-    // --- [EXTRUSION]
 
     [Fact]
     public Task AProfileHoleStaysOpenThroughEitherSignedExtrusion()

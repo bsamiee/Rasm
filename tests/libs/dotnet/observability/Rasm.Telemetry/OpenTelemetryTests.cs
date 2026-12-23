@@ -9,12 +9,12 @@ using Xunit;
 
 namespace Rasm.Telemetry.Tests;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 [CollectionDefinition(nameof(OpenTelemetryGlobals), DisableParallelization = true)]
 public sealed class OpenTelemetryGlobals;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 [Collection(nameof(OpenTelemetryGlobals))]
 public sealed class OpenTelemetryTests {
@@ -155,7 +155,7 @@ public sealed class OpenTelemetryTests {
         }
     }
 
-    // --- [LIFETIME]
+    // --- [SDK]
 
     [Fact]
     public void PropagatorScopeRestoresThePriorPropagatorOnceWithoutClobberingANewerOne() {
@@ -181,8 +181,6 @@ public sealed class OpenTelemetryTests {
             Sdk.SetDefaultTextMapPropagator(initial);
         }
     }
-
-    // --- [EXPORT]
 
     [Theory]
     [InlineData("true", "local", false)]

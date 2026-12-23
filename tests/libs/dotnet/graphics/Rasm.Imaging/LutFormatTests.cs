@@ -12,7 +12,12 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class LutFormatTests(Fixtures fixtures) {
+
+    // --- [CUBE]
+
     [Fact]
     public async Task AShapedCubeReadsItsOwnDomainForEachStage() {
         string path = await fixtures.PathAsync("shaped" + LutFormat.Cube.Extension.ToUpperInvariant());
@@ -60,6 +65,18 @@ public sealed class LutFormatTests(Fixtures fixtures) {
     [Theory]
     [MemberData(nameof(InvalidCubeRows), DisableDiscoveryEnumeration = true)]
     public void CubeRefusesAmbiguousOrIncompleteTableDeclarations(string file, ImagingReason reason) => Expect.FailedReason(LutFormat.Cube.Decode(Encoding.UTF8.GetBytes(file)), reason);
+
+    [Theory]
+    [InlineData("\n", "\n")]
+    [InlineData("\r", "\r")]
+    [InlineData("\r\n", "\r\n")]
+    [InlineData("\r\n", "\r")]
+    [InlineData("\r", "\r\n")]
+    public void AMalformedLineIsNumberedAcrossEveryBreakConvention(string first, string second)
+        => Assert.Equal(Some(3), Expect.FailedReason(LutFormat.Cube.Decode(Encoding.UTF8.GetBytes($"TITLE \"t\"{first}LUT_3D_SIZE 2{second}BOGUS 1{second}")),
+            ImagingReason.Malformed).Index);
+
+    // --- [SPI]
 
     [Fact]
     public void Spi1dReadsBothStoredComponentsWithoutRepeatingThemIntoBlue() {
@@ -109,6 +126,25 @@ public sealed class LutFormatTests(Fixtures fixtures) {
         Matrix4x4 matrix = Assert.IsType<ColorTransform.Affine>(decoded).Matrix;
         Assert.Equal(new Vector3(0.75f, 1.25f, 1.625f), Vector3.Transform(new Vector3(0.5f, 0.25f, 0.75f), matrix));
     }
+
+    [Fact]
+    public void SpiMatrixRefusesARowItCannotReadAtItsLine()
+        => Assert.Equal(Some(2), Expect.FailedReason(LutFormat.SpiMatrix.Decode("""
+            1 0 0 0
+            0 1-2 0 5
+            0 0 1 0
+            """u8.ToArray()), ImagingReason.Malformed).Index);
+
+    [Fact]
+    public void SpiMatrixRefusesAFourthRow()
+        => _ = Expect.FailedReason(LutFormat.SpiMatrix.Decode("""
+            1 0 0 0
+            0 1 0 0
+            0 0 1 0
+            0 0 0 1
+            """u8.ToArray()), ImagingReason.Miscounted);
+
+    // --- [LATTICES]
 
     [Fact]
     public void CineSpaceLinearPrelutsUseTheirChannelDomainsAtTheLatticeBoundary() {
@@ -191,6 +227,21 @@ public sealed class LutFormatTests(Fixtures fixtures) {
         Expect.Close([17f / 255f, 85f / 255f, 1f], lattice.Data.Slice(3 * row, 3), 1e-6f);
     }
 
+    // --- [DDS]
+
+    private static byte[] VolumeDds() {
+        byte[] file = new byte[148 + 8 * sizeof(uint)];
+        "DDS "u8.CopyTo(file);
+        "DX10"u8.CopyTo(file.AsSpan(84));
+        (int Offset, uint Value)[] words = [
+            (4, 124), (8, 0x80100F), (12, 2), (16, 2), (20, 8), (24, 2),
+            (76, 32), (80, 4), (108, 0x1008), (112, 0x200000), (128, 67), (132, 4), (140, 1),
+            (148, 0x89010100), (176, 0x7C010040),
+        ];
+        toSeq(words).Iter(word => BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(word.Offset), word.Value));
+        return file;
+    }
+
     [Fact]
     public void DdsDecodesEachSharedExponentTexelWithoutClippingHdr() {
         ColorTransform decoded = LutFormat.DirectDrawSurface.Decode(VolumeDds()).ThrowIfFail();
@@ -238,6 +289,8 @@ public sealed class LutFormatTests(Fixtures fixtures) {
         Assert.Equal(0x89010100u, BinaryPrimitives.ReadUInt32LittleEndian(file.AsSpan(148)));
     }
 
+    // --- [FILES]
+
     [Fact]
     public async Task FileReadDistinguishesAnUnrecognizedFormatFromAnUnreadableFile() {
         string unfamiliar = await fixtures.PathAsync("table.unsupported");
@@ -247,44 +300,4 @@ public sealed class LutFormatTests(Fixtures fixtures) {
         _ = await Expect.FailReasonAsync(LutFormat.Read(unfamiliar), ImagingReason.UnknownFormat);
         _ = await Expect.FailReasonAsync(LutFormat.Read(absent), ImagingReason.Unreadable);
     }
-
-    private static byte[] VolumeDds() {
-        byte[] file = new byte[148 + 8 * sizeof(uint)];
-        "DDS "u8.CopyTo(file);
-        "DX10"u8.CopyTo(file.AsSpan(84));
-        (int Offset, uint Value)[] words = [
-            (4, 124), (8, 0x80100F), (12, 2), (16, 2), (20, 8), (24, 2),
-            (76, 32), (80, 4), (108, 0x1008), (112, 0x200000), (128, 67), (132, 4), (140, 1),
-            (148, 0x89010100), (176, 0x7C010040),
-        ];
-        toSeq(words).Iter(word => BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(word.Offset), word.Value));
-        return file;
-    }
-
-    [Fact]
-    public void SpiMatrixRefusesARowItCannotReadAtItsLine()
-        => Assert.Equal(Some(2), Expect.FailedReason(LutFormat.SpiMatrix.Decode("""
-            1 0 0 0
-            0 1-2 0 5
-            0 0 1 0
-            """u8.ToArray()), ImagingReason.Malformed).Index);
-
-    [Fact]
-    public void SpiMatrixRefusesAFourthRow()
-        => _ = Expect.FailedReason(LutFormat.SpiMatrix.Decode("""
-            1 0 0 0
-            0 1 0 0
-            0 0 1 0
-            0 0 0 1
-            """u8.ToArray()), ImagingReason.Miscounted);
-
-    [Theory]
-    [InlineData("\n", "\n")]
-    [InlineData("\r", "\r")]
-    [InlineData("\r\n", "\r\n")]
-    [InlineData("\r\n", "\r")]
-    [InlineData("\r", "\r\n")]
-    public void AMalformedLineIsNumberedAcrossEveryBreakConvention(string first, string second)
-        => Assert.Equal(Some(3), Expect.FailedReason(LutFormat.Cube.Decode(Encoding.UTF8.GetBytes($"TITLE \"t\"{first}LUT_3D_SIZE 2{second}BOGUS 1{second}")),
-            ImagingReason.Malformed).Index);
 }

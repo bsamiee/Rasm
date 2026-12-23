@@ -3,7 +3,7 @@ using UnitsNet;
 
 namespace Rasm.Drafting.Sheets;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed partial class SheetSize {
     private SheetSize((UnitsNet.Length Short, UnitsNet.Length Long) sides, DraftingConvention convention) => (Sides, Convention) = (sides, convention);
@@ -22,6 +22,7 @@ public closed partial class SheetSize {
 
     [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
     public sealed partial class Standard : SheetSize {
+        public override string Name => Key;
 
         // --- [ISO_5457]
 
@@ -47,10 +48,6 @@ public closed partial class SheetSize {
         public static readonly Standard ArchD = new("ARCH D", (UnitsNet.Length.FromInches(24), UnitsNet.Length.FromInches(36)), DraftingConvention.Ncs);
         public static readonly Standard ArchE1 = new("ARCH E1", (UnitsNet.Length.FromInches(30), UnitsNet.Length.FromInches(42)), DraftingConvention.Ncs);
         public static readonly Standard ArchE = new("ARCH E", (UnitsNet.Length.FromInches(36), UnitsNet.Length.FromInches(48)), DraftingConvention.Ncs);
-
-        // --- [DESIGNATION]
-
-        public override string Name => Key;
     }
 
     public sealed class Custom : SheetSize {

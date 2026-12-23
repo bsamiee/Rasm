@@ -19,7 +19,7 @@ using Rhino.DocObjects.Custom;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class GripGeometryReceipt : UserData {
     internal WeakReference<object>? Request { get; set; }
@@ -28,11 +28,15 @@ public sealed class GripGeometryReceipt : UserData {
         => Request = source is GripGeometryReceipt receipt ? receipt.Request : null;
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class GripHost : CustomObjectGrips {
+    private sealed record Binding(WidgetPart Part, Point3d Origin);
 
-    // --- [STATE]
+    private sealed record Candidate(GeometryBase Shape, Func<RhinoObject, IO<Unit>> Publish);
+
+    private sealed record Attachment(ShownWidget Shown, Func<object> Request, Func<IO<Unit>, IO<Unit>> Together, Func<object, RhinoObject, Seq<Sample>, IO<Candidate>> Replacement,
+        EditSamples Edits, Seq<Binding> Bindings);
+
+    private readonly record struct Sample(int Index, Binding Binding, Point3d Place);
 
     private static readonly Lazy<Unit> s_enabled = new(static () => {
         UserData.RegisterType(typeof(GripGeometryReceipt));
@@ -41,13 +45,7 @@ internal sealed class GripHost : CustomObjectGrips {
         return unit;
     });
 
-    private sealed record Binding(WidgetPart Part, Point3d Origin);
-    private sealed record Candidate(GeometryBase Shape, Func<RhinoObject, IO<Unit>> Publish);
-    private sealed record Attachment(ShownWidget Shown, Func<object> Request, Func<IO<Unit>, IO<Unit>> Together, Func<object, RhinoObject, Seq<Sample>, IO<Candidate>> Replacement,
-        EditSamples Edits, Seq<Binding> Bindings);
-
     private Attachment? _attachment;
-    private readonly record struct Sample(int Index, Binding Binding, Point3d Place);
     private readonly Ref<Seq<Sample>> _queued = Ref(Seq<Sample>());
     private HashMap<int, Binding> _moved;
     private uint _owner;

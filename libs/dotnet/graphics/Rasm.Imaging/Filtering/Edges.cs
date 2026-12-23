@@ -9,7 +9,7 @@ using SixLabors.ImageSharp.Processing.Processors.Convolution;
 
 namespace Rasm.Imaging.Filtering;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record EdgeSource {
     public sealed record Color : EdgeSource;
@@ -44,9 +44,6 @@ public sealed record ContourLine(
 
 [SmartEnum<string>]
 public sealed partial class EdgeOperator {
-
-    // --- [OPERATORS]
-
     public static readonly EdgeOperator Canny = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Canny)), [], strongest: false, 1f);
     public static readonly EdgeOperator Sobel = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Sobel)), KnownEdgeDetectorKernels.Sobel);
     public static readonly EdgeOperator Scharr = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Scharr)), KnownEdgeDetectorKernels.Scharr);
@@ -61,7 +58,15 @@ public sealed partial class EdgeOperator {
     public static readonly EdgeOperator Emboss = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Emboss)),
         Sobel.Kernels.Tail.Map(static slope => slope with { Weights = slope.Weights.SetItem(slope.Weights.Length / 2, 1f) }).Strict(), strongest: true);
 
-    // --- [KERNELS]
+    public Seq<ImageFilter.Correlation> Kernels { get; }
+    public bool Strongest { get; }
+    public float Gain { get; }
+
+    private static readonly ColorTransform s_hueMagnitude = ColorTransform.Of([
+        new ColorTransform.Exponent(ExponentStyle.BasicFwd, new Vector3(2f), Vector3.Zero),
+        new ColorTransform.Affine(Matrix4x4.Create(new Vector4(Vector3.One, 0f), new Vector4(Vector3.One, 0f), Vector4.Zero, Vector4.UnitW)),
+        new ColorTransform.Exponent(ExponentStyle.BasicRev, new Vector3(2f), Vector3.Zero),
+    ]);
 
     private EdgeOperator(string key, EdgeDetectorKernel kernel) : this(key, [kernel.KernelXY], strongest: false) { }
 
@@ -75,18 +80,6 @@ public sealed partial class EdgeOperator {
 
     private EdgeOperator(string key, Seq<ImageFilter.Correlation> kernels, bool strongest)
         : this(key, kernels, strongest, 1f / kernels.Map(static kernel => kernel.Weights.Sum(static weight => float.Max(weight, 0f))).Max(0f)) { }
-
-    public Seq<ImageFilter.Correlation> Kernels { get; }
-    public bool Strongest { get; }
-    public float Gain { get; }
-
-    // --- [DETECTION]
-
-    private static readonly ColorTransform s_hueMagnitude = ColorTransform.Of([
-        new ColorTransform.Exponent(ExponentStyle.BasicFwd, new Vector3(2f), Vector3.Zero),
-        new ColorTransform.Affine(Matrix4x4.Create(new Vector4(Vector3.One, 0f), new Vector4(Vector3.One, 0f), Vector4.Zero, Vector4.UnitW)),
-        new ColorTransform.Exponent(ExponentStyle.BasicRev, new Vector3(2f), Vector3.Zero),
-    ]);
 
     public PixelPass Detected(PixelPass input, EdgeSource source, double sigma, ImageFilter.Canny? canny = null) {
         PixelPass plane = new PixelPass.Positional(new PixelPass.Positional(input, new PositionalOperation.Unpremultiply()), new PositionalOperation.EdgeSource(source)).Opaque;

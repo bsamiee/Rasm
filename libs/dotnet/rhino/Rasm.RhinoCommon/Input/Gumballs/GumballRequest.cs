@@ -44,8 +44,6 @@ public enum GumballDragStyle {
     Snappy = (int)rhino_gumball_drag_style.snappy,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record GumballSnap {
     public Option<UnitsNet.Length> Step { get; init; }
     public Option<Angle> Turn { get; init; }
@@ -63,9 +61,6 @@ public sealed record GumballSnap {
 }
 
 public sealed record GumballAppearance {
-
-    // --- [SETTINGS]
-
     public GumballAppearanceSettings Settings { get; init; } = new();
     public Option<Axes> Extrude { get; init; }
     public Option<Axes> Cut { get; init; }
@@ -106,8 +101,6 @@ public sealed record GumballAppearance {
         MenuDistance = Settings.MenuDistance,
         MenuSize = Settings.MenuSize,
     };
-
-    // --- [LOWERING]
 
     private static readonly Seq<(Func<GumballAppearanceSettings, bool> Enabled, rhino_gumball_control_flags Flag)> s_controls = [
         (static settings => settings.RelocateEnabled, rhino_gumball_control_flags.relocate),
@@ -157,6 +150,25 @@ public sealed record GumballAppearance {
 }
 
 public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Request<GumballMove> {
+    private sealed record Press(uint View, Guid Viewport, System.Drawing.Point Window, Point3d Point, GumballMove Move);
+
+    private sealed record PreviewContext(Canvas Canvas, nint Session);
+
+    private sealed record Canvas(Atom<Option<GumballMove>> State, ShownWidget Shown, Option<GumballDirections> Directions, Seq<GumballSubject> Subjects) {
+        internal static IO<Canvas> Open(RhinoDoc doc, Func<GumballMove, Widget> draw, Option<GumballDirections> directions, Seq<GumballSubject> subjects)
+            => from state in atomIO(Option<GumballMove>.None)
+               from source in IO.lift(() => StateSource.Held(state))
+               from shown in new WidgetDefinition<Atom<Option<GumballMove>>>(held => held.Value.Value.Map(draw).IfNone(Widget.Empty))
+                   .Show(new WidgetSource<Atom<Option<GumballMove>>>.State(source, new WidgetHost.Drawn(doc)))
+               select new Canvas(state, shown, directions, subjects);
+
+        internal IO<rhino_status> Update(rhino_gumball_drag drag)
+            => IO.lift(() => GumballMove.Raised(drag, Directions, Subjects)).Bind(move => State
+                .SwapMaybeIO(previous => Conversions.Present(previous != Some(move), Some(move)))
+                .Bind(current => when(current.Exists(held => ReferenceEquals(held, move)), Shown.Refreshed.Map(unit)).As()))
+                .Map(static _ => rhino_status.done);
+    }
+
     public GumballAppearance Appearance { get; init; } = new();
     public GumballSnap Snap { get; init; } = new();
     public Option<GumballDirections> Directions { get; init; }
@@ -382,26 +394,5 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
             Relocating = relocating, Baseline = baseline, Prior = prior, Delta = delta, Viewport = Some(viewport), Subjects = subjects,
             Extend = FrameExtension, Action = measured.Action, Along = GumballMove.Axis(mode, baseline.Plane), Measurement = measured.Measurement,
         };
-    }
-
-    private sealed record Press(uint View, Guid Viewport, System.Drawing.Point Window, Point3d Point, GumballMove Move);
-
-    // --- [PREVIEW]
-
-    private sealed record PreviewContext(Canvas Canvas, nint Session);
-
-    private sealed record Canvas(Atom<Option<GumballMove>> State, ShownWidget Shown, Option<GumballDirections> Directions, Seq<GumballSubject> Subjects) {
-        internal static IO<Canvas> Open(RhinoDoc doc, Func<GumballMove, Widget> draw, Option<GumballDirections> directions, Seq<GumballSubject> subjects)
-            => from state in atomIO(Option<GumballMove>.None)
-               from source in IO.lift(() => StateSource.Held(state))
-               from shown in new WidgetDefinition<Atom<Option<GumballMove>>>(held => held.Value.Value.Map(draw).IfNone(Widget.Empty))
-                   .Show(new WidgetSource<Atom<Option<GumballMove>>>.State(source, new WidgetHost.Drawn(doc)))
-               select new Canvas(state, shown, directions, subjects);
-
-        internal IO<rhino_status> Update(rhino_gumball_drag drag)
-            => IO.lift(() => GumballMove.Raised(drag, Directions, Subjects)).Bind(move => State
-                .SwapMaybeIO(previous => Conversions.Present(previous != Some(move), Some(move)))
-                .Bind(current => when(current.Exists(held => ReferenceEquals(held, move)), Shown.Refreshed.Map(unit)).As()))
-                .Map(static _ => rhino_status.done);
     }
 }

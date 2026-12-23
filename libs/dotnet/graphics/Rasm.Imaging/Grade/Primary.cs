@@ -4,7 +4,7 @@ using Rasm.Imaging.Tone;
 
 namespace Rasm.Imaging.Grade;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record GradingRgbm(float Red, float Green, float Blue, float Master) {
     public static GradingRgbm Zero { get; } = new(0f, 0f, 0f, 0f);

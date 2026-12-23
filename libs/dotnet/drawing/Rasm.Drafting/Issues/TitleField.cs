@@ -2,28 +2,9 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace Rasm.Drafting.Issues;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public closed partial class TitleField {
-    private readonly Func<RevisionAlphabet, string, Fin<TitleValue>> _read;
-
-    private TitleField(bool required) : this(required, TitleValue.FromText) { }
-    private TitleField(bool required, Func<RevisionAlphabet, string, Fin<TitleValue>> read) => (Required, _read) = (required, read);
-
-    public abstract string Name { get; }
-    public bool Required { get; }
-
-    public override bool Equals([NotNullWhen(true)] object? obj)
-        => obj is TitleField other && (Name, Required, _read).Equals((other.Name, other.Required, other._read));
-
-    public override int GetHashCode() => (Name, Required, _read).GetHashCode();
-
-    public Fin<Option<TitleValue>> Read(RevisionAlphabet alphabet, Option<string> value)
-        => value.Map(static text => text.Trim()).Filter(static text => text.Length > 0).Match(
-            Some: text => _read(alphabet, text)
-                .Bind<TitleValue>(held => string.IsNullOrWhiteSpace(held.Text) ? new DraftingReason.Blank(Name) : held)
-                .Map(static held => Some(held))
-                .MapFail(error => new DraftingReason.TitleInvalid(this, error)),
-            None: () => Required ? new DraftingReason.TitleMissing(this) : Option<TitleValue>.None);
-
     [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
     public sealed partial class Iso7200 : TitleField {
         public static readonly Iso7200 LegalOwner = new("Legal owner", required: true);
@@ -71,4 +52,25 @@ public closed partial class TitleField {
                 var key => new Custom(key, required, read),
             };
     }
+
+    private readonly Func<RevisionAlphabet, string, Fin<TitleValue>> _read;
+
+    private TitleField(bool required) : this(required, TitleValue.FromText) { }
+    private TitleField(bool required, Func<RevisionAlphabet, string, Fin<TitleValue>> read) => (Required, _read) = (required, read);
+
+    public abstract string Name { get; }
+    public bool Required { get; }
+
+    public override bool Equals([NotNullWhen(true)] object? obj)
+        => obj is TitleField other && (Name, Required, _read).Equals((other.Name, other.Required, other._read));
+
+    public override int GetHashCode() => (Name, Required, _read).GetHashCode();
+
+    public Fin<Option<TitleValue>> Read(RevisionAlphabet alphabet, Option<string> value)
+        => value.Map(static text => text.Trim()).Filter(static text => text.Length > 0).Match(
+            Some: text => _read(alphabet, text)
+                .Bind<TitleValue>(held => string.IsNullOrWhiteSpace(held.Text) ? new DraftingReason.Blank(Name) : held)
+                .Map(static held => Some(held))
+                .MapFail(error => new DraftingReason.TitleInvalid(this, error)),
+            None: () => Required ? new DraftingReason.TitleMissing(this) : Option<TitleValue>.None);
 }

@@ -5,6 +5,8 @@ using UnitsNet;
 
 namespace Rasm.RhinoCommon.Input.Gumballs;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public enum GumballAction {
     Rest = (int)rhino_gumball_action.rest,
     Translate = (int)rhino_gumball_action.translate,

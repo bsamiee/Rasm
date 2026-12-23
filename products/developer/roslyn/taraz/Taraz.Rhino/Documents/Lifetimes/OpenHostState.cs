@@ -6,15 +6,13 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Rhino.Documents.Lifetimes;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 file closed record DrawFact(ISymbol Close) {
     internal sealed record Push(ISymbol Close, Diagnostic Finding) : DrawFact(Close);
 
     internal sealed record Pop(ISymbol Close, int Minimum) : DrawFact(Close);
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 file sealed class ConduitState(CompilationStart host, INamedTypeSymbol conduit, ClosingPairs pairs) : ScopeAnalyzer<DrawFact, SymbolAnalysisContext> {
     internal override bool ReadsBlocks => true;
@@ -53,7 +51,7 @@ file sealed class ConduitState(CompilationStart host, INamedTypeSymbol conduit, 
            select push.Finding;
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class OpenHostStateRule() : CompilationStartAnalyzer(Descriptors.OpenHostState) {

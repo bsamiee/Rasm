@@ -5,10 +5,9 @@ using System.Text.Json;
 
 namespace Rasm.Imaging.Pixels;
 
-public sealed record PlaneRole : IComparable<PlaneRole> {
-    private PlaneRole(string name, PixelFormat defaultFormat, bool isColor, bool named, Option<GuideRole> guide)
-        => (Name, DefaultFormat, IsColor, _named, Guide) = (name, defaultFormat, isColor, named, guide);
+// --- [TYPES] ---------------------------------------------------------------------------
 
+public sealed record PlaneRole : IComparable<PlaneRole> {
     private readonly bool _named;
 
     public Option<GuideRole> Guide { get; }
@@ -42,12 +41,6 @@ public sealed record PlaneRole : IComparable<PlaneRole> {
         Position, ObjectId, MaterialId, Alpha, Mask, Reactive, Exposure, SpecularHitDistance, TransparencyOverlay, GainMap,
     ];
 
-    private static PlaneRole Named(
-        string name, PixelPrecision precision = PixelPrecision.Float16, ChannelLayout layout = ChannelLayout.R, Option<GuideRole> guide = default, bool color = false)
-        => new(JsonNamingPolicy.KebabCaseLower.ConvertName(name), new PixelFormat(precision, layout), color, named: true, guide);
-
-    private static PlaneRole Color(string name, Option<GuideRole> guide = default) => Named(name, layout: ChannelLayout.Rgba, guide: guide, color: true);
-
     private static readonly FrozenDictionary<GuideRole, PlaneRole> s_guides =
         Standard.Choose(static role => role.Guide.Map(guide => (Guide: guide, Role: role))).ToFrozenDictionary(static row => row.Guide, static row => row.Role);
     private static readonly FrozenDictionary<string, int> s_rank =
@@ -67,6 +60,15 @@ public sealed record PlaneRole : IComparable<PlaneRole> {
     private static readonly FrozenDictionary<string, PlaneRole> s_aliases = Standard
         .SelectMany(static role => Spellings(role.Name).Select(alias => (Alias: alias, Role: role)))
         .Concat(s_channelAliases).ToFrozenDictionary(static row => row.Alias, static row => row.Role, StringComparer.OrdinalIgnoreCase);
+
+    private PlaneRole(string name, PixelFormat defaultFormat, bool isColor, bool named, Option<GuideRole> guide)
+        => (Name, DefaultFormat, IsColor, _named, Guide) = (name, defaultFormat, isColor, named, guide);
+
+    private static PlaneRole Named(
+        string name, PixelPrecision precision = PixelPrecision.Float16, ChannelLayout layout = ChannelLayout.R, Option<GuideRole> guide = default, bool color = false)
+        => new(JsonNamingPolicy.KebabCaseLower.ConvertName(name), new PixelFormat(precision, layout), color, named: true, guide);
+
+    private static PlaneRole Color(string name, Option<GuideRole> guide = default) => Named(name, layout: ChannelLayout.Rgba, guide: guide, color: true);
 
     private static IEnumerable<string> Spellings(string name)
         => name.Contains('-', StringComparison.Ordinal) ? [name, name.Replace('-', '_'), name.Replace("-", "", StringComparison.Ordinal)] : [name];

@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.ClosedDispatch;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class NamedValueTests : CSharpRuleTest<NamedValueRule> {
     [Fact]
     public Task InliningMustNotDropOrReorderTheReadOfTheSubject()

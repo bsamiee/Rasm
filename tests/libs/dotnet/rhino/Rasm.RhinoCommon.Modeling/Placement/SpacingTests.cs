@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Placement;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SpacingTests {
 

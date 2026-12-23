@@ -5,9 +5,13 @@ using SQLitePCL;
 
 namespace Rasm.Sqlite.Connections;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class SqliteNative {
+    private sealed class Exports(nint handle) : IGetFunctionPointer {
+        public nint GetFunctionPointer(string name) => System.Runtime.InteropServices.NativeLibrary.TryGetExport(handle, name, out nint address) ? address : 0;
+    }
+
     private const string ProviderName = "e_sqlite3";
     private const string VectorEntry = "sqlite3_vec_init";
 
@@ -43,8 +47,4 @@ internal static class SqliteNative {
     }
 
     internal static void LoadVector(SqliteConnection connection, string path) => connection.LoadExtension(path, VectorEntry);
-
-    private sealed class Exports(nint handle) : IGetFunctionPointer {
-        public nint GetFunctionPointer(string name) => System.Runtime.InteropServices.NativeLibrary.TryGetExport(handle, name, out nint address) ? address : 0;
-    }
 }

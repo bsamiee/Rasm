@@ -4,12 +4,9 @@ using System.Globalization;
 
 namespace Rasm.Drafting.Designations;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record StandardName : IComparable<StandardName> {
-
-    // --- [FIELDS]
-
     private readonly Seq<(System.Range Slot, Option<int> Rank)> _parts;
     private readonly int _hashCode;
 
@@ -39,6 +36,8 @@ public sealed record StandardName : IComparable<StandardName> {
                 .Choose(fields => Validated(Standard, fields).ToOption()).Strict();
         }
     }
+
+    // --- [FIELDS]
 
     public Fin<StandardName> WithField(NameField field, Option<string> value)
         => Validated(Standard, value.Match(

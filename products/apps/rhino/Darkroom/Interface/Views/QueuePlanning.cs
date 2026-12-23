@@ -24,6 +24,8 @@ using Rhino;
 
 namespace Darkroom.Interface.Views;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class QueuePlanning {
 
     // --- [VIEWS]

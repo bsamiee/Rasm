@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Units;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class GeoreferenceTests {
     [Theory]

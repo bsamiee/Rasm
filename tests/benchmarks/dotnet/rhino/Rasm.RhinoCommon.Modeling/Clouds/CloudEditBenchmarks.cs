@@ -4,7 +4,7 @@ using Rasm.RhinoCommon.Modeling.Clouds;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks.Clouds;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Clouds")]
 public class CloudEditBenchmarks {

@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.RestatedDeclaration;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ShadowedNameTests : CSharpRuleTest<ShadowedNameRule> {
     [Fact]
     public Task ReportsAPackageNameAParameterLocalOrProjectTypeHides()

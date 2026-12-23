@@ -22,6 +22,8 @@ using Xunit.v3;
 
 namespace Rasm.RhinoCommon.Host;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
     private static readonly ConcurrentBag<object> s_abandonedFixtures = [];
     private static readonly Atom<Option<string>> s_abandoned = Atom(Option<string>.None);
@@ -129,6 +131,8 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
                 .Bind(bytes => IO.lift(() => TestContext.Current.AddAttachment(name, bytes)))).As()
             select unit).Bracket();
 }
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 internal static partial class RhinoProcess {
     internal const string HostKind = "test";

@@ -22,8 +22,6 @@ public enum ChannelLayout {
     Bgra = 4,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public readonly record struct PixelFormat(PixelPrecision Precision, ChannelLayout Layout, bool IsSrgb = false) {
     public int ChannelCount
         => Layout switch {

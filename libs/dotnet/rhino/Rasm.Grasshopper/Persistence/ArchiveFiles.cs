@@ -10,7 +10,7 @@ using Rhino.FileIO;
 
 namespace Rasm.Grasshopper.Persistence;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ArchiveMessages(Seq<string> Notes, Seq<string> Warnings, Seq<string> Errors) {
     public bool HasNotes => !Notes.IsEmpty;
@@ -23,8 +23,6 @@ public sealed record EmbeddedAsset(string Path, ContentDigest Digest, int ByteCo
 public sealed record IoIdDiagnostic(Guid Id, Type Candidate, Option<Type> Registered) {
     public bool IsConflict => Registered.Exists(existing => existing != Candidate);
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class LinkScope : IDisposable {
     private EventHandler<GrasshopperIO.LinkTypeEventArgs>? _handler;
@@ -57,10 +55,9 @@ public sealed class LinkScope : IDisposable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ArchiveFiles {
+    private static readonly FileExtension s_archiveExtension = FileExtension.Create("." + Archive.FileExtension);
 
     // --- [ARCHIVES]
-
-    private static readonly FileExtension s_archiveExtension = FileExtension.Create("." + Archive.FileExtension);
 
     public static IO<Archive> Read(FilePath path, Option<Func<string, bool>> filter = default)
         => Inspect(path, file => Archive.Read(file, filter.IfNone(static _ => true)));

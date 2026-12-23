@@ -7,9 +7,6 @@ namespace Rasm.RhinoCommon.Documents.Tests.Editing;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ComponentIndicesTests {
-
-    // --- [MIXED_COMPONENTS]
-
     [Fact]
     public void MixedComponentRequestsReportEveryBadPositionAgainstItsOwnTable()
         => Gen.Int[1, 5].Select(Gen.Int[1, 5], Gen.Int[1, 5]).Sample(static (x, y, z) => {
@@ -34,8 +31,6 @@ public sealed class ComponentIndicesTests {
             }, mesh.Within(requested).RequireFailure().Failures<Fault<RhinoReason>>().Map(static fault => (fault.Reason, fault.Index)));
         });
 
-    // --- [EXTRUSION_CAPS]
-
     [Theory]
     [InlineData(false, false, new[] { 0, 1, 2, 3 })]
     [InlineData(true, false, new[] { 0, 2, 3 })]
@@ -48,8 +43,6 @@ public sealed class ComponentIndicesTests {
         Assert.Equal(rejected.Select(static index => (Some(RhinoReason.OutOfRange), Some(index))),
             failure.Failures<Fault<RhinoReason>>().Map(static fault => (fault.Reason, fault.Index)));
     }
-
-    // --- [SUBDIVISION_IDS]
 
     [Theory]
     [InlineData(ComponentIndexType.SubdVertex)]

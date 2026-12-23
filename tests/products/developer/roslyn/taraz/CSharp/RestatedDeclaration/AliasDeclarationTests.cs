@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.RestatedDeclaration;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class AliasDeclarationTests : CSharpRuleTest<AliasDeclarationRule> {
     [Fact]
     public Task ReportsAliasesAcrossScopesAndTypeShapes()

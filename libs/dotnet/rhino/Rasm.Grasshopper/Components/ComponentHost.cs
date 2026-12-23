@@ -27,12 +27,11 @@ using Rhino;
 
 namespace Rasm.Grasshopper.Components;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ComponentHost {
     internal Component Owner { get; }
     internal PortSet Ports { get; }
-    internal HashMap<string, WidgetInstances> Widgets => _widgets.Value;
 
     private readonly ComponentDefinition _definition;
     private readonly Lazy<HashMap<string, WidgetInstances>> _widgets;
@@ -58,6 +57,8 @@ internal sealed class ComponentHost {
             select unit);
     }
 
+    internal HashMap<string, WidgetInstances> Widgets => _widgets.Value;
+
     private Unit Initialized() {
         Owner.Threading = _definition.Threading;
         Owner.IconMode = _definition.IconMode;
@@ -66,7 +67,7 @@ internal sealed class ComponentHost {
             .Map(static parameter => parameter.InstanceId).IfNone(Guid.Empty));
     }
 
-    // --- [CASES]
+    // --- [CHOICES]
 
     private IO<Unit> Choosing
         => Owner is ModularComponent owner && !Ports.CaseInputs.IsEmpty

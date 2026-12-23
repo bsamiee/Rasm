@@ -13,6 +13,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Viewport;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 [SupportedOSPlatform("macos")]
 public sealed class MetalTests(Fixtures fixtures) {

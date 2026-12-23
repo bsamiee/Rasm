@@ -46,12 +46,7 @@ public enum NoiseSequence {
     Coverage = (int)metal_seed_stream.coverage,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDevice Display) {
-
-    // --- [FACTS]
-
     private static readonly Func<int, GaussLegendreRule> s_rules = memoUnsafe(static (int count) => new GaussLegendreRule(0d, 1d, count));
 
     public Transfer Signal { get; init; } = new Transfer.Linear();
@@ -129,12 +124,10 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     internal EffectResult Layer(ProceduralField field, Func<PixelPass, PixelPass>? finish = null)
         => new EffectResult.Layer(finish is null ? Field(field) : finish(Field(field)));
 
-    // --- [DISPLAYS]
+    // --- [COLORS]
 
     public EffectContext Shown(DisplayDevice display)
         => this with { Display = display, Working = display.Encoding.Gamut, Signal = display.Encoding.Transfer, DisplayReferred = true };
-
-    // --- [COLORS]
 
     public SignalLight Encoded(Unicolour color) => new(Working.Linear(color), Signal.Encode);
 

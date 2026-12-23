@@ -9,16 +9,17 @@ using SixLabors.ImageSharp.PixelFormats;
 
 namespace Rasm.Imaging.Pixels;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ComplexValueObject(SkipFactoryMethods = true)]
 public sealed partial class PixelExtent {
     public static PixelExtent Reference { get; } = new(1920, 1080);
 
-    internal static int MaximumPixels => System.Array.MaxLength / (Unsafe.SizeOf<Vector4>() / sizeof(float));
-
     public int Width { get; }
     public int Height { get; }
+
+    internal static int MaximumPixels => System.Array.MaxLength / (Unsafe.SizeOf<Vector4>() / sizeof(float));
+
     public int ShortSide => int.Min(Width, Height);
     public PixelExtent Transposed => new(Height, Width);
 
@@ -68,23 +69,23 @@ public sealed partial class WrapMode {
 
 [SmartEnum<string>]
 public sealed partial class AlphaConvention {
+    private readonly struct WithoutAlpha : IKernel<Vector4, Vector4> {
+        public Vector4 Invoke(Vector4 source) => source with { W = 1f };
+    }
+
     public static readonly AlphaConvention Straight = new(nameof(Straight), static (source, destination) => source.Into(destination, default(Unassociating)));
     public static readonly AlphaConvention Associated = new(nameof(Associated), static (source, destination) => source.Into(destination, default(Associating)));
     public static readonly AlphaConvention Opaque = new(nameof(Opaque), static (source, destination) => source.Into(destination, default(WithoutAlpha)));
 
     internal Action<ReadOnlySpan<Vector4>, Span<Vector4>> Convert { get; }
-
-    private readonly struct WithoutAlpha : IKernel<Vector4, Vector4> {
-        public Vector4 Invoke(Vector4 source) => source with { W = 1f };
-    }
 }
 
 public closed record PixelContent {
-    public Option<ColorEncoding> Encoding => this switch { Values => None, Colors colors => colors.Stated };
-
     public sealed record Values : PixelContent;
 
     public sealed record Colors(AlphaConvention Alpha, Option<ColorEncoding> Stated = default) : PixelContent;
+
+    public Option<ColorEncoding> Encoding => this switch { Values => None, Colors colors => colors.Stated };
 
     public PixelContent Encoded(Option<ColorEncoding> encoding) => this switch { Values values => values, Colors colors => colors with { Stated = encoding } };
 
@@ -100,7 +101,24 @@ public closed record PixelContent {
 }
 
 public sealed class PixelFrame {
+    private readonly struct Transforming(Func<Vector4, Vector4> convert) : IKernel<Vector4, Vector4> {
+        public Vector4 Invoke(Vector4 color) => convert(color);
+    }
+
+    private readonly struct Flattening((Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal) curve) : IKernel<Vector4, Vector4> {
+        public Vector4 Invoke(Vector4 source)
+            => source.W is 0f or 1f
+                ? new(source.AsVector3() * source.W, 1f)
+                : new(curve.Signal(curve.Light(source.AsVector3()) * source.W), 1f);
+    }
+
     private readonly Vector4[] _pixels;
+
+    public Point Origin { get; }
+    public PixelExtent Size { get; }
+    public PixelExtent Extent { get; }
+    public PixelContent Content { get; }
+    public Option<ReadOnlyMemory2D<uint>> UInt32Samples { get; }
 
     public PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Action<Span<float>> fill) : this(origin, size, extent, content)
         => fill(MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan()));
@@ -111,11 +129,6 @@ public sealed class PixelFrame {
     internal PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Vector4[] pixels, Option<ReadOnlyMemory2D<uint>> uint32Samples = default)
         => (Origin, Size, Extent, Content, _pixels, UInt32Samples) = (origin, size, extent, content, pixels, uint32Samples);
 
-    public Point Origin { get; }
-    public PixelExtent Size { get; }
-    public PixelExtent Extent { get; }
-    public PixelContent Content { get; }
-    public Option<ReadOnlyMemory2D<uint>> UInt32Samples { get; }
     public ReadOnlySpan<float> Block => MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan());
     public ReadOnlyMemory2D<Vector4> View => new(_pixels, Size.Height, Size.Width);
     public Rectangle Window => new(Origin, new Size(Size.Width, Size.Height));
@@ -216,17 +229,6 @@ public sealed class PixelFrame {
         Span<Vector4> visible = line[left..right];
         Content.To(alpha)(visible.IsEmpty ? [] : View.Span.GetRowSpan((int)row).Slice(left - Origin.X, visible.Length), visible);
         return visible;
-    }
-
-    private readonly struct Transforming(Func<Vector4, Vector4> convert) : IKernel<Vector4, Vector4> {
-        public Vector4 Invoke(Vector4 color) => convert(color);
-    }
-
-    private readonly struct Flattening((Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal) curve) : IKernel<Vector4, Vector4> {
-        public Vector4 Invoke(Vector4 source)
-            => source.W is 0f or 1f
-                ? new(source.AsVector3() * source.W, 1f)
-                : new(curve.Signal(curve.Light(source.AsVector3()) * source.W), 1f);
     }
 }
 

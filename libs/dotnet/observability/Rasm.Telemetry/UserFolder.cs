@@ -2,13 +2,10 @@ using Microsoft.Extensions.Configuration;
 
 namespace Rasm.Telemetry;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class UserFolder {
-
-    // --- [ITEMS]
-
     private const string OutputSetting = "OUTPUT_DIR";
 
     public static readonly UserFolder Log = new(OutputSetting, "log", static name =>

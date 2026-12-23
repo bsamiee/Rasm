@@ -20,12 +20,9 @@ using Xunit;
 
 namespace Rasm.Skia.Tests.Rendering;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public sealed class RasterFixture : IDisposable {
-
-    // --- [RESOURCES]
-
     private readonly SKColorSpace _srgb = SKColorSpace.CreateSrgb();
     private readonly Shaping _shaping = new();
     private readonly Lazy<SolvedTheme> _theme;
@@ -100,7 +97,7 @@ public sealed class RasterFixture : IDisposable {
 
     internal static Composition Composed(Mount mount) => Composition.Mounted(mount.Stage.Bounds.Size, mount.Panes, mount.Stage.Bounds.Location);
 
-    // --- [LIFETIME]
+    // --- [CLEANUP]
 
     public void Dispose() {
         _shaping.Dispose();

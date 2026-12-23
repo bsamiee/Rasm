@@ -9,7 +9,7 @@ using Rasm.Metal.Pipelines;
 
 namespace Rasm.Metal.Passes;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record TensorImage(PixelExtent Extent, int Channels = 4) {
     internal int[] Shape => [1, Extent.Height, Extent.Width, Channels];
@@ -47,17 +47,11 @@ internal sealed record Margins(int Left, int Top, int Right, int Bottom) {
     internal int[] After => [0, Bottom, Right, 0];
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class GraphCache(IMTLDevice device) : IDisposable {
     private readonly MPSGraphDevice _target = MPSGraphDevice.Create(device);
     private readonly IScopedCache<GraphPass, Executable> _cache = new ConcurrentLruBuilder<GraphPass, Executable>().WithCapacity(64).AsScopedCache().WithAtomicGetOrAdd().Build();
 
-    // --- [CACHE]
-
     internal Fin<Lifetime<Executable>> Cached(GraphPass pass) => PipelineCache.Cached(_cache, pass, Compile);
-
-    // --- [COMPILATION]
 
     private Fin<Executable> Compile(GraphPass pass) {
         using NSAutoreleasePool pool = new();
@@ -91,8 +85,6 @@ internal sealed class GraphCache(IMTLDevice device) : IDisposable {
                 ? toSeq(compiled).TraverseM(tensor => indices.Find(tensor.Handle)).As()
                     .Map(static order => order.Strict()).Filter(order => order.ToHashSet().Count == count)
                 : None;
-
-    // --- [RELEASE]
 
     public void Dispose() {
         _cache.Clear();

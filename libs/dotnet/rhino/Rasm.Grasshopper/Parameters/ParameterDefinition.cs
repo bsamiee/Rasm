@@ -14,7 +14,7 @@ using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.Grasshopper.Parameters;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record ValueDefinition<T>(Guid Id) : ObjectDefinition(Id) where T : notnull {
     public Seq<Preset<T>> Presets { get; init; }

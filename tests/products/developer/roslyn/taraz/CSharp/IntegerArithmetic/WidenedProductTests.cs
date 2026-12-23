@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.IntegerArithmetic;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class WidenedProductTests : CSharpRuleTest<WidenedProductRule> {
     [Fact]
     public Task MovesAWrittenCastOntoTheLeftOperand()

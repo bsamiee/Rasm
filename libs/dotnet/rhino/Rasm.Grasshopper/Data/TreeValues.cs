@@ -11,7 +11,7 @@ using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.Grasshopper.Data;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union Sites(SiteRule, string) {
     private static readonly Lock s_parser = new();

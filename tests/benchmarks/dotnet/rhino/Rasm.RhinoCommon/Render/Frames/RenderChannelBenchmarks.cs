@@ -7,7 +7,7 @@ using Rasm.RhinoCommon.Render.Frames;
 
 namespace Rasm.RhinoCommon.Benchmarks.Render.Frames;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Render")]
 public class RenderChannelBenchmarks {

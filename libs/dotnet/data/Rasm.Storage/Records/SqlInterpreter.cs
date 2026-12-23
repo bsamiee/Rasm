@@ -21,13 +21,8 @@ public enum SqlAccess {
     Direct,
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsyncDisposable resources, Option<(DataConnection Db, Scope Scope)> ambient)
     : StoreInterpreter(now) {
-
-    // --- [LIFECYCLE]
-
     protected SqlDialect Dialect { get; } = dialect;
 
     protected Option<Scope> AmbientScope => ambient.Map(static held => held.Scope);

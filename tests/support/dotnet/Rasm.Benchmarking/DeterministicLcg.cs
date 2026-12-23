@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace Rasm.Benchmarking;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct DeterministicLcg(uint State) {
     public const uint DefaultSeed = 42u;

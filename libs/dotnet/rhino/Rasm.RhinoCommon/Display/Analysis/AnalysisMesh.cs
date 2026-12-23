@@ -8,7 +8,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Display.Analysis;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct MeshingSignature {
     private readonly Option<rhino_mesh_parameters> _parameters;
@@ -59,8 +59,6 @@ public sealed record AnalysisFieldStats(int ValidCount, int MissingCount, int Ze
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class AnalysisDrawLease : IDisposable {
     private Lifetime<AnalysisMeshStorage>? _lifetime;
 
@@ -101,16 +99,16 @@ public sealed class AnalysisPrepared : IDisposable {
     private Lifetime<AnalysisTopology>? _lease;
     private AnalysisField? _field;
 
-    internal AnalysisPrepared(AnalysisField field, Lifetime<AnalysisTopology>? lease) {
-        (_field, _lease) = (field, lease);
-        (Key, Bounds, Stats, PartCount) = (field.Key, field.Bounds, field.Stats, field.Scalars.Length);
-    }
-
     public AnalysisMeshKey Key { get; }
     public BoundingBox Bounds { get; }
     public AnalysisFieldStats Stats { get; }
     public LengthUnit Units => Key.Geometry.Units;
     public int PartCount { get; }
+
+    internal AnalysisPrepared(AnalysisField field, Lifetime<AnalysisTopology>? lease) {
+        (_field, _lease) = (field, lease);
+        (Key, Bounds, Stats, PartCount) = (field.Key, field.Bounds, field.Stats, field.Scalars.Length);
+    }
 
     public Fin<Unit> PaintOnto(ReadOnlySpan<Mesh> targetMeshes, ColorLookup lookup) {
         lock (_gate)

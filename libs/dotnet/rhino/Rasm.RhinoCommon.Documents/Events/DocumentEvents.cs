@@ -17,8 +17,6 @@ public enum RenderMeshChange {
     DocumentRenderMeshes = (int)rhino_render_mesh_change.document_render_meshes,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record ObjectRevision(Guid Id, uint RuntimeSerialNumber) {
     public IO<Option<RhinoObject>> Resolve => IO.lift(() => RaisedEvent.Found(RuntimeSerialNumber)).OnMainThread;
 
@@ -119,6 +117,33 @@ public sealed record ContentTableChange(RenderContentKind Kind, RhinoDoc.RenderC
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static unsafe partial class DocumentEvents {
+    private sealed class SharedWatcher(bool includeHeadlessDocuments) {
+        private readonly Lock _gate = new();
+        private (EventWatcher? Watcher, int Count) _subscription;
+
+        internal IO<EventWatcher> Acquire => Scopes.Acquired(IO.lift(Open).OnMainThread, _ => IO.lift(Close).OnMainThread);
+
+        private EventWatcher Open() {
+            lock (_gate) {
+                EventWatcher watcher = _subscription.Watcher ?? new EventWatcher(includeHeadlessDocuments);
+                _subscription = (watcher, _subscription.Count + 1);
+                return watcher;
+            }
+        }
+
+        private void Close() => Retire()?.Dispose();
+
+        private EventWatcher? Retire() {
+            lock (_gate) {
+                ((EventWatcher? Watcher, int Count) Remaining, EventWatcher? Retired) transition = _subscription switch {
+                    (var watcher, <= 1) => (default, watcher),
+                    (var watcher, var count) => ((watcher, count - 1), null),
+                };
+                _subscription = transition.Remaining;
+                return transition.Retired;
+            }
+        }
+    }
 
     private static readonly Seq<(rhino_rendering_info Setting, HostEvent<RenderPropertyChangedEvent> Changed)> s_renderPropertyEvents = [
         (rhino_rendering_info.render_channels, HostEvent.Of<RenderPropertyChangedEvent>(static h => RenderChannels.Changed += h, static h => RenderChannels.Changed -= h)),
@@ -127,6 +152,9 @@ public static unsafe partial class DocumentEvents {
         (rhino_rendering_info.skylight, HostEvent.Of<RenderPropertyChangedEvent>(static h => Skylight.Changed += h, static h => Skylight.Changed -= h)),
         (rhino_rendering_info.sun, HostEvent.Of<RenderPropertyChangedEvent>(static h => Sun.Changed += h, static h => Sun.Changed -= h)),
     ];
+
+    private static readonly SharedWatcher s_visibleWatcher = new(includeHeadlessDocuments: false);
+    private static readonly SharedWatcher s_allDocumentsWatcher = new(includeHeadlessDocuments: true);
 
     // --- [DOCUMENTS]
 
@@ -192,6 +220,21 @@ public static unsafe partial class DocumentEvents {
     public static DocumentEvent<UndoRedoEventArgs> UndoRedone { get; } =
         HostEvent.Of<UndoRedoEventArgs>(static h => Command.UndoRedo += h, static h => Command.UndoRedo -= h)
             .Documented(static args => Conversions.Present(args.DocumentSerialNumber));
+
+    public static IO<Unit> Each(Func<RhinoDoc, IO<Unit>> follow, HeadlessSources headless = HeadlessSources.Application)
+        => when(IO.lift(() => headless.HasFlag(HeadlessSources.Application) || !RhinoApp.IsRunningHeadless), Scopes.Attached(
+            from scope in IO.env
+            from follows in IO.lift(static () => Ref(HashMap<uint, Owned<Unit>>()))
+            let followed = fun((uint serial) => Scopes.Replace(follows, serial,
+                IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial)).Bind(follow)).Scoped(scope))
+            from post in MainLoop.Mailbox<uint, IO<Unit>>(static changes => Calls.Each(toSeq(changes.Values)).Map(unit))
+            from arrived in (Created.WithHeadless(headless).Marks()
+                    + Opened.WithHeadless(headless).Choose(static args => !args.Merge && !args.Reference ? DocumentSerial(args) : None))
+                .Within(serial => post(serial, followed(serial)))
+            from closed in Closing.WithHeadless(headless).Marks().Within(serial => post(serial, Scopes.Clear(follows, serial).Scoped(scope)))
+            from present in IO.lift(() => Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: headless.HasFlag(HeadlessSources.Documents))))
+            from started in Calls.Each(present.Map(doc => followed(doc.RuntimeSerialNumber)))
+            select unit)).As().OnMainThread;
 
     // --- [OBJECTS]
 
@@ -319,55 +362,7 @@ public static unsafe partial class DocumentEvents {
             new rhino_watch { kinds = 1UL << (int)rhino_event_kind.delete_layer_check, headless = (rhino_headless_flags)headless, answers = true },
             raised => Answered(raised, answer)));
 
-    // --- [FOLLOWING]
-
-    public static IO<Unit> Each(Func<RhinoDoc, IO<Unit>> follow, HeadlessSources headless = HeadlessSources.Application)
-        => when(IO.lift(() => headless.HasFlag(HeadlessSources.Application) || !RhinoApp.IsRunningHeadless), Scopes.Attached(
-            from scope in IO.env
-            from follows in IO.lift(static () => Ref(HashMap<uint, Owned<Unit>>()))
-            let followed = fun((uint serial) => Scopes.Replace(follows, serial,
-                IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial)).Bind(follow)).Scoped(scope))
-            from post in MainLoop.Mailbox<uint, IO<Unit>>(static changes => Calls.Each(toSeq(changes.Values)).Map(unit))
-            from arrived in (Created.WithHeadless(headless).Marks()
-                    + Opened.WithHeadless(headless).Choose(static args => !args.Merge && !args.Reference ? DocumentSerial(args) : None))
-                .Within(serial => post(serial, followed(serial)))
-            from closed in Closing.WithHeadless(headless).Marks().Within(serial => post(serial, Scopes.Clear(follows, serial).Scoped(scope)))
-            from present in IO.lift(() => Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: headless.HasFlag(HeadlessSources.Documents))))
-            from started in Calls.Each(present.Map(doc => followed(doc.RuntimeSerialNumber)))
-            select unit)).As().OnMainThread;
-
     // --- [SOURCES]
-
-    private sealed class SharedWatcher(bool includeHeadlessDocuments) {
-        private readonly Lock _gate = new();
-        private (EventWatcher? Watcher, int Count) _subscription;
-
-        internal IO<EventWatcher> Acquire => Scopes.Acquired(IO.lift(Open).OnMainThread, _ => IO.lift(Close).OnMainThread);
-
-        private EventWatcher Open() {
-            lock (_gate) {
-                EventWatcher watcher = _subscription.Watcher ?? new EventWatcher(includeHeadlessDocuments);
-                _subscription = (watcher, _subscription.Count + 1);
-                return watcher;
-            }
-        }
-
-        private void Close() => Retire()?.Dispose();
-
-        private EventWatcher? Retire() {
-            lock (_gate) {
-                ((EventWatcher? Watcher, int Count) Remaining, EventWatcher? Retired) transition = _subscription switch {
-                    (var watcher, <= 1) => (default, watcher),
-                    (var watcher, var count) => ((watcher, count - 1), null),
-                };
-                _subscription = transition.Remaining;
-                return transition.Retired;
-            }
-        }
-    }
-
-    private static readonly SharedWatcher s_visibleWatcher = new(includeHeadlessDocuments: false);
-    private static readonly SharedWatcher s_allDocumentsWatcher = new(includeHeadlessDocuments: true);
 
     private static WatchedEvent<TArgs> Watched<TArgs>(string label, Func<EventWatcher, HostEvent<TArgs>> watch, Func<TArgs, Option<uint>> document)
         => new(label, (sources, deliver) => when(

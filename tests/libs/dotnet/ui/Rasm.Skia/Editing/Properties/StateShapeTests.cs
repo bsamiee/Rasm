@@ -16,7 +16,7 @@ using Xunit.Sdk;
 
 namespace Rasm.Skia.Tests.Editing.Properties;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 internal sealed class PageMargins {
     public int Left { get; } = 12;
@@ -43,7 +43,7 @@ internal sealed record Tinted(Probed Tint) {
     public static Tinted Default { get; } = new(new Probed("#808080"));
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class StateShapeTests {
     [Fact]

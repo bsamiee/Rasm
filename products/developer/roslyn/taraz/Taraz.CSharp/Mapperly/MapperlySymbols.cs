@@ -5,7 +5,7 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.Mapperly;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class MapperlySymbols(CompilationStart host) {
     private readonly ConcurrentDictionary<INamedTypeSymbol, ILookup<string, (IMethodSymbol Mapping, AttributeData Attribute)>> _uses = new(SymbolEqualityComparer.Default);

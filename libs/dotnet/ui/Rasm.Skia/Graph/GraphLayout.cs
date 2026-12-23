@@ -14,7 +14,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Graph;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class GraphLayoutKind {
@@ -148,131 +148,6 @@ public sealed class SolvedGraphLayout {
             None: () => new RoutedWire.NoRoute(previewId, from, snapTo.IfNone(from), SkiaReason.Missing));
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class GraphBounds {
-    public static Option<SKRect> Enclosing(Seq<SKRect> boxes, float margin = 0f)
-        => boxes.Head.Map(first => SKRect.Inflate(boxes.Tail.Fold(first.Standardized, static (acc, box) => SKRect.Union(acc, box.Standardized)), margin, margin));
-
-    public static Seq<(Key First, Key Second)> Overlaps(HashMap<Key, SKRect> boxes) {
-        if (boxes.Count <= 1)
-            return [];
-
-        Seq<(SKRect Bounds, Key Key)> items = toSeq(boxes.AsIterable().Select(static pair => (pair.Value.Standardized, pair.Key))).Strict();
-        SpatialIndex<Key> index = SpatialIndex.Of(items);
-        return (from pair in items.Map(static (item, ordinal) => (item.Bounds, item.Key, Ordinal: ordinal))
-                from hit in index.QueryEntries(pair.Bounds)
-                where hit.Order > pair.Ordinal && pair.Bounds.IntersectsWith(hit.Bounds)
-                select (pair.Key, hit.Item)).Strict();
-    }
-
-    public static HashMap<Key, Vector2> Aligned(HashMap<Key, SKRect> boxes, Seq<Key> targets, PhysicalAxis axis, AlignEdge edge) {
-        Seq<(Key Key, SKRect Box)> items = Targets(boxes, targets);
-        float fraction = edge.Map(leading: 0f, center: 0.5f, trailing: 1f);
-        return Enclosing(items.Map(static item => item.Box)).Map(common => toHashMap(
-            from item in items
-            let space = axis.Of(common.Size) - axis.Of(item.Box.Size)
-            select (item.Key, axis.With(item.Box.Location, axis.Of(common.Location) + fraction * space)))).IfNone([]);
-    }
-
-    public static HashMap<Key, Vector2> Distributed(HashMap<Key, SKRect> boxes, Seq<Key> targets, PhysicalAxis axis) {
-        Seq<(Key Key, SKRect Box)> ordered = toSeq(Targets(boxes, targets).OrderBy(item => axis.Of(item.Box.Location))).Strict();
-        return ordered.Count <= 2 ? toHashMap(ordered.Map(static item => (item.Key, new Vector2(item.Box.Location.X, item.Box.Location.Y)))) : Placed();
-
-        HashMap<Key, Vector2> Placed() {
-            float start = axis.Of(ordered[0].Box.Location);
-            float gap = (axis.End(ordered[^1].Box) - start - ordered.Sum(item => axis.Of(item.Box.Size))) / (ordered.Count - 1);
-            return toHashMap(ordered.Zip(ordered.Scan(start, (cursor, item) => cursor + axis.Of(item.Box.Size) + gap),
-                (item, at) => (item.Key, axis.With(item.Box.Location, at))));
-        }
-    }
-
-    private static Seq<(Key Key, SKRect Box)> Targets(HashMap<Key, SKRect> boxes, Seq<Key> targets)
-        => targets.Choose(key => boxes.Find(key).Map(box => (key, box.Standardized))).Strict();
-
-    public static HashMap<Key, Vector2> RemoveOverlaps(HashMap<Key, SKRect> boxes, float horizontalGap, float verticalGap, HashSet<Key> pinned = default)
-        => Separate(toSeq(boxes.AsIterable()).Map(pair => (pair.Key, pair.Value, pinned.Contains(pair.Key), Option<PhysicalAxis>.None)),
-            new Vector2(horizontalGap, verticalGap), CancellationToken.None);
-
-    internal static HashMap<Key, Vector2> Separate(
-        Seq<(Key Key, SKRect Box, bool Fixed, Option<PhysicalAxis> Travel)> boxes, Vector2 gap, CancellationToken token) {
-        float across = gap.X is > 0f and < float.PositiveInfinity ? gap.X : 0f;
-        float down = gap.Y is > 0f and < float.PositiveInfinity ? gap.Y : 0f;
-        return toSeq(boxes.OrderBy(static item => item.Fixed ? 0 : item.Travel.IsSome ? 1 : 2))
-            .Fold((Positions: HashMap<Key, Vector2>(), Walls: Seq<SKRect>()), (state, item) => {
-                token.ThrowIfCancellationRequested();
-                SKRect box = item.Box.Standardized;
-                Vector2 corner = item.Fixed ? (Vector2)box.Location : Closest(box, state.Walls, item.Travel);
-                SKRect settled = SKRect.Create(corner, box.Size);
-                float reach = float.Max(float.Max(float.Abs(settled.Left), float.Abs(settled.Right)), float.Max(float.Abs(settled.Top), float.Abs(settled.Bottom)));
-                float rounding = 4f * (float.BitIncrement(reach) - reach);
-                return (state.Positions.TryAdd(item.Key, corner), state.Walls.Add(SKRect.Inflate(settled, across - rounding, down - rounding)));
-            }).Positions;
-
-        Vector2 Closest(SKRect box, Seq<SKRect> walls, Option<PhysicalAxis> travel) {
-            if (!walls.Exists(box.IntersectsWith))
-                return box.Location;
-
-            Seq<SKRect> forbidden = walls.Map(wall => new SKRect(Before(wall.Left, box.Width), Before(wall.Top, box.Height), wall.Right, wall.Bottom)).Strict();
-            PhysicalAxis axis = travel.IfNone(PhysicalAxis.Vertical);
-            PhysicalAxis cross = axis.Cross;
-            float offset = cross.Of(box.Location);
-            float desired = axis.Of(box.Location);
-            Seq<SKRect> starts = toSeq(forbidden.OrderBy(wall => axis.Of(wall.Location))).Strict();
-            Seq<SKRect> ends = toSeq(forbidden.OrderByDescending(axis.End)).Strict();
-            Seq<float> candidates = travel.IsSome ? Seq(offset) : forbidden.Bind(wall => Seq(cross.Of(wall.Location), cross.End(wall))).Add(offset).Distinct();
-            return candidates.Map(Candidate).MinBy(point => {
-                double dx = (double)point.X - box.Left;
-                double dy = (double)point.Y - box.Top;
-                return dx * dx + dy * dy;
-            });
-
-            Vector2 Candidate(float at) {
-                token.ThrowIfCancellationRequested();
-                bool Crosses(SKRect wall) => cross.Of(wall.Location) < at && at < cross.End(wall);
-                float after = starts.Filter(Crosses).Fold(desired, (held, wall) =>
-                    axis.Of(wall.Location) < held && held < axis.End(wall) ? axis.End(wall) : held);
-                float before = ends.Filter(Crosses).Fold(desired, (held, wall) =>
-                    axis.Of(wall.Location) < held && held < axis.End(wall) ? axis.Of(wall.Location) : held);
-                return axis.With(cross.With(Vector2.Zero, at), (double)desired - before <= (double)after - desired ? before : after);
-            }
-
-            static float Before(float edge, float extent) {
-                float at = edge - extent;
-                return at + extent <= edge ? at : float.BitDecrement(at);
-            }
-        }
-    }
-}
-
-public static class GraphLayoutSolver {
-    public static SolvedGraphLayout Solve(
-        GraphSnapshot snapshot, Vector2 cell, PlotPlane plane, PhysicalAxis flow,
-        Option<HashMap<Key, Vector2>> explicitPositions, GraphLayoutOptions options, CancellationToken cancellationToken = default)
-        => new(snapshot, Request(snapshot, cell, plane, flow, explicitPositions, options).Solve(cancellationToken));
-
-    public static bool TryGetCached(
-        GraphSnapshot snapshot, Vector2 cell, PlotPlane plane, PhysicalAxis flow,
-        Option<HashMap<Key, Vector2>> explicitPositions, GraphLayoutOptions options, out SolvedGraphLayout? solved) {
-        solved = Request(snapshot, cell, plane, flow, explicitPositions, options).Cached
-            .Match<SolvedGraphLayout?>(geometry => new SolvedGraphLayout(snapshot, geometry), None: static () => null);
-        return solved is not null;
-    }
-
-    public static HashMap<Key, Vector2> ComputePositions(
-        GraphSnapshot snapshot, Vector2 cell, PlotPlane plane, PhysicalAxis flow, GraphLayoutOptions options, CancellationToken cancellationToken = default)
-        => Request(snapshot, cell, plane, flow, None, options).ComputePositions(cancellationToken);
-
-    internal static LayoutRequest Request(
-        GraphSnapshot snapshot, Vector2 cell, PlotPlane plane, PhysicalAxis flow,
-        Option<HashMap<Key, Vector2>> explicitPositions, GraphLayoutOptions options)
-        => new(snapshot, GraphNode.SafeCell(cell), flow, new Vector2(
-            plane.Dimension(PhysicalAxis.Horizontal).Exists(static axis => axis.Domain.Span > 0f) ? 1f : -1f,
-            plane.Dimension(PhysicalAxis.Vertical).Exists(static axis => axis.Domain.Span > 0f) ? -1f : 1f), explicitPositions, options);
-}
-
-// --- [CACHE] ---------------------------------------------------------------------------
-
 internal sealed record SolvedGeometry(
     HashMap<Key, Vector2> Positions,
     HashMap<Key, SKRect> NodeBoxes,
@@ -287,7 +162,6 @@ internal sealed record SolvedGeometry(
     ILookup<Key, RoutedWire.NoRoute> Unrouted,
     Option<SKRect> Bounds,
     Seq<(Key First, Key Second)> PinConflicts) {
-
     internal static HashMap<Socket, PortAnchor> Anchors(GraphSnapshot snapshot, HashMap<Socket, PortPlacement> placements)
         => toHashMap(toSeq(placements.AsIterable()).Choose(pair => snapshot.FindSocket(pair.Key).Map(found => (
             pair.Key, new PortAnchor(pair.Key, found.Port, found.Direction, pair.Value.Anchor, pair.Value.Tangent, pair.Value.Unit) {
@@ -758,4 +632,127 @@ public sealed class GraphLayoutSession : IDisposable {
             _active?.Source.Cancel();
         }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class GraphBounds {
+    public static Option<SKRect> Enclosing(Seq<SKRect> boxes, float margin = 0f)
+        => boxes.Head.Map(first => SKRect.Inflate(boxes.Tail.Fold(first.Standardized, static (acc, box) => SKRect.Union(acc, box.Standardized)), margin, margin));
+
+    public static Seq<(Key First, Key Second)> Overlaps(HashMap<Key, SKRect> boxes) {
+        if (boxes.Count <= 1)
+            return [];
+
+        Seq<(SKRect Bounds, Key Key)> items = toSeq(boxes.AsIterable().Select(static pair => (pair.Value.Standardized, pair.Key))).Strict();
+        SpatialIndex<Key> index = SpatialIndex.Of(items);
+        return (from pair in items.Map(static (item, ordinal) => (item.Bounds, item.Key, Ordinal: ordinal))
+                from hit in index.QueryEntries(pair.Bounds)
+                where hit.Order > pair.Ordinal && pair.Bounds.IntersectsWith(hit.Bounds)
+                select (pair.Key, hit.Item)).Strict();
+    }
+
+    public static HashMap<Key, Vector2> Aligned(HashMap<Key, SKRect> boxes, Seq<Key> targets, PhysicalAxis axis, AlignEdge edge) {
+        Seq<(Key Key, SKRect Box)> items = Targets(boxes, targets);
+        float fraction = edge.Map(leading: 0f, center: 0.5f, trailing: 1f);
+        return Enclosing(items.Map(static item => item.Box)).Map(common => toHashMap(
+            from item in items
+            let space = axis.Of(common.Size) - axis.Of(item.Box.Size)
+            select (item.Key, axis.With(item.Box.Location, axis.Of(common.Location) + fraction * space)))).IfNone([]);
+    }
+
+    public static HashMap<Key, Vector2> Distributed(HashMap<Key, SKRect> boxes, Seq<Key> targets, PhysicalAxis axis) {
+        Seq<(Key Key, SKRect Box)> ordered = toSeq(Targets(boxes, targets).OrderBy(item => axis.Of(item.Box.Location))).Strict();
+        return ordered.Count <= 2 ? toHashMap(ordered.Map(static item => (item.Key, new Vector2(item.Box.Location.X, item.Box.Location.Y)))) : Placed();
+
+        HashMap<Key, Vector2> Placed() {
+            float start = axis.Of(ordered[0].Box.Location);
+            float gap = (axis.End(ordered[^1].Box) - start - ordered.Sum(item => axis.Of(item.Box.Size))) / (ordered.Count - 1);
+            return toHashMap(ordered.Zip(ordered.Scan(start, (cursor, item) => cursor + axis.Of(item.Box.Size) + gap),
+                (item, at) => (item.Key, axis.With(item.Box.Location, at))));
+        }
+    }
+
+    private static Seq<(Key Key, SKRect Box)> Targets(HashMap<Key, SKRect> boxes, Seq<Key> targets)
+        => targets.Choose(key => boxes.Find(key).Map(box => (key, box.Standardized))).Strict();
+
+    public static HashMap<Key, Vector2> RemoveOverlaps(HashMap<Key, SKRect> boxes, float horizontalGap, float verticalGap, HashSet<Key> pinned = default)
+        => Separate(toSeq(boxes.AsIterable()).Map(pair => (pair.Key, pair.Value, pinned.Contains(pair.Key), Option<PhysicalAxis>.None)),
+            new Vector2(horizontalGap, verticalGap), CancellationToken.None);
+
+    internal static HashMap<Key, Vector2> Separate(
+        Seq<(Key Key, SKRect Box, bool Fixed, Option<PhysicalAxis> Travel)> boxes, Vector2 gap, CancellationToken token) {
+        float across = gap.X is > 0f and < float.PositiveInfinity ? gap.X : 0f;
+        float down = gap.Y is > 0f and < float.PositiveInfinity ? gap.Y : 0f;
+        return toSeq(boxes.OrderBy(static item => item.Fixed ? 0 : item.Travel.IsSome ? 1 : 2))
+            .Fold((Positions: HashMap<Key, Vector2>(), Walls: Seq<SKRect>()), (state, item) => {
+                token.ThrowIfCancellationRequested();
+                SKRect box = item.Box.Standardized;
+                Vector2 corner = item.Fixed ? (Vector2)box.Location : Closest(box, state.Walls, item.Travel);
+                SKRect settled = SKRect.Create(corner, box.Size);
+                float reach = float.Max(float.Max(float.Abs(settled.Left), float.Abs(settled.Right)), float.Max(float.Abs(settled.Top), float.Abs(settled.Bottom)));
+                float rounding = 4f * (float.BitIncrement(reach) - reach);
+                return (state.Positions.TryAdd(item.Key, corner), state.Walls.Add(SKRect.Inflate(settled, across - rounding, down - rounding)));
+            }).Positions;
+
+        Vector2 Closest(SKRect box, Seq<SKRect> walls, Option<PhysicalAxis> travel) {
+            if (!walls.Exists(box.IntersectsWith))
+                return box.Location;
+
+            Seq<SKRect> forbidden = walls.Map(wall => new SKRect(Before(wall.Left, box.Width), Before(wall.Top, box.Height), wall.Right, wall.Bottom)).Strict();
+            PhysicalAxis axis = travel.IfNone(PhysicalAxis.Vertical);
+            PhysicalAxis cross = axis.Cross;
+            float offset = cross.Of(box.Location);
+            float desired = axis.Of(box.Location);
+            Seq<SKRect> starts = toSeq(forbidden.OrderBy(wall => axis.Of(wall.Location))).Strict();
+            Seq<SKRect> ends = toSeq(forbidden.OrderByDescending(axis.End)).Strict();
+            Seq<float> candidates = travel.IsSome ? Seq(offset) : forbidden.Bind(wall => Seq(cross.Of(wall.Location), cross.End(wall))).Add(offset).Distinct();
+            return candidates.Map(Candidate).MinBy(point => {
+                double dx = (double)point.X - box.Left;
+                double dy = (double)point.Y - box.Top;
+                return dx * dx + dy * dy;
+            });
+
+            Vector2 Candidate(float at) {
+                token.ThrowIfCancellationRequested();
+                bool Crosses(SKRect wall) => cross.Of(wall.Location) < at && at < cross.End(wall);
+                float after = starts.Filter(Crosses).Fold(desired, (held, wall) =>
+                    axis.Of(wall.Location) < held && held < axis.End(wall) ? axis.End(wall) : held);
+                float before = ends.Filter(Crosses).Fold(desired, (held, wall) =>
+                    axis.Of(wall.Location) < held && held < axis.End(wall) ? axis.Of(wall.Location) : held);
+                return axis.With(cross.With(Vector2.Zero, at), (double)desired - before <= (double)after - desired ? before : after);
+            }
+
+            static float Before(float edge, float extent) {
+                float at = edge - extent;
+                return at + extent <= edge ? at : float.BitDecrement(at);
+            }
+        }
+    }
+}
+
+public static class GraphLayoutSolver {
+    public static SolvedGraphLayout Solve(
+        GraphSnapshot snapshot, Vector2 cell, PlotPlane plane, PhysicalAxis flow,
+        Option<HashMap<Key, Vector2>> explicitPositions, GraphLayoutOptions options, CancellationToken cancellationToken = default)
+        => new(snapshot, Request(snapshot, cell, plane, flow, explicitPositions, options).Solve(cancellationToken));
+
+    public static bool TryGetCached(
+        GraphSnapshot snapshot, Vector2 cell, PlotPlane plane, PhysicalAxis flow,
+        Option<HashMap<Key, Vector2>> explicitPositions, GraphLayoutOptions options, out SolvedGraphLayout? solved) {
+        solved = Request(snapshot, cell, plane, flow, explicitPositions, options).Cached
+            .Match<SolvedGraphLayout?>(geometry => new SolvedGraphLayout(snapshot, geometry), None: static () => null);
+        return solved is not null;
+    }
+
+    public static HashMap<Key, Vector2> ComputePositions(
+        GraphSnapshot snapshot, Vector2 cell, PlotPlane plane, PhysicalAxis flow, GraphLayoutOptions options, CancellationToken cancellationToken = default)
+        => Request(snapshot, cell, plane, flow, None, options).ComputePositions(cancellationToken);
+
+    internal static LayoutRequest Request(
+        GraphSnapshot snapshot, Vector2 cell, PlotPlane plane, PhysicalAxis flow,
+        Option<HashMap<Key, Vector2>> explicitPositions, GraphLayoutOptions options)
+        => new(snapshot, GraphNode.SafeCell(cell), flow, new Vector2(
+            plane.Dimension(PhysicalAxis.Horizontal).Exists(static axis => axis.Domain.Span > 0f) ? 1f : -1f,
+            plane.Dimension(PhysicalAxis.Vertical).Exists(static axis => axis.Domain.Span > 0f) ? -1f : 1f), explicitPositions, options);
 }

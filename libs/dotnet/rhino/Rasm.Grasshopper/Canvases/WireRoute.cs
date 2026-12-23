@@ -12,7 +12,7 @@ using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.Grasshopper.Canvases;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
     private static readonly Atom<Option<WireRoute>> s_installed = Atom(Option<WireRoute>.None);
@@ -132,14 +132,19 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
         => IO.lift(static () => Editor.Instance?.Canvas.ScheduleRedraw()).OnMainThread;
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class RoutedWire : WireShape {
-
-    // --- [STATE]
-
     private readonly Polyline _line;
     private readonly float _opacity;
+
+    public override RectangleF Bounds { get; }
+
+    public RoutedWire(PointF source, PointF target) : this(WireRoute.Installed, source, target) { }
+
+    internal RoutedWire(WireRoute route, PointF source, PointF target, Option<(IParameter Source, IParameter Target)> endpoints = default) : base(source, target) {
+        (_line, _opacity) = route.Resolve(source, target, endpoints);
+        BoundingBox bounds = _line.BoundingBox;
+        Bounds = RectangleF.FromSides((float)bounds.Min.X, (float)bounds.Min.Y, (float)bounds.Max.X, (float)bounds.Max.Y);
+    }
 
     private PointF[] Solid => field ??= Points(_line);
 
@@ -150,17 +155,7 @@ internal sealed class RoutedWire : WireShape {
             _ => [Solid],
         };
 
-    public RoutedWire(PointF source, PointF target) : this(WireRoute.Installed, source, target) { }
-
-    internal RoutedWire(WireRoute route, PointF source, PointF target, Option<(IParameter Source, IParameter Target)> endpoints = default) : base(source, target) {
-        (_line, _opacity) = route.Resolve(source, target, endpoints);
-        BoundingBox bounds = _line.BoundingBox;
-        Bounds = RectangleF.FromSides((float)bounds.Min.X, (float)bounds.Min.Y, (float)bounds.Max.X, (float)bounds.Max.Y);
-    }
-
     // --- [GEOMETRY]
-
-    public override RectangleF Bounds { get; }
 
     public override PointF Project(PointF point) => Bounds is { Width: > 0f } or { Height: > 0f } ? _line.ClosestPoint(point.To3d()).ToPointF() : Source;
 

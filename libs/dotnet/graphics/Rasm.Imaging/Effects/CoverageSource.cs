@@ -13,6 +13,8 @@ using UnitsNet;
 
 namespace Rasm.Imaging.Effects;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public closed record CoverageSource {
     private static readonly PixelExtent s_skyProfile = PixelExtent.Validated(4, 1).ThrowIfFail();
 

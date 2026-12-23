@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Rasm.Skia.Tests.Editing;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class KeyTests {
     public static TheoryData<Key, Key> Neighbors

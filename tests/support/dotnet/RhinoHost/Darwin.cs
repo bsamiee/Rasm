@@ -12,6 +12,8 @@ using RhinoInside;
 
 namespace Rasm.RhinoCommon.Host;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static partial class RhinoPlatform {
     private static readonly Atom<Option<string>> s_alertLog = Atom(Option<string>.None);
 

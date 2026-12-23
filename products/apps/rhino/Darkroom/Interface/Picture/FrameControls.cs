@@ -13,6 +13,8 @@ using Rhino;
 
 namespace Darkroom.Interface.Picture;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class FrameControls {
     internal static Seq<Row<DarkroomState>> Rows(DarkroomState room, PictureTool.Frame frame, Snapshot<DarkroomState> state) {
         CultureInfo culture = state.Format.Culture;

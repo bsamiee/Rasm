@@ -6,6 +6,8 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.CSharp.Reflection;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class DeclaredSignatureRule() : CompilationStartAnalyzer(Descriptors.DeclaredSignature) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {

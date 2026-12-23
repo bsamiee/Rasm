@@ -10,7 +10,7 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.UI.Views;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<OptionsDialogPage.PageType>(SkipIComparable = true, SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class PageDialog {
@@ -28,12 +28,7 @@ public sealed partial class PageDialog {
             .Bind(word => new Macro(Command, [new MacroStep.Literal(new ScriptValue.Named(word.English))]).Run(doc));
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
-
-    // --- [STATE]
-
     private readonly HostView.Page _page;
     private readonly Settlements _held = new();
     private readonly CommitMode _mode;

@@ -16,8 +16,6 @@ public enum CompareOp {
     EndsWith,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed record Filter<T> where T : class {
     public sealed record All(Seq<Filter<T>> Terms) : Filter<T>;
 

@@ -6,7 +6,7 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.PlugIns;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DigitizerDefinition {
     public required PlugInDefinition PlugIn { get; init; }
@@ -23,8 +23,6 @@ public sealed record DigitizerSample(Either<Point3d, Ray3d> At, MouseButton Butt
             Right: ray => IO.lift(Fault.Unless(ray.Position.IsValid && ray.Direction.IsValid && !ray.Direction.IsZero, RhinoReason.Invalid, ray))
                 >> IO.lift(() => host.SendRay(ray, Button, Shift, Control)).OnMainThread);
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class DigitizerBody {
     private readonly Ref<Option<Owned<Unit>>> _device = Ref(Option<Owned<Unit>>.None);

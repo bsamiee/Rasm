@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis;
 
 namespace Taraz;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 internal static partial class Descriptors {
     internal const string Fixable = nameof(Fixable);

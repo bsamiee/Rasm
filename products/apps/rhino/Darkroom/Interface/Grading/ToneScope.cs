@@ -25,7 +25,7 @@ using Wacton.Unicolour;
 
 namespace Darkroom.Interface.Grading;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<int>]
 internal sealed partial class WaveformSignal {
@@ -46,6 +46,8 @@ internal sealed record WaveformCell(Key Key, int Index, WaveformSignal Signal, F
     public Seq<UnitRect> Footprints { get; init; }
     public bool FromPicture { get; init; }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ToneScope {
     private static readonly Key s_picture = new Key.Named(nameof(LevelsReading.PictureHistogram));
@@ -110,6 +112,8 @@ internal static class ToneScope {
         Lengths = [(StyleLength.Stroke, new Metric.Stems(width))],
     };
 
+    // --- [ROWS]
+
     internal static Seq<Row<DarkroomState>> Rows(DarkroomState room, SKSize size)
         => [
             Row.Choose<DarkroomState, (ScopeKind Kind, WaveformSignal Signal)>(DarkroomWords.Write(LocalText.Culture, "Strip.Scope"), static _ => s_modes,
@@ -145,6 +149,17 @@ internal static class ToneScope {
             Behavior = Behavior.None with { Help = new View.Text(DarkroomWords.Write(culture, "Levels.ClippingHint")) },
         };
     }
+
+    internal static View Status(PictureReading picture, CultureInfo culture)
+        => Status(culture, picture.Frame.IsNone ? "Levels.NoPicture" : picture.LevelsPending ? "Levels.Waiting" : "Levels.Unavailable");
+
+    internal static View Status(CultureInfo culture, string key)
+        => new View.Flex(PhysicalAxis.Horizontal, new View.Text(DarkroomWords.Write(culture, key)) {
+            Role = TypeRole.Note, MaxLines = 2,
+            Spoken = Accessible.Derived with { Role = AccessRole.Status, Live = AccessLive.Polite },
+        }) { Align = UnitPoint.Center };
+
+    // --- [CHARTS]
 
     internal static Scale ExposureScale(Domain<float> domain)
         => (domain is Domain<float>.Measured measured ? measured.Scale : CoverageControls.LightStops) with {
@@ -273,15 +288,6 @@ internal static class ToneScope {
         };
     }
 
-    internal static View Status(PictureReading picture, CultureInfo culture)
-        => Status(culture, picture.Frame.IsNone ? "Levels.NoPicture" : picture.LevelsPending ? "Levels.Waiting" : "Levels.Unavailable");
-
-    internal static View Status(CultureInfo culture, string key)
-        => new View.Flex(PhysicalAxis.Horizontal, new View.Text(DarkroomWords.Write(culture, key)) {
-            Role = TypeRole.Note, MaxLines = 2,
-            Spoken = Accessible.Derived with { Role = AccessRole.Status, Live = AccessLive.Polite },
-        }) { Align = UnitPoint.Center };
-
     private static Chart FieldChart(DarkroomState room, LevelsReading levels, Rasm.Imaging.Pixels.Scope scope, Figure.Field plot, QuantityFormat format) {
         Notation signed = new Notation.Number { Signed = true };
         Notation chroma = new Notation.Number(2);
@@ -357,6 +363,8 @@ internal static class ToneScope {
         }
     }
 
+    // --- [WAVEFORMS]
+
     internal static Option<WaveformCell> WaveformAt(LevelsReading levels, WaveformSignal signal, UnitPoint at, bool includeFootprints = true)
         => WaveformInput(levels, signal).Bind(held => {
             Vector2 pixel = at.Vector * new Vector2(held.Cells.Cells.Width, held.Cells.Cells.Height);
@@ -400,6 +408,8 @@ internal static class ToneScope {
 
         static Fraction Share(int at, int length) => Fraction.Clamped((float)((double)at / length));
     }
+
+    // --- [MARKS]
 
     private static Seq<Pinned> Targets(Rasm.Imaging.Pixels.Scope.Vectorscope scope, PlotPlane.Cartesian plane) {
         const float ReferenceSignal = 0.75f;

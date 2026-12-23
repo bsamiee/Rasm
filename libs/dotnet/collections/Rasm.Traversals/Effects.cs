@@ -5,9 +5,6 @@ namespace Rasm.Traversals;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static partial class Effects {
-
-    // --- [ENUMERATION]
-
     extension<TItem>(IEnumerable<TItem> items) {
         public IO<TState> FoldWhileM<TState>(TState initial, Func<TState, TItem, K<IO, Next<TState, TState>>> step)
             => IO.liftVAsync(scope => {
@@ -52,8 +49,6 @@ public static partial class Effects {
                     .Catch(error => IO.pure(Some(errors.Fold(error, static (latest, prior) => prior + latest)))).As())
                 .Bind(static errors => errors.Match(Some: IO.fail<Unit>, None: static () => unitIO));
     }
-
-    // --- [ASYNC_ENUMERATION]
 
     extension<TItem>(IAsyncEnumerable<TItem> items) {
         public IO<TResult> FoldWhileM<TState, TResult>(

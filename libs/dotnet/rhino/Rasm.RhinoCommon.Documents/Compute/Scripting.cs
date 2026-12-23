@@ -3,12 +3,9 @@ using System.Text.Json;
 
 namespace Rasm.RhinoCommon.Documents.Compute;
 
-// --- [MODELS] ----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ScriptEvaluationRequest {
-    private ScriptEvaluationRequest(ScriptLanguage language, string script, Map<string, JsonElement> inputs, Seq<string> outputs, Option<int> dataVersion)
-        => (Language, Script, Inputs, Outputs, DataVersion) = (language, script, inputs, outputs, dataVersion);
-
     public ScriptLanguage Language { get; }
 
     public string Script { get; }
@@ -18,6 +15,9 @@ public sealed record ScriptEvaluationRequest {
     public Seq<string> Outputs { get; }
 
     public Option<int> DataVersion { get; }
+
+    private ScriptEvaluationRequest(ScriptLanguage language, string script, Map<string, JsonElement> inputs, Seq<string> outputs, Option<int> dataVersion)
+        => (Language, Script, Inputs, Outputs, DataVersion) = (language, script, inputs, outputs, dataVersion);
 
     public static Fin<ScriptEvaluationRequest> From(
         ScriptLanguage language, string script, Map<string, JsonElement> inputs = default, Seq<string> outputs = default, Option<int> dataVersion = default)

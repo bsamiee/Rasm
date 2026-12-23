@@ -23,7 +23,7 @@ using SkiaSharp;
 
 namespace Arches.Viewport.Inspection;
 
-// --- [DRAWING] -------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, DetailViewport Screen, Seq<SKRect> Occupied,
     Seq<(Point2d From, Point2d To)> Leaders = default) {
@@ -33,6 +33,8 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Detai
     private double Short => int.Min(Screen.Port.Width, Screen.Port.Height) / Screen.Dpi;
     private Point2d Client(Point3d point) => Screen.Project(point).IfNone(Point2d.Unset);
     private double Radius => double.Clamp(0.16d * Short, 49d, 114d);
+
+    // --- [DRAWING]
 
     private static DetailMark.Grid Grid(DocumentUnits units, double scale, Point2d origin)
         => new(Graduation.Linear(units, 18d / scale).Step * scale, GuideDrawing.Faded(GuideDrawing.Ink, 0.11d), 0.8d) { Origin = origin };

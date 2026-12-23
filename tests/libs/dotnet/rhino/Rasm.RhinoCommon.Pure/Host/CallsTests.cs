@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Host;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class CallsTests {
     [Fact]

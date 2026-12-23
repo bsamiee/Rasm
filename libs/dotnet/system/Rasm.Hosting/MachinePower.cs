@@ -15,8 +15,6 @@ public enum AwakeScope {
     Display,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record PowerReason : DomainType<PowerReason, string> {
     private const int MaxLength = 128;
 
@@ -40,11 +38,11 @@ public sealed record PowerReason : DomainType<PowerReason, string> {
 }
 
 public closed partial record MachinePower {
-    private static readonly NodaTime.Duration s_maxTimer = NodaTime.Duration.FromMilliseconds(uint.MaxValue - 1);
-
     public sealed record Sleep : MachinePower;
 
     public sealed record ShutDown(NodaTime.Duration Delay) : MachinePower;
+
+    private static readonly NodaTime.Duration s_maxTimer = NodaTime.Duration.FromMilliseconds(uint.MaxValue - 1);
 
     // --- [ACTIONS]
 
@@ -193,7 +191,7 @@ public closed partial record MachinePower {
         await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
-    // --- [IOKIT]
+    // --- [DARWIN]
 
     [SupportedOSPlatform("macos")]
     private sealed class CoreFoundationString : SafeHandle {

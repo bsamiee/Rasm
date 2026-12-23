@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Drawings;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SilhouetteCurvesTests {
     [Theory]

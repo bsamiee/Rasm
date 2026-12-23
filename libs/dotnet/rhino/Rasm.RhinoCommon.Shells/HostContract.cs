@@ -4,69 +4,7 @@ using Microsoft.CodeAnalysis.CSharp;
 
 namespace Rasm.RhinoCommon.Shells;
 
-// --- [SPELLING] ------------------------------------------------------------------------
-
-internal static class Spelling {
-    private static readonly SymbolDisplayFormat s_type = SymbolDisplayFormat.FullyQualifiedFormat
-        .WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted)
-        .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
-
-    internal static SymbolDisplayFormat Signature { get; } = s_type
-        .WithMemberOptions(SymbolDisplayMemberOptions.IncludeType | SymbolDisplayMemberOptions.IncludeParameters | SymbolDisplayMemberOptions.IncludeRef)
-        .WithParameterOptions(SymbolDisplayParameterOptions.IncludeType | SymbolDisplayParameterOptions.IncludeName | SymbolDisplayParameterOptions.IncludeParamsRefOut);
-
-    private static readonly SymbolDisplayFormat s_described = Signature
-        .AddMemberOptions(SymbolDisplayMemberOptions.IncludeContainingType)
-        .WithGenericsOptions(SymbolDisplayGenericsOptions.IncludeTypeParameters | SymbolDisplayGenericsOptions.IncludeTypeConstraints);
-
-    internal static string Name(ISymbol symbol) => symbol.ToDisplayString(s_type);
-
-    internal static string Described(ISymbol symbol) => symbol.ToDisplayString(s_described);
-
-    internal static string Listed(IEnumerable<ISymbol> symbols) => string.Join("; ", symbols.Select(Described).OrderBy(static text => text, StringComparer.Ordinal));
-
-    internal static string Identifier(string name)
-        => SyntaxFacts.GetKeywordKind(name) is SyntaxKind.None && SyntaxFacts.GetContextualKeywordKind(name) is SyntaxKind.None ? name : $"@{name}";
-
-    internal static string Unique(Func<string, bool> taken, string preferred) => taken(preferred) ? Unique(taken, $"_{preferred}") : preferred;
-
-    internal static string Call(IMethodSymbol method)
-        => $"{Name(method.ContainingType)}.{Identifier(method.Name)}<{Name(method.TypeArguments[0])}>";
-
-    internal static bool IsTypeRepresentable(ITypeSymbol type)
-        => type switch {
-            IPointerTypeSymbol or IFunctionPointerTypeSymbol => false,
-            { IsRefLikeType: true } => false,
-            IArrayTypeSymbol array => IsTypeRepresentable(array.ElementType),
-            INamedTypeSymbol named => named.TypeArguments.All(IsTypeRepresentable),
-            _ => true,
-        };
-
-    internal static bool DelegateRepresentable(IMethodSymbol method)
-        => method is { Arity: 0, Parameters.Length: <= 16, ReturnsByRef: false, ReturnsByRefReadonly: false }
-            && (method.ReturnsVoid || IsTypeRepresentable(method.ReturnType))
-            && method.Parameters.All(static parameter => parameter.RefKind is RefKind.None && IsTypeRepresentable(parameter.Type));
-
-    internal static string Delegate(IMethodSymbol method)
-        => (method.ReturnsVoid, Inputs: method.Parameters.Select(static parameter => Name(parameter.Type)).ToImmutableArray()) switch {
-            (true, { IsEmpty: true }) => "System.Action",
-            (true, var inputs) => $"System.Action<{string.Join(", ", inputs)}>",
-            (false, var inputs) => $"System.Func<{string.Join(", ", inputs.Add(Name(method.ReturnType)))}>",
-        };
-
-    internal static bool Same(ITypeSymbol left, ITypeSymbol right) => SymbolEqualityComparer.Default.Equals(left, right);
-
-    internal static bool Accepts(Compilation compilation, ITypeSymbol supplied, ITypeSymbol wanted)
-        => (supplied.SpecialType, wanted.SpecialType) is not (SpecialType.System_Void, _) and not (_, SpecialType.System_Void)
-            && (Same(supplied, wanted) || compilation.ClassifyCommonConversion(supplied, wanted) is { IsImplicit: true, IsReference: true });
-
-    internal static IEnumerable<ITypeSymbol> Bases(ITypeSymbol? type) => type is null ? [] : Bases(type.BaseType).Prepend(type);
-
-    internal static ImmutableArray<T> Best<T, TRank>(IEnumerable<T> items, Func<T, TRank> rank)
-        => [.. items.GroupBy(rank).OrderByDescending(static group => group.Key).FirstOrDefault() ?? Enumerable.Empty<T>()];
-}
-
-// --- [BOUNDARY] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Boundary(IAssemblySymbol Bind, ImmutableHashSet<string> Closure) {
     internal static Boundary Of(Compilation compilation, ITypeSymbol host, IAssemblySymbol bind)
@@ -105,8 +43,6 @@ internal sealed record Boundary(IAssemblySymbol Bind, ImmutableHashSet<string> C
         };
     }
 }
-
-// --- [CALLBACKS] -----------------------------------------------------------------------
 
 internal sealed record Callback(
     string Member,
@@ -161,8 +97,6 @@ internal sealed record Callback(
         };
     }
 }
-
-// --- [SURFACE] -------------------------------------------------------------------------
 
 internal sealed record HostSurface(
     Compilation Compilation,
@@ -415,4 +349,66 @@ internal sealed record HostSurface(
             IEventSymbol { OverriddenEvent: { } overridden } => Root(overridden),
             _ => member,
         };
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class Spelling {
+    private static readonly SymbolDisplayFormat s_type = SymbolDisplayFormat.FullyQualifiedFormat
+        .WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted)
+        .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+
+    internal static SymbolDisplayFormat Signature { get; } = s_type
+        .WithMemberOptions(SymbolDisplayMemberOptions.IncludeType | SymbolDisplayMemberOptions.IncludeParameters | SymbolDisplayMemberOptions.IncludeRef)
+        .WithParameterOptions(SymbolDisplayParameterOptions.IncludeType | SymbolDisplayParameterOptions.IncludeName | SymbolDisplayParameterOptions.IncludeParamsRefOut);
+
+    private static readonly SymbolDisplayFormat s_described = Signature
+        .AddMemberOptions(SymbolDisplayMemberOptions.IncludeContainingType)
+        .WithGenericsOptions(SymbolDisplayGenericsOptions.IncludeTypeParameters | SymbolDisplayGenericsOptions.IncludeTypeConstraints);
+
+    internal static string Name(ISymbol symbol) => symbol.ToDisplayString(s_type);
+
+    internal static string Described(ISymbol symbol) => symbol.ToDisplayString(s_described);
+
+    internal static string Listed(IEnumerable<ISymbol> symbols) => string.Join("; ", symbols.Select(Described).OrderBy(static text => text, StringComparer.Ordinal));
+
+    internal static string Identifier(string name)
+        => SyntaxFacts.GetKeywordKind(name) is SyntaxKind.None && SyntaxFacts.GetContextualKeywordKind(name) is SyntaxKind.None ? name : $"@{name}";
+
+    internal static string Unique(Func<string, bool> taken, string preferred) => taken(preferred) ? Unique(taken, $"_{preferred}") : preferred;
+
+    internal static string Call(IMethodSymbol method)
+        => $"{Name(method.ContainingType)}.{Identifier(method.Name)}<{Name(method.TypeArguments[0])}>";
+
+    internal static bool IsTypeRepresentable(ITypeSymbol type)
+        => type switch {
+            IPointerTypeSymbol or IFunctionPointerTypeSymbol => false,
+            { IsRefLikeType: true } => false,
+            IArrayTypeSymbol array => IsTypeRepresentable(array.ElementType),
+            INamedTypeSymbol named => named.TypeArguments.All(IsTypeRepresentable),
+            _ => true,
+        };
+
+    internal static bool DelegateRepresentable(IMethodSymbol method)
+        => method is { Arity: 0, Parameters.Length: <= 16, ReturnsByRef: false, ReturnsByRefReadonly: false }
+            && (method.ReturnsVoid || IsTypeRepresentable(method.ReturnType))
+            && method.Parameters.All(static parameter => parameter.RefKind is RefKind.None && IsTypeRepresentable(parameter.Type));
+
+    internal static string Delegate(IMethodSymbol method)
+        => (method.ReturnsVoid, Inputs: method.Parameters.Select(static parameter => Name(parameter.Type)).ToImmutableArray()) switch {
+            (true, { IsEmpty: true }) => "System.Action",
+            (true, var inputs) => $"System.Action<{string.Join(", ", inputs)}>",
+            (false, var inputs) => $"System.Func<{string.Join(", ", inputs.Add(Name(method.ReturnType)))}>",
+        };
+
+    internal static bool Same(ITypeSymbol left, ITypeSymbol right) => SymbolEqualityComparer.Default.Equals(left, right);
+
+    internal static bool Accepts(Compilation compilation, ITypeSymbol supplied, ITypeSymbol wanted)
+        => (supplied.SpecialType, wanted.SpecialType) is not (SpecialType.System_Void, _) and not (_, SpecialType.System_Void)
+            && (Same(supplied, wanted) || compilation.ClassifyCommonConversion(supplied, wanted) is { IsImplicit: true, IsReference: true });
+
+    internal static IEnumerable<ITypeSymbol> Bases(ITypeSymbol? type) => type is null ? [] : Bases(type.BaseType).Prepend(type);
+
+    internal static ImmutableArray<T> Best<T, TRank>(IEnumerable<T> items, Func<T, TRank> rank)
+        => [.. items.GroupBy(rank).OrderByDescending(static group => group.Key).FirstOrDefault() ?? Enumerable.Empty<T>()];
 }

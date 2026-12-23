@@ -18,6 +18,8 @@ using Xunit;
 
 namespace Darkroom.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class OutputTests(Fixtures fixtures) {
     [Fact]
     public void ChangingEncoderKeepsCompatiblePrecisionAndAlphaAndFallsBackToTheEncodersOwnDepth() {

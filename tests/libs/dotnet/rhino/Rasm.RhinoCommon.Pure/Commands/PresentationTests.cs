@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Commands;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class PresentationTests {
     [Fact]

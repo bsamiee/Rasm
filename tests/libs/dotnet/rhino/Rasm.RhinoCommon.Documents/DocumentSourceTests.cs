@@ -11,7 +11,7 @@ using Xunit.Sdk;
 
 namespace Rasm.RhinoCommon.Documents.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class DocumentSourceTests(Fixtures fixtures) {
 

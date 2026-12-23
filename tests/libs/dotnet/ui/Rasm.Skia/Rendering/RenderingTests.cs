@@ -17,7 +17,7 @@ using Xunit;
 
 namespace Rasm.Skia.Tests.Rendering;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class RenderingTests(RasterFixture raster) {
 
@@ -82,7 +82,7 @@ public sealed class RenderingTests(RasterFixture raster) {
         Assert.InRange(double.Abs(acceleration + 2d * damping * rate * velocity + rate * rate * (at - 1d)), 0d, 0.4d);
     }
 
-    // --- [CLIPPING]
+    // --- [PAINTING]
 
     [Theory]
     [InlineData(1)]
@@ -102,8 +102,6 @@ public sealed class RenderingTests(RasterFixture raster) {
         Assert.Equal(byte.MinValue, pixels.GetPixelColor(3 * scale, 3 * scale).Alpha);
         Assert.Equal(byte.MinValue, pixels.GetPixelColor(92 * scale, 44 * scale).Alpha);
     }
-
-    // --- [ORIENTATION]
 
     public static TheoryData<SKEncodedOrigin, int, int, SKColor, SKColor, SKColor, SKColor> Orientations
         => new() {
@@ -154,8 +152,6 @@ public sealed class RenderingTests(RasterFixture raster) {
             });
     }
 
-    // --- [DAMAGE]
-
     [Fact]
     public void DamageRedrawLeavesPixelsOutsideItsRectangleUntouched() {
         SKImageInfo info = raster.Format.WithSize(new SKSizeI(64, 40));
@@ -174,6 +170,43 @@ public sealed class RenderingTests(RasterFixture raster) {
         Assert.Equal(SKColors.Red, pixels.GetPixelColor(28, 13));
         Assert.Equal(SKColors.Blue, pixels.GetPixelColor(17, 13));
         Assert.Equal(SKColors.Blue, pixels.GetPixelColor(28, 25));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void ABackdropAppliesFiltersOnlyToThePictureItCanSample(bool hasBehind, bool partial) {
+        SKRect bounds = SKRect.Create(128f, 96f);
+        SKImageInfo info = raster.Format.WithSize(SKRectI.Round(bounds).Size);
+        ViewStyle frosted = ViewStyle.Unpainted with {
+            Backdrop = Some<Backdrop>(new Backdrop.Blur(Gap.Cell) { Filters = [Filter.Css.Validated(FilterFunction.Invert, 1f).ThrowIfFail()] }),
+        };
+        View view = new View.Layers { Style = RasterFixture.Styled(frosted) }.Grown();
+        Composition composition = raster.Composed(view, bounds);
+        using SKImage drawn = hasBehind
+            ? Snapshots.Draw(info, canvas => {
+                using SKImage behind = Snapshots.Draw(info, static background => background.Clear(SKColors.Cyan));
+                using Painter painter = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
+                SKRect coverage = partial ? SKRect.Inflate(bounds, -24f, 0f) : bounds;
+                _ = painter.Draw(canvas, Assert.Single(composition.Panes).Painting, [], Some((behind, coverage))).Run();
+            })
+            : composition.Image(info, 1f).Run();
+        using SKPixmap pixels = drawn.PeekPixels();
+
+        Assert.Equal(hasBehind ? SKColors.Red : SKColors.White, pixels.GetPixelColor(64, 48));
+        Assert.Equal(hasBehind && !partial ? SKColors.Red : SKColors.White, pixels.GetPixelColor(12, 48));
+    }
+
+    [Fact]
+    public void TwoFillsOfTheSameHalfOpaqueArtAccumulateThreeQuartersCoverage() {
+        using SKData svg = SKData.CreateCopy("<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><rect width='32' height='32' fill='red' fill-opacity='.5'/></svg>"u8);
+        Material.Art fill = new(new Icon.Art(nameof(fill), svg));
+        View box = new View.Layers { Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Material>(fill, fill) }) }.Grown();
+        using SKImage image = raster.Composed(box, SKRect.Create(32f, 32f)).Image(raster.Format, 1f).Run();
+        using SKPixmap pixels = image.PeekPixels();
+
+        Assert.InRange(pixels.GetPixelColor(16, 16).Alpha, (byte)190, (byte)192);
     }
 
     // --- [CAPTURE]
@@ -277,34 +310,6 @@ public sealed class RenderingTests(RasterFixture raster) {
         Assert.Equal(SKColorType.RgbaF16, image.ColorType);
         static float Encoded(float linear) => 1.055f * float.Pow(linear, 1f / 2.4f) - 0.055f;
         Expect.Close(new Vector4(Encoded(2f), Encoded(0.25f), Encoded(0.5f), 1f), new Vector4(shown.Red, shown.Green, shown.Blue, shown.Alpha), 0.004d);
-    }
-
-    // --- [COMPOSITING]
-
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public void ABackdropAppliesFiltersOnlyToThePictureItCanSample(bool hasBehind, bool partial) {
-        SKRect bounds = SKRect.Create(128f, 96f);
-        SKImageInfo info = raster.Format.WithSize(SKRectI.Round(bounds).Size);
-        ViewStyle frosted = ViewStyle.Unpainted with {
-            Backdrop = Some<Backdrop>(new Backdrop.Blur(Gap.Cell) { Filters = [Filter.Css.Validated(FilterFunction.Invert, 1f).ThrowIfFail()] }),
-        };
-        View view = new View.Layers { Style = RasterFixture.Styled(frosted) }.Grown();
-        Composition composition = raster.Composed(view, bounds);
-        using SKImage drawn = hasBehind
-            ? Snapshots.Draw(info, canvas => {
-                using SKImage behind = Snapshots.Draw(info, static background => background.Clear(SKColors.Cyan));
-                using Painter painter = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
-                SKRect coverage = partial ? SKRect.Inflate(bounds, -24f, 0f) : bounds;
-                _ = painter.Draw(canvas, Assert.Single(composition.Panes).Painting, [], Some((behind, coverage))).Run();
-            })
-            : composition.Image(info, 1f).Run();
-        using SKPixmap pixels = drawn.PeekPixels();
-
-        Assert.Equal(hasBehind ? SKColors.Red : SKColors.White, pixels.GetPixelColor(64, 48));
-        Assert.Equal(hasBehind && !partial ? SKColors.Red : SKColors.White, pixels.GetPixelColor(12, 48));
     }
 
     // --- [FIELDS]
@@ -418,18 +423,5 @@ public sealed class RenderingTests(RasterFixture raster) {
         picture.Dispose();
         Assert.Equal(1, Volatile.Read(ref releases));
         Assert.True(picture.Retain().IsNone);
-    }
-
-    // --- [COVERAGE]
-
-    [Fact]
-    public void TwoFillsOfTheSameHalfOpaqueArtAccumulateThreeQuartersCoverage() {
-        using SKData svg = SKData.CreateCopy("<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><rect width='32' height='32' fill='red' fill-opacity='.5'/></svg>"u8);
-        Material.Art fill = new(new Icon.Art(nameof(fill), svg));
-        View box = new View.Layers { Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Material>(fill, fill) }) }.Grown();
-        using SKImage image = raster.Composed(box, SKRect.Create(32f, 32f)).Image(raster.Format, 1f).Run();
-        using SKPixmap pixels = image.PeekPixels();
-
-        Assert.InRange(pixels.GetPixelColor(16, 16).Alpha, (byte)190, (byte)192);
     }
 }

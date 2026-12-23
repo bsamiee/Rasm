@@ -13,7 +13,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Meshes;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<int>]
 public sealed partial class QuadSplit {
@@ -384,7 +384,7 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
 
     public sealed record Partition(int Vertices, int Triangles) : MeshEdit;
 
-    // --- [STEPS]
+    // --- [APPLICATION]
 
     public override unsafe Step<Mesh> Stepped(Conditions conditions)
         => this switch {
@@ -504,8 +504,6 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
     private static Step<Mesh> Counted(Func<Mesh, long> change) => Step.Count(change, static count => count >= 0);
 
     private static bool[] Mask(int count, Seq<int> held) => [.. Enumerable.Range(0, count).Select(toHashSet(held).Contains)];
-
-    // --- [NATIVE]
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "RHC_RhinoUnWeldMeshVertexes")]
     private static extern bool UnweldTopologyVertices([UnsafeAccessorType("UnsafeNativeMethods, RhinoCommon")] object? owner, nint mesh, int count, int[] vertices, bool modifyNormals);

@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.ViewLifetime;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class BorrowedMemoryEscapeTests : CSharpRuleTest<BorrowedMemoryEscapeRule> {
     [Fact]
     public Task ReportsViewsReturnedFromUsingScopesAndThroughAliases()

@@ -8,6 +8,8 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Viewport.Cameras;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public enum CameraLoop { Once, Repeat, PingPong }
 
 public sealed record CameraPlaybackOptions(double FramesPerSecond) {
@@ -17,6 +19,8 @@ public sealed record CameraPlaybackOptions(double FramesPerSecond) {
 
     public int StartFrame { get; init; }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class CameraPlayer {
     private const double MaximumFrameRate = (double)TimeSpan.TicksPerSecond / TimeSpan.TicksPerMillisecond;

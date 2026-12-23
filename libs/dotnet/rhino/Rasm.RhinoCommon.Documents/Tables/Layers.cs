@@ -16,7 +16,7 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Documents.Tables;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PlotWeight {
     private readonly double _millimeters;
@@ -89,108 +89,12 @@ public closed record LinetypeRef {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class LayerSteps {
-    public static Step<Layer> Color(Color color)
-        => Step.Set<Layer, Color>(static row => row.Color, static (row, value) => row.Color = value, color);
-
-    public static Step<Layer> PlotColor(Option<Color> color)
-        => Step.Write<Layer>(row => IO.lift(() => color.Match(
-            Some: value => { row.PlotColor = value; },
-            None: row.DeletePlotColor)));
-
-    public static Step<Layer> PlotWeight(PlotWeight weight)
-        => Step.Set<Layer, double>(static row => row.PlotWeight, static (row, value) => row.PlotWeight = value, weight.ToHost());
-
-    public static Step<Layer> Linetype(RhinoDoc doc, LinetypeRef linetype)
-        => Step.Write<Layer>(row => linetype.Resolve(doc).Bind(index => IO.lift(() => { row.LinetypeIndex = index; })));
-
-    public static Step<Layer> Material(RhinoDoc doc, Option<Guid> renderMaterialId)
-        => Step.Write<Layer>(row => renderMaterialId.Match(
-            Some: id => IO.lift(() => Conversions.Required(doc.RenderMaterials.Find(id), subject: id).Map(material => {
-                row.RenderMaterial = material;
-                return unit;
-            })),
-            None: () => IO.lift(() => {
-                row.RenderMaterial = null;
-                row.RenderMaterialIndex = -1;
-            })));
-
-    public static Step<Layer> MaterialIndex(Option<int> index)
-        => Step.Write<Layer>(row => IO.lift(() => index.Match(
-            Some: value => Fault.Unless(value >= -1, RhinoReason.OutOfRange, value).Map(_ => {
-                row.RenderMaterialIndex = value;
-                return unit;
-            }),
-            None: () => {
-                row.RenderMaterialIndex = -1;
-                return unit;
-            })));
-
-    public static Step<Layer> SectionStyle(RhinoDoc doc, Option<ComponentRef<SectionStyle>> reference)
-        => Step.Write<Layer>(row => reference.Match(
-            Some: address => SectionStyles.Table.Find(doc, address).Bind(style => IO.lift(() => {
-                row.RemoveCustomSectionStyle();
-                row.SectionStyleIndex = style.Index;
-            })),
-            None: () => IO.lift(() => {
-                row.RemoveCustomSectionStyle();
-                row.SectionStyleIndex = RhinoMath.UnsetIntIndex;
-            })));
-
-    public static Step<Layer> CustomSectionStyle(SectionStyle style)
-        => Step.Write<Layer>(row => IO.lift(() => {
-            row.SectionStyleIndex = RhinoMath.UnsetIntIndex;
-            row.SetCustomSectionStyle(style);
-        }));
-
-    public static Step<Layer> Description(string description)
-        => Step.Set<Layer, string>(static row => Conversions.Unset(Optional(row.Description)), static (row, value) => row.Description = value, description);
-
-    public static Step<Layer> Visible(bool visible, bool persistent = false)
-        => Step.Write<Layer>(row => IO.lift(() => {
-            row.IsVisible = visible;
-            if (persistent) row.SetPersistentVisibility(visible);
-        }));
-
-    public static Step<Layer> ModelVisible(Option<bool> visible, Option<bool> persistent = default)
-        => Step.Write<Layer>(row => IO.lift(() => {
-            visible.Match(Some: value => { row.ModelIsVisible = value; }, None: row.DeleteModelVisible);
-            persistent.Match(Some: value => { row.ModelPersistentVisibility = value; }, None: row.UnsetModelPersistentVisibility);
-        }));
-
-    public static Step<Layer> Locked(bool locked, bool persistent = false)
-        => Step.Write<Layer>(row => IO.lift(() => {
-            row.IsLocked = locked;
-            if (persistent) row.SetPersistentLocking(locked);
-        }));
-
-    public static Step<Layer> Expanded(bool expanded)
-        => Step.Set<Layer, bool>(static row => row.IsExpanded, static (row, value) => row.IsExpanded = value, expanded);
-
-    public static Step<Layer> VisibleInNewDetails(bool visible)
-        => Step.Set<Layer, bool>(static row => row.PerViewportIsVisibleInNewDetails, static (row, value) => row.PerViewportIsVisibleInNewDetails = value, visible);
-
-    public static Step<Layer> InViewport(Guid viewport, LayerViewportOverride style)
-        => Step.Write<Layer>(row => IO.lift(() => Fault.Unless(viewport != Guid.Empty, RhinoReason.Invalid, viewport).Map(_ => {
-            style.Apply(row, viewport);
-            return unit;
-        })));
-
-    public static Step<Layer> ClearViewport(Option<Guid> viewport = default)
-        => Step.Write<Layer>(row => IO.lift(() => row.DeletePerViewportSettings(Conversions.Unset(viewport))));
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class Layers : CurrentTable<Layer> {
-
-    // --- [ROWS]
-
     private Layers() { }
 
     public static Layers Table { get; } = new();
+
+    // --- [ROWS]
 
     public override IEqualityComparer<string> Names => StringComparer.OrdinalIgnoreCase;
 
@@ -312,7 +216,7 @@ public sealed class Layers : CurrentTable<Layer> {
 
     private static bool Holds(Layer layer, Layer candidate) => layer.Id == candidate.Id || layer.IsParentOf(candidate);
 
-    // --- [MERGE]
+    // --- [MIGRATION]
 
     public static IO<Unit> Merge(RhinoDoc doc, ComponentRef<Layer> source, ComponentRef<Layer> target)
         => Commits.Commit(doc, nameof(Merge),
@@ -381,4 +285,97 @@ public sealed class Layers : CurrentTable<Layer> {
                 }
                 : [],
             Some(ObjectModes.Ignored)).Map(unit);
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class LayerSteps {
+    public static Step<Layer> Color(Color color)
+        => Step.Set<Layer, Color>(static row => row.Color, static (row, value) => row.Color = value, color);
+
+    public static Step<Layer> PlotColor(Option<Color> color)
+        => Step.Write<Layer>(row => IO.lift(() => color.Match(
+            Some: value => { row.PlotColor = value; },
+            None: row.DeletePlotColor)));
+
+    public static Step<Layer> PlotWeight(PlotWeight weight)
+        => Step.Set<Layer, double>(static row => row.PlotWeight, static (row, value) => row.PlotWeight = value, weight.ToHost());
+
+    public static Step<Layer> Linetype(RhinoDoc doc, LinetypeRef linetype)
+        => Step.Write<Layer>(row => linetype.Resolve(doc).Bind(index => IO.lift(() => { row.LinetypeIndex = index; })));
+
+    public static Step<Layer> Material(RhinoDoc doc, Option<Guid> renderMaterialId)
+        => Step.Write<Layer>(row => renderMaterialId.Match(
+            Some: id => IO.lift(() => Conversions.Required(doc.RenderMaterials.Find(id), subject: id).Map(material => {
+                row.RenderMaterial = material;
+                return unit;
+            })),
+            None: () => IO.lift(() => {
+                row.RenderMaterial = null;
+                row.RenderMaterialIndex = -1;
+            })));
+
+    public static Step<Layer> MaterialIndex(Option<int> index)
+        => Step.Write<Layer>(row => IO.lift(() => index.Match(
+            Some: value => Fault.Unless(value >= -1, RhinoReason.OutOfRange, value).Map(_ => {
+                row.RenderMaterialIndex = value;
+                return unit;
+            }),
+            None: () => {
+                row.RenderMaterialIndex = -1;
+                return unit;
+            })));
+
+    public static Step<Layer> SectionStyle(RhinoDoc doc, Option<ComponentRef<SectionStyle>> reference)
+        => Step.Write<Layer>(row => reference.Match(
+            Some: address => SectionStyles.Table.Find(doc, address).Bind(style => IO.lift(() => {
+                row.RemoveCustomSectionStyle();
+                row.SectionStyleIndex = style.Index;
+            })),
+            None: () => IO.lift(() => {
+                row.RemoveCustomSectionStyle();
+                row.SectionStyleIndex = RhinoMath.UnsetIntIndex;
+            })));
+
+    public static Step<Layer> CustomSectionStyle(SectionStyle style)
+        => Step.Write<Layer>(row => IO.lift(() => {
+            row.SectionStyleIndex = RhinoMath.UnsetIntIndex;
+            row.SetCustomSectionStyle(style);
+        }));
+
+    public static Step<Layer> Description(string description)
+        => Step.Set<Layer, string>(static row => Conversions.Unset(Optional(row.Description)), static (row, value) => row.Description = value, description);
+
+    public static Step<Layer> Visible(bool visible, bool persistent = false)
+        => Step.Write<Layer>(row => IO.lift(() => {
+            row.IsVisible = visible;
+            if (persistent) row.SetPersistentVisibility(visible);
+        }));
+
+    public static Step<Layer> ModelVisible(Option<bool> visible, Option<bool> persistent = default)
+        => Step.Write<Layer>(row => IO.lift(() => {
+            visible.Match(Some: value => { row.ModelIsVisible = value; }, None: row.DeleteModelVisible);
+            persistent.Match(Some: value => { row.ModelPersistentVisibility = value; }, None: row.UnsetModelPersistentVisibility);
+        }));
+
+    public static Step<Layer> Locked(bool locked, bool persistent = false)
+        => Step.Write<Layer>(row => IO.lift(() => {
+            row.IsLocked = locked;
+            if (persistent) row.SetPersistentLocking(locked);
+        }));
+
+    public static Step<Layer> Expanded(bool expanded)
+        => Step.Set<Layer, bool>(static row => row.IsExpanded, static (row, value) => row.IsExpanded = value, expanded);
+
+    public static Step<Layer> VisibleInNewDetails(bool visible)
+        => Step.Set<Layer, bool>(static row => row.PerViewportIsVisibleInNewDetails, static (row, value) => row.PerViewportIsVisibleInNewDetails = value, visible);
+
+    public static Step<Layer> InViewport(Guid viewport, LayerViewportOverride style)
+        => Step.Write<Layer>(row => IO.lift(() => Fault.Unless(viewport != Guid.Empty, RhinoReason.Invalid, viewport).Map(_ => {
+            style.Apply(row, viewport);
+            return unit;
+        })));
+
+    public static Step<Layer> ClearViewport(Option<Guid> viewport = default)
+        => Step.Write<Layer>(row => IO.lift(() => row.DeletePerViewportSettings(Conversions.Unset(viewport))));
 }

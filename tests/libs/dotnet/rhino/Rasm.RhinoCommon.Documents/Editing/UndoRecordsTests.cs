@@ -9,9 +9,6 @@ namespace Rasm.RhinoCommon.Documents.Tests.Editing;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class UndoRecordsTests {
-
-    // --- [HISTORY_BOUNDARIES]
-
     [Fact]
     public Task AnUndoBoundaryRewindsExactlyTheRequestedSuffixOfCustomWrites()
         => (from count in Gen.Int[3, 9]
@@ -45,8 +42,6 @@ public sealed class UndoRecordsTests {
         Assert.Equal(placed, kept);
         Assert.True(canUndo);
     }
-
-    // --- [PRUNING]
 
     [Fact]
     public Task PurgingRedoDropsOnlyRevertedEditsAndPreservesTheLastUndo()

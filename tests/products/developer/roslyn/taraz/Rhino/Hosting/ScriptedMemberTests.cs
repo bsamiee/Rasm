@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Hosting;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ScriptedMemberTests : CodeFixVerifier<ScriptedMemberRule, RhinoCodeFix, CSharpCodeFixTest<ScriptedMemberRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task OnlyACompleteCommandInTheScriptArgumentHasAnSdkReplacement()

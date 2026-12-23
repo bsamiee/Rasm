@@ -20,8 +20,12 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests.Effects;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class EffectFamilyTests(Fixtures fixtures) {
     private static readonly CrtDisplay s_darkTube = CrtDisplay.Default with { MaskStrength = 0f, ScanlineDepth = 0f, Collapse = 0f, Curvature = 0f, Glow = None };
+
+    // --- [SIGNALS]
 
     [Fact]
     public void ScanlineCountsStartAtOne() {
@@ -92,6 +96,8 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
         Assert.Equal(-1, Expect.FailedReason(negative, ImagingReason.Range).Subject);
     }
 
+    // --- [LIGHT]
+
     [Fact]
     public void DisabledFlareDoesNotDemandSceneLightsButActiveSunFlareDoes() {
         LensFlare dark = LensFlare.Default with { Source = new FlareSource.Sun(), Hotspot = None, Starburst = None, Bar = None, Ring = None, Ghosts = None };
@@ -133,6 +139,40 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     }
 
     [Fact]
+    public void HeatingABlackbodyIncreasesBlueRelativeToRed() {
+        RampTable glow = new Blackbody(UnitsNet.Temperature.FromKelvins(1800d), UnitsNet.Temperature.FromKelvins(6200d)).Glow(Gamut.StandardRgb).ThrowIfFail();
+
+        Assert.All(glow.Samples.Zip(glow.Samples.Skip(1)), static pair =>
+            Assert.True(pair.First.Z * pair.Second.X <= pair.Second.Z * pair.First.X + 1e-5f));
+    }
+
+    [Fact]
+    public void AnEvenlyWarmGlowIsCenteredOnTheMiredMidpointOfItsEnds() {
+        RampTable glow = new Blackbody(UnitsNet.Temperature.FromKelvins(1800d), UnitsNet.Temperature.FromKelvins(6200d)).Glow(Gamut.StandardRgb).ThrowIfFail();
+        Vector4 middle = glow.Samples[glow.Samples.Length / 2];
+        Chromaticity planck = new Unicolour(Gamut.StandardRgb.Configuration, new Wacton.Unicolour.Temperature(2d / (1d / 1800d + 1d / 6200d))).Chromaticity;
+
+        Expect.Close(planck, new Unicolour(Gamut.StandardRgb.Configuration, ColourSpace.RgbLinear, middle.X, middle.Y, middle.Z).Chromaticity, 1e-4d,
+            static (expected, actual) => double.Hypot(expected.X - actual.X, expected.Y - actual.Y));
+    }
+
+    [Fact]
+    public void LightningAcceptsEveryBranchCountItsEditorOffers() {
+        Property<Lightning, int> branches = Property.Of(static (Lightning state) => state.Branches);
+        const int Most = (1 << ProceduralField.Bolt.Levels) - 1;
+
+        Assert.True(branches.Written(Lightning.Default, Most).ThrowIfFail().Pass(new PixelPass.Frame(), EffectSamples.Context()).IsSucc);
+        _ = Expect.FailedReason(branches.Written(Lightning.Default, Most + 1), SkiaReason.Range);
+    }
+
+    [Fact]
+    public void AnUnphysicalStarSpectrumIsRefusedRatherThanThrown()
+        => _ = Expect.FailedReason((Starfield.Default with { Spectrum = new Blackbody(UnitsNet.Temperature.FromKelvins(0d), UnitsNet.Temperature.FromKelvins(0d)) })
+            .Pass(new PixelPass.Frame(), EffectSamples.Context()), ImagingReason.Range);
+
+    // --- [STYLIZATION]
+
+    [Fact]
     public void LinesOfNoWidthLeaveThePictureUnchanged() {
         EdgeDetect lines = EdgeDetect.Default with { Rendering = new EdgeRendering.Lines { Width = None } };
         PixelPass input = new PixelPass.Frame();
@@ -156,6 +196,27 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
         Assert.True(levels.Written(Posterize.Default, 257).ThrowIfFail().Pass(new PixelPass.Frame(), EffectSamples.Context()).IsSucc);
         _ = Expect.FailedReason(levels.Written(Posterize.Default, 1), SkiaReason.Range);
     }
+
+    [Fact]
+    public void AScatterWithRoomForItsFirstLevelStillRefusesAnOversizedLastLevel() {
+        Scatter scatter = new(ShortSideLength.Create(0.01f), ShortSideLength.Create(0.005f)) { Levels = 4 };
+        Fin<PointScatter> Placed(float growth) => EffectSamples.Context().Scattered(new PixelPass.Frame(), scatter with { Growth = growth }, NoiseSequence.ParticleField, NodaTime.Duration.Zero);
+
+        Assert.True(Placed(1.25f).IsSucc);
+        Assert.Equal((scatter.Size.Value, scatter.Spacing, scatter.Levels, 1f), Expect.FailedReason(Placed(1.3f), ImagingReason.Range).Subject);
+    }
+
+    [Fact]
+    public void CurvatureShapesItsSharpAreaWiderThanTallByItsAspect() {
+        EffectResult.Picture picture = Assert.IsType<EffectResult.Picture>(
+            Assert.Single(new Defocus.Curvature(Aspect: 2f).Pass(new PixelPass.Frame(), EffectSamples.Context()).ThrowIfFail().ToSeq()));
+        ImageFilter.BokehGather gather = Assert.IsType<ImageFilter.BokehGather>(Assert.IsType<PixelPass.Filtered>(picture.Pass).Filter);
+        DistanceField.Ellipse sharp = Assert.IsType<DistanceField.Ellipse>(Assert.IsType<ProceduralField.Focus>(Assert.IsType<PixelPass.Generated>(gather.Radius).Field).Region);
+
+        Assert.Equal(2f, sharp.Half.X / sharp.Half.Y, 1e-6f);
+    }
+
+    // --- [WARPS]
 
     [Fact]
     public async Task AZeroDisplacementDoesNotReadItsImageButAnActiveDisplacementReportsTheMissingFile() {
@@ -215,55 +276,4 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
             Expect.Close(to, new Vector2(projected.X, projected.Y) / projected.W, 0.002d);
         });
     }
-
-    [Fact]
-    public void AScatterWithRoomForItsFirstLevelStillRefusesAnOversizedLastLevel() {
-        Scatter scatter = new(ShortSideLength.Create(0.01f), ShortSideLength.Create(0.005f)) { Levels = 4 };
-        Fin<PointScatter> Placed(float growth) => EffectSamples.Context().Scattered(new PixelPass.Frame(), scatter with { Growth = growth }, NoiseSequence.ParticleField, NodaTime.Duration.Zero);
-
-        Assert.True(Placed(1.25f).IsSucc);
-        Assert.Equal((scatter.Size.Value, scatter.Spacing, scatter.Levels, 1f), Expect.FailedReason(Placed(1.3f), ImagingReason.Range).Subject);
-    }
-
-    [Fact]
-    public void HeatingABlackbodyIncreasesBlueRelativeToRed() {
-        RampTable glow = new Blackbody(UnitsNet.Temperature.FromKelvins(1800d), UnitsNet.Temperature.FromKelvins(6200d)).Glow(Gamut.StandardRgb).ThrowIfFail();
-
-        Assert.All(glow.Samples.Zip(glow.Samples.Skip(1)), static pair =>
-            Assert.True(pair.First.Z * pair.Second.X <= pair.Second.Z * pair.First.X + 1e-5f));
-    }
-
-    [Fact]
-    public void AnEvenlyWarmGlowIsCenteredOnTheMiredMidpointOfItsEnds() {
-        RampTable glow = new Blackbody(UnitsNet.Temperature.FromKelvins(1800d), UnitsNet.Temperature.FromKelvins(6200d)).Glow(Gamut.StandardRgb).ThrowIfFail();
-        Vector4 middle = glow.Samples[glow.Samples.Length / 2];
-        Chromaticity planck = new Unicolour(Gamut.StandardRgb.Configuration, new Wacton.Unicolour.Temperature(2d / (1d / 1800d + 1d / 6200d))).Chromaticity;
-
-        Expect.Close(planck, new Unicolour(Gamut.StandardRgb.Configuration, ColourSpace.RgbLinear, middle.X, middle.Y, middle.Z).Chromaticity, 1e-4d,
-            static (expected, actual) => double.Hypot(expected.X - actual.X, expected.Y - actual.Y));
-    }
-
-    [Fact]
-    public void LightningAcceptsEveryBranchCountItsEditorOffers() {
-        Property<Lightning, int> branches = Property.Of(static (Lightning state) => state.Branches);
-        const int Most = (1 << ProceduralField.Bolt.Levels) - 1;
-
-        Assert.True(branches.Written(Lightning.Default, Most).ThrowIfFail().Pass(new PixelPass.Frame(), EffectSamples.Context()).IsSucc);
-        _ = Expect.FailedReason(branches.Written(Lightning.Default, Most + 1), SkiaReason.Range);
-    }
-
-    [Fact]
-    public void CurvatureShapesItsSharpAreaWiderThanTallByItsAspect() {
-        EffectResult.Picture picture = Assert.IsType<EffectResult.Picture>(
-            Assert.Single(new Defocus.Curvature(Aspect: 2f).Pass(new PixelPass.Frame(), EffectSamples.Context()).ThrowIfFail().ToSeq()));
-        ImageFilter.BokehGather gather = Assert.IsType<ImageFilter.BokehGather>(Assert.IsType<PixelPass.Filtered>(picture.Pass).Filter);
-        DistanceField.Ellipse sharp = Assert.IsType<DistanceField.Ellipse>(Assert.IsType<ProceduralField.Focus>(Assert.IsType<PixelPass.Generated>(gather.Radius).Field).Region);
-
-        Assert.Equal(2f, sharp.Half.X / sharp.Half.Y, 1e-6f);
-    }
-
-    [Fact]
-    public void AnUnphysicalStarSpectrumIsRefusedRatherThanThrown()
-        => _ = Expect.FailedReason((Starfield.Default with { Spectrum = new Blackbody(UnitsNet.Temperature.FromKelvins(0d), UnitsNet.Temperature.FromKelvins(0d)) })
-            .Pass(new PixelPass.Frame(), EffectSamples.Context()), ImagingReason.Range);
 }

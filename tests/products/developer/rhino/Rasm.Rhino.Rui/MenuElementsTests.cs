@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Rasm.Rhino.Rui.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MenuElementsTests {
 

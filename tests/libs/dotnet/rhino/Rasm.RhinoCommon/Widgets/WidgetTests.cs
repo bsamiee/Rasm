@@ -18,9 +18,19 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Widgets;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 [SupportedOSPlatform("macos")]
 public sealed class WidgetTests(Fixtures fixtures) {
+
+    private sealed class SteppedClock(TimeSpan step) : TimeProvider {
+        private long _ticks;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => Interlocked.Add(ref _ticks, step.Ticks);
+    }
 
     [Fact]
     public async Task DeletingTheNativeWidgetDuringItsEditReleasesItWithoutRecreatingIt() {
@@ -121,14 +131,6 @@ public sealed class WidgetTests(Fixtures fixtures) {
            from shown in new WidgetDefinition<T>(state => ignore(current.Swap(_ => Some(state))).Return(Widget.Empty))
                .Show(new WidgetSource<T>.State(source, new WidgetHost.Overlay { Document = Some(doc) }))
            select (Assert.Single(current.Value.ToSeq()), HostEvent.Of(current).Choose(static state => state));
-
-    private sealed class SteppedClock(TimeSpan step) : TimeProvider {
-        private long _ticks;
-
-        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-
-        public override long GetTimestamp() => Interlocked.Add(ref _ticks, step.Ticks);
-    }
 
     [Theory]
     [InlineData(1)]

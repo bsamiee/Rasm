@@ -13,7 +13,7 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Documents.Annotation.Styles;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record LinetypeTableState(LinetypeRef Current, ObjectLinetypeSource CurrentLinetypeSource, double LinetypeScale);
 
@@ -21,15 +21,12 @@ public sealed record LinetypePreview(Seq<Seq<Vector2>> Dashes, Seq<Seq<Vector2>>
 
 public sealed record LinetypeShape(GeometryBase Geometry, double LocalOffset);
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class Linetypes : CurrentTable<Linetype> {
-
-    // --- [ROWS]
-
     private Linetypes() { }
 
     public static Linetypes Table { get; } = new();
+
+    // --- [ROWS]
 
     protected override RhinoDocCommonTable<Linetype> Host(RhinoDoc doc) => doc.Linetypes;
 

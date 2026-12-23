@@ -3,7 +3,7 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract class TemplateAnalyzer(params DiagnosticDescriptor[] rules) : CompilationStartAnalyzer(rules) {
     internal sealed override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {

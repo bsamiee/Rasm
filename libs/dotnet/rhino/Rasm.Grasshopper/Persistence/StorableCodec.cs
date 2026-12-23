@@ -10,7 +10,7 @@ using Rasm.Storage.Serialization;
 
 namespace Rasm.Grasshopper.Persistence;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record OpaqueNode(string Name, ReadOnlyMemory<byte> Serialised) {
     public static Fin<OpaqueNode> Capture(Node node, Option<string> pathHint = default)

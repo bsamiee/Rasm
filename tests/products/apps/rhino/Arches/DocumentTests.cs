@@ -22,6 +22,8 @@ using Xunit;
 
 namespace Arches.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class DocumentTests(Fixtures fixtures) {
     private static Point3d Extent(RhinoDoc doc, Guid id) => Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Geometry.GetBoundingBox(accurate: true).Max;
 

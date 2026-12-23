@@ -18,6 +18,8 @@ using Rhino.UI;
 
 namespace Darkroom.Interface.Picture;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class MaskTool {
     internal static DarkroomView Open(DarkroomState room, Effect effect)
         => DarkroomPanes.OpenTool(room, new PictureTool.Part(effect.Id, toSeq(PartBy.Items)

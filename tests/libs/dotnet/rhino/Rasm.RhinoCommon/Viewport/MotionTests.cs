@@ -11,7 +11,11 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Viewport;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class MotionTests(Fixtures fixtures) {
+
+    private static readonly Tolerances s_close = Tolerances.Validated(1e-6, 0.01, 1e-6).ThrowIfFail();
 
     [Fact]
     public void AnOrbitPastHalfATurnTakesTheShortArcWithoutCuttingThroughItsTarget()
@@ -191,6 +195,4 @@ public sealed class MotionTests(Fixtures fixtures) {
     }
 
     private static CameraPose Shift(CameraPose pose, Vector3d offset) => pose with { Frame = pose.Frame with { Origin = pose.Frame.Origin + offset }, Target = pose.Target + offset };
-
-    private static readonly Tolerances s_close = Tolerances.Validated(1e-6, 0.01, 1e-6).ThrowIfFail();
 }

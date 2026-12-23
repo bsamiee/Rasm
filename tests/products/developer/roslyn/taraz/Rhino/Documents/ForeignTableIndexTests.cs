@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Documents;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ForeignTableIndexTests : CodeFixVerifier<ForeignTableIndexRule, RhinoCodeFix, CSharpCodeFixTest<ForeignTableIndexRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task ATableAliasDoesNotTransferAnIndexBetweenDocuments()

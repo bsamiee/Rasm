@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Execution;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class BackgroundControlTests : CodeFixVerifier<CallReachabilityRule, RhinoCodeFix, CSharpCodeFixTest<CallReachabilityRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task DispatchProtectsOnlyWorkThatStaysOnTheUiThread()

@@ -12,7 +12,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Databases.ClickHouse;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 file sealed class CommandOptionsInterceptor(Option<string> queryId, Option<int> mutationsSync) : CommandInterceptor {
     public override DbCommand CommandInitialized(CommandEventData eventData, DbCommand command) {
@@ -59,6 +59,10 @@ internal sealed class ClickHouseDatabase : IAsyncDisposable {
 
     internal IO<DataConnection> Rows => IO.lift(() => new DataConnection(_rows));
 
+    internal IO<DataConnection> Reconciliation
+        => IO.lift(() => new DataConnection(_rows.UseConnectionFactory(ClickHouseTypes.Provider,
+            _ => new ClickHouseConnection(new ClickHouseClientSettings(Source.Settings) { UseSession = true, SessionId = null }))));
+
     internal IO<DataConnection> RowsWith(Option<string> queryId = default, Option<int> mutationsSync = default)
         => queryId.IsNone && mutationsSync.IsNone
             ? Rows
@@ -67,15 +71,6 @@ internal sealed class ClickHouseDatabase : IAsyncDisposable {
                 connection.AddInterceptor(new CommandOptionsInterceptor(queryId, mutationsSync));
                 return connection;
             });
-
-    internal IO<DataConnection> Reconciliation
-        => IO.lift(() => new DataConnection(_rows.UseConnectionFactory(ClickHouseTypes.Provider,
-            _ => new ClickHouseConnection(new ClickHouseClientSettings(Source.Settings) { UseSession = true, SessionId = null }))));
-
-    public ValueTask DisposeAsync()
-        => Interlocked.Exchange(ref _disposed, 1) is 0 && _ownsSource
-            ? Source.DisposeAsync()
-            : ValueTask.CompletedTask;
 
     internal Fin<Func<IEnumerable<TRow>, IO<long>>> CopyRows<TRow>() where TRow : class
         => Insertion<TRow>().Map<Func<IEnumerable<TRow>, IO<long>>>(insert => rows =>
@@ -111,9 +106,16 @@ internal sealed class ClickHouseDatabase : IAsyncDisposable {
                 rows.Select(row => writable.Select(column => column.GetProviderValue(row)).ToArray()),
                 new InsertOptions { BatchSize = InsertBatchSize, QueryId = queryId }, token);
     }
+
+    public ValueTask DisposeAsync()
+        => Interlocked.Exchange(ref _disposed, 1) is 0 && _ownsSource
+            ? Source.DisposeAsync()
+            : ValueTask.CompletedTask;
 }
 
 internal sealed class ClickHouseBatch(DataConnection connection) {
+    private sealed record InsertGroup(Type Row, Seq<IEnumerable<object>> Inputs, Func<IEnumerable<object>, IO<long>> Copy);
+
     private readonly Atom<Seq<InsertGroup>> _pending = Atom(Seq<InsertGroup>());
 
     internal DataConnection Rows { get; } = connection;
@@ -128,8 +130,6 @@ internal sealed class ClickHouseBatch(DataConnection connection) {
                 None: () => Seq(NewGroup())))
             .Map(_ => IO.pure((long)rows.Count));
     }
-
-    private sealed record InsertGroup(Type Row, Seq<IEnumerable<object>> Inputs, Func<IEnumerable<object>, IO<long>> Copy);
 
     internal IO<Seq<object>> Flush()
         => _pending.ValueIO.Bind(pending => pending.Rev().FoldM(Seq<object>(), (sent, group) =>

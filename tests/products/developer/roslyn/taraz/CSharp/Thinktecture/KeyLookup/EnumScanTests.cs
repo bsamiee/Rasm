@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.Thinktecture.KeyLookup;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class EnumScanTests : CSharpRuleTest<EnumScanRule> {
     [Fact]
     public Task ReportsLookupsOnlyWithTheGeneratedKeyEquality()

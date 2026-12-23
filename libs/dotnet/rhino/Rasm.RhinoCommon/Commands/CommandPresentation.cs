@@ -8,7 +8,7 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Commands;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<string>]
 public sealed partial class HostPlatforms {
@@ -77,45 +77,6 @@ public sealed record Condition<TSubject>(Func<TSubject, IO<bool>> Holds) {
 }
 
 public closed record CommandItem<TAction>(CommandPresentation Presentation) where TAction : notnull {
-    public Option<Condition<Option<RhinoDoc>>> Enabled { get; init; }
-
-    public Seq<Run> Runs
-        => this switch {
-            Run run => [run],
-            Choice choice => choice.Members.Choose(Inherit),
-            Menu menu => menu.Leading(Presentation.Platforms, Enabled) + menu.Groups.Flatten().Bind(static item => item.Runs).Choose(Inherit),
-            Link link => link.Leading(Presentation.Platforms, Enabled),
-        };
-
-    public (Option<Run> Primary, Option<Run> Alternate) DirectPresses(HostPlatforms platform)
-        => Presentation.Platforms.Within(platform).Match(Some: scope => {
-            bool Eligible(Run run) => run.Presentation.Platforms.Within(scope).IsSome;
-            (Option<Run> first, Option<Run> alternate) = this switch {
-                Run run => (Some(run), None),
-                Choice choice => (choice.Members.Find(Eligible), None),
-                Menu menu => (menu.Primary, menu.Alternate),
-                Link link => (link.Primary, link.Alternate),
-            };
-            Option<Run> primary = first.Filter(Eligible);
-            return (primary, alternate.Filter(Eligible) | primary.Bind(static run => run.Alternate).Filter(Eligible));
-        }, None: static () => (Option<Run>.None, Option<Run>.None));
-
-    public Option<Run> Inherit(Run run) => run.Scoped(Presentation.Platforms, Enabled);
-
-    internal Seq<Run> Leading(HostPlatforms scope, Option<Condition<Option<RhinoDoc>>> enabled = default) {
-        (Option<Run> primary, Option<Run> alternate) = this switch {
-            Menu menu => (menu.Primary, menu.Alternate),
-            Link link => (link.Primary, link.Alternate),
-            Run or Choice => (None, None),
-        };
-        Option<Run> left = primary.Bind(run => run.Scoped(scope, enabled));
-        return alternate.Bind(run => run.Scoped(scope, enabled)).Match(
-            Some: press => left.Map(run => run with {
-                Alternate = run.Alternate.Bind(fallback => fallback.Presentation.Platforms.Without(press.Presentation.Platforms).Map(fallback.Within)),
-            }).ToSeq().Add(left.Map(run => run.NamedAlternate(press)).IfNone(press) with { Alternate = None }),
-            None: () => left.ToSeq());
-    }
-
     public sealed record Run(CommandPresentation Presentation, TAction Action) : CommandItem<TAction>(Presentation) {
         public Option<Condition<Option<RhinoDoc>>> Marked { get; init; }
         public Option<Run> Alternate { get; init; }
@@ -163,6 +124,45 @@ public closed record CommandItem<TAction>(CommandPresentation Presentation) wher
         public Option<Run> Primary { get; init; }
         public Option<Run> Alternate { get; init; }
         public FlyoutStyle Flyout { get; init; } = FlyoutStyle.Normal;
+    }
+
+    public Option<Condition<Option<RhinoDoc>>> Enabled { get; init; }
+
+    public Seq<Run> Runs
+        => this switch {
+            Run run => [run],
+            Choice choice => choice.Members.Choose(Inherit),
+            Menu menu => menu.Leading(Presentation.Platforms, Enabled) + menu.Groups.Flatten().Bind(static item => item.Runs).Choose(Inherit),
+            Link link => link.Leading(Presentation.Platforms, Enabled),
+        };
+
+    public (Option<Run> Primary, Option<Run> Alternate) DirectPresses(HostPlatforms platform)
+        => Presentation.Platforms.Within(platform).Match(Some: scope => {
+            bool Eligible(Run run) => run.Presentation.Platforms.Within(scope).IsSome;
+            (Option<Run> first, Option<Run> alternate) = this switch {
+                Run run => (Some(run), None),
+                Choice choice => (choice.Members.Find(Eligible), None),
+                Menu menu => (menu.Primary, menu.Alternate),
+                Link link => (link.Primary, link.Alternate),
+            };
+            Option<Run> primary = first.Filter(Eligible);
+            return (primary, alternate.Filter(Eligible) | primary.Bind(static run => run.Alternate).Filter(Eligible));
+        }, None: static () => (Option<Run>.None, Option<Run>.None));
+
+    public Option<Run> Inherit(Run run) => run.Scoped(Presentation.Platforms, Enabled);
+
+    internal Seq<Run> Leading(HostPlatforms scope, Option<Condition<Option<RhinoDoc>>> enabled = default) {
+        (Option<Run> primary, Option<Run> alternate) = this switch {
+            Menu menu => (menu.Primary, menu.Alternate),
+            Link link => (link.Primary, link.Alternate),
+            Run or Choice => (None, None),
+        };
+        Option<Run> left = primary.Bind(run => run.Scoped(scope, enabled));
+        return alternate.Bind(run => run.Scoped(scope, enabled)).Match(
+            Some: press => left.Map(run => run with {
+                Alternate = run.Alternate.Bind(fallback => fallback.Presentation.Platforms.Without(press.Presentation.Platforms).Map(fallback.Within)),
+            }).ToSeq().Add(left.Map(run => run.NamedAlternate(press)).IfNone(press) with { Alternate = None }),
+            None: () => left.ToSeq());
     }
 }
 

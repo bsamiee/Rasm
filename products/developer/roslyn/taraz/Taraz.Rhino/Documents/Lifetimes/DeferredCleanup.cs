@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Rhino.Documents.Lifetimes;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class EffectSdk(CompilationStart host) {
     private readonly INamedTypeSymbol? _lower = host.Type("T:LanguageExt.Lower");

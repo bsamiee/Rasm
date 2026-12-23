@@ -20,7 +20,7 @@ using Rasm.Skia.Layout;
 
 namespace Rasm.Metal.Passes;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 file sealed record LuminanceBand(float Low, float High, bool Placed, bool Lifted) {
     internal static LuminanceBand Key { get; } = new(0.85f, 1f, Placed: false, Lifted: false);
@@ -408,7 +408,7 @@ internal static class Statistics {
             select sampled).Bracket();
     }
 
-    // --- [READ_BACK]
+    // --- [READ_BACKS]
 
     internal static unsafe MeasuredValue.Histogram Histogram(IMTLBuffer source, Scope.Histogram histogram) {
         uint[] counts = new ReadOnlySpan<uint>((void*)source.Contents, histogram.Bins * histogram.Planes).ToArray();

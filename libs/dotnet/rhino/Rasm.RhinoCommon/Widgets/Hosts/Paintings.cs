@@ -24,24 +24,47 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-[Mapper]
-internal static partial class StrokeStyle {
-    [MapEnum(EnumMappingStrategy.ByName)]
-    [MapEnumValue(LineCapStyle.Flat, SKStrokeCap.Butt)]
-    internal static partial SKStrokeCap Cap(LineCapStyle style);
-
-    [MapEnum(EnumMappingStrategy.ByName)]
-    internal static partial SKStrokeJoin Join(LineJoinStyle style);
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class Paintings {
-    private static readonly Key s_pane = new Key.Named(nameof(Primitive.Painting));
     private sealed record Raster(View View, SolvedTheme Theme, float Width, float Scale, SKSize Size, DisplayImage.Pixels Image, Mount Mount) {
         internal PartInput Input { get; } = new PartInput.Press(new StateEdit((_, at) => Pressed(Mount, new SKPoint((float)at.X * Size.Width, (float)at.Y * Size.Height))));
     }
 
+    internal abstract record Asset(DisplayImage? Source) {
+        internal sealed record Image(DisplayImage Value, double Dpi) : Asset(Value);
+        internal sealed record Inset(DisplayImage.Pixels Value, int Side, double Zoom, UnitPoint Sample, SKFilterMode Filter,
+            Option<LensOutline> Mask, Color Wash, Color Rim, float Width, double Opacity) : Asset(Value);
+        internal sealed record Label(object Key, Action<SKCanvas> Draw) : Asset((DisplayImage?)null) {
+            public bool Equals([NotNullWhen(true)] Label? other) => other is not null && Key.Equals(other.Key);
+            public override int GetHashCode() => Key.GetHashCode();
+        }
+    }
+
+    internal sealed record RasterArea(Asset Asset, Size Size, Rectangle Crop) {
+        internal Fin<DisplayBitmap> Bitmap() => Asset switch {
+            Asset.Image { Value: DisplayImage.Pixels pixels } => Source(pixels),
+            Asset.Image { Value: DisplayImage.Svg svg } => (svg with { Size = Size }).Raster.Bind(pixels => IO.lift(() => Source(pixels))).RunSafe(),
+            Asset.Image { Value: DisplayImage.Path path, Dpi: var dpi } => Render(canvas => Outlined(canvas, path, (float)dpi)),
+            Asset.Inset lens => Render(canvas => Clipped(canvas, lens)),
+            Asset.Label label => Render(label.Draw),
+            _ => Fault.Of(RhinoReason.Unsupported, Asset),
+        };
+
+        private Fin<DisplayBitmap> Source(DisplayImage.Pixels pixels) => Crop.Size == Size ? pixels.Bitmap() : Render(canvas => {
+            using SKImage source = Copied(pixels);
+            canvas.Translate(0f, pixels.BottomUp ? Size.Height : 0f);
+            canvas.Scale(1f, pixels.BottomUp ? -1f : 1f);
+            canvas.DrawImage(source, SKRect.Create(Size.Width, Size.Height), new SKSamplingOptions(SKFilterMode.Linear));
+        });
+
+        private Fin<DisplayBitmap> Render(Action<SKCanvas> draw) => Rasterized(Crop.Size, canvas => {
+            canvas.Translate(-Crop.X, -Crop.Y);
+            draw(canvas);
+        });
+    }
+
+    private static readonly Key s_pane = new Key.Named(nameof(Primitive.Painting));
     private readonly ConditionalWeakTable<object, Atom<HashMap<int, Raster>>> _painted = [];
 
     internal IO<(Widget Widget, Seq<CameraPicture> Pictures)> Mounted(Widget widget, Option<SolvedTheme> theme, Option<SessionView> session,
@@ -134,41 +157,6 @@ internal sealed class Paintings {
         (Mount pressed, Dispatch begun) = mount.Receive(s_pane, At(EditPhase.Begin), NodaTime.Duration.Zero);
         (_, Dispatch ended) = pressed.Receive(s_pane, At(EditPhase.Commit), NodaTime.Duration.Zero);
         return begun.Combine(ended).Effects.Fold(unitIO, static (prior, next) => prior >> next);
-    }
-
-    // --- [RASTERS]
-
-    internal abstract record Asset(DisplayImage? Source) {
-        internal sealed record Image(DisplayImage Value, double Dpi) : Asset(Value);
-        internal sealed record Inset(DisplayImage.Pixels Value, int Side, double Zoom, UnitPoint Sample, SKFilterMode Filter,
-            Option<LensOutline> Mask, Color Wash, Color Rim, float Width, double Opacity) : Asset(Value);
-        internal sealed record Label(object Key, Action<SKCanvas> Draw) : Asset((DisplayImage?)null) {
-            public bool Equals([NotNullWhen(true)] Label? other) => other is not null && Key.Equals(other.Key);
-            public override int GetHashCode() => Key.GetHashCode();
-        }
-    }
-
-    internal sealed record RasterArea(Asset Asset, Size Size, Rectangle Crop) {
-        internal Fin<DisplayBitmap> Bitmap() => Asset switch {
-            Asset.Image { Value: DisplayImage.Pixels pixels } => Source(pixels),
-            Asset.Image { Value: DisplayImage.Svg svg } => (svg with { Size = Size }).Raster.Bind(pixels => IO.lift(() => Source(pixels))).RunSafe(),
-            Asset.Image { Value: DisplayImage.Path path, Dpi: var dpi } => Render(canvas => Outlined(canvas, path, (float)dpi)),
-            Asset.Inset lens => Render(canvas => Clipped(canvas, lens)),
-            Asset.Label label => Render(label.Draw),
-            _ => Fault.Of(RhinoReason.Unsupported, Asset),
-        };
-
-        private Fin<DisplayBitmap> Source(DisplayImage.Pixels pixels) => Crop.Size == Size ? pixels.Bitmap() : Render(canvas => {
-            using SKImage source = Copied(pixels);
-            canvas.Translate(0f, pixels.BottomUp ? Size.Height : 0f);
-            canvas.Scale(1f, pixels.BottomUp ? -1f : 1f);
-            canvas.DrawImage(source, SKRect.Create(Size.Width, Size.Height), new SKSamplingOptions(SKFilterMode.Linear));
-        });
-
-        private Fin<DisplayBitmap> Render(Action<SKCanvas> draw) => Rasterized(Crop.Size, canvas => {
-            canvas.Translate(-Crop.X, -Crop.Y);
-            draw(canvas);
-        });
     }
 
     private static Fin<DisplayBitmap> Rasterized(Size size, Action<SKCanvas> draw)
@@ -300,4 +288,16 @@ internal sealed class Paintings {
     }
 
     private static SKColor Pigment(Color color) => new(color.R, color.G, color.B, color.A);
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[Mapper]
+internal static partial class StrokeStyle {
+    [MapEnum(EnumMappingStrategy.ByName)]
+    [MapEnumValue(LineCapStyle.Flat, SKStrokeCap.Butt)]
+    internal static partial SKStrokeCap Cap(LineCapStyle style);
+
+    [MapEnum(EnumMappingStrategy.ByName)]
+    internal static partial SKStrokeJoin Join(LineJoinStyle style);
 }

@@ -5,6 +5,8 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.CSharp.State;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class MutableStateRule() : CompilationStartAnalyzer(Descriptors.MutableState) {
     private const string InitOnly = "an `init` accessor or a `readonly` field";

@@ -18,6 +18,8 @@ using Rhino.Runtime.InProcess;
 
 namespace Rasm.RhinoCommon.Host;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public enum RhinoMode {
     Headless = 0,
     Interface = 1,
@@ -76,8 +78,9 @@ internal sealed class RhinoFaults(Func<Option<string>> alertLog) {
 }
 
 internal sealed class RhinoStartup(Action revoked) {
-    private readonly TaskCompletionSource<Unit> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private enum State { Starting, Permitted, Denied, Waiting, Licensed, Ended }
+
+    private readonly TaskCompletionSource<Unit> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private readonly Lock _gate = new();
     private State _state;
@@ -130,6 +133,8 @@ internal sealed class RhinoStartup(Action revoked) {
 
 internal sealed record HostProfile(string[] Arguments, IO<Unit> Activate, IO<Unit> Restore);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static partial class RhinoPlatform {
     internal static RhinoMode Mode { get; } = Enum.Parse<RhinoMode>(Option(nameof(RhinoMode)));
 
@@ -158,6 +163,8 @@ internal static partial class RhinoPlatform {
 
     internal static partial void Close(uint serial, string hostKind);
 }
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 internal static partial class RhinoProcess {
     private static readonly AsyncManualResetEvent s_requested = new();

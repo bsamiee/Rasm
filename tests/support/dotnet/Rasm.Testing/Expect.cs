@@ -8,7 +8,12 @@ using Xunit.Sdk;
 
 namespace Rasm.Testing;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public static class Expect {
+
+    // --- [FAILURES]
+
     public static Fault<TReason> FailedReason<TReason, T>(Fin<T> result, TReason expected) where TReason : IFaultReason
         => (result is Fin<T>.Fail { Error: var failure }
                 ? FailureLeaves<Fault<TReason>>(failure, fault => fault.Reason == Some(expected)).FirstOrDefault()
@@ -27,6 +32,35 @@ public static class Expect {
         using EnvIO scope = EnvIO.New(token: TestContext.Current.CancellationToken);
         return await effect.RunSafeAsync(scope).ConfigureAwait(false);
     }
+
+    extension<T>(Fin<T> result) {
+        public Error RequireFailure() => result is Fin<T>.Fail { Error: var failure } ? failure : throw FailException.ForFailure($"expected a failure, the result gave {result}");
+    }
+
+    extension<T>(IO<T> effect) {
+        public async Task<Error> RequireFailureAsync() => (await RunSafeAsync(effect).ConfigureAwait(false)).RequireFailure();
+    }
+
+    extension(Error failure) {
+        public TError Single<TError>() where TError : Error
+            => failure.Failures<TError>() switch {
+                [var single] => single,
+                var matches => throw FailException.ForFailure($"expected one {typeof(TError).Name}, got {matches.Count} in {failure}"),
+            };
+
+        public Seq<TError> Failures<TError>() where TError : Error
+            => FailureLeaves<TError>(failure).Strict() is { IsEmpty: false } matches
+                ? matches : throw FailException.ForFailure($"expected {typeof(TError).Name}, the failure gave {failure}");
+    }
+
+    private static Seq<TError> FailureLeaves<TError>(Error failure, Func<TError, bool>? accepts = null) where TError : Error {
+        bool Matches(TError candidate) => !candidate.IsEmpty && (accepts?.Invoke(candidate) ?? true);
+
+        Seq<TError> direct = failure.FoldM(error => error is TError matched && Matches(matched) ? Seq(matched) : Seq<TError>()).As();
+        return direct.IsEmpty ? toSeq(failure.CausalChain().OfType<TError>().Where(Matches)) : direct;
+    }
+
+    // --- [CLOSENESS]
 
     public static void Close<T>(T expected, T actual, double tolerance, Func<T, T, double> distance, [CallerArgumentExpression(nameof(actual))] string context = "") {
         RequireTolerance(tolerance);
@@ -73,32 +107,5 @@ public static class Expect {
     private static void RequireTolerance<T>(T tolerance) where T : IFloatingPointIeee754<T> {
         if (!T.IsFinite(tolerance) || tolerance < T.Zero)
             throw new ArgumentOutOfRangeException(nameof(tolerance), tolerance, "Expected a finite nonnegative tolerance.");
-    }
-
-    extension<T>(Fin<T> result) {
-        public Error RequireFailure() => result is Fin<T>.Fail { Error: var failure } ? failure : throw FailException.ForFailure($"expected a failure, the result gave {result}");
-    }
-
-    extension<T>(IO<T> effect) {
-        public async Task<Error> RequireFailureAsync() => (await RunSafeAsync(effect).ConfigureAwait(false)).RequireFailure();
-    }
-
-    extension(Error failure) {
-        public TError Single<TError>() where TError : Error
-            => failure.Failures<TError>() switch {
-                [var single] => single,
-                var matches => throw FailException.ForFailure($"expected one {typeof(TError).Name}, got {matches.Count} in {failure}"),
-            };
-
-        public Seq<TError> Failures<TError>() where TError : Error
-            => FailureLeaves<TError>(failure).Strict() is { IsEmpty: false } matches
-                ? matches : throw FailException.ForFailure($"expected {typeof(TError).Name}, the failure gave {failure}");
-    }
-
-    private static Seq<TError> FailureLeaves<TError>(Error failure, Func<TError, bool>? accepts = null) where TError : Error {
-        bool Matches(TError candidate) => !candidate.IsEmpty && (accepts?.Invoke(candidate) ?? true);
-
-        Seq<TError> direct = failure.FoldM(error => error is TError matched && Matches(matched) ? Seq(matched) : Seq<TError>()).As();
-        return direct.IsEmpty ? toSeq(failure.CausalChain().OfType<TError>().Where(Matches)) : direct;
     }
 }

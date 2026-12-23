@@ -6,6 +6,8 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.CSharp.ControlFlow;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TypeParameterTestRule() : CompilationStartAnalyzer(Descriptors.TypeParameterTest) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {

@@ -6,7 +6,7 @@ using Rasm.Benchmarking;
 
 namespace Rasm.Diagnostics.Benchmarks;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public enum SpanSampling {
     Unlistened = 0,
@@ -14,13 +14,11 @@ public enum SpanSampling {
     Recorded = 2,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public readonly record struct TraceWorkload(SpanSampling Sampling, int RejectedSheets) {
     public override string ToString() => RejectedSheets is 0 ? Sampling.ToString() : string.Create(CultureInfo.InvariantCulture, $"{Sampling}-{RejectedSheets}");
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("ErrorDiagnostics")]
 public class ErrorDiagnosticsBenchmarks : IDisposable {

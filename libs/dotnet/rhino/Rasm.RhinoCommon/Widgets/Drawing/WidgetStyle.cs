@@ -14,7 +14,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Widgets.Drawing;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class WidgetStyleState {
@@ -61,9 +61,6 @@ public sealed record WidgetReveal {
 }
 
 public closed record WidgetPaint {
-
-    // --- [CASES]
-
     public sealed record Fixed(ColorBinding Color) : WidgetPaint;
 
     public sealed record Hsv(Scalar Hue, Scalar Saturation, Scalar Value, Scalar Alpha) : WidgetPaint {

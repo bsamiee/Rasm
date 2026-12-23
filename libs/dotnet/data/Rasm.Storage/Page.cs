@@ -3,6 +3,8 @@ using SuperLinq;
 
 namespace Rasm.Storage;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record Page(Option<string> Prefix = default, Option<string> After = default, Option<int> Limit = default) {
     public IEnumerable<TRow> Ordered<TRow>(IEnumerable<TRow> rows, Func<TRow, string> key, StringComparison comparison = StringComparison.Ordinal)
         => Candidates(rows, key, comparison).OrderBy(static row => row.Key, StringComparer.FromComparison(comparison)).Select(static row => row.Row);

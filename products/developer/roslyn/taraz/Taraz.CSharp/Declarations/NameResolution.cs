@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace Taraz.CSharp.Declarations;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ShadowedNameRule() : CompilationStartAnalyzer(Descriptors.ShadowedName) {

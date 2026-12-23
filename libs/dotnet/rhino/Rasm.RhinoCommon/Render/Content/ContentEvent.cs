@@ -14,10 +14,7 @@ public enum ContentText {
     Tags = (int)rhino_content_text.tags,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed record ContentEvent {
-
     public closed record Associated(Option<RhinoDoc> Document) : ContentEvent;
     public closed record DocumentChange(RhinoDoc Document) : ContentEvent;
 
@@ -51,7 +48,7 @@ public closed record ContentEvent {
 
     public sealed record EnvironmentChosen(RenderSettings.EnvironmentUsage Usage, Option<Guid> Content, RhinoDoc Document) : DocumentChange(Document);
 
-    // --- [FAMILY]
+    // --- [REGISTRATION]
 
     public static EventFamily<ContentEvent> Family { get; } = new(nameof(ContentEvent),
         static change => (change switch {

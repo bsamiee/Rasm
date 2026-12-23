@@ -19,7 +19,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Files;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 file sealed record TiffLayout(PixelExtent Extent, Size Cell, int Bytes, int Stride, int Interleaved, int Planes, Seq<(int Sample, int Component)> Lanes, AlphaConvention Alpha) {
     public static Fin<TiffLayout> Of(Tiff tiff, string path) {
@@ -76,8 +76,6 @@ file sealed record TiffLayout(PixelExtent Extent, Size Cell, int Bytes, int Stri
         });
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 file sealed class BorrowedTiffStream : TiffStream {
     public override void Close(object clientData) { }
 }
@@ -85,9 +83,6 @@ file sealed class BorrowedTiffStream : TiffStream {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class TiffFiles {
-
-    // --- [CASES]
-
     private const short CalibrationD65 = 21;
     private static readonly TiffTag s_zone = (TiffTag)(ushort)ExifTag.OffsetTime;
     private static readonly float[] s_neutral = [1f, 1f, 1f];
@@ -100,34 +95,7 @@ internal static class TiffFiles {
     private static readonly Tiff.TiffExtendProc? s_previous = Tiff.SetTagExtender(Extend);
     private static readonly TiffStream s_stream = new BorrowedTiffStream();
 
-    public static IO<Unit> Written(ImageFile.Tiff file, FileMetadata metadata, Stream stream)
-        => IO.lift(RgbFields(file.Frame.Content.Encoding, metadata))
-            .Bind(fields => Strips(stream, file.Frame, file.Depth, file.Alpha ? 4 : 3, Compression.ADOBE_DEFLATE, metadata, fields));
-
-    public static IO<Unit> Written(ImageFile.Dng file, FileMetadata metadata, Stream stream)
-        => IO.lift((
-                Fault.Unless(
-                    file.Exposure.ForAll(static stops => float.Abs(stops) < int.MaxValue)
-                        && file.FocalLength.ForAll(static focal => (double)focal.Millimeters is >= 0d and < int.MaxValue)
-                        && file.Aperture.ForAll(static stop => stop is >= 0f and < int.MaxValue),
-                    ImagingReason.Range, (file.Exposure, file.FocalLength, file.Aperture)),
-                file.Frame.Content.Encoding.Filter(static encoding => encoding.Transfer is Transfer.Linear).Map(static encoding => encoding.Gamut)
-                    .ToFin(Fault.Of(ImagingReason.Unsupported, file.Frame.Content)))
-                .Apply(static (_, gamut) => gamut).As())
-            .Bind(gamut => Strips(stream, file.Frame, OutputDepth.Float32, 3, Compression.NONE, metadata, [
-                (TiffTag.SUBFILETYPE, [0]),
-                (TiffTag.PHOTOMETRIC, [(Photometric)TiffPhotometricInterpretation.LinearRaw]),
-                (TiffTag.UNIQUECAMERAMODEL, [file.CameraModel]),
-                .. Seq(TiffTag.DNGVERSION, TiffTag.DNGBACKWARDVERSION).Map(static tag => (tag, new object[] { new byte[] { 1, 4, 0, 0 } })),
-                (TiffTag.COLORMATRIX1, [9, Enumerable.Range(0, 9).Select(at => gamut.FromXyz[at % 3, at / 3]).ToArray()]),
-                (TiffTag.CALIBRATIONILLUMINANT1, [CalibrationD65]),
-                (TiffTag.ASSHOTNEUTRAL, [3, s_neutral]),
-                .. file.Exposure.Map(static stops => (TiffTag.BASELINEEXPOSURE, new object[] { stops })).ToSeq(),
-                .. file.FocalLength.Map(static focal => (TiffTag.EXIF_FOCALLENGTH, new object[] { (float)focal.Millimeters })).ToSeq(),
-                .. file.Aperture.Map(static stop => (TiffTag.EXIF_FNUMBER, new object[] { stop })).ToSeq(),
-            ]));
-
-    // --- [DIRECTORIES]
+    // --- [READING]
 
     internal static IO<Tiff> Opened(Stream stream, string name, string mode)
         => use(IO.lift(() => Optional(Tiff.ClientOpen(name, mode, stream, s_stream)).ToFin(Fault.Of(ImagingReason.Refused, name))));
@@ -157,8 +125,6 @@ internal static class TiffFiles {
             ReadOnlySpan<byte> bytes = field[^1].GetBytes().AsSpan().TrimEnd((byte)0);
             return (Utf8.IsValid(bytes) ? Encoding.UTF8 : Encoding.Latin1).GetString(bytes);
         });
-
-    // --- [SAMPLES]
 
     internal static IO<PixelFrame> Decoded(Stream stream, string path)
         => Opened(stream, path, "r").Bind(tiff => {
@@ -230,7 +196,34 @@ internal static class TiffFiles {
         TensorPrimitives.Divide(integers, maximum, integers);
     }
 
-    // --- [STRIPS]
+    // --- [WRITING]
+
+    public static IO<Unit> Written(ImageFile.Tiff file, FileMetadata metadata, Stream stream)
+        => IO.lift(RgbFields(file.Frame.Content.Encoding, metadata))
+            .Bind(fields => Strips(stream, file.Frame, file.Depth, file.Alpha ? 4 : 3, Compression.ADOBE_DEFLATE, metadata, fields));
+
+    public static IO<Unit> Written(ImageFile.Dng file, FileMetadata metadata, Stream stream)
+        => IO.lift((
+                Fault.Unless(
+                    file.Exposure.ForAll(static stops => float.Abs(stops) < int.MaxValue)
+                        && file.FocalLength.ForAll(static focal => (double)focal.Millimeters is >= 0d and < int.MaxValue)
+                        && file.Aperture.ForAll(static stop => stop is >= 0f and < int.MaxValue),
+                    ImagingReason.Range, (file.Exposure, file.FocalLength, file.Aperture)),
+                file.Frame.Content.Encoding.Filter(static encoding => encoding.Transfer is Transfer.Linear).Map(static encoding => encoding.Gamut)
+                    .ToFin(Fault.Of(ImagingReason.Unsupported, file.Frame.Content)))
+                .Apply(static (_, gamut) => gamut).As())
+            .Bind(gamut => Strips(stream, file.Frame, OutputDepth.Float32, 3, Compression.NONE, metadata, [
+                (TiffTag.SUBFILETYPE, [0]),
+                (TiffTag.PHOTOMETRIC, [(Photometric)TiffPhotometricInterpretation.LinearRaw]),
+                (TiffTag.UNIQUECAMERAMODEL, [file.CameraModel]),
+                .. Seq(TiffTag.DNGVERSION, TiffTag.DNGBACKWARDVERSION).Map(static tag => (tag, new object[] { new byte[] { 1, 4, 0, 0 } })),
+                (TiffTag.COLORMATRIX1, [9, Enumerable.Range(0, 9).Select(at => gamut.FromXyz[at % 3, at / 3]).ToArray()]),
+                (TiffTag.CALIBRATIONILLUMINANT1, [CalibrationD65]),
+                (TiffTag.ASSHOTNEUTRAL, [3, s_neutral]),
+                .. file.Exposure.Map(static stops => (TiffTag.BASELINEEXPOSURE, new object[] { stops })).ToSeq(),
+                .. file.FocalLength.Map(static focal => (TiffTag.EXIF_FOCALLENGTH, new object[] { (float)focal.Millimeters })).ToSeq(),
+                .. file.Aperture.Map(static stop => (TiffTag.EXIF_FNUMBER, new object[] { stop })).ToSeq(),
+            ]));
 
     internal static Fin<Seq<(TiffTag Tag, object[] Values)>> RgbFields(Option<ColorEncoding> encoding, FileMetadata metadata)
         => encoding.Traverse(held => held.Icc(metadata.Created).ToFin(Fault.Of(ImagingReason.Unsupported, held))).As().Map(Seq<(TiffTag Tag, object[] Values)> (profile) =>

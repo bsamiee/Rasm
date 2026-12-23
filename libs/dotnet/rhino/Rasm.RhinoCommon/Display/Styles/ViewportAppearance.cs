@@ -6,6 +6,8 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Display.Styles;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record ViewportMaterial(Option<Color> Diffuse = default) {
     public Option<Color> Emission { get; init; }
     public Option<int> Luminosity { get; init; }

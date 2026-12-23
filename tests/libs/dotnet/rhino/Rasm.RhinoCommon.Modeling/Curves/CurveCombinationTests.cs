@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Curves;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class CurveCombinationTests {
     [Fact]

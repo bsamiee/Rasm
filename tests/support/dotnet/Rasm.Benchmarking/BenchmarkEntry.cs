@@ -31,8 +31,6 @@ public enum BenchHost {
     Rhino = 2,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
@@ -120,8 +118,6 @@ internal sealed partial class BenchProfile {
             .AddValidator(jobs.Any(static job => job.Infrastructure.Toolchain is { IsInProcess: true }) ? [InProcessValidator.FailOnError] : []);
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 file sealed class BenchmarkCases(BenchHost host) : IValidator {
     public bool TreatsWarningsAsErrors => true;
 
@@ -146,7 +142,7 @@ file sealed class BenchmarkCases(BenchHost host) : IValidator {
             }).ToAsyncEnumerable();
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class BenchmarkEntry {
     public static async Task<int> RunConsoleAsync(Assembly assembly, string[] args, BenchHost host, string? launchDirectory = null,

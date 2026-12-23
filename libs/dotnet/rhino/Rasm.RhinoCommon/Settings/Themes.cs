@@ -17,7 +17,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Settings;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class Zone {
@@ -28,13 +28,14 @@ public sealed partial class Zone {
 }
 
 public sealed record ColorSetting {
+    private readonly Action<System.Drawing.Color> _write;
+
     private ColorSetting(PropertyInfo member, MethodInfo getter, MethodInfo setter) {
         Member = member;
         Read = getter.CreateDelegate<Func<System.Drawing.Color>>();
         _write = setter.CreateDelegate<Action<System.Drawing.Color>>();
     }
 
-    private readonly Action<System.Drawing.Color> _write;
     public PropertyInfo Member { get; }
     internal Func<System.Drawing.Color> Read { get; }
 
@@ -48,8 +49,6 @@ public sealed record ColorSetting {
 }
 
 public closed record ThemeKey {
-    public Option<bool> Dark { get; init; }
-
     public sealed record Entry(Zone Zone, string Id) : ThemeKey {
         internal string SettingKey => $"{Zone.Map(frame: nameof(ThemeSettings.Frame), content: nameof(ThemeSettings.Content))}.{Id}";
 
@@ -64,12 +63,11 @@ public closed record ThemeKey {
     public sealed record Setting(ColorSetting Member) : ThemeKey;
 
     public sealed record Ground : ThemeKey;
+
+    public Option<bool> Dark { get; init; }
 }
 
 public closed record ColorBinding {
-
-    // --- [CASES]
-
     public sealed record Set(Unicolour Value) : ColorBinding {
         public Seq<ColorModifier> Modifiers { get; init; }
     }
@@ -80,8 +78,6 @@ public closed record ColorBinding {
 
     public sealed record Contrasting(ColorBinding Test, double Ratio, ColorBinding Passing, ColorBinding Failing) : ColorBinding;
 
-    // --- [COMPOSITION]
-
     public ColorBinding With(params Seq<ColorModifier> modifiers)
         => this switch {
             Set set => set with { Modifiers = set.Modifiers + modifiers },
@@ -89,8 +85,6 @@ public closed record ColorBinding {
             Pair { Light: var light, Dark: var shade } => new Pair(light.With(modifiers), shade.With(modifiers)),
             Contrasting contrasting => contrasting with { Passing = contrasting.Passing.With(modifiers), Failing = contrasting.Failing.With(modifiers) },
         };
-
-    // --- [RESOLUTION]
 
     internal Seq<ThemeKey> Sources(bool dark)
         => this switch {
@@ -130,9 +124,6 @@ public sealed partial class ColorChannel {
 }
 
 public closed record ColorModifier {
-
-    // --- [CASES]
-
     public sealed record Adjust(ColorChannel Channel, double Amount) : ColorModifier;
 
     public sealed record Mix(ColorBinding Toward, double Amount) : ColorModifier;
@@ -146,8 +137,6 @@ public closed record ColorModifier {
     }
 
     public sealed record Legible(ThemeKey Against, double Ratio) : ColorModifier;
-
-    // --- [RESOLUTION]
 
     private static readonly Unicolour s_white = new(ColourSpace.Oklch, 1d, 0d, 0d);
     private static readonly Unicolour s_black = new(ColourSpace.Oklch, 0d, 0d, 0d);
@@ -183,9 +172,6 @@ public closed record ColorModifier {
 }
 
 public sealed record RhinoTheme(string Name) {
-
-    // --- [DECLARATIONS]
-
     private static readonly Seq<ColorSetting> s_settings = [
         ColorSetting.Of(static () => AppearanceSettings.DefaultLayerColor),
         ColorSetting.Of(static () => AppearanceSettings.SelectedObjectColor),
@@ -248,8 +234,6 @@ public sealed record RhinoTheme(string Name) {
             static name => IO.lift(static () => SettingsNode.Current).Bind(node => Stored(node).Store(name)));
 
     private static Preference<Option<string>> Stored(SettingsNode node) => Preference.Stored<string>(new PreferenceSource.Node(node, Hidden: true), new Key.Named(nameof(RhinoTheme)));
-
-    // --- [HOST_SETTINGS]
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
     private static extern System.Drawing.Color? GetPaintColorHook([UnsafeAccessorType("Rhino.UI.ThemeSettings, Rhino.UI")] object? owner, PaintColor paintColor);
@@ -385,18 +369,16 @@ public sealed record RhinoTheme(string Name) {
         return System.Drawing.Color.FromArgb(color.Alpha.A255, rgb.R, rgb.G, rgb.B);
     }
 
+    public static Func<ThemeKey, Option<ColorBinding>> Tinted(Unicolour neutral, Unicolour accent)
+        => key => key switch {
+            ThemeKey.Entry => Some<ColorBinding>(new ColorBinding.Inherit(key, [new ColorModifier.Tint(neutral, accent)])),
+            ThemeKey.Paint or ThemeKey.Widget or ThemeKey.Setting or ThemeKey.Ground => None,
+        };
+
     // --- [SIGNALS]
 
     public static HostEvent<Unit> Changed { get; } =
         HostEvent.Of<EventHandler, EventArgs>(static handler => ThemeSettings.ThemeChanged += handler, static handler => ThemeSettings.ThemeChanged -= handler,
                 static react => (_, args) => react(args)).Signal()
             + AppSettings.Changed;
-
-    // --- [DERIVATION]
-
-    public static Func<ThemeKey, Option<ColorBinding>> Tinted(Unicolour neutral, Unicolour accent)
-        => key => key switch {
-            ThemeKey.Entry => Some<ColorBinding>(new ColorBinding.Inherit(key, [new ColorModifier.Tint(neutral, accent)])),
-            ThemeKey.Paint or ThemeKey.Widget or ThemeKey.Setting or ThemeKey.Ground => None,
-        };
 }

@@ -5,6 +5,8 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.CSharp.Semantics;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class DeclaredOperations {
     extension(CompilationStart host) {
         internal IOperation? Declaration(ISymbol symbol, CancellationToken token, SemanticModel? model = null)

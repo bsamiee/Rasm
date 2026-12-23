@@ -3,11 +3,9 @@ using MathNet.Numerics;
 
 namespace Rasm.Geometry.Curves;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record ArcTurn {
-    public abstract Complex Center { get; init; }
-
     public sealed record To(Complex Center, Complex End) : ArcTurn {
         public int Sense { get; init; }
     }
@@ -15,6 +13,8 @@ public closed record ArcTurn {
     public sealed record Tangent(Complex Center) : ArcTurn;
 
     public sealed record Reversed(Complex Center) : ArcTurn;
+
+    public abstract Complex Center { get; init; }
 
     internal Fin<Option<CircularArc>> Resolve(Option<CircularArc> incoming, Complex start, Option<ArcTurn> next, double tolerance, int index) {
         Complex at = incoming.Map(static arc => arc.End).IfNone(start);

@@ -5,12 +5,10 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union RecognizedSurface(Plane, Sphere, Cylinder, Cone, Torus, Extrusion) : IDisposable {
     public void Dispose() => (Value as IDisposable)?.Dispose();
-
-    // --- [RECOGNITION]
 
     public static IO<Option<RecognizedSurface>> Of(Tolerances tolerances, Surface surface)
         => Calls.OnGeometry([surface], IO.lift(() => surface switch {
@@ -24,8 +22,6 @@ public readonly union RecognizedSurface(Plane, Sphere, Cylinder, Cone, Torus, Ex
                     : Calls.Disposed(Seq(extrusion)).Return(default(Extrusion)))
                 .Map(static held => held.Map<RecognizedSurface>(static extrusion => extrusion)),
         }).Flatten());
-
-    // --- [SURFACES]
 
     public Option<IO<Surface>> ToSurface(bool revolved = false)
         => this switch {

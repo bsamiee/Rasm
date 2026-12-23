@@ -6,6 +6,8 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects.Video;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 [SmartEnum<string>]
 public sealed partial class VideoStandard {
     public static readonly VideoStandard Rec601 = new("rec601", YbrConfiguration.Rec601);

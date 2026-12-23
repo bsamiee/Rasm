@@ -7,13 +7,10 @@ using SkiaSharp;
 
 namespace Rasm.Eto.Panes;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
 public sealed class GraphiteDevice : IDisposable {
-
-    // --- [MODELS]
-
     internal sealed record FrameWork(
         ICAMetalDrawable Drawable,
         SKColorType Color,
@@ -21,8 +18,6 @@ public sealed class GraphiteDevice : IDisposable {
         Func<SKCanvas, Fin<Seq<ResourceLease>>> Record,
         Action OnSubmitted,
         Action<bool> OnCompleted);
-
-    // --- [STATE]
 
     private static readonly Lock s_gate = new();
     private static readonly Atom<Option<GraphiteDevice>> s_shared = Atom(Option<GraphiteDevice>.None);
@@ -70,8 +65,6 @@ public sealed class GraphiteDevice : IDisposable {
             }
         }
     }
-
-    // --- [DRAWING]
 
     public Fin<Unit> Draw(Seq<(IMTLTexture Texture, SKColorType Color, SKColorSpace? Space, Action<SKCanvas> Paint)> targets) {
         lock (s_gate) {
@@ -189,8 +182,6 @@ public sealed class GraphiteDevice : IDisposable {
         lock (s_gate)
             if (Current) _context.CheckAsyncWorkCompletion();
     }
-
-    // --- [RELEASE]
 
     public void Dispose() {
         lock (s_gate) {

@@ -7,6 +7,8 @@ using Taraz.CSharp.LanguageExt;
 
 namespace Taraz.CSharp.Numerics;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed class NonnegativeValues(CompilationStart host) {
     private readonly TestSymbols _tests = host.Table(static start => new TestSymbols(start));
     private readonly NumericTypes _runtime = host.Table(static start => new NumericTypes(start));

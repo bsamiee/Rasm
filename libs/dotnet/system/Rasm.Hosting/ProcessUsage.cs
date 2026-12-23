@@ -7,7 +7,7 @@ using LanguageExt.Traits.Domain;
 
 namespace Rasm.Hosting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ProcessIdentifier : DomainType<ProcessIdentifier, int> {
     private readonly int _value;

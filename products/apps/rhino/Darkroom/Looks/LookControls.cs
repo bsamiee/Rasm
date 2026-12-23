@@ -5,6 +5,8 @@ using Rasm.Skia.Editing.Quantities;
 
 namespace Darkroom.Looks;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record LookControls(Look.Stack Look, Seq<Look.Stack> Variations) {
     private GradeChange Strength => new(EffectChain.Empty, Look.Effects);
 

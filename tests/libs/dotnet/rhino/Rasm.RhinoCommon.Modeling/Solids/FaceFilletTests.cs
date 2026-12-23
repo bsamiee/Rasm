@@ -6,12 +6,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Solids;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class FaceFilletTests {
-
-    // --- [EDGE_FILLETS]
-
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -45,8 +42,6 @@ public sealed class FaceFilletTests {
             Assert.Equal(volume - removed, cut.GetVolume(), cutArea * ModelGrid.Model.Absolute);
             Assert.Equal(volume, box.GetVolume(), box.GetArea() * ModelGrid.Model.Absolute);
         }, iter: 12);
-
-    // --- [FACE_FILLETS]
 
     [Theory]
     [InlineData(true)]

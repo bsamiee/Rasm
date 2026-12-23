@@ -8,6 +8,8 @@ using Rasm.Skia.Editing.Quantities;
 
 namespace Rasm.Imaging.Effects.Video;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record PixelSort(
     [property: Description("Measure that bounds each run and orders its pixels")] SortMetric Key,
     [property: Description("Lowest metric a sorted run holds")] float Low,

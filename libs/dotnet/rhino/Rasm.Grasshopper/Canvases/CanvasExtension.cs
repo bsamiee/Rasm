@@ -20,7 +20,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Canvases;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class CanvasPass {
@@ -85,9 +85,6 @@ public closed record FloatingPlacement {
 }
 
 public closed record CanvasExtension {
-
-    // --- [CASES]
-
     public sealed record Layer(CanvasPass Pass, Action<Canvas, Context, Skin> Paint) : CanvasExtension {
         public bool Replaces { get; init; }
         public bool ControlSpace { get; init; }
@@ -395,6 +392,8 @@ public closed record CanvasExtension {
             .Bind(_ => HostEvent.Of<EventArgs>(handler => menu.Edit.Opening += handler, handler => menu.Edit.Opening -= handler).Within(_ => IO.lift(() => barred.Iter(static item => item.Enabled = false))));
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class CanvasEvents {
     internal static SelectionResult Pick(IDocumentObject owner, PointF position) {

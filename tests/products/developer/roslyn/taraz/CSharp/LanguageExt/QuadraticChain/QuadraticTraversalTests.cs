@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.QuadraticChain;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class QuadraticTraversalTests : CSharpRuleTest<QuadraticTraversalRule> {
     [Fact]
     public Task OnlyMonadicTraversalOfASequenceUnderIORepeatsWork()

@@ -35,7 +35,7 @@ using UnitsNet.Serialization.SystemTextJson.Value;
 
 namespace Rasm.Storage.Serialization;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<string>]
 [TypeShape(Marshaler = typeof(KeyMarshaler<CodecKind, string, ValidationError>))]

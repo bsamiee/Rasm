@@ -11,7 +11,7 @@ using Rhino.Geometry.Intersect;
 
 namespace Rasm.RhinoCommon.Modeling.Analysis;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ThrustSection(Plane Frame, MasonryRing Ring) {
     public Point3d PointAt(System.Numerics.Complex at) => Frame.PointAt(at.Real, at.Imaginary);
@@ -32,8 +32,6 @@ public closed record ThrustSubject {
     public required double Density { get; init; }
 
     public Seq<(int Block, Point3d At, Vector3d Force)> Loads { get; init; }
-
-    // --- [RUN]
 
     public IO<ThrustSection> Run(Conditions conditions)
         => IO.lift(Fault.Unless(Density is >= 0d and < double.PositiveInfinity && (this switch {
@@ -108,8 +106,6 @@ public closed record ThrustSubject {
            from ring in MasonryRing.Validated(joints, weights.Map((weight, block) => weight.Cons(toSeq(applied[block]))), conditions.Tolerances.Absolute)
                .MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, joints))
            select new ThrustSection(frame, ring);
-
-    // --- [SECTIONS]
 
     private static IO<Curve> Outline(Conditions conditions, Plane frame, Brep block, int index)
         => Scopes.Acquired(Shapes<Curve>.Accepted(() => (

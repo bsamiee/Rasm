@@ -29,13 +29,7 @@ namespace Rasm.Grasshopper.Ports;
 
 public delegate void HostCheck<T>(IDataAccess access, ref T value, string name);
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public abstract record Port {
-    public static Port<T> Of<T>(Side side, Name key, Access access = Access.Item, Wire<T>? wire = null) where T : notnull
-        => new Slot(key, StateShape.Worded(key.Label)).Leaf<T>(access, (side, access) is (Side.Input, Access.Item) ? Requirement.MustExist : Requirement.MayBeMissing,
-            wire ?? Wire.For<T>(side).IfNone(static () => new Wire<T>()));
-
     public required Name Key { get; init; }
     public required Nomen Nomen { get; init; }
     public string Code { get => SuppliedCode.IfNone(() => Prefix.IfNone(Key.ToString)); init => SuppliedCode = value; }
@@ -59,6 +53,12 @@ public abstract record Port {
     internal bool CaseVisibility { get; init; }
     internal bool Shared { get; init; }
 
+    internal Name Origin { get => field == Name.Empty ? Key : field; init; } = Name.Empty;
+
+    public static Port<T> Of<T>(Side side, Name key, Access access = Access.Item, Wire<T>? wire = null) where T : notnull
+        => new Slot(key, StateShape.Worded(key.Label)).Leaf<T>(access, (side, access) is (Side.Input, Access.Item) ? Requirement.MustExist : Requirement.MayBeMissing,
+            wire ?? Wire.For<T>(side).IfNone(static () => new Wire<T>()));
+
     internal Seq<Guid> Pins
         => Placement switch {
             Placement.Pinned { Pin: var pin } => [pin],
@@ -69,8 +69,6 @@ public abstract record Port {
     internal abstract bool HasDefault { get; }
 
     internal abstract Port RepeatedItem(int index);
-
-    internal Name Origin { get => field == Name.Empty ? Key : field; init; } = Name.Empty;
 
     internal abstract Fin<object?> Read(Solving at);
 
@@ -118,6 +116,8 @@ public sealed record Port<T> : Port where T : notnull {
                     : Garden.TwigEmpty<T>()))),
         };
 
+    // --- [DATA]
+
     internal override Fin<object?> Setting(Component owner, Solving? at = null)
         => (Placement switch {
             Placement.Pinned { Pin: var pin } => (at?.Pinned<T>(pin) ?? Solving.Pinned<T>(owner, pin)) || Default,
@@ -160,6 +160,8 @@ public sealed record Port<T> : Port where T : notnull {
             _ => value,
         };
     }
+
+    // --- [CONTROLS]
 
     internal override Option<BarControl> Row(IDocumentObject owner)
         => Placement is Placement.Panel

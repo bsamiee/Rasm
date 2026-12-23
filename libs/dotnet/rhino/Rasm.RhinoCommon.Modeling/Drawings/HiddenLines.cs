@@ -8,7 +8,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Modeling.Drawings;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DrawingSubject(GeometryBase Geometry) {
     public Transform Xform { get; init; } = Transform.Identity;
@@ -61,8 +61,6 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
     public bool FitDepth { get; init; } = true;
 
     public Seq<Plane> Clips { get; init; }
-
-    // --- [RUN]
 
     public IO<HiddenLineShapes> Run(Conditions conditions, Seq<DrawingSubject> subjects)
         => Draw(conditions, subjects, None);

@@ -12,11 +12,14 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.History;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class HistoriesTests {
+    private sealed class Construction : Command {
+        public override string EnglishName => nameof(Construction);
 
-    // --- [RECORDING]
+        protected override Result RunCommand(RhinoDoc doc, RunMode mode) => throw new InvalidOperationException();
+    }
 
     [Fact]
     public async Task AnInvalidSecondHistoryResultReleasesBothPairsBeforeRecordingOrPlacingTheFirst() {
@@ -34,14 +37,6 @@ public sealed class HistoriesTests {
         Assert.Empty(remaining);
         Assert.True(released);
     }
-
-    private sealed class Construction : Command {
-        public override string EnglishName => nameof(Construction);
-
-        protected override Result RunCommand(RhinoDoc doc, RunMode mode) => throw new InvalidOperationException();
-    }
-
-    // --- [REPLAY]
 
     [Fact]
     public async Task AnInnerFailureCannotResumeHistoryBeforeTheOuterPauseEnds() {

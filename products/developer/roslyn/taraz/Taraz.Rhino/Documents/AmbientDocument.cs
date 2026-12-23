@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Rhino.Documents;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 file sealed class CallerDocuments(CompilationStart host, RhinoCommonSymbols sdk) {
     private readonly ConcurrentDictionary<ISymbol, ImmutableArray<ISymbol>> _paths = new(SymbolEqualityComparer.Default);
@@ -71,7 +71,7 @@ file sealed class CallerDocuments(CompilationStart host, RhinoCommonSymbols sdk)
             _ => false,
         };
 
-    // --- [VALUES]
+    // --- [CREATION]
 
     internal (ILocalSymbol Local, IOperation Creation)? HeadlessCreation(IOperation operation, DataFlow flow)
         => flow.Before(operation, step => step is IInvocationOperation { TargetMethod: var method } && IsOneOf(method, sdk.Headless)) is ([var creation], false)
@@ -135,7 +135,7 @@ file sealed class CallerDocuments(CompilationStart host, RhinoCommonSymbols sdk)
         };
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ActiveDocumentRule() : CompilationStartAnalyzer(Descriptors.ActiveDocument) {

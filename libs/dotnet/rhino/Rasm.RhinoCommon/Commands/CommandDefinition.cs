@@ -23,13 +23,25 @@ using UUIDNext;
 
 namespace Rasm.RhinoCommon.Commands;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record HelpRequest(int LocaleId, bool EmbeddedBrowser, bool SearchLocalHelp);
 
 public sealed record OptionCollision(string Word, Seq<Key> Properties);
 
 public closed record OptionGrammar {
+    public sealed record Any : OptionGrammar;
+
+    public sealed record Optional(OptionGrammar Inner) : OptionGrammar;
+
+    public sealed record QuotedText(TextRules Rules) : OptionGrammar;
+
+    public sealed record FilePath(FileRules Rules) : OptionGrammar;
+
+    public sealed record Choice(Seq<ScriptValue> Values) : OptionGrammar;
+
+    public sealed record Quantity(Scale Scale, bool Integral, Func<double, Fin<Unit>> Fits) : OptionGrammar;
+
     public Fin<Unit> Admits(string word, ScriptValue value) => value.Text.Bind(_ => Matches(word, value));
 
     internal Fin<Unit> Matches(string word, ScriptValue value)
@@ -57,18 +69,6 @@ public closed record OptionGrammar {
                 select unit,
             _ => Fault.Of(RhinoReason.Invalid, (word, value)),
         };
-
-    public sealed record Any : OptionGrammar;
-
-    public sealed record Optional(OptionGrammar Inner) : OptionGrammar;
-
-    public sealed record QuotedText(TextRules Rules) : OptionGrammar;
-
-    public sealed record FilePath(FileRules Rules) : OptionGrammar;
-
-    public sealed record Choice(Seq<ScriptValue> Values) : OptionGrammar;
-
-    public sealed record Quantity(Scale Scale, bool Integral, Func<double, Fin<Unit>> Fits) : OptionGrammar;
 }
 
 public sealed record CommandOption(Key Property, string Label, LocalizeStringPair Word, OptionGrammar Grammar);
@@ -164,6 +164,12 @@ public sealed class CommandProperties {
     private readonly ILookup<Key, CommandOption> _byKey;
     private readonly Fin<Unit> _valid;
 
+    public Seq<string> Options { get; }
+
+    public Seq<CommandOption> Entries { get; }
+
+    public Seq<OptionCollision> Collisions { get; }
+
     private CommandProperties(Seq<Fin<CommandOption>> rows) {
         (Seq<Error> conversionErrors, Seq<CommandOption> entries) = rows.Partition();
         Entries = entries;
@@ -179,12 +185,6 @@ public sealed class CommandProperties {
             + Collisions.Map<Error>(static collision => Fault.Of(RhinoReason.Repeated, collision));
         _valid = defects.IsEmpty ? unit : Error.Many(defects);
     }
-
-    public Seq<string> Options { get; }
-
-    public Seq<CommandOption> Entries { get; }
-
-    public Seq<OptionCollision> Collisions { get; }
 
     public Fin<Unit> Validate() => _valid;
 
@@ -250,6 +250,25 @@ public sealed class CommandProperties {
 }
 
 public closed record CommandInput {
+    public sealed record Document(Func<CommandRun, IO<Unit>> Body) : CommandInput;
+
+    public sealed record Selection(Func<RhinoObject, SelectionAnswer> Filter) : CommandInput {
+        public Option<bool> TestLights { get; init; }
+        public Option<bool> TestGrips { get; init; }
+        public Option<bool> BeQuiet { get; init; }
+
+        internal Unit Configure(SelCommand command) {
+            TestLights.Iter(value => command.TestLights = value);
+            TestGrips.Iter(value => command.TestGrips = value);
+            return BeQuiet.Iter(value => command.BeQuiet = value);
+        }
+    }
+
+    public sealed record Transformation(string Prompt, ObjectType Filter, Func<CommandRun, TransformObjectList, IO<(Transform Xform, bool Copy)>> Body) : CommandInput {
+        public bool AutoHistory { get; init; } = true;
+        public bool ResetGripsOnCopy { get; init; }
+    }
+
     public Option<CommandProperties> Properties { get; init; }
 
     public static CommandInput Editing<TState>(RhinoInterface<TState> view) where TState : notnull {
@@ -281,25 +300,6 @@ public closed record CommandInput {
                 Changed = (_, commit) => run.Commit(commit.Name, source.Write(commit)) >> CommandRun.Tell(commit.Name) >> resume,
                 Executed = _ => resume,
             }).Ask(run.Document));
-    }
-
-    public sealed record Document(Func<CommandRun, IO<Unit>> Body) : CommandInput;
-
-    public sealed record Selection(Func<RhinoObject, SelectionAnswer> Filter) : CommandInput {
-        public Option<bool> TestLights { get; init; }
-        public Option<bool> TestGrips { get; init; }
-        public Option<bool> BeQuiet { get; init; }
-
-        internal Unit Configure(SelCommand command) {
-            TestLights.Iter(value => command.TestLights = value);
-            TestGrips.Iter(value => command.TestGrips = value);
-            return BeQuiet.Iter(value => command.BeQuiet = value);
-        }
-    }
-
-    public sealed record Transformation(string Prompt, ObjectType Filter, Func<CommandRun, TransformObjectList, IO<(Transform Xform, bool Copy)>> Body) : CommandInput {
-        public bool AutoHistory { get; init; } = true;
-        public bool ResetGripsOnCopy { get; init; }
     }
 }
 

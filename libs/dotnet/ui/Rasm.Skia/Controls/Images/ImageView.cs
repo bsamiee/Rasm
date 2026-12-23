@@ -13,7 +13,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Controls.Images;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ImageView(Content<ImageSource> Source) : View.Component {
     private static readonly ImageRules s_defaultRules = ImageRules.Default with { Fit = ImageFit.Contain, Rendering = ImageRendering.Pixelated };
@@ -44,8 +44,6 @@ public sealed record ImageView(Content<ImageSource> Source) : View.Component {
            let zoom = (float)((double)across * (float)Rules.Density / span)
            where zoom is > 0f and < float.PositiveInfinity
            select zoom;
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         View content = Source is Content<ImageSource>.Empty or Content<ImageSource>.Failed ? Backing.Stated(Source)
@@ -136,11 +134,6 @@ public sealed record ImageView(Content<ImageSource> Source) : View.Component {
 }
 
 public closed record ImageMark {
-    private static readonly StyleRole s_blend = new();
-    private static readonly Grips<UnitRect> s_freeRect = Grips.Rect(None);
-    private static readonly HashMap<PhysicalAxis, Grips<Fraction>> s_splits = toHashMap(PhysicalAxis.Items.Select(static along =>
-        (along, Grips.Along(PlotPlane.Track.Unit(along), Lens<Fraction, float>.New(static at => at, static to => _ => Fraction.Clamped(to))))));
-
     public sealed record Point(Bound<UnitPoint> Value) : ImageMark;
 
     public sealed record Line(Bound<UnitLine> Value) : ImageMark {
@@ -173,6 +166,11 @@ public closed record ImageMark {
                     Style = new(StyleRole.Needle),
                 }).ToSeq());
     }
+
+    private static readonly StyleRole s_blend = new();
+    private static readonly Grips<UnitRect> s_freeRect = Grips.Rect(None);
+    private static readonly HashMap<PhysicalAxis, Grips<Fraction>> s_splits = toHashMap(PhysicalAxis.Items.Select(static along =>
+        (along, Grips.Along(PlotPlane.Track.Unit(along), Lens<Fraction, float>.New(static at => at, static to => _ => Fraction.Clamped(to))))));
 
     internal View Drawn(Vector2 extent, ImageRules rules, ImageRegistration registration)
         => this switch {

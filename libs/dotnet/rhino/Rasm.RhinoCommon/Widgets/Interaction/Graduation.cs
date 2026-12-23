@@ -11,15 +11,10 @@ using static Rhino.DocObjects.DimensionStyle;
 
 namespace Rasm.RhinoCommon.Widgets.Interaction;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Graduation(double Step, ReadoutFormat Format) {
-
-    // --- [MARKS]
-
     public Seq<Drawing.Scalar> Marks { get; init; }
-
-    // --- [SERIES]
 
     private static readonly Seq<int> s_mantissas = [1, 2, 5];
     private static readonly int s_greatest = (int)double.Floor(double.Log10(double.MaxValue));
@@ -42,7 +37,7 @@ public sealed record Graduation(double Step, ReadoutFormat Format) {
     private static Seq<Graduation> Series(Seq<double> steps, ReadoutFormat format)
         => steps.Map(step => new Graduation(step, format));
 
-    // --- [NUMBERS]
+    // --- [STEPS]
 
     public static Seq<Graduation> Number(int decimals, ReadoutFormat format)
         => Series(Decades(-int.Clamp(decimals, -s_greatest, s_greatest), UnitSize(format)), format);
@@ -63,8 +58,6 @@ public sealed record Graduation(double Step, ReadoutFormat Format) {
             return first <= last ? toSeq(Enumerable.Sequence(first, last, 1)).Map(power => double.ScaleB(start, power)) : [];
         }
     }
-
-    // --- [SPACING]
 
     internal static Option<double> Fitted(Seq<Graduation> graduations, double at, double spacing, Func<double, Option<Point2d>> project)
         => project(at).Bind(origin => graduations.Filter(static tick => tick.Marks.IsEmpty && tick.Step is > 0d and < double.PositiveInfinity)

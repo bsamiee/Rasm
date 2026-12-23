@@ -7,6 +7,8 @@ using Rasm.Skia.Editing.Quantities;
 
 namespace Rasm.Imaging.Effects.Video;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record CodecDamage(
     int Quality,
     [property: Description("Color layout the codec stores, chroma subsampling among them")] JpegColor ColorType,

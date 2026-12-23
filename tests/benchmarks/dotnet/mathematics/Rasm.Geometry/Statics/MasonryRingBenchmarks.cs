@@ -6,14 +6,14 @@ using Rasm.Benchmarking;
 
 namespace Rasm.Geometry.Benchmarks.Statics;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public enum RingLoading {
     SelfWeight = 0,
     EccentricPointLoad = 1,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Masonry")]
 public class MasonryRingBenchmarks {

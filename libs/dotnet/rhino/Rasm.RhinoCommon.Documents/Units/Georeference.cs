@@ -6,14 +6,14 @@ using UnitsNet;
 
 namespace Rasm.RhinoCommon.Documents.Units;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record GeoCoordinate {
-    private GeoCoordinate(Angle latitude, Angle longitude) => (Latitude, Longitude) = (latitude, longitude);
-
     public Angle Latitude { get; }
 
     public Angle Longitude { get; }
+
+    private GeoCoordinate(Angle latitude, Angle longitude) => (Latitude, Longitude) = (latitude, longitude);
 
     [MethodShape]
     public static Fin<GeoCoordinate> Validated(Angle latitude, Angle longitude)
@@ -59,12 +59,11 @@ public sealed record EarthLocation(GeoCoordinate Place, UnitsNet.Length Elevatio
 }
 
 public sealed record EarthAnchor(EarthLocation Location, EarthCoordinateSystem Datum, Plane Compass) {
-
-    // --- [ANCHOR]
-
     public string Name { get; init; } = "";
 
     public string Description { get; init; } = "";
+
+    // --- [COMPASS]
 
     public static Plane CompassBearing(Angle clockwiseFromNorth, Point3d modelPoint) {
         (double sin, double cos) = Math.SinCos(clockwiseFromNorth.Radians.ToDouble());
@@ -136,14 +135,14 @@ file sealed record HostAnchor(
 }
 
 public sealed record Georeference {
-    private Georeference(Transform modelToEarth, Transform earthToModel, EarthCoordinateSystem datum)
-        => (ModelToEarth, EarthToModel, Datum) = (modelToEarth, earthToModel, datum);
-
     public Transform ModelToEarth { get; }
 
     public Transform EarthToModel { get; }
 
     public EarthCoordinateSystem Datum { get; }
+
+    private Georeference(Transform modelToEarth, Transform earthToModel, EarthCoordinateSystem datum)
+        => (ModelToEarth, EarthToModel, Datum) = (modelToEarth, earthToModel, datum);
 
     public static IO<Option<Georeference>> Read(RhinoDoc doc)
         => use(() => doc.EarthAnchorPoint).Bind(anchor => IO.lift(() => anchor.Placed.Traverse(placed => Of(placed, doc)).As())).Bracket().OnMainThread;

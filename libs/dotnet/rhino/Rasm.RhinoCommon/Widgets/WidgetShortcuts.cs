@@ -15,7 +15,7 @@ using Rhino.Input;
 
 namespace Rasm.RhinoCommon.Widgets;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record WidgetShortcuts(uint Document, Func<Guid, Option<Key>> Focused, Func<Guid, bool> Hovered,
     Func<Guid, IO<bool>> Admitted, Func<WidgetShortcuts.Stroke, IO<Option<WidgetShortcuts.Match>>> Offer) {

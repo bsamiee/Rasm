@@ -5,7 +5,7 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record CurvePick(Curve Curve, double Parameter) {
     public bool Reversed { get; init; }
@@ -41,9 +41,6 @@ public sealed partial class CornerTrim {
 }
 
 public closed record CurveJoint : IOperation<(CurvePick First, CurvePick Second), Shapes<Curve>> {
-
-    // --- [CASES]
-
     public sealed record Blend(BlendContinuity First, BlendContinuity Second) : CurveJoint {
         public Option<(double First, double Second)> Bulges { get; init; }
     }
@@ -75,8 +72,6 @@ public closed record CurveJoint : IOperation<(CurvePick First, CurvePick Second)
     public sealed record TangentCircle : CurveJoint {
         public Option<CurvePick> Third { get; init; }
     }
-
-    // --- [RUN]
 
     public IO<Shapes<Curve>> Run(Conditions conditions, (CurvePick First, CurvePick Second) subject) {
         IO<Seq<Curve>> Between(double value, Func<Point3d, Vector3d, Point3d, Vector3d, double, Curve> create) {

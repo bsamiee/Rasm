@@ -5,7 +5,7 @@ using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks.Booleans;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Booleans")]
 public class SolidBooleanBenchmarks {

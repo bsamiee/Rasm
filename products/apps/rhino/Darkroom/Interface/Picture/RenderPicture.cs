@@ -28,11 +28,12 @@ using Wacton.Unicolour;
 
 namespace Darkroom.Interface.Picture;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 [SupportedOSPlatform("macos")]
 internal static class RenderPicture {
     internal const int ProxySide = 480;
     private static readonly PixelExtent s_proxy = PixelExtent.Validated(ProxySide, ProxySide).ThrowIfFail();
-    internal static Factor Aspect(PixelExtent extent) => Factor.Clamped((float)extent.Width / extent.Height);
 
     private const int LoupeSide = 21;
     private const float ReachQuantile = 0.96f;
@@ -42,6 +43,8 @@ internal static class RenderPicture {
     private static readonly Unicolour s_white = new(ColourSpace.Rgb, 1d, 1d, 1d);
     private static readonly Unicolour s_burn = new(ColourSpace.Rgb, 1d, 0.384d, 0.259d);
     private static readonly DifferenceAlpha s_filmAlpha = new(58f / byte.MaxValue, 248f / byte.MaxValue, 1.7f);
+
+    // --- [IMAGES]
 
     public static Func<Size, IO<CameraFrame>> Shown(PictureCache cache, DarkroomState room, GradedFrame frame, PictureKind kind)
         => size => from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
@@ -283,6 +286,8 @@ internal static class RenderPicture {
     private static IO<Rasm.Skia.Media.ImageSource> Backed(IO<TextureLease> texture) => use(texture).Bind(lease => IO.lift(() => MetalImages.Backed(lease, s_srgb))).Bracket();
 
     // --- [CROPS]
+
+    internal static Factor Aspect(PixelExtent extent) => Factor.Clamped((float)extent.Width / extent.Height);
 
     internal static UnitRect PatchArea(PixelExtent extent, EffectScale scale, UnitPoint spot, SKSizeI size) {
         float width = scale == EffectScale.Fine ? 22f : 72f;

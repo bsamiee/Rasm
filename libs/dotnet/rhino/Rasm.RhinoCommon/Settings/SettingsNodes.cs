@@ -25,8 +25,6 @@ namespace Rasm.RhinoCommon.Settings;
 
 internal delegate bool SettingRead<T>(SettingValue entry, bool isDefault, out T? value);
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 internal sealed record SettingAccess<T>(
     Type NativeType, Func<SettingValue, bool, Fin<Option<T>>> Read,
     Action<SettingValue, bool, T> Write, Action<PersistentSettings, string, Func<T, bool>> Guard) where T : notnull {
@@ -69,9 +67,6 @@ public closed record SettingsRoot {
 }
 
 public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default) {
-
-    // --- [NODES]
-
     internal const char ScopeSeparator = '/';
 
     public static SettingsNode Application { get; } = new(new SettingsRoot.ApplicationNode());
@@ -98,13 +93,6 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
         => path.Fold(Some(root), static (held, key) => held.Bind(parent => parent.TryGetChild(key, out PersistentSettings child) ? Some(child) : None));
 
     internal static PersistentSettings Create(PersistentSettings root, Seq<string> path) => path.Fold(root, static (parent, key) => parent.AddChild(key));
-
-    public IO<Unit> Delete(string key)
-        => Existing.Bind(found => found.Filter(node => node.TryGetChild(key, out _)).Traverse(node =>
-                from deleted in IO.lift(() => node.DeleteChild(key))
-                from absent in IO.lift(() => Fault.Unless(!node.TryGetChild(key, out _), RhinoReason.Unwritable, key))
-                from saved in Notify
-                select unit).As()).Map(unit).OnMainThread;
 
     // --- [READS]
 
@@ -138,6 +126,13 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
                from saved in Notify
                select unit;
     }
+
+    public IO<Unit> Delete(string key)
+        => Existing.Bind(found => found.Filter(node => node.TryGetChild(key, out _)).Traverse(node =>
+                from deleted in IO.lift(() => node.DeleteChild(key))
+                from absent in IO.lift(() => Fault.Unless(!node.TryGetChild(key, out _), RhinoReason.Unwritable, key))
+                from saved in Notify
+                select unit).As()).Map(unit).OnMainThread;
 
     internal static bool ReadOnly(PersistentSettings settings, string key) => settings.TryGetSettingIsReadOnly(key, out bool locked) && locked;
 
@@ -182,8 +177,6 @@ public sealed record SettingsAddress(PersistentSettings Settings, Option<PlugIn>
     protected override IO<StoreInterpreter> Connect(IO<Instant> now) => IO.lift(StoreInterpreter () => new SettingsInterpreter(now, this));
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class SettingsConfigurationProvider(SettingsNode node) : ConfigurationProvider {
     internal IO<Unit> Refresh
         => node.Existing.Bind(found => IO.lift(() => ignore(Data = new Dictionary<string, string?>(
@@ -200,12 +193,8 @@ internal sealed class SettingsConfigurationProvider(SettingsNode node) : Configu
 internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress address) : StoreInterpreter(now) {
     private static readonly UTF8Encoding s_utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
-    // --- [LIFECYCLE]
-
     protected override StoreCapabilities Capabilities
         => StoreCapabilities.Values | (address.Changed.IsSome ? StoreCapabilities.Watch | StoreCapabilities.ReadyWatch : StoreCapabilities.None);
-
-    // --- [VALUES]
 
     protected override Fin<Execution<Option<(EncodedBytes Value, Revision Revision)>>> GetValue(string keyspace, string key)
         => Execution.Direct(IO.lift(() => SettingsNode.Find(address.Settings, Segments(keyspace))
@@ -251,8 +240,6 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
     private IO<Unit> Notify => address.Root.Map(static root => new SettingsNode(root).Notify).IfNone(unitIO);
 
     private static Seq<string> Segments(string keyspace) => toSeq(keyspace.Split(SettingsNode.ScopeSeparator, StringSplitOptions.RemoveEmptyEntries));
-
-    // --- [NOTICES]
 
     protected override Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix)
         => address.Changed.Match<Fin<Execution<WatchSubscription>>>(

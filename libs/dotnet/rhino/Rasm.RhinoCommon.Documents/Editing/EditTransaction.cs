@@ -4,7 +4,7 @@ using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Documents.Editing;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class EditTransaction {
     private readonly Stack<IO<Unit>> _restorations = new();

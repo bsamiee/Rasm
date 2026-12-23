@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.ResourceRelease;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class DisposablePropertyTests : CSharpRuleTest<DisposablePropertyRule> {
     [Fact]
     public Task AGetterMustNotLeaveTheCallerOwningAFreshResource()

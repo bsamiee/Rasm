@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace Rasm.Hosting;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record HostingReason(string Message, int Code, Option<Error> Inner = default) : Expected(Message, Code, Inner) {
     public sealed record Invalid(string Parameter, string Detail)

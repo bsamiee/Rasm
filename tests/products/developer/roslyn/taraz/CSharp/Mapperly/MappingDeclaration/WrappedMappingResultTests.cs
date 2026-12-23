@@ -4,6 +4,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.Mapperly.MappingDeclaration;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class WrappedMappingResultTests : CSharpRuleTest<MappingDeclarationRule> {
     [Fact]
     public Task MapperDiscoveryAppliesToBothInputsAndResultsButExcludesIgnoredMethods()

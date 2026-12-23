@@ -6,6 +6,8 @@ using SuperLinq;
 
 namespace Rasm.Storage.Files;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed partial class FolderInterpreter {
     private readonly record struct ListedFile(string Key, string Path, bool Directory);
 

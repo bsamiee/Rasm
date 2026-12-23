@@ -9,7 +9,7 @@ using Rasm.RhinoCommon.Modeling.Solids;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Taper(double Angle) {
     public sealed record FromBase(double Angle) : Taper(Angle) {
@@ -21,9 +21,6 @@ public closed record Taper(double Angle) {
 }
 
 public closed record ProfilePlacing {
-
-    // --- [CASES]
-
     public sealed record AsDrawn : ProfilePlacing;
 
     public sealed record At(Seq<double> Parameters) : ProfilePlacing;
@@ -33,8 +30,6 @@ public closed record ProfilePlacing {
     public sealed record Driven(Plane Basis, Spacing Spacing) : ProfilePlacing {
         public LawPlacement Placement { get; init; } = new();
     }
-
-    // --- [STATIONS]
 
     public IO<TResult> WithProfiles<TResult>(Conditions conditions, Rail rail, Seq<Curve> profiles, Func<Seq<Curve>, Seq<double>, IO<TResult>> action)
         => Calls.OnGeometry([.. rail.Guides, .. profiles], ((this, profiles) switch {
@@ -55,9 +50,6 @@ public closed record ProfilePlacing {
 }
 
 public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
-
-    // --- [CASES]
-
     public closed record Profile : Sweep {
         public bool Cap { get; init; }
 
@@ -173,8 +165,6 @@ public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
             => FirstContinuity is not BlendContinuity.Position || SecondContinuity is not BlendContinuity.Position
             || !Slashes.IsEmpty || PreserveFirstShape || PreserveLastShape;
     }
-
-    // --- [RUN]
 
     public IO<Shapes<Brep>> Run(Conditions conditions, Seq<Curve> profiles)
         => Calls.OnGeometry(this switch {

@@ -15,7 +15,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Controls.Sequences;
 
-// --- [MODELS] ---------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal interface ITimelineView;
 
@@ -105,7 +105,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
     public bool Removable { get; init; }
     public Option<Factor> Fine { get; init; }
 
-    // --- [LAYOUT]
+    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         PhysicalAxis along = Plane.Along;
@@ -382,6 +382,8 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
         internal Option<(Grip Grip, int Order, int Slot)> Find(Key key) => _keys.Find(key) || Handles.At(key);
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Timeline {
     public static Timeline<T> ReadOnly<T>(Key key, string name, PlotPlane.Track plane, Seq<T> items, Func<T, Key> keyOf, Func<T, Cue> position) where T : notnull

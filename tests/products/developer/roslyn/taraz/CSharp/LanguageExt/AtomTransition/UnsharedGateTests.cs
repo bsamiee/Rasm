@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.AtomTransition;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class UnsharedGateTests : CSharpRuleTest<UnsharedGateRule> {
     [Fact]
     public Task ReportsOnlyLocksOnAnUnsharedGate()

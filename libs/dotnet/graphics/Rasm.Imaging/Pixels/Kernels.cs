@@ -12,9 +12,25 @@ internal interface IKernel<TSource, TResult> where TSource : unmanaged where TRe
     public TResult Invoke(TSource source);
 }
 
+internal readonly struct Associating : IKernel<Vector4, Vector4> {
+    public Vector4 Invoke(Vector4 source) => source * new Vector4(new Vector3(source.W), 1f);
+}
+
+internal readonly struct Unassociating : IKernel<Vector4, Vector4> {
+    public Vector4 Invoke(Vector4 source) {
+        Vector4 alpha = new(new Vector3(source.W), 1f);
+        return source / Vector4.ConditionalSelect(Vector4.Equals(alpha, Vector4.Zero), Vector4.One, alpha);
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Kernels {
+    private readonly unsafe struct Pass<TSource, TResult, TKernel>(TSource* source, TResult* destination, TKernel kernel) : IAction
+        where TSource : unmanaged where TResult : unmanaged where TKernel : struct, IKernel<TSource, TResult> {
+        public void Invoke(int i) => destination[i] = kernel.Invoke(source[i]);
+    }
+
     extension<TSource>(ReadOnlySpan<TSource> source) where TSource : unmanaged {
         public unsafe void Into<TResult, TKernel>(Span<TResult> destination, TKernel kernel) where TResult : unmanaged where TKernel : struct, IKernel<TSource, TResult> {
             fixed (TSource* from = source)
@@ -60,22 +76,4 @@ internal static class Kernels {
                   from committed in IO.lift(outcome)
                   select committed).Bracket(),
         };
-
-    private readonly unsafe struct Pass<TSource, TResult, TKernel>(TSource* source, TResult* destination, TKernel kernel) : IAction
-        where TSource : unmanaged where TResult : unmanaged where TKernel : struct, IKernel<TSource, TResult> {
-        public void Invoke(int i) => destination[i] = kernel.Invoke(source[i]);
-    }
-}
-
-// --- [ALPHA] ---------------------------------------------------------------------------
-
-internal readonly struct Associating : IKernel<Vector4, Vector4> {
-    public Vector4 Invoke(Vector4 source) => source * new Vector4(new Vector3(source.W), 1f);
-}
-
-internal readonly struct Unassociating : IKernel<Vector4, Vector4> {
-    public Vector4 Invoke(Vector4 source) {
-        Vector4 alpha = new(new Vector3(source.W), 1f);
-        return source / Vector4.ConditionalSelect(Vector4.Equals(alpha, Vector4.Zero), Vector4.One, alpha);
-    }
 }

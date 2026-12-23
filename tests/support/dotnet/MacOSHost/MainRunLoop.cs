@@ -5,6 +5,8 @@ using Foundation;
 
 namespace Rasm.Testing;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class MainRunLoop {
     internal static void Pump(Task work) {
         NSRunLoop main = NSRunLoop.Main;

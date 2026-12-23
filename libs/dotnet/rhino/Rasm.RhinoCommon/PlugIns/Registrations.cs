@@ -16,7 +16,7 @@ using Rhino.Render.PostEffects;
 
 namespace Rasm.RhinoCommon.PlugIns;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Registration {
     internal sealed record Scan(Type Type, IO<Unit> Prepared, Scanner Scanner) : Registration;
@@ -55,12 +55,9 @@ file sealed class ScannedAssembly(Type[] types) : Assembly {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Registrations {
-
-    // --- [STATE]
-
     private static readonly Ref<HashSet<Guid>> s_userData = Ref(HashSet<Guid>());
 
-    // --- [ASSEMBLY]
+    // --- [SCANNED]
 
     public static Registration Content<T>() where T : RenderContent => new Registration.Scan(typeof(T), unitIO, Scanner.Contents);
 
@@ -72,7 +69,7 @@ public static class Registrations {
 
     public static Registration DisplayMode<T>() where T : RealtimeDisplayModeClassInfo, new() => new Registration.Scan(typeof(T), unitIO, Scanner.Modes);
 
-    // --- [TYPES]
+    // --- [DIRECT]
 
     public static Registration MeshProvider<T>() where T : RenderMeshProvider, new()
         => new Registration.Direct(static plugIn =>
@@ -98,6 +95,9 @@ public static class Registrations {
                        }) | @catch(error => s_userData.Exchange(held => held.Remove(id)).Bind(_ => IO.fail<Unit>(error)))).As()
                    select unit).Uninterrupted.OnMainThread);
 
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "ON_UserData_RegisterCustomUserData")]
+    private static extern void RegisterNative([UnsafeAccessorType("UnsafeNativeMethods, RhinoCommon")] object? owner, string name, Guid type, Guid classId);
+
     public static Registration CustomObject<T>() where T : RhinoObject, new() => new Registration.Direct(static _ => use(static () => new T()).Map(unit).Bracket());
 
     public static Registration ObjectManager<T>() where T : IDefined<ObjectManagerDefinition> => new Registration.Direct(static _ => T.Definition.Registered);
@@ -109,9 +109,4 @@ public static class Registrations {
             .IterM(group => toSeq(group).IterM(static row => row.Prepared)
                 >> group.Key.Register(plugIn.Id, new ScannedAssembly([.. group.Select(static row => row.Type).Distinct()])))
             >> toSeq(rows.OfType<Registration.Direct>()).IterM(row => row.Register(plugIn));
-
-    // --- [HOST_MEMBERS]
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "ON_UserData_RegisterCustomUserData")]
-    private static extern void RegisterNative([UnsafeAccessorType("UnsafeNativeMethods, RhinoCommon")] object? owner, string name, Guid type, Guid classId);
 }

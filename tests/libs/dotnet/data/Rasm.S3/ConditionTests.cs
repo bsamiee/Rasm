@@ -7,6 +7,8 @@ using Xunit;
 
 namespace Rasm.S3.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Collection<RustFsFixture>]
 public sealed class ConditionTests(RustFs server) {
     [Fact]

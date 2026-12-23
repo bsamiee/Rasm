@@ -9,7 +9,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Attachments;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record DocumentFrame {
     internal abstract IO<bool> Filled(RhinoDoc doc, FileWriteOptions options);
@@ -43,14 +43,9 @@ public sealed record ArchiveFrame<T>(
     private IO<Option<ArchivableDictionary>> Newer(RhinoDoc doc) => IO.lift(() => Optional(doc.RuntimeData.TryGetValue<ArchivableDictionary>(this)));
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public abstract class DefinedUserData<TState>(
     uint typeCode, DictionaryCodec<TState> codec, Option<Func<TState, Transform, Fin<TState>>> transformed, Option<string> description = default)
     : UserData where TState : notnull {
-
-    // --- [STATE]
-
     private readonly Atom<Envelope<TState, ArchivableDictionary>> _stored = Atom<Envelope<TState, ArchivableDictionary>>(new Envelope<TState, ArchivableDictionary>.Absent());
     private uint _changeSerialNumber;
 
@@ -63,8 +58,6 @@ public abstract class DefinedUserData<TState>(
             .Bind(held => held is Envelope<TState, ArchivableDictionary>.Newer newer
                 ? IO.fail<Unit>(codec.Refusal(newer.Raw))
                 : IO.lift(() => ignore(Interlocked.Increment(ref _changeSerialNumber))));
-
-    // --- [CALLBACKS]
 
     public sealed override string Description => description.IfNone(() => GetType().Name);
 

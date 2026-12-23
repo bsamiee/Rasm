@@ -9,7 +9,7 @@ using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.Grasshopper.Persistence;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DocumentValueKey<T>(
     string Namespace,

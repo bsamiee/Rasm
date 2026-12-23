@@ -7,6 +7,8 @@ using System.Text.Json.Serialization.Metadata;
 
 namespace Rasm.Storage.Documents;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public closed record MergeOutcome<T> {
     public sealed record Merged(T Value) : MergeOutcome<T>;
 
@@ -73,7 +75,41 @@ public static class KeyRule {
 }
 
 public static partial class Document {
-    // --- [MERGES]
+    private closed record Side {
+        internal JsonNode? Node
+            => this switch {
+                Held { Value: var value } => value,
+                Absent => null,
+            };
+
+        internal Side Cloned
+            => this switch {
+                Held { Value: var value } => new Held(value?.DeepClone()),
+                Absent absent => absent,
+            };
+
+        internal Option<string> Text
+            => this switch {
+                Held { Value: var value } => Some(value?.ToJsonString() ?? "null"),
+                Absent => None,
+            };
+
+        internal bool Same(Side other)
+            => (this, other) switch {
+                (Held { Value: var left }, Held { Value: var right }) => JsonNode.DeepEquals(left, right),
+                (Absent, Absent) => true,
+                (Held, Absent) or (Absent, Held) => false,
+            };
+
+        internal sealed record Held(JsonNode? Value) : Side;
+
+        internal sealed record Absent : Side;
+    }
+
+    private sealed record Draft(Side Value, Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)> Conflicts);
+
+    private sealed record Split(Seq<(string Name, Side Ancestor, Side Local, Side Remote)> Children, Func<string, Option<string>> Schema,
+        Func<Seq<(string Name, JsonNode? Node)>, JsonNode> Rebuild, Option<(Option<string> Base, Option<string> Local, Option<string> Remote)> OrderConflict);
 
     public static Fin<MergeOutcome<T>> Merge<T>(T ancestor, T local, T remote, JsonTypeInfo<T> info, Seq<KeyRule<T>> keyRules = default)
         => from resolved in keyRules.Traverse(rule => rule.Resolve(info)).As()
@@ -209,42 +245,4 @@ public static partial class Document {
         HashMap<string, Side> remote) => names.Distinct().Map(name => (name, Found(ancestor, name), Found(local, name), Found(remote, name)));
 
     private static Side Found(HashMap<string, Side> side, string name) => side.Find(name).IfNone(static () => new Side.Absent());
-
-    // --- [TREES]
-
-    private closed record Side {
-        internal JsonNode? Node
-            => this switch {
-                Held { Value: var value } => value,
-                Absent => null,
-            };
-
-        internal Side Cloned
-            => this switch {
-                Held { Value: var value } => new Held(value?.DeepClone()),
-                Absent absent => absent,
-            };
-
-        internal Option<string> Text
-            => this switch {
-                Held { Value: var value } => Some(value?.ToJsonString() ?? "null"),
-                Absent => None,
-            };
-
-        internal bool Same(Side other)
-            => (this, other) switch {
-                (Held { Value: var left }, Held { Value: var right }) => JsonNode.DeepEquals(left, right),
-                (Absent, Absent) => true,
-                (Held, Absent) or (Absent, Held) => false,
-            };
-
-        internal sealed record Held(JsonNode? Value) : Side;
-
-        internal sealed record Absent : Side;
-    }
-
-    private sealed record Draft(Side Value, Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)> Conflicts);
-
-    private sealed record Split(Seq<(string Name, Side Ancestor, Side Local, Side Remote)> Children, Func<string, Option<string>> Schema,
-        Func<Seq<(string Name, JsonNode? Node)>, JsonNode> Rebuild, Option<(Option<string> Base, Option<string> Local, Option<string> Remote)> OrderConflict);
 }

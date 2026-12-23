@@ -13,14 +13,11 @@ using Wacton.Unicolour;
 
 namespace Rasm.Eto.Input;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
 [Register]
 internal sealed class AppKitTransfer : NSObject, INSDraggingSource {
-
-    // --- [STATE]
-
     private static readonly Class s_url = new(typeof(NSUrl));
 
     private static string TextType => Named(NSPasteboardType.String.GetConstant());

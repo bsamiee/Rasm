@@ -10,12 +10,9 @@ using Xunit;
 
 namespace Rasm.Eto.Tests.Panes;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed partial class WpfBackdropTests {
-
-    // --- [DWM]
-
     private const int CornerPreference = 33;
     private const int SystemBackdrop = 38;
 
@@ -26,8 +23,6 @@ public sealed partial class WpfBackdropTests {
         Assert.Equal(0, DwmGetWindowAttribute(window, attribute, out int value, sizeof(int)));
         return value;
     }
-
-    // --- [BACKDROPS]
 
     public static TheoryData<Backdrop, float, int, int> Floated
         => new() {

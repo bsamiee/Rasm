@@ -17,13 +17,11 @@ using Wacton.Unicolour;
 
 namespace Rasm.Skia.Controls.Forms;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record FieldControls<TState>(Snapshot<TState> State) : FieldReader<TState, View> where TState : notnull {
     internal FieldControls Controls { get; init => field = value with { Hover = State.Hovered }; } = new() { Hover = State.Hovered };
     internal HashSet<Type> Within { get; init; } = [typeof(TState)];
-
-    // --- [FIELDS]
 
     public override View Read<T>(Field<TState, T> field) {
         Option<(int Count, Option<T> Value, Func<T, Fin<Option<ItemPicture>>> Picture)> samples = field.Steps.Bind(steps =>
@@ -65,8 +63,6 @@ internal sealed record FieldControls<TState>(Snapshot<TState> State) : FieldRead
             => from head in target from run in action select par(run, head);
     }
 
-    // --- [STATEFUL]
-
     private Func<T, Item<T>> Face<T>(Func<TState, T, Item<T>> face) where T : notnull
         => State.Targets.Head.Map(head => par(face, head)).IfNone(static () => Item.Of);
 
@@ -97,8 +93,6 @@ internal sealed record FieldControls<TState>(Snapshot<TState> State) : FieldRead
         public override Option<Bound<Selection>> Read<T>(Items<TState, T> items) => None;
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal sealed record FieldControls {
     internal Option<SessionLayout> Layout { get; init; }

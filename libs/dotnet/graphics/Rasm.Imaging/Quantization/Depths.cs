@@ -12,12 +12,12 @@ using CommunityToolkit.HighPerformance.Helpers;
 
 namespace Rasm.Imaging.Quantization;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Quantizer {
-    private Quantizer(int levels) => MaxCode = levels - 1;
-
     public float MaxCode { get; }
+
+    private Quantizer(int levels) => MaxCode = levels - 1;
 
     [MethodShape]
     public static Fin<Quantizer> Validated(int levels) => Fault.Unless(levels >= 2, ImagingReason.Range, levels).Map(_ => new Quantizer(levels));
@@ -32,6 +32,18 @@ public sealed record Quantizer {
 
 [SmartEnum<string>]
 public sealed partial class OutputDepth {
+    private readonly unsafe struct Packing(Vector128<float>* codes, byte* packed, int length, int bits) : IAction {
+        public void Invoke(int i) {
+            Vector128<uint> group = Vector128.ConvertToUInt32(codes[i]);
+            ulong word = (((((ulong)group[0] << bits) | group[1]) << bits) | group[2]) << bits | group[3];
+            Span<byte> block = stackalloc byte[sizeof(ulong)];
+            int stride = Vector128<uint>.Count * bits / 8;
+            BinaryPrimitives.WriteUInt64BigEndian(block, word << (8 * (block.Length - stride)));
+            int start = i * stride;
+            block[..int.Min(stride, length - start)].CopyTo(new Span<byte>(packed, length)[start..]);
+        }
+    }
+
     public static readonly OutputDepth UInt8 = Integer<byte>();
     public static readonly OutputDepth UInt10 = Packed(10);
     public static readonly OutputDepth UInt12 = Packed(12);
@@ -109,17 +121,5 @@ public sealed partial class OutputDepth {
             fixed (byte* into = destination[..bytes])
                 ParallelHelper.For(0, groups, new Packing(from, into, bytes, bits), 1 << 14);
         }, static (row, _, _) => row);
-    }
-
-    private readonly unsafe struct Packing(Vector128<float>* codes, byte* packed, int length, int bits) : IAction {
-        public void Invoke(int i) {
-            Vector128<uint> group = Vector128.ConvertToUInt32(codes[i]);
-            ulong word = (((((ulong)group[0] << bits) | group[1]) << bits) | group[2]) << bits | group[3];
-            Span<byte> block = stackalloc byte[sizeof(ulong)];
-            int stride = Vector128<uint>.Count * bits / 8;
-            BinaryPrimitives.WriteUInt64BigEndian(block, word << (8 * (block.Length - stride)));
-            int start = i * stride;
-            block[..int.Min(stride, length - start)].CopyTo(new Span<byte>(packed, length)[start..]);
-        }
     }
 }

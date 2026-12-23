@@ -14,6 +14,8 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects.Atmosphere;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public closed record Fog : IEffect<Fog> {
     public sealed record Veil : Fog {
         public Unicolour Color { get; init; } = new(ColourSpace.Rgb, 0.84d, 0.89d, 0.96d);

@@ -3,7 +3,7 @@ using Rhino.Commands;
 
 namespace Rasm.RhinoCommon.Documents;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class RhinoReason : IFaultReason {
@@ -35,7 +35,6 @@ public sealed partial class RhinoReason : IFaultReason {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class RhinoResults {
-
     private static readonly Seq<(Result Status, Option<RhinoReason> Reason)> s_endings = [
         (Result.ExitRhino, Some(RhinoReason.Exited)),
         (Result.Cancel, None),

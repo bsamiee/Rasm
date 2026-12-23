@@ -10,7 +10,7 @@ using StackExchange.Redis;
 
 namespace Rasm.Databases.TieredCache;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal abstract record RegisteredCodec(string Region, string Identity) {
     internal abstract Type ValueType { get; }
@@ -36,13 +36,13 @@ public sealed record TieredCacheAddress(
 
     internal Seq<RegisteredCodec> Codecs { get; init; }
 
-    internal Option<string> Invalidation => Backplane || (InvalidateAcrossNodes ? Distributed.Map(static held => held.Configuration) : None);
-
     internal Option<CacheTiers> Shared { get; init; }
 
     internal Option<ILoggerFactory> Loggers { get; init; }
 
     internal Option<StackExchangeRedisInstrumentation> Tracing { get; init; }
+
+    internal Option<string> Invalidation => Backplane || (InvalidateAcrossNodes ? Distributed.Map(static held => held.Configuration) : None);
 
     public TieredCacheAddress WithCodec<TValue>(string region, StoreCodec<TValue> codec, Option<string> identity = default)
         => this with {

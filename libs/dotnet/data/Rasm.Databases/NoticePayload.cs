@@ -5,6 +5,8 @@ using Rasm.Storage.Watching;
 
 namespace Rasm.Databases;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record NoticePayload([property: JsonPropertyName("k")] string Value, [property: JsonPropertyName("o")] ChangeKind Kind) {
     internal static string Encoded(string value, ChangeKind kind) => JsonSerializer.Serialize(new NoticePayload(value, kind), NoticeJson.Default.NoticePayload);
 

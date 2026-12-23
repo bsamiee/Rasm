@@ -22,8 +22,6 @@ public enum ValkeyEvictionCheck {
     Skip,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed record ValkeyMode {
     public sealed record Cache(Option<CacheEntryPolicy> DefaultPolicy = default) : ValkeyMode;
 
@@ -39,15 +37,15 @@ public sealed record ValkeyAddress(string Configuration, ValkeyMode Mode, string
 
     public ValkeyPubSubMode PubSub { get; init; } = ValkeyPubSubMode.Global;
 
+    internal Option<ILoggerFactory> Loggers { get; init; }
+
+    internal Option<StackExchangeRedisInstrumentation> Tracing { get; init; }
+
     public StoreCapabilities Capabilities
         => Mode switch {
             ValkeyMode.Cache => TieredCacheInterpreter.ValkeyCapabilities,
             ValkeyMode.DurableKeyValue => ValkeyInterpreter.Supported,
         };
-
-    internal Option<ILoggerFactory> Loggers { get; init; }
-
-    internal Option<StackExchangeRedisInstrumentation> Tracing { get; init; }
 
     TelemetryPlan IHostedStoreAddress.Telemetry
         => new(Redis: true, CacheTraces: Signals, CacheMetrics: Signals);

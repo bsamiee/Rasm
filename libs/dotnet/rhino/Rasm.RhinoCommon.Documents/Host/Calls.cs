@@ -12,6 +12,7 @@ namespace Rasm.RhinoCommon.Documents.Host;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Calls {
+    private static readonly SearchValues<char> s_unquotable = SearchValues.Create("\"\r\n\0");
 
     // --- [RESULTS]
 
@@ -101,8 +102,6 @@ public static class Calls {
         => Captured<T>(answer => IO.lift(() => host(args => answer(Session.Joined(body(args))))), member, line);
 
     // --- [SCRIPTS]
-
-    private static readonly SearchValues<char> s_unquotable = SearchValues.Create("\"\r\n\0");
 
     public static Fin<string> Quoted(FormattableString macro)
         => toSeq(macro.GetArguments()).Map(static value => string.Create(CultureInfo.InvariantCulture, $"{value}"))

@@ -5,12 +5,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.SubDs;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SubDConversionTests {
-
-    // --- [MESH_CONVERSION]
-
     [Fact]
     public async Task AConversionReportsTheNonMeshBeforeAcquiringMeshOptions() {
         using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 2), new Interval(0, 1), 2, 1);
@@ -21,8 +18,6 @@ public sealed class SubDConversionTests {
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(conversion.Run(ModelGrid.Model, [mesh, line]), RhinoReason.Mismatched);
         Assert.Equal(Some(1), fault.Index);
     }
-
-    // --- [SURFACE_CONVERSION]
 
     [Fact]
     public async Task AConversionRequiresAnExplicitSurfaceMethod() {
@@ -42,8 +37,6 @@ public sealed class SubDConversionTests {
             }, iter: 12, threads: 1);
 
 #if !WINDOWS
-
-    // --- [LIMIT_PATCHES]
 
     [Fact]
     public Task EachLimitPatchKeepsThePersistentIdOfTheFaceInItsPlane()

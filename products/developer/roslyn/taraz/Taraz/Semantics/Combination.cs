@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Combination(BinaryOperatorKind Operator, double Constant, ImmutableArray<(IOperation Operand, bool Inverse)> Terms) {
     internal bool CanReorder => Terms.All(static term => IsSideEffectFree(term.Operand));

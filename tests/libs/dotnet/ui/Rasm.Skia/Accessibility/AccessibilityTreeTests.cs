@@ -19,7 +19,7 @@ using Xunit;
 
 namespace Rasm.Skia.Tests.Accessibility;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class AccessibilityTreeTests(RasterFixture raster) {
 

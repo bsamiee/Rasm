@@ -3,7 +3,7 @@ using MathNet.Numerics;
 
 namespace Rasm.Geometry.Curves;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Roll {
     public sealed record Line(int Arches) : Roll;
@@ -17,16 +17,16 @@ public closed partial record AnalyticCurve {
         private readonly double _speed;
         private readonly double _offset;
 
+        public Roll Roll { get; }
+        public double RollingRadius { get; }
+        public double Arm { get; }
+
         private Trochoid(Roll roll, double radius, double arm, double ratio, Seq<double> joins) : base(joins) {
             (Roll, RollingRadius, Arm) = (roll, radius, arm);
             (_orbit, _speed, _offset) = roll is Roll.Inside
                 ? (radius * (ratio - 1d), 1d - ratio, -arm)
                 : (radius * (ratio + 1d), 1d + ratio, arm);
         }
-
-        public Roll Roll { get; }
-        public double RollingRadius { get; }
-        public double Arm { get; }
 
         public override Vector3D<double> At(double t)
             => Planar(Roll is Roll.Line

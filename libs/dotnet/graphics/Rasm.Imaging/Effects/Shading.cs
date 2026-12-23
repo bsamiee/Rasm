@@ -7,14 +7,12 @@ using UnitsNet;
 
 namespace Rasm.Imaging.Effects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Shading : ProceduralField {
     public sealed record Occlusion(Camera Camera, PixelPass PositionMap, Option<PixelPass> NormalMap, PixelPass Input, AmbientOcclusion Settings) : Shading;
     public sealed record Shadow(Camera Camera, PixelPass PositionMap, Option<PixelPass> NormalMap, PixelPass Input, Vector3 Sun, SunShadow Settings) : Shading;
 }
-
-// --- [EFFECTS] -------------------------------------------------------------------------
 
 [Description("Darkens places where visible surfaces meet")]
 public sealed record AmbientOcclusion([property: Range(0f, 4f)] float Strength = 1.2f) : IEffect<AmbientOcclusion> {

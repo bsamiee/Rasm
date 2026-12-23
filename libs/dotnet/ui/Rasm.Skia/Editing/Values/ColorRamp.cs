@@ -9,11 +9,20 @@ using Wacton.Unicolour.Datasets;
 
 namespace Rasm.Skia.Editing.Values;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record ColorRamp {
+    public sealed record Smooth(Seq<Stop> Stops) : ColorRamp(Stops) {
+        public ColourSpace Space { get; init; } = ColourSpace.Oklab;
+        public HueSpan Turn { get; init; } = HueSpan.Shorter;
+        public Easing Easing { get; init; } = Easing.Linear;
+    }
 
-    // --- [STOPS]
+    public sealed record Stepped(Seq<Stop> Stops) : ColorRamp(Stops);
+
+    public sealed record Mapped(Colourmap Map) : ColorRamp([]) {
+        public (Fraction From, Fraction To) Section { get; init; } = (Fraction.MinValue, Fraction.MaxValue);
+    }
 
     private const ColourSpace TableSpace = ColourSpace.Rgb;
     private static readonly ConditionalWeakTable<Colourmap, Lazy<Seq<Stop>>> s_sampled = [];
@@ -226,19 +235,5 @@ public closed record ColorRamp {
 
         bool Fits((Fraction At, TColor Color) first, (Fraction At, TColor Color) last, (Fraction At, TColor Color) held)
             => held.At == first.At || held.At == last.At || fits(first.Color, last.Color, held.Color, Fraction.Progress(held.At, first.At, last.At));
-    }
-
-    // --- [CASES]
-
-    public sealed record Smooth(Seq<Stop> Stops) : ColorRamp(Stops) {
-        public ColourSpace Space { get; init; } = ColourSpace.Oklab;
-        public HueSpan Turn { get; init; } = HueSpan.Shorter;
-        public Easing Easing { get; init; } = Easing.Linear;
-    }
-
-    public sealed record Stepped(Seq<Stop> Stops) : ColorRamp(Stops);
-
-    public sealed record Mapped(Colourmap Map) : ColorRamp([]) {
-        public (Fraction From, Fraction To) Section { get; init; } = (Fraction.MinValue, Fraction.MaxValue);
     }
 }

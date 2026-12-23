@@ -3,6 +3,8 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Rasm.Storage.Files;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public static partial class FilePublication {
     private static partial class Native {
         internal const int DarwinAtFdCwd = -2;

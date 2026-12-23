@@ -12,7 +12,7 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ComplexValueObject]
 [ValidationError<Fault<RhinoReason>>]
@@ -40,9 +40,6 @@ public sealed partial class HermiteGrid {
 public readonly union Coverage(BoundingBox, Seq<Point3d>);
 
 public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
-
-    // --- [CASES]
-
     public sealed record Flat(Interval U, Interval V) : SurfaceForm {
         public Option<(int UDegree, int VDegree, int UPoints, int VPoints)> Control { get; init; }
     }
@@ -68,8 +65,6 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
     public sealed record Ruled(Func<double, Point3d> Directrix, Func<double, Vector3d> Ruling, Interval U, Interval V) : SurfaceForm;
 
     public sealed record Function(Func<Point2d, Point3d> Point, Interval U, Interval V) : SurfaceForm;
-
-    // --- [RUN]
 
     public IO<Shapes<Surface>> Run(Conditions conditions, Plane frame)
         => Shapes<Surface>.Framed(frame, () => this switch {
@@ -151,8 +146,6 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
         => from size in Radii(radius)
            from finite in IO.lift(Fault.Unless(height.IsValid && !height.IsSingleton, RhinoReason.OutOfRange, height))
            select new Cylinder(new Circle(frame, radius)) { Height1 = height.T0, Height2 = height.T1 };
-
-    // --- [PLACEMENT]
 
     private static IO<Surface> Placed(Plane frame, IO<NurbsSurface> made)
         => (from surface in Scopes.Acquired(made)

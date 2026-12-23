@@ -16,7 +16,7 @@ using SuperLinq;
 
 namespace Rasm.Skia.Controls;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Exhibit(Key Key, Item<Key> Item, Func<Tier, StyleState, View> Content) {
     public Exhibit(Key key, Item<Key> item, View content) : this(key, item, (_, _) => content) { }
@@ -25,9 +25,6 @@ public sealed record Exhibit(Key Key, Item<Key> Item, Func<Tier, StyleState, Vie
 }
 
 public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
-
-    // --- [STATE]
-
     public Seq<Tier> Tiers { get; init; } = toSeq(Tier.Items);
     public Seq<StyleState> States { get; init; } = toSeq(StyleState.Items);
     public Search Find { get; init; } = Search.Everything;
@@ -35,8 +32,6 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
     public Option<Bound<Key>> Selected { get; init; }
     public bool Headers { get; init; } = true;
     public Sizing Column { get; init; } = Sizing.Content with { Limits = new Limits(new Metric.Controls(14f), None) };
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         CultureInfo culture = context.Format.Culture;
@@ -150,8 +145,6 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
             return shown.Distinct().Map(item => (item, (Key)new Key.Ordinal((uint)positions[item]), Item.Of(item).In(culture).Name)).Strict();
         }
     }
-
-    // --- [STATES]
 
     private static Look Appearance(StyleState state)
         => state == StyleState.Rest ? Look.None : Look.None with {

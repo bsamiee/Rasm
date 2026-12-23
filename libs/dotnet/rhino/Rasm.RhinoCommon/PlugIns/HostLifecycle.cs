@@ -12,9 +12,6 @@ namespace Rasm.RhinoCommon.PlugIns;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class HostLifecycle {
-
-    // --- [STATE]
-
     private static readonly Atom<bool> s_initialized = Atom(value: false);
 
     // --- [EVENTS]

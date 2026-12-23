@@ -25,7 +25,7 @@ using Microsoft.Diagnostics.Tracing.Stacks.Formats;
 
 namespace Rasm.Benchmarking;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class RuntimeCollector() : CaseDiagnoser("RuntimeDiagnoser") {
     public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase) => new(typeof(RuntimeHandler), serializedConfig: null);

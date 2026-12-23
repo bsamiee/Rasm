@@ -2,7 +2,7 @@ using UnitsNet;
 
 namespace Rasm.Drafting.Annotation;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record TerminatorShape {
     public sealed record Blank : TerminatorShape;

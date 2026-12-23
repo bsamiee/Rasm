@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.ViewLifetime;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class AdvancedBufferViewTests : CSharpRuleTest<AdvancedBufferViewRule> {
     [Fact]
     public Task ReportsWritesAndWritableReturnsAfterAdvancing()

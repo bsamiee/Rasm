@@ -8,13 +8,10 @@ using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Benchmarks.Pixels;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Pixels", CpuCounterDiagnoser.ProcessCounters)]
 public class PixelFrameBenchmarks {
-
-    // --- [FRAME]
-
     private PixelFrame? _frame;
 
     [ParamsAllValues]

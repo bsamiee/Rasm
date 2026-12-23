@@ -15,7 +15,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Procedural;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record VaryingNumber(float Value, float Least = 0f, Option<PixelPass> Coverage = default) {
     public bool IsVarying => Coverage.IsSome && Value is not 0f && Least is not 1f;
@@ -56,42 +56,9 @@ public closed record ProceduralField {
 
     public sealed record Spectral(double Exponent, double Scale, double Density, HashSeed Seed) : ProceduralField;
 
-    public sealed record Distance(DistanceField Field, Matrix3x2 Frame) : ProceduralField;
-
-    public sealed record Focus(DistanceField Region, Matrix3x2 Frame, float Feather, int Power, float Cap) : ProceduralField;
-
-    public sealed record ScatterCoverage(PointScatter Elements, float Softness) : ProceduralField;
-
     public sealed record Spread(PointSpread Function) : ProceduralField;
 
     public sealed record Surface(GlassSurface Glass, float Scale, HashSeed Seed, Option<PointScatter> Drops) : ProceduralField;
-
-    public sealed record Glyphs : ProceduralField {
-        private Glyphs(Seq<string> elements, Option<string> font, double cell, int columns, PixelExtent extent) => (Elements, Font, Cell, Columns, Extent) = (elements, font, cell, columns, extent);
-
-        public Seq<string> Elements { get; }
-        public Option<string> Font { get; }
-        public double Cell { get; }
-        public int Columns { get; }
-        public PixelExtent Extent { get; }
-        public int Side => Extent.Width / Columns;
-
-        [MethodShape]
-        public static Fin<Glyphs> Validated(string characters, double cell, Option<string> font = default)
-            => from sized in Fault.Unless(cell is > 0d and <= int.MaxValue, ImagingReason.Range, (characters, cell))
-               let starts = StringInfo.ParseCombiningCharacters(characters)
-               let glyphs = toSeq(starts.Zip(starts.Skip(1).Append(characters.Length), (start, end) => characters[start..end])).Strict()
-               from distinct in Fault.Unless(
-                   !glyphs.IsEmpty && glyphs.Distinct().Count == glyphs.Count
-                   && glyphs.ForAll(static glyph => char.GetUnicodeCategory(glyph, 0)
-                       is not (UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)),
-                   ImagingReason.Range, (characters, cell))
-               let side = (int)double.Ceiling(cell)
-               let columns = (int)double.Ceiling(double.Sqrt(glyphs.Count))
-               let rows = 1 + (glyphs.Count - 1) / columns
-               from atlas in PixelExtent.Validated(int.CreateSaturating((long)columns * side), int.CreateSaturating((long)rows * side))
-               select new Glyphs(glyphs, font, cell, columns, atlas);
-    }
 
     public sealed record Noise(NoiseSource Source, Matrix3x2 Frame, double Time, HashSeed Seed, float FourthCoordinate = 0f) : ProceduralField;
 
@@ -131,6 +98,34 @@ public closed record ProceduralField {
         Option<PixelPass> NebulaMask, Option<PixelPass> DustMask, ColorEncoding Encoding, Matrix3x2 Frame, Matrix3x2 Shares) : ProceduralField;
 
     // --- [CELLS]
+
+    public sealed record Glyphs : ProceduralField {
+        public Seq<string> Elements { get; }
+        public Option<string> Font { get; }
+        public double Cell { get; }
+        public int Columns { get; }
+        public PixelExtent Extent { get; }
+
+        private Glyphs(Seq<string> elements, Option<string> font, double cell, int columns, PixelExtent extent) => (Elements, Font, Cell, Columns, Extent) = (elements, font, cell, columns, extent);
+
+        public int Side => Extent.Width / Columns;
+
+        [MethodShape]
+        public static Fin<Glyphs> Validated(string characters, double cell, Option<string> font = default)
+            => from sized in Fault.Unless(cell is > 0d and <= int.MaxValue, ImagingReason.Range, (characters, cell))
+               let starts = StringInfo.ParseCombiningCharacters(characters)
+               let glyphs = toSeq(starts.Zip(starts.Skip(1).Append(characters.Length), (start, end) => characters[start..end])).Strict()
+               from distinct in Fault.Unless(
+                   !glyphs.IsEmpty && glyphs.Distinct().Count == glyphs.Count
+                   && glyphs.ForAll(static glyph => char.GetUnicodeCategory(glyph, 0)
+                       is not (UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)),
+                   ImagingReason.Range, (characters, cell))
+               let side = (int)double.Ceiling(cell)
+               let columns = (int)double.Ceiling(double.Sqrt(glyphs.Count))
+               let rows = 1 + (glyphs.Count - 1) / columns
+               from atlas in PixelExtent.Validated(int.CreateSaturating((long)columns * side), int.CreateSaturating((long)rows * side))
+               select new Glyphs(glyphs, font, cell, columns, atlas);
+    }
 
     public sealed record CellMeans(PixelPass Input) : ProceduralField {
         public static Fin<PixelPass.Generated> Fit(PixelPass input, PixelExtent extent, double width, double height) {
@@ -187,6 +182,8 @@ public closed record ProceduralField {
         float Falloff, int Samples, float Strength, HashSeed Seed) : ProceduralField;
 
     // --- [PARTICLES]
+
+    public sealed record ScatterCoverage(PointScatter Elements, float Softness) : ProceduralField;
 
     public sealed record Particles(
         PointScatter Elements, float Softness, Vector2 Velocity, NoiseBasis Wind, float Eddy, float Evolution, float Depth, float DepthVariation, float FocusPlane,
@@ -280,6 +277,10 @@ public closed record ProceduralField {
         Unicolour Alternate, ColorEncoding Encoding, HashSeed Seed, float ColorSpread) : ProceduralField;
 
     // --- [SHAPES]
+
+    public sealed record Distance(DistanceField Field, Matrix3x2 Frame) : ProceduralField;
+
+    public sealed record Focus(DistanceField Region, Matrix3x2 Frame, float Feather, int Power, float Cap) : ProceduralField;
 
     public sealed record ShapeLayer(
         PixelPass Distances, Matrix3x2 Frame, Unicolour Outline, Option<Unicolour> Fill, ColorEncoding Encoding, float Band,

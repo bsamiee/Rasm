@@ -4,7 +4,7 @@ using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Effects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Scatter(
     [property: Description("Distance between places that can each hold one element")] ShortSideLength Spacing,
@@ -44,6 +44,8 @@ public sealed record Scatter(
 
     public bool IsEmpty => Density.Value is 0f || (float)Size.Value is 0f || ExpectedCount.Exists(static count => count <= 0);
 
+    public EffectNeeds Needs => Size.Needs + Density.Needs + Brightness.Needs;
+
     internal Varying<float> DensityAt(PixelExtent extent)
         => ExpectedCount.Map(count => {
             double levels = (1d - double.ScaleB(1d, -2 * Levels)) / (1d - 0.25d);
@@ -51,8 +53,6 @@ public sealed record Scatter(
             double occupancy = int.Max(0, count) * pitch * pitch / (extent.Across(1f) * levels);
             return Density.Map(value => float.Min(value, (float)occupancy));
         }).IfNone(Density);
-
-    public EffectNeeds Needs => Size.Needs + Density.Needs + Brightness.Needs;
 
     public EffectNeeds Timed(EffectClock clock) => Life.Exists(static life => life > NodaTime.Duration.Zero) ? Needs + clock.Needs : Needs;
 }

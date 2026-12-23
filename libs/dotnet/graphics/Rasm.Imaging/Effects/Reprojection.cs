@@ -11,7 +11,7 @@ using Wacton.Unicolour.Datasets;
 
 namespace Rasm.Imaging.Effects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Reprojection : ProceduralField {
     public sealed record Relight(
@@ -23,21 +23,6 @@ public closed record Reprojection : ProceduralField {
 }
 
 public closed record RelightSource : IDomains<RelightSource> {
-    public static Seq<DomainRule<RelightSource>> Domains { get; } = [
-        DomainRule.Of(static (RelightSource source) => source.AngularRadius, static _ => Scale.Angle.Within(0d, double.Pi / 2d)),
-        DomainRule.Of(static (RelightSource source) => source.ShadowDistance, static _ => Scale.Length.Above(0d)),
-    ];
-
-    public Unicolour Color { get; init; } = Css.White;
-
-    [Range(0f, float.MaxValue)] public float Intensity { get; init; } = 1f;
-
-    public Angle AngularRadius { get; init; } = Angle.FromDegrees(3);
-
-    public UnitsNet.Length ShadowDistance { get; init; } = UnitsNet.Length.Zero;
-
-    [Range(0f, 1f)] public float Rim { get; init; }
-
     public sealed record Headlight : RelightSource {
         public Angle Azimuth { get; init; } = Angle.FromDegrees(38);
         public Angle Elevation { get; init; } = Angle.FromDegrees(28);
@@ -54,6 +39,21 @@ public closed record RelightSource : IDomains<RelightSource> {
     }
 
     public sealed record Sun : RelightSource;
+
+    public static Seq<DomainRule<RelightSource>> Domains { get; } = [
+        DomainRule.Of(static (RelightSource source) => source.AngularRadius, static _ => Scale.Angle.Within(0d, double.Pi / 2d)),
+        DomainRule.Of(static (RelightSource source) => source.ShadowDistance, static _ => Scale.Length.Above(0d)),
+    ];
+
+    public Unicolour Color { get; init; } = Css.White;
+
+    [Range(0f, float.MaxValue)] public float Intensity { get; init; } = 1f;
+
+    public Angle AngularRadius { get; init; } = Angle.FromDegrees(3);
+
+    public UnitsNet.Length ShadowDistance { get; init; } = UnitsNet.Length.Zero;
+
+    [Range(0f, 1f)] public float Rim { get; init; }
 
     internal Fin<Seq<Vector4>> Table(EffectContext context, Camera camera)
         => from location in this switch {
@@ -81,8 +81,6 @@ public closed record RelightSource : IDomains<RelightSource> {
             (true, _) => Fault.Of(ImagingReason.Range, range),
         };
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed record DepthRelight : IEffect<DepthRelight>, IDomains<DepthRelight> {
     public static Seq<DomainRule<DepthRelight>> Domains { get; } = [

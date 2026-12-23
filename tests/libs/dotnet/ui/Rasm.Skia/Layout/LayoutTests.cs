@@ -20,12 +20,9 @@ using static Rasm.Skia.Tests.Rendering.RasterFixture;
 
 namespace Rasm.Skia.Tests.Layout;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class LayoutTests(RasterFixture ui) {
-
-    // --- [PANELS]
-
     private static View.Layers Cell(Key key, float width, float height)
         => new() {
             Key = key,
@@ -38,6 +35,8 @@ public sealed class LayoutTests(RasterFixture ui) {
         SolvedTheme theme = culture is null ? ui.Solved : ui.Solved.Theme.Solved(host with { Format = new QuantityFormat(culture) }).ThrowIfFail();
         return ui.Stage(SKRect.Create(size), theme).Show([Panel(view)], NodaTime.Duration.Zero).ThrowIfFail().Next;
     }
+
+    // --- [PANELS]
 
     [Fact]
     public void APanelDockedAboveOrBelowLaysAcrossAndOneBesideLaysDown() {
@@ -65,42 +64,6 @@ public sealed class LayoutTests(RasterFixture ui) {
 
         Assert.Equal<Key>([RasterFixture.Pane, repeated], Assert.IsType<Seq<Key>>(failure.Subject));
     }
-
-    [Fact]
-    public void WeightedTracksShareTheirEdgesThroughoutMotion() {
-        TrackPartition first = TrackPartition.Weighted([Fraction.MaxValue, Fraction.Half, Fraction.Half]);
-        TrackPartition last = TrackPartition.Weighted([Fraction.Half, Fraction.Half, Fraction.MaxValue]);
-
-        Assert.Equal([(0f, 0.5f), (0.5f, 0.75f), (0.75f, 1f)], first.Spans);
-        Assert.Equal([(0f, 0.375f), (0.375f, 0.625f), (0.625f, 1f)], first.Toward(last, 0.5f).Map(static tracks => tracks.Spans).IfNone([]));
-        Assert.Equal(0.25f, first.Distance(last));
-        Assert.True(first.Toward(TrackPartition.Weighted([Fraction.MaxValue]), 0.5f).IsNone);
-    }
-
-    [Fact]
-    public void EmptyAndWeightlessTracksHaveDefinedExtents() {
-        Assert.Empty(TrackPartition.Weighted([]).Spans);
-        Assert.Equal([(0f, 0.5f), (0.5f, 1f)], TrackPartition.Weighted([Fraction.MinValue, Fraction.MinValue]).Spans);
-        Assert.Equal([(0f, 0f), (0f, 1f)], TrackPartition.Weighted([Fraction.MinValue, Fraction.MaxValue]).Spans);
-    }
-
-    [Fact]
-    public void AnimatedSlicesShareEveryPixelBoundary()
-        => Gen.Int[2, 32].Select(Gen.Int[1, 4096], Gen.Int[0, 1000]).Sample((count, pixels, time) => {
-            const float Origin = 0.25f;
-            TrackPartition open = TrackPartition.Focused(count, count - 1, Fraction.MaxValue);
-            TrackPartition position = TrackPartition.Equal(count).Toward(open, time / 1000f).IfNone(open);
-            Seq<(float Start, float End)> spans = position.PixelSpans(Origin, pixels);
-            Assert.Equal(count, spans.Count);
-            Assert.Equal(0f, spans[0].Start);
-            Assert.Equal(1f, spans[^1].End);
-            Assert.All(spans, span => Assert.InRange(span.End, span.Start, 1f));
-            Assert.All(spans.Zip(spans.Tail), pair => {
-                Assert.Equal(pair.First.End, pair.Second.Start);
-                float edge = pair.First.End * pixels + Origin;
-                if (pair.First.End is > 0f and < 1f) Assert.Equal(float.Round(edge, MidpointRounding.ToEven), edge, 3);
-            });
-        });
 
     // --- [FLOW]
 
@@ -253,6 +216,42 @@ public sealed class LayoutTests(RasterFixture ui) {
     }
 
     // --- [TRACKS]
+
+    [Fact]
+    public void WeightedTracksShareTheirEdgesThroughoutMotion() {
+        TrackPartition first = TrackPartition.Weighted([Fraction.MaxValue, Fraction.Half, Fraction.Half]);
+        TrackPartition last = TrackPartition.Weighted([Fraction.Half, Fraction.Half, Fraction.MaxValue]);
+
+        Assert.Equal([(0f, 0.5f), (0.5f, 0.75f), (0.75f, 1f)], first.Spans);
+        Assert.Equal([(0f, 0.375f), (0.375f, 0.625f), (0.625f, 1f)], first.Toward(last, 0.5f).Map(static tracks => tracks.Spans).IfNone([]));
+        Assert.Equal(0.25f, first.Distance(last));
+        Assert.True(first.Toward(TrackPartition.Weighted([Fraction.MaxValue]), 0.5f).IsNone);
+    }
+
+    [Fact]
+    public void EmptyAndWeightlessTracksHaveDefinedExtents() {
+        Assert.Empty(TrackPartition.Weighted([]).Spans);
+        Assert.Equal([(0f, 0.5f), (0.5f, 1f)], TrackPartition.Weighted([Fraction.MinValue, Fraction.MinValue]).Spans);
+        Assert.Equal([(0f, 0f), (0f, 1f)], TrackPartition.Weighted([Fraction.MinValue, Fraction.MaxValue]).Spans);
+    }
+
+    [Fact]
+    public void AnimatedSlicesShareEveryPixelBoundary()
+        => Gen.Int[2, 32].Select(Gen.Int[1, 4096], Gen.Int[0, 1000]).Sample((count, pixels, time) => {
+            const float Origin = 0.25f;
+            TrackPartition open = TrackPartition.Focused(count, count - 1, Fraction.MaxValue);
+            TrackPartition position = TrackPartition.Equal(count).Toward(open, time / 1000f).IfNone(open);
+            Seq<(float Start, float End)> spans = position.PixelSpans(Origin, pixels);
+            Assert.Equal(count, spans.Count);
+            Assert.Equal(0f, spans[0].Start);
+            Assert.Equal(1f, spans[^1].End);
+            Assert.All(spans, span => Assert.InRange(span.End, span.Start, 1f));
+            Assert.All(spans.Zip(spans.Tail), pair => {
+                Assert.Equal(pair.First.End, pair.Second.Start);
+                float edge = pair.First.End * pixels + Origin;
+                if (pair.First.End is > 0f and < 1f) Assert.Equal(float.Round(edge, MidpointRounding.ToEven), edge, 3);
+            });
+        });
 
     private static Limits Within(float least, float most) => new(Some<Metric>(new Metric.Points(least)), Some<Metric>(new Metric.Points(most)));
 

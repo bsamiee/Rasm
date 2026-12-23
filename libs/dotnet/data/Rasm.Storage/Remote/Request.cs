@@ -24,8 +24,6 @@ internal interface IRegisteredCommand {
     public string Type { get; }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 [TypeShape(InferClosedTypePolymorphism = true)]
 internal closed record StreamRequest {
     internal sealed record ReadBlob(string Key, BlobRead Read, Option<Revision> Revision = default) : StreamRequest;
@@ -43,41 +41,6 @@ internal closed record StreamRequest {
 
 [TypeShape(InferClosedTypePolymorphism = true)]
 internal closed record Command {
-    internal (StoreCapabilities Capability, WireFeatures Feature, Option<FilterExpression> Filter) Requirements => this switch {
-        GetDocument or PutDocument or ListDocuments => (StoreCapabilities.Documents, WireFeatures.None, None),
-        ListDocumentValues => (StoreCapabilities.Documents, WireFeatures.ListDocumentValues, None),
-        DeleteDocument => (StoreCapabilities.DeleteDocument, WireFeatures.None, None),
-        GetValue or SetValue or RemoveValue or ScanValues => (StoreCapabilities.Values, WireFeatures.None, None),
-        SelectRows { Where: var where } => (StoreCapabilities.Rows, WireFeatures.None, where),
-        SelectRowsSeek { Where: var where } => (StoreCapabilities.Rows, WireFeatures.RecordQueries, where),
-        CountRows { Where: var where } => (StoreCapabilities.Rows, WireFeatures.RecordQueries, where),
-        ExistsRows { Where: var where } => (StoreCapabilities.Rows, WireFeatures.RecordQueries, where),
-        WriteRows or Reconcile => (StoreCapabilities.Rows, WireFeatures.None, None),
-        UpdateRows { Where: var where } => (StoreCapabilities.MutateRows, WireFeatures.None, Some(where)),
-        DeleteRows { Where: var where } => (StoreCapabilities.MutateRows, WireFeatures.None, Some(where)),
-        Maintain => (StoreCapabilities.Maintain, WireFeatures.None, None),
-        AppendEvents or ReadEvents => (StoreCapabilities.Events, WireFeatures.None, None),
-        LeaseBounded or ApplyLease or InspectSummary or UpdateLease { Action: LeaseAction.Checkpoint { Extension.IsSome: true } }
-            or Inspect { Where: { Partition.IsSome: true } or { Statuses.IsEmpty: false } } => (StoreCapabilities.Queues, WireFeatures.WorkControls, None),
-        Enqueue or Lease or UpdateLease or Release or Inspect => (StoreCapabilities.Queues, WireFeatures.None, None),
-        HeadBlob or WriteBlob or CopyBlob or DeleteBlob or ListBlobs => (StoreCapabilities.Blobs, WireFeatures.None, None),
-        PresignBlob => (StoreCapabilities.PresignBlob, WireFeatures.None, None),
-        PreparePublication or LookupStage or CommitPublication or RecoverPublications => (StoreCapabilities.Stages, WireFeatures.StagePublication, None),
-        PrepareStage or SealStage or CommitStage or DiscardStage or RecoverStages => (StoreCapabilities.Stages, WireFeatures.None, None),
-        QueryIndex { Filter: var where } => (StoreCapabilities.Search, WireFeatures.None, where),
-        RebuildIndex => (StoreCapabilities.Search, WireFeatures.None, None),
-        RemoveCacheKey or EvictTags => (StoreCapabilities.Cache, WireFeatures.CacheControl, None),
-        EvictKey or EvictTag => (StoreCapabilities.Cache, WireFeatures.None, None),
-        Publish => (StoreCapabilities.Publish, WireFeatures.None, None),
-    };
-
-    internal bool Writes => this is not (GetDocument or ListDocuments or ListDocumentValues or GetValue or ScanValues
-        or SelectRows or SelectRowsSeek or CountRows or ExistsRows or ReadEvents or Inspect or InspectSummary or HeadBlob or ListBlobs
-        or PresignBlob or LookupStage or QueryIndex or Reconcile { Mode: SchemaMode.PlanOnly } or Maintain { Mode: MaintenanceMode.Inspect });
-
-    internal Fin<Command> Validate(RemoteLimits limits)
-        => Requirements.Filter.Match(Some: filter => filter.Validate(limits).Map(_ => this), None: () => this);
-
     internal sealed record GetDocument(string Collection, string Key) : Command, ICommand<Reply.Document>;
 
     internal sealed record PutDocument(string Collection, string Key, EncodedBytes Content, Option<int> Version, Option<Precondition> When) : Command, ICommand<Reply.Revised>;
@@ -183,4 +146,39 @@ internal closed record Command {
     internal sealed record RecoverPublications(string Prefix, NodaTime.Duration StaleAfter, Option<Precondition> When, Option<Guid> Stage) : Command, ICommand<Reply.Manifests>;
 
     internal sealed record LookupStage(Guid StageId, string Prefix) : Command, ICommand<Reply.Manifests>;
+
+    internal (StoreCapabilities Capability, WireFeatures Feature, Option<FilterExpression> Filter) Requirements => this switch {
+        GetDocument or PutDocument or ListDocuments => (StoreCapabilities.Documents, WireFeatures.None, None),
+        ListDocumentValues => (StoreCapabilities.Documents, WireFeatures.ListDocumentValues, None),
+        DeleteDocument => (StoreCapabilities.DeleteDocument, WireFeatures.None, None),
+        GetValue or SetValue or RemoveValue or ScanValues => (StoreCapabilities.Values, WireFeatures.None, None),
+        SelectRows { Where: var where } => (StoreCapabilities.Rows, WireFeatures.None, where),
+        SelectRowsSeek { Where: var where } => (StoreCapabilities.Rows, WireFeatures.RecordQueries, where),
+        CountRows { Where: var where } => (StoreCapabilities.Rows, WireFeatures.RecordQueries, where),
+        ExistsRows { Where: var where } => (StoreCapabilities.Rows, WireFeatures.RecordQueries, where),
+        WriteRows or Reconcile => (StoreCapabilities.Rows, WireFeatures.None, None),
+        UpdateRows { Where: var where } => (StoreCapabilities.MutateRows, WireFeatures.None, Some(where)),
+        DeleteRows { Where: var where } => (StoreCapabilities.MutateRows, WireFeatures.None, Some(where)),
+        Maintain => (StoreCapabilities.Maintain, WireFeatures.None, None),
+        AppendEvents or ReadEvents => (StoreCapabilities.Events, WireFeatures.None, None),
+        LeaseBounded or ApplyLease or InspectSummary or UpdateLease { Action: LeaseAction.Checkpoint { Extension.IsSome: true } }
+            or Inspect { Where: { Partition.IsSome: true } or { Statuses.IsEmpty: false } } => (StoreCapabilities.Queues, WireFeatures.WorkControls, None),
+        Enqueue or Lease or UpdateLease or Release or Inspect => (StoreCapabilities.Queues, WireFeatures.None, None),
+        HeadBlob or WriteBlob or CopyBlob or DeleteBlob or ListBlobs => (StoreCapabilities.Blobs, WireFeatures.None, None),
+        PresignBlob => (StoreCapabilities.PresignBlob, WireFeatures.None, None),
+        PreparePublication or LookupStage or CommitPublication or RecoverPublications => (StoreCapabilities.Stages, WireFeatures.StagePublication, None),
+        PrepareStage or SealStage or CommitStage or DiscardStage or RecoverStages => (StoreCapabilities.Stages, WireFeatures.None, None),
+        QueryIndex { Filter: var where } => (StoreCapabilities.Search, WireFeatures.None, where),
+        RebuildIndex => (StoreCapabilities.Search, WireFeatures.None, None),
+        RemoveCacheKey or EvictTags => (StoreCapabilities.Cache, WireFeatures.CacheControl, None),
+        EvictKey or EvictTag => (StoreCapabilities.Cache, WireFeatures.None, None),
+        Publish => (StoreCapabilities.Publish, WireFeatures.None, None),
+    };
+
+    internal bool Writes => this is not (GetDocument or ListDocuments or ListDocumentValues or GetValue or ScanValues
+        or SelectRows or SelectRowsSeek or CountRows or ExistsRows or ReadEvents or Inspect or InspectSummary or HeadBlob or ListBlobs
+        or PresignBlob or LookupStage or QueryIndex or Reconcile { Mode: SchemaMode.PlanOnly } or Maintain { Mode: MaintenanceMode.Inspect });
+
+    internal Fin<Command> Validate(RemoteLimits limits)
+        => Requirements.Filter.Match(Some: filter => filter.Validate(limits).Map(_ => this), None: () => this);
 }

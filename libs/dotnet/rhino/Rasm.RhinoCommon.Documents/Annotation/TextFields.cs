@@ -9,7 +9,7 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Documents.Annotation;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record FieldRun {
     public sealed record Literal(string Text) : FieldRun;
@@ -129,13 +129,6 @@ public closed record FieldExpression {
 }
 
 public closed record TitleSource {
-    public Option<string> Key
-        => this switch {
-            DocumentText { Stored: var stored } => stored,
-            LayoutText { Stored: var stored } => stored,
-            PageName or SheetFact => None,
-        };
-
     public sealed record DocumentText(string Stored) : TitleSource;
 
     public sealed record LayoutText(string Stored) : TitleSource;
@@ -167,11 +160,18 @@ public closed record TitleSource {
         (TitleField.Custom.ProjectName, new DocumentText("project-name")),
         (TitleField.Custom.Client, new DocumentText("client")),
         (TitleField.Custom.Checker, new LayoutText("checker")));
+    public Option<string> Key
+        => this switch {
+            DocumentText { Stored: var stored } => stored,
+            LayoutText { Stored: var stored } => stored,
+            PageName or SheetFact => None,
+        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class FieldFormulas {
+    private static readonly string s_percent = $"%<{Quoted("%")}>%";
 
     // --- [RUNS]
 
@@ -188,8 +188,6 @@ public static class FieldFormulas {
         };
 
     // --- [RENDERING]
-
-    private static readonly string s_percent = $"%<{Quoted("%")}>%";
 
     public static string Text(FieldExpression expression) => Text([expression.ToRun()]);
 

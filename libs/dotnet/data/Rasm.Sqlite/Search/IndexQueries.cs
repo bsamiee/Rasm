@@ -13,8 +13,6 @@ namespace Rasm.Sqlite.Search;
 internal static class IndexQueries {
     private const int MaximumNeighbors = 4096;
 
-    // --- [LEXICAL]
-
     internal static Fin<Func<DataConnection, IO<Seq<(long Row, double Score)>>>> Worded<TRow>(SqliteTable table, Expression<Func<TRow, long>> rowId,
         Seq<(string Text, bool IsPhrase, bool IsExcluded)> lexemes, Option<Expression<Func<TRow, bool>>> predicate, int depth) where TRow : class
         => from index in table.Lexical.ToFin(Fault.Of(StorageReason.Unsupported, (Row: table.Descriptor.ObjectType, Index: nameof(SqliteTable.Lexical))))
@@ -34,8 +32,6 @@ internal static class IndexQueries {
                    .Take(depth)
                    .ToArrayAsync(env.Token))
                .Map(static found => toSeq(found).Map(static hit => (hit.RowId, hit.Score))));
-
-    // --- [VECTOR]
 
     internal static Fin<Func<DataConnection, IO<Seq<(long Row, double Score)>>>> Embedded<TRow>(bool hasExtension, SqliteTable table, Expression<Func<TRow, long>> rowId,
         ReadOnlyMemory<float> embedding, Option<Expression<Func<TRow, bool>>> predicate, VectorSearchMode searchMode, int depth) where TRow : class

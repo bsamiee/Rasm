@@ -28,7 +28,7 @@ using SixLabors.ImageSharp.Processing;
 
 namespace Rasm.Imaging.Files;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum ImageFamily { Exr, Tiff, Raster }
 
@@ -105,14 +105,14 @@ public closed record RasterCodec {
     }
 
     public sealed record Jpeg : RasterCodec {
-        private Jpeg(int quality, JpegColor color) => (Quality, Color) = (quality, color);
-
         public int Quality { get; }
         public JpegColor Color { get; }
 
         public static string Suffix { get; } = Extension(JpegFormat.Instance);
         public static Seq<OutputDepth> Depths { get; } = [OutputDepth.UInt8];
         public static Scale Qualities { get; } = Scale.Count.Within(1d, 100d);
+
+        private Jpeg(int quality, JpegColor color) => (Quality, Color) = (quality, color);
 
         [MethodShape]
         public static Fin<Jpeg> Validated(int quality, JpegColor color)
@@ -130,22 +130,17 @@ public closed record RasterCodec {
         public static ColorEncoding Encoding => ColorEncoding.Srgb;
     }
 
+    internal static Func<ColorEncoding, Option<DateTimeOffset>, Fin<Option<IccProfile>>> Implied { get; } =
+        static (encoding, _) => encoding == Targa.Encoding ? Option<IccProfile>.None : Untagged(encoding);
+
     internal static string Extension(IImageFormat format) => $".{format.FileExtensions.First()}";
 
     internal static Fin<Option<IccProfile>> Profiled(ColorEncoding encoding, Option<DateTimeOffset> created) => encoding.Icc(created).ToFin(Untagged(encoding)).Map(Some);
-
-    internal static Func<ColorEncoding, Option<DateTimeOffset>, Fin<Option<IccProfile>>> Implied { get; } =
-        static (encoding, _) => encoding == Targa.Encoding ? Option<IccProfile>.None : Untagged(encoding);
 
     internal static Fault<ImagingReason> Untagged(ColorEncoding encoding) => Fault.Of(ImagingReason.Unsupported, encoding);
 }
 
 public closed record ImageFile {
-
-    // --- [CASES]
-
-    public abstract IO<Unit> Write(FileMetadata metadata, Stream stream);
-
     public sealed record Raster(PixelFrame Frame, bool Alpha, RasterCodec Codec) : ImageFile {
         private static readonly UTF8Encoding s_strictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
@@ -237,8 +232,9 @@ public closed record ImageFile {
     }
 
     public sealed record Dng(PixelFrame Frame, string CameraModel, Option<float> Exposure, Option<UnitsNet.Length> FocalLength, Option<float> Aperture) : ImageFile {
-        public static string Suffix => ".dng";
         public static Seq<OutputDepth> Depths { get; } = [OutputDepth.Float32];
+
+        public static string Suffix => ".dng";
 
         public override IO<Unit> Write(FileMetadata metadata, Stream stream) => TiffFiles.Written(this, metadata, stream);
     }
@@ -249,8 +245,9 @@ public closed record ImageFile {
         public Map<string, string> Fields { get; init; }
         public Point DisplayOrigin { get; init; }
 
-        public static string Suffix => ".exr";
         public static Seq<OutputDepth> Depths { get; } = toSeq(OutputDepth.Items).Filter(static depth => depth.Levels.IsNone).Strict();
+
+        public static string Suffix => ".exr";
 
         public static IO<T> Open<T>(string path, Func<ExrSource, IO<T>> read)
             => Opened(path, (stream, family) => family is ImageFamily.Exr ? ExrSource.Open(stream, read) : WrongFormat<T>(path));
@@ -260,17 +257,17 @@ public closed record ImageFile {
     }
 
     public sealed record Document : ImageFile {
-        internal Document(OutputDepth depth, Seq<DocumentLayer> layers, PixelFrame merged) => (Depth, Layers, Merged) = (depth, layers, merged);
-
         public OutputDepth Depth { get; }
         public new Seq<DocumentLayer> Layers { get; }
         public PixelFrame Merged { get; }
 
+        public static Seq<OutputDepth> Depths { get; } = toSeq(OutputDepth.Items).Filter(Documents.Keys.ContainsKey).Strict();
+
+        internal Document(OutputDepth depth, Seq<DocumentLayer> layers, PixelFrame merged) => (Depth, Layers, Merged) = (depth, layers, merged);
+
         public static IO<Document> Read(string path) => Documents.Read(path);
 
         public static IO<Seq<DocumentLayerSource>> Sources(string path) => Documents.Sources(path);
-
-        public static Seq<OutputDepth> Depths { get; } = toSeq(OutputDepth.Items).Filter(Documents.Keys.ContainsKey).Strict();
 
         public static IO<Document> From(OutputDepth depth, Seq<DocumentLayer> layers, Func<PixelPass, PixelExtent, IO<PixelFrame>> render) => Documents.From(depth, layers, render);
 
@@ -401,6 +398,8 @@ public closed record ImageFile {
     }
 
     // --- [WRITING]
+
+    public abstract IO<Unit> Write(FileMetadata metadata, Stream stream);
 
     internal static IO<Unit> Sent(Stream stream, byte[] data) => IO.liftVAsync(environment => stream.WriteAsync(data, environment.Token).ToUnit());
 

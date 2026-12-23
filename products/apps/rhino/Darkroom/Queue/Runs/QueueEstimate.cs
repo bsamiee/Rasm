@@ -6,10 +6,9 @@ using Rasm.RhinoCommon.Render.Sessions;
 
 namespace Darkroom.Queue.Runs;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record QueueEstimate(long Completed, long Total, Option<(NodaTime.Duration Remaining, Instant Finish)> Prediction) {
-
-    // --- [FORECASTS]
-
     private HashMap<Guid, NodaTime.Duration> Times { get; init; }
     private HashMap<Guid, NodaTime.Duration> Measured { get; init; }
     private HashMap<Guid, NodaTime.Duration> Remaining { get; init; }

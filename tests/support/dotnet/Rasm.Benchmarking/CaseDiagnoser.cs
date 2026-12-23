@@ -16,11 +16,9 @@ using BenchmarkDotNet.Validators;
 
 namespace Rasm.Benchmarking;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record CaseReading {
-    internal static bool Measured(Measurement measurement) => measurement is { IterationMode: IterationMode.Workload, IterationStage: IterationStage.Actual };
-
     public string? Benchmark { get; init; }
 
     public ImmutableSortedDictionary<string, double> Totals { get; init; } = ImmutableSortedDictionary.Create<string, double>(StringComparer.Ordinal);
@@ -32,6 +30,8 @@ internal sealed record CaseReading {
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public ImmutableArray<long> Operations { get; init; }
+
+    internal static bool Measured(Measurement measurement) => measurement is { IterationMode: IterationMode.Workload, IterationStage: IterationStage.Actual };
 
     public CaseReading Total(string metric, double value) => this with { Totals = Totals.SetItem(metric, value) };
 
@@ -56,8 +56,6 @@ internal sealed record SampleEntry(
 [JsonSerializable(typeof(CaseReading))]
 [JsonSerializable(typeof(ImmutableSortedDictionary<string, SampleEntry>), TypeInfoPropertyName = "SampleFile")]
 internal sealed partial class ReadingJson : JsonSerializerContext;
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal abstract class CaseDiagnoser(string id) : IInProcessDiagnoser {
     private readonly ConcurrentDictionary<BenchmarkCase, (CaseReading Reading, IReadOnlyList<Measurement>? Measurements)> _readings = [];

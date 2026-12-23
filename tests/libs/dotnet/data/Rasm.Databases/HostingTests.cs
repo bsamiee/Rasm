@@ -14,6 +14,8 @@ using Xunit;
 
 namespace Rasm.Databases.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Collection<PostgresFixture>]
 public sealed class HostingTests(PostgresCluster cluster) {
     [Fact]

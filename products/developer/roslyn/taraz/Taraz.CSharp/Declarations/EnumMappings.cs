@@ -5,6 +5,8 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.CSharp.Declarations;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class SameNameEnumMappingRule() : CompilationStartAnalyzer(Descriptors.SameNameEnumMapping) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {

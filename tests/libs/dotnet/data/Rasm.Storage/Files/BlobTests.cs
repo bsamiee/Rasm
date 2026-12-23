@@ -11,6 +11,8 @@ using Xunit;
 
 namespace Rasm.Storage.Tests.Files;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class FolderDocumentTests(Fixtures fixtures) : DocumentTests {
     protected override async ValueTask<StoreAddress> AddressAsync() => new FolderAddress(FolderPath.From((await fixtures.TakeAsync(Fixtures.Folder)).FullName).ThrowIfFail());
 

@@ -18,7 +18,7 @@ using Rhino.Render.PostEffects;
 
 namespace Rasm.RhinoCommon.Render.Frames;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects) : IRenderedFrame, IDisposable {
     private readonly AsyncSemaphore _gate = new(1);
@@ -28,8 +28,6 @@ public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects
     public Size Size { get; } = size;
     public Seq<EffectEntry> Effects { get; } = effects;
 
-    // --- [CONSTANTS]
-
     private const string StartMark = "[RIMAGE-START]";
     private const string BodyMark = "[RIMAGE-BODY]";
     private const string PlaneMark = "[RIMAGE-CHAN]";
@@ -37,13 +35,11 @@ public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects
     private static readonly HashMap<string, PostEffectType> s_stages =
         HashMap(("early", PostEffectType.Early), ("tone-mapping", PostEffectType.ToneMapping), ("late", PostEffectType.Late));
 
-    // --- [EFFECTS]
-
     public HashMap<Guid, HashMap<string, string>> Parameters { get; private init; }
 
-    // --- [CHANNELS]
-
     private HashMap<Guid, long> Planes { get; init; }
+
+    // --- [CHANNELS]
 
     public Seq<RenderWindow.StandardChannels> Available
         => RenderChannel.Standards
@@ -54,15 +50,6 @@ public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects
     IO<Size> IRenderedFrame.Size => IO.pure(Size);
 
     IO<FrameChannels> IRenderedFrame.Channels => IO.lift(() => FrameChannels.Of(Available.Map(RenderWindow.ChannelId).Strict()));
-
-    public IO<Unit> Write(FrameSave save, FilePath path)
-        => save switch {
-            FrameSave.Frame => FilePublication.Write(path, target => OnFile(source => IO.liftAsync(scope => {
-                source.Position = 0;
-                return source.CopyToAsync(target, scope.Token).ToUnit();
-            })), FileWriteMode.CreateNew),
-            _ => save.Written(this, path),
-        };
 
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default)
         => OnFile(file => IO.lift(() => {
@@ -117,6 +104,15 @@ public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects
                         .Bind(Fin<FrameFile> (Unit _) => Decoded(path, XElement.Parse(Encoding.Unicode.GetString(header.Span[..length])), file, written));
                 });
         })).MapFail(error => error.IsExceptional ? Fault.Of(RhinoReason.Unreadable, path, inner: error) : error);
+
+    public IO<Unit> Write(FrameSave save, FilePath path)
+        => save switch {
+            FrameSave.Frame => FilePublication.Write(path, target => OnFile(source => IO.liftAsync(scope => {
+                source.Position = 0;
+                return source.CopyToAsync(target, scope.Token).ToUnit();
+            })), FileWriteMode.CreateNew),
+            _ => save.Written(this, path),
+        };
 
     private IO<T> OnFile<T>(Func<FileStream, IO<T>> read)
         => (from entered in use(IO.liftAsync(scope => _gate.EnterAsync(scope.Token)))

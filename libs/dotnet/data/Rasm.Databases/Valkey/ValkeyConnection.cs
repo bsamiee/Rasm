@@ -11,12 +11,9 @@ using ZiggyCreatures.Caching.Fusion;
 
 namespace Rasm.Databases.Valkey;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ValkeyConnection : IAsyncDisposable {
-
-    // --- [LIFECYCLE]
-
     private readonly Option<IDisposable> _traced;
     private readonly ConfigurationOptions _parsedOptions;
     private readonly string _keyPrefix;
@@ -51,6 +48,8 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
 
     internal long ConnectionEpoch => Volatile.Read(ref _connectionEpoch);
 
+    // --- [LIFECYCLE]
+
     internal static IO<ValkeyConnection> Open(
         string configuration,
         Option<Action<ConfigurationOptions>> configure,
@@ -78,18 +77,7 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
 
     private void OnConnectionRestored(object? sender, ConnectionFailedEventArgs args) => Interlocked.Increment(ref _connectionEpoch);
 
-    internal async ValueTask<RespResult> EvaluateAsync(string script, RedisKey[] keys, RedisValue[] args, CancellationToken token) {
-        CommandFlags flags = _scriptCache ? CommandFlags.None : CommandFlags.NoScriptCache;
-        try {
-            return await Database.Scripts.EvaluateAsync(script, keys, args, flags, token).ConfigureAwait(false);
-        } catch (RedisServerException thrown) when (flags is CommandFlags.None
-            && thrown.Kind is RedisErrorKind.UnknownCommand or RedisErrorKind.NoPermission or RedisErrorKind.NotPermitted) {
-            _scriptCache = false;
-            return await Database.Scripts.EvaluateAsync(script, keys, args, CommandFlags.NoScriptCache, token).ConfigureAwait(false);
-        }
-    }
-
-    // --- [TOPOLOGY_POLICY]
+    // --- [TOPOLOGY]
 
     internal IO<Unit> ValidateTopology()
         => PubSub switch {
@@ -156,7 +144,29 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
                 new FaultContext(thrown).ErrorKind is RedisErrorKind.NoPermission or RedisErrorKind.UnknownCommand or RedisErrorKind.NotPermitted),
             static _ => IO.pure(Option<(string Policy, bool Evicts)>.None));
 
-    // --- [BATCH]
+    // --- [COMMANDS]
+
+    internal async ValueTask<RespResult> EvaluateAsync(string script, RedisKey[] keys, RedisValue[] args, CancellationToken token) {
+        CommandFlags flags = _scriptCache ? CommandFlags.None : CommandFlags.NoScriptCache;
+        try {
+            return await Database.Scripts.EvaluateAsync(script, keys, args, flags, token).ConfigureAwait(false);
+        } catch (RedisServerException thrown) when (flags is CommandFlags.None
+            && thrown.Kind is RedisErrorKind.UnknownCommand or RedisErrorKind.NoPermission or RedisErrorKind.NotPermitted) {
+            _scriptCache = false;
+            return await Database.Scripts.EvaluateAsync(script, keys, args, CommandFlags.NoScriptCache, token).ConfigureAwait(false);
+        }
+    }
+
+    internal static Execution<T> Command<TReply, T>(CommandScope scope, Func<CancellationToken, Task<TReply>> send, Func<TReply, IO<T>> read,
+        Func<TReply, Option<object>>? receipt = null)
+        => scope is CommandScope.Batch batch
+            ? Execution.Deferred(from reply in IO.lift(env => send(env.Token)).MapFail(Faulted)
+                                 let answered = IO.liftAsync(() => reply).MapFail(Faulted)
+                                 from kept in batch.Replies.SwapIO(replies => replies.Add(answered.Try().runFin.As()
+                                     .Map(result => result.ToOption().Bind(value => receipt?.Invoke(value) ?? None))))
+                                 select answered.Bind(read))
+            : Execution.Direct(IO.liftAsync(env => send(env.Token)).MapFail(Faulted),
+                receipt is null ? null : answer => receipt(answer).ValueUnsafe()).Then(read);
 
     internal IO<TResult> RunBatch<TResult>(Func<CommandScope.Batch, Fin<Execution<TResult>>> plan)
         => IO.lift(() => new CommandScope.Batch(Database.BeginBatch())).Using(
@@ -175,7 +185,7 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
                Fail: error => IO.fail<TResult>(new StorageFailure(WriteDisposition.Unknown, receipts, Faulted(error))))
            select result;
 
-    // --- [PREFIX_CHANNELS]
+    // --- [CHANNELS]
 
     internal static string NormalizeKeyPrefix(string keyPrefix) {
         int open = keyPrefix.IndexOf('{', StringComparison.Ordinal);
@@ -214,17 +224,6 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
         => Command(scope, token => scope.Target.PubSub.PublishAsync(NoticeChannel(channel, prefixed: false),
             NoticePayload.Encoded(message, ChangeKind.Channel), cancellationToken: token).AsTask(), static count => IO.pure(Some(count)),
             count => Some<object>((Channel: channel, Subscribers: count)));
-
-    internal static Execution<T> Command<TReply, T>(CommandScope scope, Func<CancellationToken, Task<TReply>> send, Func<TReply, IO<T>> read,
-        Func<TReply, Option<object>>? receipt = null)
-        => scope is CommandScope.Batch batch
-            ? Execution.Deferred(from reply in IO.lift(env => send(env.Token)).MapFail(Faulted)
-                                 let answered = IO.liftAsync(() => reply).MapFail(Faulted)
-                                 from kept in batch.Replies.SwapIO(replies => replies.Add(answered.Try().runFin.As()
-                                     .Map(result => result.ToOption().Bind(value => receipt?.Invoke(value) ?? None))))
-                                 select answered.Bind(read))
-            : Execution.Direct(IO.liftAsync(env => send(env.Token)).MapFail(Faulted),
-                receipt is null ? null : answer => receipt(answer).ValueUnsafe()).Then(read);
 
     internal Execution<WatchSubscription> OpenWatch(IO<Instant> now, string channel, Option<string> prefix) {
         RedisChannel wire = NoticeChannel(channel, prefixed: true);

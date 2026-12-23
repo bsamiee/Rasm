@@ -22,7 +22,7 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Viewport;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record ViewportTarget {
     public sealed record Active : ViewportTarget;
@@ -175,8 +175,6 @@ public sealed record ViewportDrawing {
             }
         });
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class ViewportRef : IDisposable {
     internal ViewportRef(RhinoView view, RhinoViewport viewport, Option<DetailViewObject> detail = default, bool pending = false) {
@@ -372,8 +370,6 @@ public static class Viewports {
         return (viewport.ChangeCounter, Optional(mode).Map(static held => held.Id), view.Name, view.ShowConstructionGrid, view.ShowConstructionAxes,
             view.ShowConstructionZAxis, view.ShowWorldAxes, view.WallpaperFilename, view.ShowWallpaperInGrayScale, view.WallpaperHidden, view.LockedProjection, view.SectionBehavior);
     }
-
-    // --- [HOLDS]
 
     internal static IO<NamedWrite> Held<T>(
         RhinoDoc doc,

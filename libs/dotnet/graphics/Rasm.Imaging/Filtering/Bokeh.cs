@@ -8,7 +8,7 @@ using Rasm.Imaging.Warping;
 
 namespace Rasm.Imaging.Filtering;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ComplexValueObject]
 [ValidationError<Fault<ImagingReason>>]

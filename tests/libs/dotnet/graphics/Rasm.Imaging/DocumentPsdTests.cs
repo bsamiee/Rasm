@@ -13,6 +13,8 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class DocumentPsdTests(Fixtures fixtures) {
     public static TheoryData<OutputDepth, string, string, ushort, byte[]> LayerEncodings { get; } = new() {
         { OutputDepth.UInt8, "nrTM", "ryaL", 2, [64, 191, 128, 255] },

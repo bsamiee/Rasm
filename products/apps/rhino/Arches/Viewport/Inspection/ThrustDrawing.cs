@@ -26,31 +26,44 @@ using Wacton.Unicolour;
 
 namespace Arches.Viewport.Inspection;
 
-internal static class ThrustDrawing {
-    private static readonly Key s_joint = new Key.Named(nameof(SelectedBed));
-    private static readonly MotionCycle s_arrival = MotionCycle.Validated(NodaTime.Duration.FromSeconds(2.4d), repetitions: 3).ThrowIfFail();
-    private static readonly TimingCurve s_instant = new TimingCurve.Instant();
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
+internal static class ThrustDrawing {
     private readonly record struct BayFocus(int Index) : IInterpolated<BayFocus> {
         public Option<BayFocus> Toward(BayFocus to, float progress) => Some(to);
         public float Distance(BayFocus to) => Index == to.Index ? 0f : 1f;
     }
+
+    private sealed record ForcePlot(Seq<Complex> Forces, Complex Low, Complex High) {
+        public double Reach => double.Max(High.Real - Low.Real, High.Imaginary - Low.Imaginary);
+
+        public static ForcePlot Of(Standing solution) {
+            Seq<Complex> forces = solution.Beds.Map(bed => bed.Result.Force / solution.Weight).Strict();
+            (Complex low, Complex high) = forces.Fold((Low: Complex.Zero, High: Complex.Zero), static (bounds, at) => (
+                new Complex(double.Min(bounds.Low.Real, at.Real), double.Min(bounds.Low.Imaginary, at.Imaginary)),
+                new Complex(double.Max(bounds.High.Real, at.Real), double.Max(bounds.High.Imaginary, at.Imaginary))));
+            return new(forces, low, high);
+        }
+
+        public Vector2 Normalized(Complex value) => new((float)(value.Real / Reach), (float)(value.Imaginary / Reach));
+
+        public Fin<PlotPlane.Cartesian> Plane {
+            get {
+                Vector2 center = 0.5f * (Normalized(Low) + Normalized(High));
+                return PlotPlane.Cartesian.FromBounds(SKRect.Create(center.X - 0.5f, center.Y - 0.5f, 1f, 1f));
+            }
+        }
+    }
+
+    private static readonly Key s_joint = new Key.Named(nameof(SelectedBed));
+    private static readonly MotionCycle s_arrival = MotionCycle.Validated(NodaTime.Duration.FromSeconds(2.4d), repetitions: 3).ThrowIfFail();
+    private static readonly TimingCurve s_instant = new TimingCurve.Instant();
 
     private static readonly ColorBinding s_witness = Tone(Color.FromArgb(200, 60, 160), Color.FromArgb(254, 170, 232));
     private static readonly ColorBinding s_compression = Tone(Color.FromArgb(23, 83, 144), Color.FromArgb(115, 190, 250));
     private static readonly ColorBinding s_eccentric = Tone(Color.FromArgb(139, 78, 15), Color.FromArgb(245, 183, 83));
     private static readonly ColorBinding s_departure = Tone(Color.FromArgb(151, 44, 33), Color.FromArgb(255, 120, 102));
 
-    private static ColorBinding Tone(Color light, Color dark) {
-        static ColorBinding Set(Color rgb) => new ColorBinding.Set(new Unicolour(ColourSpace.Rgb255, rgb.R, rgb.G, rgb.B));
-        return GuideDrawing.Visible(new ColorBinding.Pair(Set(light), Set(dark)), 4.5d);
-    }
-
-    internal static ColorBinding Ink(BedPressure pressure) => pressure switch {
-        BedPressure.Central => s_compression,
-        BedPressure.Eccentric or BedPressure.Edge => s_eccentric,
-        BedPressure.Departure => s_departure,
-    };
     private static readonly WidgetStyle s_section = new() {
         Stroke = Some<WidgetPaint>(s_compression), Halo = Some<WidgetPaint>(GuideDrawing.Faded(GuideDrawing.Ground, 0.86d)), HaloWidth = 0.85d,
         Width = Some<Scalar>(2.45d), Depth = WidgetDepth.XRay, OccludedOpacity = 0.67d, OccludedDash = DashPattern.Of(3d, 3d), Reveal = WidgetReveal.Always,
@@ -66,6 +79,30 @@ internal static class ThrustDrawing {
         new ConcurrentLruBuilder<(Standing, double, int, bool, SolvedTheme, Readout), (Seq<Readout>, Vector2d, SKRect, Seq<Vector2d>)>()
             .WithCapacity(64).WithAtomicGetOrAdd().Build();
 
+    private static readonly ConditionalWeakTable<Standing, ForcePlot> s_forcePlots = [];
+
+    private static ColorBinding Tone(Color light, Color dark) {
+        static ColorBinding Set(Color rgb) => new ColorBinding.Set(new Unicolour(ColourSpace.Rgb255, rgb.R, rgb.G, rgb.B));
+        return GuideDrawing.Visible(new ColorBinding.Pair(Set(light), Set(dark)), 4.5d);
+    }
+
+    internal static ColorBinding Ink(BedPressure pressure) => pressure switch {
+        BedPressure.Central => s_compression,
+        BedPressure.Eccentric or BedPressure.Edge => s_eccentric,
+        BedPressure.Departure => s_departure,
+    };
+
+    private static Primitive.Path Path(Arch arch, Seq<Complex> points) => new(points.Map(at => (ScalarPoint)arch.At(at)).Strict());
+
+    private static WidgetPart Notice(Arch arch, Readout words, ColorBinding ink) => new(new Primitive.Label(words, arch.Top) {
+        Places = [new(new Vector2d(0d, 46d)) { Vertical = TextVerticalAlignment.Bottom }, .. LabelPlace.Beside], Priority = 35,
+    }) {
+        Role = WidgetRole.Label,
+        Style = new WidgetStyle { Ink = Some<WidgetPaint>(ink), Reveal = WidgetReveal.Always },
+    };
+
+    // --- [SELECTION]
+
     internal static Option<(int Bay, int Bed)> SelectedBed(Option<Key> hovered, Guid owner) => hovered.Bind(key => key switch {
         Key.Path { Segments: [.., var scope, var target, Key.Ordinal { Index: <= int.MaxValue and var bay }, Key.Ordinal { Index: <= int.MaxValue and var bed }] }
             when scope == s_joint && target == Owner(owner) => Some((Bay: (int)bay, Bed: (int)bed)),
@@ -76,7 +113,7 @@ internal static class ThrustDrawing {
 
     internal static Key BedKey(Guid owner, int bay, int bed) => new Key.Path([s_joint, Owner(owner), new Key.Ordinal((uint)bay), new Key.Ordinal((uint)bed)]);
 
-    private static Primitive.Path Path(Arch arch, Seq<Complex> points) => new(points.Map(at => (ScalarPoint)arch.At(at)).Strict());
+    // --- [THRUST_LINES]
 
     internal static Widget Unavailable(Arch arch, Error error) => Notice(arch, Standing.Unavailable(arch, error), s_departure);
 
@@ -252,35 +289,8 @@ internal static class ThrustDrawing {
                 });
             }
         }).Strict());
-    private static WidgetPart Notice(Arch arch, Readout words, ColorBinding ink) => new(new Primitive.Label(words, arch.Top) {
-        Places = [new(new Vector2d(0d, 46d)) { Vertical = TextVerticalAlignment.Bottom }, .. LabelPlace.Beside], Priority = 35,
-    }) {
-        Role = WidgetRole.Label,
-        Style = new WidgetStyle { Ink = Some<WidgetPaint>(ink), Reveal = WidgetReveal.Always },
-    };
 
-    private static readonly ConditionalWeakTable<Standing, ForcePlot> s_forcePlots = [];
-
-    private sealed record ForcePlot(Seq<Complex> Forces, Complex Low, Complex High) {
-        public double Reach => double.Max(High.Real - Low.Real, High.Imaginary - Low.Imaginary);
-
-        public static ForcePlot Of(Standing solution) {
-            Seq<Complex> forces = solution.Beds.Map(bed => bed.Result.Force / solution.Weight).Strict();
-            (Complex low, Complex high) = forces.Fold((Low: Complex.Zero, High: Complex.Zero), static (bounds, at) => (
-                new Complex(double.Min(bounds.Low.Real, at.Real), double.Min(bounds.Low.Imaginary, at.Imaginary)),
-                new Complex(double.Max(bounds.High.Real, at.Real), double.Max(bounds.High.Imaginary, at.Imaginary))));
-            return new(forces, low, high);
-        }
-
-        public Vector2 Normalized(Complex value) => new((float)(value.Real / Reach), (float)(value.Imaginary / Reach));
-
-        public Fin<PlotPlane.Cartesian> Plane {
-            get {
-                Vector2 center = 0.5f * (Normalized(Low) + Normalized(High));
-                return PlotPlane.Cartesian.FromBounds(SKRect.Create(center.X - 0.5f, center.Y - 0.5f, 1f, 1f));
-            }
-        }
-    }
+    // --- [FORCE_DIAGRAM]
 
     private static Widget Diagram(Standing standing, Arch arch, Arch anchor, Guid owner, int bay, bool row, Option<int> inspected,
         WidgetState<ArchState> state, ArchDetail view, SolvedTheme theme, Readout summary, bool inspecting) {

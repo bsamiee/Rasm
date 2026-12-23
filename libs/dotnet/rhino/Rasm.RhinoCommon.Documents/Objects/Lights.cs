@@ -20,8 +20,6 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 
 public enum LightSpace { World, Camera }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 [ComplexValueObject]
 [ValidationError<Fault<RhinoReason>>]
 public sealed partial class ColorFilter {
@@ -69,6 +67,16 @@ public closed record LightShape {
         PointLight or LinearLight or AmbientLight => None,
     });
 
+    public LightStyle Style
+        => this switch {
+            PointLight point => point.Space switch { LightSpace.Camera => LightStyle.CameraPoint, LightSpace.World => LightStyle.WorldPoint },
+            SpotLight spot => spot.Space switch { LightSpace.Camera => LightStyle.CameraSpot, LightSpace.World => LightStyle.WorldSpot },
+            DirectionalLight directional => directional.Space switch { LightSpace.Camera => LightStyle.CameraDirectional, LightSpace.World => LightStyle.WorldDirectional },
+            LinearLight => LightStyle.WorldLinear,
+            RectangularLight => LightStyle.WorldRectangular,
+            AmbientLight => LightStyle.Ambient,
+        };
+
     public LightShape Translated(Vector3d offset) => this switch {
         PointLight point => point with { Location = point.Location + offset },
         SpotLight spot => spot with { Location = spot.Location + offset },
@@ -101,16 +109,6 @@ public closed record LightShape {
     public Step<Light> Written() => Step.Write<Light>(light => IO.lift(() => Write(light))) with { Holds = Some(Matches) };
 
     internal bool Matches(Light light) => Of(light).Exists(found => found.Exists(shape => shape == this));
-
-    public LightStyle Style
-        => this switch {
-            PointLight point => point.Space switch { LightSpace.Camera => LightStyle.CameraPoint, LightSpace.World => LightStyle.WorldPoint },
-            SpotLight spot => spot.Space switch { LightSpace.Camera => LightStyle.CameraSpot, LightSpace.World => LightStyle.WorldSpot },
-            DirectionalLight directional => directional.Space switch { LightSpace.Camera => LightStyle.CameraDirectional, LightSpace.World => LightStyle.WorldDirectional },
-            LinearLight => LightStyle.WorldLinear,
-            RectangularLight => LightStyle.WorldRectangular,
-            AmbientLight => LightStyle.Ambient,
-        };
 
     internal void Write(Light target) {
         LightStyle style = Style;
@@ -291,15 +289,9 @@ public static class Lights {
             from held in Scopes.Acquired(Calls.Maybe(() => effects.PostEffectDataFromId(PostEffectUuids.Gamma)))
             select Conversions.Present(flow.PostProcessGammaOn && held.Exists(static data => data.On && data.Shown), flow.PostProcessGamma)).Bracket().OnMainThread;
 
-    public static Option<Vector3d> PerpendicularDirection(Light light) => Conversions.Present(light.PerpendicularDirection);
-
-    public static Step<Light> SpotExponent(double exponent)
-        => Step.Write<Light>(light => IO.lift(() => Fault.Unless(exponent is >= 0d and <= 128d, RhinoReason.OutOfRange, exponent).Map(_ => {
-            light.SpotExponent = exponent;
-            return unit;
-        }))) with { Holds = Some<Func<Light, bool>>(light => light.SpotExponent == exponent) };
-
     // --- [READS]
+
+    public static Option<Vector3d> PerpendicularDirection(Light light) => Conversions.Present(light.PerpendicularDirection);
 
     public static IO<Option<LightObject>> Default(RhinoDoc doc) => IO.lift(() => Optional(doc.Lights.DefaultLight)).OnMainThread;
 
@@ -324,7 +316,15 @@ public static class Lights {
         => Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted)
             .Choose(row => Conversions.Present(row.Attributes.GetUserString(key)).Map(slot => (Slot: slot, Light: row))).Strict();
 
+    private static Fin<string> SlotKey(KeyName owner) => Session.Product.Map(product => $"{product:N}.{owner}");
+
     // --- [WRITES]
+
+    public static Step<Light> SpotExponent(double exponent)
+        => Step.Write<Light>(light => IO.lift(() => Fault.Unless(exponent is >= 0d and <= 128d, RhinoReason.OutOfRange, exponent).Map(_ => {
+            light.SpotExponent = exponent;
+            return unit;
+        }))) with { Holds = Some<Func<Light, bool>>(light => light.SpotExponent == exponent) };
 
     public static IO<Unit> Solo(RhinoDoc doc, Guid id, bool enabled)
         => (from row in Editable(doc, id)
@@ -439,6 +439,4 @@ public static class Lights {
                 : IO.lift(() => Fault.Unless(doc.Lights.Modify(row.Index, staged), RhinoReason.Declined, identity.Id))
                     .Map(_ => new RowChanges { Changed = [identity] })
             select changes).Bracket();
-
-    private static Fin<string> SlotKey(KeyName owner) => Session.Product.Map(product => $"{product:N}.{owner}");
 }

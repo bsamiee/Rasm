@@ -6,6 +6,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.ResourceRelease;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class SharedInstanceReleaseTests : CSharpRuleTest<SharedInstanceReleaseRule> {
     private static readonly (string Path, string Content) s_rhinoRoles = MetadataReferences.Table(typeof(RhinoCodeFix).Assembly, "MemberRoles.Rhino.txt");
 

@@ -7,7 +7,7 @@ using UnitsNet;
 
 namespace Rasm.Drafting;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record DraftingReason(string Message, Option<Error> Inner = default) : Expected(Message, 0, Inner), IValidationError<DraftingReason> {
 
@@ -51,6 +51,8 @@ public closed record DraftingReason(string Message, Option<Error> Inner = defaul
 
     public sealed record PixelDensity(double Density, UnitsNet.Length Width, UnitsNet.Length Height)
         : DraftingReason(string.Create(CultureInfo.InvariantCulture, $"Cannot rasterize {Width} by {Height} at {Density} DPI"));
+
+    // --- [DESIGNATIONS]
 
     public sealed record InvalidField(NameField Definition, int Index)
         : DraftingReason(string.Create(CultureInfo.InvariantCulture, $"Invalid field {Definition.Key} at index {Index}"));

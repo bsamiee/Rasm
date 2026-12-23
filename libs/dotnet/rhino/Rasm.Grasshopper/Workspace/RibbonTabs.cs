@@ -9,7 +9,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Workspace;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MenuShortcut(Seq<MenuItem> Parents, MenuItem Item) {
     public Keys Shortcut => Item.Shortcut;
@@ -21,6 +21,7 @@ public sealed record MenuShortcut(Seq<MenuItem> Parents, MenuItem Item) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class RibbonTabs {
+
     // --- [RULESETS]
 
     public static IO<SettingsFolder> SettingsFolder(Grasshopper2.UI.TabbedPanel.TabControl tabs)
@@ -94,6 +95,32 @@ public static class RibbonTabs {
     public static IO<Unit> RegisterEditorSoftReload(Option<string> ruleSetName = default, string name = "gh2.ribbon.tabs")
         => RegisterSoftReload(static () => Optional(Editor.Instance?.Tabs), ruleSetName, name);
 
+    internal static SettingsFolder ResolveFolder(Grasshopper2.UI.TabbedPanel.TabControl? tabs) => tabs?.SettingsFolder ?? new SettingsFolder("ComponentTabs");
+
+    internal static Fin<Rules> Expand(SettingsFolder folder, Rules defaults, Rules rules, Seq<string> parents = default) {
+        Fin<Seq<Rule>> Select(Rule rule) {
+            string name = rule.Argument;
+            return rule.Kind is not RuleKind.Cite ? Seq(rule)
+                : parents.Exists(parent => StringComparer.OrdinalIgnoreCase.Equals(RuleFileName(parent), RuleFileName(name)))
+                    ? Fault.Of(RhinoReason.Invalid, string.Join(" → ", parents.Add(name)))
+                    : Read(folder, defaults, name).Bind(next => Expand(folder, defaults, next.Rules, parents.Add(name)))
+                        .Map(static expanded => toSeq(expanded.All));
+        }
+
+        return rules.CiteCount is 0 ? rules
+            : toSeq(rules.All).Traverse(Select).As().Map(static groups => Rules.Empty.Add([.. groups.Bind(static group => group)]));
+    }
+
+    private static Fin<NamedRules> Read(SettingsFolder folder, Rules defaults, string name)
+        => Try.lift(() => StringComparer.OrdinalIgnoreCase.Equals(name, NamedRules.DefaultRules) ? new NamedRules(name, defaults)
+            : StringComparer.OrdinalIgnoreCase.Equals(name, NamedRules.NothingRules) ? new NamedRules(name, Rules.Empty)
+            : NamedRules.Load(folder, RuleFileName(name))).Run().MapFail(error => Fault.Of(RhinoReason.Unreadable, name, inner: error));
+
+    private static string RuleFileName(string name)
+        => name.EndsWith(NamedRules.Extension, StringComparison.OrdinalIgnoreCase)
+            ? name
+            : name + NamedRules.Extension;
+
     // --- [LAYOUT]
 
     public static IO<int> RowCount(Grasshopper2.UI.TabbedPanel.TabControl tabs) => IO.lift(() => tabs.RowCount).OnMainThread;
@@ -150,8 +177,6 @@ public static class RibbonTabs {
             .Map(shortcut => Scopes.Changed(() => entry.Item.Shortcut, value => entry.Item.Shortcut = value, shortcut)))
             .IterM(identity)).OnMainThread;
 
-    // --- [INTERNAL]
-
     private static IO<HashMap<MenuItem, Keys>> Shortcuts(EditorMainMenu menu, Map<string, Keys> overrides)
         => ShortcutItems(menu).Map(items => {
             HashMap<string, MenuItem> unique = toHashMap(toSeq(items.Bind(entry => (entry.Key.ToSeq() + entry.Text.ToSeq()).Distinct()
@@ -160,30 +185,4 @@ public static class RibbonTabs {
             return toHashMap(items.Choose(entry => (entry.Key.Filter(name => unique.ContainsKey(name)).Bind(overrides.Find)
                 || entry.Text.Filter(name => unique.ContainsKey(name)).Bind(overrides.Find)).Map(shortcut => (entry.Item, shortcut))));
         }).OnMainThread;
-
-    internal static SettingsFolder ResolveFolder(Grasshopper2.UI.TabbedPanel.TabControl? tabs) => tabs?.SettingsFolder ?? new SettingsFolder("ComponentTabs");
-
-    internal static Fin<Rules> Expand(SettingsFolder folder, Rules defaults, Rules rules, Seq<string> parents = default) {
-        Fin<Seq<Rule>> Select(Rule rule) {
-            string name = rule.Argument;
-            return rule.Kind is not RuleKind.Cite ? Seq(rule)
-                : parents.Exists(parent => StringComparer.OrdinalIgnoreCase.Equals(RuleFileName(parent), RuleFileName(name)))
-                    ? Fault.Of(RhinoReason.Invalid, string.Join(" → ", parents.Add(name)))
-                    : Read(folder, defaults, name).Bind(next => Expand(folder, defaults, next.Rules, parents.Add(name)))
-                        .Map(static expanded => toSeq(expanded.All));
-        }
-
-        return rules.CiteCount is 0 ? rules
-            : toSeq(rules.All).Traverse(Select).As().Map(static groups => Rules.Empty.Add([.. groups.Bind(static group => group)]));
-    }
-
-    private static Fin<NamedRules> Read(SettingsFolder folder, Rules defaults, string name)
-        => Try.lift(() => StringComparer.OrdinalIgnoreCase.Equals(name, NamedRules.DefaultRules) ? new NamedRules(name, defaults)
-            : StringComparer.OrdinalIgnoreCase.Equals(name, NamedRules.NothingRules) ? new NamedRules(name, Rules.Empty)
-            : NamedRules.Load(folder, RuleFileName(name))).Run().MapFail(error => Fault.Of(RhinoReason.Unreadable, name, inner: error));
-
-    private static string RuleFileName(string name)
-        => name.EndsWith(NamedRules.Extension, StringComparison.OrdinalIgnoreCase)
-            ? name
-            : name + NamedRules.Extension;
 }

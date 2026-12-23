@@ -7,6 +7,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Settings;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class AppearanceTests {
     [Fact]

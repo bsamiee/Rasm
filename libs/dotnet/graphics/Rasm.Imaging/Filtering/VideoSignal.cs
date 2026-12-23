@@ -9,7 +9,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Filtering;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<string>]
 public sealed partial class PhosphorMask {

@@ -4,6 +4,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.ResourceRelease;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class RetriedEffectTests : CSharpRuleTest<RetriedEffectRule> {
     [Fact]
     public Task OnlyTheResourceThatEscapesTheRetriedFactoryCanLeakOnAConflict()

@@ -12,7 +12,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Display.Analysis;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct AnalysisObjectId(uint DocumentSerial, Guid ObjectId, uint RuntimeSerialNumber) {
     public static AnalysisObjectId Of(RhinoDoc doc, RhinoObject obj) => new(doc.RuntimeSerialNumber, obj.Id, obj.RuntimeSerialNumber);
@@ -27,9 +27,6 @@ public sealed record AnalysisApplyResult(
     Seq<Guid> Missing);
 
 public record AnalysisMode(Guid Id) {
-
-    // --- [HOST]
-
     public static AnalysisMode<EdgeAnalysisSettingsState> Edge { get; } = new(
         VisualAnalysisMode.RhinoEdgeAnalysisModeId,
         EdgeAnalysisSettings.GetCurrentState,
@@ -110,8 +107,6 @@ public record AnalysisMode(Guid Id) {
     public static IO<AnalysisMode> Register<TMode>() where TMode : VisualAnalysisMode, new()
         => Calls.Of(static () => VisualAnalysisMode.Register(typeof(TMode))).Map(static mode => new AnalysisMode(mode.Id)).OnMainThread;
 
-    // --- [OBJECTS]
-
     public IO<Seq<Guid>> Apply(RhinoDoc doc, Seq<RhinoObject> objects, Func<RhinoObject, bool> enabled, Redraw redraw)
         => Applied(doc, redraw, mode => IO.lift(() => Calls.Each(objects, (obj, index) =>
             Fault.Unless(obj.EnableVisualAnalysisMode(mode, enabled(obj)), RhinoReason.Declined, obj.Id, index).Map(_ => obj.Id))));
@@ -188,14 +183,12 @@ public record AnalysisMode(Guid Id) {
         => Calls.Of(() => VisualAnalysisMode.Find(Id)).Bind(mode => Commits.Drawn(doc, redraw, apply(mode))).OnMainThread;
 }
 
-// --- [SETTINGS] ------------------------------------------------------------------------
-
 public sealed class AnalysisSettingsLease<TSettings> where TSettings : class {
     private readonly AnalysisMode<TSettings> _mode;
 
-    internal AnalysisSettingsLease(AnalysisMode<TSettings> mode) => _mode = mode;
-
     internal Ref<bool> Alive { get; } = Ref(value: true);
+
+    internal AnalysisSettingsLease(AnalysisMode<TSettings> mode) => _mode = mode;
 
     public IO<bool> IsOwner => _mode.Access(this, None);
     public IO<bool> Update(TSettings value) => _mode.Access(this, Some(value));
@@ -208,14 +201,14 @@ public sealed record AnalysisMode<TSettings> : AnalysisMode where TSettings : cl
     private readonly Func<TSettings, TSettings, bool> _same;
     private readonly Ref<Seq<Layer>> _layers = Ref(Seq<Layer>());
 
+    public Preference<TSettings> Settings { get; }
+
     public AnalysisMode(Guid id, Func<TSettings> read, Action<TSettings> write, Func<TSettings, TSettings, bool> same) : base(id) {
         _same = same;
         Settings = Preference.Of(Calls.Of(read).OnMainThread, state => IO.lift(() => write(state)).OnMainThread);
     }
 
     public AnalysisMode(Guid id, Func<TSettings> read, Action<TSettings> write) : this(id, read, write, Conversions.Same) { }
-
-    public Preference<TSettings> Settings { get; }
 
     public IO<Unit> Hold(TSettings value) => Lease(value).Map(unit);
 

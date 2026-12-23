@@ -5,6 +5,8 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Rhino.Geometry;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CurveDirectionRule() : CompilationStartAnalyzer(Descriptors.CurveDirection) {
     private sealed record Endpoint(IOperation Curve, bool IsStart);

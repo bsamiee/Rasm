@@ -7,11 +7,9 @@ using System.Text.Json;
 
 namespace Rasm.RhinoCommon.Documents.Files;
 
-// --- [MODELS] ----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class RhinoArchive : IEquatable<RhinoArchive> {
-    private RhinoArchive(int version, uint openNurbs, byte[] data) => (Version, OpenNurbs, _data, Digest) = (version, openNurbs, data, ContentDigest.Compute(DigestKind.Sha256, data));
-
     private readonly byte[] _data;
 
     public int Version { get; }
@@ -19,6 +17,8 @@ public sealed class RhinoArchive : IEquatable<RhinoArchive> {
     public uint OpenNurbs { get; }
 
     public ContentDigest Digest { get; }
+
+    private RhinoArchive(int version, uint openNurbs, byte[] data) => (Version, OpenNurbs, _data, Digest) = (version, openNurbs, data, ContentDigest.Compute(DigestKind.Sha256, data));
 
     public ReadOnlyMemory<byte> Data => _data;
 

@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Grasshopper.Solutions;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class UiThreadSolveTests : CodeFixVerifier<CallReachabilityRule, RhinoCodeFix, CSharpCodeFixTest<CallReachabilityRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task AWorkerMayWaitUntilItDispatchesBackToTheUiThread()

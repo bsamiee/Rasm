@@ -3,12 +3,9 @@ using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Documents.Editing;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record EditStage<T>(Func<T, IO<T>> Copy, Func<T, T, bool> Unchanged, Func<T, T, IO<T>> Commit) where T : class {
-
-    // --- [APPLICATION]
-
     public IO<T> Apply(T live, Seq<Step<T>> steps)
         => OnTarget([live], IO.lift(() => steps.AsEnumerable().TakeWhile(step => step.Holds.Exists(holds => holds(live))).Count())
             .Bind(prefix => prefix == steps.Count
@@ -50,9 +47,6 @@ public sealed record EditStage<T>(Func<T, IO<T>> Copy, Func<T, T, bool> Unchange
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class EditStage {
-
-    // --- [STAGES]
-
     public static EditStage<T> InPlace<T>() where T : class => new(Copy: IO.pure, Unchanged: ReferenceEquals, Commit: static (_, staged) => IO.pure(staged));
 
     public static EditStage<T> Geometry<T>() where T : GeometryBase

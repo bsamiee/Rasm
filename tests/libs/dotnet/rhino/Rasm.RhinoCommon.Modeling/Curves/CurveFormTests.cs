@@ -7,12 +7,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Curves;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class CurveFormTests {
-
-    // --- [TRACES]
-
     [Fact]
     public Task AClockwiseArcAndItsCounterclockwiseNeighborMeetAtTheScaledJointInTheLocalFrame()
         => ModelGrid.Frame.Select(Gen.Int[2, 9]).SampleAsync(static async (frame, scale) => {
@@ -61,16 +58,6 @@ public sealed class CurveFormTests {
         _ = await Expect.FailReasonAsync(trace.Run(ModelGrid.Model, Plane.WorldXY), RhinoReason.Invalid);
     }
 
-    // --- [BREAKS]
-
-    [Theory]
-    [MemberData(nameof(InvalidBreaks))]
-    public async Task FunctionBreaksMustIncreaseStrictlyInsideTheDomain(double first, double second, int index) {
-        CurveForm.Function graph = new(static t => new Point3d(t, t * t, 0), new Interval(0, 5)) { Breaks = [first, second] };
-        Fault<RhinoReason> fault = await Expect.FailReasonAsync(graph.Run(ModelGrid.Model, Plane.WorldXY), RhinoReason.OutOfRange);
-        Assert.Equal(Some(index), fault.Index);
-    }
-
     public static TheoryData<double, double, int> InvalidBreaks
         => new() {
         { 0d, 3d, 0 },
@@ -80,4 +67,12 @@ public sealed class CurveFormTests {
         { 2d, 5d, 1 },
         { 2d, double.NaN, 1 },
     };
+
+    [Theory]
+    [MemberData(nameof(InvalidBreaks))]
+    public async Task FunctionBreaksMustIncreaseStrictlyInsideTheDomain(double first, double second, int index) {
+        CurveForm.Function graph = new(static t => new Point3d(t, t * t, 0), new Interval(0, 5)) { Breaks = [first, second] };
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(graph.Run(ModelGrid.Model, Plane.WorldXY), RhinoReason.OutOfRange);
+        Assert.Equal(Some(index), fault.Index);
+    }
 }

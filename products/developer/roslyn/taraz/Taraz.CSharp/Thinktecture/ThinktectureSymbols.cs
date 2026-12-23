@@ -6,7 +6,7 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.Thinktecture;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ThinktectureSymbols(CompilationStart host) {
     internal const string ValidationHookName = "ValidateFactoryArguments";
@@ -49,7 +49,7 @@ internal sealed class ThinktectureSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> Validates { get; } = host.Members("M:Thinktecture.IObjectFactory`3.Validate(`1,System.IFormatProvider,`0@)");
 
-    // --- [TYPES]
+    // --- [TYPE_KINDS]
 
     internal AttributeData? ValueObject(ITypeSymbol type)
         => PrimaryAttribute(type) is { } attribute && InheritsFrom(attribute.AttributeClass, ValueObjectAttribute) ? attribute : null;

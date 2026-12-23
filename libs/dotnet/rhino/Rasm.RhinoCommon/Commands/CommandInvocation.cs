@@ -25,18 +25,16 @@ public enum AdmissionLimit {
     RemainedActive,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed record InvocationOutcome {
+    public sealed record Completed(Guid CommandId, uint DocumentSerial, Result Result) : InvocationOutcome;
+
+    public sealed record Admitted(Option<Guid> CommandId, uint DocumentSerial, AdmissionLimit Limit) : InvocationOutcome;
+
     public Fin<Result> RequireCompleted(object subject)
         => this switch {
             Completed { Result: var result } => result,
             Admitted { Limit: var limit } => Fault.Of(RhinoReason.Unfinished, (subject, limit)),
         };
-
-    public sealed record Completed(Guid CommandId, uint DocumentSerial, Result Result) : InvocationOutcome;
-
-    public sealed record Admitted(Option<Guid> CommandId, uint DocumentSerial, AdmissionLimit Limit) : InvocationOutcome;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

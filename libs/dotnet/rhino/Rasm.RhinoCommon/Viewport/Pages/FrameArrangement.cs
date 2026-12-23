@@ -4,7 +4,7 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Viewport.Pages;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class FrameAlignment {
@@ -39,16 +39,12 @@ public closed record FrameArrangement {
 
     public sealed record Distribute(Seq<Guid> Ids, PaperAxis Axis) : FrameArrangement;
 
-    // --- [MEMBERS]
-
     public Seq<Guid> Members
         => this switch {
             Grid { Rows: var rows } => rows.Flatten(),
             Align { Ids: var ids } => ids,
             Distribute { Ids: var ids } => ids,
         };
-
-    // --- [SOLVER]
 
     public Seq<(Guid Id, Vector3d Offset)> Offsets(BoundingBox region, HashMap<Guid, BoundingBox> frames)
         => this switch {

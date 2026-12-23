@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Grasshopper;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class GrasshopperCodecTests {
     [StringSyntax(StringSyntaxAttribute.Json)]

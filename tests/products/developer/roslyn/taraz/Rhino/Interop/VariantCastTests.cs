@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Interop;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class VariantCastTests : CodeFixVerifier<VariantCastRule, RhinoCodeFix, CSharpCodeFixTest<VariantCastRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task ALocalStillHoldsABoxedVariantUntilTheValueIsConverted()

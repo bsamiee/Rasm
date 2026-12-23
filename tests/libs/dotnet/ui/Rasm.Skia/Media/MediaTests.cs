@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Rasm.Skia.Tests.Media;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MediaTests(RasterFixture raster) {
 
@@ -70,19 +70,6 @@ public sealed class MediaTests(RasterFixture raster) {
         Assert.Equal(SKColors.Cyan, pixels.GetPixelColor(24, 24));
     }
 
-    // --- [CONVOLUTION]
-
-    public static TheoryData<SKSizeI, float[]> InvalidKernels
-        => new() {
-            { new SKSizeI(2, 3), [1f, 2f] },
-            { new SKSizeI(0, 3), [] },
-            { new SKSizeI(3, 0), [] },
-        };
-
-    [Theory(DisableDiscoveryEnumeration = true)]
-    [MemberData(nameof(InvalidKernels))]
-    public void AConvolutionRefusesAMissingOrIncompleteKernel(SKSizeI size, float[] weights) => Expect.FailedReason(Filter.Convolve.Validated(size, toSeq(weights), 1f, 0f), SkiaReason.Range);
-
     // --- [STROKES]
 
     [Theory]
@@ -99,6 +86,17 @@ public sealed class MediaTests(RasterFixture raster) {
     public void ADottedStrokeCanHaveZeroLengthMarksWithPositiveGaps() => Assert.Equal<float>([0f, 4f], PathEffect.Dash.Validated([0f, 4f]).ThrowIfFail().Rhythm);
 
     // --- [FILTERS]
+
+    public static TheoryData<SKSizeI, float[]> InvalidKernels
+        => new() {
+            { new SKSizeI(2, 3), [1f, 2f] },
+            { new SKSizeI(0, 3), [] },
+            { new SKSizeI(3, 0), [] },
+        };
+
+    [Theory(DisableDiscoveryEnumeration = true)]
+    [MemberData(nameof(InvalidKernels))]
+    public void AConvolutionRefusesAMissingOrIncompleteKernel(SKSizeI size, float[] weights) => Expect.FailedReason(Filter.Convolve.Validated(size, toSeq(weights), 1f, 0f), SkiaReason.Range);
 
     public static TheoryData<FilterFunction, float> InvalidAmounts
         => new() {

@@ -15,7 +15,7 @@ using UnitsNet;
 
 namespace Rasm.RhinoCommon.Viewport.Pages;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DetailState(
     Option<string> Name = default, Option<DrawingScale> Scale = default, Option<bool> ProjectionLocked = default, Option<bool> Active = default,

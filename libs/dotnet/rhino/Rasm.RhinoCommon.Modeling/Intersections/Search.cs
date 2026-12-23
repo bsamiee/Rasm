@@ -17,8 +17,6 @@ public enum DuplicateExtent {
     Partial = (int)rhino_overlap_mode.partial,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public readonly union SearchRegion(BoundingBox, Sphere);
 
 public readonly union SearchPoints(Seq<Point3d>, PointCloud);
@@ -96,9 +94,6 @@ public sealed record Duplicates(Plane Plane) : IOperation<Seq<GeometryBase>, Dup
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Search {
-
-    // --- [BOXES]
-
     public static IO<Seq<(int First, int Second)>> Overlaps(Sets<BoundingBox> boxes, double distance)
         => IO.lift(Fault.Unless(distance is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, distance)).Bind(_ => boxes switch {
             Sets<BoundingBox>.Within within => Planted(within.Items)
@@ -116,8 +111,6 @@ public static class Search {
             Sphere sphere => Collected(tree.Count > 0, found => tree.Search(sphere, found), static found => found.Id),
             null => IO.fail<Seq<int>>(Fault.Of(RhinoReason.Missing, nameof(SearchRegion), index)),
         }))).Bracket();
-
-    // --- [POINTS]
 
     public static IO<Seq<Seq<int>>> Neighbors(SearchPoints points, Seq<Point3d> queries, Proximity proximity)
         => points is null ? IO.fail<Seq<Seq<int>>>(Fault.Of(RhinoReason.Missing, nameof(SearchPoints))) : Calls.OnGeometry(points is PointCloud source ? [source] : [],
@@ -143,8 +136,6 @@ public static class Search {
                 };
             }));
 
-    // --- [PLANTING]
-
     private static IO<RTree> Planted(Seq<BoundingBox> boxes)
         => from tree in use(static () => new RTree())
            from token in cancelToken
@@ -164,8 +155,6 @@ public static class Search {
                 : searched ? toSeq(rows).Strict()
                 : Fault.Of(RhinoReason.Declined, rows.Count);
         }));
-
-    // --- [TREES]
 
     [SupportedOSPlatform("macos")]
     internal static unsafe Fin<Unit> Indexed(Seq<GeometryBase> geometry, CancellationToken token)

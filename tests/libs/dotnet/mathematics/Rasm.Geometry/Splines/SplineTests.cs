@@ -7,11 +7,11 @@ using Xunit;
 
 namespace Rasm.Geometry.Tests.Splines;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SplineTests {
 
-    // --- [SPLINES]
+    // --- [TANGENTS]
 
     [Fact]
     public void EndpointTangentsReproduceACubicAtEveryInteriorParameter() {

@@ -22,7 +22,7 @@ using Xunit;
 
 namespace Rasm.Skia.Tests.Plotting;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class PlottingTests(RasterFixture ui) {
 

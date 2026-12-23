@@ -8,6 +8,8 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.ControlFlow;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class QueryBindRule() : CompilationStartAnalyzer(Descriptors.QueryBind) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {

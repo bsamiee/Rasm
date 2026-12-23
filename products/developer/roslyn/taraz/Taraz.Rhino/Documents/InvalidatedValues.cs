@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Rhino.Documents;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class InvalidatedValueRule() : CompilationStartAnalyzer(Descriptors.LocationBeforeTwoPoint, Descriptors.StaleComponentIndex) {
@@ -66,8 +66,6 @@ public sealed class InvalidatedValueRule() : CompilationStartAnalyzer(Descriptor
                 ? [Diagnostic.Create(Descriptors.LocationBeforeTwoPoint, projection.Syntax.GetLocation(), camera.Syntax)]
                 : []);
     }
-
-    // --- [INDICES]
 
     private static AnalyzerAction.MemberReference ReplaySlots(CompilationStart host) {
         ImmutableArray<ISymbol> arrays = host.Members("P:Rhino.DocObjects.ReplayHistoryData.Results");

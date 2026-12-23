@@ -9,9 +9,6 @@ namespace Rasm.RhinoCommon.Documents.Tests.Annotation.Styles;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class LinetypesTests {
-
-    // --- [CURRENT_PATTERN]
-
     public static TheoryData<LinetypeRef, RhinoReason> RefusedPatterns
         => new() {
             { new LinetypeRef.ByLayer(), RhinoReason.Declined },
@@ -35,8 +32,6 @@ public sealed class LinetypesTests {
         Expect.FailedReason(outcome, reason);
         Assert.True(unchanged);
     }
-
-    // --- [TAPER]
 
     [Fact]
     public async Task RemovingATaperWaistKeepsBothEndpointWidths() {

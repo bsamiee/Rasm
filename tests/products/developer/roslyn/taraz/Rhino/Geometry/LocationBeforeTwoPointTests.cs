@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Geometry;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class LocationBeforeTwoPointTests : CodeFixVerifier<InvalidatedValueRule, RhinoCodeFix, CSharpCodeFixTest<InvalidatedValueRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task EverySuccessfulProjectionMustRestoreTheAffectedCamera()

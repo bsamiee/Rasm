@@ -9,6 +9,8 @@ using Xunit;
 
 namespace Rasm.Storage.Tests.Serialization;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class CodecTests {
     private enum Wide : ulong {
         Top = 1UL << 63,

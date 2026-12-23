@@ -15,7 +15,7 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets.Details;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DetailSiting {
     public Seq<Point3d> Avoid { get; init; }
@@ -474,6 +474,8 @@ internal sealed record DetailField(DetailFootprint Footprint, Box2d Room, double
             encroached + double.Sqrt(overlapped) + crowded + crossed + distance + angle * length, prior.Map(at => (at - site).Length).IfNone(double.PositiveInfinity));
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Ranked {
     internal static Option<T> First<T, TOrder>(Seq<T> rows, Func<T, TOrder> order) where T : notnull

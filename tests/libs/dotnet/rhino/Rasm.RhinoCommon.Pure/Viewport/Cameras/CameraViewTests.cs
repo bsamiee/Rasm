@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Viewport.Cameras;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class CameraViewTests {
 

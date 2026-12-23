@@ -20,8 +20,6 @@ public interface IOperation<in TSubject, TShapes> : IOperation<TSubject> where T
     IO<Shapes> IOperation<TSubject>.Shape(Conditions conditions, TSubject subject) => Run(conditions, subject).Map(static Shapes (made) => made);
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public abstract record GeometryEdit<T> : IOperation<T, Shapes<T>> where T : GeometryBase {
     public abstract Step<T> Stepped(Conditions conditions);
 
@@ -62,6 +60,10 @@ public sealed record Recipe<T>(params Seq<GeometryEdit<T>> Steps) : IOperation<T
         return Scopes.Transfer(placements.Bind(steps => subjects.Map(subject => Apply(subject, steps))))
             .Map(copies => new Shapes<T>(copies) { Sources = placements.Bind(_ => sources).Strict() });
     }
+}
+
+file sealed class ProgressPart(IProgress<double> target, int index, int count) : IProgress<double> {
+    public void Report(double value) => target.Report((index + double.Clamp(value, 0d, 1d)) / count);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -110,8 +112,4 @@ public static class Operations {
 
         public Seq<Finding> Findings => error.Faults<RhinoReason>().Bind(static fault => fault.Subject is Seq<Finding> findings ? findings : []).Strict();
     }
-}
-
-file sealed class ProgressPart(IProgress<double> target, int index, int count) : IProgress<double> {
-    public void Report(double value) => target.Report((index + double.Clamp(value, 0d, 1d)) / count);
 }

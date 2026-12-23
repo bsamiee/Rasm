@@ -3,6 +3,8 @@ using Rasm.Imaging.Procedural;
 
 namespace Rasm.Imaging.Pixels;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 [SmartEnum<string>]
 public sealed partial class GuideRole {
     public static readonly GuideRole Depth = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Depth)), static (plane, extent, meters) =>

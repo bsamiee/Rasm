@@ -9,14 +9,14 @@ using Rhino.DocObjects.Tables;
 
 namespace Rasm.RhinoCommon.Documents.Blocks;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record PlannedMember {
-    public Seq<Step<ObjectAttributes>> Attributes { get; init; }
-
     public sealed record Shape(GeometryBase Geometry) : PlannedMember;
 
     public sealed record Instance(string Definition, Transform Xform) : PlannedMember;
+
+    public Seq<Step<ObjectAttributes>> Attributes { get; init; }
 
     internal Fin<Unit> Valid(System.Collections.Generic.HashSet<string> available, int index)
         => this switch {
@@ -67,15 +67,6 @@ public closed record PlannedMember {
 }
 
 public closed record PlannedDefinition(DefinitionMetadata Metadata) {
-    internal Seq<string> Nested
-        => this switch {
-            Embedded embedded => embedded.Members.Choose(static member => member switch {
-                PlannedMember.Instance { Definition: var nested } => Some(nested),
-                PlannedMember.Shape => None,
-            }).Strict(),
-            FromFile => [],
-        };
-
     public sealed record Embedded(DefinitionMetadata Metadata, Point3d BasePoint, Seq<PlannedMember> Members) : PlannedDefinition(Metadata);
 
     public sealed record FromFile(DefinitionMetadata Metadata, FilePath Path) : PlannedDefinition(Metadata) {
@@ -87,6 +78,15 @@ public closed record PlannedDefinition(DefinitionMetadata Metadata) {
 
         public PathStyle Paths { get; init; } = PathStyle.Absolute;
     }
+
+    internal Seq<string> Nested
+        => this switch {
+            Embedded embedded => embedded.Members.Choose(static member => member switch {
+                PlannedMember.Instance { Definition: var nested } => Some(nested),
+                PlannedMember.Shape => None,
+            }).Strict(),
+            FromFile => [],
+        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -94,7 +94,7 @@ public closed record PlannedDefinition(DefinitionMetadata Metadata) {
 public static class Plans {
     private static System.Collections.Generic.IEqualityComparer<string> Names { get; } = ComponentRef.Names<InstanceDefinition>();
 
-    // --- [PROGRAMS]
+    // --- [PLANNING]
 
     public static IO<Seq<RowPlan<InstanceDefinition, PlannedDefinition>>> Plan(RhinoDoc doc, Seq<PlannedDefinition> definitions, Option<Prune> prune = default)
         => Planned(doc, definitions, prune).Map(static edits => edits.Map(static edit => edit.Step).Strict()).Bracket().OnMainThread;

@@ -15,8 +15,13 @@ using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Documents;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class HistoryTests {
+
+    // --- [RECORDS]
+
     [Fact]
     public Task APropertyChangeAcrossMixedOwnersRollsBackTheFirstAssignmentAndIdentifiesTheIncompatibleObject()
         => RhinoHost.RunAsync((
@@ -149,6 +154,26 @@ public sealed class HistoryTests {
             select unit).Bracket().OnMainThread);
 
     [Fact]
+    public async Task CancellationAfterAssignmentRestoresTheLastSolvableInputsWithoutAnUndoStep() {
+        (Fin<Applied> failure, double difference, int history) = await RhinoHost.RunAsync((
+            from graph in Definition.With<Subtraction>(Garden.TreeFromList([17d]), Garden.TreeFromList([3d]))
+            from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
+            from cancelled in IO.liftVAsync(() => DocumentEdit.Apply(graph.Document, ("Change", "Balance"),
+                new DocumentEdit.Assign(graph.Component.Parameters.Input(0), Garden.TreeFromList([50d])),
+                new DocumentEdit.Effect(_ => {
+                    IParameter input = graph.Component.Parameters.Input(1);
+                    return (new PersistentDataAction(input, Guid.NewGuid()),
+                        IO.lift(() => ignore(input.PersistentDataWeak = Garden.TreeFromList([19d]))) >> RhinoHost.CancelBeforeResume(source));
+                })).RunAsync(source.Token)).Try().Run().As()
+            from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            select (cancelled, Assert.Single(Definition.Output<double>(graph.Component).AllItems), graph.Document.Undo.CentralUndoSequence.Count())).Bracket());
+        Assert.True(failure.RequireFailure().Single<Error>().Is(Errors.Cancelled));
+        Assert.Equal((14d, 0), (difference, history));
+    }
+
+    // --- [WIRES]
+
+    [Fact]
     public async Task ARefusedLastWireRollsBackTheEarlierRenameAndKeepsTheRedoBranch() {
         (Fin<Applied> refused, string[] names, string redone) = await RhinoHost.RunAsync((
             from document in GrasshopperHost.Inert
@@ -173,24 +198,6 @@ public sealed class HistoryTests {
         _ = Expect.FailedReason(refused, RhinoReason.Invalid);
         Assert.Equal(["source", "target"], names);
         Assert.Equal("saved", redone);
-    }
-
-    [Fact]
-    public async Task CancellationAfterAssignmentRestoresTheLastSolvableInputsWithoutAnUndoStep() {
-        (Fin<Applied> failure, double difference, int history) = await RhinoHost.RunAsync((
-            from graph in Definition.With<Subtraction>(Garden.TreeFromList([17d]), Garden.TreeFromList([3d]))
-            from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
-            from cancelled in IO.liftVAsync(() => DocumentEdit.Apply(graph.Document, ("Change", "Balance"),
-                new DocumentEdit.Assign(graph.Component.Parameters.Input(0), Garden.TreeFromList([50d])),
-                new DocumentEdit.Effect(_ => {
-                    IParameter input = graph.Component.Parameters.Input(1);
-                    return (new PersistentDataAction(input, Guid.NewGuid()),
-                        IO.lift(() => ignore(input.PersistentDataWeak = Garden.TreeFromList([19d]))) >> RhinoHost.CancelBeforeResume(source));
-                })).RunAsync(source.Token)).Try().Run().As()
-            from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
-            select (cancelled, Assert.Single(Definition.Output<double>(graph.Component).AllItems), graph.Document.Undo.CentralUndoSequence.Count())).Bracket());
-        Assert.True(failure.RequireFailure().Single<Error>().Is(Errors.Cancelled));
-        Assert.Equal((14d, 0), (difference, history));
     }
 
     [Fact]

@@ -14,15 +14,10 @@ namespace Taraz;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class OperationFacts {
-
-    // --- [REPORTS]
-
     internal static Location NameLocation(IOperation operation)
         => operation.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } syntax
             ? Location.Create(syntax.SyntaxTree, TextSpan.FromBounds(access.Name.SpanStart, syntax.Span.End))
             : operation.Syntax.GetLocation();
-
-    // --- [OPERATIONS]
 
     internal static T? FirstAncestor<T>(IOperation operation, Func<T, bool>? predicate = null) where T : class, IOperation
         => Iterate(operation.Parent, static child => child.Parent).OfType<T>().FirstOrDefault(predicate ?? (static _ => true));

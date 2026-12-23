@@ -4,7 +4,7 @@ using SkiaSharp;
 
 namespace Rasm.Eto.Rendering;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class RasterSurface : IDisposable {
     private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
@@ -66,12 +66,6 @@ public sealed class RasterSurface : IDisposable {
             });
         }).Run().MapFail(error => fun(Dispose)().Return(error));
 
-    public void Dispose() {
-        Option<(Bitmap Image, bool Flipped)> held = _held;
-        _held = None;
-        held.Iter(static frame => frame.Image.Dispose());
-    }
-
     internal static Fin<Unit> Paint(Bitmap target, SKRectI stale, float scale, Action<SKCanvas> paint) {
         using BitmapData data = target.Lock();
         using SKSurface? surface = SKSurface.Create(Format(data, target.Size), data.Data, data.ScanWidth);
@@ -81,5 +75,11 @@ public sealed class RasterSurface : IDisposable {
             held.Canvas.Scale(scale);
             return IO.lift(() => paint(held.Canvas)).RunSafe();
         });
+    }
+
+    public void Dispose() {
+        Option<(Bitmap Image, bool Flipped)> held = _held;
+        _held = None;
+        held.Iter(static frame => frame.Image.Dispose());
     }
 }

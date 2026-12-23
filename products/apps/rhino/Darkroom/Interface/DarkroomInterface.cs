@@ -324,6 +324,8 @@ internal static class DarkroomInterface {
     }
 }
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [Guid("4ec27339-5b71-4c7e-91f0-86a34cf050d3")]
 public sealed class DarkroomPanel(RhinoDoc document) : DefinedPanel<DarkroomPanel>(document), IDefined<HostView.Panel> {
     internal static RhinoInterface<DarkroomState> Interface { get; } =

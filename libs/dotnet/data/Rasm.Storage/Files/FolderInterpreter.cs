@@ -6,7 +6,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Storage.Files;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed partial class FolderInterpreter : StoreInterpreter {
     private static readonly Atom<HashMap<string, (Lazy<SemaphoreSlim> Gate, int Users)>> s_gates = Atom(HashMap<string, (Lazy<SemaphoreSlim> Gate, int Users)>());
@@ -22,8 +22,6 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
     }
 
     protected internal override StageBackend Staging { get; }
-
-    // --- [LIFECYCLE]
 
     protected internal override StoreCapabilities Capabilities
         => StoreCapabilities.Batch
@@ -350,5 +348,4 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
                 .MapFail(error => StorageFailure.Interrupted(touched.Value.Receipts, error))
                 .Ensuring(touched.ValueIO.Bind(held => FilePublication.Flushed(toSeq(held.Folders), _address.Durability)
                     .MapFail(error => StorageFailure.After(held.Receipts, error)))));
-
 }

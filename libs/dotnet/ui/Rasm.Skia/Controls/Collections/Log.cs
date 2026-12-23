@@ -17,7 +17,7 @@ using SuperLinq;
 
 namespace Rasm.Skia.Controls.Collections;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record LogEntry(Key Key, Instant At, EventLevel Level, string Message) {
     public Option<string> Source { get; init; }
@@ -47,9 +47,6 @@ file sealed record LogProjection(
 }
 
 public sealed record Log(Seq<LogEntry> Entries) : View.Component {
-
-    // --- [STATE]
-
     public Option<Bound<HashSet<EventLevel>>> Levels { get; init; }
     public Option<Bound<string>> Query { get; init; }
     public Option<Bound<Selection>> Chosen { get; init; }
@@ -58,8 +55,6 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
     public bool Grouped { get; init; } = true;
     public bool Wrap { get; init; }
     public bool Follows { get; init; } = true;
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         CultureInfo culture = context.Format.Culture;

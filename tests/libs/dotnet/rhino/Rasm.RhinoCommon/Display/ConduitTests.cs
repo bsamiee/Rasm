@@ -9,6 +9,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Display;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class ConduitTests(Fixtures fixtures) {
     [Fact]

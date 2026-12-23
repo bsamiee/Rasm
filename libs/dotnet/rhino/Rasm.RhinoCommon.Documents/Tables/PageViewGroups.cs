@@ -8,15 +8,14 @@ using Rhino.DocObjects.Tables;
 
 namespace Rasm.RhinoCommon.Documents.Tables;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class PageViewGroups : Table<PageViewGroup> {
-
-    // --- [ROWS]
-
     private PageViewGroups() { }
 
     public static PageViewGroups Table { get; } = new();
+
+    // --- [ROWS]
 
     protected override RhinoDocCommonTable<PageViewGroup> Host(RhinoDoc doc) => doc.PageViewGroups;
 
@@ -40,7 +39,7 @@ public sealed class PageViewGroups : Table<PageViewGroup> {
     protected override Option<Func<RhinoDoc, int>> Unused
         => Some<Func<RhinoDoc, int>>(static doc => doc.Purge(PurgeFilter.LayoutGroups).PurgedCount(PurgeFilter.LayoutGroups));
 
-    // --- [MEMBERS]
+    // --- [PAGES]
 
     public static IO<Seq<RhinoPageView>> Members(RhinoDoc doc, ComponentRef<PageViewGroup> address)
         => Table.Find(doc, address).Map(static group => Conversions.Rows(group.GetMembers())).OnMainThread;

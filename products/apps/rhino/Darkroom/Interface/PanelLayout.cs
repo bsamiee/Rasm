@@ -13,6 +13,8 @@ using Rasm.RhinoCommon.UI;
 
 namespace Darkroom.Interface;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class PanelLayout {
     private static readonly ColorValue s_ink = new ColorValue.Ink(Ink.Strong);
     private static readonly ColorValue s_failure = new ColorValue.Hue(PaletteHue.Failed);

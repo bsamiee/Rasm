@@ -18,7 +18,7 @@ using static Rhino.Runtime.Notifications.NotificationCenter;
 
 namespace Rasm.RhinoCommon.UI.Notices;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Notice {
     public sealed record Status(string Text) : Notice;
@@ -46,8 +46,6 @@ public closed record Notice {
     public sealed record Tray(CommandPresentation Presentation, Seq<Seq<CommandItem<IO<Unit>>>> Groups) : Notice {
         public Option<CommandItem<IO<Unit>>.Run> Primary { get; init; }
     }
-
-    // --- [SHOWING]
 
     private static readonly Preference<IO<Unit>> s_messages = Display(IO.lift(StatusBar.ClearMessagePane));
     private static readonly Preference<Option<string>> s_badges = Preference.Of(IO.lift(static () => Optional(Application.Instance.BadgeLabel)),

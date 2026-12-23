@@ -10,7 +10,7 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets.Details;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record DetailMark {
     internal const double PixelTolerance = 0.25d;

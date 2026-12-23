@@ -8,14 +8,14 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Benchmarks.Layout;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public enum VirtualListStep {
     Open = 0,
     PageDown = 1,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory(nameof(Layout))]
 public class LayoutsBenchmarks : IDisposable {

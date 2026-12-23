@@ -7,7 +7,7 @@ using Rasm.RhinoCommon.Modeling.Analysis;
 
 namespace Rasm.RhinoCommon.Modeling.Solids;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record BrepPieces(params Seq<Brep> Values) : Shapes<Brep>(Values) {
     public Seq<Brep> CutAway { get; init; }

@@ -12,6 +12,8 @@ using Xunit;
 
 namespace Arches.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class GeometryTests {
     [Fact]
     public Task TheStonesFillTheHalfAnnulusExceptForOneMortarBedPerInternalJoint()

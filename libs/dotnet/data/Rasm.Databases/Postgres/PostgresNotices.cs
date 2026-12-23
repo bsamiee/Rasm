@@ -10,11 +10,9 @@ using Rasm.Traversals;
 
 namespace Rasm.Databases.Postgres;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal readonly record struct ReplicationIdentity(string SystemId, uint Timeline, string Slot);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class PostgresListener : IAsyncDisposable {
     private readonly NpgsqlDataSource _direct;
@@ -31,11 +29,6 @@ internal sealed class PostgresListener : IAsyncDisposable {
     internal PostgresListener(NpgsqlDataSource direct, string channel, IO<Instant> now) {
         (_direct, _channel, _now) = (direct, channel, now);
         _notices = new Event<Fin<Option<string>>>(ref _raise);
-    }
-
-    public ValueTask DisposeAsync() {
-        lock (_lifecycle)
-            return new(_stopping ??= StopAsync());
     }
 
     internal static Schedule Reconnecting { get; } = Schedule.exponential(TimeSpan.FromMilliseconds(100)) | Schedule.maxDelay(TimeSpan.FromSeconds(30));
@@ -88,6 +81,11 @@ internal sealed class PostgresListener : IAsyncDisposable {
                 }));
         using EnvIO scope = EnvIO.New(token: _stop.Token);
         _ = await session.RunSafeAsync(scope).ConfigureAwait(false);
+    }
+
+    public ValueTask DisposeAsync() {
+        lock (_lifecycle)
+            return new(_stopping ??= StopAsync());
     }
 
     private async Task StopAsync() {

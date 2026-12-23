@@ -19,8 +19,6 @@ public enum UndoActivity {
     Redoing,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record UndoContext(bool CreatedByRedo, uint SerialNumber, object? Tag);
 
 public sealed record UndoStepResult(int Completed, int Requested);
@@ -35,6 +33,86 @@ public closed record UndoPurge {
     public sealed record Redo : UndoPurge;
 
     public sealed record Memory(uint Kept, nuint Budget) : UndoPurge;
+}
+
+file sealed class UndoPayloadRegistry {
+    internal static readonly UndoPayloadRegistry s_shared = new();
+
+    private readonly Lock _gate = new();
+    private (HashMap<uint, HashMap<uint, Seq<IDisposable>>> Entries, EnvIO? Watcher) _state = (HashMap<uint, HashMap<uint, Seq<IDisposable>>>(), null);
+
+    internal void Hold(uint docSerial, Option<uint> priorSerial, uint recordSerial, IDisposable payload) {
+        EnvIO? created;
+        lock (_gate) {
+            HashMap<uint, Seq<IDisposable>> forDoc = _state.Entries.Find(docSerial).IfNone(HashMap<uint, Seq<IDisposable>>());
+            HashMap<uint, Seq<IDisposable>> records = priorSerial.Filter(prior => prior != recordSerial)
+                .Bind(prior => forDoc.Find(prior).Map(held => held.Filter(item => !ReferenceEquals(item, payload)).Strict() is { IsEmpty: false } remaining
+                    ? forDoc.AddOrUpdate(prior, remaining)
+                    : forDoc.Remove(prior))).IfNone(forDoc);
+            Seq<IDisposable> current = records.Find(recordSerial).IfNone(Seq<IDisposable>());
+            created = _state.Watcher is null ? EnvIO.New(token: CancellationToken.None) : null;
+            _state = (_state.Entries.AddOrUpdate(docSerial, records.AddOrUpdate(recordSerial,
+                current.Exists(item => ReferenceEquals(item, payload)) ? current : current.Add(payload))), _state.Watcher ?? created);
+        }
+
+        if (created is not null) StartWatcher(created);
+    }
+
+    private EnvIO? Retire(EnvIO? expected) {
+        lock (_gate) {
+            bool retire = expected is null ? _state.Entries.IsEmpty && _state.Watcher is not null : ReferenceEquals(_state.Watcher, expected);
+            EnvIO? retired = retire ? _state.Watcher : null;
+            _state = retire ? (_state.Entries, null) : _state;
+            return retired;
+        }
+    }
+
+    private void StartWatcher(EnvIO created) {
+        Fin<Unit> subscribed = Session.Run(
+            (DocumentEvents.UndoRedone.Subscribe(args => {
+                if (args.IsPurgeRecord) PurgeRecord(args.DocumentSerialNumber, args.UndoSerialNumber);
+            })
+                >> DocumentEvents.Closing.WithHeadless(HeadlessSources.All).Subscribe(args => PurgeDocument(args.DocumentSerialNumber)))
+            .Scoped(Some(created)),
+            nameof(UndoRecords.Register));
+        if (subscribed.IsFail) Retire(created)?.Dispose();
+
+        void PurgeRecord(uint targetDoc, uint targetRecord) {
+            Seq<IDisposable> removed;
+            bool empty;
+            lock (_gate) {
+                Option<HashMap<uint, Seq<IDisposable>>> forDoc = _state.Entries.Find(targetDoc);
+                removed = forDoc.Bind(records => records.Find(targetRecord)).IfNone(Seq<IDisposable>());
+                HashMap<uint, HashMap<uint, Seq<IDisposable>>> entries = forDoc.Match(
+                    Some: records => records.Remove(targetRecord) is { IsEmpty: false } updated
+                        ? _state.Entries.AddOrUpdate(targetDoc, updated)
+                        : _state.Entries.Remove(targetDoc),
+                    None: () => _state.Entries);
+                _state = (entries, _state.Watcher);
+                empty = entries.IsEmpty && _state.Watcher is not null;
+            }
+
+            DisposeBatch(removed, empty);
+        }
+
+        void PurgeDocument(uint targetDoc) {
+            Seq<IDisposable> removed;
+            bool empty;
+            lock (_gate) {
+                removed = _state.Entries.Find(targetDoc).Map(static records => toSeq(records.Values).Bind(identity).Strict()).IfNone(Seq<IDisposable>());
+                HashMap<uint, HashMap<uint, Seq<IDisposable>>> entries = _state.Entries.Remove(targetDoc);
+                _state = (entries, _state.Watcher);
+                empty = entries.IsEmpty && _state.Watcher is not null;
+            }
+
+            DisposeBatch(removed, empty);
+        }
+
+        void DisposeBatch(Seq<IDisposable> items, bool empty) {
+            items.Iter(static item => ignore(Try.lift(item.Dispose).Run().IfFail(static error => Session.Failed(error, nameof(UndoRecords.Register)))));
+            if (empty) ignore(Session.Run(MainLoop.Post(IO.lift(() => Retire(expected: null)?.Dispose())), nameof(UndoRecords.Register)));
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -166,84 +244,4 @@ public static class UndoRecords {
             from registered in when(IO.lift(() => doc.UndoRecordingEnabled), Register(doc, description, write(prior), forward)).As()
             from written in forward
             select written, new Redraw.Silent()).Map(static committed => committed.Value);
-}
-
-file sealed class UndoPayloadRegistry {
-    internal static readonly UndoPayloadRegistry s_shared = new();
-
-    private readonly Lock _gate = new();
-    private (HashMap<uint, HashMap<uint, Seq<IDisposable>>> Entries, EnvIO? Watcher) _state = (HashMap<uint, HashMap<uint, Seq<IDisposable>>>(), null);
-
-    internal void Hold(uint docSerial, Option<uint> priorSerial, uint recordSerial, IDisposable payload) {
-        EnvIO? created;
-        lock (_gate) {
-            HashMap<uint, Seq<IDisposable>> forDoc = _state.Entries.Find(docSerial).IfNone(HashMap<uint, Seq<IDisposable>>());
-            HashMap<uint, Seq<IDisposable>> records = priorSerial.Filter(prior => prior != recordSerial)
-                .Bind(prior => forDoc.Find(prior).Map(held => held.Filter(item => !ReferenceEquals(item, payload)).Strict() is { IsEmpty: false } remaining
-                    ? forDoc.AddOrUpdate(prior, remaining)
-                    : forDoc.Remove(prior))).IfNone(forDoc);
-            Seq<IDisposable> current = records.Find(recordSerial).IfNone(Seq<IDisposable>());
-            created = _state.Watcher is null ? EnvIO.New(token: CancellationToken.None) : null;
-            _state = (_state.Entries.AddOrUpdate(docSerial, records.AddOrUpdate(recordSerial,
-                current.Exists(item => ReferenceEquals(item, payload)) ? current : current.Add(payload))), _state.Watcher ?? created);
-        }
-
-        if (created is not null) StartWatcher(created);
-    }
-
-    private EnvIO? Retire(EnvIO? expected) {
-        lock (_gate) {
-            bool retire = expected is null ? _state.Entries.IsEmpty && _state.Watcher is not null : ReferenceEquals(_state.Watcher, expected);
-            EnvIO? retired = retire ? _state.Watcher : null;
-            _state = retire ? (_state.Entries, null) : _state;
-            return retired;
-        }
-    }
-
-    private void StartWatcher(EnvIO created) {
-        Fin<Unit> subscribed = Session.Run(
-            (DocumentEvents.UndoRedone.Subscribe(args => {
-                if (args.IsPurgeRecord) PurgeRecord(args.DocumentSerialNumber, args.UndoSerialNumber);
-            })
-                >> DocumentEvents.Closing.WithHeadless(HeadlessSources.All).Subscribe(args => PurgeDocument(args.DocumentSerialNumber)))
-            .Scoped(Some(created)),
-            nameof(UndoRecords.Register));
-        if (subscribed.IsFail) Retire(created)?.Dispose();
-
-        void PurgeRecord(uint targetDoc, uint targetRecord) {
-            Seq<IDisposable> removed;
-            bool empty;
-            lock (_gate) {
-                Option<HashMap<uint, Seq<IDisposable>>> forDoc = _state.Entries.Find(targetDoc);
-                removed = forDoc.Bind(records => records.Find(targetRecord)).IfNone(Seq<IDisposable>());
-                HashMap<uint, HashMap<uint, Seq<IDisposable>>> entries = forDoc.Match(
-                    Some: records => records.Remove(targetRecord) is { IsEmpty: false } updated
-                        ? _state.Entries.AddOrUpdate(targetDoc, updated)
-                        : _state.Entries.Remove(targetDoc),
-                    None: () => _state.Entries);
-                _state = (entries, _state.Watcher);
-                empty = entries.IsEmpty && _state.Watcher is not null;
-            }
-
-            DisposeBatch(removed, empty);
-        }
-
-        void PurgeDocument(uint targetDoc) {
-            Seq<IDisposable> removed;
-            bool empty;
-            lock (_gate) {
-                removed = _state.Entries.Find(targetDoc).Map(static records => toSeq(records.Values).Bind(identity).Strict()).IfNone(Seq<IDisposable>());
-                HashMap<uint, HashMap<uint, Seq<IDisposable>>> entries = _state.Entries.Remove(targetDoc);
-                _state = (entries, _state.Watcher);
-                empty = entries.IsEmpty && _state.Watcher is not null;
-            }
-
-            DisposeBatch(removed, empty);
-        }
-
-        void DisposeBatch(Seq<IDisposable> items, bool empty) {
-            items.Iter(static item => ignore(Try.lift(item.Dispose).Run().IfFail(static error => Session.Failed(error, nameof(UndoRecords.Register)))));
-            if (empty) ignore(Session.Run(MainLoop.Post(IO.lift(() => Retire(expected: null)?.Dispose())), nameof(UndoRecords.Register)));
-        }
-    }
 }

@@ -13,21 +13,18 @@ using Rhino.DocObjects.Tables;
 
 namespace Rasm.RhinoCommon.Documents.Annotation.Styles;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DimensionStyleSpec(string Name, Seq<Step<DimensionStyle>> Edits) {
     public Option<ComponentRef<DimensionStyle>> Source { get; init; }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
-
-    // --- [ROWS]
-
     private DimensionStyles() { }
 
     public static DimensionStyles Table { get; } = new();
+
+    // --- [ROWS]
 
     protected override RhinoDocCommonTable<DimensionStyle> Host(RhinoDoc doc) => doc.DimStyles;
 

@@ -11,7 +11,7 @@ using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Content;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record PreviewQuality {
     public sealed record Quick(CreatePreviewReason Reason = CreatePreviewReason.Other) : PreviewQuality;

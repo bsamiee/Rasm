@@ -11,6 +11,8 @@ using Rhino.Geometry.Collections;
 
 namespace Rasm.RhinoCommon.Host;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record SceneSpec(
     int LayerCount = 12,
     int CurveCount = 100,
@@ -43,6 +45,8 @@ public sealed record SceneSpec(
 }
 
 public sealed record SceneSummary(int ObjectCount, BoundingBox Bounds);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DeterministicFixtures {
     public static NurbsCurve CreateNurbsCurve(int controlPointCount = 200, int degree = 3, double span = 100d, uint seed = DeterministicLcg.DefaultSeed) {

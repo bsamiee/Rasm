@@ -2,6 +2,8 @@ using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage.Documents;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public static class KeyValue {
     public static Operation<Option<(EncodedBytes Value, Revision Revision)>> Get(string keyspace, string key)
         => new(Replay.Idempotent, (target, _, _) => target.GetValue(keyspace, key));

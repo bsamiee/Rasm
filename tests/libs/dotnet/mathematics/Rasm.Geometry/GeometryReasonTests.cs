@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Rasm.Geometry.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class GeometryReasonTests {
     [Fact]

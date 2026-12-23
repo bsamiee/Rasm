@@ -132,6 +132,86 @@ internal static unsafe class ComponentContent {
         }
     }
 
+    private static bool HatchPatternSameManaged(HatchPattern left, HatchPattern right)
+        => SameId(left.Id, right.Id)
+            && SameText(left.Name, right.Name)
+            && SameText(left.Description, right.Description)
+            && left.FillType == right.FillType
+            && left.PatternUnitSystem == right.PatternUnitSystem
+            && left.AlwaysModelDistances == right.AlwaysModelDistances
+            && left.HatchLineCount == right.HatchLineCount
+            && Enumerable.Range(0, left.HatchLineCount).All(index => {
+                using HatchLine? a = left.HatchLineAt(index);
+                using HatchLine? b = right.HatchLineAt(index);
+                return (a is null && b is null) || (a is not null && b is not null
+                    && SameDouble(a.Angle, b.Angle)
+                    && SameDouble(a.BasePoint.X, b.BasePoint.X) && SameDouble(a.BasePoint.Y, b.BasePoint.Y)
+                    && SameDouble(a.Offset.X, b.Offset.X) && SameDouble(a.Offset.Y, b.Offset.Y)
+                    && a.DashCount == b.DashCount
+                    && Enumerable.Range(0, a.DashCount).All(dash => SameDouble(a.DashAt(dash), b.DashAt(dash))));
+            })
+            && UserStringsSame(left.UserStringCount, right.UserStringCount, left.GetUserStrings, right.GetUserStrings)
+            && UserDataSame(left, right);
+
+    internal static bool LinetypeSame(Linetype left, Linetype right) {
+        Point2d[] leftTaper = left.GetTaperPoints() ?? [];
+        Point2d[] rightTaper = right.GetTaperPoints() ?? [];
+        return SameId(left.Id, right.Id)
+            && SameText(left.Name, right.Name)
+            && left.LineCapStyle == right.LineCapStyle
+            && left.LineJoinStyle == right.LineJoinStyle
+            && SameDouble(left.Width, right.Width)
+            && left.WidthUnits == right.WidthUnits
+            && left.AlwaysModelDistances == right.AlwaysModelDistances
+            && left.SegmentCount == right.SegmentCount
+            && Enumerable.Range(0, left.SegmentCount).All(index => {
+                left.GetSegment(index, out double aLength, out bool aSolid);
+                right.GetSegment(index, out double bLength, out bool bSolid);
+                return aSolid == bSolid && SameDouble(aLength, bLength);
+            })
+            && leftTaper.Length == rightTaper.Length
+            && Enumerable.Range(0, leftTaper.Length).All(index => SameDouble(leftTaper[index].X, rightTaper[index].X) && SameDouble(leftTaper[index].Y, rightTaper[index].Y))
+            && left.HasShapes == right.HasShapes
+            && (!left.HasShapes || (
+                SameDouble(left.ShapeSpacing, right.ShapeSpacing)
+                && SameDouble(left.ShapeGap, right.ShapeGap)
+                && SameDouble(left.ShapeLocalOffset.X, right.ShapeLocalOffset.X)
+                && SameDouble(left.ShapeLocalOffset.Y, right.ShapeLocalOffset.Y)
+                && LinetypeShapesSame(left, right)))
+            && UserStringsSame(left.UserStringCount, right.UserStringCount, left.GetUserStrings, right.GetUserStrings)
+            && UserDataSame(left, right);
+    }
+
+    private static bool LinetypeShapesSame(Linetype left, Linetype right)
+        => Linetypes.WithShapes(left, rows => Linetypes.WithShapes(right, others => rows.Count == others.Count
+            && rows.Zip(others).ForAll(static pair => SameDouble(pair.First.LocalOffset, pair.Second.LocalOffset)
+                && Same(pair.First.Geometry, pair.Second.Geometry)), static _ => false), static _ => false);
+
+    internal static bool SectionStyleSame(SectionStyle left, SectionStyle right) {
+        using Linetype? leftBoundary = left.GetBoundaryLinetype();
+        using Linetype? rightBoundary = right.GetBoundaryLinetype();
+        return SameId(left.Id, right.Id)
+            && SameText(left.Name, right.Name)
+            && left.BackgroundFillMode == right.BackgroundFillMode
+            && SameColor(left.BackgroundFillColor, right.BackgroundFillColor)
+            && SameColor(left.BackgroundFillPrintColor, right.BackgroundFillPrintColor)
+            && left.BoundaryVisible == right.BoundaryVisible
+            && SameDouble(left.BoundaryWidthScale, right.BoundaryWidthScale)
+            && SameDouble(left.BoundaryPlotWeightMillimeters, right.BoundaryPlotWeightMillimeters)
+            && SameColor(left.BoundaryColor, right.BoundaryColor)
+            && SameColor(left.BoundaryPrintColor, right.BoundaryPrintColor)
+            && left.SectionFillRule == right.SectionFillRule
+            && left.HatchIndex == right.HatchIndex
+            && SameDouble(left.HatchScale, right.HatchScale)
+            && SameDouble(left.HatchRotationRadians, right.HatchRotationRadians)
+            && SameDouble(left.HatchPatternPlotWeightMillimeters, right.HatchPatternPlotWeightMillimeters)
+            && SameColor(left.HatchPatternColor, right.HatchPatternColor)
+            && SameColor(left.HatchPatternPrintColor, right.HatchPatternPrintColor)
+            && left.BoundaryLinetypeIndex == right.BoundaryLinetypeIndex
+            && ((leftBoundary is null && rightBoundary is null) || (leftBoundary is not null && rightBoundary is not null && LinetypeSame(leftBoundary, rightBoundary)))
+            && UserDataSame(left, right);
+    }
+
     // --- [HASHING]
 
     internal static UInt128 Hash<T>(T value) where T : CommonObject {
@@ -228,8 +308,6 @@ internal static unsafe class ComponentContent {
             });
     }
 
-    // --- [MANAGED_COMPARATORS]
-
     private static UInt128 DimensionStyleHashManaged(DimensionStyle style)
         => ContentKeys.Of(nameof(DimensionStyle), hash => AppendUserData(
             AppendUserStrings(
@@ -282,61 +360,6 @@ internal static unsafe class ComponentContent {
                 style.AlternatePrefix),
             style.AlternateSuffix));
 
-    private static bool HatchPatternSameManaged(HatchPattern left, HatchPattern right)
-        => SameId(left.Id, right.Id)
-            && SameText(left.Name, right.Name)
-            && SameText(left.Description, right.Description)
-            && left.FillType == right.FillType
-            && left.PatternUnitSystem == right.PatternUnitSystem
-            && left.AlwaysModelDistances == right.AlwaysModelDistances
-            && left.HatchLineCount == right.HatchLineCount
-            && Enumerable.Range(0, left.HatchLineCount).All(index => {
-                using HatchLine? a = left.HatchLineAt(index);
-                using HatchLine? b = right.HatchLineAt(index);
-                return (a is null && b is null) || (a is not null && b is not null
-                    && SameDouble(a.Angle, b.Angle)
-                    && SameDouble(a.BasePoint.X, b.BasePoint.X) && SameDouble(a.BasePoint.Y, b.BasePoint.Y)
-                    && SameDouble(a.Offset.X, b.Offset.X) && SameDouble(a.Offset.Y, b.Offset.Y)
-                    && a.DashCount == b.DashCount
-                    && Enumerable.Range(0, a.DashCount).All(dash => SameDouble(a.DashAt(dash), b.DashAt(dash))));
-            })
-            && UserStringsSame(left.UserStringCount, right.UserStringCount, left.GetUserStrings, right.GetUserStrings)
-            && UserDataSame(left, right);
-
-    internal static bool LinetypeSame(Linetype left, Linetype right) {
-        Point2d[] leftTaper = left.GetTaperPoints() ?? [];
-        Point2d[] rightTaper = right.GetTaperPoints() ?? [];
-        return SameId(left.Id, right.Id)
-            && SameText(left.Name, right.Name)
-            && left.LineCapStyle == right.LineCapStyle
-            && left.LineJoinStyle == right.LineJoinStyle
-            && SameDouble(left.Width, right.Width)
-            && left.WidthUnits == right.WidthUnits
-            && left.AlwaysModelDistances == right.AlwaysModelDistances
-            && left.SegmentCount == right.SegmentCount
-            && Enumerable.Range(0, left.SegmentCount).All(index => {
-                left.GetSegment(index, out double aLength, out bool aSolid);
-                right.GetSegment(index, out double bLength, out bool bSolid);
-                return aSolid == bSolid && SameDouble(aLength, bLength);
-            })
-            && leftTaper.Length == rightTaper.Length
-            && Enumerable.Range(0, leftTaper.Length).All(index => SameDouble(leftTaper[index].X, rightTaper[index].X) && SameDouble(leftTaper[index].Y, rightTaper[index].Y))
-            && left.HasShapes == right.HasShapes
-            && (!left.HasShapes || (
-                SameDouble(left.ShapeSpacing, right.ShapeSpacing)
-                && SameDouble(left.ShapeGap, right.ShapeGap)
-                && SameDouble(left.ShapeLocalOffset.X, right.ShapeLocalOffset.X)
-                && SameDouble(left.ShapeLocalOffset.Y, right.ShapeLocalOffset.Y)
-                && LinetypeShapesSame(left, right)))
-            && UserStringsSame(left.UserStringCount, right.UserStringCount, left.GetUserStrings, right.GetUserStrings)
-            && UserDataSame(left, right);
-    }
-
-    private static bool LinetypeShapesSame(Linetype left, Linetype right)
-        => Linetypes.WithShapes(left, rows => Linetypes.WithShapes(right, others => rows.Count == others.Count
-            && rows.Zip(others).ForAll(static pair => SameDouble(pair.First.LocalOffset, pair.Second.LocalOffset)
-                && Same(pair.First.Geometry, pair.Second.Geometry)), static _ => false), static _ => false);
-
     internal static XxHash128 AppendLinetype(XxHash128 hash, Linetype linetype) {
         XxHash128 head = AppendText(hash, linetype.Name)
             .Integer((int)linetype.LineCapStyle).Integer((int)linetype.LineJoinStyle)
@@ -355,31 +378,6 @@ internal static unsafe class ComponentContent {
         XxHash128 AppendShapes(XxHash128 held)
             => Linetypes.WithShapes(linetype, rows => held.Rows(rows, static (current, shape) => current.Number(shape.LocalOffset).Integer(Hash(shape.Geometry))),
                 _ => held.Integer(linetype.DataCRC(0u)));
-    }
-
-    internal static bool SectionStyleSame(SectionStyle left, SectionStyle right) {
-        using Linetype? leftBoundary = left.GetBoundaryLinetype();
-        using Linetype? rightBoundary = right.GetBoundaryLinetype();
-        return SameId(left.Id, right.Id)
-            && SameText(left.Name, right.Name)
-            && left.BackgroundFillMode == right.BackgroundFillMode
-            && SameColor(left.BackgroundFillColor, right.BackgroundFillColor)
-            && SameColor(left.BackgroundFillPrintColor, right.BackgroundFillPrintColor)
-            && left.BoundaryVisible == right.BoundaryVisible
-            && SameDouble(left.BoundaryWidthScale, right.BoundaryWidthScale)
-            && SameDouble(left.BoundaryPlotWeightMillimeters, right.BoundaryPlotWeightMillimeters)
-            && SameColor(left.BoundaryColor, right.BoundaryColor)
-            && SameColor(left.BoundaryPrintColor, right.BoundaryPrintColor)
-            && left.SectionFillRule == right.SectionFillRule
-            && left.HatchIndex == right.HatchIndex
-            && SameDouble(left.HatchScale, right.HatchScale)
-            && SameDouble(left.HatchRotationRadians, right.HatchRotationRadians)
-            && SameDouble(left.HatchPatternPlotWeightMillimeters, right.HatchPatternPlotWeightMillimeters)
-            && SameColor(left.HatchPatternColor, right.HatchPatternColor)
-            && SameColor(left.HatchPatternPrintColor, right.HatchPatternPrintColor)
-            && left.BoundaryLinetypeIndex == right.BoundaryLinetypeIndex
-            && ((leftBoundary is null && rightBoundary is null) || (leftBoundary is not null && rightBoundary is not null && LinetypeSame(leftBoundary, rightBoundary)))
-            && UserDataSame(left, right);
     }
 
     internal static XxHash128 AppendSectionStyle(XxHash128 hash, SectionStyle style) {

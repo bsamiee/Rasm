@@ -5,15 +5,13 @@ using Taraz.Rhino.Documents;
 
 namespace Taraz.Rhino;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class RhinoCommonSymbols(CompilationStart host) {
     private INamespaceSymbol? InterfaceNamespace { get; }
         = host.Type("T:Rhino.UI.Dialogs") is { ContainingNamespace: var container } ? host.Compilation.GetCompilationNamespace(container) : null;
 
     private INamedTypeSymbol? Variant { get; } = host.Type("T:Rhino.Render.Variant");
-
-    // --- [TYPES]
 
     internal INamedTypeSymbol? Document { get; } = host.Type("T:Rhino.RhinoDoc");
 
@@ -30,6 +28,9 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
     internal INamedTypeSymbol? Control { get; } = host.Type("T:Eto.Forms.Control");
 
     internal Mutations Edits => field ??= host.Table(static start => new Mutations(start));
+
+    internal ImmutableArray<ISymbol> MacTests { get; } = host.Members(
+        "M:System.OperatingSystem.IsMacOS", "P:Rhino.Runtime.HostUtils.RunningOnOSX", "P:Eto.Platform.IsMac", "P:Eto.OperatingSystemPlatform.IsMac");
 
     // --- [DOCUMENTS]
 
@@ -159,11 +160,6 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     internal bool TestsThread(IOperation operation) => TargetSymbol(operation) is var member && (IsOneOf(member, InvokeRequired) || IsOneOf(member, IsOnMainThread));
 
-    // --- [HOSTS]
-
-    internal ImmutableArray<ISymbol> MacTests { get; } = host.Members(
-        "M:System.OperatingSystem.IsMacOS", "P:Rhino.Runtime.HostUtils.RunningOnOSX", "P:Eto.Platform.IsMac", "P:Eto.OperatingSystemPlatform.IsMac");
-
     // --- [GEOMETRY]
 
     internal ImmutableArray<ISymbol> Sweeps { get; } = host.Members(
@@ -174,7 +170,7 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
         "P:Rhino.Geometry.SweepOneRail.SweepTolerance", "P:Rhino.Geometry.SweepOneRail.AngleToleranceRadians",
         "P:Rhino.Geometry.SweepTwoRail.SweepTolerance", "P:Rhino.Geometry.SweepTwoRail.AngleToleranceRadians");
 
-    // --- [OPERATIONS]
+    // --- [QUERIES]
 
     internal bool IsControlMember(ISymbol member)
         => Control is { } control && !member.IsStatic && member is not IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction }

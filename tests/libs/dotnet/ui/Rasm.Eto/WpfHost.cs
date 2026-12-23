@@ -12,9 +12,29 @@ using Xunit.v3;
 
 namespace Rasm.Eto.Tests;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public sealed partial class WpfHost : IAsyncLifetime {
+    private nint _desktop;
+
+    private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly Thread _dispatcher;
+
+    public WpfHost()
+        => _dispatcher = new Thread(() => {
+            try {
+                Thread.CurrentThread.SetApartmentState(ApartmentState.Unknown);
+                const uint GenericAll = 0x10000000;
+                _desktop = CreateDesktopW(Guid.NewGuid().ToString(), 0, 0, 0, GenericAll, 0);
+                Attach();
+                Thread.CurrentThread.SetApartmentState(ApartmentState.STA);
+                using Application application = new(Platforms.Wpf);
+                application.Initialized += (_, _) => _started.SetResult();
+                application.Run();
+            } catch (Exception error) when (!_started.Task.IsCompleted) {
+                _started.SetException(error);
+            }
+        }) { IsBackground = true, Name = nameof(WpfHost) };
 
     // --- [DESKTOP]
 
@@ -26,6 +46,10 @@ public sealed partial class WpfHost : IAsyncLifetime {
 
     [LibraryImport("user32", SetLastError = true)]
     private static partial int CloseDesktop(nint desktop);
+
+    internal void Attach() {
+        if (_desktop is 0 || SetThreadDesktop(_desktop) is 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+    }
 
     // --- [POINTER]
 
@@ -50,32 +74,7 @@ public sealed partial class WpfHost : IAsyncLifetime {
         }
     }
 
-    // --- [LIFETIME]
-
-    private nint _desktop;
-
-    private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly Thread _dispatcher;
-
-    public WpfHost()
-        => _dispatcher = new Thread(() => {
-            try {
-                Thread.CurrentThread.SetApartmentState(ApartmentState.Unknown);
-                const uint GenericAll = 0x10000000;
-                _desktop = CreateDesktopW(Guid.NewGuid().ToString(), 0, 0, 0, GenericAll, 0);
-                Attach();
-                Thread.CurrentThread.SetApartmentState(ApartmentState.STA);
-                using Application application = new(Platforms.Wpf);
-                application.Initialized += (_, _) => _started.SetResult();
-                application.Run();
-            } catch (Exception error) when (!_started.Task.IsCompleted) {
-                _started.SetException(error);
-            }
-        }) { IsBackground = true, Name = nameof(WpfHost) };
-
-    internal void Attach() {
-        if (_desktop is 0 || SetThreadDesktop(_desktop) is 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
-    }
+    // --- [LIFECYCLE]
 
     public ValueTask InitializeAsync() {
         _dispatcher.Start();

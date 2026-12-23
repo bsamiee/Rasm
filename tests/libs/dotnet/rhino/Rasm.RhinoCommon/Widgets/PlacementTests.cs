@@ -11,6 +11,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Widgets;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class PlacementTests {
     private static Bound<T> Held<T>(string name, T value) where T : notnull => new(new Key.Named(name), name, Some(value), static _ => unitIO);
 

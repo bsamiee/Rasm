@@ -32,20 +32,17 @@ public sealed partial class SelectionChange {
     internal ObjectSelection Applied(ObjectSelection held) => Selects ? held : ObjectSelection.Unselected;
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record SelectionSummary(bool Any, bool ReferenceObject, bool ReferenceBlock);
 
 public sealed record Selection(
     Seq<(Guid Id, ObjectSelection State)> Objects, Seq<(Guid ObjectId, ComponentIndex Component)> SubObjects, Seq<GripReference> Grips) {
-
     public HashMap<(Guid ObjectId, ComponentIndex Component), ObjectSelection> SubObjectStates { get; init; }
 
     public HashMap<GripReference, ObjectSelection> GripStates { get; init; }
 
-    // --- [FACTORIES]
-
     public static Selection Empty { get; } = new([], [], []);
+
+    // --- [FACTORIES]
 
     public static Selection OfObjects(Seq<Guid> ids, ObjectSelection? state = null) {
         ObjectSelection effective = state ?? ObjectSelection.Persistent;

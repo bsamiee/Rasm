@@ -8,7 +8,7 @@ using static Rhino.DocObjects.DimensionStyle;
 
 namespace Rasm.RhinoCommon.Documents.Units;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record LengthText(double Value, LengthUnit Units, string Text, LengthValue.StringFormat Format, uint LocaleId = 0u) {
     public static IO<LengthText> From(double length, LengthUnit units, LengthValue.StringFormat format = LengthValue.StringFormat.CleanDecimal, Option<uint> localeId = default)

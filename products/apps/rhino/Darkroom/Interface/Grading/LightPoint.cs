@@ -33,6 +33,8 @@ using Wacton.Unicolour;
 
 namespace Darkroom.Interface.Grading;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class LightPoint {
     private const double ShortRadius = 30d;
     private const double LongRadius = 117d;
@@ -52,6 +54,8 @@ internal static class LightPoint {
         Effect<Fog> { State: Fog.Depth depth } fog => fog with { State = depth with { Density = depth.Density with { Value = 0f } } },
         var fog => Fault.Of(DarkroomReason.Missing, fog.Kind.Name).Throw<Effect>(),
     };
+
+    // --- [PROPERTIES]
 
     public static Property<DarkroomState, float> Light { get; } =
         Base<SceneExposure, float>(Effect.Setting(static (SceneExposure state) => state.Stops)) with { Name = nameof(Light) };
@@ -108,6 +112,29 @@ internal static class LightPoint {
             Default = Some<Func<DarkroomState, Option<TValue>>>(room => setting.Read(LookLibrary.Basis(room.BaseLook, first(room.Stack).IfNone(basis)))),
         };
     }
+
+    // --- [COMMANDS]
+
+    internal static Seq<Command<DarkroomState>> Actions(CultureInfo culture) => [
+        Sampled(DarkroomWords.Write(culture, "Light.SetMiddleGray"), Light,
+            static room => Read(room).Bind(read => ExposureAt(room, -read.Stops)).Map(static stops => (float)stops)),
+        Sampled(DarkroomWords.Write(culture, "Light.BalanceSample"), Warmth, static room => Neutral(room, Read(room)).Map(static balance => balance.White)),
+        SceneLighting.AimAtSample,
+    ];
+
+    private static Command<DarkroomState> Sampled<T>(string label, Property<DarkroomState, T> field, Func<DarkroomState, Option<T>> read) where T : notnull
+        => Row.Change<DarkroomState>(label, state => read(state).Map(value => field.Written(state, value)).IfNone(state)) with {
+            Shown = state => read(state).IsSome,
+        };
+
+    private static Option<FrameSample> Read(DarkroomState room)
+        => room.Picture.Sample(room.View.Spot).Filter(static sample => sample.SceneRgb.IsSome);
+
+    private static Option<WhiteBalance> Neutral(DarkroomState state, Option<FrameSample> sample)
+        => sample.Filter(static read => float.IsFinite(read.Stops)).Bind(static read => read.SceneRgb)
+            .Bind(rgb => WhiteBalance.Neutral(rgb, state.Picture.Working).ToOption());
+
+    // --- [DRAWING]
 
     public static Widget Of(WidgetState<DarkroomState> room, GradedFrame frame, UnitPoint at) {
         Rectangle3d sheet = frame.Camera.Sheet;
@@ -172,25 +199,6 @@ internal static class LightPoint {
             + sample.Filter(static read => read.SceneRgb.IsSome)
                 .Map(read => Reading(room, format, plane, read, mix, (1d - hovered) * (1d - pressed), white)).IfNone(Widget.Empty);
     }
-
-    internal static Seq<Command<DarkroomState>> Actions(CultureInfo culture) => [
-        Sampled(DarkroomWords.Write(culture, "Light.SetMiddleGray"), Light,
-            static room => Read(room).Bind(read => ExposureAt(room, -read.Stops)).Map(static stops => (float)stops)),
-        Sampled(DarkroomWords.Write(culture, "Light.BalanceSample"), Warmth, static room => Neutral(room, Read(room)).Map(static balance => balance.White)),
-        SceneLighting.AimAtSample,
-    ];
-
-    private static Command<DarkroomState> Sampled<T>(string label, Property<DarkroomState, T> field, Func<DarkroomState, Option<T>> read) where T : notnull
-        => Row.Change<DarkroomState>(label, state => read(state).Map(value => field.Written(state, value)).IfNone(state)) with {
-            Shown = state => read(state).IsSome,
-        };
-
-    private static Option<FrameSample> Read(DarkroomState room)
-        => room.Picture.Sample(room.View.Spot).Filter(static sample => sample.SceneRgb.IsSome);
-
-    private static Option<WhiteBalance> Neutral(DarkroomState state, Option<FrameSample> sample)
-        => sample.Filter(static read => float.IsFinite(read.Stops)).Bind(static read => read.SceneRgb)
-            .Bind(rgb => WhiteBalance.Neutral(rgb, state.Picture.Working).ToOption());
 
     private static Widget Faded(Widget widget, Scalar opacity) => widget with {
         Parts = widget.Parts.Map(part => part with {

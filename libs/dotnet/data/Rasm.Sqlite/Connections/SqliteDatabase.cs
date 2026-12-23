@@ -12,10 +12,27 @@ using SQLitePCL;
 
 namespace Rasm.Sqlite.Connections;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class SqliteDatabase(SqliteAddress address, SqlDialect dialect, SqliteSchema schema, SqliteConnection writer, sqlite3 writerHandle,
     string reader, int busyTimeoutMs) : System.IAsyncDisposable {
+    private sealed class SqliteInterrupt(sqlite3 handle) {
+        private CancellationTokenRegistration _registration;
+
+        internal CancellationToken Token { get; private set; }
+
+        internal void Arm(CancellationToken token) {
+            Token = token;
+            raw.sqlite3_progress_handler(handle, 1_000, static state => state is CancellationToken cancel && cancel.IsCancellationRequested ? 1 : 0, token);
+            _registration = token.UnsafeRegister(static state => raw.sqlite3_interrupt((sqlite3)state!), handle);
+        }
+
+        internal void Disarm() {
+            _registration.Dispose();
+            raw.sqlite3_progress_handler(handle, 0, func: null, v: null);
+        }
+    }
+
     private static readonly ConditionalWeakTable<sqlite3, string> s_extensions = [];
     private readonly AsyncSemaphore _writer = new(1);
     private readonly AsyncSemaphore _readers = new(address.MaxReaders);
@@ -218,23 +235,6 @@ internal sealed class SqliteDatabase(SqliteAddress address, SqlDialect dialect, 
                 .Ensuring(when(address.Path.IsNone && address.PoolReaders, IO.lift(() => new SqliteConnection(reader))
                     .Using(static connection => IO.lift(() => SqliteConnection.ClearPool(connection)))).As())
                 .Ensuring(IO.lift(_writer.Dispose)).Ensuring(IO.lift(_readers.Dispose)).RunAsync(CancellationToken.None).ConfigureAwait(false);
-        }
-    }
-
-    private sealed class SqliteInterrupt(sqlite3 handle) {
-        private CancellationTokenRegistration _registration;
-
-        internal CancellationToken Token { get; private set; }
-
-        internal void Arm(CancellationToken token) {
-            Token = token;
-            raw.sqlite3_progress_handler(handle, 1_000, static state => state is CancellationToken cancel && cancel.IsCancellationRequested ? 1 : 0, token);
-            _registration = token.UnsafeRegister(static state => raw.sqlite3_interrupt((sqlite3)state!), handle);
-        }
-
-        internal void Disarm() {
-            _registration.Dispose();
-            raw.sqlite3_progress_handler(handle, 0, func: null, v: null);
         }
     }
 }

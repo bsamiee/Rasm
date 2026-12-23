@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.StoredDerivation;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class StaleInitializerTests : CSharpRuleTest<StaleInitializerRule> {
     [Fact]
     public Task RenamingACopyRecomputesDerivedMembersFromItsNewValues()

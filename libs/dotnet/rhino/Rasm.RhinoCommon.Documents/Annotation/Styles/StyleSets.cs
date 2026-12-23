@@ -16,7 +16,7 @@ using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.Annotation.Styles;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record StyleSpec {
     private static readonly HashMap<EqStringOrdinalIgnoreCase, string, Func<RhinoDoc, FilePath, IO<StyleSpec>>> s_readers
@@ -127,12 +127,7 @@ public sealed record StylePlan(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class StyleSets {
-
-    // --- [ROWS]
-
     internal static string Sized(string stem, LineWidth width) => string.Create(CultureInfo.InvariantCulture, $"{stem} {width.Width.Millimeters.ToDouble():0.00}");
-
-    // --- [PROGRAMS]
 
     public static IO<StylePlan> Plan(RhinoDoc doc, StyleSpec spec)
         => from ordered in DimensionStyles.Ordered(doc, spec.DimensionStyles)

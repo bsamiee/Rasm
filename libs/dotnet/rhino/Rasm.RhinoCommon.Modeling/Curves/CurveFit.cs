@@ -18,8 +18,6 @@ public sealed partial class ParabolaPoint {
     internal partial NurbsCurve? Through(Point3d start, Point3d middle, Point3d end);
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed record CatenaryShape {
     public sealed record Through(Point3d Point) : CatenaryShape;
 
@@ -57,9 +55,6 @@ public closed record CurveRebuild {
 }
 
 public closed record CurveFit : IOperation<Seq<Point3d>, Shapes<Curve>> {
-
-    // --- [CASES]
-
     public sealed record Polygonal : CurveFit {
         public bool Closed { get; init; }
 
@@ -115,8 +110,6 @@ public closed record CurveFit : IOperation<Seq<Point3d>, Shapes<Curve>> {
 
         public int Points { get; init; } = 20;
     }
-
-    // --- [RUN]
 
     public IO<Shapes<Curve>> Run(Conditions conditions, Seq<Point3d> points)
         => (this, points) switch {

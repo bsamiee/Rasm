@@ -5,7 +5,7 @@ using UnitsNet;
 
 namespace Rasm.Drafting.Scales;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ValueObject<QuantityValue>(SkipToString = true, SkipIFormattable = true, SkipIParsable = true)]
 [ValidationError<DraftingReason>]

@@ -15,7 +15,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.Skia.Controls.Fields;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
     public Option<Bound<Selection>> Chosen { get; init; }
@@ -25,8 +25,6 @@ public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
     public bool Alpha { get; init; } = true;
     public Option<Configuration> Gamut { get; init; }
     public ColourSpace Space { get; init; } = ColourSpace.Hsb;
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         Seq<(string Name, ColorRamp Value)> offered = toSeq((Presets + Value.Domain switch {
@@ -109,8 +107,6 @@ public sealed record CurveBar(Bound<ToneCurve> Value) : View.Component {
     public Option<Bound<Selection>> Chosen { get; init; }
     public Option<Factor> Fine { get; init; }
     public bool Snaps { get; init; }
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         QuantityFormat format = Value.Formatted(context.Format);

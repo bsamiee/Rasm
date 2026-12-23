@@ -7,9 +7,20 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class CallGraph(CompilationStart host, IEnumerable<CallGraph.Edge> edges) {
+    internal sealed record Edge(ISymbol Caller, ISymbol Member, ImmutableArray<ISymbol> Bodies, ISymbol? Taker, Location Site, ISymbol? Consumer = null,
+        bool CallsBase = false, IParameterSymbol? CallbackParameter = null);
+
+    private sealed class ReachabilityComparer<TState>(IEqualityComparer<TState> comparer) : IEqualityComparer<(Edge Edge, TState State)> {
+        public bool Equals((Edge Edge, TState State) left, (Edge Edge, TState State) right)
+            => left.Edge == right.Edge && comparer.Equals(left.State, right.State);
+
+        public int GetHashCode((Edge Edge, TState State) node)
+            => (node.Edge, node.State is not null ? comparer.GetHashCode(node.State) : 0).GetHashCode();
+    }
+
     internal static readonly ImmutableArray<OperationKind> s_kinds = [
         OperationKind.Invocation, OperationKind.ObjectCreation, OperationKind.PropertyReference, OperationKind.ImplicitIndexerReference, OperationKind.EventReference, OperationKind.EventAssignment,
         OperationKind.Binary, OperationKind.Unary, OperationKind.Conversion, OperationKind.CompoundAssignment, OperationKind.Increment, OperationKind.Decrement,
@@ -25,9 +36,6 @@ internal sealed class CallGraph(CompilationStart host, IEnumerable<CallGraph.Edg
                       from caller in edge.Caller is INamedTypeSymbol owner ? owner.InstanceConstructors.Select(Node) : [edge.Caller]
                       select (Body: body, Caller: caller, Edge: edge))
             .ToLookup(static entry => entry.Body, static entry => (entry.Caller, entry.Edge), SymbolEqualityComparer.Default);
-
-    internal sealed record Edge(ISymbol Caller, ISymbol Member, ImmutableArray<ISymbol> Bodies, ISymbol? Taker, Location Site, ISymbol? Consumer = null,
-        bool CallsBase = false, IParameterSymbol? CallbackParameter = null);
 
     // --- [QUERIES]
 
@@ -45,14 +53,6 @@ internal sealed class CallGraph(CompilationStart host, IEnumerable<CallGraph.Edg
             => from edge in EdgesFrom(body, stops) from next in transition(state, edge) select (edge, next);
         return TraverseBreadthFirst(roots.SelectMany(root => Cross(Node(root.Body), root.State)),
             crossing => crossing.Edge.Bodies.SelectMany(body => Cross(body, crossing.State)), new ReachabilityComparer<TState>(comparer ?? EqualityComparer<TState>.Default));
-    }
-
-    private sealed class ReachabilityComparer<TState>(IEqualityComparer<TState> comparer) : IEqualityComparer<(Edge Edge, TState State)> {
-        public bool Equals((Edge Edge, TState State) left, (Edge Edge, TState State) right)
-            => left.Edge == right.Edge && comparer.Equals(left.State, right.State);
-
-        public int GetHashCode((Edge Edge, TState State) node)
-            => (node.Edge, node.State is not null ? comparer.GetHashCode(node.State) : 0).GetHashCode();
     }
 
     internal IEnumerable<(ISymbol Caller, Edge Edge)> CallersOf(ISymbol body, Func<ISymbol, bool> stops)

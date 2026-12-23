@@ -6,7 +6,7 @@ using StackExchange.Redis.Availability;
 
 namespace Rasm.Databases.Valkey;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum StreamGapKind {
     Trimmed,

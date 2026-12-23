@@ -35,12 +35,9 @@ using Topten.RichTextKit;
 
 namespace Rasm.Skia.Controls.SourceCode;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DocumentView(string Markdown) : View.Component {
-
-    // --- [STATE]
-
     private sealed record Leaf(int Part, InlineBuffer Inline);
 
     private sealed record Parsed(Seq<Key> Keys, HashMap<Key, Block> Blocks, FrozenDictionary<string, Key> Fragments, HashMap<Key, Key> Sections,
@@ -119,69 +116,6 @@ public sealed record DocumentView(string Markdown) : View.Component {
 
     private Parsed Prepared => s_references.GetOrAdd(Markdown, static _ => []).GetOrAdd(Pipeline.IfNone(s_pipeline),
         static (pipeline, text) => s_documents.GetOrAdd((text, pipeline), static key => Parse(key.Text, key.Pipeline)), Markdown);
-
-    // --- [PREPARATION]
-
-    private static Parsed Parse(string markdown, MarkdownPipeline pipeline) {
-        Seq<(Key Key, Block Block)> rows = toSeq(MarkdownParser.Parse(markdown, pipeline)
-            .Where(static block => block is not (LinkReferenceDefinition or Abbreviation or LinkReferenceDefinitionGroup or HtmlBlock { Type: HtmlBlockType.Comment }))
-            .Select(static block => (Key: FragmentId(block).Map<Key>(static id => new Key.Named(id)).IfNone(() => SourceKey(block)),
-                Block: block))
-            .IndexBy(static row => row.Key))
-            .Map(static row => (row.index is 0 ? row.item.Key : new Key.Ordinal((uint)row.index).Under(row.item.Key), row.item.Block))
-            .Strict();
-        Seq<(Block Block, Key Target, Key Section)> blocks = rows.Bind(static row => toSeq(SuperEnumerable.TraverseDepthFirst(
-                row.Block, static block => block is ContainerBlock children ? children : []))
-            .Map(block => (block, ReferenceEquals(block, row.Block) ? row.Key : SourceKey(block), row.Key))).Strict();
-        Seq<(Block Block, Key Target, InlineBuffer Inline)> leaves = blocks.Choose(static row => Read(row.Block).Map(inline => (row.Block, row.Target, inline))).Strict();
-        return new(rows.Map(static row => row.Key), toHashMap(rows),
-            blocks.Bind(static row => Fragments(row.Block).Map(fragment => (Fragment: fragment, row.Target))).AsEnumerable()
-                .DistinctBy(static row => row.Fragment, StringComparer.OrdinalIgnoreCase)
-                .ToFrozenDictionary(static row => row.Fragment, static row => row.Target, StringComparer.OrdinalIgnoreCase),
-            toHashMap(blocks.AsEnumerable().DistinctBy(static row => row.Target).Select(static row => (row.Target, row.Section))),
-            leaves.Map(static (row, part) => (row.Block, Leaf: new Leaf(part, row.Inline))).ToFrozenDictionary(static row => row.Block, static row => row.Leaf),
-            leaves.Map(static row => row.Target).Strict(),
-            TextFlow.Of(leaves.Map(static row => row.Inline.Content).Strict()));
-
-        static Option<InlineBuffer> Read(Block block)
-            => block switch {
-                CodeBlock code => new InlineBuffer().Emit(string.Join('\n', Lines(code).AsEnumerable()), Format.Plain, None),
-                HtmlBlock { Type: HtmlBlockType.Comment } => None,
-                HtmlBlock html => Markup(new(), html.Lines.ToString(), Format.Plain, None, block: true),
-                LeafBlock { Inline: { } inline } => Collect(inline, new(), Format.Plain, None),
-                _ => None,
-            };
-
-        static Seq<string> Fragments(Block block)
-            => FragmentId(block).ToSeq() + block switch {
-                Footnote footnote => FootnoteFragments(footnote.Order, back: false) + Optional(footnote.Label).ToSeq(),
-                HtmlBlock html => Ids(html.Lines.ToString()),
-                LeafBlock { Inline: { } inline } => toSeq(inline.Descendants()).Bind(static inline => inline switch {
-                    FootnoteLink { IsBackLink: false } link => FootnoteFragments(link.Index, back: true),
-                    HtmlInline html => Ids(html.Tag),
-                    _ => [],
-                }),
-                _ => [],
-            };
-
-        static Seq<string> Ids(string raw)
-            => HtmlTokens.Read(raw).Choose(static token => token is HtmlTagToken { Type: HtmlTokenType.StartTag } tag
-                ? Optional(tag.GetAttribute(AttributeNames.Id)).Filter(static id => id.Length > 0) : None);
-    }
-
-    private static Seq<string> Lines(CodeBlock block)
-        => block.Lines.Lines is { } lines ? toSeq(lines.Take(block.Lines.Count)).Map(static line => line.Slice.ToString()).Strict() : [];
-
-    private static Seq<string> FootnoteFragments(int index, bool back)
-        => back ? [string.Create(CultureInfo.InvariantCulture, $"fnref:{index}"), string.Create(CultureInfo.InvariantCulture, $"fnref-{index}")]
-            : [string.Create(CultureInfo.InvariantCulture, $"fn:{index}"), string.Create(CultureInfo.InvariantCulture, $"fn-{index}")];
-
-    private static Option<string> FragmentId(Block block) => Optional(block.TryGetAttributes()?.Id).Filter(static id => id.Length > 0);
-
-    private static Key.Named SourceKey(Block block)
-        => new(string.Create(CultureInfo.InvariantCulture, $"{block.Span.Start}:{block.Span.End}"));
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         Parsed parsed = Prepared;
@@ -385,6 +319,67 @@ public sealed record DocumentView(string Markdown) : View.Component {
         }
     }
 
+    // --- [BLOCKS]
+
+    private static Parsed Parse(string markdown, MarkdownPipeline pipeline) {
+        Seq<(Key Key, Block Block)> rows = toSeq(MarkdownParser.Parse(markdown, pipeline)
+            .Where(static block => block is not (LinkReferenceDefinition or Abbreviation or LinkReferenceDefinitionGroup or HtmlBlock { Type: HtmlBlockType.Comment }))
+            .Select(static block => (Key: FragmentId(block).Map<Key>(static id => new Key.Named(id)).IfNone(() => SourceKey(block)),
+                Block: block))
+            .IndexBy(static row => row.Key))
+            .Map(static row => (row.index is 0 ? row.item.Key : new Key.Ordinal((uint)row.index).Under(row.item.Key), row.item.Block))
+            .Strict();
+        Seq<(Block Block, Key Target, Key Section)> blocks = rows.Bind(static row => toSeq(SuperEnumerable.TraverseDepthFirst(
+                row.Block, static block => block is ContainerBlock children ? children : []))
+            .Map(block => (block, ReferenceEquals(block, row.Block) ? row.Key : SourceKey(block), row.Key))).Strict();
+        Seq<(Block Block, Key Target, InlineBuffer Inline)> leaves = blocks.Choose(static row => Read(row.Block).Map(inline => (row.Block, row.Target, inline))).Strict();
+        return new(rows.Map(static row => row.Key), toHashMap(rows),
+            blocks.Bind(static row => Fragments(row.Block).Map(fragment => (Fragment: fragment, row.Target))).AsEnumerable()
+                .DistinctBy(static row => row.Fragment, StringComparer.OrdinalIgnoreCase)
+                .ToFrozenDictionary(static row => row.Fragment, static row => row.Target, StringComparer.OrdinalIgnoreCase),
+            toHashMap(blocks.AsEnumerable().DistinctBy(static row => row.Target).Select(static row => (row.Target, row.Section))),
+            leaves.Map(static (row, part) => (row.Block, Leaf: new Leaf(part, row.Inline))).ToFrozenDictionary(static row => row.Block, static row => row.Leaf),
+            leaves.Map(static row => row.Target).Strict(),
+            TextFlow.Of(leaves.Map(static row => row.Inline.Content).Strict()));
+
+        static Option<InlineBuffer> Read(Block block)
+            => block switch {
+                CodeBlock code => new InlineBuffer().Emit(string.Join('\n', Lines(code).AsEnumerable()), Format.Plain, None),
+                HtmlBlock { Type: HtmlBlockType.Comment } => None,
+                HtmlBlock html => Markup(new(), html.Lines.ToString(), Format.Plain, None, block: true),
+                LeafBlock { Inline: { } inline } => Collect(inline, new(), Format.Plain, None),
+                _ => None,
+            };
+
+        static Seq<string> Fragments(Block block)
+            => FragmentId(block).ToSeq() + block switch {
+                Footnote footnote => FootnoteFragments(footnote.Order, back: false) + Optional(footnote.Label).ToSeq(),
+                HtmlBlock html => Ids(html.Lines.ToString()),
+                LeafBlock { Inline: { } inline } => toSeq(inline.Descendants()).Bind(static inline => inline switch {
+                    FootnoteLink { IsBackLink: false } link => FootnoteFragments(link.Index, back: true),
+                    HtmlInline html => Ids(html.Tag),
+                    _ => [],
+                }),
+                _ => [],
+            };
+
+        static Seq<string> Ids(string raw)
+            => HtmlTokens.Read(raw).Choose(static token => token is HtmlTagToken { Type: HtmlTokenType.StartTag } tag
+                ? Optional(tag.GetAttribute(AttributeNames.Id)).Filter(static id => id.Length > 0) : None);
+    }
+
+    private static Seq<string> Lines(CodeBlock block)
+        => block.Lines.Lines is { } lines ? toSeq(lines.Take(block.Lines.Count)).Map(static line => line.Slice.ToString()).Strict() : [];
+
+    private static Seq<string> FootnoteFragments(int index, bool back)
+        => back ? [string.Create(CultureInfo.InvariantCulture, $"fnref:{index}"), string.Create(CultureInfo.InvariantCulture, $"fnref-{index}")]
+            : [string.Create(CultureInfo.InvariantCulture, $"fn:{index}"), string.Create(CultureInfo.InvariantCulture, $"fn-{index}")];
+
+    private static Option<string> FragmentId(Block block) => Optional(block.TryGetAttributes()?.Id).Filter(static id => id.Length > 0);
+
+    private static Key.Named SourceKey(Block block)
+        => new(string.Create(CultureInfo.InvariantCulture, $"{block.Span.Start}:{block.Span.End}"));
+
     // --- [INLINES]
 
     private static StyleRole StyledRole(Format format)
@@ -439,8 +434,6 @@ public sealed record DocumentView(string Markdown) : View.Component {
             || (from follow in Followed
                 from uri in Uri.TryCreate(address, UriKind.RelativeOrAbsolute, out Uri? destination) ? Some(destination) : None
                 select (Part)new Part.Press(_ => follow(uri)));
-
-    // --- [HTML]
 
     private static InlineBuffer Markup(InlineBuffer seed, string raw, Format format, Option<string> address, bool block)
         => HtmlTokens.Read(raw).Fold(seed, (buffer, token) => token switch {

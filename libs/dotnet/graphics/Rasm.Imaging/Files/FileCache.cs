@@ -4,7 +4,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Rasm.Imaging.Files;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class FileCache<T>(Func<string, IO<T>> read, Option<int> capacity = default) where T : notnull {
     private readonly IAsyncCache<(string Path, Option<FileGeneration> Generation), T> _held =

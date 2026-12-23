@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Rasm.Drafting.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class TitleBlocksTests {
 
@@ -43,7 +43,7 @@ public sealed class TitleBlocksTests {
         Assert.Equal(int.MaxValue, third.Advance(int.MaxValue).RequireFailure().Single<DraftingReason.RevisionOrdinal>().Ordinal);
     }
 
-    // --- [ISSUE]
+    // --- [ISSUES]
 
     [Fact]
     public void ARejectedIssueIdentifiesEveryMissingOrInvalidFieldAndItsCause() {

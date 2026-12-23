@@ -12,7 +12,7 @@ using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.States;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record NamedPosition(Guid Id, string Name, Seq<(Guid ObjectId, Transform Xform)> Objects, Seq<Guid> Skipped);
 
@@ -128,15 +128,12 @@ public sealed record MarkupRestore(StateName Name) : NamedRestore(MarkupStates.T
            select held;
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class NamedPositions : NamedTable {
-
-    // --- [ROWS]
-
     private NamedPositions() : base(StringComparer.OrdinalIgnoreCase) { }
 
     public static NamedPositions Table { get; } = new();
+
+    // --- [ROWS]
 
     public static IO<Seq<NamedPosition>> Read(RhinoDoc doc)
         => IO.lift(() => Calls.Each(Conversions.Rows(doc.NamedPositions.Ids), (id, _) => {
@@ -158,6 +155,20 @@ public sealed class NamedPositions : NamedTable {
 
     internal static Seq<Guid> HistoryMembers(NamedPositionTable table, Guid id)
         => Conversions.Rows(table.Objects(id)).Filter(static found => found.HasHistoryRecord()).Map(static found => found.Id).Strict();
+
+    internal static Fin<Unit> Saved(NamedPositionTable table, string name, HashSet<Guid> wanted) {
+        Fin<Unit> Created() => Fault.Unless(table.Save(name, wanted) != Guid.Empty, RhinoReason.Declined, name);
+        return Conversions.Present(table.Id(name)).Match(
+            Some: id => {
+                HashSet<Guid> held = toHashSet(table.ObjectIds(id));
+                return held.IsSubsetOf(wanted)
+                    ? Fault.Unless(held.Count == wanted.Count || table.Append(id, wanted.Except(held)), RhinoReason.Declined, name)
+                        .Bind(_ => Fault.Unless(table.Update(id), RhinoReason.Declined, name))
+                        .Bind(_ => Fault.Unless(StringComparer.Ordinal.Equals(table.Name(id), name) || table.Rename(id, name), RhinoReason.Declined, name))
+                    : Created();
+            },
+            None: Created);
+    }
 
     public override IO<Seq<NamedEntry>> Entries(RhinoDoc doc)
         => IO.lift(() => Conversions.Rows(doc.NamedPositions.Ids).Map(id => new NamedEntry(Table, doc.NamedPositions.Name(id), Some(id))).Strict()).OnMainThread;
@@ -189,31 +200,14 @@ public sealed class NamedPositions : NamedTable {
 
     protected internal override IO<NamedWrite> Hold(RhinoDoc doc, Option<Guid> viewport)
         => Hold(doc, new HoldScope(viewport.Map(static id => Seq(id)))).Map(static hold => new NamedWrite(hold.Revert, hold.Release));
-
-    // --- [HOSTS]
-
-    internal static Fin<Unit> Saved(NamedPositionTable table, string name, HashSet<Guid> wanted) {
-        Fin<Unit> Created() => Fault.Unless(table.Save(name, wanted) != Guid.Empty, RhinoReason.Declined, name);
-        return Conversions.Present(table.Id(name)).Match(
-            Some: id => {
-                HashSet<Guid> held = toHashSet(table.ObjectIds(id));
-                return held.IsSubsetOf(wanted)
-                    ? Fault.Unless(held.Count == wanted.Count || table.Append(id, wanted.Except(held)), RhinoReason.Declined, name)
-                        .Bind(_ => Fault.Unless(table.Update(id), RhinoReason.Declined, name))
-                        .Bind(_ => Fault.Unless(StringComparer.Ordinal.Equals(table.Name(id), name) || table.Rename(id, name), RhinoReason.Declined, name))
-                    : Created();
-            },
-            None: Created);
-    }
 }
 
 public sealed class NamedSelections : NamedTable {
-
-    // --- [ROWS]
-
     private NamedSelections() : base(StringComparer.OrdinalIgnoreCase) { }
 
     public static NamedSelections Table { get; } = new();
+
+    // --- [ROWS]
 
     public override HostEvent<uint> Marks => HostEvent.Empty<uint>();
 
@@ -243,7 +237,7 @@ public sealed class NamedSelections : NamedTable {
                 .Map(static held => (held.Objects.Map(static row => row.Id) + held.SubObjects.Map(static row => row.ObjectId)
                     + held.Grips.Map(static row => row.OwnerId)).Distinct().Strict()).OnMainThread);
 
-    // --- [HOSTS]
+    // --- [ACCESS]
 
     internal static IO<NamedWrite> Change(RhinoDoc doc, string name, Func<Option<Seq<ObjRef>>, IO<Unit>> write)
         => from original in IO.lift(() => Conversions.Rows(doc.NamedSelections.Names).Find(held => Table.Comparer.Equals(held, name)))
@@ -264,12 +258,11 @@ public sealed class NamedSelections : NamedTable {
 }
 
 public sealed class MarkupStates : NamedTable {
-
-    // --- [ROWS]
-
     private MarkupStates() : base(Markups.Table.Names) { }
 
     public static MarkupStates Table { get; } = new();
+
+    // --- [ROWS]
 
     public override HostEvent<uint> Marks => DocumentEvents.MarkupsChanged.Marks() + DocumentEvents.MarkupViewChanged.Marks();
 
@@ -341,7 +334,7 @@ public sealed class MarkupStates : NamedTable {
                 Some: index => Fault.Unless(apply(doc.Markups, index), RhinoReason.Declined, index),
                 None: static () => unit));
 
-    // --- [HOSTS]
+    // --- [ACCESS]
 
     internal static IO<int> Index(RhinoDoc doc, string name) => Table.Found(name, () => Conversions.Present(doc.Markups.Find(name)));
 

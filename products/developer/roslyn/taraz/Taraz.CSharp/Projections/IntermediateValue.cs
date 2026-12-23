@@ -4,6 +4,8 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace Taraz.CSharp.Projections;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed partial class IntermediateValueRule() : CompilationStartAnalyzer(Descriptors.IntermediateValue) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)

@@ -15,7 +15,7 @@ using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Display.Modes;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class TechnicalLine {
@@ -132,9 +132,6 @@ public sealed class ModeField<T> {
 }
 
 public sealed record ModeKey(Option<string> Section, string Entry) {
-
-    // --- [MODES]
-
     internal static ModeKey Name { get; } = new(None, nameof(Name));
     internal static ModeKey Order { get; } = new(None, nameof(Order));
     internal static ModeKey DerivedFrom { get; } = new(None, nameof(DerivedFrom));
@@ -145,9 +142,6 @@ public sealed record ModeKey(Option<string> Section, string Entry) {
 }
 
 public closed record ModeValue {
-
-    // --- [CASES]
-
     public sealed record Flag(bool Value) : ModeValue;
 
     public sealed record Whole(int Value) : ModeValue;
@@ -165,8 +159,6 @@ public closed record ModeValue {
     public sealed record Text(string Value) : ModeValue;
 
     public sealed record Packaged(string Path) : ModeValue;
-
-    // --- [CODECS]
 
     private const string Yes = "y";
     private const string No = "n";
@@ -222,9 +214,6 @@ public closed record ModeValue {
 }
 
 public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
-
-    // --- [TEXT]
-
     private static readonly IniParserConfiguration s_configuration = new() {
         AllowDuplicateKeys = true,
         AllowDuplicateSections = true,
@@ -240,6 +229,8 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
 
     [GeneratedRegex("^=$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex EmptyTextures { get; }
+
+    // --- [TEXT]
 
     internal static ModeTable Parse(string text) {
         IniData data = new IniDataParser(s_configuration).Parse(text);
@@ -274,8 +265,6 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
     internal static ModeTable Unconfigured { get; } = new(HashMap<ModeKey, string>());
 
     internal ModeTable With(ModeTable over) => new(Rows.AddOrUpdateRange(over.Rows.AsIterable()));
-
-    // --- [OWNERSHIP]
 
     internal ModeTable Owned => new(Rows.Filter(static (key, _) => key != ModeKey.Order && key != ModeKey.DerivedFrom));
 

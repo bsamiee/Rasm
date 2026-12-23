@@ -14,7 +14,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEffect<Denoise> {
     public DenoisePasses Guides { get; init; } = DenoisePasses.AlbedoNormal;
@@ -115,10 +115,6 @@ public sealed record Sharpen(float Sharpness = 0.5f) : IEffect<Sharpen>, IDomain
 }
 
 public closed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
-    public static Seq<DomainRule<Painterly>> Domains { get; } = [
-        DomainRule.Of(static (Painterly state) => state.Size.Value, static _ => Scale.Free with { Usual = Some((0.004d, 0.035d)) }),
-    ];
-
     public sealed record Classic : Painterly {
         [Description("Integrate fractional borders of the brush footprint")]
         public bool Fractional { get; init; }
@@ -131,6 +127,10 @@ public closed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
         [Range(0d, 4d)]
         public float Impasto { get; init; } = 0.5f;
     }
+
+    public static Seq<DomainRule<Painterly>> Domains { get; } = [
+        DomainRule.Of(static (Painterly state) => state.Size.Value, static _ => Scale.Free with { Usual = Some((0.004d, 0.035d)) }),
+    ];
 
     public Varying<ShortSideLength> Size { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(14d));
 

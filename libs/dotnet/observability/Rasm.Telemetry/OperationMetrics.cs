@@ -6,7 +6,7 @@ using OpenTelemetry.Metrics;
 
 namespace Rasm.Telemetry;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class OperationMetrics(
     Histogram<double> duration,

@@ -34,8 +34,6 @@ public enum ClickHouseMutationMode {
     WaitReplicas,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed record ClickHouseMutationOutcome {
     public sealed record LightweightDeleted(string QueryId) : ClickHouseMutationOutcome;
 
@@ -176,6 +174,8 @@ public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Sc
                select interpreter;
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ClickHouseAccess {
     internal const string ReadOnly = "SELECT toUInt64(getSetting('readonly'))";

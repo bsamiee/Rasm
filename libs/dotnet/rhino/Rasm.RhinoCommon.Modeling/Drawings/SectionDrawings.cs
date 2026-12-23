@@ -13,8 +13,6 @@ namespace Rasm.RhinoCommon.Modeling.Drawings;
 
 public enum SectionView { Direct, Reflected }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record SectionHatch(int PatternIndex, double Rotation, double Scale) {
     public static Option<SectionHatch> From(SectionStyle style)
         => Conversions.Present(style.HatchIndex).Map(index => new SectionHatch(index, style.HatchRotationRadians, style.HatchScale));
@@ -55,8 +53,6 @@ public sealed record SectionDrawings(FrameArray Planes) : IOperation<Seq<Drawing
     public bool TangentSeams { get; init; }
 
     public bool Threaded { get; init; } = true;
-
-    // --- [RUN]
 
     public IO<SectionDrawingShapes> Run(Conditions conditions, Seq<DrawingSubject> subjects)
         => Calls.OnGeometry(subjects.Map(static subject => subject.Geometry) + Planes.Guides,

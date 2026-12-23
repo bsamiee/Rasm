@@ -6,7 +6,7 @@ using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.Styling;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ResolvedStyle(
     Color DrawColor,

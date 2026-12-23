@@ -9,7 +9,7 @@ using UUIDNext;
 
 namespace Rasm.RhinoCommon.Toolbars;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
@@ -69,9 +69,6 @@ public sealed record ToolbarContainer(CommandPresentation Presentation, Iterable
 }
 
 public sealed record RuiFile {
-
-    // --- [CONTENTS]
-
     public Seq<ToolbarContainer> Containers { get; init; }
     public Seq<ToolbarDefinition> Toolbars { get; init; }
     public Seq<MenuExtension> Extensions { get; init; }

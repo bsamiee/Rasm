@@ -2,7 +2,7 @@ using Xunit;
 
 namespace MsbuildAnalyzer.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public sealed class InputWorkspace() : Analyzed(
         ("shared/Directory.Build.props", """<Project><Import Project="$(MSBuildThisFileDirectory)build/Common.props" /></Project>"""),
@@ -48,6 +48,8 @@ public sealed class InputWorkspace() : Analyzed(
         ("central/apps/Lib/Lib.csproj", TempWorkspace.Project())
 );
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class InputTests(InputWorkspace analyzed) : IClassFixture<InputWorkspace> {
 
     // --- [EVALUATION]
@@ -73,6 +75,14 @@ public sealed class InputTests(InputWorkspace analyzed) : IClassFixture<InputWor
             "cascading/.editorconfig", "cascading/.globalconfig", "cascading/NuGet.Config", "cascading/apps/.editorconfig", "cascading/apps/Lib/nuget.config",
         ], analyzed.Node("cascading/apps/Lib/Lib.csproj").Inputs);
 
+    [Fact]
+    public void TheCentralPackageFileIsNoInput() {
+        Node node = analyzed.Node("central/apps/Lib/Lib.csproj");
+
+        Assert.Equal(["central/Directory.Build.props"], node.Inputs);
+        Assert.Equal(["central/Directory.Build.props"], node.TestInputs);
+    }
+
     // --- [LOADING]
 
     [Fact]
@@ -82,14 +92,4 @@ public sealed class InputTests(InputWorkspace analyzed) : IClassFixture<InputWor
     [Fact]
     public void LoadedAncestorFilesIncludeNuGetFilesButNotCodeStyleFiles()
         => Assert.Equal(["cascading/NuGet.Config", "cascading/apps/Lib/nuget.config"], analyzed.Node("cascading/apps/Lib/Lib.csproj").TestInputs);
-
-    // --- [CENTRAL_PACKAGES]
-
-    [Fact]
-    public void TheCentralPackageFileIsNoInput() {
-        Node node = analyzed.Node("central/apps/Lib/Lib.csproj");
-
-        Assert.Equal(["central/Directory.Build.props"], node.Inputs);
-        Assert.Equal(["central/Directory.Build.props"], node.TestInputs);
-    }
 }

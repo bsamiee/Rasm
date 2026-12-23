@@ -11,7 +11,7 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Render.Engines;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record EffectGate {
     public sealed record Always : EffectGate;
@@ -59,9 +59,6 @@ public sealed record EngineStart(RhinoDoc Document, RenderStart Start, bool Prev
 }
 
 public sealed record RenderEngine(LocalizeStringPair Caption, Seq<RenderChannel> Channels, Func<EngineStart, IO<RenderWork>> Open) {
-
-    // --- [ROWS]
-
     public bool HostWireframe { get; init; }
     public FeedPolicy Feed { get; init; } = FeedPolicy.Render;
     public Option<RenderChannel> InitialChannel { get; init; }
@@ -75,8 +72,6 @@ public sealed record RenderEngine(LocalizeStringPair Caption, Seq<RenderChannel>
     public Func<Seq<FileType>, Seq<FileType>> OutputTypes { get; init; } = identity;
     public Func<RenderContent, bool> Choosable { get; init; } = static _ => true;
     public Option<int> ConfirmationSeconds { get; init; }
-
-    // --- [CHANNELS]
 
     internal Seq<RenderChannel> RenderChannels => toSeq((Channels + InitialChannel.ToSeq()).DistinctBy(static channel => channel.Id));
 

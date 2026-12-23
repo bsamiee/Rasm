@@ -17,12 +17,9 @@ using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Canvases;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record CanvasView {
-
-    // --- [CASES]
-
     public sealed record Objects(ObjectQuery Query) : CanvasView;
 
     public sealed record Region(RectangleF Box) : CanvasView;
@@ -73,10 +70,10 @@ public closed record CanvasView {
         private Fin<Next<Projection, Unit>> Stepped(Projection written, long began)
             => (Counter.Value == Revision && ReferenceEquals(Canvas.Document, Document) && Canvas.Size == Size && ReferenceEquals(Canvas.Projection, written),
                 Clock.GetElapsedTime(began) / Span) switch {
-                (false, _) => Errors.Cancelled,
-                (true, >= 1d) => ignore(Projected(Canvas, Destination)).Return(Next.Done<Projection, Unit>(unit)),
-                (true, var elapsed) => Next.Loop<Projection, Unit>(Projected(Canvas, Projection.Interpolate(Start, Destination, (float)MotionEquations.Blend(Motion, elapsed)))),
-            };
+                    (false, _) => Errors.Cancelled,
+                    (true, >= 1d) => ignore(Projected(Canvas, Destination)).Return(Next.Done<Projection, Unit>(unit)),
+                    (true, var elapsed) => Next.Loop<Projection, Unit>(Projected(Canvas, Projection.Interpolate(Start, Destination, (float)MotionEquations.Blend(Motion, elapsed)))),
+                };
     }
 
     private static Projection Projected(Canvas canvas, Projection next) {

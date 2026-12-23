@@ -6,7 +6,7 @@ using Rasm.RhinoCommon.Modeling.Intersections;
 
 namespace Rasm.RhinoCommon.Modeling.Planar;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record RailOutlines(Seq<Line> Cuts) : IOperation<(Curve Inner, Curve Outer), Shapes<Curve>> {
     public Option<Seq<(int From, int To)>> Spans { get; init; }

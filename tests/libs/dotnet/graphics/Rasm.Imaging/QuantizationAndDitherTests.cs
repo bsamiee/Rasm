@@ -4,6 +4,8 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class QuantizationAndDitherTests {
     [Theory]
     [InlineData(0f)]

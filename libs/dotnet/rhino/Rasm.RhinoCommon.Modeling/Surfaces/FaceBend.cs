@@ -5,7 +5,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union FaceBendConstraint(
     (int Trim, Curve Target), (int Trim, Surface Target), (IsoStatus Side, Curve Target), (IsoStatus Side, Surface Target),

@@ -5,12 +5,9 @@ using UnitsNet.Units;
 
 namespace Rasm.Drafting.Annotation;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record StyleMetrics {
-
-    // --- [LETTERING]
-
     public StyleMetrics(SheetSize size, DraftingConvention convention, DrawingScale scale, Option<LetteringForm> form = default)
         : this(size, convention, scale, convention.Lettering.Height(size), form.IfNone(LetteringForm.TypeB), None) { }
 
@@ -36,8 +33,6 @@ public sealed record StyleMetrics {
     public UnitsNet.Length Resolution => Scale.ToModel(LineThickness);
     public UnitsNet.Length ModelHeight => Scale.ToModel(Height);
     public UnitsNet.Length MinimumParallelSpacing => UnitMath.Max(LineThickness * 2, UnitsNet.Length.FromMillimeters(0.7m));
-
-    // --- [DIMENSIONING]
 
     public DimensionMetrics Dimensions { get; }
     public DimensionMetrics ModelDimensions => Dimensions.Scaled(Scale);

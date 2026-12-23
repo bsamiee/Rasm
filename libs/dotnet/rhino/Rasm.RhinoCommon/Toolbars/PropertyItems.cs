@@ -8,7 +8,7 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Toolbars;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class ItemArrangement {

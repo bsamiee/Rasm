@@ -8,6 +8,8 @@ using Rhino.Input.Custom;
 
 namespace Rasm.RhinoCommon.Documents.Objects;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public abstract class DefinedCurveObject<TSelf, T> : CustomCurveObject
     where TSelf : DefinedCurveObject<TSelf, T>, IDefined<CustomObjectDefinition<T>>, new() where T : notnull {
     protected DefinedCurveObject() { }

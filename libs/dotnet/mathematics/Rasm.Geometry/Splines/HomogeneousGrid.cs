@@ -9,7 +9,7 @@ using MathNet.Numerics.LinearAlgebra;
 
 namespace Rasm.Geometry.Splines;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ComplexValueObject(SkipFactoryMethods = true)]
 public sealed partial class HomogeneousGrid {

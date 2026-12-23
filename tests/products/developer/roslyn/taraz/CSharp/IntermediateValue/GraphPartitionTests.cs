@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.IntermediateValue;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class GraphPartitionTests : CSharpRuleTest<IntermediateValueRule> {
     [Fact]
     public Task ReportsFreshGraphOnlyConsumedAsAPartition()

@@ -6,6 +6,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Input;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class RequestTests {
     [Theory]
     [InlineData(false, -1d)]

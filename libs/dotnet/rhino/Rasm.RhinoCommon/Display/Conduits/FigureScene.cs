@@ -7,6 +7,8 @@ using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Display.Conduits;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed class FigureScene : IDisposable {
     private readonly Lock _gate = new();
     private Frame? _frame;
@@ -51,8 +53,6 @@ internal sealed class FigureScene : IDisposable {
                 resources.Dispose();
         }
     }
-
-    // --- [SCENES]
 
     internal BoundingBox Bounds => Volatile.Read(ref _frame)?.Bounds ?? BoundingBox.Empty;
 

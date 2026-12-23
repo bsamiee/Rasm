@@ -3,6 +3,8 @@ using System.Data;
 
 namespace Rasm.Storage;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public enum Replay {
     Pure,
     Once,
@@ -128,6 +130,8 @@ public sealed class Operation : Applicative<Operation> {
             .Bind(held => target.RunSavepoint(scoped => Store.Within(scoped, policy, held, work))));
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public static class Operations {
     extension<TValue>(K<Operation, TValue> op) {
         public Operation<TValue> As() => (Operation<TValue>)op;
@@ -145,4 +149,3 @@ public static class Operations {
             => new(Replay.Idempotent, (target, _, _) => held.Bind(value => hook(target, value)));
     }
 }
-

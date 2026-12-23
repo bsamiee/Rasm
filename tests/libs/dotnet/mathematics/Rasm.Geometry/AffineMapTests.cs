@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Rasm.Geometry.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class AffineMapTests {
 
@@ -37,7 +37,7 @@ public sealed class AffineMapTests {
         magnify.Then(magnify).RequireFailure().Single<GeometryReason.Range<(Vector3D<double>, Vector3D<double>, Vector3D<double>, Vector3D<double>)>>();
     }
 
-    // --- [DISTANCE]
+    // --- [DISTANCES]
 
     [Theory]
     [InlineData(1e-120)]

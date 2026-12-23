@@ -14,7 +14,7 @@ using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Fields;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DateField<T>(Bound<T> Value) : View.Component where T : notnull {
     public ControlForm Form { get; init; } = ControlForm.Bar;
@@ -24,8 +24,6 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
     public Option<LocalTime> MaxTime { get; init; }
     public Option<Factor> Fine { get; init; }
     public Option<string> Pattern { get; init; }
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         CultureInfo culture = Value.Formatted(context.Format).Culture;
@@ -149,85 +147,6 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
                 }) with { Key = new Key.Named(start ? nameof(DateInterval.Start) : nameof(DateInterval.End)).Under(interval.Key) };
         }
     }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-file static class Clock {
-    internal static LocalDate Epoch { get; } = new(2000, 1, 1);
-
-    internal static Fin<LocalDate> InCalendar(LocalDate day, CalendarSystem calendar)
-        => day.Calendar == calendar ? day : Try.lift(() => day.WithCalendar(calendar)).Run()
-            .MapFail(error => Fault.Of(SkiaReason.Range, day, inner: error));
-
-    internal static View Navigation<TDate>(Bound<TDate> bound, TDate shown, int sign, bool year, Context context,
-        Func<TDate, Option<TDate>> move, Func<TDate, string> describe, bool doubleChevron = true) where TDate : notnull {
-        string key = (sign < 0, year) switch {
-            (true, true) => "Date.PreviousYear",
-            (true, false) => "Date.PreviousMonth",
-            (false, true) => "Date.NextYear",
-            (false, false) => "Date.NextMonth",
-        };
-        Option<TDate> destination = move(shown);
-        CultureInfo culture = bound.Formatted(context.Format).Culture;
-        string label = Messages.Of(typeof(View).Assembly).Write(culture, key, ("period", destination.Map(describe).IfNone("none")));
-        View chevron = FieldGrips.Chevron((sign < 0) != context.RightToLeft);
-        View glyph = year && doubleChevron ? new View.Flex(PhysicalAxis.Horizontal, chevron, chevron) { Align = UnitPoint.Center } : chevron;
-        return new View.Layers(glyph) {
-            Key = new Key.Named(key).Under(bound.Key),
-            Style = new(StyleRole.Button) { States = destination.IsSome ? [] : [StyleState.Disabled] },
-            Behavior = Behavior.None with {
-                Part = destination.Map<Part>(_ => new Part.Press(_ => bound.Edited(new Edit<TDate>(EditPhase.Commit, current => move(current).IfNone(current))))),
-            },
-            Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = label },
-        };
-    }
-
-    private static int Slots(LocalDate date) => date.Calendar.GetDaysInMonth(date.Year, date.Month);
-
-    private static double Slot(double share, double last) => double.Round(share * last, MidpointRounding.ToEven);
-
-    internal static Clock<LocalDate> Dates { get; } = new(
-        static held => (double)(held.Day - 1) / (Slots(held) - 1),
-        static (held, share, gear) => {
-            int stride = gear == Gear.Coarse ? NodaConstants.DaysPerWeek : 1;
-            int last = Slots(held) - 1;
-            int slot = (int)double.Min(Slot(share, (double)last / stride) * stride, last);
-            return new LocalDate(held.Year, held.Month, slot + 1, held.Calendar);
-        },
-        static (held, units, gear) => gear == Gear.Coarse ? held.PlusMonths(units) : held.PlusDays(units)) {
-        Days = Some(Lens.identity<LocalDate>()),
-    };
-
-    internal static Clock<LocalTime> Times(bool cyclic) {
-        long last = LocalTime.MaxValue.NanosecondOfDay;
-        static long Unit(Gear gear) => gear == Gear.Fine ? NodaConstants.NanosecondsPerSecond
-            : gear == Gear.Coarse ? NodaConstants.NanosecondsPerHour : NodaConstants.NanosecondsPerMinute;
-        return new(held => (double)held.NanosecondOfDay / last,
-            (_, share, gear) => LocalTime.FromNanosecondsSinceMidnight((long)Slot(share, last / Unit(gear)) * Unit(gear)),
-            (held, units, gear) => cyclic
-                ? held.PlusNanoseconds(units % (NodaConstants.NanosecondsPerDay / Unit(gear)) * Unit(gear))
-                : LocalTime.FromNanosecondsSinceMidnight((long)double.Clamp(held.NanosecondOfDay + units * (double)Unit(gear), 0d, last)));
-    }
-
-    internal static Clock<LocalDateTime> Moments { get; } = new(
-        static held => ((held.Day - 1) * NodaConstants.HoursPerDay + (double)held.Hour) / (Slots(held.Date) * NodaConstants.HoursPerDay - 1),
-        static (held, share, gear) => {
-            int days = Slots(held.Date);
-            double hour = share * (days * NodaConstants.HoursPerDay - 1d);
-            return gear == Gear.Fine
-                ? held.PlusHours((long)double.Round(hour, MidpointRounding.ToEven) - (held.Day - 1L) * NodaConstants.HoursPerDay - held.Hour)
-                : Dates.Positioned(held.Date, double.Clamp((hour - held.Hour) / ((days - 1d) * NodaConstants.HoursPerDay), 0d, 1d), gear).At(held.TimeOfDay);
-        },
-        static (held, units, gear) => gear == Gear.Fine ? held.PlusHours(units)
-            : gear == Gear.Coarse ? held.PlusMonths(units) : held.PlusDays(units)) {
-        Days = Some(Lens<LocalDateTime, LocalDate>.New(static held => held.Date, static day => held => day + held.TimeOfDay)),
-    };
-
-    internal static Clock<YearMonth> Months { get; } = new(
-        static held => (double)(held.Month - 1) / (held.Calendar.GetMonthsInYear(held.Year) - 1),
-        static (held, share, _) => new YearMonth(held.Year, (int)Slot(share, held.Calendar.GetMonthsInYear(held.Year) - 1) + 1, held.Calendar),
-        static (held, units, gear) => gear == Gear.Coarse ? held.OnDayOfMonth(1).PlusYears(units).ToYearMonth() : held.PlusMonths(units));
 }
 
 file sealed record Clock<TDate>(
@@ -371,4 +290,83 @@ file sealed record Clock<TDate>(
             Gap = Gap.Row,
         };
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+file static class Clock {
+    internal static LocalDate Epoch { get; } = new(2000, 1, 1);
+
+    internal static Fin<LocalDate> InCalendar(LocalDate day, CalendarSystem calendar)
+        => day.Calendar == calendar ? day : Try.lift(() => day.WithCalendar(calendar)).Run()
+            .MapFail(error => Fault.Of(SkiaReason.Range, day, inner: error));
+
+    internal static View Navigation<TDate>(Bound<TDate> bound, TDate shown, int sign, bool year, Context context,
+        Func<TDate, Option<TDate>> move, Func<TDate, string> describe, bool doubleChevron = true) where TDate : notnull {
+        string key = (sign < 0, year) switch {
+            (true, true) => "Date.PreviousYear",
+            (true, false) => "Date.PreviousMonth",
+            (false, true) => "Date.NextYear",
+            (false, false) => "Date.NextMonth",
+        };
+        Option<TDate> destination = move(shown);
+        CultureInfo culture = bound.Formatted(context.Format).Culture;
+        string label = Messages.Of(typeof(View).Assembly).Write(culture, key, ("period", destination.Map(describe).IfNone("none")));
+        View chevron = FieldGrips.Chevron((sign < 0) != context.RightToLeft);
+        View glyph = year && doubleChevron ? new View.Flex(PhysicalAxis.Horizontal, chevron, chevron) { Align = UnitPoint.Center } : chevron;
+        return new View.Layers(glyph) {
+            Key = new Key.Named(key).Under(bound.Key),
+            Style = new(StyleRole.Button) { States = destination.IsSome ? [] : [StyleState.Disabled] },
+            Behavior = Behavior.None with {
+                Part = destination.Map<Part>(_ => new Part.Press(_ => bound.Edited(new Edit<TDate>(EditPhase.Commit, current => move(current).IfNone(current))))),
+            },
+            Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = label },
+        };
+    }
+
+    private static int Slots(LocalDate date) => date.Calendar.GetDaysInMonth(date.Year, date.Month);
+
+    private static double Slot(double share, double last) => double.Round(share * last, MidpointRounding.ToEven);
+
+    internal static Clock<LocalDate> Dates { get; } = new(
+        static held => (double)(held.Day - 1) / (Slots(held) - 1),
+        static (held, share, gear) => {
+            int stride = gear == Gear.Coarse ? NodaConstants.DaysPerWeek : 1;
+            int last = Slots(held) - 1;
+            int slot = (int)double.Min(Slot(share, (double)last / stride) * stride, last);
+            return new LocalDate(held.Year, held.Month, slot + 1, held.Calendar);
+        },
+        static (held, units, gear) => gear == Gear.Coarse ? held.PlusMonths(units) : held.PlusDays(units)) {
+        Days = Some(Lens.identity<LocalDate>()),
+    };
+
+    internal static Clock<LocalTime> Times(bool cyclic) {
+        long last = LocalTime.MaxValue.NanosecondOfDay;
+        static long Unit(Gear gear) => gear == Gear.Fine ? NodaConstants.NanosecondsPerSecond
+            : gear == Gear.Coarse ? NodaConstants.NanosecondsPerHour : NodaConstants.NanosecondsPerMinute;
+        return new(held => (double)held.NanosecondOfDay / last,
+            (_, share, gear) => LocalTime.FromNanosecondsSinceMidnight((long)Slot(share, last / Unit(gear)) * Unit(gear)),
+            (held, units, gear) => cyclic
+                ? held.PlusNanoseconds(units % (NodaConstants.NanosecondsPerDay / Unit(gear)) * Unit(gear))
+                : LocalTime.FromNanosecondsSinceMidnight((long)double.Clamp(held.NanosecondOfDay + units * (double)Unit(gear), 0d, last)));
+    }
+
+    internal static Clock<LocalDateTime> Moments { get; } = new(
+        static held => ((held.Day - 1) * NodaConstants.HoursPerDay + (double)held.Hour) / (Slots(held.Date) * NodaConstants.HoursPerDay - 1),
+        static (held, share, gear) => {
+            int days = Slots(held.Date);
+            double hour = share * (days * NodaConstants.HoursPerDay - 1d);
+            return gear == Gear.Fine
+                ? held.PlusHours((long)double.Round(hour, MidpointRounding.ToEven) - (held.Day - 1L) * NodaConstants.HoursPerDay - held.Hour)
+                : Dates.Positioned(held.Date, double.Clamp((hour - held.Hour) / ((days - 1d) * NodaConstants.HoursPerDay), 0d, 1d), gear).At(held.TimeOfDay);
+        },
+        static (held, units, gear) => gear == Gear.Fine ? held.PlusHours(units)
+            : gear == Gear.Coarse ? held.PlusMonths(units) : held.PlusDays(units)) {
+        Days = Some(Lens<LocalDateTime, LocalDate>.New(static held => held.Date, static day => held => day + held.TimeOfDay)),
+    };
+
+    internal static Clock<YearMonth> Months { get; } = new(
+        static held => (double)(held.Month - 1) / (held.Calendar.GetMonthsInYear(held.Year) - 1),
+        static (held, share, _) => new YearMonth(held.Year, (int)Slot(share, held.Calendar.GetMonthsInYear(held.Year) - 1) + 1, held.Calendar),
+        static (held, units, gear) => gear == Gear.Coarse ? held.OnDayOfMonth(1).PlusYears(units).ToYearMonth() : held.PlusMonths(units));
 }

@@ -17,16 +17,16 @@ using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Canvases;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record EditorExtension {
     public sealed record Commands(params Seq<CanvasCommand> Items) : EditorExtension;
 
     public sealed record Attached(Func<Editor, IO<Unit>> Body) : EditorExtension;
 
-    private static readonly ConditionalWeakTable<Canvas, Atom<Seq<PanelCommands>>> s_panels = [];
-
     private sealed record PanelCommands(Seq<CanvasCommand> Items);
+
+    private static readonly ConditionalWeakTable<Canvas, Atom<Seq<PanelCommands>>> s_panels = [];
 
     public static IO<Unit> Attach(Editor editor, params Seq<EditorExtension> extensions)
         => (from commands in IO.lift(() => Registered(editor, extensions.Bind(static item => item is Commands batch ? batch.Items : []).Strict())).Flatten()

@@ -6,6 +6,8 @@ using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Display.Styles;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public enum ViewportLine {
     Surface,
     NakedSurface,

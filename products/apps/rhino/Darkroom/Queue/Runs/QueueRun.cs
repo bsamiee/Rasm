@@ -25,7 +25,7 @@ using Rhino;
 
 namespace Darkroom.Queue.Runs;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record RunAct {
     internal sealed record Now(QueuedRender Entry) : RunAct;
@@ -48,9 +48,6 @@ internal closed record RunAct {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static partial class QueueRun {
-
-    // --- [STATE]
-
     private const string JobVariable = "RENDER_JOB";
 
     private static IO<QueueSettings> Settings => DarkroomSettings.Stored.Read.Map(static settings => settings.Queue);
@@ -280,8 +277,6 @@ internal static partial class QueueRun {
            from quit in when(other.Quits, RhinoProcess.Quit.OnMainThread).As()
            select unit;
 
-    // --- [RUNS]
-
     private static IO<Unit> Submitted(RhinoDoc doc, QueueJob job, QueueSettings settings)
         => from saved in job.Snapshot(doc)
            from submitted in QueueStore.Submit(saved, settings)
@@ -344,8 +339,6 @@ internal static partial class QueueRun {
                Some((Caption: DarkroomWords.Write(LocalText.Culture, "Run.Resume"), Run: QueueWorker.Resume(item.Id, item.Partition, settings)))))
            select unit;
 
-    // --- [SCHEDULING]
-
     internal static Option<NodaTime.Duration> Delay(Option<LocalTime> at, Instant now)
         => at.Bind(time => {
             DateTimeZone zone = DarkroomPlugIn.Zone;
@@ -358,8 +351,6 @@ internal static partial class QueueRun {
         });
 
     private static Fin<string> Variable(string name) => Session.Activities.Map(activities => ProcessEnvironment.Key(Some(activities.Name), name));
-
-    // --- [LOGS]
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "render queue caution: {Caution}")]
     private static partial void Cautioned(ILogger logger, string caution);

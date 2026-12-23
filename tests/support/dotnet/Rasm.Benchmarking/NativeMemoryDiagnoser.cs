@@ -9,7 +9,7 @@ using BenchmarkDotNet.Running;
 
 namespace Rasm.Benchmarking;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record MemoryMetric(string Id, string Legend, string NumberFormat, UnitType UnitType, string Unit) : IMetricDescriptor {
     internal static MemoryMetric Allocations { get; } = new("alloc_count", "Managed allocations per operation estimated from EventPipe samples", "N3", UnitType.Dimensionless, "Count");
@@ -26,8 +26,6 @@ internal sealed record MemoryMetric(string Id, string Legend, string NumberForma
 
     private static MemoryMetric Bytes(string id, string description) => new(id, $"{description} in the final benchmark launch (bytes).", "N0", UnitType.Size, "B");
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class NativeMemoryCollector() : CaseDiagnoser(nameof(NativeMemoryCollector)) {
     public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase) => new(typeof(NativeMemoryHandler), serializedConfig: null);

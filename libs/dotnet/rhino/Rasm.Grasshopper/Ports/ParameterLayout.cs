@@ -12,9 +12,10 @@ using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.Grasshopper.Ports;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ParameterLayout {
+    private const string ShownKey = "Port.Shown";
     private readonly HashMap<(Side Side, Name Key), int> _indices;
     private readonly HashMap<Name, Seq<int>> _series;
 
@@ -35,6 +36,8 @@ internal sealed class ParameterLayout {
         Results = toHashMap(ports.Outputs.Choose(port => _indices.Find((Side.Output, port.Key)).Map(index => (index, port))));
     }
 
+    // --- [LOOKUP]
+
     internal Fin<int> Located(Port port, Side side) => _indices.Find((side, port.Key)).ToFin(Fault.Of(RhinoReason.Missing, (port.Key, side)));
 
     internal Seq<int> Repeated(Name key) => _series.Find(key).IfNone([]);
@@ -42,8 +45,6 @@ internal sealed class ParameterLayout {
     internal Seq<IParameter> Attached(Port port, Side side)
         => port.Placement is Placement.Repeated ? Repeated(port.Key).Map(index => Inputs[index])
             : _indices.Find((side, port.Key)).Map(index => side is Side.Input ? Inputs[index] : Outputs[index]).ToSeq();
-
-    private const string ShownKey = "Port.Shown";
 
     // --- [CREATION]
 

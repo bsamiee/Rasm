@@ -9,7 +9,7 @@ using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Viewport.Cameras;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union CameraGoal(CameraPose, CameraView, Func<CameraView, Func<double, Fin<CameraView>>>) {
     internal Func<double, Fin<CameraView>> From(CameraView start)
@@ -53,12 +53,7 @@ public sealed record CameraMove(ViewportSet Viewports, CameraGoal To, NodaTime.D
             | @catch(static error => !error.Is(Errors.Cancelled), failed)).Map(unit);
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class MotionHandle {
-
-    // --- [STATE]
-
     private sealed record ViewportMotion(ViewportRef Row, CameraView Opening, Func<double, Fin<CameraView>> Path) {
         internal CameraView Shown { get; init; } = Opening;
         private Guid Id { get; } = Row.Viewport.Id;
@@ -178,7 +173,7 @@ public sealed class MotionHandle {
                 .Held(value: false).Bind(_ => body).Bracket()
             : body;
 
-    // --- [RELEASE]
+    // --- [CLEANUP]
 
     private IO<Unit> Halt(Fin<Unit> outcome)
         => Transition(static state => state with { Phase = new Phase.Stopped() })

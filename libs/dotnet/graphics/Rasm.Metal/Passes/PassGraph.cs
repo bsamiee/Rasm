@@ -15,7 +15,7 @@ using TinyEXR;
 
 namespace Rasm.Metal.Passes;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Node(
     UInt128 Digest, Work Work, Seq<UInt128> Inputs, int Readers, Option<Seq<UInt128>> Bound, Option<TextureKey> Key,
@@ -23,20 +23,18 @@ internal sealed record Node(
     internal bool Constant => Bound.Exists(static bound => bound.IsEmpty);
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class PassGraph {
     private readonly Func<ImageSource, Fin<UInt128>> _content;
     private readonly Option<FramePixels> _supplied;
     private LanguageExt.HashSet<UInt128> _outputs;
 
-    private PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<FramePixels> supplied) => (_content, _supplied) = (content, supplied);
-
-    // --- [DIGESTS]
-
     private readonly Dictionary<PixelPass, UInt128> _digests = [with(ReferenceEqualityComparer.Instance)];
     private readonly OrderedDictionary<UInt128, Node> _lowered = [];
     private ImmutableHashSet<UInt128> _retained = [];
+
+    private PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<FramePixels> supplied) => (_content, _supplied) = (content, supplied);
+
+    // --- [DIGESTS]
 
     internal static Fin<PassGraph> Lowered(PixelPass root, Seq<PixelPass.Measured> readings, Func<ImageSource, Fin<UInt128>> content, Option<FramePixels> supplied = default) {
         PassGraph graph = new(content, supplied);

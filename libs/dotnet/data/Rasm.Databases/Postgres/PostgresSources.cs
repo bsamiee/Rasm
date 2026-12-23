@@ -26,7 +26,7 @@ using Weasel.Postgresql;
 
 namespace Rasm.Databases.Postgres;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ScopedTimeProvider(TimeProvider fallback) : TimeProvider {
     private readonly AsyncLocal<DateTimeOffset?> _current = new();
@@ -184,7 +184,7 @@ internal sealed class PostgresSources(PostgresAddress address, StoreSchema schem
         return options;
     }
 
-    // --- [MAPPING]
+    // --- [NAMES]
 
     internal static string Quote(string name) => SchemaUtils.QuoteName(name, SchemaUtils.IdentifierUsage.General);
 

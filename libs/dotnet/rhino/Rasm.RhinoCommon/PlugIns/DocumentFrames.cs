@@ -38,8 +38,6 @@ public enum FrameWritePolicy {
     Default = Normal | Autosave,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record ArchiveDiagnostic(uint TypeCode, int Major, int Minor, long Position, string Dump, Error Cause);
 
 public abstract record ChunkFrame(uint TypeCode) {
@@ -136,9 +134,6 @@ public sealed record ChunkFrame<T>(
 }
 
 public sealed record ArchiveCompatibility {
-    private ArchiveCompatibility(int rhinoVersion, bool writeUserData, bool writeRenderMeshes, bool writeAnalysisMeshes)
-        => (RhinoVersion, WriteUserData, WriteRenderMeshes, WriteAnalysisMeshes) = (rhinoVersion, writeUserData, writeRenderMeshes, writeAnalysisMeshes);
-
     public int RhinoVersion { get; }
 
     public bool WriteUserData { get; }
@@ -146,6 +141,9 @@ public sealed record ArchiveCompatibility {
     public bool WriteRenderMeshes { get; }
 
     public bool WriteAnalysisMeshes { get; }
+
+    private ArchiveCompatibility(int rhinoVersion, bool writeUserData, bool writeRenderMeshes, bool writeAnalysisMeshes)
+        => (RhinoVersion, WriteUserData, WriteRenderMeshes, WriteAnalysisMeshes) = (rhinoVersion, writeUserData, writeRenderMeshes, writeAnalysisMeshes);
 
     public static Fin<ArchiveCompatibility> For(int rhinoMajorVersion, bool writeUserData = true, bool writeRenderMeshes = true, bool writeAnalysisMeshes = true)
         => Fault.Unless(
@@ -183,8 +181,6 @@ public static class DocumentArchive {
     private const uint ShortChunkMask = 0x8000_0000u;
     private const uint UserChunkMask = 0x4000_0000u;
     private const int DumpDepth = 2;
-
-    // --- [VALIDATION]
 
     public static bool IsValidUserTypeCode(uint typeCode) => (typeCode & ShortChunkMask) is 0u && (typeCode & UserChunkMask) is not 0u;
 

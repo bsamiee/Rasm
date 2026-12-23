@@ -5,6 +5,8 @@ using Rasm.Skia.Editing.Values;
 
 namespace Rasm.Imaging.Effects.Warping;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record CornerPin([property: Description("Pulls these points out to the frame's corners")] bool Inverse = false) : IEffect<CornerPin> {
     private static readonly (UnitPoint TopLeft, UnitPoint TopRight, UnitPoint BottomRight, UnitPoint BottomLeft) s_frame = (
         UnitPoint.Start, new(Fraction.MaxValue, Fraction.MinValue), new(Fraction.MaxValue, Fraction.MaxValue), new(Fraction.MinValue, Fraction.MaxValue));

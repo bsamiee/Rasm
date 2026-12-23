@@ -19,7 +19,7 @@ using UUIDNext;
 
 namespace Rasm.Rhino.Rui;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record RuiScript(Guid Id, Option<string> Text, Option<Macro> Macro, CommandPresentation Presentation);
 

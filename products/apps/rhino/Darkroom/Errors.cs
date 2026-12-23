@@ -1,6 +1,6 @@
 namespace Darkroom;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 internal sealed partial class DarkroomReason : IFaultReason {

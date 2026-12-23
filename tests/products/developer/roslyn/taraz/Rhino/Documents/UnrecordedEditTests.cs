@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Documents;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class UnrecordedEditTests : CodeFixVerifier<CallReachabilityRule, RhinoCodeFix, CSharpCodeFixTest<CallReachabilityRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task ARecordedCallCannotProtectTheNextCallToTheSameHelper()

@@ -9,6 +9,8 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Widgets;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed class WidgetPresentation {
     private readonly Func<Guid, IO<Option<bool>>> _inViewport;
     private readonly IO<bool> _interrupt;
@@ -42,7 +44,7 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
     internal Func<Guid, IO<bool>> ViewInput { get; init; } = static _ => IO.pure(value: false);
     internal IO<WidgetNeeds>? CurrentNeeds { get; init; }
 
-    // --- [DRAWING]
+    // --- [PRESENTATION]
 
     public bool IsPresented => !IsAdopting();
 

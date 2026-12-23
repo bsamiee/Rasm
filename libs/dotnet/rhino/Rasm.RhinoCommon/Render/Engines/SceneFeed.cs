@@ -14,7 +14,7 @@ using Rhino.Render.ChangeQueue;
 
 namespace Rasm.RhinoCommon.Render.Engines;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union SceneContentId(uint, Guid);
 
@@ -31,11 +31,16 @@ public closed record FeedSource {
     public sealed record Preview(CreatePreviewEventArgs Request) : FeedSource;
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class SceneFeed : ChangeQueue {
-
-    // --- [STATE]
+    private sealed record Batches(SceneBatch Collecting, Seq<EnvIO> Held, SceneBatch Pending, Seq<EnvIO> Published,
+        HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> Environments) {
+        internal Batches Publish(Option<HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>>> snapshot) {
+            HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> changed = snapshot
+                .Map(current => current.Filter((usage, environment) => Environments.Find(usage).Bind(identity) != environment))
+                .IfNone(HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>>());
+            return new(SceneBatch.Unchanged, [], Pending.Combine(Collecting with { Environments = changed }), Published + Held, snapshot.IfNone(Environments));
+        }
+    }
 
     private readonly FeedPolicy _policy;
     private readonly Option<IO<Unit>> _wake;
@@ -62,17 +67,7 @@ public sealed class SceneFeed : ChangeQueue {
            }
            select feed;
 
-    private sealed record Batches(SceneBatch Collecting, Seq<EnvIO> Held, SceneBatch Pending, Seq<EnvIO> Published,
-        HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> Environments) {
-        internal Batches Publish(Option<HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>>> snapshot) {
-            HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> changed = snapshot
-                .Map(current => current.Filter((usage, environment) => Environments.Find(usage).Bind(identity) != environment))
-                .IfNone(HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>>());
-            return new(SceneBatch.Unchanged, [], Pending.Combine(Collecting with { Environments = changed }), Published + Held, snapshot.IfNone(Environments));
-        }
-    }
-
-    // --- [FEED]
+    // --- [BATCHES]
 
     public IO<Unit> World => IO.lift(() => CreateWorld(bFlushWhenReady: false)) >> Drain(environments: true);
 
@@ -101,13 +96,6 @@ public sealed class SceneFeed : ChangeQueue {
         }));
 
     private IO<Unit> Signal => _wake.IfNone(unitIO);
-
-    protected override void Dispose(bool isDisposing)
-        => ignore(Session.Run(
-            from prior in _batches.Exchange(static _ => None)
-            from released in Calls.Each(
-                IO.lift(() => base.Dispose(isDisposing)).Cons(prior.ToSeq().Bind(static current => current.Held + current.Published).Map(static scope => IO.lift(scope.Dispose))))
-            select unit));
 
     // --- [CONTENT]
 
@@ -218,7 +206,7 @@ public sealed class SceneFeed : ChangeQueue {
     protected override void ApplyDisplayPipelineAttributesChanges(DisplayPipelineAttributes displayPipelineAttributes)
         => Collect(use(() => Copied(displayPipelineAttributes)).Map(static copy => new SceneBatch { Display = Some(copy) }));
 
-    // --- [COPIES]
+    // --- [COLLECTION]
 
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     internal static extern DisplayPipelineAttributes Copied(DisplayPipelineAttributes source);
@@ -231,6 +219,13 @@ public sealed class SceneFeed : ChangeQueue {
     private static HashMap<TKey, SceneChange<T>> Changed<TKey, T>(IEnumerable<TKey> deleted, Seq<(TKey Id, T Row)> changed) where T : notnull
         => new(toSeq(deleted).Map<(TKey, SceneChange<T>)>(static id => (id, new SceneChange<T>.Deleted()))
             .Concat(changed.Map<(TKey, SceneChange<T>)>(static held => (held.Id, new SceneChange<T>.Written(held.Row)))), tryAdd: false);
+
+    private void Collect(IO<SceneBatch> change, [CallerMemberName] string member = "")
+        => ignore(Session.Run(Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
+            from batch in change.Scoped(Some(scope))
+            from prior in _batches.Exchange(held => held.Map(state => state with { Collecting = state.Collecting.Combine(batch), Held = state.Held.Add(scope) }))
+            from closed in when(prior.IsNone, IO.lift(scope.Dispose)).As()
+            select unit).Uninterrupted, member));
 
     // --- [NOTICES]
 
@@ -251,12 +246,12 @@ public sealed class SceneFeed : ChangeQueue {
 
     protected override bool ProvideOriginalObject() => _policy.OriginalObjects;
 
-    // --- [COLLECTION]
+    // --- [CLEANUP]
 
-    private void Collect(IO<SceneBatch> change, [CallerMemberName] string member = "")
-        => ignore(Session.Run(Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
-            from batch in change.Scoped(Some(scope))
-            from prior in _batches.Exchange(held => held.Map(state => state with { Collecting = state.Collecting.Combine(batch), Held = state.Held.Add(scope) }))
-            from closed in when(prior.IsNone, IO.lift(scope.Dispose)).As()
-            select unit).Uninterrupted, member));
+    protected override void Dispose(bool isDisposing)
+        => ignore(Session.Run(
+            from prior in _batches.Exchange(static _ => None)
+            from released in Calls.Each(
+                IO.lift(() => base.Dispose(isDisposing)).Cons(prior.ToSeq().Bind(static current => current.Held + current.Published).Map(static scope => IO.lift(scope.Dispose))))
+            select unit));
 }

@@ -1,6 +1,6 @@
 namespace Rasm.Skia;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class SkiaReason : IFaultReason {

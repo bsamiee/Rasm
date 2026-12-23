@@ -6,7 +6,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Hosting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PlacedControls<TControl>(
     Func<Key, (SKRect Frame, SKRect Clip), Option<AccessibilityNode>, IO<TControl>> Added,

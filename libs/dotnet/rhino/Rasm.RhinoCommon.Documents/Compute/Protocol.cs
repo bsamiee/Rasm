@@ -24,8 +24,6 @@ internal enum ScriptFault {
     ScriptError,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 internal sealed record TreeWire(
     [property: JsonPropertyName(nameof(TreeWire.ParamName))] string ParamName,
     [property: JsonPropertyName(nameof(TreeWire.InnerTree))] Dictionary<GrasshopperPath, GrasshopperItem?[]> InnerTree) {
@@ -194,8 +192,6 @@ internal sealed record PoolWire(int[]? Shutdown = null, int[]? Spawned = null, i
 }
 
 internal sealed record PurgeWire(long Purged);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,

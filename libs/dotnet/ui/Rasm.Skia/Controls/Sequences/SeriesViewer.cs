@@ -19,7 +19,7 @@ using SuperLinq;
 
 namespace Rasm.Skia.Controls.Sequences;
 
-// --- [MODELS] ---------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Series<T>(Key Key, string Name, Content<Seq<T>> Entities, Func<T, View> Face) where T : notnull {
     public bool Visible { get; init; } = true;
@@ -49,6 +49,14 @@ public closed record ViewerTool {
 }
 
 public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Series, Func<T, Key> Identity) : View.Component where T : notnull {
+    private readonly record struct Descriptor(T Entity, Option<Vector2> At, Option<SKRect> Bounds);
+
+    private readonly record struct Projected(SequenceEntry<Descriptor> Entry, Option<double> Value, HashSet<StyleState> States);
+
+    private sealed record Layer(Series<T> Source, Seq<(Key Key, T Entity, Option<Vector2> At, View View)> Members, Seq<Pinned> Overview) {
+        internal Look Look => Look.None with { Opacity = Source.Opacity, States = Source.Entities.States };
+    }
+
     private static readonly StyleSheet s_points = new(HashMap((StyleRole.Series, ViewStyle.Empty with { Strokes = Seq(new Stroke(new ColorValue.Data())) })));
 
     public ViewerTool Tool { get; init; } = new ViewerTool.Select();
@@ -227,7 +235,13 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
         };
     }
 
-    // --- [SECTIONS]
+    private static View Corners(Seq<View> leading, Seq<View> trailing) {
+        static Seq<View> Cluster(Seq<View> views) => views.IsEmpty ? [] : [new Flex(PhysicalAxis.Vertical, views) { Style = new(StyleRole.Hud) }];
+        return leading.IsEmpty && trailing.IsEmpty ? Empty : new Flex(PhysicalAxis.Horizontal,
+            Cluster(leading) + Seq(Empty.Stretched(PhysicalAxis.Horizontal)) + Cluster(trailing)) { Wraps = true }.Stretched(PhysicalAxis.Horizontal);
+    }
+
+    // --- [TRACKS]
 
     private Option<PlotPlane.Track> Ruled(PlotPlane view, PlotPlane.Track primary) {
         PhysicalAxis along = view is PlotPlane.Polar ? PhysicalAxis.Vertical : primary.Along;
@@ -244,12 +258,6 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
     private PlotPlane.Track Primary(PlotPlane view) {
         PhysicalAxis along = Channel.Map(static channel => channel.Along).Filter(axis => view.Dimension(axis).IsSome).IfNone(PhysicalAxis.Horizontal);
         return view is PlotPlane.Track track ? track : new PlotPlane.Track(along, view.Ruler(along));
-    }
-
-    private static View Corners(Seq<View> leading, Seq<View> trailing) {
-        static Seq<View> Cluster(Seq<View> views) => views.IsEmpty ? [] : [new Flex(PhysicalAxis.Vertical, views) { Style = new(StyleRole.Hud) }];
-        return leading.IsEmpty && trailing.IsEmpty ? Empty : new Flex(PhysicalAxis.Horizontal,
-            Cluster(leading) + Seq(Empty.Stretched(PhysicalAxis.Horizontal)) + Cluster(trailing)) { Wraps = true }.Stretched(PhysicalAxis.Horizontal);
     }
 
     // --- [PROJECTION]
@@ -357,13 +365,5 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
                     .Map<Figure>(span => SequenceProjection.Region(track.Along, span))
                 : Figure.Region.Spanning(box.Left, box.Right, box.Top, box.Bottom).Map<Figure>(static region => region)
                     || Some<Figure>(new Figure.Path([new Vector2(box.Left, box.Top), new Vector2(box.Right, box.Bottom)]));
-    }
-
-    private readonly record struct Descriptor(T Entity, Option<Vector2> At, Option<SKRect> Bounds);
-
-    private readonly record struct Projected(SequenceEntry<Descriptor> Entry, Option<double> Value, HashSet<StyleState> States);
-
-    private sealed record Layer(Series<T> Source, Seq<(Key Key, T Entity, Option<Vector2> At, View View)> Members, Seq<Pinned> Overview) {
-        internal Look Look => Look.None with { Opacity = Source.Opacity, States = Source.Entities.States };
     }
 }

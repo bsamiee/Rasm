@@ -13,7 +13,7 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Documents.States;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union TableSource(RhinoDoc, File3dm);
 
@@ -30,13 +30,12 @@ public sealed partial class StateName {
 }
 
 public sealed record NamedWrite(IO<Unit> Revert, IO<Unit> Release) {
+    public static NamedWrite Undoable { get; } = new(IO.pure(unit));
     public NamedWrite(IO<Unit> revert) : this(revert, IO.pure(unit)) { }
 
-    public static NamedWrite Undoable { get; } = new(IO.pure(unit));
+    internal IO<Unit> Undone => Calls.Each(Seq(Revert, Release)).Map(unit);
 
     public static NamedWrite All(Seq<NamedWrite> writes) => new(Calls.Each(writes.Rev().Map(static write => write.Revert)).Map(unit), Calls.Each(writes.Map(static write => write.Release)).Map(unit));
-
-    internal IO<Unit> Undone => Calls.Each(Seq(Revert, Release)).Map(unit);
 
     public IO<T> OrUndo<T>(IO<T> body)
         => IO.env.Bind(scope => body.Scoped(Some(scope))
@@ -69,12 +68,6 @@ public abstract record NamedRestore(NamedTable Table, StateName Name) {
 }
 
 public sealed record NamedChange {
-
-    // --- [CHANGES]
-
-    private NamedChange(NamedTable table, string label, Func<Seq<NamedEntry>, Fin<Seq<NamedEntry>>> projected, Func<RhinoDoc, IO<NamedWrite>> run)
-        => (Table, Label, Projected, Run, Batches) = (table, label, projected, run, table.Batches);
-
     public NamedTable Table { get; }
 
     public string Label { get; }
@@ -88,6 +81,11 @@ public sealed record NamedChange {
     internal bool Redraws { get; init; }
 
     internal bool Batches { get; init; }
+
+    private NamedChange(NamedTable table, string label, Func<Seq<NamedEntry>, Fin<Seq<NamedEntry>>> projected, Func<RhinoDoc, IO<NamedWrite>> run)
+        => (Table, Label, Projected, Run, Batches) = (table, label, projected, run, table.Batches);
+
+    // --- [CHANGES]
 
     public static implicit operator NamedChange(NamedState state) => Save(state);
 
@@ -174,8 +172,6 @@ public sealed record NamedEvent(Option<NamedEntry> Before, Option<NamedEntry> Af
             + toSeq(after.Except(before, NamedEntry.Identity)).Map(static entry => new NamedEvent(None, entry))).Strict();
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public abstract class NamedTable(IEqualityComparer<string> comparer) {
 
     // --- [CONTRACT]
@@ -247,8 +243,6 @@ public abstract class NamedTable(IEqualityComparer<string> comparer) {
 
     protected internal Fault<RhinoReason> Missing(string entry) => Fault.Of(RhinoReason.Missing, (Table: this, entry));
 
-    // --- [RENAMES]
-
     protected static IO<NamedWrite> Reversible(RhinoDoc doc, NamedEntry entry, StateName name, Func<RhinoDoc, string, string, IO<Unit>> host)
         => UndoRecords.Write(
             doc,
@@ -283,10 +277,9 @@ public abstract class NamedTable(IEqualityComparer<string> comparer) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class NamedStates {
-
-    // --- [READS]
-
     private static readonly Atom<(uint Document, ulong Run)> s_applied = Atom((Document: 0u, Run: 0UL));
+
+    // --- [CATALOG]
 
     public static IO<Seq<NamedEntry>> Read(TableSource source, Seq<NamedTable> tables)
         => tables.MapM(table => source switch {
@@ -301,6 +294,29 @@ public static class NamedStates {
                 DocumentEvents.Opened.Marks() + DocumentEvents.UndoRedone.Marks() + HostEvent.Of(s_applied).Choose(static applied => Some(applied.Document)),
                 static (marks, table) => marks + table),
             doc => Read(doc, tables));
+
+    public static IO<Unit> Export(RhinoDoc doc, Seq<NamedEntry> entries, FilePath path)
+        => IO.lift(() => toSeq(entries.GroupBy(static entry => entry.Table))
+                .Traverse(static held => held.Key.Supported(held.Key.Archive).Map(archive => (Archive: archive, Entries: toSeq(held))))
+                .As())
+            .Bind(rows => use(static () => new File3dm()).Bind(archive =>
+                    (IO.lift(() => {
+                        archive.Settings.ModelUnits = doc.ModelUnits;
+                        archive.Settings.PageUnits = doc.PageUnits;
+                        archive.Settings.ModelAbsoluteTolerance = doc.ModelAbsoluteTolerance;
+                        archive.Settings.ModelRelativeTolerance = doc.ModelRelativeTolerance;
+                        archive.Settings.ModelAngleToleranceRadians = doc.ModelAngleToleranceRadians;
+                        archive.Settings.ModelDistanceDisplayMode = doc.ModelDistanceDisplayMode;
+                        archive.Settings.ModelDistanceDisplayPrecision = doc.ModelDistanceDisplayPrecision;
+                        archive.Settings.PageAbsoluteTolerance = doc.PageAbsoluteTolerance;
+                        archive.Settings.PageRelativeTolerance = doc.PageRelativeTolerance;
+                        archive.Settings.PageAngleToleranceRadians = doc.PageAngleToleranceRadians;
+                        archive.Settings.PageDistanceDisplayMode = doc.PageDistanceDisplayMode;
+                        archive.Settings.PageDistanceDisplayPrecision = doc.PageDistanceDisplayPrecision;
+                    })
+                        >> rows.MapM(row => row.Archive(doc, row.Entries, archive)).Map(unit)).OnMainThread
+                    >> IO.liftAsync(env => Task.Run(() => Archives.Write(archive, path).RunAsync(env).AsTask(), env.Token)).Map(unit))
+                .Bracket());
 
     // --- [CHANGES]
 
@@ -386,29 +402,4 @@ public static class NamedStates {
                     .MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<DocumentHold>(error))
                 .As().Map(held.Combine))
             .Uninterrupted);
-
-    // --- [EXCHANGE]
-
-    public static IO<Unit> Export(RhinoDoc doc, Seq<NamedEntry> entries, FilePath path)
-        => IO.lift(() => toSeq(entries.GroupBy(static entry => entry.Table))
-                .Traverse(static held => held.Key.Supported(held.Key.Archive).Map(archive => (Archive: archive, Entries: toSeq(held))))
-                .As())
-            .Bind(rows => use(static () => new File3dm()).Bind(archive =>
-                    (IO.lift(() => {
-                        archive.Settings.ModelUnits = doc.ModelUnits;
-                        archive.Settings.PageUnits = doc.PageUnits;
-                        archive.Settings.ModelAbsoluteTolerance = doc.ModelAbsoluteTolerance;
-                        archive.Settings.ModelRelativeTolerance = doc.ModelRelativeTolerance;
-                        archive.Settings.ModelAngleToleranceRadians = doc.ModelAngleToleranceRadians;
-                        archive.Settings.ModelDistanceDisplayMode = doc.ModelDistanceDisplayMode;
-                        archive.Settings.ModelDistanceDisplayPrecision = doc.ModelDistanceDisplayPrecision;
-                        archive.Settings.PageAbsoluteTolerance = doc.PageAbsoluteTolerance;
-                        archive.Settings.PageRelativeTolerance = doc.PageRelativeTolerance;
-                        archive.Settings.PageAngleToleranceRadians = doc.PageAngleToleranceRadians;
-                        archive.Settings.PageDistanceDisplayMode = doc.PageDistanceDisplayMode;
-                        archive.Settings.PageDistanceDisplayPrecision = doc.PageDistanceDisplayPrecision;
-                    })
-                        >> rows.MapM(row => row.Archive(doc, row.Entries, archive)).Map(unit)).OnMainThread
-                    >> IO.liftAsync(env => Task.Run(() => Archives.Write(archive, path).RunAsync(env).AsTask(), env.Token)).Map(unit))
-                .Bracket());
 }

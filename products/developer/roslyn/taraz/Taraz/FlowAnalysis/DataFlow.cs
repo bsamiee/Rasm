@@ -6,10 +6,24 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
     internal sealed record Step(BasicBlock Block, ControlFlow.Continuation? Within = null, bool IsImplicitExit = false, bool IsExplicitThrow = false);
+
+    private readonly record struct Acquisitions(int Depth, BigInteger Accepted, BigInteger Refused) {
+        internal Acquisitions AfterOpening(BigInteger flag, bool succeeds, int limit)
+            => succeeds ? new(Math.Min(limit, Depth + 1), Accepted | flag, Refused & ~flag)
+                : new(Depth, Accepted & ~flag, Refused | flag);
+
+        internal bool HasOutcomes => !Accepted.IsZero || !Refused.IsZero;
+
+        internal bool Refutes(BigInteger flag, bool outcome) => !((outcome ? Refused : Accepted) & flag).IsZero;
+    }
+
+    private sealed record Run(Step Step, ImmutableArray<IOperation> Operations, int Start, int End, Acquisitions Acquired, bool Nested) {
+        internal IEnumerable<IOperation> Values => Operations.Skip(Start).Take(End - Start);
+    }
 
     // --- [QUERIES]
 
@@ -81,7 +95,7 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
     internal bool ExitsNormally(IOperation site)
         => ExitSteps(site, static _ => false, nests: null, static (_, _) => false).Any(static step => !step.IsImplicitExit && !step.IsExplicitThrow);
 
-    // --- [VALUES]
+    // --- [DEFINITIONS]
 
     private (ImmutableArray<IOperation> Writes, bool FromEntry) FindDefinitions(IOperation read, ISymbol variable) {
         ImmutableDictionary<IOperation, (ImmutableArray<IOperation> Writes, bool FromEntry)> effects = graph.Effects(variable, token);
@@ -170,20 +184,6 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
     private IEnumerable<Step> ExitSteps(IOperation site, Func<IOperation, bool> closes, Func<IOperation, bool>? nests, Func<IOperation, bool, bool>? rejected)
         => Forward(site, closes, rejected ?? (site.Type?.SpecialType is SpecialType.System_Boolean ? (tested, result) => !result && tested == site : null), nests)
             .Select(static run => run.Step).Where(static step => step.Block.Kind is BasicBlockKind.Exit);
-
-    private readonly record struct Acquisitions(int Depth, BigInteger Accepted, BigInteger Refused) {
-        internal Acquisitions AfterOpening(BigInteger flag, bool succeeds, int limit)
-            => succeeds ? new(Math.Min(limit, Depth + 1), Accepted | flag, Refused & ~flag)
-                : new(Depth, Accepted & ~flag, Refused | flag);
-
-        internal bool HasOutcomes => !Accepted.IsZero || !Refused.IsZero;
-
-        internal bool Refutes(BigInteger flag, bool outcome) => !((outcome ? Refused : Accepted) & flag).IsZero;
-    }
-
-    private sealed record Run(Step Step, ImmutableArray<IOperation> Operations, int Start, int End, Acquisitions Acquired, bool Nested) {
-        internal IEnumerable<IOperation> Values => Operations.Skip(Start).Take(End - Start);
-    }
 
     private IEnumerable<Run> Forward(
         IOperation site, Func<IOperation, bool> stops, Func<IOperation, bool, bool>? rejected = null, Func<IOperation, bool>? nests = null, Step? along = null, bool inferConditions = true) {

@@ -33,8 +33,6 @@ public interface IEffect<TSelf> where TSelf : class, IEffect<TSelf> {
     public EffectContext After(float mix, EffectContext context) => context;
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record EffectLook<T>(string Key, T State) where T : class, IEffect<T> {
     public Option<string> Caption { get; init; }
     public string Name => Caption.IfNone(Key);
@@ -146,8 +144,6 @@ public abstract record EffectKind(Guid Id, EffectStage Stage, EffectFamily Famil
     public static EffectKind<T> Of<T>(Guid id, EffectStage stage, EffectFamily family, Option<Property<Effect>> main = default) where T : class, IEffect<T>
         => new(id, stage, family, T.Default) { Main = main };
 
-    // --- [STORED_TEXT]
-
     internal abstract Fin<Effect> Decoded(Guid id, JsonNode state, JsonSerializerOptions options);
 
     internal abstract JsonNode Encoded(Effect effect, JsonSerializerOptions options);
@@ -188,6 +184,13 @@ public sealed record EffectKind<T>(Guid Id, EffectStage Stage, EffectFamily Fami
 }
 
 public abstract record Effect(Guid Id) : IDomains<Effect> {
+    private sealed record StateSettings : EffectReader<Seq<Property<Effect>>> {
+        public override Seq<Property<Effect>> Read<T>(Effect<T> effect)
+            => Property.Derived<T>().Map(static property => property.Under<Effect>(
+                static held => held is Effect<T> typed ? Some(typed.State) : None,
+                static (held, state) => held is Effect<T> typed ? typed with { State = state } : Fault.Of(ImagingReason.Mismatch, held.Id))).Strict();
+    }
+
     public static Seq<DomainRule<Effect>> Domains { get; } = [
         DomainRule.Of(static (Effect effect) => effect.Mix, static _ => Scale.Percent),
         DomainRule.Of(static (Effect effect) => effect.Exposure, static _ => Scale.Free.Within(-10d, 10d)),
@@ -230,13 +233,6 @@ public abstract record Effect(Guid Id) : IDomains<Effect> {
 
     [System.Text.Json.Serialization.JsonIgnore]
     public Seq<Property<Effect>> Settings => s_settings + Read(new StateSettings());
-
-    private sealed record StateSettings : EffectReader<Seq<Property<Effect>>> {
-        public override Seq<Property<Effect>> Read<T>(Effect<T> effect)
-            => Property.Derived<T>().Map(static property => property.Under<Effect>(
-                static held => held is Effect<T> typed ? Some(typed.State) : None,
-                static (held, state) => held is Effect<T> typed ? typed with { State = state } : Fault.Of(ImagingReason.Mismatch, held.Id))).Strict();
-    }
 
     public abstract EffectKind Kind { get; }
 

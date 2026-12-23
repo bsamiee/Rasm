@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Objects;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 [Guid("b82732ea-de4c-47c3-8902-83552d9e6bf0")]
 public sealed class StationPoint : DefinedPointObject<StationPoint, int>, IDefined<CustomObjectDefinition<int>> {
@@ -27,12 +27,9 @@ public sealed class StationPoint : DefinedPointObject<StationPoint, int>, IDefin
     };
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class CustomObjectsTests {
-
-    // --- [DOCUMENT_OBJECTS]
-
     [Fact]
     public async Task SelectionPrioritizesTheTouchedStationAndSkipsUnrelatedGeometryWithoutAttachingData() {
         CustomObjectDefinition<int> definition = StationPoint.Definition;
@@ -67,8 +64,6 @@ public sealed class CustomObjectsTests {
         Assert.Equal(("station", "stations"), names);
         Assert.Equal((new Point3d(23, 0, 0), new Point3d(17, 0, 0)), (moved, restored));
     }
-
-    // --- [FRAMES]
 
     [Fact]
     public void AReflectedFrameRetainsHandednessInTheSignedNormalScale()

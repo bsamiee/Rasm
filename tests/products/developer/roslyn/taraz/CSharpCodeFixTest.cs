@@ -11,6 +11,8 @@ using Xunit;
 
 namespace Taraz.Tests;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 public abstract class CSharpRuleTest<TAnalyzer> : CodeFixVerifier<TAnalyzer, CSharpCodeFix, CSharpCodeFixTest<TAnalyzer, CSharpCodeFix>, DefaultVerifier>
     where TAnalyzer : DiagnosticAnalyzer, new() {
     protected static Task VerifyUnfixedAsync(string source, params DiagnosticResult[] expected) {

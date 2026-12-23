@@ -12,10 +12,14 @@ using Xunit;
 
 namespace Arches.Tests;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 internal static class Springings {
     internal static ArchSpan Span { get; } = ArchSpan.Create(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis);
     internal static Arch Semicircle => new(ArchShape.First(ArchType.Semicircular), Span);
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ArchTests {
     [Fact]

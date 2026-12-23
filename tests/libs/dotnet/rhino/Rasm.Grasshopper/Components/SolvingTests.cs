@@ -15,6 +15,8 @@ using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Components;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 internal sealed class Dispatch : IDefined<ObjectDefinition> {
     private static readonly Port<int> s_start = Port.Of<int>(Side.Input, "start");
     private static readonly Port<int> s_thread = Port.Of<int>(Side.Output, "Thread");
@@ -54,6 +56,8 @@ internal sealed class Trim : IDefined<ObjectDefinition> {
                 ]))],
             })));
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class SolvingTests(Fixtures fixtures) {

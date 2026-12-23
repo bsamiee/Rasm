@@ -6,7 +6,7 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Rhino.Grasshopper.Registration;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record RegistrationFact {
     internal sealed record Binding(ISymbol? Destination, ISymbol Value) : RegistrationFact;
@@ -15,8 +15,6 @@ internal closed record RegistrationFact {
 
     internal sealed record Rejection(Diagnostic Diagnostic) : RegistrationFact;
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class Registrations(CompilationStart host, GrasshopperSymbols sdk) : ScopeAnalyzer<RegistrationFact, CompilationAnalysisContext> {
     private readonly INamedTypeSymbol? _repository = host.Type("T:Grasshopper2.Types.Conversion.ConversionRepository");

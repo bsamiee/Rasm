@@ -4,7 +4,14 @@ using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.Imaging.Effects;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record EffectNeeds {
+    private sealed record OptionalReader(object State, ImmutableHashSet<object> Ancestors) : IShapeReader<EffectNeeds> {
+        public EffectNeeds Read<T>() where T : notnull
+            => State is Option<T> held ? held.Map(value => EffectNeeds.Read(value, Ancestors)).IfNone(None) : None;
+    }
+
     public static EffectNeeds None { get; } = new();
 
     public Seq<GuideRole> Guides { get; init; }
@@ -43,11 +50,6 @@ public sealed record EffectNeeds {
                 .Map(row => Read(row.Payload, ancestors)).IfNone(None),
             StateShape.Value or StateShape.Choice or StateShape.Sequence => None,
         };
-
-    private sealed record OptionalReader(object State, ImmutableHashSet<object> Ancestors) : IShapeReader<EffectNeeds> {
-        public EffectNeeds Read<T>() where T : notnull
-            => State is Option<T> held ? held.Map(value => EffectNeeds.Read(value, Ancestors)).IfNone(None) : None;
-    }
 
     public static EffectNeeds operator +(EffectNeeds left, EffectNeeds right)
         => ReferenceEquals(left, None) ? right

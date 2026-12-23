@@ -4,6 +4,8 @@ using Rasm.Imaging.Warping;
 
 namespace Rasm.Imaging.Effects.Warping;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record Resampling(Sampling Sampling, WrapMode Wrap) {
     public static Resampling Default { get; } = new(Sampling.Linear, WrapMode.Mirror);
 

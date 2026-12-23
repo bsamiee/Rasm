@@ -12,6 +12,8 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects.Optics;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record LensDirt(float Coverage = 0.2f, int Seed = 0) {
     public ShortSideLength Scale { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.05f));
 

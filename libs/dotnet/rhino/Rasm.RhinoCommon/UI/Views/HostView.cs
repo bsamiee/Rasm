@@ -24,7 +24,7 @@ using Rhino.UI.Forms;
 
 namespace Rasm.RhinoCommon.UI.Views;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ValueObject<string>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]

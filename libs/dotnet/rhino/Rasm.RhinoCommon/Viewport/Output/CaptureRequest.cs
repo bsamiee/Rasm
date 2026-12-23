@@ -12,7 +12,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Viewport.Output;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class CaptureContent {

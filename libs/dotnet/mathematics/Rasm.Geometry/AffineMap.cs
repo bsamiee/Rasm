@@ -4,12 +4,9 @@ using MathNet.Numerics.Statistics;
 
 namespace Rasm.Geometry;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record AffineMap {
-    private AffineMap(Vector3D<double> x, Vector3D<double> y, Vector3D<double> z, Vector3D<double> translation, int orientation)
-        => (X, Y, Z, Translation, Orientation) = (x, y, z, translation, orientation);
-
     public static AffineMap Identity { get; } = new(new(1d, 0d, 0d), new(0d, 1d, 0d), new(0d, 0d, 1d), default, 1) {
         Reverse = (new(1d, 0d, 0d), new(0d, 1d, 0d), new(0d, 0d, 1d), default),
     };
@@ -20,9 +17,12 @@ public sealed record AffineMap {
     public Vector3D<double> Translation { get; }
     public int Orientation { get; }
 
-    public double Determinant => X.CrossExact(Y).Dot(Z);
-
     private (Vector3D<double> X, Vector3D<double> Y, Vector3D<double> Z, Vector3D<double> Translation) Reverse { get; init; }
+
+    private AffineMap(Vector3D<double> x, Vector3D<double> y, Vector3D<double> z, Vector3D<double> translation, int orientation)
+        => (X, Y, Z, Translation, Orientation) = (x, y, z, translation, orientation);
+
+    public double Determinant => X.CrossExact(Y).Dot(Z);
 
     public AffineMap Inverse() => new(Reverse.X, Reverse.Y, Reverse.Z, Reverse.Translation, Orientation) { Reverse = (X, Y, Z, Translation) };
 
@@ -48,8 +48,6 @@ public sealed record AffineMap {
 
     public Option<(double Minimum, double Mean, double Maximum)> Stretch(double tolerance)
         => double.IsFinite(tolerance) ? PrincipalStretches().Filter(stretch => stretch.Maximum / stretch.Minimum - 1d <= tolerance) : None;
-
-    // --- [CONSTRUCTION]
 
     public static Fin<AffineMap> FromTranslation(Vector3D<double> offset)
         => guard<Error>(offset.IsFinite, () => new GeometryReason.Range<Vector3D<double>>(offset)).ToFin()

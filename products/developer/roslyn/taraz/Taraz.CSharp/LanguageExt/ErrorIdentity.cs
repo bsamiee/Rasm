@@ -13,7 +13,7 @@ using Taraz.CSharp.State;
 
 namespace Taraz.CSharp.LanguageExt;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CatchPredicateRule() : CompilationStartAnalyzer(Descriptors.CatchPredicate) {
@@ -202,7 +202,7 @@ public sealed class ErrorTypeTestRule() : CompilationStartAnalyzer(Descriptors.E
             });
         }
 
-        // --- [TESTS]
+        // --- [TYPE_TESTS]
 
         bool IsSingleErrorCode(IOperation value)
             => value.ConstantValue is { HasValue: true, Value: int code } ? code is not 0 && !Equals(code, manyErrorsCode)

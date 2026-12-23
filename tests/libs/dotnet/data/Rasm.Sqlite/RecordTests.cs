@@ -11,6 +11,8 @@ using Xunit;
 
 namespace Rasm.Sqlite.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class SqliteDocumentTests(Fixtures fixtures) : DocumentTests {
     protected override async ValueTask<StoreAddress> AddressAsync() => new SqliteAddress(FilePath.From(await fixtures.PathAsync("drafts.db")).ThrowIfFail());
 }

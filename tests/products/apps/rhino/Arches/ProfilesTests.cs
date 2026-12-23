@@ -11,6 +11,8 @@ using Xunit;
 
 namespace Arches.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ProfilesTests {
     public static TheoryData<string, double> Proportions
         => new() {

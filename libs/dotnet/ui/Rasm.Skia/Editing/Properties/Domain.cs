@@ -25,9 +25,16 @@ public interface IDomains<TSelf> : IDomains where TSelf : notnull, IDomains<TSel
             : None;
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed record Domain<T> where T : notnull {
+    public sealed record Any : Domain<T>;
+
+    public sealed record Measured(Scale Scale) : Domain<T>;
+
+    public sealed record Offered(Seq<T> Items) : Domain<T>;
+
+    public sealed record Text(TextRules Rules) : Domain<T>;
+
+    public sealed record File(FileRules Rules) : Domain<T>;
 
     // --- [NUMBERS]
 
@@ -167,18 +174,6 @@ public closed record Domain<T> where T : notnull {
             Measured or Offered or Any or Text or File => [],
         };
     }
-
-    // --- [CASES]
-
-    public sealed record Any : Domain<T>;
-
-    public sealed record Measured(Scale Scale) : Domain<T>;
-
-    public sealed record Offered(Seq<T> Items) : Domain<T>;
-
-    public sealed record Text(TextRules Rules) : Domain<T>;
-
-    public sealed record File(FileRules Rules) : Domain<T>;
 }
 
 public sealed record TextRules {

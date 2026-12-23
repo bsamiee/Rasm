@@ -1,5 +1,7 @@
 namespace Rasm.Storage.Digests;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed class DigestStream(
     Stream inner,
     DigestKind kind,
@@ -7,14 +9,14 @@ public sealed class DigestStream(
     Option<ContentDigest> expected = default,
     bool leaveOpen = false,
     Option<long> expectedLength = default) : Stream {
-    private readonly (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) _hash = kind.Start();
-
     private enum Transfer {
         Idle,
         Reading,
         Ended,
         Writing,
     }
+
+    private readonly (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) _hash = kind.Start();
 
     private Transfer _transfer;
     private Fin<ContentDigest>? _result;
@@ -162,20 +164,6 @@ public sealed class DigestStream(
 
     public override void SetLength(long value) => throw new NotSupportedException();
 
-    public override async ValueTask DisposeAsync() {
-        using IDisposable? release = Release();
-        await (release is null || leaveOpen ? Null : inner).DisposeAsync().ConfigureAwait(false);
-        await base.DisposeAsync().ConfigureAwait(false);
-    }
-
-    protected override void Dispose(bool disposing) {
-        using IDisposable? release = disposing ? Release() : null;
-        using Stream owned = release is null || leaveOpen ? Null : inner;
-        base.Dispose(disposing);
-    }
-
-    private IDisposable? Release() => Interlocked.Exchange(ref _disposed, 1) is 0 ? _hash.Release : null;
-
     private void Opened() {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) is not 0, this);
         _ = _result is Fin<ContentDigest>.Fail(var cause) ? cause.Throw<Unit>() : unit;
@@ -217,4 +205,18 @@ public sealed class DigestStream(
             ? error
             : Fault.Of(StorageReason.Corrupt, (Kind: kind, Passed: _count), inner: error);
     }
+
+    public override async ValueTask DisposeAsync() {
+        using IDisposable? release = Release();
+        await (release is null || leaveOpen ? Null : inner).DisposeAsync().ConfigureAwait(false);
+        await base.DisposeAsync().ConfigureAwait(false);
+    }
+
+    protected override void Dispose(bool disposing) {
+        using IDisposable? release = disposing ? Release() : null;
+        using Stream owned = release is null || leaveOpen ? Null : inner;
+        base.Dispose(disposing);
+    }
+
+    private IDisposable? Release() => Interlocked.Exchange(ref _disposed, 1) is 0 ? _hash.Release : null;
 }

@@ -11,7 +11,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Documents.Annotation;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record ClipSource {
     public sealed record ByIndex(int Index) : ClipSource;

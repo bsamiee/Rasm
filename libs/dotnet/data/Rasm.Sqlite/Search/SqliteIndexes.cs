@@ -10,7 +10,7 @@ using Rasm.Storage.Records;
 
 namespace Rasm.Sqlite.Search;
 
-// --- [MODELS] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record IndexRow(long RowId);
 

@@ -3,12 +3,9 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace Rasm.Drafting.Designations;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record NamingStandard {
-
-    // --- [FIELDS]
-
     private NamingStandard(string name, NameLayout layout, Seq<NameField> fields) {
         (Name, Layout, Fields) = (name, layout, fields.Strict());
         _allowed = [.. Fields.Select(static field => SearchValues.Create(field.Characters))];
@@ -40,6 +37,32 @@ public sealed record NamingStandard {
                 && Fields == other.Fields));
 
     public override int GetHashCode() => _hashCode;
+
+    [MethodShape]
+    public static Fin<NamingStandard> Validated(string name, NameLayout layout, Seq<NameField> fields) {
+        Seq<string> duplicateKeys = toSeq(fields.GroupBy(static field => field.Key, StringComparer.Ordinal)
+            .Where(static group => group.Skip(1).Any())
+            .Select(static group => group.Key)).Strict();
+        Seq<string> sequences = fields.Filter(static field => field.Role is FieldRole.Sequence).Map(static field => field.Key).Strict();
+        Seq<string> repeated = (duplicateKeys + (sequences.Count > 1 ? sequences : [])).Distinct().Strict();
+        return (guard<Error>(!string.IsNullOrWhiteSpace(name), () => new DraftingReason.Blank(name)).ToFin(),
+                guard<Error>(!fields.IsEmpty, () => new DraftingReason.NoEntries(name)).ToFin(),
+                guard<Error>(repeated.IsEmpty, () => new DraftingReason.Repeated(repeated)).ToFin(),
+                fields.Map((field, index) => guard<Error>(
+                    field.MinWidth >= 1 && field.MaxWidth.ForAll(max => max >= field.MinWidth)
+                    && !string.IsNullOrEmpty(field.Characters)
+                    && (field.Role, field.FirstNumber) is (FieldRole.Sequence, >= 0) or (FieldRole.Code or FieldRole.Designator, 0)
+                    && !string.IsNullOrWhiteSpace(field.Key)
+                    && (layout is NameLayout.Delimited || field.MaxWidth.IsSome || index == fields.Count - 1),
+                    () => new DraftingReason.InvalidField(field, index)).ToFin()).Traverse(static held => held).As())
+            .Apply((_, _, _, _) => new NamingStandard(name.Trim(), layout, fields)).As();
+    }
+
+    internal int CompareTo(NamingStandard other)
+        => ReferenceEquals(this, other) ? 0
+        : string.CompareOrdinal(Name, other.Name) is var name and not 0 ? name
+        : (Layout.Order, Fields.Count).CompareTo((other.Layout.Order, other.Fields.Count)) is var shape and not 0 ? shape
+        : Fields.Zip(other.Fields, static (left, right) => left.CompareTo(right)).FirstOrDefault(static order => order is not 0);
 
     private const string Upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     private const string Letter = Upper + "abcdefghijklmnopqrstuvwxyz";
@@ -86,32 +109,4 @@ public sealed record NamingStandard {
         new("description", LetterDigit),
         new("view", Letter, MinWidth: 3, MaxWidth: 3, Required: false),
     ]);
-
-    // --- [STANDARDS]
-
-    [MethodShape]
-    public static Fin<NamingStandard> Validated(string name, NameLayout layout, Seq<NameField> fields) {
-        Seq<string> duplicateKeys = toSeq(fields.GroupBy(static field => field.Key, StringComparer.Ordinal)
-            .Where(static group => group.Skip(1).Any())
-            .Select(static group => group.Key)).Strict();
-        Seq<string> sequences = fields.Filter(static field => field.Role is FieldRole.Sequence).Map(static field => field.Key).Strict();
-        Seq<string> repeated = (duplicateKeys + (sequences.Count > 1 ? sequences : [])).Distinct().Strict();
-        return (guard<Error>(!string.IsNullOrWhiteSpace(name), () => new DraftingReason.Blank(name)).ToFin(),
-                guard<Error>(!fields.IsEmpty, () => new DraftingReason.NoEntries(name)).ToFin(),
-                guard<Error>(repeated.IsEmpty, () => new DraftingReason.Repeated(repeated)).ToFin(),
-                fields.Map((field, index) => guard<Error>(
-                    field.MinWidth >= 1 && field.MaxWidth.ForAll(max => max >= field.MinWidth)
-                    && !string.IsNullOrEmpty(field.Characters)
-                    && (field.Role, field.FirstNumber) is (FieldRole.Sequence, >= 0) or (FieldRole.Code or FieldRole.Designator, 0)
-                    && !string.IsNullOrWhiteSpace(field.Key)
-                    && (layout is NameLayout.Delimited || field.MaxWidth.IsSome || index == fields.Count - 1),
-                    () => new DraftingReason.InvalidField(field, index)).ToFin()).Traverse(static held => held).As())
-            .Apply((_, _, _, _) => new NamingStandard(name.Trim(), layout, fields)).As();
-    }
-
-    internal int CompareTo(NamingStandard other)
-        => ReferenceEquals(this, other) ? 0
-        : string.CompareOrdinal(Name, other.Name) is var name and not 0 ? name
-        : (Layout.Order, Fields.Count).CompareTo((other.Layout.Order, other.Fields.Count)) is var shape and not 0 ? shape
-        : Fields.Zip(other.Fields, static (left, right) => left.CompareTo(right)).FirstOrDefault(static order => order is not 0);
 }

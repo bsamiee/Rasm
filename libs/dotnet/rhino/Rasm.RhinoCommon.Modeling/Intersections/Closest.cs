@@ -10,7 +10,7 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Intersections;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ClosestPoint(Point3d Point, Option<ComponentIndex> Component, Seq<double> Parameters, Option<Vector3d> Normal) {
     public Option<Vector3d> Tangent { get; init; }
@@ -21,15 +21,15 @@ public sealed record ClosestPair(ClosestPoint OnSubject, ClosestPoint OnOther, d
 }
 
 public closed record Closest {
-    public Option<double> Within { get; init; }
-
     public sealed record ToPoint(Point3d Point) : Closest;
     public sealed record ToAny(Seq<GeometryBase> Candidates) : Closest;
     public sealed record ToMesh(Mesh Mesh) : Closest {
         public bool Threaded { get; init; } = true;
     }
 
-    // --- [RUN]
+    public Option<double> Within { get; init; }
+
+    // --- [PAIRS]
 
     public IO<Option<ClosestPair>> Run(GeometryBase subject)
         => (this switch {
@@ -130,9 +130,9 @@ public closed record Closest {
 
 public closed record Interior {
     public sealed record Solid : Interior {
-        private Solid(Brep brep) => Brep = brep;
-
         public Brep Brep { get; }
+
+        private Solid(Brep brep) => Brep = brep;
 
         [MethodShape]
         public static Fin<Solid> Validated(Brep brep) => Fault.Unless(brep.IsSolid, RhinoReason.Invalid, brep.ObjectType).Map(_ => new Solid(brep));
@@ -160,9 +160,9 @@ public closed record Interior {
     }
 
     public sealed record Closed : Interior {
-        private Closed(Mesh mesh) => Mesh = mesh;
-
         public Mesh Mesh { get; }
+
+        private Closed(Mesh mesh) => Mesh = mesh;
 
         [MethodShape]
         public static Fin<Closed> Validated(Mesh mesh)
@@ -173,11 +173,11 @@ public closed record Interior {
     }
 
     public sealed record Planar : Interior {
-        private Planar(Curve curve, Plane plane) => (Curve, Plane) = (curve, plane);
-
         public Curve Curve { get; }
 
         public Plane Plane { get; }
+
+        private Planar(Curve curve, Plane plane) => (Curve, Plane) = (curve, plane);
 
         [MethodShape]
         public static Fin<Planar> Validated(Curve curve, Plane plane)

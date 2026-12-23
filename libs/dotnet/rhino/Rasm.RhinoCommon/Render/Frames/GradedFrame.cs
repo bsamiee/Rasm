@@ -33,7 +33,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Render.Frames;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record FrameKey {
     public sealed record Light(float Stops = 0f) : FrameKey;
@@ -43,12 +43,46 @@ public closed record FrameKey {
 
 public readonly union FramePicture(EffectChain, RenderChannel, GradedFrame);
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 [SupportedOSPlatform("macos")]
 public sealed class GradedFrame : IDisposable, IRenderedFrame {
+    private sealed class Exposure(EnvIO scope, PassEncoder encoder, FrameSource source, double far, long generation, TextureLease rgba,
+        Seq<(GuideRole Role, PixelFrame Frame, TextureLease Texture)> textures) : IDisposable {
+        private readonly TextureLease _rgba = rgba;
+        private readonly IMTLTexture _light = rgba.Reading(encoder.Queue);
+        private readonly FrozenDictionary<GuideRole, IMTLTexture> _planes = textures.ToFrozenDictionary(static row => row.Role, row => row.Texture.Reading(encoder.Queue));
+        private readonly FrozenDictionary<GuideRole, UInt128> _digests = textures.ToFrozenDictionary(static row => row.Role, static row => TexturePool.Digest(row.Frame));
 
-    // --- [STATE]
+        internal Scoped<EnvIO> Resources { get; } = new(scope);
+        internal long Generation { get; } = generation;
+        internal FrameSource Source { get; } = source;
+        internal HashMap<GuideRole, (TextureLease Texture, Lazy<(float Least, float Most)> Range)> Guides { get; }
+            = toHashMap(textures.Map(row => (row.Role, (row.Texture, new Lazy<(float, float)>(() => RangeOf(row.Frame, row.Role == GuideRole.Depth, far))))));
+
+        internal FrameTextures Into(IMTLTexture target) => new(_light, target, _planes) { Content = Some(Source.Digest), GuideContents = _digests };
+
+        internal bool Matches(FrameSource next) => Source.Window == next.Window && Source.Digest == next.Digest && next.Guides.Count == Guides.Count
+            && next.Guides.ForAll(row => Holds(row.Role, row.Frame)) && Source.Owners == next.Owners;
+
+        private bool Holds(GuideRole role, PixelFrame frame) => _digests.TryGetValue(role, out UInt128 digest) && digest == TexturePool.Digest(frame);
+
+        internal static IO<Exposure> Open(PassEncoder encoder, FrameSource source, double far, Option<Exposure> prior = default) {
+            IO<TextureLease> Leased(PixelFrame frame, Option<TextureLease> held)
+                => use(IO.lift(() => held.Bind(static lease => lease.Retain()).Map(Fin.Succ).IfNone(() => encoder.Textures.Leased(frame))));
+
+            return Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope => (
+                from rgba in Leased(source.Light, prior.Filter(held => source.Digest == held.Source.Digest).Map(static held => held._rgba))
+                from textures in source.Guides.MapM(row => Leased(row.Frame, prior.Filter(held => held.Holds(row.Role, row.Frame)).Map(held => held.Guides[row.Role].Texture))
+                    .Map(texture => (row.Role, row.Frame, texture)))
+                select new Exposure(scope, encoder, source, far, prior.Map(static held => held.Generation + 1).IfNone(0L), rgba, textures)).Scoped(Some(scope)));
+        }
+
+        private static (float Least, float Most) RangeOf(PixelFrame frame, bool depth, double far)
+            => Enumerable.Range(0, frame.Block.Length / 4).Select(index => frame.Block[index * 4])
+                .Where(value => depth ? FrameSource.IsDepth(value, far) : float.IsFinite(value))
+                .Aggregate((Least: float.PositiveInfinity, Most: float.NegativeInfinity), static (range, value) => (float.Min(range.Least, value), float.Max(range.Most, value)));
+
+        public void Dispose() => Resources.Dispose();
+    }
 
     private static readonly Unicolour s_matte = new(ColourSpace.Rgb, 1d, 1d, 1d);
     private const int RetainedProxySizes = 3;
@@ -151,6 +185,10 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     public static IO<GradedFrame> Read(StackRun run, FilePath layers)
         => FrameSource.Open(run, layers).Bind(static kept => Made(kept.Run, kept.Camera, kept.Source, kept.Stamp));
 
+    public IO<GradedFrame> Patched(IRenderedFrame patch, Rectangle region, int feather, Option<DocumentStamp> stamp = default)
+        => IO.lift(() => Source).Bind(source => source.Patched(patch, region, feather, _run.Document, Some(Camera)))
+            .Bind(blended => Made(_run, Camera, blended, stamp));
+
     private static IO<GradedFrame> Made(StackRun run, CameraView camera, FrameSource source, Option<DocumentStamp> stamp, Option<Option<PixelFrame>> clean = default)
         => PassEncoder.Default.Bind(encoder => Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
                Scopes.Transfer(Exposure.Open(encoder, source, camera.Window.Far), held =>
@@ -177,45 +215,6 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                     return !ReferenceEquals(retired, next);
                 })).Uninterrupted.Bind(published => when(published, _changes.Post(unit)).As())).As()
             select unit);
-
-    private sealed class Exposure(EnvIO scope, PassEncoder encoder, FrameSource source, double far, long generation, TextureLease rgba,
-        Seq<(GuideRole Role, PixelFrame Frame, TextureLease Texture)> textures) : IDisposable {
-        private readonly TextureLease _rgba = rgba;
-        private readonly IMTLTexture _light = rgba.Reading(encoder.Queue);
-        private readonly FrozenDictionary<GuideRole, IMTLTexture> _planes = textures.ToFrozenDictionary(static row => row.Role, row => row.Texture.Reading(encoder.Queue));
-        private readonly FrozenDictionary<GuideRole, UInt128> _digests = textures.ToFrozenDictionary(static row => row.Role, static row => TexturePool.Digest(row.Frame));
-
-        internal Scoped<EnvIO> Resources { get; } = new(scope);
-        internal long Generation { get; } = generation;
-        internal FrameSource Source { get; } = source;
-        internal HashMap<GuideRole, (TextureLease Texture, Lazy<(float Least, float Most)> Range)> Guides { get; }
-            = toHashMap(textures.Map(row => (row.Role, (row.Texture, new Lazy<(float, float)>(() => RangeOf(row.Frame, row.Role == GuideRole.Depth, far))))));
-
-        internal FrameTextures Into(IMTLTexture target) => new(_light, target, _planes) { Content = Some(Source.Digest), GuideContents = _digests };
-
-        internal bool Matches(FrameSource next) => Source.Window == next.Window && Source.Digest == next.Digest && next.Guides.Count == Guides.Count
-            && next.Guides.ForAll(row => Holds(row.Role, row.Frame)) && Source.Owners == next.Owners;
-
-        private bool Holds(GuideRole role, PixelFrame frame) => _digests.TryGetValue(role, out UInt128 digest) && digest == TexturePool.Digest(frame);
-
-        internal static IO<Exposure> Open(PassEncoder encoder, FrameSource source, double far, Option<Exposure> prior = default) {
-            IO<TextureLease> Leased(PixelFrame frame, Option<TextureLease> held)
-                => use(IO.lift(() => held.Bind(static lease => lease.Retain()).Map(Fin.Succ).IfNone(() => encoder.Textures.Leased(frame))));
-
-            return Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope => (
-                from rgba in Leased(source.Light, prior.Filter(held => source.Digest == held.Source.Digest).Map(static held => held._rgba))
-                from textures in source.Guides.MapM(row => Leased(row.Frame, prior.Filter(held => held.Holds(row.Role, row.Frame)).Map(held => held.Guides[row.Role].Texture))
-                    .Map(texture => (row.Role, row.Frame, texture)))
-                select new Exposure(scope, encoder, source, far, prior.Map(static held => held.Generation + 1).IfNone(0L), rgba, textures)).Scoped(Some(scope)));
-        }
-
-        private static (float Least, float Most) RangeOf(PixelFrame frame, bool depth, double far)
-            => Enumerable.Range(0, frame.Block.Length / 4).Select(index => frame.Block[index * 4])
-                .Where(value => depth ? FrameSource.IsDepth(value, far) : float.IsFinite(value))
-                .Aggregate((Least: float.PositiveInfinity, Most: float.NegativeInfinity), static (range, value) => (float.Min(range.Least, value), float.Max(range.Most, value)));
-
-        public void Dispose() => Resources.Dispose();
-    }
 
     // --- [PICTURES]
 
@@ -280,12 +279,6 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         => IO.lift(() => Source).Bind(source => source.Read(channel, region));
 
     public IO<Unit> Write(FrameSave save, FilePath path) => save.Written(this, path);
-
-    // --- [PATCHES]
-
-    public IO<GradedFrame> Patched(IRenderedFrame patch, Rectangle region, int feather, Option<DocumentStamp> stamp = default)
-        => IO.lift(() => Source).Bind(source => source.Patched(patch, region, feather, _run.Document, Some(Camera)))
-            .Bind(blended => Made(_run, Camera, blended, stamp));
 
     // --- [PROXIES]
 
@@ -379,7 +372,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
             from measured in IO.lift(() => PassEncoder.Measured(buffer))
             select measured).Bracket();
 
-    // --- [PLANES]
+    // --- [GRAPHS]
 
     private IO<EffectGraph> Graph(Exposure frame, StackRun run, PixelExtent size, EffectNeeds? needs = null, Option<Rectangle> window = default)
         => (!run.Rendering && run.Stack.Effects.Exists(static effect => effect.Runs)
@@ -445,7 +438,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                 : plane.Source;
     }
 
-    // --- [RELEASE]
+    // --- [CLEANUP]
 
     public void Dispose() => ignore(Interlocked.Exchange(ref _disposed, 1) is 0 ? Release() : unit);
 

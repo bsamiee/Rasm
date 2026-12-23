@@ -6,7 +6,7 @@ using Rasm.RhinoCommon.Modeling.Curves;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record EdgePick(BrepEdge Edge) {
     public BlendContinuity Continuity { get; init; } = BlendContinuity.Tangency;
@@ -41,9 +41,6 @@ public sealed record EdgePick(BrepEdge Edge) {
 }
 
 public closed record EdgeJoint : IOperation<(EdgePick First, EdgePick Second), Shapes<Brep>> {
-
-    // --- [CASES]
-
     public sealed record Blend : EdgeJoint {
         public bool SameHeight { get; init; }
         public bool Refine { get; init; }
@@ -72,8 +69,6 @@ public closed record EdgeJoint : IOperation<(EdgePick First, EdgePick Second), S
     }
 
     public sealed record Join : EdgeJoint;
-
-    // --- [RUN]
 
     public IO<Shapes<Brep>> Run(Conditions conditions, (EdgePick First, EdgePick Second) subject)
         => Calls.OnGeometry([.. subject.First.Guides, .. subject.Second.Guides, .. this is Match matching ? matching.AdditionalTargets : Seq<Curve>()], this switch {
@@ -141,5 +136,4 @@ public closed record EdgeJoint : IOperation<(EdgePick First, EdgePick Second), S
                     subject.First.Edge.Brep, subject.First.Edge.EdgeIndex, subject.Second.Edge.Brep, subject.Second.Edge.EdgeIndex, conditions.Tolerances.Absolute))
                 .Map(static joined => Seq(joined)),
         }).Map(static made => new Shapes<Brep>(made));
-
 }

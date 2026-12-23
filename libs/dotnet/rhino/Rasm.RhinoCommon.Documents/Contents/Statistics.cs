@@ -10,7 +10,7 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Documents.Contents;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DocumentStatistics {
     public HashMap<ObjectType, int> Kinds { get; init; }
@@ -42,8 +42,6 @@ public sealed record DocumentStatistics {
     public required int FileVersion { get; init; }
 
     public Option<FilePath> Template { get; init; }
-
-    // --- [MEASURES]
 
     public int ObjectCount => Enumerable.Sum(Kinds.Values);
 

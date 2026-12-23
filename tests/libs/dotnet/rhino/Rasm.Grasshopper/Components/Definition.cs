@@ -9,6 +9,8 @@ using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Components;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class Definition {
     internal static TObject Create<T, TObject>() where T : IDefined<ObjectDefinition> where TObject : IDocumentObject
         => Hosting.Create<T, TObject>().ThrowIfFail();

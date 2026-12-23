@@ -4,7 +4,7 @@ using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Effects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record StoredEffect(Guid Id, int At, bool On, float Mix, JsonElement Entry, Error Reason);
 
@@ -27,8 +27,6 @@ public sealed record EffectChain {
     public Seq<Effect> Effects { get; }
     public Seq<StoredEffect> Unread { get; }
     public EffectNeeds Needs { get; }
-
-    // --- [EDITS]
 
     [MethodShape]
     public static Fin<EffectChain> Validated(Seq<Effect> effects, Seq<StoredEffect> unread = default)
@@ -153,8 +151,6 @@ public sealed record EffectChain {
                 (true, true) or (false, false) => row.Held,
             })
             .Strict();
-
-    // --- [GRAPH]
 
     public IO<EffectGraph> Graph(PixelPass input, EffectContext context, EffectFiles files)
         => (from unread in Unread.Find(static stored => stored.On && stored.Mix is not 0f).Traverse(static stored => IO.fail<Unit>(stored.Reason)).As()

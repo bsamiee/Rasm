@@ -10,6 +10,12 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MeshEditTests {
+    private static Mesh WithFaces(Point3d[] vertices, IEnumerable<MeshFace> faces) {
+        Mesh mesh = new();
+        mesh.Vertices.AddVertices(vertices);
+        mesh.Faces.AddFaces(faces);
+        return mesh;
+    }
 
     // --- [SPLITS]
 
@@ -96,14 +102,5 @@ public sealed class MeshEditTests {
         Point3d[] boundary = [.. corners, new(X + 2, 0, 0), new(X + 2, 1.5, 0), new(X, 1.5, 0)];
         bool[] naked = refined.GetNakedEdgePointStatus();
         Assert.Equal(boundary.Order(), refined.Vertices.ToPoint3dArray().Where((_, index) => naked[index]).Order());
-    }
-
-    // --- [FACE_GEOMETRY]
-
-    private static Mesh WithFaces(Point3d[] vertices, IEnumerable<MeshFace> faces) {
-        Mesh mesh = new();
-        mesh.Vertices.AddVertices(vertices);
-        mesh.Faces.AddFaces(faces);
-        return mesh;
     }
 }

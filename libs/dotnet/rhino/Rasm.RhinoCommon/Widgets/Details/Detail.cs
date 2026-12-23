@@ -21,7 +21,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Widgets.Details;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DetailScale(double PointsPerUnit) {
     public Option<Graduation> Division { get; init; }
@@ -69,8 +69,6 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
 
     private sealed record Arrangement(RhinoViewport Viewport, DetailViewport Screen, SolvedTheme Theme, WidgetPresence Presence, ScalarScope Scope,
         QuantityFormat Format, Lazy<Fin<DocumentUnits>> Units, Lazy<Fin<Func<ColorBinding, Fin<Unicolour>>>> Palette);
-
-    // --- [PLACEMENT]
 
     public Fin<Widget> In(RhinoViewport? viewport, SolvedTheme theme, ScalarScope? scope = null)
         => Place(viewport, theme, scope).Map(static placed => placed.Map(static held => held.Widget).IfNone(Widget.Empty));
@@ -236,8 +234,6 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
             None: () => new Primitive.Inset.Pixels(at, 1d, Radius, pixels, UnitPoint.Center) { Places = LabelPlace.On, Clip = Clip })) {
             HoverInstance = Some(Slot), Style = s_frame.Combine(Style),
         };
-
-    // --- [CAPTION]
 
     private Func<DetailCaption, (Box2d Box, Widget Widget)> Captioned(Arrangement layout, Box2d body, Option<(Graduation Division, double Length)> division,
         Func<ColorBinding, Fin<Unicolour>> paint) {

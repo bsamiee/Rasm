@@ -15,6 +15,8 @@ using Rasm.Traversals;
 
 namespace Darkroom.Interface.Files;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class CompanionRows {
     private static readonly Field<Bound<bool>, bool> s_included = new(new Property<Bound<bool>, bool>(new Key.Named(nameof(OutputExport)), nameof(OutputExport),
         static option => option.Value) {

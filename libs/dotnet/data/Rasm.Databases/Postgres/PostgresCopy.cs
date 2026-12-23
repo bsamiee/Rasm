@@ -14,7 +14,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Databases.Postgres;
 
-// --- [FORMATS] -------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum CopyFormat {
     Binary,

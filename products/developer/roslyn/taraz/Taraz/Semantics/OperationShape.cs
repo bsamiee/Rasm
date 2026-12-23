@@ -4,9 +4,15 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal readonly record struct OperationShape(OperationKind Kind, int Children, ITypeSymbol? Type, ISymbol? Member, object? Detail) {
+    private readonly record struct NullabilitySymbol(ISymbol? Symbol) {
+        public bool Equals(NullabilitySymbol other) => SymbolEqualityComparer.IncludeNullability.Equals(Symbol, other.Symbol);
+
+        public override int GetHashCode() => SymbolEqualityComparer.IncludeNullability.GetHashCode(Symbol);
+    }
+
     public bool Equals(OperationShape other)
         => Kind == other.Kind && Children == other.Children && SymbolEqualityComparer.IncludeNullability.Equals(Type, other.Type)
         && SymbolEqualityComparer.IncludeNullability.Equals(Member, other.Member) && Equals(Detail, other.Detail);
@@ -97,10 +103,4 @@ internal readonly record struct OperationShape(OperationKind Kind, int Children,
             decimal number => decimal.GetBits(number) is [var a, var b, var c, var flags] ? (a, b, c, flags) : null,
             _ => value,
         };
-
-    private readonly record struct NullabilitySymbol(ISymbol? Symbol) {
-        public bool Equals(NullabilitySymbol other) => SymbolEqualityComparer.IncludeNullability.Equals(Symbol, other.Symbol);
-
-        public override int GetHashCode() => SymbolEqualityComparer.IncludeNullability.GetHashCode(Symbol);
-    }
 }

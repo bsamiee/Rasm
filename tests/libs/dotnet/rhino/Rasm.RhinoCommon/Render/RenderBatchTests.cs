@@ -12,6 +12,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Render;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class RenderBatchTests(Fixtures fixtures) {
     [Fact]
     public async Task PreflightKeepsRefusalsInCheckOrderWithTheirJobNumbersAndExcludesCautionsFromFailure() {

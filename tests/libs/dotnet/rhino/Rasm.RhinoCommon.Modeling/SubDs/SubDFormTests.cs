@@ -4,12 +4,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.SubDs;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SubDFormTests {
-
-    // --- [SPHERES]
-
     [Theory]
     [InlineData(SubDComponentLocation.Unset)]
     [InlineData((SubDComponentLocation)byte.MaxValue)]
@@ -17,8 +14,6 @@ public sealed class SubDFormTests {
         SubDForm.Spherical sphere = new(4d, new SphereTiling.Quad(1)) { At = at };
         _ = await Expect.FailReasonAsync(sphere.Run(ModelGrid.Model, Plane.WorldXY), RhinoReason.Invalid);
     }
-
-    // --- [CYLINDERS]
 
     [Theory]
     [InlineData(SubDEndCapStyle.Unset, SubDEdgeTag.Crease, SubDComponentLocation.Surface)]

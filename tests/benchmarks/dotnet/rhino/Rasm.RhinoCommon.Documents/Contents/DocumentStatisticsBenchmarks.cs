@@ -6,7 +6,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Documents.Benchmarks.Contents;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Contents")]
 public class DocumentStatisticsBenchmarks {

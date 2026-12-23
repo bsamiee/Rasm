@@ -1,5 +1,7 @@
 namespace Rasm.Drafting.Designations;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 [SmartEnum<string>(
     SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None,
     EqualityComparisonOperators = OperatorsGeneration.None, ComparisonOperators = OperatorsGeneration.None, SkipIComparable = true)]

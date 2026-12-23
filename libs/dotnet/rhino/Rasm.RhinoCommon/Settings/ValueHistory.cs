@@ -10,7 +10,7 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Settings;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record HistoryLimits(int Capacity, NodaTime.Duration Window) {
     public static HistoryLimits Default { get; } = new(10, NodaTime.Duration.FromSeconds(5));
@@ -19,9 +19,6 @@ public sealed record HistoryLimits(int Capacity, NodaTime.Duration Window) {
 public sealed record HistoryEntry(long Serial, ValueDiff Diff, Instant At);
 
 public sealed record ValueHistory(Seq<HistoryEntry> Done, Seq<HistoryEntry> Undone) {
-
-    // --- [TRANSITIONS]
-
     public static ValueHistory Initial { get; } = new([], []);
 
     internal ValueHistory Swapped => new(Undone, Done);
@@ -85,10 +82,15 @@ public sealed record HistoryFrame(HistoryLimits Limits, IO<Instant> Now) {
         => new(id, caption, group, new HistoryScope.DocumentScope(doc, redraw), Limits, Now);
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group, HistoryScope Scope, HistoryLimits Limits, IO<Instant> Now) {
     private static readonly ConditionalWeakTable<Atom<HashMap<Guid, ValueHistory>>, AsyncSemaphore> s_gates = [];
+
+    private IO<T> Serialized<T>(Func<ValueHistory, IO<T>> step)
+        => (from histories in Scope.Histories
+            from entered in use(IO.liftAsync(environment => s_gates.GetValue(histories, static _ => new AsyncSemaphore(1)).EnterAsync(environment.Token)))
+            from history in Read(histories)
+            from result in step(history)
+            select result).Bracket();
 
     // --- [READS]
 
@@ -166,11 +168,4 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
 
     private IO<ValueDiff> Taken(Func<ValueHistory, Option<HistoryEntry>> entry, Func<ValueHistory, HistoryEntry, IO<ValueDiff>> step)
         => Serialized(history => entry(history).Match(Some: held => step(history, held), None: static () => IO.pure(ValueDiff.Unchanged)));
-
-    private IO<T> Serialized<T>(Func<ValueHistory, IO<T>> step)
-        => (from histories in Scope.Histories
-            from entered in use(IO.liftAsync(environment => s_gates.GetValue(histories, static _ => new AsyncSemaphore(1)).EnterAsync(environment.Token)))
-            from history in Read(histories)
-            from result in step(history)
-            select result).Bracket();
 }

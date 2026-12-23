@@ -6,7 +6,7 @@ using Rhino.ApplicationSettings;
 
 namespace Rasm.RhinoCommon.Display.Analysis;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class CurvatureQuantity {
@@ -69,9 +69,6 @@ public sealed partial class CurvatureQuantity {
 }
 
 public closed record AnalysisSamples {
-    public Option<LengthUnit> Units { get; init; }
-    public double Scale { get; init; } = 1d;
-
     public sealed record Indexed(ComponentIndexType Component, ReadOnlyMemory<double> Values) : AnalysisSamples {
         public Indexed(ComponentIndexType component, Seq<Option<double>> samples) : this(component, samples.Map(static value => value.IfNone(double.NaN)).ToArray()) { }
 
@@ -105,7 +102,8 @@ public closed record AnalysisSamples {
     public sealed record Components(HashMap<ComponentIndex, Option<double>> Values) : AnalysisSamples;
     public sealed record Computed(Action<Mesh, int, Span<double>> Measure) : AnalysisSamples;
 
-    // --- [PROJECTION]
+    public Option<LengthUnit> Units { get; init; }
+    public double Scale { get; init; } = 1d;
 
     public Fin<Unit> Fill(Mesh mesh, int partIndex, Span<double> destination, double unitScale = 1d) {
         int count = mesh.Vertices.Count;

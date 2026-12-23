@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Events;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MainLoopTests {
     [Fact]

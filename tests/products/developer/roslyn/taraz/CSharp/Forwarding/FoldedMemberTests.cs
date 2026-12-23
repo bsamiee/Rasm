@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.Forwarding;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class FoldedMemberTests : CSharpRuleTest<SingleReaderRule> {
     [Fact]
     public Task FoldingAcrossFilesRemovesOnlyTheDeclarationWhoseLastReadWasReplaced()

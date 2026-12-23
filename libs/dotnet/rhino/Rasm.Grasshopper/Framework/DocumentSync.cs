@@ -28,12 +28,33 @@ public enum EditorVisibility {
     ShuttingDown,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record DocumentLink(Option<RhinoDoc> Rhino, Option<Document> Grasshopper, EditorVisibility Visibility);
 
 public sealed record SynchronizedFrame<T>(ArchiveFrame<T> RhinoFrame, DocumentValueKey<T> GrasshopperKey)
     where T : notnull, IEquatable<T> {
+    private sealed class Updates(SynchronizedFrame<T> frame, RhinoDoc rhino, Document graph) {
+        private readonly Ref<(Seq<T> Pending, object? Writing, bool Open)> _state = Ref<(Seq<T> Pending, object? Writing, bool Open)>(([], null, true));
+
+        internal IO<Unit> Close => _state.Exchange(static state => state with { Open = false }).Map(unit);
+
+        internal IO<Unit> Writing(object source, IO<Unit> write)
+            => _state.Exchange(state => state with { Writing = source })
+                .Bind(state => state.Open ? write : unitIO)
+                .Ensuring(_state.Exchange(static state => state with { Writing = null }));
+
+        internal IO<Unit> Queue(object source, T value)
+            => _state.Exchange(state => !state.Open || state.Pending.Last.Exists(value.Equals)
+                    || (ReferenceEquals(source, state.Writing) && state.Pending.Head.Exists(value.Equals))
+                ? state : state with { Pending = state.Pending.Add(value) })
+                .Bind(prior => prior.Open && prior.Pending.IsEmpty ? Apply(value) : unitIO).Uninterrupted;
+
+        private IO<Unit> Apply(T value)
+            => _state.ValueIO.Bind(state => state.Open && graph.State is not (DocumentState.Closing or DocumentState.Closed)
+                    ? frame.WriteRhino(rhino, value, this) >> frame.WriteGrasshopper(graph, value, this) : unitIO)
+                .Ensuring(atomicIO(() => _state.Swap(static state => state with { Pending = state.Open ? state.Pending.Tail : [] }))
+                    .Bind(next => next.Pending.Head.Match(Some: Apply, None: static () => unitIO)));
+    }
+
     public IO<Unit> PushToGrasshopper(RhinoDoc rhino, Document grasshopper)
         => ReadRhino(rhino).Bind(value => WriteGrasshopper(grasshopper, value));
 
@@ -75,34 +96,30 @@ public sealed record SynchronizedFrame<T>(ArchiveFrame<T> RhinoFrame, DocumentVa
 
     private IO<T> ReadRhino(RhinoDoc rhino)
         => use(static () => new FileWriteOptions()).Bind(options => RhinoFrame.Held(rhino, options)).Bracket().OnMainThread;
-
-    private sealed class Updates(SynchronizedFrame<T> frame, RhinoDoc rhino, Document graph) {
-        private readonly Ref<(Seq<T> Pending, object? Writing, bool Open)> _state = Ref<(Seq<T> Pending, object? Writing, bool Open)>(([], null, true));
-
-        internal IO<Unit> Close => _state.Exchange(static state => state with { Open = false }).Map(unit);
-
-        internal IO<Unit> Writing(object source, IO<Unit> write)
-            => _state.Exchange(state => state with { Writing = source })
-                .Bind(state => state.Open ? write : unitIO)
-                .Ensuring(_state.Exchange(static state => state with { Writing = null }));
-
-        internal IO<Unit> Queue(object source, T value)
-            => _state.Exchange(state => !state.Open || state.Pending.Last.Exists(value.Equals)
-                    || (ReferenceEquals(source, state.Writing) && state.Pending.Head.Exists(value.Equals))
-                ? state : state with { Pending = state.Pending.Add(value) })
-                .Bind(prior => prior.Open && prior.Pending.IsEmpty ? Apply(value) : unitIO).Uninterrupted;
-
-        private IO<Unit> Apply(T value)
-            => _state.ValueIO.Bind(state => state.Open && graph.State is not (DocumentState.Closing or DocumentState.Closed)
-                    ? frame.WriteRhino(rhino, value, this) >> frame.WriteGrasshopper(graph, value, this) : unitIO)
-                .Ensuring(atomicIO(() => _state.Swap(static state => state with { Pending = state.Open ? state.Pending.Tail : [] }))
-                    .Bind(next => next.Pending.Head.Match(Some: Apply, None: static () => unitIO)));
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DocumentSync {
+    internal sealed class Attachment<T>(Func<T, IO<Unit>> open) where T : class {
+        private sealed record Mount(T? Target, Owned<Unit>? Work = null);
+        private readonly Ref<Mount> _active = Ref(new Mount(Target: null));
+
+        internal IO<Unit> Set(T? target)
+            => IO.lift(() => new Mount(target)).Bind(next => _active.Exchange(held => ReferenceEquals(held.Target, target) ? held : next)
+                .Bind(prior => ReferenceEquals(prior.Target, target) ? unitIO
+                    : ((prior.Work?.Release ?? unitIO) >> Open(next))
+                        .Ensuring(result => result.IsFail
+                            ? _active.Exchange(held => ReferenceEquals(held, next) ? new Mount(Target: null) : held).Map(unit)
+                            : unitIO))).Uninterrupted;
+
+        private IO<Unit> Open(Mount next)
+            => IO.lift(() => ReferenceEquals(_active.Value, next) ? next.Target : null).Bind(target => target is null ? unitIO
+                : Scopes.Owned(IO.lift(() => open(target)).Flatten()).Bind(work =>
+                    _active.Exchange(held => ReferenceEquals(held, next) ? next with { Work = work } : held)
+                        .Bind(prior => ReferenceEquals(prior, next) ? unitIO : work.Release)));
+    }
+
     public static IO<DocumentLink> Current => IO.lift(static () => ReadLink(shuttingDown: false, closingSerial: None)).OnMainThread;
 
     public static IO<Option<DocumentBag>> Bag => IO.lift(static () => Optional(Editor.Instance?.Documents)).OnMainThread;
@@ -131,25 +148,6 @@ public static class DocumentSync {
             from ready in Readiness.Changed.Within(stage => when(stage >= LoadState.Editor, attach).As())
             from attached in attach
             select unit).Map(unit);
-
-    internal sealed class Attachment<T>(Func<T, IO<Unit>> open) where T : class {
-        private sealed record Mount(T? Target, Owned<Unit>? Work = null);
-        private readonly Ref<Mount> _active = Ref(new Mount(Target: null));
-
-        internal IO<Unit> Set(T? target)
-            => IO.lift(() => new Mount(target)).Bind(next => _active.Exchange(held => ReferenceEquals(held.Target, target) ? held : next)
-                .Bind(prior => ReferenceEquals(prior.Target, target) ? unitIO
-                    : ((prior.Work?.Release ?? unitIO) >> Open(next))
-                        .Ensuring(result => result.IsFail
-                            ? _active.Exchange(held => ReferenceEquals(held, next) ? new Mount(Target: null) : held).Map(unit)
-                            : unitIO))).Uninterrupted;
-
-        private IO<Unit> Open(Mount next)
-            => IO.lift(() => ReferenceEquals(_active.Value, next) ? next.Target : null).Bind(target => target is null ? unitIO
-                : Scopes.Owned(IO.lift(() => open(target)).Flatten()).Bind(work =>
-                    _active.Exchange(held => ReferenceEquals(held, next) ? next with { Work = work } : held)
-                        .Bind(prior => ReferenceEquals(prior, next) ? unitIO : work.Release)));
-    }
 
     private static IO<Unit> EditorEvents(Editor editor, IO<Unit> refresh, IO<Unit> emit)
         => from shown in HostEvent.Of<EventArgs>(handler => editor.Shown += handler, handler => editor.Shown -= handler).Within(_ => refresh)

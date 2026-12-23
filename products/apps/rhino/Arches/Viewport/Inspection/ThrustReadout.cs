@@ -6,6 +6,8 @@ using Rasm.Skia.Editing.Quantities;
 
 namespace Arches.Viewport.Inspection;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class ThrustReadout {
     internal static string Status(Standing standing, Arch arch)
         => Standing.HasOutOfPlaneGravity(arch) && standing.Stands ? "Compression in projection" : standing.Limiting switch {

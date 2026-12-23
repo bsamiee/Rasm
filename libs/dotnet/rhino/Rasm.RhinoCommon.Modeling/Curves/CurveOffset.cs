@@ -7,7 +7,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union OffsetReach(double, Point3d, (Law Height, Spacing Sampling)) {
     internal Fin<(Point3d Toward, Point3d Foot, double Distance)> Side(Tolerances tolerances, Curve curve, Vector3d normal) {
@@ -51,9 +51,6 @@ public sealed record OffsetCurves(params Seq<Curve> Values) : Shapes<Curve>(Valu
 }
 
 public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
-
-    // --- [CASES]
-
     public sealed record InPlane(Plane Plane, OffsetReach Reach) : CurveOffset {
         public CurveOffsetCornerStyle Corners { get; init; } = CurveOffsetCornerStyle.Sharp;
 
@@ -87,8 +84,6 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
 
         public Option<Seq<Curve>> SweepSections { get; init; }
     }
-
-    // --- [RUN]
 
     public unsafe IO<OffsetCurves> Run(Conditions conditions, Curve curve) {
         Tolerances tolerances = conditions.Tolerances;

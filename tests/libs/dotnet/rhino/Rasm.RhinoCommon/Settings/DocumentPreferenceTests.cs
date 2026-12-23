@@ -8,6 +8,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Settings;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class DocumentPreferenceTests(Fixtures fixtures) {
     [Fact]
     public async Task RestoringTheDefaultRemovesOnlyThatOverrideFromTheSavedModel() {

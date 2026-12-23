@@ -10,12 +10,9 @@ using Xunit;
 
 namespace Rasm.Eto.Tests;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 internal sealed class RasterPage : IDisposable, IAsyncDisposable {
-
-    // --- [STATE]
-
     private readonly Atom<Seq<IDisposable>> _opened = Atom(Seq<IDisposable>());
 
     internal RasterPage() => Host = new RasterPaneHost(Clock);
@@ -45,8 +42,6 @@ internal sealed class RasterPage : IDisposable, IAsyncDisposable {
         Owner.Show();
     }
 
-    // --- [SESSIONS]
-
     internal InterfaceSession<TState> Opened<TState>(Interface<TState> declared, StateSource<TState> state, StateSource<SessionLayout> layout) where TState : notnull
         => (from appearance in Host.Appearance
             from store in Store.Open(state, appearance.Format)
@@ -54,8 +49,6 @@ internal sealed class RasterPage : IDisposable, IAsyncDisposable {
             from session in (declared with { Theme = theme => declared.Theme(theme) with { Motion = MotionLevel.None } }).Open(Host, store, layout, Clock)
             from shown in _opened.SwapIO(held => held.Add(session))
             select session).Run();
-
-    // --- [LIFETIME]
 
     public ValueTask DisposeAsync() => new(Application.Instance.InvokeAsync(Dispose));
 

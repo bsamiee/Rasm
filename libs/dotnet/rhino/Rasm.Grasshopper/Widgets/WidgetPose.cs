@@ -13,7 +13,7 @@ using Rasm.Skia.Editing.Quantities;
 
 namespace Rasm.Grasshopper.Widgets;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal readonly record struct KnobAt(string Port, string Link, string Branch, int Item, int Component);
 
@@ -182,6 +182,8 @@ internal sealed record WidgetPose(HashMap<KnobAt, double> Values, string Text) :
 
     private static string[] Ordinals(IReader reader, Name name)
         => System.Array.ConvertAll(reader.Integer32Array(name), static value => value.ToString(CultureInfo.InvariantCulture));
+
+    // --- [DISPLAY]
 
     public void Display(Context context, RectangleF bounds, Color background) {
         Font font = StandardFonts.Mono();

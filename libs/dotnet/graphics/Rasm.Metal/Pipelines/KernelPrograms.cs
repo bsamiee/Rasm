@@ -8,7 +8,7 @@ namespace Rasm.Metal.Pipelines;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class KernelPrograms {
-    // --- [KERNELS]
+    internal static PixelPass Clear { get; } = PixelPass.Table([Vector4.Zero]).ThrowIfFail();
 
     internal static KernelDispatch Kernel(PixelKernel kernel)
         => new(kernel.Library, kernel.Entry, new Parameters(kernel.Parameters, kernel.Planes
@@ -39,14 +39,10 @@ internal static class KernelPrograms {
     internal static Work.Kernel Dispatch<T>(Parameters parameters, Seq<PixelPass> arguments, long taps, Seq<PixelTable> tables = default) where T : unmanaged
         => new(Kernel<T>(parameters, taps), arguments, tables);
 
-    internal static PixelPass Clear { get; } = PixelPass.Table([Vector4.Zero]).ThrowIfFail();
-
     internal static PixelKernel Unary(string entry, long taps = 1L) => new(typeof(KernelPrograms).Assembly, entry) { Taps = taps };
 
     internal static Work.Kernel WholeSurface(Parameters parameters, string entry, PixelExtent extent, Seq<PixelPass> arguments, long work)
         => new(parameters.Called(entry, work) with { GroupLimit = Some(new MTLSize(nint.MaxValue, 1, 1)), Block = (extent.Width, extent.Height) }, arguments);
-
-    // --- [CODES]
 
     internal static string Named(object value, object? variant = null)
         => variant is null ? PixelKernel.DefaultEntry(value.GetType()) : Named(value.GetType(), variant.GetType());

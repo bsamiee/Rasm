@@ -15,7 +15,12 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class FilteringGradeToneTests {
+
+    // --- [APERTURES]
+
     private static Fin<Iris> Pupil(int sides, double roundness, double squeeze = 1d)
         => Iris.TryCreate(sides, 0d, roundness, 0d, squeeze, out Iris? iris, out Fault<ImagingReason>? fault) ? iris : fault;
 
@@ -66,6 +71,8 @@ public sealed class FilteringGradeToneTests {
     public void AnImpossibleApertureIsRefusedBeforeSampling(int blades, double roundness, double obstruction, double squeeze)
         => Expect.FailedReason(Iris.TryCreate(blades, 0d, roundness, obstruction, squeeze, out _, out Fault<ImagingReason>? fault), fault, ImagingReason.Range);
 
+    // --- [FILTERS]
+
     [Fact]
     public void GaussianBlurPreservesConstantLightWithoutMovingItsCentroid()
         => Gen.Int[1, 32].Sample(static sigma => {
@@ -109,32 +116,7 @@ public sealed class FilteringGradeToneTests {
     [Fact]
     public void HalationRequiresAtLeastOneScatteringLayer() => Expect.FailedReason(VideoSignal.Halation(new PixelPass.Frame(), []), ImagingReason.NoSamples);
 
-    [Fact]
-    public void APeriodicHueEditCarriesItsHarmonicSlopeThroughTheRedSeam() {
-        ToneCurve shifted = ToneCurve.Validated([
-            UnitPoint.Clamped(new(0f, 0.1f)), UnitPoint.Clamped(new(0.25f, 0.3f)), UnitPoint.Clamped(new(0.5f, 0.5f)), UnitPoint.Clamped(new(0.75f, 0.55f)),
-        ]).ThrowIfFail();
-        GradingHueCurve edited = GradingHueCurve.Neutral(GradingStyle.Linear).Reshaped(HueCurveKind.HueHue, shifted);
-        ColorTransform.HueCurve hueTransform = Assert.IsType<ColorTransform.HueCurve>(Assert.Single(edited.Graded(GradingStyle.Linear, Gamut.StandardRgb).ToSeq()));
-        CurveKnots knots = hueTransform.Curves[HueCurveKind.HueHue];
-
-        Expect.Close([-0.25f, 0f, 0.25f, 0.5f, 0.75f, 1f], knots.X.AsSpan(), 1e-6f);
-        Expect.Close([-0.4f, -0.3f, 0.1f, 0.5f, 0.6f, 0.7f], knots.Y.AsSpan(), 1e-6f);
-        Assert.Equal(0.64f, knots.Slopes[1], 1e-5f);
-        Assert.Equal(0.64f, knots.Slopes[^1], 1e-5f);
-    }
-
-    [Fact]
-    public void AnIntegralSamplesCellCentersEvenWhenThereIsOnlyOneCell() {
-        ColorRamp ramp = new ColorRamp.Smooth([
-            new Stop(new ColorValue.Fixed(new Unicolour(ColourSpace.RgbLinear, 0d)), Fraction.MinValue),
-            new Stop(new ColorValue.Fixed(new Unicolour(ColourSpace.RgbLinear, 1d)), Fraction.MaxValue),
-        ]) { Space = ColourSpace.RgbLinear };
-
-        Assert.Equal(0.5f, Assert.Single(RampTable.Integral(ramp, Gamut.StandardRgb, 1).ThrowIfFail().Samples).X, 1e-5f);
-        Expect.Close([0.125f, 0.375f, 0.625f, 0.875f],
-            RampTable.Integral(ramp, Gamut.StandardRgb, 4).ThrowIfFail().Samples.Select(static color => color.X).ToArray(), 1e-5f);
-    }
+    // --- [RAMPS]
 
     [Fact]
     public void TransparentRedAddsNoRedAtTheMidpointOfAnOpaqueBlueFade() {
@@ -190,6 +172,35 @@ public sealed class FilteringGradeToneTests {
             new Stop(new ColorValue.Fixed(new Unicolour(ColourSpace.RgbLinear, 0.2d, 0.4d, 0.8d)), Fraction.Clamped(0.25f)),
             new Stop(new ColorValue.Fixed(new Unicolour(ColourSpace.RgbLinear, 0.6d, 0.8d, 0.2d)), Fraction.Clamped(0.75f)),
         ]) { Space = ColourSpace.RgbLinear };
+
+    [Fact]
+    public void AnIntegralSamplesCellCentersEvenWhenThereIsOnlyOneCell() {
+        ColorRamp ramp = new ColorRamp.Smooth([
+            new Stop(new ColorValue.Fixed(new Unicolour(ColourSpace.RgbLinear, 0d)), Fraction.MinValue),
+            new Stop(new ColorValue.Fixed(new Unicolour(ColourSpace.RgbLinear, 1d)), Fraction.MaxValue),
+        ]) { Space = ColourSpace.RgbLinear };
+
+        Assert.Equal(0.5f, Assert.Single(RampTable.Integral(ramp, Gamut.StandardRgb, 1).ThrowIfFail().Samples).X, 1e-5f);
+        Expect.Close([0.125f, 0.375f, 0.625f, 0.875f],
+            RampTable.Integral(ramp, Gamut.StandardRgb, 4).ThrowIfFail().Samples.Select(static color => color.X).ToArray(), 1e-5f);
+    }
+
+    // --- [GRADES]
+
+    [Fact]
+    public void APeriodicHueEditCarriesItsHarmonicSlopeThroughTheRedSeam() {
+        ToneCurve shifted = ToneCurve.Validated([
+            UnitPoint.Clamped(new(0f, 0.1f)), UnitPoint.Clamped(new(0.25f, 0.3f)), UnitPoint.Clamped(new(0.5f, 0.5f)), UnitPoint.Clamped(new(0.75f, 0.55f)),
+        ]).ThrowIfFail();
+        GradingHueCurve edited = GradingHueCurve.Neutral(GradingStyle.Linear).Reshaped(HueCurveKind.HueHue, shifted);
+        ColorTransform.HueCurve hueTransform = Assert.IsType<ColorTransform.HueCurve>(Assert.Single(edited.Graded(GradingStyle.Linear, Gamut.StandardRgb).ToSeq()));
+        CurveKnots knots = hueTransform.Curves[HueCurveKind.HueHue];
+
+        Expect.Close([-0.25f, 0f, 0.25f, 0.5f, 0.75f, 1f], knots.X.AsSpan(), 1e-6f);
+        Expect.Close([-0.4f, -0.3f, 0.1f, 0.5f, 0.6f, 0.7f], knots.Y.AsSpan(), 1e-6f);
+        Assert.Equal(0.64f, knots.Slopes[1], 1e-5f);
+        Assert.Equal(0.64f, knots.Slopes[^1], 1e-5f);
+    }
 
     [Theory]
     [InlineData(99.99d)]

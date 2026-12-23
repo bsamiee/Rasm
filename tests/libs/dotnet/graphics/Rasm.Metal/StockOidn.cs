@@ -7,6 +7,8 @@ using Xunit;
 
 namespace Rasm.Metal.Tests;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static unsafe class StockOidn {
     static StockOidn()
         => NativeLibrary.SetDllImportResolver(typeof(StockOidnApi).Assembly, static (name, _, _) =>

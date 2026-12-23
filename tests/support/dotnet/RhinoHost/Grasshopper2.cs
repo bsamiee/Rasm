@@ -7,6 +7,8 @@ using Rasm.RhinoCommon.PlugIns;
 
 namespace Rasm.RhinoCommon.Host;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public static class GrasshopperHost {
     private static readonly Lazy<Fin<Seq<Fin<Type>>>> s_registered =
         new(static () => Try.lift(static () => PluginShell.Registered(toSeq(Registered.Hosted))).Run());

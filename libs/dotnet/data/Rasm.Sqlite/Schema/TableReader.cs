@@ -6,13 +6,14 @@ using Rasm.Storage.Records;
 
 namespace Rasm.Sqlite.Schema;
 
-// --- [DECLARATION] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Option<string> vec0) : EntityReader<Fin<SqliteTable>> {
     private sealed record Definition<T>(
         Seq<SqliteObject> Parts, Seq<(ColumnDescriptor Column, SchemaSpec<T> Spec, string Text)> Clauses = default,
         Seq<SqliteForeignKey> ForeignKeys = default, Seq<SqliteIndex> Indexes = default, Option<SqliteLexical> Lexical = default, Option<SqliteVector> Vector = default)
         where T : class;
+
     private readonly DataOptions _options = new DataOptions().UseMappingSchema(mapping);
     private static readonly HashSet<string> s_reserved = ["rowid", "_rowid_", "oid"];
     private static readonly HashMap<string, string> s_configs = HashMap(("simple", "unicode61 remove_diacritics 2"), ("english", "porter unicode61 remove_diacritics 2"));

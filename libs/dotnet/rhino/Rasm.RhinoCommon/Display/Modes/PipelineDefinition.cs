@@ -6,7 +6,7 @@ using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Display.Modes;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<uint>]
 public sealed partial class PipelineStage {
@@ -29,12 +29,12 @@ public enum StageAction {
 }
 
 public readonly ref struct StageContext {
-    internal StageContext(DisplayPipeline pipeline, PipelineStage stage, Option<BoundingBox> bounds)
-        => (Pipeline, Stage, Bounds) = (pipeline, stage, bounds);
-
     public DisplayPipeline Pipeline { get; }
     public PipelineStage Stage { get; }
     public Option<BoundingBox> Bounds { get; }
+
+    internal StageContext(DisplayPipeline pipeline, PipelineStage stage, Option<BoundingBox> bounds)
+        => (Pipeline, Stage, Bounds) = (pipeline, stage, bounds);
 }
 
 public sealed record PipelineDefinition(Guid Id, string Name) {
@@ -75,8 +75,6 @@ public sealed record PipelineDefinition(Guid Id, string Name) {
         };
     }
 
-    // --- [REGISTRATION]
-
     public unsafe IO<Unit> Register()
         => Native.Register(this, this, (session, context, handle) => Native.Sent(Name, name => {
             (rhino_pipeline_stage_flags observed, rhino_pipeline_stage_flags replaced) = Stages.AsIterable().Fold(
@@ -94,8 +92,6 @@ public sealed record PipelineDefinition(Guid Id, string Name) {
             };
             return HostNative.rhino_pipeline_register(session, &pipeline, new() { on = &On, released = &Native.Released, context = context }, handle);
         })).Map(unit);
-
-    // --- [STAGES]
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe rhino_status On(void* context, rhino_pipeline_stage* stage) {

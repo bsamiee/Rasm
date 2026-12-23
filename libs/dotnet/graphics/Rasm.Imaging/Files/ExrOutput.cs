@@ -16,6 +16,48 @@ namespace Rasm.Imaging.Files;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ExrOutput {
+    private sealed record ExrLayerPlan(ExrLayer<PixelFrame> Source, OutputDepth Depth, Seq<Channel> Channels, bool Colored, Option<AlphaConvention> Conversion) {
+        internal static ExrLayerPlan Of(ExrLayer<PixelFrame> source, OutputDepth colorDepth) {
+            bool colored = source is { Channels.Alpha.IsSome: true, Pixels.Content: PixelContent.Colors };
+            OutputDepth depth = colored ? colorDepth : OutputDepth.Float32;
+            PixelType type = source is { Channels.Names.Count: 1, Pixels.Content: PixelContent.Values, Pixels.UInt32Samples.IsSome: true } ? PixelType.UInt
+                : depth == OutputDepth.Float16 ? PixelType.Half : PixelType.Float;
+            Option<AlphaConvention> conversion = source.Channels.Alpha.Bind(target => source.Pixels.Content switch {
+                PixelContent.Colors colors => colors.Alpha != target ? Some(colors.Alpha == AlphaConvention.Opaque ? colors.Alpha : target) : None,
+                PixelContent.Values => None,
+            });
+            return new ExrLayerPlan(source, depth, source.Channels.Names.Map(name => new Channel(source.Name.Match(layer => $"{layer}.{name}", () => name), type)).Strict(),
+                colored, conversion);
+        }
+
+        internal void Pack(Box2i region, int origin, List<ChannelBuffer> channels) {
+            int width = Source.Pixels.Size.Width;
+            int rows = (int)region.Height;
+            int top = region.MinY - origin;
+            int count = width * rows;
+            int offset = width * top;
+            using MemoryOwner<Vector4> converted = MemoryOwner<Vector4>.Allocate(Conversion.IsSome ? count : 0);
+            using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(count);
+            using MemoryOwner<byte> bytes = MemoryOwner<byte>.Allocate(count * Depth.SampleBytes);
+            Conversion.Iter(alpha => alpha.Convert(MemoryMarshal.Cast<float, Vector4>(Source.Pixels.Block).Slice(offset, count), converted.Span));
+            Channels.AsIterable().Iter((channel, component) => {
+                if (channel.PixelType is PixelType.UInt) {
+                    Span<uint> exact = MemoryMarshal.Cast<byte, uint>(bytes.Span);
+                    Source.Pixels.UInt32Samples.IfNone(default(ReadOnlyMemory2D<uint>)).Span.Slice(top, 0, rows, width).CopyTo(exact);
+                    Span<uint> littleEndian = BitConverter.IsLittleEndian ? [] : exact;
+                    BinaryPrimitives.ReverseEndianness(littleEndian, littleEndian);
+                } else {
+                    ReadOnlySpan<float> block = Conversion.IsSome ? MemoryMarshal.Cast<Vector4, float>(converted.Span) : Source.Pixels.Block.Slice(4 * offset, 4 * count);
+                    block.AsSpan2D(count, 4).GetColumn(component).CopyTo(samples.Span);
+                    Depth.Encode(samples.Span, bytes.Span);
+                    Depth.ToLittleEndian(bytes.Span);
+                }
+
+                channels.Add(new ChannelBuffer(channel.Name, channel.PixelType, bytes.Span));
+            });
+        }
+    }
+
     internal static IO<Unit> Write(ImageFile.Exr file, FileMetadata metadata, Stream stream)
         => from canvas in IO.lift(
                 from floating in Fault.Unless(file.Depth.Levels.IsNone, ImagingReason.Unsupported, file.Depth)
@@ -67,48 +109,4 @@ internal static class ExrOutput {
 
     private static Fin<Unit> Written(WriterResult result)
         => result.IsSuccess ? unit : Fault.Of(ImagingReason.Refused, result.Status, inner: Optional(result.Error).Map(Error.New));
-
-    // --- [SAMPLES]
-
-    private sealed record ExrLayerPlan(ExrLayer<PixelFrame> Source, OutputDepth Depth, Seq<Channel> Channels, bool Colored, Option<AlphaConvention> Conversion) {
-        internal static ExrLayerPlan Of(ExrLayer<PixelFrame> source, OutputDepth colorDepth) {
-            bool colored = source is { Channels.Alpha.IsSome: true, Pixels.Content: PixelContent.Colors };
-            OutputDepth depth = colored ? colorDepth : OutputDepth.Float32;
-            PixelType type = source is { Channels.Names.Count: 1, Pixels.Content: PixelContent.Values, Pixels.UInt32Samples.IsSome: true } ? PixelType.UInt
-                : depth == OutputDepth.Float16 ? PixelType.Half : PixelType.Float;
-            Option<AlphaConvention> conversion = source.Channels.Alpha.Bind(target => source.Pixels.Content switch {
-                PixelContent.Colors colors => colors.Alpha != target ? Some(colors.Alpha == AlphaConvention.Opaque ? colors.Alpha : target) : None,
-                PixelContent.Values => None,
-            });
-            return new ExrLayerPlan(source, depth, source.Channels.Names.Map(name => new Channel(source.Name.Match(layer => $"{layer}.{name}", () => name), type)).Strict(),
-                colored, conversion);
-        }
-
-        internal void Pack(Box2i region, int origin, List<ChannelBuffer> channels) {
-            int width = Source.Pixels.Size.Width;
-            int rows = (int)region.Height;
-            int top = region.MinY - origin;
-            int count = width * rows;
-            int offset = width * top;
-            using MemoryOwner<Vector4> converted = MemoryOwner<Vector4>.Allocate(Conversion.IsSome ? count : 0);
-            using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(count);
-            using MemoryOwner<byte> bytes = MemoryOwner<byte>.Allocate(count * Depth.SampleBytes);
-            Conversion.Iter(alpha => alpha.Convert(MemoryMarshal.Cast<float, Vector4>(Source.Pixels.Block).Slice(offset, count), converted.Span));
-            Channels.AsIterable().Iter((channel, component) => {
-                if (channel.PixelType is PixelType.UInt) {
-                    Span<uint> exact = MemoryMarshal.Cast<byte, uint>(bytes.Span);
-                    Source.Pixels.UInt32Samples.IfNone(default(ReadOnlyMemory2D<uint>)).Span.Slice(top, 0, rows, width).CopyTo(exact);
-                    Span<uint> littleEndian = BitConverter.IsLittleEndian ? [] : exact;
-                    BinaryPrimitives.ReverseEndianness(littleEndian, littleEndian);
-                } else {
-                    ReadOnlySpan<float> block = Conversion.IsSome ? MemoryMarshal.Cast<Vector4, float>(converted.Span) : Source.Pixels.Block.Slice(4 * offset, 4 * count);
-                    block.AsSpan2D(count, 4).GetColumn(component).CopyTo(samples.Span);
-                    Depth.Encode(samples.Span, bytes.Span);
-                    Depth.ToLittleEndian(bytes.Span);
-                }
-
-                channels.Add(new ChannelBuffer(channel.Name, channel.PixelType, bytes.Span));
-            });
-        }
-    }
 }

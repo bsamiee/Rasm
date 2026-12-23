@@ -4,6 +4,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Taraz.CSharp.Semantics;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record SelectorCall(ExpressionSyntax Source, ExpressionSyntax Body, SyntaxToken Parameter = default) {
     internal IMethodSymbol? Bind(SemanticModel model, int position, string method)
         => model.GetSpeculativeSymbolInfo(

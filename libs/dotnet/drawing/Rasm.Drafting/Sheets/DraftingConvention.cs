@@ -6,12 +6,9 @@ using UnitsNet.Units;
 
 namespace Rasm.Drafting.Sheets;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DraftingConvention {
-
-    // --- [CONVENTIONS]
-
     private DraftingConvention(
         UnitsNet.Length binding, UnitsNet.Length border, ListSortDirection rowOrder, ListSortDirection columnOrder,
         LetteringStandard lettering, Terminator terminator, RevisionAlphabet revisions, string zoneLetters,
@@ -37,8 +34,6 @@ public sealed record DraftingConvention {
     public TextOrientation TextOrientation { get; }
     public string ZoneLetters { get; }
     public Func<UnitsNet.Length, UnitsNet.Length, UnitsNet.Length, Seq<UnitsNet.Length>> Divisions { get; }
-
-    // --- [ZONING]
 
     public static readonly DraftingConvention Iso = new(
         UnitsNet.Length.FromMillimeters(20), UnitsNet.Length.FromMillimeters(10), ListSortDirection.Descending, ListSortDirection.Ascending,

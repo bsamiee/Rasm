@@ -11,7 +11,7 @@ using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage.Records;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record WorkRow(string Queue, WorkId Id, string Partition, WorkStatus Status, int Priority, Instant VisibleAt, Instant UpdatedAt, CodecKind DataCodec, byte[] Data,
     int MaxAttempts, int Attempts = 0, long Fence = 0, Guid? Token = null, string? OwnerHost = null, int? OwnerProcess = null, Instant? OwnerStart = null,
@@ -30,12 +30,7 @@ internal sealed record WorkRow(string Queue, WorkId Id, string Partition, WorkSt
     internal bool Holds(Instant at) => Status is WorkStatus.Ready or WorkStatus.Leased || (DedupeFor is { } duration && duration > NodaTime.Duration.Zero && at - UpdatedAt < duration);
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public abstract partial class SqlInterpreter {
-
-    // --- [QUEUES]
-
     protected internal override Fin<Execution<WriteOutcome<WorkId>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
         Option<NodaTime.Duration> delay, Option<Dedupe> dedupe)
         => Session(SqlAccess.Write, (db, at) =>
@@ -176,8 +171,6 @@ public abstract partial class SqlInterpreter {
                 row.VisibleAt,
                 row.UpdatedAt,
                 Optional(row.Detail))).Strict()));
-
-    // --- [WORK]
 
     private IO<WorkId[]> PickWork(IQueryable<WorkRow> scoped, IQueryable<WorkRow> eligible, Instant at, int count, Option<string> partition, Option<int> maxActive) {
         IQueryable<WorkRow> active = scoped.Where(row => row.Status == WorkStatus.Leased && row.VisibleAt > at);

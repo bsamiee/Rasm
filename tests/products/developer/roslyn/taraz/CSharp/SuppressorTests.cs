@@ -7,6 +7,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class SuppressorTests : CSharpRuleTest<NestedUnionCaseSuppressor> {
     private static readonly ImmutableArray<DiagnosticAnalyzer> s_design = [.. MetadataReferences.Analyzers.Where(static analyzer =>
         analyzer.SupportedDiagnostics.Any(static rule => rule.Id is "CA1000" or "CA1033" or "CA1034"))];

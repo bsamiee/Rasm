@@ -10,7 +10,7 @@ using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Engines;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record RealtimeDefinition(string Product, TimeProvider Clock) {
     public bool OpenGl { get; init; }

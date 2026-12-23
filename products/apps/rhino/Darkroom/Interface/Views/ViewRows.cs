@@ -29,9 +29,11 @@ using Rhino;
 
 namespace Darkroom.Interface.Views;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class ViewRows {
 
-    // --- [VIEWS]
+    // --- [ENTRIES]
 
     private static readonly Field<DarkroomState, Option<Key>> s_chosen = new(
         Property.Of(static (DarkroomState room) => room.View.Entry)
@@ -170,6 +172,27 @@ internal static class ViewRows {
 
     internal static IO<Unit> Edited(RhinoDoc doc, string commit, Func<RenderQueue, Fin<RenderQueue>> change) => RenderQueue.Of(doc).Write(new Commit<RenderQueue>(commit, change));
 
+    internal static CollectionView<QueuedRender> Listed(Form<DarkroomState> form, Items<DarkroomState, QueuedRender> rows,
+        Func<QueuedRender, Item<QueuedRender>> face, Arrangement.List layout, Option<Guid> selected, Func<QueuedRender, IO<Unit>> select, Option<Func<QueuedRender, IO<Unit>>> open = default) {
+        Bound<Seq<QueuedRender>> values = rows.Member.In(form.State);
+        return new CollectionView<QueuedRender>(values, face, static entry => DarkroomInterface.KeyOf(entry.Id)) {
+            Arrangement = layout,
+            Find = form.Filter, Pictures = form.Pictures, Hover = form.State.Hovered,
+            Ordered = rows.Ordered, Removable = rows.Removable,
+            Activated = open || Some(select),
+            Renamed = from room in form.State.Targets.Head
+                      from edit in rows.Renamed
+                      select par(edit, room),
+        }.WithSelection(selected.Map(DarkroomInterface.KeyOf), select);
+    }
+
+    internal static Option<Guid> EntryId(Key key)
+        => (key is Key.Path path ? path.Segments.Head : Some(key)).Bind(static segment => DarkroomInterface.IdOf(segment).ToOption());
+
+    internal static string Clock(Instant instant) => DarkroomWords.FormatClock(instant, DarkroomPlugIn.Zone, LocalText.Culture);
+
+    internal static string Span(NodaTime.Duration duration) => DarkroomWords.FormatSpan(duration, LocalText.Culture);
+
     // --- [ADDITION]
 
     internal static IO<Unit> Added(DarkroomState room)
@@ -247,6 +270,8 @@ internal static class ViewRows {
         where T : notnull
         => DarkroomPanel.Asked(room.Document, PanelLayout.Choices(message, initial, options, face), accepted);
 
+    // --- [NAVIGATION]
+
     internal static IO<Unit> Stand(DarkroomState room, QueuedRender entry, Option<int> frame = default, bool showViewport = false)
         => CameraNavigation.Navigate(room.Document,
             from state in DarkroomState.ViewOf(room.Document).Read
@@ -309,22 +334,7 @@ internal static class ViewRows {
     private static int Moment(DarkroomView view, QueuedRender entry, Option<int> frame)
         => int.Clamp((frame || view.Entry.Filter(id => id == entry.Id).Map(_ => view.Moment)).IfNone(0), 0, int.Max(0, entry.Frames - 1));
 
-    internal static CollectionView<QueuedRender> Listed(Form<DarkroomState> form, Items<DarkroomState, QueuedRender> rows,
-        Func<QueuedRender, Item<QueuedRender>> face, Arrangement.List layout, Option<Guid> selected, Func<QueuedRender, IO<Unit>> select, Option<Func<QueuedRender, IO<Unit>>> open = default) {
-        Bound<Seq<QueuedRender>> values = rows.Member.In(form.State);
-        return new CollectionView<QueuedRender>(values, face, static entry => DarkroomInterface.KeyOf(entry.Id)) {
-            Arrangement = layout,
-            Find = form.Filter, Pictures = form.Pictures, Hover = form.State.Hovered,
-            Ordered = rows.Ordered, Removable = rows.Removable,
-            Activated = open || Some(select),
-            Renamed = from room in form.State.Targets.Head
-                      from edit in rows.Renamed
-                      select par(edit, room),
-        }.WithSelection(selected.Map(DarkroomInterface.KeyOf), select);
-    }
-
-    internal static Option<Guid> EntryId(Key key)
-        => (key is Key.Path path ? path.Segments.Head : Some(key)).Bind(static segment => DarkroomInterface.IdOf(segment).ToOption());
+    // --- [PICTURES]
 
     internal static ItemPicture.Live Picture(DarkroomState room, QueuedRender entry)
         => new((room.Stack, room.Looks, room.View.Preview, entry, room.Run.TakeOf(entry.Id),
@@ -332,10 +342,6 @@ internal static class ViewRows {
             Revision: room.Picture.SourceId == entry.Id ? room.Picture.Revision : 0L, Kept: KeptFrames.Revision(entry.Id)),
             size => RenderPicture.Entry(PictureCache.Of(room.Document), room, entry,
                 room.View.Preview.Filter(static preview => preview is not PicturePreview.Layer).Map(preview => preview.Applied(room.Stack)), size));
-
-    internal static string Clock(Instant instant) => DarkroomWords.FormatClock(instant, DarkroomPlugIn.Zone, LocalText.Culture);
-
-    internal static string Span(NodaTime.Duration duration) => DarkroomWords.FormatSpan(duration, LocalText.Culture);
 
     internal static IO<Option<KeptGeneration>> Printed(DarkroomState room, Guid entry, int moment)
         => room.Run.Work.IsNone ? KeptFrames.At(entry, moment) : IO.pure(room.Run.Generation(entry, moment));

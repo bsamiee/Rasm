@@ -2,6 +2,8 @@ using System.Buffers;
 
 namespace Rasm.Testing;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed class TemporaryFolder(string? prefix = null) : IDisposable {
     private static readonly SearchValues<char> s_reserved = SearchValues.Create([.. """*/:<"?>\|""", .. Enumerable.Sequence('\u0000', '\u001F', '\u0001')]);
     private readonly Lock _gate = new();

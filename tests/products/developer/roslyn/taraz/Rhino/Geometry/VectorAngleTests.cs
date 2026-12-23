@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Geometry;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class VectorAngleTests : CodeFixVerifier<VectorAngleRule, RhinoCodeFix, CSharpCodeFixTest<VectorAngleRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task TheShortcutMustUnitizeCopiesInOrderAndKeepTheFailureSentinel()

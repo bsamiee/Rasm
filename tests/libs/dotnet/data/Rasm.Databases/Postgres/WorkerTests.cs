@@ -10,6 +10,8 @@ using Xunit;
 
 namespace Rasm.Databases.Tests.Postgres;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Collection<PostgresFixture>]
 public sealed class WorkerTests(PostgresCluster cluster) {
     private static readonly StoreCodec<int> s_number = new StoreCodec<int>.MsgPack();

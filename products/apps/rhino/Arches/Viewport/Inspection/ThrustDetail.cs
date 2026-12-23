@@ -11,6 +11,8 @@ using Rhino.Geometry.Intersect;
 
 namespace Arches.Viewport.Inspection;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class ThrustDetail {
     internal static Seq<DetailMark> At(Arch arch, Func<Complex, Point2d> face, Joint bed, string label, double radius,
         ColorBinding paper, Option<(Standing Solution, Standing.Bed Bed)> selected = default) {

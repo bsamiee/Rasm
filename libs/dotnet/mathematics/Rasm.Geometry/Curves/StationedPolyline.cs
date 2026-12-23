@@ -4,14 +4,14 @@ using NetTopologySuite.Simplify;
 
 namespace Rasm.Geometry.Curves;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record StationedPolyline {
-    private StationedPolyline(Seq<Complex> vertices, Seq<double> stations) => (Vertices, Stations) = (vertices, stations);
-
     public Seq<Complex> Vertices { get; }
 
     public Seq<double> Stations { get; }
+
+    private StationedPolyline(Seq<Complex> vertices, Seq<double> stations) => (Vertices, Stations) = (vertices, stations);
 
     public double Length => Stations[^1];
 

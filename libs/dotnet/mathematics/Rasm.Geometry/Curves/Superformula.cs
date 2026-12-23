@@ -3,15 +3,16 @@ using MathNet.Numerics;
 
 namespace Rasm.Geometry.Curves;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed partial record AnalyticCurve {
     public sealed record Superformula : AnalyticCurve {
-        private Superformula((int, int) symmetry, (double, double, double) exponents, (double, double) radii, Seq<double> joins) : base(joins)
-            => (Symmetry, Exponents, Radii) = (symmetry, exponents, radii);
         public (int Numerator, int Denominator) Symmetry { get; }
         public (double N1, double N2, double N3) Exponents { get; }
         public (double A, double B) Radii { get; }
+
+        private Superformula((int, int) symmetry, (double, double, double) exponents, (double, double) radii, Seq<double> joins) : base(joins)
+            => (Symmetry, Exponents, Radii) = (symmetry, exponents, radii);
 
         public override Vector3D<double> At(double t) {
             (double x, double y) = Polar(t);

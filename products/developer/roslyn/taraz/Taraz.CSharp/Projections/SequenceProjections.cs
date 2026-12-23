@@ -5,6 +5,8 @@ using Taraz.CSharp.LanguageExt;
 
 namespace Taraz.CSharp.Projections;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 public sealed partial class IntermediateValueRule {
     private static AnalyzerAction.MemberReference? Partitions(CompilationStart host) {
         if (host.Type("T:QuikGraph.Collections.ForestDisjointSet`1") is null) return null;

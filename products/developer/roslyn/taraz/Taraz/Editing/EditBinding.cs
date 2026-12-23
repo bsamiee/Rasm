@@ -7,65 +7,9 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace Taraz;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edits, CancellationToken token) {
-    private readonly Dictionary<SyntaxTree, SemanticModel> _models = new() { [model.SyntaxTree] = model };
-
-    private readonly Dictionary<SyntaxNode, int> _depths = [];
-
-    private ImmutableArray<EditedTree> Trees
-        => field.IsDefault ? field = [.. edits.GroupBy(static edit => edit.Target.SourceTree!, (source, group) => new EditedTree(source, group, token))] : field;
-
-    private Compilation Changed => field ??= Trees.Aggregate(model.Compilation, static (compilation, tree) => compilation.ReplaceSyntaxTree(tree.Source, tree.Edited));
-
-    private SemanticModel ModelOf(SyntaxTree tree)
-        => _models.TryGetValue(tree, out SemanticModel? existing) ? existing
-            : _models[tree] = (model.Compilation.ContainsSyntaxTree(tree) ? model.Compilation : Changed).GetSemanticModel(tree);
-
-    private int DepthOf(SyntaxNode node)
-        => node.FirstAncestorOrSelf<MemberDeclarationSyntax>() is not { } member ? 0
-            : _depths.TryGetValue(member, out int depth) ? depth : _depths[member] = Depth.Of(member);
-
-    private Location? Origin(Location site)
-        => Trees.FirstOrDefault(tree => tree.Edited == site.SourceTree) is { } tree ? tree.Origin(site.SourceSpan.Start) : site;
-
-    internal bool PreservesMeaning {
-        get {
-            if (edits.IsEmpty || TextChanges.HasOverlap(edits) || edits.Any(RemovesTrivia)) return false;
-
-            ImmutableArray<Site> sites = [
-                .. Trees.SelectMany(tree => tree.Placements.Select(placement => Site.Of(this, tree, placement.Item, placement.Span))).OfType<Site>(),
-            ];
-            return sites.Length == edits.Length && sites.Aggregate(default(SyntaxCost), static (sum, site) => sum + site.CostAfter)
-                .IsWithin(sites.Aggregate(default(SyntaxCost), static (sum, site) => sum + site.CostBefore))
-                && sites.All(static site => site.KeepsMeaning)
-                && sites.GroupBy(static site => site.Scope.SyntaxTree).All(group => KeepsDiagnostics(group.Key, group));
-        }
-    }
-
-    private bool KeepsDiagnostics(SyntaxTree edited, IEnumerable<Site> sites) {
-        SemanticModel after = ModelOf(edited);
-        Dictionary<SyntaxTree, ILookup<(string Id, int Start, DiagnosticSeverity Severity), Diagnostic>> original = [];
-
-        return (from scope in sites.GroupBy(static site => site.Scope.Span)
-                let compareWarnings = scope.Any(static site => site.LosesNullState)
-                from diagnostic in after.GetDiagnostics(scope.Key, token)
-                where diagnostic.Severity is DiagnosticSeverity.Error || (compareWarnings && diagnostic.Severity is DiagnosticSeverity.Warning)
-                select diagnostic).All(diagnostic => Origin(diagnostic.Location) is { SourceTree: { } tree } origin
-                    && (original.TryGetValue(tree, out ILookup<(string Id, int Start, DiagnosticSeverity Severity), Diagnostic>? diagnostics) ? diagnostics
-                        : original[tree] = ModelOf(tree).GetDiagnostics(cancellationToken: token)
-                            .ToLookup(static entry => (entry.Id, entry.Location.SourceSpan.Start, entry.Severity)))
-                        .Contains((diagnostic.Id, origin.SourceSpan.Start, diagnostic.Severity)));
-    }
-
-    private bool RemovesTrivia(Edit edit)
-        => edit.Target.SourceTree!.GetRoot(token).DescendantTrivia(edit.Target.SourceSpan).Any(trivia =>
-            trivia.Kind() is not (SyntaxKind.WhitespaceTrivia or SyntaxKind.EndOfLineTrivia) && edit.Target.SourceSpan.OverlapsWith(trivia.Span)
-            && !edits.OfType<Edit.Replacement>().Any(other => other.Operands.Any(operand => operand.SourceTree == edit.Target.SourceTree && operand.SourceSpan.Contains(trivia.Span))));
-
-    // --- [POSITIONS]
-
     private sealed class EditedTree(SyntaxTree source, IEnumerable<Edit> edits, CancellationToken token) {
         private readonly ImmutableArray<(Edit Edit, TextChange Change)> _changes = [
             .. edits.OrderBy(static edit => edit.Target.SourceSpan).Select(edit => (edit, TextChanges.Render(edit, token))),
@@ -105,8 +49,6 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
 
     }
 
-    // --- [COST]
-
     private readonly record struct SyntaxCost(int Lines, int Casts, int Parentheses, int TypeArguments, int Declarations, int Types, int Nesting) {
         internal static SyntaxCost Of(SyntaxNode node, SemanticModel model, CancellationToken token, Func<ITypeSymbol, bool>? exempt = null) {
             FileLinePositionSpan lines = node.SyntaxTree.GetLineSpan(node.Span, token);
@@ -133,8 +75,6 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
             => Lines <= limit.Lines && Casts <= limit.Casts && Parentheses <= limit.Parentheses && TypeArguments <= limit.TypeArguments
                 && Declarations <= limit.Declarations && Types <= limit.Types && Nesting <= Math.Max(Depth.Limit, limit.Nesting);
     }
-
-    // --- [BINDING]
 
     private sealed class Site(EditBinding binding, EditedTree tree, Edit edit, ImmutableArray<(SyntaxNode Before, SyntaxNode After)> path) {
         private SemanticModel Model => binding.ModelOf(tree.Source);
@@ -284,4 +224,58 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
         private static ExpressionSyntax? FirstExpression(SyntaxNode node)
             => node.DescendantNodesAndSelf().TakeWhile(descendant => descendant.Span == node.Span).OfType<ExpressionSyntax>().FirstOrDefault();
     }
+
+    private readonly Dictionary<SyntaxTree, SemanticModel> _models = new() { [model.SyntaxTree] = model };
+
+    private readonly Dictionary<SyntaxNode, int> _depths = [];
+
+    private ImmutableArray<EditedTree> Trees
+        => field.IsDefault ? field = [.. edits.GroupBy(static edit => edit.Target.SourceTree!, (source, group) => new EditedTree(source, group, token))] : field;
+
+    private Compilation Changed => field ??= Trees.Aggregate(model.Compilation, static (compilation, tree) => compilation.ReplaceSyntaxTree(tree.Source, tree.Edited));
+
+    private SemanticModel ModelOf(SyntaxTree tree)
+        => _models.TryGetValue(tree, out SemanticModel? existing) ? existing
+            : _models[tree] = (model.Compilation.ContainsSyntaxTree(tree) ? model.Compilation : Changed).GetSemanticModel(tree);
+
+    private int DepthOf(SyntaxNode node)
+        => node.FirstAncestorOrSelf<MemberDeclarationSyntax>() is not { } member ? 0
+            : _depths.TryGetValue(member, out int depth) ? depth : _depths[member] = Depth.Of(member);
+
+    private Location? Origin(Location site)
+        => Trees.FirstOrDefault(tree => tree.Edited == site.SourceTree) is { } tree ? tree.Origin(site.SourceSpan.Start) : site;
+
+    internal bool PreservesMeaning {
+        get {
+            if (edits.IsEmpty || TextChanges.HasOverlap(edits) || edits.Any(RemovesTrivia)) return false;
+
+            ImmutableArray<Site> sites = [
+                .. Trees.SelectMany(tree => tree.Placements.Select(placement => Site.Of(this, tree, placement.Item, placement.Span))).OfType<Site>(),
+            ];
+            return sites.Length == edits.Length && sites.Aggregate(default(SyntaxCost), static (sum, site) => sum + site.CostAfter)
+                .IsWithin(sites.Aggregate(default(SyntaxCost), static (sum, site) => sum + site.CostBefore))
+                && sites.All(static site => site.KeepsMeaning)
+                && sites.GroupBy(static site => site.Scope.SyntaxTree).All(group => KeepsDiagnostics(group.Key, group));
+        }
+    }
+
+    private bool KeepsDiagnostics(SyntaxTree edited, IEnumerable<Site> sites) {
+        SemanticModel after = ModelOf(edited);
+        Dictionary<SyntaxTree, ILookup<(string Id, int Start, DiagnosticSeverity Severity), Diagnostic>> original = [];
+
+        return (from scope in sites.GroupBy(static site => site.Scope.Span)
+                let compareWarnings = scope.Any(static site => site.LosesNullState)
+                from diagnostic in after.GetDiagnostics(scope.Key, token)
+                where diagnostic.Severity is DiagnosticSeverity.Error || (compareWarnings && diagnostic.Severity is DiagnosticSeverity.Warning)
+                select diagnostic).All(diagnostic => Origin(diagnostic.Location) is { SourceTree: { } tree } origin
+                    && (original.TryGetValue(tree, out ILookup<(string Id, int Start, DiagnosticSeverity Severity), Diagnostic>? diagnostics) ? diagnostics
+                        : original[tree] = ModelOf(tree).GetDiagnostics(cancellationToken: token)
+                            .ToLookup(static entry => (entry.Id, entry.Location.SourceSpan.Start, entry.Severity)))
+                        .Contains((diagnostic.Id, origin.SourceSpan.Start, diagnostic.Severity)));
+    }
+
+    private bool RemovesTrivia(Edit edit)
+        => edit.Target.SourceTree!.GetRoot(token).DescendantTrivia(edit.Target.SourceSpan).Any(trivia =>
+            trivia.Kind() is not (SyntaxKind.WhitespaceTrivia or SyntaxKind.EndOfLineTrivia) && edit.Target.SourceSpan.OverlapsWith(trivia.Span)
+            && !edits.OfType<Edit.Replacement>().Any(other => other.Operands.Any(operand => operand.SourceTree == edit.Target.SourceTree && operand.SourceSpan.Contains(trivia.Span))));
 }

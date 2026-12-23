@@ -5,12 +5,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Files;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ArchivesTests(Fixtures fixtures) {
-
-    // --- [PUBLICATION]
-
     [Fact]
     public async Task ARefusedArchiveEditLeavesTheOriginalBytesAndNoStagedSibling() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
@@ -28,8 +25,6 @@ public sealed class ArchivesTests(Fixtures fixtures) {
         Assert.Equal(before, await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken));
     }
 
-    // --- [ATTACHMENTS]
-
     [Fact]
     public async Task ExtractionRefusesCollidingBasenamesBeforePublishingEitherAttachment() {
         FilePath first = FilePath.From(await fixtures.PathAsync("Sheet.bin")).ThrowIfFail();
@@ -44,8 +39,6 @@ public sealed class ArchivesTests(Fixtures fixtures) {
         await Expect.FailReasonAsync(Archives.Extract(model, FolderPath.From(folder.FullName).ThrowIfFail()), RhinoReason.Repeated);
         Assert.Empty(folder.EnumerateFileSystemInfos());
     }
-
-    // --- [BUFFERS]
 
     [Fact]
     public async Task ABufferedSliceReadsItsOwnArchiveEvenWhenTheArrayBeginsWithAnother() {

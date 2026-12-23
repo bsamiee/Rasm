@@ -16,12 +16,10 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Controls.Collections;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed partial record CollectionView<T> where T : notnull {
     private static readonly Key s_caption = new Key.Named(nameof(StyleRole.OverlayCaption));
-
-    // --- [TILES]
 
     private View Captioned(Snapshot<T> held, Item<T> face, View caption)
         => (from rename in Renamed
@@ -213,8 +211,6 @@ public sealed partial record CollectionView<T> where T : notnull {
             };
         }
     }
-
-    // --- [CARDS]
 
     internal static View Card(Item<T> face, Snapshot<T> held, Seq<View> body, Option<Shortcut> shortcut,
         Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures, Option<View> caption, Option<Look> overlay = default, UnitPoint? alignment = null,

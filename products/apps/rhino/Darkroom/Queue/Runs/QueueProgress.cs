@@ -9,6 +9,8 @@ using Rasm.Storage.Serialization;
 
 namespace Darkroom.Queue.Runs;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record QueueProgress(Instant Started, BatchProgress Batch) {
     public Option<Guid> Rendering { get; init; }
     public Option<SequenceNumber> Position { get; init; }

@@ -19,11 +19,15 @@ using Rhino;
 
 namespace Darkroom.Interface.Cameras;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record CameraPlayback(Guid Entry, CameraTrack Track) {
     internal Atom<int> Presented { get; } = Atom(-1);
 
     internal Option<CameraView> Camera => Presented.Value is >= 0 and var frame ? Track.Frame(frame).ToOption() : None;
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class CameraNavigation {
     private sealed class Visit : IDisposable {

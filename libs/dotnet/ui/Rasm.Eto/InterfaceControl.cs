@@ -27,14 +27,12 @@ internal interface IPaneHostHandler {
     public PaneHost Made(TimeProvider clock, Func<Key, Option<AccessibilityNode>, IO<Control>> native, Option<Func<KeyGuardContext, bool>> interceptsKey);
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed record PaneHost {
-    public static ActivitySource Activities { get; } = new(typeof(PaneHost).Namespace ?? nameof(PaneHost), typeof(PaneHost).Assembly.GetName().Version?.ToString());
-
     public sealed record AppKit(AppKitPaneHost Host) : PaneHost;
 
     public sealed record Raster(RasterPaneHost Host) : PaneHost;
+
+    public static ActivitySource Activities { get; } = new(typeof(PaneHost).Namespace ?? nameof(PaneHost), typeof(PaneHost).Assembly.GetName().Version?.ToString());
 
     public IPaneHost Hosted => this switch { AppKit appKit => appKit.Host, Raster raster => raster.Host };
 
@@ -128,12 +126,7 @@ public closed record PaneHost {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class InterfaceControl : Panel {
-
-    // --- [STATE]
-
     private readonly TimeProvider _clock;
     private readonly Lock _sessionGate = new();
     private readonly CancellationTokenSource _stopping = new();
@@ -159,8 +152,6 @@ public sealed class InterfaceControl : Panel {
     public Func<Key, Accessible, IO<Control>> Native { get; init; } = static (_, _) => IO.lift<Control>(static () => new Panel());
 
     public PaneHost Host { get; }
-
-    // --- [SESSIONS]
 
     public IO<InterfaceSession<TState>> Show<TState>(Store<TState> store, StateSource<SessionLayout> layout, Interface<TState> declared) where TState : notnull
         => IO.liftVAsync(environment => ShowAsync(declared.Open(Host.Hosted, store, layout, _clock), environment))
@@ -218,8 +209,6 @@ public sealed class InterfaceControl : Panel {
             Host.Hosted.Dispose();
         }
     }
-
-    // --- [RELEASE]
 
     protected override void Dispose(bool disposing) {
         if (!disposing) {

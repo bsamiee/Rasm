@@ -17,7 +17,7 @@ using Rasm.Metal.Frames;
 
 namespace Rasm.Metal.Pipelines;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MaterialPlanes<T>(T BaseColor, T Properties, T Direction, T Features) {
     public Option<T> Coating { get; init; }
@@ -86,15 +86,15 @@ public sealed class MaterialPattern {
     private readonly bool _requiresSource;
     private readonly bool _glazed;
 
-    private MaterialPattern(KernelDispatch dispatch, (float Planar, float Projected) scale, bool source, bool glazed, float clearCoat, MaterialOptics optics)
-        => (_dispatch, _scale, _requiresSource, _glazed, ClearCoat, Optics) = (dispatch, scale, source, glazed, clearCoat, optics);
-
     public float ClearCoat { get; }
     public MaterialOptics Optics { get; }
 
-    public MaterialPattern WithStudio(shader_finish_studio studio) => new(_dispatch, _scale, _requiresSource, _glazed, ClearCoat, Optics.WithStudio(studio));
+    private MaterialPattern(KernelDispatch dispatch, (float Planar, float Projected) scale, bool source, bool glazed, float clearCoat, MaterialOptics optics)
+        => (_dispatch, _scale, _requiresSource, _glazed, ClearCoat, Optics) = (dispatch, scale, source, glazed, clearCoat, optics);
 
     // --- [PATTERNS]
+
+    public MaterialPattern WithStudio(shader_finish_studio studio) => new(_dispatch, _scale, _requiresSource, _glazed, ClearCoat, Optics.WithStudio(studio));
 
     public static Fin<MaterialPattern> Paper(shader_paper pattern, params ReadOnlySpan<shader_paper_fold> folds)
         => Packed(pattern with { folds = (uint)folds.Length }, pattern.finish, Positive(pattern.scale) && Positive(pattern.laid),
@@ -367,6 +367,8 @@ public sealed class MaterialPattern {
             magnitude > 0f ? Some(Vector2.Normalize(axis)) : None);
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 file static class MaterialMaster {
     private static readonly Seq<(string Name, ExrChannels Layout, bool Required)> s_layers = [

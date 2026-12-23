@@ -15,7 +15,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Host;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class HostTests(Fixtures fixtures) {
     [Fact]

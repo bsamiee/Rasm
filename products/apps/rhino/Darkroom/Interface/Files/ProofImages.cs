@@ -26,6 +26,8 @@ using System.Numerics;
 
 namespace Darkroom.Interface.Files;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class ProofImages {
     private static readonly ColorEncoding s_linear = ColorEncoding.Srgb with { Transfer = new Transfer.Linear() };
     private static readonly DisplayMapping.Coordinates s_coordinates = new(Some((Vector3.Zero, Vector3.One))) { UseAlpha = true };

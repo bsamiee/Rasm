@@ -12,26 +12,17 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Pixels;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record LevelRange(float Low, float High);
 
 public closed record Scope {
-    private Scope(int planes) => Planes = planes;
-
-    public int Planes { get; }
-
     public closed record Histogram : Scope {
-        private Histogram(int bins, Gamut working) : base(planes: 4) => (Bins, Working) = (bins, working);
-
-        public int Bins { get; }
-        public Gamut Working { get; }
-
         public sealed record Highlights : Histogram {
-            internal Highlights(int binsPerStop, int topStop, Gamut working) : base(binsPerStop * (topStop + 1) + 1, working) => (BinsPerStop, TopStop) = (binsPerStop, topStop);
-
             public int BinsPerStop { get; }
             public int TopStop { get; }
+
+            internal Highlights(int binsPerStop, int topStop, Gamut working) : base(binsPerStop * (topStop + 1) + 1, working) => (BinsPerStop, TopStop) = (binsPerStop, topStop);
 
             public override Seq<float> Ticks => toSeq(Range(1, 4)).Map(static quarter => quarter / 4f) + toSeq(Range(1, TopStop)).Map(static stop => float.Exp2(stop));
 
@@ -39,9 +30,9 @@ public closed record Scope {
         }
 
         public sealed record Exposure : Histogram {
-            internal Exposure(int bins, LevelRange stops, Gamut working) : base(bins, working) => Stops = stops;
-
             public LevelRange Stops { get; }
+
+            internal Exposure(int bins, LevelRange stops, Gamut working) : base(bins, working) => Stops = stops;
 
             public override Seq<float> Ticks {
                 get {
@@ -53,6 +44,13 @@ public closed record Scope {
             public override float LowerBound(int bin) => RelativeLight(double.Lerp(Stops.Low, Stops.High, (double)bin / Bins));
         }
 
+        public int Bins { get; }
+        public Gamut Working { get; }
+
+        public abstract Seq<float> Ticks { get; }
+
+        private Histogram(int bins, Gamut working) : base(planes: 4) => (Bins, Working) = (bins, working);
+
         [MethodShape]
         public static Fin<Histogram> Validated(int binsPerStop, int topStop, Gamut working)
             => Fault.Unless(binsPerStop >= 1 && topStop >= 0 && binsPerStop * ((long)topStop + 1) + 1 <= System.Array.MaxLength, ImagingReason.Range, (binsPerStop, topStop))
@@ -63,8 +61,6 @@ public closed record Scope {
                     low < high && float.IsNormal(RelativeLight(low)) && float.IsFinite(RelativeLight(high)) && float.IsFinite(bins / (high - low)),
                     ImagingReason.Range, (low, high))
                 .Map<Histogram>(_ => new Exposure(extent.Width, new LevelRange(low, high), working)));
-
-        public abstract Seq<float> Ticks { get; }
 
         public abstract float LowerBound(int bin);
 
@@ -81,23 +77,23 @@ public closed record Scope {
     }
 
     public closed record Grid : Scope {
-        private protected Grid(PixelExtent plot, int planes) : base(planes) => Plot = plot;
-
         public PixelExtent Plot { get; init; }
+
+        private protected Grid(PixelExtent plot, int planes) : base(planes) => Plot = plot;
     }
 
     public sealed record Waveform(PixelExtent Plot, Gamut Working) : Grid(Plot, planes: 4);
 
     public sealed record Vectorscope : Grid {
-        private Vectorscope(PixelExtent plot, YbrConfiguration ybr, float magnification) : base(plot, planes: 1) {
-            Configuration signal = new(ybrConfig: ybr);
-            (Ybr, Magnification, ToYpbpr) = (ybr, magnification, Gamut.Columns(signal, ColourSpace.Rgb, signal, ColourSpace.Ypbpr));
-        }
-
         public YbrConfiguration Ybr { get; }
         public float Magnification { get; }
 
         public Matrix4x4 ToYpbpr { get; }
+
+        private Vectorscope(PixelExtent plot, YbrConfiguration ybr, float magnification) : base(plot, planes: 1) {
+            Configuration signal = new(ybrConfig: ybr);
+            (Ybr, Magnification, ToYpbpr) = (ybr, magnification, Gamut.Columns(signal, ColourSpace.Rgb, signal, ColourSpace.Ypbpr));
+        }
 
         public float Reach => 0.5f / Magnification;
 
@@ -107,6 +103,10 @@ public closed record Scope {
     }
 
     public sealed record Chromaticity(PixelExtent Plot, ColorEncoding Signal) : Grid(Plot, planes: 1);
+
+    public int Planes { get; }
+
+    private Scope(int planes) => Planes = planes;
 }
 
 public closed record ChromaticWeight {

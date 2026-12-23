@@ -14,7 +14,7 @@ using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.Blocks;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record LinkedModel {
     public sealed record Opened(uint Document) : LinkedModel;
@@ -47,13 +47,6 @@ public closed record LinkRepair {
 }
 
 public sealed record DefinitionLink : IEdge<LinkedModel> {
-
-    // --- [VALUES]
-
-    internal DefinitionLink(LinkedModel source, LinkedModel target, InstanceDefinitionGeometry definition)
-        => (Source, Target, Definition, Name, UnitSystem, Status) = (source, target, definition.Id, definition.Name, definition.UnitSystem,
-            Optional(definition as InstanceDefinition).Map(static row => row.ArchiveFileStatus));
-
     public LinkedModel Source { get; }
 
     public LinkedModel Target { get; }
@@ -65,6 +58,10 @@ public sealed record DefinitionLink : IEdge<LinkedModel> {
     public UnitSystem UnitSystem { get; }
 
     public Option<InstanceDefinitionArchiveFileStatus> Status { get; }
+
+    internal DefinitionLink(LinkedModel source, LinkedModel target, InstanceDefinitionGeometry definition)
+        => (Source, Target, Definition, Name, UnitSystem, Status) = (source, target, definition.Id, definition.Name, definition.UnitSystem,
+            Optional(definition as InstanceDefinition).Map(static row => row.ArchiveFileStatus));
 
     public bool Outdated => Status.Exists(static status => status.Outdated);
 }

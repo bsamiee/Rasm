@@ -22,6 +22,16 @@ public enum FileWriteMode {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static partial class FilePublication {
+    public static IO<Option<T>> Read<T>(FilePath path, StoreCodec<T> codec)
+        => Answered(path, (use(() => new FileStream(path, new FileStreamOptions {
+            Mode = FileMode.Open,
+            Access = FileAccess.Read,
+            Share = FileShare.Read,
+            Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
+        })).Map(Some)
+                | @catch(Missing, static _ => IO.pure(Option<FileStream>.None)))
+            .Bind(found => found.TraverseM(stream => codec.Read(stream)).As())
+            .Bracket());
 
     // --- [WRITES]
 
@@ -131,19 +141,6 @@ public static partial class FilePublication {
     private static IO<Unit> Completed(Seq<IO<Unit>> steps)
         => steps.Map<K<IO, Unit>>(static step => step).PartitionFallible().As()
             .Bind(static result => result.Fails.IsEmpty ? IO.pure(unit) : IO.fail<Unit>(Error.Many(result.Fails)));
-
-    // --- [READS]
-
-    public static IO<Option<T>> Read<T>(FilePath path, StoreCodec<T> codec)
-        => Answered(path, (use(() => new FileStream(path, new FileStreamOptions {
-            Mode = FileMode.Open,
-            Access = FileAccess.Read,
-            Share = FileShare.Read,
-            Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
-        })).Map(Some)
-                | @catch(Missing, static _ => IO.pure(Option<FileStream>.None)))
-            .Bind(found => found.TraverseM(stream => codec.Read(stream)).As())
-            .Bracket());
 
     // --- [STAGING]
 

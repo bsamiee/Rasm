@@ -4,7 +4,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Editing;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Step<T>(Func<T, IO<T>> Run, object Subject) where T : class {
     public Option<Func<T, bool>> Holds { get; init; }
@@ -13,10 +13,9 @@ public sealed record Step<T>(Func<T, IO<T>> Run, object Subject) where T : class
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static unsafe class Step {
-
     private static readonly Option<Func<int, bool>> s_nonNegative = Some<Func<int, bool>>(static index => index >= 0);
 
-    // --- [STEPS]
+    // --- [CONSTRUCTION]
 
     public static Step<T> Of<T>(Func<T, bool> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
         => Write<T>(target => Calls.Accepted(() => call(target), member, line), member, line);

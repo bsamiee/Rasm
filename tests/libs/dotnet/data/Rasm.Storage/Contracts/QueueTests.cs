@@ -8,6 +8,8 @@ using Xunit;
 
 namespace Rasm.Storage.Tests.Contracts;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public abstract class QueueTests {
     protected static StoreCodec<int> Number { get; } = new StoreCodec<int>.MsgPack();
     protected static NodaTime.Duration Minute { get; } = NodaTime.Duration.FromMinutes(1);

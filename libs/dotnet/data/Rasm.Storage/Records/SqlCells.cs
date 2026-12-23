@@ -9,14 +9,12 @@ using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage.Records;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record CellRow<TCell>(string Scope, string Key, Revision Revision, int? SchemaVersion, CodecKind Codec, string? Json, byte[]? Bytes, Instant UpdatedAt,
     Instant? ExpiresAt) {
     internal EncodedBytes Content => CellSql.Decode(Codec, Json, Bytes);
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 public abstract partial class SqlInterpreter {
     private static readonly UTF8Encoding s_json = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);

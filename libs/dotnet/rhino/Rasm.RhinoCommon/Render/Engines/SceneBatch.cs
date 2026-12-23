@@ -12,8 +12,6 @@ public closed record SceneChange<T> where T : notnull {
     public sealed record Deleted : SceneChange<T>;
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record SceneBatch {
     public static SceneBatch Unchanged { get; } = new();
     public Option<ViewportInfo> View { get; init; }

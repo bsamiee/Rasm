@@ -4,6 +4,8 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.Declarations;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ValueFactoryOverloadRule() : CompilationStartAnalyzer(Descriptors.ValueFactoryOverload) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)

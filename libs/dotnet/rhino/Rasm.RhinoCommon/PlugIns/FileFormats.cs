@@ -14,7 +14,7 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.PlugIns;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record FileOptionsDialog(nint ParentWindowHandle, string Description, FileExtension Extension);
 
@@ -53,8 +53,6 @@ public sealed record FileDefinition<TOptions> where TOptions : class {
     public required PlugInDefinition PlugIn { get; init; }
     public required IterableNE<FileFormat<TOptions>> Formats { get; init; }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 file sealed class FileTypes<TOptions>(PlugInBody body, Seq<FileFormat<TOptions>> formats) where TOptions : class {
     internal PlugInBody PlugIn { get; } = body;

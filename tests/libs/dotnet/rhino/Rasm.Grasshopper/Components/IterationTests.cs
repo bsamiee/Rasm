@@ -11,6 +11,8 @@ using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Components;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 internal sealed class SharedItem : IDefined<ObjectDefinition> {
     static ObjectDefinition IDefined<ObjectDefinition>.Definition { get; } = new ComponentDefinition(
         new(0x2995d932, 0xfd55, 0x462e, 0x88, 0x59, 0xb8, 0xbc, 0x51, 0xc0, 0xab, 0x31),
@@ -37,6 +39,8 @@ internal sealed class Stations : IDefined<ObjectDefinition> {
         static (int station, Once<Tree<int>> scale, Once<Tree<int>> offset) =>
             station * scale.Value.NonNullItems.Sum() + offset.Value.NonNullItems.Sum());
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class IterationTests {

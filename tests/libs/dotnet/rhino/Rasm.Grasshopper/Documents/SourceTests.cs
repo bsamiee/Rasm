@@ -17,8 +17,13 @@ using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Documents;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class SourceTests(Fixtures fixtures) {
+
+    // --- [STARTUP]
+
     [Fact]
     public Task StartupReportsUnloadedPluginsAndEveryManagedFailureWithItsCause()
         => RhinoHost.RunAsync(IO.lift(static () => {
@@ -82,6 +87,8 @@ public sealed class SourceTests(Fixtures fixtures) {
                     damaged.Map(static fault => fault.Subject));
             })
             select unit);
+
+    // --- [DOCUMENTS]
 
     [Fact]
     public async Task ACopyContainsTheUnsavedEditWithoutMovingTheOriginalOrClosingABorrowedDocument() {

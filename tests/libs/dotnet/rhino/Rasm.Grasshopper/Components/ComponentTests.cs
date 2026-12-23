@@ -17,6 +17,8 @@ using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Components;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 internal sealed class Subtraction : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0x6e32c3f3, 0x7f19, 0x578a, 0xbf, 0x3f, 0x12, 0xff, 0xb0, 0xed, 0x9c, 0x0b),
@@ -50,6 +52,8 @@ internal sealed class CutLength : IDefined<ObjectDefinition> {
             static port => port with { Placement = new Placement.Pinned(Allowance.Definition.Id), Default = Some(2) }),
     };
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class ComponentTests {

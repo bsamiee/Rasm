@@ -22,11 +22,10 @@ namespace Darkroom.Queue.Planning;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class QueueChecks {
-
-    // --- [CHECKS]
-
     private static readonly Seq<StandardCheck> s_perView = [StandardCheck.ViewExists, StandardCheck.OverscanPossible, StandardCheck.SizeValid, StandardCheck.Memory];
     private static readonly Seq<StandardCheck> s_renderer = [StandardCheck.RendererInstalled, StandardCheck.RhinoIdle, StandardCheck.GpuAvailable];
+
+    // --- [FINDINGS]
 
     public static IO<RenderFindings> Find(QueuePlan plan, QueueJob job, QueueTarget target, QueueSettings settings, params Seq<StandardCheck> without)
         => Measured(plan, job, target, settings, without).Map(static result => result.Findings);

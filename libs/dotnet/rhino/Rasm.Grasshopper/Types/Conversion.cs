@@ -10,7 +10,7 @@ using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.Grasshopper.Types;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record Conversion(Merit Merit) {
     internal abstract (Type Source, Type Target) Route { get; }
@@ -42,8 +42,6 @@ public sealed record Conversion<TSource, TTarget>(Merit Merit, Func<TSource, Fin
             ? Fault.Of(RhinoReason.Taken, Route)
             : Try.lift(() => Fault.Unless(ConversionServer.TryAddConversion(method.Method), RhinoReason.Declined, (Route, Merit))).Run()
                 .MapFail(error => ignore(atomic(() => s_converter.Swap(static _ => None))).Return(error));
-
-    // --- [MERITS]
 
     [Merit(Merit.Direct)]
     private static void Direct(TSource source, out TTarget target) => target = Converted(source);

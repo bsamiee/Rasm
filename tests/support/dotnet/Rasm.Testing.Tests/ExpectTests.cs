@@ -6,7 +6,7 @@ using Xunit.Sdk;
 
 namespace Rasm.Testing.Tests;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 internal sealed record ProbeReason(string Message) : IFaultReason {
     public static readonly ProbeReason Missing = new("missing");
@@ -18,7 +18,7 @@ internal sealed record OtherReason(string Message) : IFaultReason {
     public static readonly OtherReason Denied = new("denied");
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ExpectTests {
 

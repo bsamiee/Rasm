@@ -25,7 +25,7 @@ using SuperLinq;
 
 namespace Rasm.Grasshopper.Types;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class Metric {
@@ -48,10 +48,6 @@ public sealed partial class Metric {
 }
 
 public abstract record TypeDefinition(Guid Id) {
-    private static readonly Lock s_registration = new();
-
-    internal abstract Fin<Installation> Prepare<TMarker>() where TMarker : IDefined<TypeDefinition>;
-
     internal sealed record Installation(Type Host, Seq<(object Subject, Func<Fin<Unit>> Add)> Steps);
 
     internal static class Binding<TMarker> where TMarker : IDefined<TypeDefinition> {
@@ -69,6 +65,10 @@ public abstract record TypeDefinition(Guid Id) {
             }
         }
     }
+
+    private static readonly Lock s_registration = new();
+
+    internal abstract Fin<Installation> Prepare<TMarker>() where TMarker : IDefined<TypeDefinition>;
 
     internal static Option<DeclaredAssistant<T>> Assistant<T>() where T : notnull => Optional(TypeAssistantServer.Find<T>() as DeclaredAssistant<T>);
 

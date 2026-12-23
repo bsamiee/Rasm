@@ -8,7 +8,7 @@ using Rhino.Geometry.Intersect;
 
 namespace Rasm.RhinoCommon.Modeling.Intersections;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Sets<T> {
     public sealed record Within(Seq<T> Items) : Sets<T>;

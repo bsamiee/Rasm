@@ -3,6 +3,8 @@ using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Effects;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record EffectStep(Effect Effect, PixelPass Input, EffectResult Result, PixelPass Mixed, EffectContext Context) {
     internal Option<ColorTransform> PointColor
         => Effect.Plain && Result is EffectResult.Picture { Pass: PixelPass.Point point } && ReferenceEquals(point.Input, Input) && point.Transform.Statistics.IsEmpty

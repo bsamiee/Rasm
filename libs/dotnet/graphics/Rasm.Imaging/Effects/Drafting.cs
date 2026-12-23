@@ -13,7 +13,7 @@ using Wacton.Unicolour.Datasets;
 
 namespace Rasm.Imaging.Effects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Drafting : ProceduralField {
     public sealed record SurfaceMarks(PixelPass Positions, Option<PixelPass> NormalMap, PixelPass Light, Gamut Working, SurfacePrint Print, float Spacing) : Drafting;
@@ -23,6 +23,16 @@ public closed record Drafting : ProceduralField {
 }
 
 public closed record SurfacePrint : IEffect<SurfacePrint>, IDomains<SurfacePrint> {
+    public sealed record Hatch(
+        [property: Range(0f, 0.45f)] float Wobble = 0.1f,
+        [property: Range(0f, 0.5f)] float Width = 0.34f,
+        [property: Range(0f, 1f)] float CrossThreshold = 0.52f,
+        [property: Range(0f, 1f)] float CrossSoftness = 0.22f) : SurfacePrint;
+
+    public sealed record Dots(
+        [property: Range(0f, float.MaxValue)] float Contrast = 1f,
+        [property: Range(0f, 0.707107f)] float Radius = 0.48f) : SurfacePrint;
+
     public static SurfacePrint Default { get; } = new Hatch();
     public static Seq<EffectLook<SurfacePrint>> Looks { get; } = [new(nameof(Hatch), Default), new(nameof(Dots), new Dots())];
 
@@ -56,16 +66,6 @@ public closed record SurfacePrint : IEffect<SurfacePrint>, IDomains<SurfacePrint
            select Some(context.Layer(
                new Drafting.SurfaceMarks(positions, context.Guide(GuideRole.Normal), light, context.Working, this, spacing),
                drawing => new PixelPass.Point(drawing, context.Signal.Encode)));
-
-    public sealed record Hatch(
-        [property: Range(0f, 0.45f)] float Wobble = 0.1f,
-        [property: Range(0f, 0.5f)] float Width = 0.34f,
-        [property: Range(0f, 1f)] float CrossThreshold = 0.52f,
-        [property: Range(0f, 1f)] float CrossSoftness = 0.22f) : SurfacePrint;
-
-    public sealed record Dots(
-        [property: Range(0f, float.MaxValue)] float Contrast = 1f,
-        [property: Range(0f, 0.707107f)] float Radius = 0.48f) : SurfacePrint;
 }
 
 [SmartEnum]

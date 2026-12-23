@@ -6,7 +6,7 @@ using Rasm.RhinoCommon.Modeling.Curves;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ComplexValueObject]
 [ValidationError<Fault<RhinoReason>>]
@@ -28,8 +28,6 @@ public sealed partial class PointGrid {
 }
 
 public closed record SurfaceFit : IOperation<PointGrid, Shapes<Surface>> {
-    // --- [CASES]
-
     public closed record Spline : SurfaceFit {
         [Range(1, KnotChange.MaximumDegree)] public int UDegree { get; init; } = 3;
         [Range(1, KnotChange.MaximumDegree)] public int VDegree { get; init; } = 3;
@@ -43,8 +41,6 @@ public closed record SurfaceFit : IOperation<PointGrid, Shapes<Surface>> {
     public sealed record Controlled : Spline;
 
     public sealed record Corners : SurfaceFit;
-
-    // --- [RUN]
 
     public IO<Shapes<Surface>> Run(Conditions conditions, PointGrid points)
         => (this switch {

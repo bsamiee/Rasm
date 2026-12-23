@@ -9,7 +9,7 @@ using Rasm.Traversals;
 
 namespace Rasm.S3.Publication;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class StageLease : IDisposable {
     private const string Expiration = "lease-expires";
@@ -47,6 +47,34 @@ internal sealed class StageLease : IDisposable {
                 HashMap<DigestKind, ContentDigest>(),
                 Some(condition), Some(id.ToString("N"))).Whole());
 
+    internal IO<Unit> Start()
+        => use(() => new PeriodicTimer(_owner.LeaseDuration / 3))
+            .Bind(timer => IO.liftVAsync(() => TickAsync(timer))
+                .Bind(tick => tick ? _held.ValueIO.Bind(Renew).Map(static _ => true) : IO.pure(value: false))
+                .RepeatWhile(identity)
+                .Map(static _ => unit))
+            .Bracket()
+            .IfFail(_ => IO.liftAsync(() => _stop.CancelAsync().ToUnit()))
+            .Fork()
+            .Bind(fork => IO.lift(() => _renewing = Some(fork)).Map(static _ => unit));
+
+    private async ValueTask<bool> TickAsync(PeriodicTimer timer) {
+        try {
+            return await timer.WaitForNextTickAsync(_lifetime).ConfigureAwait(false);
+        } catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) {
+            return false;
+        }
+    }
+
+    private IO<Unit> Renew((Revision Revision, Instant Expires) held)
+        => from at in _now
+           let remaining = (held.Expires - at).ToTimeSpan()
+           from active in IO.lift(Fault.Unless(remaining > TimeSpan.Zero, StorageReason.Contended, Key))
+           let expires = at + NodaTime.Duration.FromTimeSpan(_owner.LeaseDuration)
+           from revision in Put(_owner, Key, new Precondition.Matching(held.Revision), expires).Timeout(remaining)
+           from updated in _held.SwapIO(_ => (revision, expires))
+           select unit;
+
     internal IO<T> Run<T>(IO<T> body, IO<Unit>? completed = null)
         => IO.liftVAsync(env => Interlocked.CompareExchange(ref _busy, 1, 0) is 0
             ? RunAsync(body, completed ?? IO.pure(unit), env)
@@ -80,32 +108,4 @@ internal sealed class StageLease : IDisposable {
             select unit).Ensuring(IO.lift(Dispose));
 
     public void Dispose() => _stop.Dispose();
-
-    internal IO<Unit> Start()
-        => use(() => new PeriodicTimer(_owner.LeaseDuration / 3))
-            .Bind(timer => IO.liftVAsync(() => TickAsync(timer))
-                .Bind(tick => tick ? _held.ValueIO.Bind(Renew).Map(static _ => true) : IO.pure(value: false))
-                .RepeatWhile(identity)
-                .Map(static _ => unit))
-            .Bracket()
-            .IfFail(_ => IO.liftAsync(() => _stop.CancelAsync().ToUnit()))
-            .Fork()
-            .Bind(fork => IO.lift(() => _renewing = Some(fork)).Map(static _ => unit));
-
-    private async ValueTask<bool> TickAsync(PeriodicTimer timer) {
-        try {
-            return await timer.WaitForNextTickAsync(_lifetime).ConfigureAwait(false);
-        } catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) {
-            return false;
-        }
-    }
-
-    private IO<Unit> Renew((Revision Revision, Instant Expires) held)
-        => from at in _now
-           let remaining = (held.Expires - at).ToTimeSpan()
-           from active in IO.lift(Fault.Unless(remaining > TimeSpan.Zero, StorageReason.Contended, Key))
-           let expires = at + NodaTime.Duration.FromTimeSpan(_owner.LeaseDuration)
-           from revision in Put(_owner, Key, new Precondition.Matching(held.Revision), expires).Timeout(remaining)
-           from updated in _held.SwapIO(_ => (revision, expires))
-           select unit;
 }

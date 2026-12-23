@@ -11,7 +11,7 @@ using Rasm.Skia.Editing.Quantities;
 
 namespace Rasm.Imaging.Effects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record CurveControls(
     [property: Range(0f, 1f)] float PreserveHue = 1f,
@@ -31,38 +31,6 @@ public sealed record CurveControls(
 }
 
 public closed record ToneMapping {
-    public Fin<ViewTransform> Transform(Gamut working, DisplayDevice display)
-        => this switch {
-            AgXView { Look: var look } => AgXBase.Of(display).View(look),
-            AgXFalseColor { Look: var look } => AgXBase.FalseColor(look),
-            AcesOutput => ViewTransform.Aces(display),
-            AcesFitted => ViewTransform.AcesFitted,
-            FilmicView { Look: var look } => look.View(),
-            FilmPrint { Stock: var stock } => stock.Developed(),
-            TonyMcMapface => ViewTransform.TonyMcMapface(),
-            Sigmoid curve => ToneCurveShape.Fitted(curve.Contrast, curve.Skew, curve.Black, display.Peak).Bind(shape => curve.Controls.Applied(working, shape)),
-            HablePiecewise curve => curve.Controls.Applied(
-                working, ToneCurveShape.Piecewise(curve.ToeStrength, curve.ToeLength, curve.ShoulderAngle, curve.Gamma, curve.ShoulderStrength, curve.ShoulderLength)),
-            Logarithmic curve => ToneCurveShape.Biased(curve.Bias, Whitened(curve.White, working), display.Peak).Bind(shape => curve.Controls.Applied(working, shape)),
-            Photoreceptor eye => ViewTransform.Photoreceptor(working, eye.Intensity, eye.Contrast, eye.LightAdaptation, eye.ChromaticAdaptation),
-            Reinhard => ViewTransform.Curve(working, new ToneCurveShape.Reinhard()),
-            ReinhardExtended curve => ViewTransform.Curve(working, new ToneCurveShape.ReinhardExtended(Whitened(curve.White, working))),
-            Hable curve => ViewTransform.Curve(working, new ToneCurveShape.Hable(curve.A, curve.B, curve.C, curve.D, curve.E, curve.F, Whitened(curve.White, working))),
-            PbrNeutral => ViewTransform.PbrNeutral,
-        };
-
-    public AgXFalseColor FalseColored()
-        => new(this switch {
-            AgXView { Look: var look } => look,
-            AgXFalseColor { Look: var look } => look,
-            AcesOutput or AcesFitted or FilmicView or FilmPrint or TonyMcMapface or Sigmoid or HablePiecewise
-                or Logarithmic or Photoreceptor or Reinhard or ReinhardExtended or Hable or PbrNeutral
-                => Option<AgXLook>.None,
-        });
-
-    private static WhiteLevel Whitened(Option<float> stops, Gamut working)
-        => stops.Map<WhiteLevel>(static chosen => new WhiteLevel.Fixed(float.Exp2(chosen))).IfNone(() => new WhiteLevel.Measured(FrameStatistic.White, working));
-
     [Display(Name = "AgX")]
     public sealed record AgXView(Option<AgXLook> Look = default) : ToneMapping, IDomains<AgXView> {
         public static Seq<DomainRule<AgXView>> Domains { get; } = [DomainRule.Of(static (AgXView state) => state.Look, static _ => toSeq(AgXLook.Items))];
@@ -144,6 +112,38 @@ public closed record ToneMapping {
 
     [Display(Name = "PBR Neutral")]
     public sealed record PbrNeutral : ToneMapping;
+
+    public Fin<ViewTransform> Transform(Gamut working, DisplayDevice display)
+        => this switch {
+            AgXView { Look: var look } => AgXBase.Of(display).View(look),
+            AgXFalseColor { Look: var look } => AgXBase.FalseColor(look),
+            AcesOutput => ViewTransform.Aces(display),
+            AcesFitted => ViewTransform.AcesFitted,
+            FilmicView { Look: var look } => look.View(),
+            FilmPrint { Stock: var stock } => stock.Developed(),
+            TonyMcMapface => ViewTransform.TonyMcMapface(),
+            Sigmoid curve => ToneCurveShape.Fitted(curve.Contrast, curve.Skew, curve.Black, display.Peak).Bind(shape => curve.Controls.Applied(working, shape)),
+            HablePiecewise curve => curve.Controls.Applied(
+                working, ToneCurveShape.Piecewise(curve.ToeStrength, curve.ToeLength, curve.ShoulderAngle, curve.Gamma, curve.ShoulderStrength, curve.ShoulderLength)),
+            Logarithmic curve => ToneCurveShape.Biased(curve.Bias, Whitened(curve.White, working), display.Peak).Bind(shape => curve.Controls.Applied(working, shape)),
+            Photoreceptor eye => ViewTransform.Photoreceptor(working, eye.Intensity, eye.Contrast, eye.LightAdaptation, eye.ChromaticAdaptation),
+            Reinhard => ViewTransform.Curve(working, new ToneCurveShape.Reinhard()),
+            ReinhardExtended curve => ViewTransform.Curve(working, new ToneCurveShape.ReinhardExtended(Whitened(curve.White, working))),
+            Hable curve => ViewTransform.Curve(working, new ToneCurveShape.Hable(curve.A, curve.B, curve.C, curve.D, curve.E, curve.F, Whitened(curve.White, working))),
+            PbrNeutral => ViewTransform.PbrNeutral,
+        };
+
+    public AgXFalseColor FalseColored()
+        => new(this switch {
+            AgXView { Look: var look } => look,
+            AgXFalseColor { Look: var look } => look,
+            AcesOutput or AcesFitted or FilmicView or FilmPrint or TonyMcMapface or Sigmoid or HablePiecewise
+                or Logarithmic or Photoreceptor or Reinhard or ReinhardExtended or Hable or PbrNeutral
+                => Option<AgXLook>.None,
+        });
+
+    private static WhiteLevel Whitened(Option<float> stops, Gamut working)
+        => stops.Map<WhiteLevel>(static chosen => new WhiteLevel.Fixed(float.Exp2(chosen))).IfNone(() => new WhiteLevel.Measured(FrameStatistic.White, working));
 }
 
 public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Device = default) : IEffect<ImageFormation>, IDomains<ImageFormation> {

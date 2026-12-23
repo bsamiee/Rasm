@@ -10,6 +10,8 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ClfTests {
     [Theory]
     [InlineData("32f", "32f", 1f, 1f)]

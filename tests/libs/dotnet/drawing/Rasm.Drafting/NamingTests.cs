@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Rasm.Drafting.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class NamingTests {
 

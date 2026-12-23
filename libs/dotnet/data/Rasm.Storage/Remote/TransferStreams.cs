@@ -2,7 +2,7 @@ using System.IO.Pipelines;
 
 namespace Rasm.Storage.Remote;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class UploadStream(PipeWriter writer, RemoteLimits limits, CancellationToken transfer) : Stream {
     private long _position;

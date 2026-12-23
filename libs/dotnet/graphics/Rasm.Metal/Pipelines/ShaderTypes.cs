@@ -21,13 +21,11 @@ namespace Rasm.Metal.Pipelines;
 [Mapper(RequiredMappingStrategy = RequiredMappingStrategy.Target, PropertyNameMappingStrategy = PropertyNameMappingStrategy.SnakeCase)]
 public static partial class ShaderTypes {
 
-    // --- [FLAGS]
+    // --- [CODES]
 
     extension(bool value) {
         public uint Flag => value ? 1u : 0u;
     }
-
-    // --- [ITEMS]
 
     internal static metal_wrap_mode_code Code(this WrapMode item)
         => item.Map(black: metal_wrap_mode_code.black, clamp: metal_wrap_mode_code.clamp, periodic: metal_wrap_mode_code.periodic, mirror: metal_wrap_mode_code.mirror);
@@ -55,8 +53,6 @@ public static partial class ShaderTypes {
     public static metal_spot_function_code Code(this SpotFunction item)
         => item.Map(round: metal_spot_function_code.round, ellipse: metal_spot_function_code.ellipse, diamond: metal_spot_function_code.diamond,
             square: metal_spot_function_code.square, line: metal_spot_function_code.line, wavyLine: metal_spot_function_code.wavy_line, cross: metal_spot_function_code.cross);
-
-    // --- [CASES]
 
     internal static metal_pixel_alpha Code(this PixelContent content)
         => content switch {

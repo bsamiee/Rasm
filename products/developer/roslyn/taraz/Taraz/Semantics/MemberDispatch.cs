@@ -6,7 +6,7 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class MemberDispatch(Compilation compilation) {
     private readonly ConcurrentDictionary<ISymbol, ImmutableArray<ISymbol>> _contracts = new(SymbolEqualityComparer.Default);

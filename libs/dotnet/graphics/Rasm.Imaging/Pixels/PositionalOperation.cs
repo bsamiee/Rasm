@@ -10,6 +10,8 @@ using UnitsNet;
 
 namespace Rasm.Imaging.Pixels;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 [SmartEnum<int>]
 public sealed partial class ChannelSource {
     public static readonly ChannelSource InputRed = new(0);

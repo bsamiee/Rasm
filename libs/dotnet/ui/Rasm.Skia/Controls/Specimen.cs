@@ -29,7 +29,7 @@ using Wacton.Unicolour.Datasets;
 
 namespace Rasm.Skia.Controls;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Specimen(
     bool Switch, double Amount, (double Low, double High) Span, UnitPoint At, UnitLine Line, UnitRect Region, Gear Gear,
@@ -62,8 +62,6 @@ public sealed record Specimen(
             Items: toSeq(CultureInfo.InvariantCulture.DateTimeFormat.DayNames));
 
     public double Reading => Span.High - Span.Low;
-
-    // --- [EXHIBITS]
 
     public static Seq<Exhibit> Exhibits(Snapshot<Specimen> state) {
         Bound<T> Bind<T>(Expression<Func<Specimen, T>> member) where T : notnull => Property.Of(member).In(state);

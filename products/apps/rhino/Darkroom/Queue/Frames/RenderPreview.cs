@@ -17,9 +17,9 @@ using Rhino;
 
 namespace Darkroom.Queue.Frames;
 
-internal static class RenderPreview {
-    // --- [PREVIEWS]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
+internal static class RenderPreview {
     internal static IO<Unit> Render(RhinoDoc doc, QueuedRender draft)
         => from camera in CameraNavigation.Stop(doc)
            from settings in DarkroomSettings.Stored.Read.Map(static settings => settings.Queue)

@@ -14,14 +14,12 @@ using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.Grasshopper.Benchmarks.Canvases;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public enum PlacementRegime {
     Tidy = 0,
     Layered = 1,
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed class AffineStage : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
@@ -33,7 +31,7 @@ internal sealed class SumStage : IDefined<ObjectDefinition> {
         new(0xb2e64c19, 0x3d7a, 0x4e05, 0x8f, 0x61, 0x9c, 0x0a, 0x57, 0xd2, 0xe4, 0xb8), static (Tree<double> values) => values.AllItems.Sum());
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Canvases")]
 public class ObjectPlacementBenchmarks {

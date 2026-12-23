@@ -4,7 +4,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Hosting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct PaneTicket(Key Pane, long Generation);
 

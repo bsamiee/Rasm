@@ -8,7 +8,7 @@ using SuperLinq;
 
 namespace Rasm.Skia.Controls.SourceCode;
 
-// --- [GEOMETRY] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal readonly record struct LineGeometry(float Columns, float LineHeight, float Padding) {
     internal static LineGeometry Measure(Context context, TypeRole role, float reservedWidth = 0f, float padding = 0f) {
@@ -23,7 +23,7 @@ internal readonly record struct LineGeometry(float Columns, float LineHeight, fl
     internal float Height(int units) => float.Max(1f, float.Ceiling(units / Columns)) * LineHeight + Padding;
 }
 
-// --- [TEXT] ----------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class SourceText {
     private static readonly ConditionalWeakTable<StyleRole, StyleRole> s_marked = [];

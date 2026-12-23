@@ -5,7 +5,7 @@ using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.Benchmarks.Files;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Files")]
 public class ArchiveGraphBenchmarks : IDisposable {

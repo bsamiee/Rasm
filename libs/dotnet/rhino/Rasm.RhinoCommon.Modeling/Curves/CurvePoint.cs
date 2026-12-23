@@ -6,7 +6,7 @@ using Rasm.RhinoCommon.Modeling.Placement;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class CurveMeasure {

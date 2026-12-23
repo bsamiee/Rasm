@@ -5,20 +5,15 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class FaceCurveTests {
-
-    // --- [FITTING]
-
     [Fact]
     public async Task ARefinementWithNoAnchorsReportsThatTheSurfaceSolverDeclined() {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 8), new Interval(0, 5));
         FaceCurve.Fitted path = new([]) { Refinement = Some((4, 1, 0d)) };
         _ = await Expect.FailReasonAsync(path.Run(ModelGrid.Model, surface), RhinoReason.Declined);
     }
-
-    // --- [ISOCURVES]
 
     [Fact]
     public async Task ATrimmedIsocurveKeepsBothSidesOfAHoleUnderItsOriginalStation() {
@@ -38,8 +33,6 @@ public sealed class FaceCurveTests {
             static lower => RhinoHost.PointsClose(new Point3d(6, 1, 0), lower.PointAtNormalizedLength(0.5d), ModelGrid.Model.Absolute),
             static upper => RhinoHost.PointsClose(new Point3d(6, 7, 0), upper.PointAtNormalizedLength(0.5d), ModelGrid.Model.Absolute));
     }
-
-    // --- [PULLBACK]
 
     [Fact]
     public Task PullbackUsesTheRequestedSubdomainInATiltedFrame()

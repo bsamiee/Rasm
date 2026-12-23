@@ -5,9 +5,17 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.SubDs;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SubDEditTests {
+    private static SubD Caps(MeshFace top) {
+        using Mesh mesh = new();
+        mesh.Vertices.AddVertices(new BoundingBox(0, 0, 0, 5, 3, 8).GetCorners());
+        mesh.Faces.AddFace(3, 2, 1, 0);
+        mesh.Faces.AddFace(top);
+        mesh.Vertices.CullUnused();
+        return SubD.CreateFromMesh(mesh);
+    }
 
     // --- [PATCHING]
 
@@ -80,7 +88,7 @@ public sealed class SubDEditTests {
         Assert.Equal(4, split.Edges.Count(edge => edge.VertexFrom.Id == hub.Id || edge.VertexTo.Id == hub.Id));
     }
 
-    // --- [SMOOTHING]
+    // --- [CONTROL_NETS]
 
     [Fact]
     public Task SmoothingMovesEveryLimitCornerInwardAndLeavesTheOriginalSharp()
@@ -99,8 +107,6 @@ public sealed class SubDEditTests {
             });
             Assert.All(source.Edges, static edge => Assert.True(edge.IsCrease));
         }, iter: 12, threads: 1);
-
-    // --- [REFLECTION]
 
     [Theory]
     [InlineData(1)]
@@ -170,16 +176,5 @@ public sealed class SubDEditTests {
         static int Baseline(SubDFace face)
             => Enumerable.Range(0, face.EdgeCount).Single(index =>
                 face.EdgeAt(index) is { VertexFrom.ControlNetPoint.Y: 0d, VertexTo.ControlNetPoint.Y: 0d });
-    }
-
-    // --- [CAPS]
-
-    private static SubD Caps(MeshFace top) {
-        using Mesh mesh = new();
-        mesh.Vertices.AddVertices(new BoundingBox(0, 0, 0, 5, 3, 8).GetCorners());
-        mesh.Faces.AddFace(3, 2, 1, 0);
-        mesh.Faces.AddFace(top);
-        mesh.Vertices.CullUnused();
-        return SubD.CreateFromMesh(mesh);
     }
 }

@@ -4,7 +4,7 @@ using Rhino.Geometry.Intersect;
 
 namespace Rasm.RhinoCommon.Modeling.Intersections;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union CrossingShape(CrossingShape.Point, Line, Circle, Polyline, CrossingShape.Coincident) {
     public sealed record Point(Point3d At, params Seq<double> Parameters);
@@ -15,8 +15,6 @@ public readonly union AnalyticCrossing(
     (Line First, Line Second, bool Finite), (Line Line, Plane Plane), (Line Line, Circle Circle), (Line Line, Sphere Sphere), (Line Line, Cylinder Cylinder), (Line Line, Box Box),
     (Line Line, BoundingBox Box), (Plane First, Plane Second), (Plane First, Plane Second, Plane Third), (Plane Plane, Circle Circle), (Plane Plane, Sphere Sphere),
     (Plane Plane, BoundingBox Box), (Circle First, Circle Second), (Arc First, Arc Second), (Sphere First, Sphere Second)) {
-
-    // --- [CROSSINGS]
 
     public Fin<Seq<CrossingShape>> Run(Conditions conditions) {
         Tolerances tolerances = conditions.Tolerances;
@@ -84,8 +82,6 @@ public readonly union AnalyticCrossing(
 
         bool Within(Plane plane, Point3d point) => double.Abs(plane.DistanceTo(point)) <= tolerances.Absolute;
     }
-
-    // --- [OPERANDS]
 
     private readonly union Operand(Line, Plane, Circle, Sphere, Cylinder, Arc, Box, BoundingBox);
 

@@ -8,6 +8,8 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Display.Conduits;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, Rectangle, Fin<Unit>>>> picture) {
 
     // --- [COMMANDS]

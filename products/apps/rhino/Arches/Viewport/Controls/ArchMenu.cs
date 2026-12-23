@@ -37,39 +37,12 @@ using SkiaSharp;
 
 namespace Arches.Viewport.Controls;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ArchMenu {
     private static readonly ICache<(Arch Arch, ArchType Type), Fin<Arch>> s_forms =
         new ConcurrentLruBuilder<(Arch, ArchType), Fin<Arch>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
     private static readonly ConditionalWeakTable<Arch, Widget> s_numbers = [];
-
-    private static bool OpenIn(Option<ProfileMenu> menu, Option<Guid> viewport) => menu.Exists(held => held.Viewport.ForAll(owner => viewport.ForAll(owner.Equals)));
-
-    private static Fin<Arch> Form(ArchState state, ArchType type)
-        => state.Type == type ? state.Arch : s_forms.GetOrAdd((state.Arch, type), proposal =>
-            state.Shaped(proposal.Arch.Shape.Taking(proposal.Type)).Map(static next => next.Arch));
-
-    private static double WidthOf(SolvedTheme theme, Readout label, WidgetStyle style) => Readout.ContentBounds(label.Measure(theme, style)).Width;
-
-    private static (StripTile Tile, Option<Seq<ArchState>> Proposal) Edit(WidgetState<ArchState> state, SolvedTheme theme, WidgetStyle style, double pad, Key key, string label,
-        string help, Func<ArchState, Fin<ArchState>> change, bool stay, Option<string> reason = default) {
-        Fin<ArchState> Apply(ArchState held) => change(held).Map(next => next with { Menu = stay ? held.Menu : None });
-        Fin<Seq<ArchState>> proposal = reason.Match<Fin<Seq<ArchState>>>(static error => Error.New(error), () => state.Targets.Traverse(Apply).As());
-        Option<Seq<ArchState>> available = proposal.ToOption();
-        return (Choice(key, 2d * pad + WidthOf(theme, label, style), label, proposal.Match(_ => help, static error => error.Head.Message),
-            available.Map(_ => state.Press(stay ? help : label, Apply)), style), available);
-    }
-
-    public static StateEdit Toggle(WidgetState<ArchState> state, Option<Guid> viewport = default) {
-        ArchFamily family = state.Value.Type.Family;
-        return new((picked, point, admitted) => {
-            Option<Guid> asked = admitted || viewport || state.PointerViewport;
-            return state.Press("Profile chooser", held => held with {
-                Menu = Conversions.Present(!OpenIn(held.Menu, asked), new ProfileMenu(family, asked)),
-            }).Ran(picked, point);
-        });
-    }
 
     private static readonly Property<ArchState, int> s_scroll = Property.Of(static (ArchState state) => state.Menu, static menu => menu.Row);
 
@@ -80,8 +53,7 @@ internal static class ArchMenu {
     private static readonly Key.Named s_trigger = new(nameof(ArchState.Menu));
     private static readonly WidgetStyle s_divider = new() { Stroke = WidgetStyleSheet.Tint(GuideDrawing.Ink, 0.14d), Width = Some<Scalar>(1d), HaloWidth = 0d };
 
-    private static Point3d Crown(Arch arch) => arch.Ring.IsNone ? arch.Top
-        : arch.Facing.Origin + arch.Up * arch.Contour.Max(point => (point - arch.Facing.Origin) * arch.Up);
+    // --- [LAYOUT]
 
     public static (Widget Drawing, Seq<SKRect> Trigger, Seq<ArchState> Targets) At(WidgetState<ArchState> state, RhinoViewport viewport, DetailViewport view) {
         ArchState current = state.Value;
@@ -134,6 +106,36 @@ internal static class ArchMenu {
             return (new Widget(mark, dots) + strip.Styled(new WidgetStyle { Leave = ArchMotion.Leaving }).While(shown), [occupied], targets);
         }
     }
+
+    private static bool OpenIn(Option<ProfileMenu> menu, Option<Guid> viewport) => menu.Exists(held => held.Viewport.ForAll(owner => viewport.ForAll(owner.Equals)));
+
+    private static Fin<Arch> Form(ArchState state, ArchType type)
+        => state.Type == type ? state.Arch : s_forms.GetOrAdd((state.Arch, type), proposal =>
+            state.Shaped(proposal.Arch.Shape.Taking(proposal.Type)).Map(static next => next.Arch));
+
+    private static double WidthOf(SolvedTheme theme, Readout label, WidgetStyle style) => Readout.ContentBounds(label.Measure(theme, style)).Width;
+
+    private static (StripTile Tile, Option<Seq<ArchState>> Proposal) Edit(WidgetState<ArchState> state, SolvedTheme theme, WidgetStyle style, double pad, Key key, string label,
+        string help, Func<ArchState, Fin<ArchState>> change, bool stay, Option<string> reason = default) {
+        Fin<ArchState> Apply(ArchState held) => change(held).Map(next => next with { Menu = stay ? held.Menu : None });
+        Fin<Seq<ArchState>> proposal = reason.Match<Fin<Seq<ArchState>>>(static error => Error.New(error), () => state.Targets.Traverse(Apply).As());
+        Option<Seq<ArchState>> available = proposal.ToOption();
+        return (Choice(key, 2d * pad + WidthOf(theme, label, style), label, proposal.Match(_ => help, static error => error.Head.Message),
+            available.Map(_ => state.Press(stay ? help : label, Apply)), style), available);
+    }
+
+    public static StateEdit Toggle(WidgetState<ArchState> state, Option<Guid> viewport = default) {
+        ArchFamily family = state.Value.Type.Family;
+        return new((picked, point, admitted) => {
+            Option<Guid> asked = admitted || viewport || state.PointerViewport;
+            return state.Press("Profile chooser", held => held with {
+                Menu = Conversions.Present(!OpenIn(held.Menu, asked), new ProfileMenu(family, asked)),
+            }).Ran(picked, point);
+        });
+    }
+
+    private static Point3d Crown(Arch arch) => arch.Ring.IsNone ? arch.Top
+        : arch.Facing.Origin + arch.Up * arch.Contour.Max(point => (point - arch.Facing.Origin) * arch.Up);
 
     // --- [CHOICES]
 

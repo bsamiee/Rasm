@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace Taraz;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal readonly record struct Operand(IOperation Value, ImmutableArray<ISymbol> Parameters) {
     internal bool IsImplicitThis => SkipConversions(Value) is IInstanceReferenceOperation { IsImplicit: true };
@@ -38,15 +38,11 @@ internal sealed record Bindings(
             : MetadataNames.Substitute(compilation, type, parameter => IsSame(parameter.ContainingSymbol, owner) ? Types.GetValueOrDefault(parameter.Ordinal) : null);
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class BoundTemplate(DiagnosticDescriptor rule, IAnonymousFunctionOperation patternLambda, TemplateReplacement replacement) {
     private readonly (ImmutableArray<IOperation> Pattern, ILocalSymbol? Returned, int Anchor, bool Returns) _statement
         = patternLambda.Syntax is LambdaExpressionSyntax { ExpressionBody: not null } ? default : ParseStatement(patternLambda.Body);
 
     private readonly (bool Complete, ImmutableDictionary<int, int> Eager) _evaluation = replacement.Evaluation(patternLambda);
-
-    // --- [ROOTS]
 
     internal IOperation Root
         => field ??= _statement.Pattern.IsDefault ? SingleOperation(patternLambda.Body)!
@@ -251,7 +247,7 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IAnonymousFunctio
             _ => null,
         };
 
-    // --- [TYPES]
+    // --- [UNIFICATION]
 
     private Bindings? Unify(ISymbol? pattern, ISymbol? subject, Bindings bindings)
         => pattern is ITypeSymbol type ? Unify(type, subject as ITypeSymbol, bindings)

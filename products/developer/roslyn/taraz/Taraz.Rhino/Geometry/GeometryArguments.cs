@@ -5,7 +5,7 @@ using Taraz.Rhino.Interop;
 
 namespace Taraz.Rhino.Geometry;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class GeometryArguments(CompilationStart start, RhinoCommonSymbols sdk) : ArgumentAnalysis(start) {
     private static readonly ImmutableArray<(string Check, string Prerequisite)> s_prerequisites = [
@@ -14,8 +14,6 @@ internal sealed class GeometryArguments(CompilationStart start, RhinoCommonSymbo
     ];
 
     internal IEnumerable<AnalyzerAction> Actions() => [.. Shapes(), .. Transforms()];
-
-    // --- [SHAPES]
 
     private IEnumerable<AnalyzerAction> Shapes() {
         ISymbol? isPoint = Host.Members("P:Rhino.Geometry.Intersect.IntersectionEvent.IsPoint").SingleOrDefault();
@@ -116,8 +114,6 @@ internal sealed class GeometryArguments(CompilationStart start, RhinoCommonSymbo
                     : []),
         ];
     }
-
-    // --- [TRANSFORMS]
 
     private IEnumerable<AnalyzerAction> Transforms() {
         ISymbol? lowCorner = Host.Members("P:Rhino.Geometry.BoundingBox.Min").SingleOrDefault();

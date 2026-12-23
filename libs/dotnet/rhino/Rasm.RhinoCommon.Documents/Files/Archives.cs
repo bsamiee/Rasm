@@ -18,7 +18,7 @@ using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.Files;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record ArchiveSource {
     public sealed record Located(FilePath Path) : ArchiveSource {
@@ -115,8 +115,6 @@ public sealed record ArchiveStringsAddress(FilePath Path) : StoreAddress {
             .Map(StoreInterpreter (read) => new ArchiveInterpreter(now, Path, read.Model, readOnly: true));
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class ArchiveInterpreter : UserTextInterpreter {
     private readonly AsyncSemaphore _access = new(1);
     private bool _changed;
@@ -154,39 +152,6 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
             .Bind(held => IO.lift(() => page.Over(held.AsEnumerable<(string Key, string Value)>(), static row => row.Key)
                 .Traverse(row => Opened(row.Key, row.Value)).As()))));
 
-    // --- [VALUES]
-
-    protected override Fin<Execution<Revision>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
-        => _readOnly ? Fault.Of(StorageReason.Unsupported, (_path, keyspace, key)) : base.SetValue(keyspace, key, value, when, expiry);
-
-    protected override Fin<Execution<bool>> RemoveValue(string keyspace, string key, Option<Precondition> when)
-        => _readOnly ? Fault.Of(StorageReason.Unsupported, (_path, keyspace, key)) : base.RemoveValue(keyspace, key, when);
-
-    // --- [LIFECYCLE]
-
-    protected override StoreCapabilities Capabilities
-        => _readOnly ? StoreCapabilities.Documents | StoreCapabilities.Values : StoreCapabilities.Documents | StoreCapabilities.DeleteDocument | StoreCapabilities.Values;
-
-    public override async ValueTask DisposeAsync() {
-        await Access(IO.lift(() => _changed).Bind(changed => when(changed, Archives.Write(_model, _path)).As())
-            .Ensuring(IO.lift(_model.Dispose))).Ensuring(IO.lift(_access.Dispose)).RunAsync().ConfigureAwait(false);
-        await base.DisposeAsync().ConfigureAwait(false);
-    }
-
-    protected override IO<T> Access<T>(IO<T> work)
-        => Scopes.Acquired(IO.liftAsync(scope => _access.EnterAsync(scope.Token))).Bind(_ => work).Bracket();
-
-    protected override IO<bool> Written(Option<KeyName> place, string key, Option<string> value)
-        => IO.lift(() => place.Exists(section => {
-            Option<string> before = Conversions.Present(_model.Strings.GetValue(section, key));
-            return before != value && value.Match(
-                Some: text => ignore(_model.Strings.SetString(section, key, text)),
-                None: () => {
-                    _model.Strings.Delete(section, key);
-                    return unit;
-                }).Return(_changed = true);
-        }));
-
     private Fin<EncodedBytes> JsonPayload(ReadOnlyMemory<byte> bytes, string key)
         => Try.lift(() => {
             using JsonDocument parsed = JsonDocument.Parse(bytes);
@@ -215,17 +180,48 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
             return content.Stored(key, Instant.FromUnixTimeTicks(root.GetProperty("at").GetInt64()),
                 root.TryGetProperty("schema", out JsonElement schema) ? Some(schema.GetInt32()) : None);
         }).Run().MapFail(error => Fault.Of(StorageReason.Unreadable, (_path, key), inner: error));
+
+    // --- [VALUES]
+
+    protected override Fin<Execution<Revision>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
+        => _readOnly ? Fault.Of(StorageReason.Unsupported, (_path, keyspace, key)) : base.SetValue(keyspace, key, value, when, expiry);
+
+    protected override Fin<Execution<bool>> RemoveValue(string keyspace, string key, Option<Precondition> when)
+        => _readOnly ? Fault.Of(StorageReason.Unsupported, (_path, keyspace, key)) : base.RemoveValue(keyspace, key, when);
+
+    protected override IO<T> Access<T>(IO<T> work)
+        => Scopes.Acquired(IO.liftAsync(scope => _access.EnterAsync(scope.Token))).Bind(_ => work).Bracket();
+
+    protected override IO<bool> Written(Option<KeyName> place, string key, Option<string> value)
+        => IO.lift(() => place.Exists(section => {
+            Option<string> before = Conversions.Present(_model.Strings.GetValue(section, key));
+            return before != value && value.Match(
+                Some: text => ignore(_model.Strings.SetString(section, key, text)),
+                None: () => {
+                    _model.Strings.Delete(section, key);
+                    return unit;
+                }).Return(_changed = true);
+        }));
+
+    // --- [LIFECYCLE]
+
+    protected override StoreCapabilities Capabilities
+        => _readOnly ? StoreCapabilities.Documents | StoreCapabilities.Values : StoreCapabilities.Documents | StoreCapabilities.DeleteDocument | StoreCapabilities.Values;
+
+    public override async ValueTask DisposeAsync() {
+        await Access(IO.lift(() => _changed).Bind(changed => when(changed, Archives.Write(_model, _path)).As())
+            .Ensuring(IO.lift(_model.Dispose))).Ensuring(IO.lift(_access.Dispose)).RunAsync().ConfigureAwait(false);
+        await base.DisposeAsync().ConfigureAwait(false);
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Archives {
 
-    // --- [SCHEDULING]
+    // --- [SCOPES]
 
     internal static IO<T> OffThread<T>(IO<T> work) => IO.liftAsync(env => Task.Run(() => work.RunAsync(env).AsTask(), env.Token));
-
-    // --- [SCOPES]
 
     public static IO<T> Use<T>(ArchiveSource source, Func<ArchiveRead, IO<T>> body) => use(source.Opened, static read => IO.lift(read.Model.Dispose)).Bind(body).Bracket();
 

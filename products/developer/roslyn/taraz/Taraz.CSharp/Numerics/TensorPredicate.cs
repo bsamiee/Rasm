@@ -7,7 +7,7 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.Numerics;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TensorPredicateRule() : CompilationStartAnalyzer(Descriptors.TensorPredicate) {

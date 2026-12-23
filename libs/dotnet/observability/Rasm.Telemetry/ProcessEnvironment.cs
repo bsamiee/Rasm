@@ -11,7 +11,7 @@ using OpenTelemetry.Trace;
 
 namespace Rasm.Telemetry;
 
-// --- [LIFETIME] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class PropagatorScope : IDisposable {
     private static readonly Lock s_gate = new();
@@ -67,6 +67,9 @@ public static partial class ProcessEnvironment {
         .SelectMany(static propagator => propagator.Fields ?? Enumerable.Empty<string>()).ToFrozenSet(StringComparer.Ordinal);
     private static readonly AsyncLocal<(TextMapPropagator Propagator, (Activity? Entry, ActivityContext Context)? Parent)?> s_context = new();
     private const string BaggageSlot = "otel.baggage";
+
+    [GeneratedRegex(@"\A(?=[0-9]|\z)|[^A-Za-z0-9_]")]
+    private static partial Regex InvalidEnvironmentCharacters { get; }
 
     public static PropagatorScope UsePropagator(TextMapPropagator propagator) => PropagatorScope.Install(propagator);
 
@@ -170,7 +173,4 @@ public static partial class ProcessEnvironment {
         Baggage.Current = baggage;
         return previous;
     }
-
-    [GeneratedRegex(@"\A(?=[0-9]|\z)|[^A-Za-z0-9_]")]
-    private static partial Regex InvalidEnvironmentCharacters { get; }
 }

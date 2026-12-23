@@ -9,6 +9,8 @@ using UnitsNet;
 
 namespace Rasm.Imaging.Effects.Warping;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record Kaleidoscope([property: Range(1, int.MaxValue)] int Mirrors = 3, [property: Range(0f, float.MaxValue, MinimumIsExclusive = true)] float Zoom = 1f)
     : IEffect<Kaleidoscope>, IDomains<Kaleidoscope> {
     public static Seq<DomainRule<Kaleidoscope>> Domains { get; } = [

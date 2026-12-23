@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.CallResult;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class DroppedStructEditTests : CSharpRuleTest<DroppedStructEditRule> {
     [Fact]
     public Task ReportsAWritingStructMethodCalledOnACopy()

@@ -6,7 +6,7 @@ using Taraz.Rhino.Documents.Lifetimes;
 
 namespace Taraz.Rhino.Hosting;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class MacGuardRule() : CompilationStartAnalyzer(Descriptors.MacGuard) {

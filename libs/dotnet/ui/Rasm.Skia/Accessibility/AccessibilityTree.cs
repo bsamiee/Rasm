@@ -11,7 +11,7 @@ using SuperLinq;
 
 namespace Rasm.Skia.Accessibility;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record AccessibilityNode(Key Key, AccessRole Role, Accessible Spoken, Seq<Act> Actions, Phase Phase, SKRect Frame, Seq<AccessibilityNode> Children) {
     internal Seq<Key> Path {
@@ -40,6 +40,8 @@ public sealed record AccessibilityNode(Key Key, AccessRole Role, Accessible Spok
     public bool Focusable => Enabled && Actions.Exists(static act => act != Act.ScrollToVisible);
 
     public bool Selected => Phase.Has(StyleState.Chosen) || Spoken.Collection.Exists(static collection => collection.Selected);
+
+    // --- [VALUES]
 
     public Option<TextSession> ActiveText(Option<TextSession> entering)
         => Secret() ? None : entering.Filter(session => session.Field == FullPath && !session.Rules.Secret);
@@ -73,7 +75,7 @@ public sealed record AccessibilityNode(Key Key, AccessRole Role, Accessible Spok
                     .Choose(node => !node.Secret() && !node.Spoken.Live.Announces && (node.Role == AccessRole.Text || node.Role == AccessRole.Status)
                         ? node.Spoken.Spoken(format) : None))), distinct: true);
 
-    // --- [GRID]
+    // --- [COLLECTIONS]
 
     public Seq<AccessibilityNode> Items => Role.Owns.IsSome ? CollectOwned(Role, Children) : [];
 
@@ -127,9 +129,16 @@ public sealed record AccessibilityNode(Key Key, AccessRole Role, Accessible Spok
 }
 
 public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFormat Format) {
+    private sealed record Index(Seq<AccessibilityNode> Nodes, Lazy<HashMap<Key, AccessibilityNode>> ByPath, Lazy<ILookup<Key, AccessibilityNode>> ByKey,
+        Lazy<HashMap<Key, AccessibilityNode>> Parents, Lazy<HashMap<Key, Seq<AccessibilityNode>>> Titles);
+
     private static readonly ConditionalWeakTable<AccessibilityTree, Index> s_indexes = [];
 
     public static AccessibilityTree Empty { get; } = new([], new QuantityFormat(CultureInfo.InvariantCulture));
+
+    internal static AccessibilityTree Of(HitMap map, PaneTree tree, HashSet<Seq<Key>> open)
+        => new(map.Inert(tree.Pane) ? [] : new AccessibilityProjection(tree, open).Project(),
+            tree.Layout.Cascade.Theme.Host.Format);
 
     public Seq<AccessibilityNode> Flattened => Indexed.Nodes;
 
@@ -173,13 +182,4 @@ public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFor
                 .Map(label => (Label: label.FullPath, Node: node))).GroupBy(static held => held.Label, static held => held.Node)
                 .Select(static group => (group.Key, toSeq(group).Strict())))));
     });
-
-    private sealed record Index(Seq<AccessibilityNode> Nodes, Lazy<HashMap<Key, AccessibilityNode>> ByPath, Lazy<ILookup<Key, AccessibilityNode>> ByKey,
-        Lazy<HashMap<Key, AccessibilityNode>> Parents, Lazy<HashMap<Key, Seq<AccessibilityNode>>> Titles);
-
-    // --- [PROJECTION]
-
-    internal static AccessibilityTree Of(HitMap map, PaneTree tree, HashSet<Seq<Key>> open)
-        => new(map.Inert(tree.Pane) ? [] : new AccessibilityProjection(tree, open).Project(),
-            tree.Layout.Cascade.Theme.Host.Format);
 }

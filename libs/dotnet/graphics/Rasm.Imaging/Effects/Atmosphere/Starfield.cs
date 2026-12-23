@@ -11,6 +11,8 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects.Atmosphere;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
     public static Seq<DomainRule<Starfield>> Domains { get; } = [
         DomainRule.Of(static (Starfield state) => state.StarExposure, static _ => Scale.Free with { Usual = Some((-3d, 3d)) }),

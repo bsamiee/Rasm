@@ -10,6 +10,8 @@ using Xunit;
 
 namespace Rasm.Metal.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class DenoiserTests(TestHost host) {
     public static TheoryData<DenoiseFilter, DenoiseQuality> FilterModes { get; } = new() {
         { new DenoiseFilter.Beauty(None), DenoiseQuality.Fast },

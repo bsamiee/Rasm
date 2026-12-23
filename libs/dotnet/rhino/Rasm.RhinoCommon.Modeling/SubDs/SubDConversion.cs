@@ -5,7 +5,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.SubDs;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record SubDConversion : IOperation<Seq<GeometryBase>, Shapes<SubD>> {
     public sealed record OfMeshes : SubDConversion {
@@ -24,8 +24,6 @@ public closed record SubDConversion : IOperation<Seq<GeometryBase>, Shapes<SubD>
         public bool PreserveSymmetry { get; init; }
     }
 
-    // --- [CONVERSIONS]
-
     public IO<Shapes<SubD>> Run(Conditions conditions, Seq<GeometryBase> sources)
         => Calls.OnGeometry(sources, this switch {
             OfMeshes meshes => IO.lift(() => Shapes<Mesh>.Typed(sources)).Bind(typed => meshes.Settings.Match(
@@ -39,7 +37,6 @@ public closed record SubDConversion : IOperation<Seq<GeometryBase>, Shapes<SubD>
                 .Bind(typed => Calls.Many(() => SubD.JoinSubDs(typed, conditions.Tolerances.Absolute, join.CreaseEdges, join.PreserveSymmetry)))
                 .Map(static joined => new Shapes<SubD>(joined)),
         });
-
 }
 
 public readonly record struct SubDRegion(uint Component, ushort Depth, Seq<ushort> Subdivisions, bool Reversed, bool Transient) {

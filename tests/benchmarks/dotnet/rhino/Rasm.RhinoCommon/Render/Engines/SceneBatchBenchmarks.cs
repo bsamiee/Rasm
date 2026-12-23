@@ -4,14 +4,14 @@ using Rasm.RhinoCommon.Render.Engines;
 
 namespace Rasm.RhinoCommon.Benchmarks.Render.Engines;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public enum SceneEdit {
     MoveOne = 0,
     ReplaceAll = 1,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Render")]
 public class SceneBatchBenchmarks {

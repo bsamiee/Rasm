@@ -22,8 +22,6 @@ public sealed partial class GroupAct {
     internal partial int Run(GroupTable table, int index);
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record GroupSpec(string Name, ObjectTarget Members) {
     internal IO<Seq<Guid>> Resolve(RhinoDoc doc) => Members.In(doc).Map(static rows => rows.Map(static row => row.Id).Distinct().Strict());
 }
@@ -51,11 +49,6 @@ public static class Groups {
 
     public static IO<bool> IsDeleted(RhinoDoc doc, int index)
         => IO.lift(() => doc.Groups.IsDeleted(index)).OnMainThread;
-
-    public static IO<int> Act(RhinoDoc doc, ComponentRef<Group> address, GroupAct act)
-        => Find(doc, address).Map(group => act.Run(doc.Groups, group.Index)).OnMainThread;
-
-    public static IO<int> PurgeUnused(RhinoDoc doc) => IO.lift(doc.Groups.PurgeUnused).OnMainThread;
 
     // --- [TEXT]
 
@@ -102,6 +95,11 @@ public static class Groups {
                     ? toHashMap(map.Select(static entry => (entry.Key, entry.Value)))
                     : Fault.Of(RhinoReason.Declined, targets))),
             new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+
+    public static IO<int> Act(RhinoDoc doc, ComponentRef<Group> address, GroupAct act)
+        => Find(doc, address).Map(group => act.Run(doc.Groups, group.Index)).OnMainThread;
+
+    public static IO<int> PurgeUnused(RhinoDoc doc) => IO.lift(doc.Groups.PurgeUnused).OnMainThread;
 
     private static IO<Group> Added(RhinoDoc doc, string name, Seq<Guid> members)
         => from index in IO.lift(() => Conversions.Present(doc.Groups.Add(name, members)).ToFin(Fault.Of(RhinoReason.Taken, name)))

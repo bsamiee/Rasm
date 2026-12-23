@@ -12,13 +12,11 @@ using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Frames;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record RenderChannel {
     public sealed record Standard(RenderWindow.StandardChannels Channel) : RenderChannel;
     public sealed record Custom(Guid ChannelId, string Name, int PixelSize) : RenderChannel;
-
-    // --- [IDENTITY]
 
     internal static Standard Rgba { get; } = new(RenderWindow.StandardChannels.RGBA);
     public static Seq<Standard> Standards { get; } = toSeq(Enum.GetValues<RenderWindow.StandardChannels>())
@@ -154,7 +152,7 @@ public closed record RenderChannel {
            }, held)
            select new Memory2D<T>(data, region.Height, width);
 
-    // --- [KERNELS]
+    // --- [TRANSFER]
 
     private static Fin<(long Stride, long Bytes)> Bounded(Rectangle region, int pixelBytes, object subject) {
         long stride = (long)region.Width * pixelBytes;
@@ -234,8 +232,6 @@ public closed record RenderChannel {
 public closed record ChannelRequest {
     public sealed record Automatic : ChannelRequest;
     public sealed record Listed(params Seq<Guid> Channels) : ChannelRequest;
-
-    // --- [REQUESTS]
 
     public Seq<Guid> Requested
         => this switch {

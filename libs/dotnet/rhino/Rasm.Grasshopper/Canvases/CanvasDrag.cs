@@ -13,7 +13,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Canvases;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct CanvasPointer(PointF ContentLocation, PointF ControlLocation, Keys Modifiers, float Pressure) {
     internal static CanvasPointer From(ResponseMouseArgs args) => new(args.ContentLocation, args.ControlLocation, args.Modifiers, args.Pressure);
@@ -34,11 +34,6 @@ file closed record DragPhase {
 
 public sealed record CanvasDrag(Func<CanvasPointer, IO<Unit>> Move, IO<Unit> Restore) {
     public IO<Unit> Commit { get; init; } = unitIO;
-
-    public static Padding Bands(SizeF minimum, SizeF maximum, float zoom = 1f) {
-        int edge = int.CreateSaturating(float.Ceiling(ResizableAttributes<IDocumentObject>.EdgeSize / zoom));
-        return new(minimum.Width < maximum.Width ? edge : 0, minimum.Height < maximum.Height ? edge : 0);
-    }
 
     // --- [CAPTURE]
 
@@ -174,6 +169,11 @@ public sealed record CanvasDrag(Func<CanvasPointer, IO<Unit>> Move, IO<Unit> Res
 
     // --- [FRAMES]
 
+    public static Padding Bands(SizeF minimum, SizeF maximum, float zoom = 1f) {
+        int edge = int.CreateSaturating(float.Ceiling(ResizableAttributes<IDocumentObject>.EdgeSize / zoom));
+        return new(minimum.Width < maximum.Width ? edge : 0, minimum.Height < maximum.Height ? edge : 0);
+    }
+
     public static IO<Unit> Frame(FlexControl control, RectangleF bounds, SizeF minimum, SizeF maximum, Func<RectangleF, IO<Unit>> placed,
         Option<Func<RectangleF, RectangleF, IO<Unit>>> committed = default, params Guid[] excludes)
         => (from region in IO.lift(() => Region(control, bounds, minimum, maximum))
@@ -243,8 +243,6 @@ public sealed record CanvasDrag(Func<CanvasPointer, IO<Unit>> Move, IO<Unit> Res
         }).IfNone(moved);
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed record CanvasSnap(Canvas Canvas, Lazy<SnappingConstraints> Constraints) {
     internal static Option<CanvasSnap> For(Canvas canvas, params Guid[] excludes)

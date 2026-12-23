@@ -11,8 +11,6 @@ public enum FieldRole {
     Sequence,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record NameField(string Key, string Characters, int MinWidth = 1, Option<int> MaxWidth = default, bool Required = true, FieldRole Role = FieldRole.Code) {
     private static readonly FrozenDictionary<char, int> s_disciplines = Discipline.Items.Index().ToFrozenDictionary(static row => row.Item.Key[0], static row => row.Index);
 

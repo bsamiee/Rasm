@@ -18,8 +18,6 @@ namespace Rasm.RhinoCommon.Modeling.Deformation;
 
 public enum CageAxis { R, S, T }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 [ComplexValueObject]
 [ValidationError<Fault<RhinoReason>>]
 public sealed partial class CageDirection {
@@ -125,10 +123,10 @@ public sealed record CageSettings(CageReference Reference, double Tolerance) {
 }
 
 public sealed record CageState : Shapes {
-    internal CageState(CageControl control, CageSettings settings) => (Control, Settings) = (control, settings);
-
     public CageControl Control { get; }
     public CageSettings Settings { get; init; }
+
+    internal CageState(CageControl control, CageSettings settings) => (Control, Settings) = (control, settings);
 
     public override Seq<GeometryBase> Geometry => Control.Guides;
 
@@ -206,11 +204,6 @@ public readonly union CageControl(CageDefinition, (Curve Origin, Curve Target), 
 }
 
 public sealed record CageDefinition {
-    private CageDefinition(Transform unitToWorld, CageDirection r, CageDirection s, CageDirection t, Seq<ControlPoint> points, bool rational)
-        => (UnitToWorld, R, S, T, Points, Rational) = (unitToWorld, r, s, t, points, rational);
-
-    // --- [STATE]
-
     public Transform UnitToWorld { get; }
 
     public Seq<Point3d> Corners => toSeq(new BoundingBox(Point3d.Origin, new Point3d(1d, 1d, 1d)).GetCorners()).Map(corner => UnitToWorld * corner).Strict();
@@ -232,6 +225,9 @@ public sealed record CageDefinition {
     public bool HasRetainedLocalizers => Settings.Exists(static state => state.HasRetainedLocalizers);
 
     internal Seq<CageLocalizer> Additions { get; private init; }
+
+    private CageDefinition(Transform unitToWorld, CageDirection r, CageDirection s, CageDirection t, Seq<ControlPoint> points, bool rational)
+        => (UnitToWorld, R, S, T, Points, Rational) = (unitToWorld, r, s, t, points, rational);
 
     public static Fin<CageDefinition> From(Box reference, BezierVolume volume) {
         static Fin<CageDirection> Bezier(int degree) => CageDirection.Validated(degree + 1, degree + 1);

@@ -5,7 +5,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Skia.Editing;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Commit<T>(string Name, Func<T, Fin<T>> Change) where T : notnull;
 
@@ -83,8 +83,6 @@ public sealed record Settlement(IO<Unit> Accept, IO<Unit> Discard) : Monoid<Sett
 }
 
 public sealed record StateReading<T>(IO<T> Read, Source<Unit> Changed) where T : notnull;
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class Broadcast<T>(bool replay = false) where T : notnull {
     private readonly Lock _gate = new();

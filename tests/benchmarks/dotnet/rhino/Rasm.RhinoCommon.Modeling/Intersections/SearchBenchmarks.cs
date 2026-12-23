@@ -4,7 +4,7 @@ using Rasm.RhinoCommon.Modeling.Intersections;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks.Intersections;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Intersections")]
 public class SearchBenchmarks {

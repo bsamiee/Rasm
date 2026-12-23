@@ -17,9 +17,6 @@ namespace Rasm.Eto.Styling;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class EtoAppearance {
-
-    // --- [STATE]
-
     private sealed record MeasuredMetrics(
         string Family,
         float Size,

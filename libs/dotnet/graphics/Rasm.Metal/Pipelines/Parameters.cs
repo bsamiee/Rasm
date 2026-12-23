@@ -9,15 +9,25 @@ using TinyEXR;
 
 namespace Rasm.Metal.Pipelines;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal readonly union TextureBinding(PixelPass, MPSImage, Fin<PixelTable>, Lut3D, Lut1D);
 
 internal sealed record Parameters(ReadOnlyMemory<byte> Bytes, Seq<(int Offset, TextureBinding Source)> Bindings) {
-    internal static int HeaderSize => Unsafe.SizeOf<metal_step_header>();
-    internal int AlignedLength => Aligned(Bytes.Length);
+    private static class Slots<T> where T : unmanaged {
+        internal static readonly Seq<int> s_offsets = Within(typeof(T)).Map(static slot => slot.Shift + (slot.Path.IsEmpty ? 0 : Offset([.. slot.Path]))).Strict();
+
+        private static int Offset(FieldInfo[] path) {
+            object boxed = default(T);
+            TypedReference slot = TypedReference.MakeTypedReference(boxed, path);
+            return (int)Unsafe.ByteOffset(ref Unsafe.As<T, byte>(ref Unsafe.Unbox<T>(boxed)), ref Unsafe.As<metal_table_texture, byte>(ref __refvalue(slot, metal_table_texture)));
+        }
+    }
 
     internal static Parameters NoArguments { get; } = new(default, []);
+
+    internal static int HeaderSize => Unsafe.SizeOf<metal_step_header>();
+    internal int AlignedLength => Aligned(Bytes.Length);
 
     private static int Aligned(int size) => checked((size + HeaderSize - 1) / HeaderSize * HeaderSize);
 
@@ -75,16 +85,6 @@ internal sealed record Parameters(ReadOnlyMemory<byte> Bytes, Seq<(int Offset, T
     private static Span<byte> Step(Span<byte> buffer, int stride) {
         MemoryMarshal.Write(buffer, new metal_step_header { stride = (uint)stride });
         return buffer[HeaderSize..stride];
-    }
-
-    private static class Slots<T> where T : unmanaged {
-        internal static readonly Seq<int> s_offsets = Within(typeof(T)).Map(static slot => slot.Shift + (slot.Path.IsEmpty ? 0 : Offset([.. slot.Path]))).Strict();
-
-        private static int Offset(FieldInfo[] path) {
-            object boxed = default(T);
-            TypedReference slot = TypedReference.MakeTypedReference(boxed, path);
-            return (int)Unsafe.ByteOffset(ref Unsafe.As<T, byte>(ref Unsafe.Unbox<T>(boxed)), ref Unsafe.As<metal_table_texture, byte>(ref __refvalue(slot, metal_table_texture)));
-        }
     }
 
     private static Seq<(Seq<FieldInfo> Path, int Shift)> Within(Type type)

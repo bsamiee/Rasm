@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Widgets;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MotionTimingTests {
     private static readonly TimingCurve s_reduced = new Timing().At(MotionLevel.Less).Move;

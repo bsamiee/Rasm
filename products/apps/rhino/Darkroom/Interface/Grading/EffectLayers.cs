@@ -19,9 +19,9 @@ using System.Globalization;
 
 namespace Darkroom.Interface.Grading;
 
-internal sealed record EffectLayers(DarkroomState Room, Form<DarkroomState> Panel) : View.Component {
-    private static readonly StyleRole s_dot = new();
+// --- [TYPES] ---------------------------------------------------------------------------
 
+internal sealed record EffectLayers(DarkroomState Room, Form<DarkroomState> Panel) : View.Component {
     private closed record Layer {
         internal sealed record Film(Effect Effect) : Layer;
         internal sealed record Channel(GuideRole Guide) : Layer;
@@ -33,6 +33,8 @@ internal sealed record EffectLayers(DarkroomState Room, Form<DarkroomState> Pane
             Render => DarkroomInterface.Picture,
         };
     }
+
+    private static readonly StyleRole s_dot = new();
 
     public override View Drawn(Context context) {
         Snapshot<DarkroomState> snapshot = Panel.State;

@@ -10,7 +10,7 @@ using Rasm.Imaging.Tone;
 
 namespace Rasm.Imaging.Benchmarks.Effects;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Effects")]
 public class EffectChainBenchmarks {

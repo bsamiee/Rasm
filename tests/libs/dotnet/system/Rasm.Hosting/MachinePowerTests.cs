@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Rasm.Hosting.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MachinePowerTests {
     [Theory]

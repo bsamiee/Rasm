@@ -6,6 +6,8 @@ using Xunit;
 
 namespace Taraz.Tests.Editing;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class EditTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix, CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
     public Task RepeatingTupleNamesCanSpendOnlyTheTwoNamesFreedByTheMethodAndParameter()

@@ -96,7 +96,7 @@ public static class MetalImages {
             .Bind(held => Optional(SKImage.FromPixels(held, (_, _) => reference.Dispose())).ToFin(Fault.Of(RhinoReason.Declined, info)));
     }
 
-    // --- [RELEASE]
+    // --- [CLEANUP]
 
     private static Unit Released(TextureLease owner, Lazy<Fin<TextureLease>> mapping)
         => Seq(Some(owner), Some(mapping).Filter(static held => held.IsValueCreated).Bind(static held => held.Value.ToOption()))

@@ -3,7 +3,7 @@ using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.RhinoCommon.Modeling.SubDs;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union ChainSeed(Seq<uint>, ChainSeed.Grown, uint) {
     public sealed record Grown(uint Edge, ChainDirection Direction, SubDChainType Type) {

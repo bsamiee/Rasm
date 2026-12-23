@@ -14,6 +14,8 @@ using Rhino.UI;
 
 namespace Darkroom.Interface.Cameras;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class CameraGuides {
     internal static Widget Frustum(CameraView camera)
         => camera.Frustum(new Interval(0d, camera.TargetDepth)).Map(static frustum =>

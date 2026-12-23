@@ -21,7 +21,7 @@ using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.Attachments;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ValueObject<string>(EqualityComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads, ComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads)]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
@@ -46,12 +46,8 @@ public readonly union TextOwner(
     RhinoDoc, File3dm, RhinoObject, ObjectAttributes, GeometryBase, RhinoViewport, Layer, Group, PageViewGroup, DimensionStyle, HatchPattern, Linetype, Material,
     InstanceDefinitionGeometry, File3dmNamedSnapshot, SnapshotText);
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyName> section) : StoreInterpreter(now) {
     private const char Joint = '.';
-
-    // --- [LIFECYCLE]
 
     protected override StoreCapabilities Capabilities
         => StoreCapabilities.Values | (owner is RhinoDoc or RhinoObject ? StoreCapabilities.Watch | StoreCapabilities.ReadyWatch : StoreCapabilities.None);
@@ -82,6 +78,22 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
                     .Select(entry => entry[place.Entry.Length..]),
                 identity,
                 StringComparison.OrdinalIgnoreCase))));
+
+    protected virtual IO<T> Access<T>(IO<T> work) => work;
+
+    protected virtual IO<bool> Written(Option<KeyName> place, string key, Option<string> value)
+        => UserText.Apply(owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((key, value)), place);
+
+    private Fin<(Option<KeyName> Section, string Entry)> Placed(string keyspace, string key, bool hasKey = false)
+        => (owner is RhinoDoc or File3dm, section) switch {
+            (true, _) when hasKey && !KeyName.Qualified(key) => Fault.Of(RhinoReason.Unqualified, key),
+            (_, _) when keyspace.Contains('\0', StringComparison.Ordinal) || key.Contains('\0', StringComparison.Ordinal)
+                => Fault.Of(RhinoReason.Unqualified, (keyspace, key)),
+            (true, { IsNone: true }) => KeyName.Validated(keyspace).Map(name => (Section: Some(name), Entry: key)),
+            (false, { IsSome: true }) => Fault.Of(RhinoReason.Unsupported, (owner, section)),
+            (_, var named) => Fault.Unless(!keyspace.Contains(Joint, StringComparison.Ordinal), RhinoReason.Unqualified, keyspace)
+                .Map(_ => (Section: named, Entry: $"{keyspace}{Joint}{key}")),
+        };
 
     // --- [NOTICES]
 
@@ -129,26 +141,6 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
     }
 
     private static ChangeKind Kind(bool present) => present ? ChangeKind.Upserted : ChangeKind.Deleted;
-
-    // --- [WRITES]
-
-    protected virtual IO<T> Access<T>(IO<T> work) => work;
-
-    protected virtual IO<bool> Written(Option<KeyName> place, string key, Option<string> value)
-        => UserText.Apply(owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((key, value)), place);
-
-    // --- [PLACES]
-
-    private Fin<(Option<KeyName> Section, string Entry)> Placed(string keyspace, string key, bool hasKey = false)
-        => (owner is RhinoDoc or File3dm, section) switch {
-            (true, _) when hasKey && !KeyName.Qualified(key) => Fault.Of(RhinoReason.Unqualified, key),
-            (_, _) when keyspace.Contains('\0', StringComparison.Ordinal) || key.Contains('\0', StringComparison.Ordinal)
-                => Fault.Of(RhinoReason.Unqualified, (keyspace, key)),
-            (true, { IsNone: true }) => KeyName.Validated(keyspace).Map(name => (Section: Some(name), Entry: key)),
-            (false, { IsSome: true }) => Fault.Of(RhinoReason.Unsupported, (owner, section)),
-            (_, var named) => Fault.Unless(!keyspace.Contains(Joint, StringComparison.Ordinal), RhinoReason.Unqualified, keyspace)
-                .Map(_ => (Section: named, Entry: $"{keyspace}{Joint}{key}")),
-        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -156,14 +148,14 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
 public static class UserText {
     private static readonly UTF8Encoding s_utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
+    // --- [CONVERSIONS]
+
     internal static Fin<string> StorageText(ReadOnlyMemory<byte> bytes)
         => Try.lift(() => s_utf8.GetString(bytes.Span)).Run()
             .MapFail(error => Fault.Of(StorageReason.Unreadable, bytes.Length, inner: error))
             .Bind(text => text.Length > 0 && !text.Contains('\0', StringComparison.Ordinal)
                 ? Fin.Succ(text)
                 : Fault.Of(StorageReason.Unreadable, bytes.Length));
-
-    // --- [MAPS]
 
     public static HashMap<EqStringOrdinalIgnoreCase, string, string> Of(NameValueCollection bag)
         => toHashMap<EqStringOrdinalIgnoreCase, string, string>(Conversions.Rows(bag.AllKeys).Choose(key => Conversions.Present(bag[key]).Map(value => (key, value))));
@@ -301,7 +293,7 @@ public static class UserText {
             .Filter(edit => held.Find(edit.Key) != edit.Value)
             .Strict();
 
-    // --- [HOSTS]
+    // --- [ACCESS]
 
     private static Option<ObjectAttributes> ObjectAttributesOf(RhinoObject owner)
         => owner is not GripObject && owner.Document is { } doc

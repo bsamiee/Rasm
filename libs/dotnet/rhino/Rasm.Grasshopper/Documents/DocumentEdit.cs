@@ -25,6 +25,8 @@ using static Rasm.Traversals.Effects;
 
 namespace Rasm.Grasshopper.Documents;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public closed record ObjectSource {
     public sealed record Instance(IDocumentObject Object) : ObjectSource;
 
@@ -111,6 +113,15 @@ public closed record DocumentEdit {
     public sealed record Effect(Func<Document, Fin<(Grasshopper2.Undo.Action Undo, IO<Unit> Commit)>> Prepare) : DocumentEdit;
 
     private static readonly ConditionalWeakTable<Document, SemaphoreSlim> s_editing = [];
+
+    private static readonly Seq<(Effects Object, Effects Record, Action<IDocumentObject> Expire, Action<Document> Respond)> s_responses = [
+        (Effects.ExpireLayout, Effects.ExpireLayout | Effects.InvalidateLayout, static target => {
+            target.OnLayoutChanged();
+            target.Attributes?.InvalidateLayout();
+        }, static document => Optional(Editor.Instance?.Canvas).Filter(canvas => ReferenceEquals(canvas.Document, document)).Iter(static canvas => canvas.Invalidate())),
+        (Effects.ExpireSolution, Effects.ExpireSolution | Effects.InvalidateSolution, static target => target.Expire(), Solutions.Schedule),
+        (Effects.ExpireDisplay, Effects.ExpireDisplay | Effects.InvalidateDisplay, static target => target.OnDisplayChanged(), static document => document.Display.UpdateDisplay()),
+    ];
 
     public static IO<Applied> Apply(Document document, VerbNoun name, params Seq<DocumentEdit> edits)
         => Apply(document, name, () => edits);
@@ -230,15 +241,6 @@ public closed record DocumentEdit {
             .Iter(row => row.Respond(document));
     }
 
-    private static readonly Seq<(Effects Object, Effects Record, Action<IDocumentObject> Expire, Action<Document> Respond)> s_responses = [
-        (Effects.ExpireLayout, Effects.ExpireLayout | Effects.InvalidateLayout, static target => {
-            target.OnLayoutChanged();
-            target.Attributes?.InvalidateLayout();
-        }, static document => Optional(Editor.Instance?.Canvas).Filter(canvas => ReferenceEquals(canvas.Document, document)).Iter(static canvas => canvas.Invalidate())),
-        (Effects.ExpireSolution, Effects.ExpireSolution | Effects.InvalidateSolution, static target => target.Expire(), Solutions.Schedule),
-        (Effects.ExpireDisplay, Effects.ExpireDisplay | Effects.InvalidateDisplay, static target => target.OnDisplayChanged(), static document => document.Display.UpdateDisplay()),
-    ];
-
     private IO<Option<HashMap<Guid, Guid>>> Perform(Document document, ActionList actions) {
         IO<Option<HashMap<Guid, Guid>>> Merged(GrasshopperSource source, PointF point, PasteBehaviour connections = default)
             => MergeFrom(document, source, point, connections, actions).Map(static mapping => Some(mapping));
@@ -328,6 +330,8 @@ public closed record DocumentEdit {
         }).Run().MapFail(error => error.HasException<LoggedException>() ? Fault.Of(RhinoReason.Declined, member.Nomen.Name, inner: error) : error);
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DocumentHistory {
     public static HostEvent<Unit> Changed(History history)

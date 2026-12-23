@@ -5,7 +5,7 @@ using System.Runtime.CompilerServices;
 
 namespace Rasm.Diagnostics;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ErrorCause(string Message, Option<Exception> Exception);
 
@@ -25,6 +25,8 @@ public static partial class ErrorDiagnostics {
     private const string ErrorTypeTag = "error.type";
     private const string ErrorMessageTag = "error.message";
     private const string ErrorIndexTag = "error.index";
+
+    // --- [EXTENSIONS]
 
     extension(Error error) {
         public bool IsCancellation => IsCanceled(Primary(error));

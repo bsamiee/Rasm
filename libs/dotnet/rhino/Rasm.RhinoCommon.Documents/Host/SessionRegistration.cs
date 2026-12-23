@@ -5,7 +5,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Host;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class SessionRegistration(Option<Either<Skin, PlugIn>> host, Assembly assembly, Fin<Guid> product) {
     private closed record Lifecycle {
@@ -20,13 +20,13 @@ internal sealed class SessionRegistration(Option<Either<Skin, PlugIn>> host, Ass
     private int _enqueuing;
     private readonly AsyncManualResetEvent _drained = new(initialState: true);
 
-    internal bool IsSkin => host.Exists(static registered => registered.IsLeft);
-
-    internal (bool Unbound, bool Skin) Priority => (host.IsNone, IsSkin);
-
     internal Assembly Assembly { get; } = assembly;
 
     internal Fin<Guid> Product { get; } = product;
+
+    internal bool IsSkin => host.Exists(static registered => registered.IsLeft);
+
+    internal (bool Unbound, bool Skin) Priority => (host.IsNone, IsSkin);
 
     internal bool IsLive => _state is Lifecycle.Live;
 

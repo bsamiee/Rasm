@@ -11,6 +11,8 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects.Atmosphere;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record Lightning(
     [property: Range(0, ProceduralField.Bolt.Levels)] int Depth = ProceduralField.Bolt.Levels, float Displacement = 0.36f,
     [property: Range(0, (1 << ProceduralField.Bolt.Levels) - 1)] int Branches = 16, float Reach = 0.46f, float Taper = 0.48f,

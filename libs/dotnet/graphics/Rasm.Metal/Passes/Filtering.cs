@@ -14,7 +14,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Target(CommandScope Scope, MPSImage Source, MPSImage Destination, PixelExtent Extent) {
     internal IO<MPSTemporaryImage> Scratch => Scope.Scratch(Extent);
@@ -40,6 +40,8 @@ internal static class Filtering {
         .. s_scharr.Weights.Select(static weight => weight * EdgeOperator.Scharr.Gain),
         .. Range(0, s_scharr.Weights.Length).Select(static at => s_scharr.Weights[at % s_scharr.Height * s_scharr.Width + at / s_scharr.Height] * EdgeOperator.Scharr.Gain),
     ];
+
+    // --- [PLANNING]
 
     internal static Work Plan(PixelPass.Filtered pass) {
         (Func<Target, IO<Unit>> encode, Func<PixelExtent, Fin<PixelExtent>> extent, Seq<PixelPass> lights) = Program(pass.Filter);

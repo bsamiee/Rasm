@@ -8,7 +8,7 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Modeling.Placement;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Law {
     public sealed record Constant(double Value) : Law;
@@ -18,11 +18,11 @@ public closed record Law {
     public sealed record Function(Func<double, double> Map) : Law;
 
     public sealed record Through : Law {
-        private Through(Seq<(double At, double Value)> keys, IInterpolation spline) => (Keys, Spline) = (keys, spline);
-
         public Seq<(double At, double Value)> Keys { get; }
 
         internal IInterpolation Spline { get; }
+
+        private Through(Seq<(double At, double Value)> keys, IInterpolation spline) => (Keys, Spline) = (keys, spline);
 
         [MethodShape]
         public static Fin<Through> Validated(Seq<(double At, double Value)> keys)

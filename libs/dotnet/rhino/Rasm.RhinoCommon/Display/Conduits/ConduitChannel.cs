@@ -16,7 +16,7 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Display.Conduits;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class FrameStage {
@@ -209,7 +209,7 @@ public closed record ConduitChannel {
             };
     }
 
-    // --- [FRAME BUFFER]
+    // --- [FRAME_BUFFER]
 
     private static unsafe IO<Unit> Beginning(bool liveOnly, Action<rhino_frame_start> start)
         => !liveOnly && Native.Available

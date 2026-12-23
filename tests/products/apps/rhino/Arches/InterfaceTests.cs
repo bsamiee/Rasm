@@ -22,6 +22,8 @@ using Xunit;
 
 namespace Arches.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class InterfaceTests(Fixtures fixtures) {
     [Theory]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]

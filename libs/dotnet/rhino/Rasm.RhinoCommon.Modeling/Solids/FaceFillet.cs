@@ -8,7 +8,7 @@ using Rasm.RhinoCommon.Modeling.Placement;
 
 namespace Rasm.RhinoCommon.Modeling.Solids;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record FilletSection {
     public closed record Arc : FilletSection {
@@ -252,8 +252,6 @@ public sealed record FaceFillet(FilletSection Section) : IOperation<FilletContac
                },
            };
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 file sealed class FilletEngine : SurfaceFilletBase {
     internal FilletEngine(FilletContact.Faces faces, double tolerance)

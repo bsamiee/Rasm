@@ -14,7 +14,7 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Deformation;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record BendExtent {
     public sealed record ThroughPoint : BendExtent;
@@ -124,8 +124,6 @@ public closed record Morph {
                 MorphControl or null => Fault.Of(RhinoReason.Unavailable, source, index),
             };
     }
-
-    // --- [SETTINGS]
 
     public bool PreserveStructure { get; init; }
 
@@ -298,8 +296,6 @@ public closed record Morph {
                 .Map(static Built (maps) => new Func<Point3d, Fin<Point3d>>(point => maps.FoldM(point, static (at, map) => map(at)).As()));
     }
 
-    // --- [NATIVE]
-
     internal sealed unsafe class NativeMorph : SafeHandleZeroOrMinusOneIsInvalid {
         private NativeMorph(nint address) : base(ownsHandle: true) => SetHandle(address);
 
@@ -366,8 +362,6 @@ public closed record Morph {
         }
     }
 
-    // --- [CALLBACKS]
-
     internal sealed class PointMorph : SpaceMorph {
         private readonly Func<Point3d, Fin<Point3d>> _map;
         private Error? _failure;
@@ -389,8 +383,6 @@ public closed record Morph {
                 : point;
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class PreparedMorph {
     private readonly Morph _source;

@@ -17,7 +17,7 @@ using Rasm.Telemetry;
 
 namespace Rasm.Hosting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ProcessContext(
     string Name,
@@ -41,11 +41,11 @@ public sealed record ProcessOptions {
     public TelemetryOptions Telemetry { get; init; } = new();
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static partial class ProcessEntry {
 
-    // --- [ENTRY]
+    // --- [EXECUTION]
 
     public static int Run(TimeProvider time, Func<ProcessContext, IO<int>> program, ProcessOptions? options = null)
         => IO.liftVAsync(() => RunAsync(time, program, options)).Run();
@@ -109,6 +109,8 @@ public static partial class ProcessEntry {
         return 1;
     }
 
+    // --- [TELEMETRY]
+
     extension(IHostApplicationBuilder builder) {
         public IHostApplicationBuilder AddTelemetry(TelemetryOptions? options = null) {
             TelemetryOptions selected = options ?? new();
@@ -130,8 +132,6 @@ public static partial class ProcessEntry {
             return builder;
         }
     }
-
-    // --- [SIGNALS]
 
     private static void Configure(
         IOpenTelemetryBuilder builder, IConfiguration settings, string name, string? version, TelemetryOptions options, ExportPlan exporters) {
@@ -162,7 +162,7 @@ public static partial class ProcessEntry {
             .. metrics.Select(static provider => new Func<int, bool>(provider.ForceFlush)),
         ];
 
-    // --- [INTERRUPTIONS]
+    // --- [SIGNALS]
 
     private sealed class Interruptions(ProcessOptions options) : IDisposable {
         private const int Interrupted = 130;
@@ -190,8 +190,6 @@ public static partial class ProcessEntry {
             ignore(when(first, IO.lift(() => ignore(Try.lift(source.Cancel).Run()))).As().RunSafe());
         }
     }
-
-    // --- [TERMINATION]
 
     private sealed class Terminations(ILogger logger, Seq<Func<int, bool>> flushes, TimeProvider time, NodaTime.Duration flushBudget) : IHostedService, IDisposable {
         private readonly Lock _subscriptions = new();
@@ -246,7 +244,7 @@ public static partial class ProcessEntry {
         private void Faulted(object? sender, UnobservedTaskExceptionEventArgs args) => ignore(Try.lift(() => Unobserved(logger, args.Exception)).Run());
     }
 
-    // --- [RECORDS]
+    // --- [LOGGING]
 
     [LoggerMessage(Level = LogLevel.Critical, Message = "Unhandled exception")]
     private static partial void Unhandled(ILogger logger, Exception exception);

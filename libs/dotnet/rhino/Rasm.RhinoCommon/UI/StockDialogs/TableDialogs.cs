@@ -10,7 +10,7 @@ using Rhino.UI.Forms;
 
 namespace Rasm.RhinoCommon.UI.StockDialogs;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record LayerDialog(LocalizeStringPair Title, RhinoDoc Document) : StockDialog<(Seq<ComponentRef<Layer>> Layers, bool MadeCurrent)> {
     public Seq<ComponentRef<Layer>> Initial { get; init; }

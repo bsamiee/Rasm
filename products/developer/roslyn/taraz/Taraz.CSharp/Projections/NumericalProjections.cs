@@ -6,6 +6,8 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.Projections;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 public sealed partial class IntermediateValueRule {
     private static AnalyzerAction.MemberReference? Spectra(CompilationStart host) {
         if (host.Type("T:MathNet.Numerics.LinearAlgebra.Matrix`1") is not { } package) return null;

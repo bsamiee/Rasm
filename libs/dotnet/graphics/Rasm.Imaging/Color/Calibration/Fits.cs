@@ -4,7 +4,7 @@ using MathNet.Numerics.LinearAlgebra.Factorization;
 
 namespace Rasm.Imaging.Color.Calibration;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ChartTransform(Matrix4x4 Matrix, float Stops) {
     public Fin<ChartTransform> Inverse

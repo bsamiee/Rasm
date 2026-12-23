@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.ClosedDispatch;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class TypeParameterTestTests : CSharpRuleTest<TypeParameterTestRule> {
     [Fact]
     public Task OnlyConcreteDispatchThroughAnOwnedConstraintIsReported()

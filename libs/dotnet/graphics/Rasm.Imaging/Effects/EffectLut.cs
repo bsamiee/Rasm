@@ -7,6 +7,8 @@ using Rasm.Skia.Editing.Quantities;
 
 namespace Rasm.Imaging.Effects;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record EffectLut(int Size = 33, [property: Range(-24f, 16f)] float Low = -10f, [property: Range(1f, 40f)] float Span = 20f)
     : IDomains<EffectLut> {
     public static Seq<DomainRule<EffectLut>> Domains { get; } = [

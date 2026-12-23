@@ -4,7 +4,7 @@ using NetTopologySuite.Geometries;
 
 namespace Rasm.Geometry.Statics;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Load(Complex At, Complex Force) {
     internal bool IsFinite => Complex.IsFinite(At) && Complex.IsFinite(Force);
@@ -48,10 +48,11 @@ internal sealed class Loading(Seq<Load> loads, Complex origin, double length, do
 }
 
 public sealed record Funicular {
-    private Funicular(Seq<Complex> vertices, Seq<Complex> forces) => (Vertices, Forces) = (vertices, forces);
-
     public Seq<Complex> Vertices { get; }
     public Seq<Complex> Forces { get; }
+
+    private Funicular(Seq<Complex> vertices, Seq<Complex> forces) => (Vertices, Forces) = (vertices, forces);
+
     public double Horizontal => Forces[0].Real;
     public (Complex At, Complex Force) Start => (Vertices[0], Forces[0]);
     public (Complex At, Complex Force) End => (Vertices[^1], -Forces[^1]);

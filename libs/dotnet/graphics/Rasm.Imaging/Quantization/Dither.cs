@@ -14,12 +14,9 @@ using SixLabors.ImageSharp.Processing.Processors.Quantization;
 
 namespace Rasm.Imaging.Quantization;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record ThresholdMap {
-
-    // --- [CASES]
-
     public sealed record Rounding : ThresholdMap;
     public sealed record Ordered : ThresholdMap {
         public ReadOnlyMemory2D<float> Thresholds { get; }
@@ -53,8 +50,6 @@ public closed record ThresholdMap {
         }
     }
 
-    // --- [MATRICES]
-
     public static ThresholdMap Bayer8 { get; } = Bayer(8).ThrowIfFail();
 
     public static Fin<Ordered> Bayer(int side)
@@ -62,10 +57,10 @@ public closed record ThresholdMap {
 }
 
 public sealed record DiffusionKernel {
-    private DiffusionKernel(ReadOnlyMemory2D<float> weights, int offset) => (Weights, Offset) = (weights, offset);
-
     public ReadOnlyMemory2D<float> Weights { get; }
     public int Offset { get; }
+
+    private DiffusionKernel(ReadOnlyMemory2D<float> weights, int offset) => (Weights, Offset) = (weights, offset);
 
     [MethodShape]
     public static Fin<DiffusionKernel> Validated(ReadOnlyMemory2D<float> weights, int offset)
@@ -126,12 +121,12 @@ public closed record QuantizationScheme {
     public sealed record Uniform(Quantizer Levels, Dither Method, float Amount, uint Period = 0u) : QuantizationScheme;
 
     public sealed record Posterized : QuantizationScheme {
-        private Posterized(Quantizer levels, float amount, float preserveHue, float cell) => (Levels, Amount, PreserveHue, Cell) = (levels, amount, preserveHue, cell);
-
         public Quantizer Levels { get; }
         public float Amount { get; }
         public float PreserveHue { get; }
         public float Cell { get; }
+
+        private Posterized(Quantizer levels, float amount, float preserveHue, float cell) => (Levels, Amount, PreserveHue, Cell) = (levels, amount, preserveHue, cell);
 
         [MethodShape]
         public static Fin<Posterized> Validated(Quantizer levels, float amount, float preserveHue, float cell)

@@ -8,18 +8,18 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
+    internal sealed record Sample((Type Type, object Identity) Key, IO<object> Work, Option<object> Ready,
+        Func<Option<object>, Widget> Project, bool RequiredForPresentation);
+
     public Option<Bound<Plane>> Frame { get; init; }
     public WidgetStyleSheet StyleSheet { get; init; } = WidgetStyleSheet.Empty;
     public bool Output { get; init; }
     internal Seq<(Guid View, SKRect Bounds, SKRect Trigger, StateEdit Close)> Menus { get; init; }
     internal Seq<Sample> Samples { get; init; }
     internal bool AwaitingSamples { get; init; }
-
-    internal sealed record Sample((Type Type, object Identity) Key, IO<object> Work, Option<object> Ready,
-        Func<Option<object>, Widget> Project, bool RequiredForPresentation);
 
     public static Widget Empty { get; } = new();
 

@@ -23,12 +23,9 @@ using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Effects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
-
-    // --- [SETTINGS]
-
     private static EffectFiles Shared { get; } = EffectFiles.Create(image: Some<Func<string, IO<PixelFrame>>>(static path => ImageDecoding.Read(path)));
 
     [field: MaybeNull]

@@ -13,6 +13,8 @@ using static Rasm.RhinoCommon.Widgets.Drawing.WidgetStyleSheet;
 
 namespace Rasm.RhinoCommon.Widgets.Drawing;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 [SmartEnum]
 public sealed partial class WidgetRole {
     public static readonly WidgetRole Handle = new(ViewportStates.Combine(new WidgetStyle {

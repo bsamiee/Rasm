@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Host;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class NativeTests {
     [Theory]

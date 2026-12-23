@@ -10,12 +10,9 @@ using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record SurfaceEdit : GeometryEdit<Surface> {
-
-    // --- [CASES]
-
     public sealed record Extend(IsoStatus Side, double Length) : SurfaceEdit {
         public bool Smoothed { get; init; } = true;
     }
@@ -91,8 +88,6 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
         public int Levels { get; init; } = 1;
     }
 
-    // --- [STEPS]
-
     public override Step<Surface> Stepped(Conditions conditions)
         => this switch {
             Extend { Side: var side, Length: var length, Smoothed: var smoothed } => Modified(surface => surface.Extend(side, length, smoothed)),
@@ -138,8 +133,6 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
                     .Bracket())),
         };
 
-    // --- [NURBS]
-
     private static Step<Surface> Converted(Func<NurbsSurface, IO<Unit>> change) => Step.Then<Surface>(surface => surface.Nurbs.Bind(nurbs => change(nurbs).Map(Surface (_) => nurbs)).BracketFail());
 }
 
@@ -155,9 +148,6 @@ public sealed record DividedSurface(params Seq<Surface> Values) : Shapes<Surface
 }
 
 public closed record SurfaceDivision : IOperation<Surface, DividedSurface> {
-
-    // --- [CASES]
-
     public sealed record At(SurfaceDirection Direction, double Parameter) : SurfaceDivision;
 
     public closed record Fitting(Curve Cutter) : SurfaceDivision {
@@ -179,8 +169,6 @@ public closed record SurfaceDivision : IOperation<Surface, DividedSurface> {
         public bool OutputSurface { get; init; } = true;
         public bool OutputCurve { get; init; } = true;
     }
-
-    // --- [RUN]
 
     public IO<DividedSurface> Run(Conditions conditions, Surface surface)
         => this switch {

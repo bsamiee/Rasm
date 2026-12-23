@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.QueryExpression;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class QueryBindTests : CSharpRuleTest<QueryBindRule> {
     [Fact]
     public Task KeepsTheReceiverWithTheContinuationAndItsEnclosingScope()

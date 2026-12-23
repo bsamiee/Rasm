@@ -23,7 +23,7 @@ using SkiaSharp;
 
 namespace Rasm.Grasshopper.Canvases;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<Canvas, Document, StateSource<TState>> State) where TState : notnull {
     public Func<Document, HashMap<Key, Guid>> Targets { get; init; } = static _ => [];
@@ -66,8 +66,6 @@ public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<C
         };
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document document, Func<Document, HashMap<Key, Guid>> targets, Shaping shaping) : IPaneHost {
     private static readonly Key s_region = new Key.Named(nameof(Canvas));

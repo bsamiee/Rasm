@@ -7,6 +7,8 @@ using UnitsNet;
 
 namespace Rasm.Imaging.Effects.Warping;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record Twirl(float Falloff = 1f, int Arms = 0) : IEffect<Twirl>, IDomains<Twirl> {
     public static Seq<DomainRule<Twirl>> Domains { get; } = [
         DomainRule.Of(static (Twirl state) => state.Angle, static _ => Scale.Angle with { Usual = Some((-double.Tau, double.Tau)) }),

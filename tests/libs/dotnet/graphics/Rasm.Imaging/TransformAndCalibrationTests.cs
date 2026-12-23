@@ -9,6 +9,8 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class TransformAndCalibrationTests {
     private static readonly ChartSamples s_measured = ChartSamples.Validated(
         ColorChart.Validated(2, 3, [Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ, Vector3.One]).ThrowIfFail(), Gamut.StandardRgb,
@@ -25,6 +27,8 @@ public sealed class TransformAndCalibrationTests {
         1f, 1f, 1f, 0f,
         1f, 1f, 1f, 0f,
         0f, 0f, 0f, 1f);
+
+    // --- [TRANSFORMS]
 
     [Fact]
     public void HalfDomainInverseRecoversSignedSignalsOnBothRisingAndFallingChannels() {
@@ -69,6 +73,8 @@ public sealed class TransformAndCalibrationTests {
     [InlineData(0.25f, 0.5f, 0.75f, 0.5f)]
     public void ARangeWithEqualEndpointsHasNoInverse(float lowIn, float lowOut, float highIn, float highOut)
         => Expect.FailedReason(new ColorTransform.Range((lowIn, lowOut), (highIn, highOut)).Inverse(), ImagingReason.NoInverse);
+
+    // --- [CALIBRATION]
 
     public static TheoryData<float, Seq<ChartFinding>> FrameEdges { get; } = new() {
         { -60f, [new ChartFinding.PatchesOutside([0, 6, 12, 18])] },

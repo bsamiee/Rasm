@@ -7,7 +7,7 @@ using static NodaTime.Duration;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Host;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ConversionsTests {
     [Fact]

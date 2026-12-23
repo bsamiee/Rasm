@@ -7,7 +7,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Deformation;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record FlatteningSubject(GeometryBase Source) {
     public Seq<GeometryBase> Marks { get; init; }
@@ -37,8 +37,6 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
     public sealed record Squished(SquishParameters Settings) : Flattening;
 
     public sealed record Restored : Flattening;
-
-    // --- [OPERATIONS]
 
     public IO<FlatShapes> Run(Conditions conditions, FlatteningSubject subject)
         => Calls.OnGeometry([subject.Source, .. subject.Marks], this switch {

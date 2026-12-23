@@ -6,6 +6,8 @@ using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Display.Styles;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed class StyleSlot<T>(Func<T, DisplayModeAppearance>? appearance = null, Func<DisplayModeAppearance>? reset = null) where T : notnull {
     public StyleSlot(ModeSetting<T> attribute) : this(attribute.Set, attribute.Reset) { }
     public StyleSlot(ModeField<T> field) : this(field.Set, field.Reset) { }

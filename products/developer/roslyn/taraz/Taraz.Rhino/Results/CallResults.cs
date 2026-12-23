@@ -6,7 +6,7 @@ using Taraz.Rhino.Grasshopper;
 
 namespace Taraz.Rhino.Results;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UntestedResultRule() : UntestedResultAnalyzer(Descriptors.UntestedResult) {
@@ -97,7 +97,7 @@ public sealed class CallResultRule() : CompilationStartAnalyzer(
                     : []),
         ];
 
-        // --- [PLUG-INS]
+        // --- [PLUG_INS]
 
         bool IsSuccess(IOperation value) => IsOneOf(TargetSymbol(SkipConversions(value)), successes);
 

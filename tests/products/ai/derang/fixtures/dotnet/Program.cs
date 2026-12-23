@@ -3,7 +3,7 @@ using SuperLinq;
 
 namespace Derang.Fixture;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 internal static class Program {
     private static void Main(string[] args) {

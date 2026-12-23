@@ -5,6 +5,8 @@ using NodaTime.TimeZones;
 
 namespace Taraz.Templates;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class NodaTimeTemplates {
     [Rule("TNET0602")]
     internal static Template[] ClockProjection() => [

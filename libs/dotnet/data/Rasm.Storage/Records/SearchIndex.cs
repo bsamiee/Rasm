@@ -22,8 +22,6 @@ public enum VectorSearchMode {
     Exact,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 [TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SearchTerm(System.Range Span) {
     public sealed record Word(string Text, System.Range Span) : SearchTerm(Span);

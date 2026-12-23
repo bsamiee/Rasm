@@ -10,7 +10,7 @@ using Rasm.Skia.Editing.Values;
 
 namespace Rasm.Metal.Frames;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct PresentTarget(
     MTLPixelFormat Color0, MTLPixelFormat Color1, MTLPixelFormat Depth, MTLPixelFormat Stencil,
@@ -33,19 +33,15 @@ public sealed partial class LineSide {
 
 public readonly record struct HalfPlane(UnitLine Edge, LineSide Shown);
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
+    private enum Geometry { Fullscreen, Placed, Projected, Clipped }
 
     private readonly PipelineCache _functions = new(device);
-    private enum Geometry { Fullscreen, Placed, Projected, Clipped }
 
     private readonly IScopedCache<(PresentTarget Target, Geometry Geometry, Option<metal_pixel_alpha> Output), IMTLRenderPipelineState> _pipelines =
         PipelineCache.Scoped<(PresentTarget, Geometry, Option<metal_pixel_alpha>), IMTLRenderPipelineState>(32);
     private readonly IScopedCache<MTLCompareFunction, IMTLDepthStencilState> _depth =
         PipelineCache.Scoped<MTLCompareFunction, IMTLDepthStencilState>(Enum.GetValues<MTLCompareFunction>().Length);
-
-    // --- [DRAWING]
 
     public Fin<Unit> Draw(
         IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source,
@@ -192,8 +188,6 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
                 return PipelineCache.Refused(device.CreateRenderPipelineState(descriptor, out NSError error), error, target);
             }));
     }
-
-    // --- [RELEASE]
 
     public void Dispose() {
         _depth.Clear();

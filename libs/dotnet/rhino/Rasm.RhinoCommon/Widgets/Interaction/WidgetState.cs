@@ -28,8 +28,6 @@ namespace Rasm.RhinoCommon.Widgets.Interaction;
 
 internal enum PointerObservation { None, Viewport, Position }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record StateEdit(Func<Seq<ObjRef>, Point3d, Option<Guid>, IO<Unit>> Invoke) {
     public StateEdit(Func<Seq<ObjRef>, Point3d, IO<Unit>> run) : this((picked, at, _) => run(picked, at)) { }
 
@@ -173,9 +171,6 @@ internal sealed class WidgetMotion(HashMap<Key, object> prior, Option<NodaTime.D
 }
 
 public sealed record WidgetState<TState> where TState : notnull {
-
-    // --- [STATE]
-
     private readonly Snapshot<TState> _snapshot;
     private readonly Func<Commit<TState>, IO<Unit>> _write;
     private readonly Func<Key, Key> _keyed;
@@ -247,6 +242,16 @@ public sealed record WidgetState<TState> where TState : notnull {
             TransitionScope = Some<Key>(new Key.Named(viewport.ToString())),
         };
 
+    public double Width(string text, double size, Font.FontWeight weight)
+        => Width(text, size, new WidgetStyle { Weight = weight });
+
+    public double Width(string text, double size, WidgetStyle style) {
+        CultureInfo culture = Theme.Map(static theme => theme.Host.Format.Culture).IfNone(LocalText.Culture);
+        return Shaping.Width(style.Uppercase.IfNone(noneValue: false) ? text.ToUpper(culture) : text, style.Typeface(WidgetStyle.DefaultFace(Theme)), (float)size, culture);
+    }
+
+    // --- [TRANSITIONS]
+
     private Key TransitionKey(Key key) {
         Key property = _keyed(key);
         return TransitionScope.Map(property.Under).IfNone(property);
@@ -276,13 +281,7 @@ public sealed record WidgetState<TState> where TState : notnull {
             ? Transitions.Sample(TransitionKey(key), cycle, at)
             : None;
 
-    public double Width(string text, double size, Font.FontWeight weight)
-        => Width(text, size, new WidgetStyle { Weight = weight });
-
-    public double Width(string text, double size, WidgetStyle style) {
-        CultureInfo culture = Theme.Map(static theme => theme.Host.Format.Culture).IfNone(LocalText.Culture);
-        return Shaping.Width(style.Uppercase.IfNone(noneValue: false) ? text.ToUpper(culture) : text, style.Typeface(WidgetStyle.DefaultFace(Theme)), (float)size, culture);
-    }
+    // --- [OBSERVATION]
 
     public bool Held => Observing(_snapshot.Held.IsSome);
 
@@ -344,7 +343,7 @@ public sealed record WidgetState<TState> where TState : notnull {
            from committed in _write(new Commit<TState>(name, state => toSeq(changes[state]).Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState)))))
            select committed;
 
-    // --- [COMPOSITION]
+    // --- [SCOPES]
 
     public Seq<WidgetState<TItem>> Each<TItem>(Func<TState, Seq<TItem>> read, Func<TState, Seq<TItem>, Fin<TState>> write) where TItem : notnull
         => read(Value).Map((_, index) => Item(read, write, new Key.Ordinal((uint)index), items => items.At(index).Map(_ => index), static _ => true));

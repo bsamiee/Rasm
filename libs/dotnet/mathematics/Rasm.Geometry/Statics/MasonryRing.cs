@@ -7,28 +7,9 @@ using MathNet.Numerics.RootFinding;
 
 namespace Rasm.Geometry.Statics;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MasonryRing {
-    private const double SolverFeasibility = 1e-10;
-    private const double CompressionResolution = 10d * SolverFeasibility;
-    private readonly Loading _loading;
-    private readonly Seq<(Section Center, Seq<Section> Faces)> _beds;
-    private readonly Seq<Section> _sections;
-    private readonly (int Sense, int Span) _sides;
-    private readonly double[] _rowUpper;
-    private readonly int[] _aStart;
-    private readonly int[] _aIndex;
-
-    private MasonryRing(Seq<Joint> joints, Seq<Seq<Load>> blocks, Seq<Seq<Joint>> faces, double tolerance, Loading loading,
-        Seq<(Section Center, Seq<Section> Faces)> beds, (int Sense, int Span) sides) {
-        (Joints, Blocks, Faces, Tolerance, _loading, _beds, _sides) = (joints, blocks, faces, tolerance, loading, beds, sides);
-        _sections = beds.Bind(static bed => bed.Center.Cons(bed.Faces)).Strict();
-        _rowUpper = [.. Enumerable.Repeat(double.PositiveInfinity, _sections.Count * 3)];
-        _aStart = [.. Enumerable.Sequence(0, (_sections.Count * 3 - 1) * 4, 4)];
-        _aIndex = [.. Enumerable.Range(0, _sections.Count * 12).Select(static cell => cell % 4)];
-    }
-
     private sealed record Section(Joint Joint, int Bed, int Before, Complex Middle, Complex UnitHalf, double Reach) {
         public (double Moment, double Shift) Dead { get; init; }
 
@@ -52,6 +33,16 @@ public sealed record MasonryRing {
 
     private sealed record Trial(double Margin, double Band, (Complex Reaction, double Moment) State);
 
+    private const double SolverFeasibility = 1e-10;
+    private const double CompressionResolution = 10d * SolverFeasibility;
+    private readonly Loading _loading;
+    private readonly Seq<(Section Center, Seq<Section> Faces)> _beds;
+    private readonly Seq<Section> _sections;
+    private readonly (int Sense, int Span) _sides;
+    private readonly double[] _rowUpper;
+    private readonly int[] _aStart;
+    private readonly int[] _aIndex;
+
     public Seq<Joint> Joints { get; }
 
     public Seq<Seq<Load>> Blocks { get; }
@@ -59,6 +50,15 @@ public sealed record MasonryRing {
     public Seq<Seq<Joint>> Faces { get; }
 
     public double Tolerance { get; }
+
+    private MasonryRing(Seq<Joint> joints, Seq<Seq<Load>> blocks, Seq<Seq<Joint>> faces, double tolerance, Loading loading,
+        Seq<(Section Center, Seq<Section> Faces)> beds, (int Sense, int Span) sides) {
+        (Joints, Blocks, Faces, Tolerance, _loading, _beds, _sides) = (joints, blocks, faces, tolerance, loading, beds, sides);
+        _sections = beds.Bind(static bed => bed.Center.Cons(bed.Faces)).Strict();
+        _rowUpper = [.. Enumerable.Repeat(double.PositiveInfinity, _sections.Count * 3)];
+        _aStart = [.. Enumerable.Sequence(0, (_sections.Count * 3 - 1) * 4, 4)];
+        _aIndex = [.. Enumerable.Range(0, _sections.Count * 12).Select(static cell => cell % 4)];
+    }
 
     public Complex Resultant => _loading.Weight * _loading.Carried[^1].Force;
 
@@ -68,8 +68,6 @@ public sealed record MasonryRing {
         && Blocks == other.Blocks && Faces == other.Faces;
 
     public override int GetHashCode() => HashCode.Combine(Joints, Blocks, Faces, Tolerance);
-
-    // --- [CONSTRUCTION]
 
     [MethodShape]
     public static Fin<MasonryRing> Validated(Seq<Joint> joints, Seq<Seq<Load>> blocks, double tolerance, Seq<Seq<Joint>> faces = default)

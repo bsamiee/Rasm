@@ -9,7 +9,7 @@ using UnitsNet;
 
 namespace Rasm.Imaging.Tone;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut LimitingGamut) {
     public static DisplayDevice Srgb { get; } = Of(ColorEncoding.Srgb);
@@ -34,13 +34,13 @@ public sealed record AcesRendering {
     private static readonly ConditionalWeakTable<Gamut, Fin<Gamut>> s_cones = [];
     private static readonly Gamut s_reachCone = s_cones.GetOrAdd(Gamut.Acescg, Cone).ThrowIfFail();
 
-    private AcesRendering(Luminance peak, Gamut limit, Gamut cone) => (Peak, LimitToCone, LimitFromCone) = (peak, limit.MatrixTo(cone), cone.MatrixTo(limit));
-
     public static Matrix4x4 ReachToCone { get; } = Gamut.Acescg.MatrixTo(s_reachCone);
     public static Matrix4x4 ReachFromCone { get; } = s_reachCone.MatrixTo(Gamut.Acescg);
     public Luminance Peak { get; }
     public Matrix4x4 LimitToCone { get; }
     public Matrix4x4 LimitFromCone { get; }
+
+    private AcesRendering(Luminance peak, Gamut limit, Gamut cone) => (Peak, LimitToCone, LimitFromCone) = (peak, limit.MatrixTo(cone), cone.MatrixTo(limit));
 
     internal static Fin<AcesRendering> Of(DisplayDevice device)
         => from _ in Fault.Unless(device.Peak.Nits.ToDouble() is >= 100d and <= 10_000d, ImagingReason.Range, device.Peak)
@@ -55,8 +55,6 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
     // --- [FORMATION]
 
     public ColorTransform Formed(ColorEncoding source, ColorEncoding target) => ColorTransform.Of([source.To(Scene), .. Steps, .. Signal.Map(signal => signal.To(target)).ToSeq()]);
-
-    // --- [LEGEND]
 
     public PixelPass Legend(ColorEncoding working, float low, float high, PixelExtent samples)
         => new PixelPass.Point(

@@ -13,7 +13,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 file sealed record PointSpreadProduct(PixelExtent Input, PixelExtent Spread, WrapMode Border)
     : GraphPass(new TensorImage(Input).Cons(Fourier.Layout(Spread).Blocks), [new(Input)]) {

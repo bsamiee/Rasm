@@ -13,6 +13,8 @@ using Rhino;
 
 namespace Rasm.Grasshopper.Documents;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record SolutionReport(SolutionId Id, SolutionPhase Phase, NodaTime.Duration Age, Seq<(IDocumentObject Object, Message Message)> Messages) {
     public Fin<SolutionReport> Valid {
         get {
@@ -81,27 +83,9 @@ public sealed class DocumentEvaluation {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public static class Solutions {
-    internal static SolutionReport Report(Solution solution)
-        => new(solution.Id, solution.Phase, solution.Age.ToDuration(), toSeq(
-            from owner in solution.Document.Objects.Forwards
-            from member in owner.EntireFamily
-            let state = member.State
-            where state is not null && state.RelevantId <= solution.Id
-            from message in MessagesAt(state)
-            select (Object: owner, Message: message)).Strict());
-
-    private static IEnumerable<Message> MessagesAt(ObjectSolutionState state)
-        => state.Phase switch {
-            Grasshopper2.Doc.Phase.Completed => NativeMessages(state.Data.Messages),
-            Grasshopper2.Doc.Phase.Faulted => NativeMessages(Messages.FromException(state.FaultException)),
-            Grasshopper2.Doc.Phase.Cancelled => [Message.Error(state.Phase.ToString(), state.ProcessId.ToString())],
-            _ => [],
-        };
-
-    private static IEnumerable<Message> NativeMessages(Messages messages)
-        => Enumerable.Range(0, messages.Count).Select(index => messages[index]);
-
     private static readonly Lock s_gate = new();
     private static readonly Atom<(int Depth, bool Prior, Seq<Document> Documents)> s_pause = Atom((0, true, Seq<Document>()));
     private static readonly ConcurrentDictionary<CancellationToken, (RhinoDoc? Model, AnimationFrame? Frame)> s_context = new();
@@ -110,6 +94,8 @@ public static class Solutions {
         .Of<EventHandler, EventArgs>(static handler => SolutionServer.EnabledChanged += handler, static handler => SolutionServer.EnabledChanged -= handler,
             static deliver => (_, args) => deliver(args))
         .Choose(static _ => Some(SolutionServer.EnableSolutions));
+
+    // --- [SCHEDULING]
 
     public static RhinoDoc? Model(Solution solution) => s_context.GetValueOrDefault(solution.Token).Model;
 
@@ -136,6 +122,53 @@ public static class Solutions {
                 ? state
                 : state with { Documents = state.Documents.Add(document) }).Depth > 0;
     }
+
+    public static IO<T> Paused<T>(Seq<Document> documents, IO<T> body)
+        => (from tracked in IO.lift(Seq<Document> () => documents.Distinct().Strict())
+            from paused in Scopes.Acquired(
+                IO.lift(() => {
+                    lock (s_gate) {
+                        _ = s_pause.Swap(state => state.Depth is 0
+                            ? (1, SolutionServer.EnableSolutions, tracked)
+                            : (state.Depth + 1, state.Prior, state.Documents + tracked));
+                        return Enabled(value: false);
+                    }
+                }),
+                static paused => IO.lift(static Seq<Document> () => {
+                    lock (s_gate) {
+                        (int depth, bool prior, Seq<Document> held) = s_pause.Value;
+                        _ = s_pause.Swap(static state => state.Depth > 1 ? state with { Depth = state.Depth - 1 } : (0, true, []));
+                        return depth > 1 ? [] : Enabled(prior).Return(prior ? held.Distinct().Strict() : []);
+                    }
+                }).Bind(static held => Calls.Each(held.Map(static document => IO.lift(() => { Schedule(document); }))).Map(unit)))
+            from stopped in IO.lift(() => tracked.Iter(static document => document.Solution.Stop()))
+            from value in body
+            select value).Bracket();
+
+    private static Unit Enabled(bool value)
+        => Try.lift(() => SolutionServer.EnableSolutions = value).Run().Map(static _ => unit).IfFail(static error => Session.Failed(error));
+
+    // --- [SOLVING]
+
+    internal static SolutionReport Report(Solution solution)
+        => new(solution.Id, solution.Phase, solution.Age.ToDuration(), toSeq(
+            from owner in solution.Document.Objects.Forwards
+            from member in owner.EntireFamily
+            let state = member.State
+            where state is not null && state.RelevantId <= solution.Id
+            from message in MessagesAt(state)
+            select (Object: owner, Message: message)).Strict());
+
+    private static IEnumerable<Message> MessagesAt(ObjectSolutionState state)
+        => state.Phase switch {
+            Grasshopper2.Doc.Phase.Completed => NativeMessages(state.Data.Messages),
+            Grasshopper2.Doc.Phase.Faulted => NativeMessages(Messages.FromException(state.FaultException)),
+            Grasshopper2.Doc.Phase.Cancelled => [Message.Error(state.Phase.ToString(), state.ProcessId.ToString())],
+            _ => [],
+        };
+
+    private static IEnumerable<Message> NativeMessages(Messages messages)
+        => Enumerable.Range(0, messages.Count).Select(index => messages[index]);
 
     public static IO<SolutionReport> Solve(Document document, SolutionMode mode = SolutionMode.Regular)
         => Solve(document, mode, model: null, frame: null);
@@ -187,6 +220,8 @@ public static class Solutions {
             None: () => Combined(stopped));
     }
 
+    // --- [EVALUATION]
+
     public static IO<(Map<string, ITree> Outputs, SolutionReport Report)> Evaluate(Document document, Map<string, ITree> inputs, RhinoDoc? model = null)
         => WithEvaluation(document, evaluation => evaluation.Evaluate(inputs, model));
 
@@ -228,30 +263,7 @@ public static class Solutions {
         }).OnMainThread,
             GrasshopperSource.Close);
 
-    public static IO<T> Paused<T>(Seq<Document> documents, IO<T> body)
-        => (from tracked in IO.lift(Seq<Document> () => documents.Distinct().Strict())
-            from paused in Scopes.Acquired(
-                IO.lift(() => {
-                    lock (s_gate) {
-                        _ = s_pause.Swap(state => state.Depth is 0
-                            ? (1, SolutionServer.EnableSolutions, tracked)
-                            : (state.Depth + 1, state.Prior, state.Documents + tracked));
-                        return Enabled(value: false);
-                    }
-                }),
-                static paused => IO.lift(static Seq<Document> () => {
-                    lock (s_gate) {
-                        (int depth, bool prior, Seq<Document> held) = s_pause.Value;
-                        _ = s_pause.Swap(static state => state.Depth > 1 ? state with { Depth = state.Depth - 1 } : (0, true, []));
-                        return depth > 1 ? [] : Enabled(prior).Return(prior ? held.Distinct().Strict() : []);
-                    }
-                }).Bind(static held => Calls.Each(held.Map(static document => IO.lift(() => { Schedule(document); }))).Map(unit)))
-            from stopped in IO.lift(() => tracked.Iter(static document => document.Solution.Stop()))
-            from value in body
-            select value).Bracket();
-
-    private static Unit Enabled(bool value)
-        => Try.lift(() => SolutionServer.EnableSolutions = value).Run().Map(static _ => unit).IfFail(static error => Session.Failed(error));
+    // --- [EVENTS]
 
     public static HostEvent<SolutionId> Started(Document document)
         => HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionStarted += handler, handler => document.Solution.SolutionStarted -= handler)

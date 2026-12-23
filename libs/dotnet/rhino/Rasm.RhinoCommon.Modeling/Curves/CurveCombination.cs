@@ -7,7 +7,7 @@ using Rasm.RhinoCommon.Modeling.Placement;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record TweenMatch {
     public sealed record ControlPoints : TweenMatch;
@@ -18,9 +18,6 @@ public closed record TweenMatch {
 }
 
 public closed record CurveCombination : IOperation<Seq<Curve>, Shapes<Curve>> {
-
-    // --- [CASES]
-
     public sealed record Joined : CurveCombination {
         public bool PreserveDirection { get; init; }
 
@@ -48,8 +45,6 @@ public closed record CurveCombination : IOperation<Seq<Curve>, Shapes<Curve>> {
     }
 
     public sealed record FromViews(Vector3d First, Vector3d Second) : CurveCombination;
-
-    // --- [RUN]
 
     public IO<Shapes<Curve>> Run(Conditions conditions, Seq<Curve> curves)
         => Calls.OnGeometry(curves.Map(static GeometryBase (curve) => curve), (this, curves) switch {
@@ -97,9 +92,6 @@ public closed record CurveCombination : IOperation<Seq<Curve>, Shapes<Curve>> {
 }
 
 public closed record CurveDivision : IOperation<Curve, Shapes<Curve>> {
-
-    // --- [CASES]
-
     public sealed record AtStations(Spacing Spacing) : CurveDivision;
 
     public sealed record ByPlane(Plane Plane) : CurveDivision;
@@ -115,8 +107,6 @@ public closed record CurveDivision : IOperation<Curve, Shapes<Curve>> {
     public sealed record Beziers : CurveDivision {
         public Option<double> CubicAccuracy { get; init; }
     }
-
-    // --- [RUN]
 
     public IO<Shapes<Curve>> Run(Conditions conditions, Curve curve)
         => Calls.OnGeometry(this switch {

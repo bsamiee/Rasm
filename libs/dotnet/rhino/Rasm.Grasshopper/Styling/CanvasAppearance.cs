@@ -20,6 +20,8 @@ using SkiaSharp;
 
 namespace Rasm.Grasshopper.Styling;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record ShadeState(bool Selected = false, bool Hidden = false, bool Disabled = false, bool Focused = false, bool Hovered = false, bool Tentative = false) {
     public static ShadeState Normal { get; } = new();
 
@@ -56,7 +58,62 @@ public sealed record ShadeState(bool Selected = false, bool Hidden = false, bool
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public static class CanvasAppearance {
+    private sealed class Observation(Canvas canvas) {
+        private readonly Ref<Option<(EnvIO Scope, HashMap<object, Action<Unit>> Listeners)>> _state = Ref(Option<(EnvIO, HashMap<object, Action<Unit>>)>.None);
+        private readonly Atom<uint> _nudges = Atom(0u);
+
+        public HostEvent<Unit> Changed
+            => new(nameof(Canvas.Skin), listener => Scopes.Acquired(Attach(listener), Detach).Map(unit));
+
+        internal Unit Notify() {
+            _ = _nudges.Swap(static count => unchecked(count + 1));
+            return unit;
+        }
+
+        private IO<object> Attach(Action<Unit> listener) {
+            object token = new();
+            return _state.Exchange(current => current.Map(held => (held.Scope, held.Listeners.Add(token, listener))))
+                .Bind(prior => prior.IsSome ? IO.pure(token) : IO.lift(Started).Bind(scope => Joined(token, listener, scope)))
+                .OnMainThread;
+        }
+
+        private IO<object> Joined(object token, Action<Unit> listener, EnvIO scope)
+            => _state.Exchange(current => current.Match(
+                    Some: held => Some((held.Scope, held.Listeners.Add(token, listener))),
+                    None: () => Some((scope, HashMap((token, listener))))))
+                .Bind(raced => raced.IsSome ? IO.lift(scope.Dispose).Map(_ => token) : IO.pure(token));
+
+        private IO<Unit> Detach(object token)
+            => _state.Exchange(current => current.Bind(held => {
+                HashMap<object, Action<Unit>> next = held.Listeners.Remove(token);
+                return next.IsEmpty ? None : Some((held.Scope, next));
+            }))
+                .Bind(prior => prior.Filter(held => held.Listeners.Count is 1 && held.Listeners.ContainsKey(token))
+                    .Traverse(static held => IO.lift(held.Scope.Dispose)).As().Map(unit))
+                .OnMainThread;
+
+        private Fin<EnvIO> Started() {
+            EnvIO scope = EnvIO.New(token: CancellationToken.None);
+            HostEvent<Unit> painted = HostEvent.Of<CanvasPaintEventArgs>(handler => canvas.AfterPaintBackground += handler,
+                handler => canvas.AfterPaintBackground -= handler)
+                .Distinct(static _ => unit, paint => {
+                    Skin skin = paint.Skin;
+                    return (canvas.SkinLit, canvas.SkinDim, skin.Shades, skin.Shape, skin.Canvas, skin.Messaging, skin.Icons);
+                }).Signal();
+            return (GrasshopperTheme.AppearanceChanged + painted + HostEvent.Of(_nudges).Signal())
+                .PerTurn().Signal()
+                .Subscribe(change => _state.Value.Iter(held => toSeq(held.Listeners.Values).Iter(listener => listener(change))))
+                .RunSafe(scope)
+                .Match(Succ: _ => Fin.Succ(scope), Fail: error => {
+                    scope.Dispose();
+                    return error;
+                });
+        }
+    }
+
     private static readonly ConditionalWeakTable<Canvas, Observation> s_observed = [];
     private static readonly ConditionalWeakTable<CanvasSkin, ToneField.Uniform> s_paper = [];
     private static readonly Lazy<Seq<SKTypeface>> s_fonts = new(static () => {
@@ -162,58 +219,5 @@ public static class CanvasAppearance {
             .Map(static color => (float)EtoAppearance.Tone(color).RelativeLuminance)
             .Fold((Darkest: 1f, Lightest: 0f), static (range, luma) => (float.Min(range.Darkest, luma), float.Max(range.Lightest, luma)));
         return new(darkest, lightest);
-    }
-
-    private sealed class Observation(Canvas canvas) {
-        private readonly Ref<Option<(EnvIO Scope, HashMap<object, Action<Unit>> Listeners)>> _state = Ref(Option<(EnvIO, HashMap<object, Action<Unit>>)>.None);
-        private readonly Atom<uint> _nudges = Atom(0u);
-
-        public HostEvent<Unit> Changed
-            => new(nameof(Canvas.Skin), listener => Scopes.Acquired(Attach(listener), Detach).Map(unit));
-
-        internal Unit Notify() {
-            _ = _nudges.Swap(static count => unchecked(count + 1));
-            return unit;
-        }
-
-        private IO<object> Attach(Action<Unit> listener) {
-            object token = new();
-            return _state.Exchange(current => current.Map(held => (held.Scope, held.Listeners.Add(token, listener))))
-                .Bind(prior => prior.IsSome ? IO.pure(token) : IO.lift(Started).Bind(scope => Joined(token, listener, scope)))
-                .OnMainThread;
-        }
-
-        private IO<object> Joined(object token, Action<Unit> listener, EnvIO scope)
-            => _state.Exchange(current => current.Match(
-                    Some: held => Some((held.Scope, held.Listeners.Add(token, listener))),
-                    None: () => Some((scope, HashMap((token, listener))))))
-                .Bind(raced => raced.IsSome ? IO.lift(scope.Dispose).Map(_ => token) : IO.pure(token));
-
-        private IO<Unit> Detach(object token)
-            => _state.Exchange(current => current.Bind(held => {
-                HashMap<object, Action<Unit>> next = held.Listeners.Remove(token);
-                return next.IsEmpty ? None : Some((held.Scope, next));
-            }))
-                .Bind(prior => prior.Filter(held => held.Listeners.Count is 1 && held.Listeners.ContainsKey(token))
-                    .Traverse(static held => IO.lift(held.Scope.Dispose)).As().Map(unit))
-                .OnMainThread;
-
-        private Fin<EnvIO> Started() {
-            EnvIO scope = EnvIO.New(token: CancellationToken.None);
-            HostEvent<Unit> painted = HostEvent.Of<CanvasPaintEventArgs>(handler => canvas.AfterPaintBackground += handler,
-                handler => canvas.AfterPaintBackground -= handler)
-                .Distinct(static _ => unit, paint => {
-                    Skin skin = paint.Skin;
-                    return (canvas.SkinLit, canvas.SkinDim, skin.Shades, skin.Shape, skin.Canvas, skin.Messaging, skin.Icons);
-                }).Signal();
-            return (GrasshopperTheme.AppearanceChanged + painted + HostEvent.Of(_nudges).Signal())
-                .PerTurn().Signal()
-                .Subscribe(change => _state.Value.Iter(held => toSeq(held.Listeners.Values).Iter(listener => listener(change))))
-                .RunSafe(scope)
-                .Match(Succ: _ => Fin.Succ(scope), Fail: error => {
-                    scope.Dispose();
-                    return error;
-                });
-        }
     }
 }

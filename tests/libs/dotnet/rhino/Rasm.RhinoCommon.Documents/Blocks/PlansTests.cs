@@ -12,6 +12,13 @@ namespace Rasm.RhinoCommon.Documents.Tests.Blocks;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class PlansTests {
+    private static readonly Gen<(int Count, bool[,] Edges, int[] Order, Point3d BasePoint, Transform Xform)> s_nesting =
+        from count in Gen.Int[2, 6]
+        from edges in Gen.Bool.Array2D[count, count]
+        from order in Gen.Shuffle(Enumerable.Range(0, count).ToArray())
+        from basePoint in ModelGrid.Point
+        from placement in ModelGrid.Rigid
+        select (count, edges, order, basePoint, placement);
 
     // --- [DEPENDENCIES]
 
@@ -135,14 +142,4 @@ public sealed class PlansTests {
         Assert.Equal(purge, kept);
         Assert.Equal(childId, restored);
     }
-
-    // --- [DEPENDENCY_GRAPHS]
-
-    private static readonly Gen<(int Count, bool[,] Edges, int[] Order, Point3d BasePoint, Transform Xform)> s_nesting =
-        from count in Gen.Int[2, 6]
-        from edges in Gen.Bool.Array2D[count, count]
-        from order in Gen.Shuffle(Enumerable.Range(0, count).ToArray())
-        from basePoint in ModelGrid.Point
-        from placement in ModelGrid.Rigid
-        select (count, edges, order, basePoint, placement);
 }

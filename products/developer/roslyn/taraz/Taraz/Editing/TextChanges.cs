@@ -8,13 +8,9 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace Taraz;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record Edit(Location Target) {
-    internal const char Operand = '\uFFFC';
-
-    internal const char Type = '\uFFFB';
-
     internal sealed record Removal(Location Target) : Edit(Target);
 
     internal sealed record Replacement(Location Target, string Text, ImmutableArray<Location> Operands) : Edit(Target) {
@@ -31,6 +27,10 @@ internal closed record Edit(Location Target) {
 
         public override int GetHashCode() => (base.GetHashCode(), StringComparer.Ordinal.GetHashCode(Text), Operands.Length).GetHashCode();
     }
+
+    internal const char Operand = '\uFFFC';
+
+    internal const char Type = '\uFFFB';
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -64,7 +64,7 @@ internal static class TextChanges {
             ];
     }
 
-    // --- [COMPOSITION]
+    // --- [RENDERING]
 
     internal static ImmutableQueue<(T Item, TextSpan Span)> Place<T>(IEnumerable<(T Item, TextSpan Span, int Length)> items)
         => items.Aggregate((Shift: 0, Positions: ImmutableQueue<(T, TextSpan)>.Empty), static (state, item) => (

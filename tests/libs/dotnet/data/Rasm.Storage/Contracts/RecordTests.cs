@@ -7,8 +7,12 @@ using Xunit;
 
 namespace Rasm.Storage.Tests.Contracts;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 public sealed record Position(int Book, int Lot, int Quantity, Option<int> Price);
 public sealed record Movement(int Delta);
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public abstract class RecordTests {
     protected static IO<Instant> Now { get; } = IO.pure(Instant.FromUnixTimeSeconds(1));

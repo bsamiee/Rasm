@@ -6,11 +6,9 @@ using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.Files;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record ExternalReference(Option<string> RecordedPath, Option<string> RelativePath, Option<FilePath> ResolvedPath) {
-    public bool Found => ResolvedPath.IsSome;
-
     public sealed record LinkedBlock(
         Guid Definition,
         string Name,
@@ -38,6 +36,7 @@ public closed record ExternalReference(Option<string> RecordedPath, Option<strin
         Option<FilePath> ResolvedPath) : ExternalReference(RecordedPath, RelativePath, ResolvedPath);
 
     public sealed record BitmapEntry(Guid Id, Option<string> RecordedPath, Option<FilePath> ResolvedPath) : ExternalReference(RecordedPath, None, ResolvedPath);
+    public bool Found => ResolvedPath.IsSome;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -64,6 +63,14 @@ public static class References {
                 .Bind(name => Conversions.Present(search(name)))
                 .Bind(static found => FilePath.From(found).ToOption())
                 .Filter(static path => File.Exists(path.To())));
+
+    private static Option<string> ResolvePath(Option<FilePath> host, Option<string> raw)
+        => raw.Bind(value => {
+            string normalized = value.Replace('\\', Path.DirectorySeparatorChar);
+            return Path.IsPathFullyQualified(normalized)
+                ? Some(normalized)
+                : host.Bind(file => Try.lift(() => Path.GetFullPath(normalized, file.Folder)).ToOption());
+        });
 
     // --- [READS]
 
@@ -105,16 +112,6 @@ public static class References {
                 .Filter(static entry => !entry.IsDeleted)
                 .Choose(entry => Bitmap(entry, host, find));
             return (blocks + embedded + materialTextures + renderTextures + bitmaps).Strict();
-        });
-
-    // --- [HELPERS]
-
-    private static Option<string> ResolvePath(Option<FilePath> host, Option<string> raw)
-        => raw.Bind(value => {
-            string normalized = value.Replace('\\', Path.DirectorySeparatorChar);
-            return Path.IsPathFullyQualified(normalized)
-                ? Some(normalized)
-                : host.Bind(file => Try.lift(() => Path.GetFullPath(normalized, file.Folder)).ToOption());
         });
 
     private static ExternalReference.LinkedBlock LinkedBlock(InstanceDefinitionGeometry definition, Option<FilePath> host, Option<Func<string, string?>> find) {

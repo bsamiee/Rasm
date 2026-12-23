@@ -8,7 +8,7 @@ using Wacton.Unicolour;
 
 namespace Darkroom.Styles;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record StylePalette(Unicolour Paper, Unicolour Ink) {
     public Option<Unicolour> Horizon { get; init; }
@@ -86,7 +86,7 @@ internal sealed record VisualStyle(string Name, Guid Basis, ViewportStyle Style)
         };
     }
 
-    // --- [COMPOSITION]
+    // --- [STYLING]
 
     internal VisualStyle Styled(ViewportStyle style) => this with { Style = Style + style };
 

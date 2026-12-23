@@ -7,7 +7,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Modeling.Drawings;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union SilhouetteEye(ViewportInfo, Point3d, Vector3d);
 

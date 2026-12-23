@@ -3,20 +3,9 @@ using System.Runtime.CompilerServices;
 
 namespace Rasm.Geometry;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record GeometryReason : Expected, IValidationError<GeometryReason> {
-    private GeometryReason(FormattableString description, Option<int> index = default, Option<Error> inner = default)
-        : base(string.Format(CultureInfo.InvariantCulture, description.Format, [.. description.GetArguments().Select(Invariant)])
-            + index.Map(static at => string.Create(CultureInfo.InvariantCulture, $" at index {at}")).IfNone(""), 0, inner) => Index = index;
-
-    public Option<int> Index { get; }
-
-    private static object? Invariant(object? value)
-        => value is ITuple parts
-            ? $"({string.Join(", ", Enumerable.Range(0, parts.Length).Select(at => Convert.ToString(Invariant(parts[at]), CultureInfo.InvariantCulture)))})"
-            : value;
-
     public sealed record Cardinality<T>(T Value, Option<int> Index = default) : GeometryReason($"{Value} has the wrong element count", Index);
 
     public sealed record Order<T>(T Start, T End) : GeometryReason($"{Start} and {End} are out of order");
@@ -35,6 +24,17 @@ public abstract record GeometryReason : Expected, IValidationError<GeometryReaso
     public sealed record Unstable<T>(T Value, Option<Error> Cause = default) : GeometryReason($"No line of thrust fits {Value}", inner: Cause);
 
     public sealed record Unsolved<T>(T Value, Option<Error> Cause = default) : GeometryReason($"The solver stopped without an answer for {Value}", inner: Cause);
+
+    public Option<int> Index { get; }
+
+    private GeometryReason(FormattableString description, Option<int> index = default, Option<Error> inner = default)
+        : base(string.Format(CultureInfo.InvariantCulture, description.Format, [.. description.GetArguments().Select(Invariant)])
+            + index.Map(static at => string.Create(CultureInfo.InvariantCulture, $" at index {at}")).IfNone(""), 0, inner) => Index = index;
+
+    private static object? Invariant(object? value)
+        => value is ITuple parts
+            ? $"({string.Join(", ", Enumerable.Range(0, parts.Length).Select(at => Convert.ToString(Invariant(parts[at]), CultureInfo.InvariantCulture)))})"
+            : value;
 
     public static GeometryReason Create(string message) => new Range<string>(message);
 }

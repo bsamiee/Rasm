@@ -6,6 +6,8 @@ using Xunit.Sdk;
 
 namespace Rasm.Testing;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class TextureSamples {
     private static readonly PixelContent.Colors s_associated = new(AlphaConvention.Associated);
 

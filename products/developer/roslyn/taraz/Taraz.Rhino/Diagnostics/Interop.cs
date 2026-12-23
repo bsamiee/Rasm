@@ -2,7 +2,7 @@ using Microsoft.CodeAnalysis;
 
 namespace Taraz;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 internal static partial class Descriptors {
     private const string InteropCategory = "Interop";

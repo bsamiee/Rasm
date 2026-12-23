@@ -13,7 +13,7 @@ using Rasm.Storage.Records;
 
 namespace Rasm.Databases.ClickHouse;
 
-// --- [MAPPING] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ClickHouseTypes {
     internal static IDataProvider Provider { get; } = ClickHouseTools.GetDataProvider(ClickHouseProvider.ClickHouseDriver);

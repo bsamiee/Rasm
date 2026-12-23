@@ -5,7 +5,7 @@ using Rasm.Skia.Editing.Values;
 
 namespace Rasm.Imaging.Grade;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record CurveKnots(Arr<float> X, Arr<float> Y, Arr<float> Slopes, Option<float> Period);
 

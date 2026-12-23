@@ -21,7 +21,7 @@ using SuperLinq;
 
 namespace Rasm.Grasshopper.Ports;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) {
     internal Seq<Guid> Pins { get; init; }
@@ -29,10 +29,6 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
     internal Seq<Error> Errors { get; init; }
     internal bool Timed { get; private init; }
     internal Func<object?, Fin<object?>>? Project { get; private init; }
-
-    internal static Inlet Failed(Error error) => new([], _ => error) { Errors = [error] };
-
-    // --- [ARGUMENTS]
 
     private static readonly Seq<Guid> s_tolerances = [AbsoluteTolerancePin.Id, RelativeTolerancePin.Id, AngularTolerancePin.Id];
     private static readonly HashMap<Type, Inlet> s_contexts = toHashMap(Seq<(Type, Inlet)>(
@@ -48,6 +44,10 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
         (typeof(Option<AnimationFrame>), new([], static at => at.Animation) { Timed = true }),
         (typeof(IProgress<double>), new([], static at => Fin.Succ<object?>(at.Progress))),
         (typeof(Option<IProgress<double>>), new([], static at => Some(at.Progress)))));
+
+    internal static Inlet Failed(Error error) => new([], _ => error) { Errors = [error] };
+
+    // --- [ARGUMENTS]
 
     internal static Inlet Of(Type type, Slot slot, bool expand)
         => expand && StateShape.Of(type) is StateShape.Record record
@@ -111,7 +111,7 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
         }
     }
 
-    // --- [VALUES]
+    // --- [ITEMS]
 
     private sealed class Input(Slot slot) : IShapeReader<Inlet> {
         public Inlet Read<T>() where T : notnull

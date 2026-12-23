@@ -6,7 +6,7 @@ using Rasm.Traversals;
 
 namespace Rasm.S3.Transfers;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record UploadBody(long Length) {
     internal sealed record Local(long Length, Func<long, IO<Stream>> Open, Option<string> Path = default) : UploadBody(Length);

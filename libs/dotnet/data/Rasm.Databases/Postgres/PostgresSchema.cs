@@ -16,64 +16,11 @@ using Weasel.Postgresql.Tables.Partitioning;
 
 namespace Rasm.Databases.Postgres;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class PostgresSchema(Seq<TablePlan> tables, PostgresAddress address, Seq<string> retired, Seq<ISchemaObject> events) {
-
-    // --- [DECLARATIONS]
-
     private static readonly PostgresqlMigrator s_migrator = new() { BuildIndexesConcurrentlyOnAlter = true };
     private static readonly DefaultMigrationLogger s_migrations = new(TextWriter.Null);
-
-    internal IO<Seq<SchemaStep>> Reconcile(PostgresSources sources, DataConnection db, Instant at, SchemaMode mode) {
-        NpgsqlConnection connection = (NpgsqlConnection)db.OpenDbConnection();
-        (ISchemaObject[] Objects, HashMap<Table, TablePlan> Plans) declared = Declared();
-        ILookup<CheckPhase, string> checks = Checks(at, connection.Database, declared.Objects);
-
-        IO<SchemaMigration> Determine(ISchemaObject[] objects) => IO.liftAsync(env => SchemaMigration.DetermineAsync(connection, s_migrator, env.Token, objects));
-
-        IO<Seq<PlanRow>> Read(CheckPhase phase) => PostgresInterpreter.QueryUnion<PlanRow>(db, toSeq(checks[phase]));
-
-        IO<Unit> ApplyRows(Seq<PlanRow> rows)
-            => rows.Bind(static row => toSeq(row.Sql)).IterM(sql => PostgresInterpreter.Run(db, sql).Map(static _ => unit));
-
-        static Seq<SchemaStep> Steps(Seq<PlanRow> rows) => rows.Bind(static row => row.ToSteps()).Strict();
-
-        IO<Seq<SchemaStep>> ApplyPhase(CheckPhase phase)
-            => from rows in Read(phase)
-               from allowed in IO.lift(StoreSchema.Gate(mode, Steps(rows)))
-               from executed in ApplyRows(rows)
-               select allowed;
-
-        IO<Seq<SchemaStep>> Apply(Seq<PlanRow> before, Seq<SchemaStep> changes, SchemaMigration dry, Seq<SchemaStep> steps)
-            => from settled in before.IsEmpty
-                   ? IO.pure((Migration: dry, Steps: steps))
-                   : (from executed in ApplyRows(before)
-                      from migration in Determine(declared.Objects)
-                      let compared = Compare(migration, declared.Plans, s_migrator)
-                      from valid in IO.lift(Fault.Unless(compared.Repartitions.IsEmpty, StorageReason.SchemaBlocked, compared.Repartitions))
-                      from allowed in IO.lift(StoreSchema.Gate(mode, compared.Steps))
-                      select (Migration: migration, Steps: allowed))
-               from applied in when(settled.Migration.Difference is not SchemaPatchDifference.None,
-                   IO.liftAsync(env => s_migrator.ApplyAllAsync(connection, settled.Migration, AutoCreate.CreateOrUpdate, s_migrations, env.Token).ToUnit()))
-               from created in ApplyPhase(CheckPhase.Partition)
-               from analyzed in Tables.Choose(static table => table.Analyze).MapM(sql => PostgresInterpreter.Run(db, sql))
-               from indexed in ApplyPhase(CheckPhase.Define)
-               from linked in ApplyPhase(CheckPhase.Reference)
-               from reloaded in sources.Reloaded()
-               select changes + settled.Steps + created + indexed + linked;
-
-        return from retired in Read(CheckPhase.Retire)
-               let live = retired.IsEmpty ? declared : Declared(toSet(retired.Map(static row => row.Subject)))
-               from dry in Determine(live.Objects)
-               let comparison = Compare(dry, live.Plans, s_migrator)
-               let before = retired + comparison.Repartitions
-               let changes = Steps(before)
-               from tail in PostgresInterpreter.QueryUnion<PlanRow>(db, Seq(CheckPhase.Partition, CheckPhase.Define, CheckPhase.Reference).Bind(phase => toSeq(checks[phase])))
-               from allowed in IO.lift(StoreSchema.Gate(mode, (changes + comparison.Steps + Steps(tail)).Strict()))
-               from result in mode is SchemaMode.PlanOnly || allowed.IsEmpty ? IO.pure(allowed) : Apply(before, changes, dry, comparison.Steps)
-               select result;
-    }
 
     private readonly Function _raiser = Raising(address);
 
@@ -154,6 +101,56 @@ internal sealed class PostgresSchema(Seq<TablePlan> tables, PostgresAddress addr
     }
 
     // --- [RECONCILIATION]
+
+    internal IO<Seq<SchemaStep>> Reconcile(PostgresSources sources, DataConnection db, Instant at, SchemaMode mode) {
+        NpgsqlConnection connection = (NpgsqlConnection)db.OpenDbConnection();
+        (ISchemaObject[] Objects, HashMap<Table, TablePlan> Plans) declared = Declared();
+        ILookup<CheckPhase, string> checks = Checks(at, connection.Database, declared.Objects);
+
+        IO<SchemaMigration> Determine(ISchemaObject[] objects) => IO.liftAsync(env => SchemaMigration.DetermineAsync(connection, s_migrator, env.Token, objects));
+
+        IO<Seq<PlanRow>> Read(CheckPhase phase) => PostgresInterpreter.QueryUnion<PlanRow>(db, toSeq(checks[phase]));
+
+        IO<Unit> ApplyRows(Seq<PlanRow> rows)
+            => rows.Bind(static row => toSeq(row.Sql)).IterM(sql => PostgresInterpreter.Run(db, sql).Map(static _ => unit));
+
+        static Seq<SchemaStep> Steps(Seq<PlanRow> rows) => rows.Bind(static row => row.ToSteps()).Strict();
+
+        IO<Seq<SchemaStep>> ApplyPhase(CheckPhase phase)
+            => from rows in Read(phase)
+               from allowed in IO.lift(StoreSchema.Gate(mode, Steps(rows)))
+               from executed in ApplyRows(rows)
+               select allowed;
+
+        IO<Seq<SchemaStep>> Apply(Seq<PlanRow> before, Seq<SchemaStep> changes, SchemaMigration dry, Seq<SchemaStep> steps)
+            => from settled in before.IsEmpty
+                   ? IO.pure((Migration: dry, Steps: steps))
+                   : (from executed in ApplyRows(before)
+                      from migration in Determine(declared.Objects)
+                      let compared = Compare(migration, declared.Plans, s_migrator)
+                      from valid in IO.lift(Fault.Unless(compared.Repartitions.IsEmpty, StorageReason.SchemaBlocked, compared.Repartitions))
+                      from allowed in IO.lift(StoreSchema.Gate(mode, compared.Steps))
+                      select (Migration: migration, Steps: allowed))
+               from applied in when(settled.Migration.Difference is not SchemaPatchDifference.None,
+                   IO.liftAsync(env => s_migrator.ApplyAllAsync(connection, settled.Migration, AutoCreate.CreateOrUpdate, s_migrations, env.Token).ToUnit()))
+               from created in ApplyPhase(CheckPhase.Partition)
+               from analyzed in Tables.Choose(static table => table.Analyze).MapM(sql => PostgresInterpreter.Run(db, sql))
+               from indexed in ApplyPhase(CheckPhase.Define)
+               from linked in ApplyPhase(CheckPhase.Reference)
+               from reloaded in sources.Reloaded()
+               select changes + settled.Steps + created + indexed + linked;
+
+        return from retired in Read(CheckPhase.Retire)
+               let live = retired.IsEmpty ? declared : Declared(toSet(retired.Map(static row => row.Subject)))
+               from dry in Determine(live.Objects)
+               let comparison = Compare(dry, live.Plans, s_migrator)
+               let before = retired + comparison.Repartitions
+               let changes = Steps(before)
+               from tail in PostgresInterpreter.QueryUnion<PlanRow>(db, Seq(CheckPhase.Partition, CheckPhase.Define, CheckPhase.Reference).Bind(phase => toSeq(checks[phase])))
+               from allowed in IO.lift(StoreSchema.Gate(mode, (changes + comparison.Steps + Steps(tail)).Strict()))
+               from result in mode is SchemaMode.PlanOnly || allowed.IsEmpty ? IO.pure(allowed) : Apply(before, changes, dry, comparison.Steps)
+               select result;
+    }
 
     internal static Fin<PostgresSchema> Read(PostgresSources sources)
         => sources.Schema.Entities(new TableReader(sources)).Traverse(identity).As()

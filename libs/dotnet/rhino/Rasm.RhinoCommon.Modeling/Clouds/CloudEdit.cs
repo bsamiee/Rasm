@@ -12,7 +12,7 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Clouds;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record CloudEdit : GeometryEdit<PointCloud> {
     public sealed record Positions(params Seq<(int At, ControlChange Change)> Changes) : CloudEdit;
@@ -24,8 +24,6 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
     public sealed record Merge(PointCloud Other) : CloudEdit;
 
     public sealed record Remove(Seq<int> Points) : CloudEdit;
-
-    // --- [STEPS]
 
     public override unsafe Step<PointCloud> Stepped(Conditions conditions)
         => this switch {
@@ -67,11 +65,7 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
             }),
         };
 
-    // --- [REMOVAL]
-
     private static unsafe void Gathered<T>(T* channel, int length, int[] kept) where T : unmanaged => kept.TakeWhile(index => index < length).ForEach((index, at) => channel[at] = channel[index]);
-
-    // --- [NORMALS]
 
     private static Vector3d[] Oriented(Seq<Vector3d> normals, Point3d[] locations, Seq<Seq<int>> near, CancellationToken token) {
         STaggedUndirectedEdge<int, double>[] forest = [.. near

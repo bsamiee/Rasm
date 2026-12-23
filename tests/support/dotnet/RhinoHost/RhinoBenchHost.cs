@@ -9,6 +9,8 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Host;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public static class RhinoBenchHost {
     internal sealed class Scope(CancellationToken cancellationToken) {
         private readonly EnvIO _environment = EnvIO.New(token: cancellationToken);
@@ -49,6 +51,8 @@ public static class RhinoBenchHost {
     internal static IO<RhinoDoc> HeadlessDocument
         => Scopes.Acquired(RhinoProcess.Opened(RhinoMode.Headless), RhinoProcess.Closed).OnMainThread;
 }
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 internal static partial class RhinoProcess {
     internal const string HostKind = "benchmark";

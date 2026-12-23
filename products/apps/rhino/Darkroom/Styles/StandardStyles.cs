@@ -328,8 +328,6 @@ internal static class StandardStyles {
         ];
     }
 
-    // --- [LAYERS]
-
     private static VisualStyle Mode(string name, Guid basis, params Seq<ViewportStyle> layers)
         => new(name, basis, layers.Fold(s_presentation, static (style, layer) => style + layer));
 

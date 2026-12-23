@@ -19,12 +19,9 @@ using static Rasm.Skia.Editing.Store;
 
 namespace Rasm.RhinoCommon.UI;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class ShownInterface<TState> : IDisposable where TState : notnull {
-
-    // --- [STATE]
-
     private readonly ViewportArea _area;
     private readonly Atom<int> _followers = Atom(0);
     private EnvIO? _scope;
@@ -39,8 +36,6 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
     public ShownWidget Model { get; }
 
     public InterfaceControl Control { get; }
-
-    // --- [LIFETIME]
 
     internal static IO<ShownInterface<TState>> Opened(RhinoInterface<TState> declared, RhinoDoc doc, StateSource<TState> state, Option<HostPanel> panel)
         => Scopes.Transfer(() => EnvIO.New(token: CancellationToken.None), scope => Acquired(declared, doc, state, panel).Scoped(scope));
@@ -106,8 +101,6 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
                >> DocumentEvents.Closing.WithHeadless().In(doc).Within(_ => IO.lift(shownInterface.Dispose))).As()
            from observed in when(panel.IsSome, declared.Observe(doc, new(view.ValueIO, HostEvent.Of(view).Signal().Feed))).As()
            select shownInterface;
-
-    // --- [PICTURES]
 
     public IO<SKImage> Picture(ViewCaptureSettings settings)
         => (from captured in use(IO.lift(() => Optional(ViewCapture.CaptureToBitmap(settings)).ToFin(Fault.Of(RhinoReason.Missing, settings))))

@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Intersections;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ClosestTests {
     [Fact]

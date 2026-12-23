@@ -9,6 +9,8 @@ using Xunit;
 
 namespace Rasm.Metal.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class MaterialPatternTests(TestHost host) {
     [Fact]
     public async Task RectangularWeaveKeepsAuthoredCrossingsAcrossPackedWordsAndRepeatedPeriods() {

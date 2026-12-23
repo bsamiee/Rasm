@@ -12,6 +12,8 @@ using Rhino;
 
 namespace Darkroom.Queue.Planning;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class QueueInspection {
 
     private sealed record Reading(QueueJob Job, QueueTarget Target, QueueSettings Settings, bool OtherBusy, RenderFindings Findings, long Bytes);

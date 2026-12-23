@@ -18,7 +18,7 @@ using Rhino;
 
 namespace Darkroom;
 
-// --- [WORDS] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class DarkroomWords {
     public static Messages Catalog { get; } = Messages.Of(typeof(DarkroomWords).Assembly);
@@ -121,8 +121,6 @@ internal static class DarkroomWords {
     public static string FormatBytes(long bytes, CultureInfo culture) => bytes.Bytes().Humanize(culture);
 
     public static string FormatList(Seq<string> items, CultureInfo culture) => Configurator.CollectionFormatters.ResolveForCulture(culture).Humanize(items);
-
-    // --- [EDITS]
 
     private static string OutputUndo(OutputTarget prior, OutputTarget next, EffectChain stack, string fallback, CultureInfo culture)
         => prior.Format() != next.Format()

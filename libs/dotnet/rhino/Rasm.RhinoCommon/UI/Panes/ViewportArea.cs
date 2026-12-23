@@ -26,12 +26,9 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.UI.Panes;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed partial class ViewportArea : IDisposable {
-
-    // --- [STATE]
-
     private sealed record Seat(RhinoView View, Option<nint> Content) {
         internal (float Darkest, float Lightest) Tones { get; init; } = Shades(View);
 
@@ -65,7 +62,7 @@ internal sealed partial class ViewportArea : IDisposable {
 
     internal FramedPanes Frames { get; }
 
-    // --- [LIFETIME]
+    // --- [LIFECYCLE]
 
     internal static IO<ViewportArea> Open(RhinoDoc doc, PaneHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets,
         Ref<HashMap<uint, CameraSample>> pictures, Func<HostSignal, IO<bool>> sent)

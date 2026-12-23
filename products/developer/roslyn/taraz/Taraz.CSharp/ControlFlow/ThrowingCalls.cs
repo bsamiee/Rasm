@@ -12,7 +12,7 @@ using Taraz.CSharp.State;
 
 namespace Taraz.CSharp.ControlFlow;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TrySibling, Descriptors.TrySiblingAcross) {
@@ -23,8 +23,6 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
             new AnalyzerAction.CompilationEnd(() => new CrossFileCalls(host, calls)),
         ];
     }
-
-    // --- [TABLES]
 
     private sealed class ThrowingCalls(CompilationStart host) {
         private readonly INamedTypeSymbol? _binaryPrimitives = host.Type("T:System.Buffers.Binary.BinaryPrimitives");
@@ -121,7 +119,7 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
                 _ => false,
             };
 
-        // --- [LENGTHS]
+        // --- [ARGUMENTS]
 
         private int SizeOf(ITypeSymbol type)
             => type.SpecialType switch {
@@ -152,8 +150,6 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
                     _ => false,
                 }),
             };
-
-        // --- [KEYS]
 
         private bool HasCheckedKey(IPropertyReferenceOperation read, IOperation receiver, IOperation key, DataFlow flow) {
             bool TestsKey(IOperation operation)
@@ -192,8 +188,6 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
                         || ElementSource(origin)?.DescendantsAndSelf().Any(part => ReadsCell(part, cell)) is true));
         }
 
-        // --- [FILES]
-
         private bool IsFileName(IInvocationOperation parse, IOperation text, DataFlow flow) {
             IOperation? TextSource(IOperation part)
                 => part switch {
@@ -210,8 +204,6 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
             return IsListed(text) && !flow.Guarded(parse, (condition, _) => condition.DescendantsAndSelf().Any(IsListed));
         }
     }
-
-    // --- [SERVICES]
 
     private sealed class CrossFileCalls(CompilationStart host, ThrowingCalls calls)
         : ScopeAnalyzer<(SyntaxReference Site, IMethodSymbol Method, ISymbol Scope, ISymbol Caller), CompilationAnalysisContext> {
@@ -231,8 +223,6 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
                select Diagnostic.Create(Descriptors.TrySiblingAcross, site.GetLocation(), site, sibling.Name);
     }
 
-    // --- [SIBLINGS]
-
     private static IMethodSymbol? TrySibling(IMethodSymbol method)
         => method.Alternatives(method.MethodKind is MethodKind.PropertyGet ? nameof(IDictionary<,>.TryGetValue) : $"Try{method.Name}")
             .FirstOrDefault(sibling => ReturnsThroughOutput(method, sibling)
@@ -242,8 +232,6 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
     private static bool ReturnsThroughOutput(IMethodSymbol method, IMethodSymbol sibling)
         => sibling is { ReturnType.SpecialType: SpecialType.System_Boolean, Parameters: [.. var inputs, { RefKind: RefKind.Out, Type: var result }] }
         && SymbolEqualityComparer.Default.Equals(result, method.ReturnType) && method.HasParameters(inputs, SymbolEqualityComparer.Default);
-
-    // --- [VALUES]
 
     private static bool IsCallerInput(IOperation value, DataFlow flow)
         => flow.ReachingDefinitions(SkipConversions(value)).Any(static origin => origin is IParameterReferenceOperation {

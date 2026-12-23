@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.ClosedDispatch;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class CoveredCatchAllTests : CSharpRuleTest<CatchAllArmRule> {
     [Fact]
     public Task AliasesOfCoveredValuesDoNotNeedAnotherSwitchArm()

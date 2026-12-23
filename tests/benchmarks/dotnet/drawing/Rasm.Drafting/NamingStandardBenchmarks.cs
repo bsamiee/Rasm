@@ -6,13 +6,13 @@ using Rasm.Benchmarking;
 
 namespace Rasm.Drafting.Benchmarks;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public sealed record NamingSchema(NamingStandard Standard, string Broken, Func<Discipline, int, int, string> Format) {
     public override string ToString() => Standard.Name.Replace(' ', '-');
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Naming")]
 public class NamingStandardBenchmarks {

@@ -14,8 +14,6 @@ public enum BakeSide { Back, Front }
 
 public enum BakeNeed { None, OneSided, DoubleSided }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record BakeSurface(RhinoObject Owner) {
     public Seq<InstanceObject> Ancestry { get; init; }
     public Option<RenderMaterial> Material { get; init; }

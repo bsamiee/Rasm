@@ -19,36 +19,9 @@ using static Rasm.Skia.Tests.Rendering.RasterFixture;
 
 namespace Rasm.Skia.Tests.Parts;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class PartTests(RasterFixture ui) {
-
-    // --- [SCROLLING]
-
-    [Fact]
-    public void InvertedScrollingKeepsTheDragMovingInTheDeviceDirection() {
-        const float Initial = 20f;
-        Key track = new Key.Named("track");
-        PlotPlane.Track plane = new(PhysicalAxis.Horizontal, new Axis.Linear(AxisRange.Validated(0f, 100f).ThrowIfFail()));
-        float Stepped(InputEvent.Scroll scroll) {
-            Atom<Seq<Edit<float>>> moves = Atom(Seq<Edit<float>>());
-            Mount mount = ui.Open(new View.Flex(PhysicalAxis.Vertical,
-                new Part.Drag<float>(new Bound<float>(new Key.Named("value"), "Value", Some(Initial), Observe(moves)) { Settable = true },
-                    Grips.Along(plane, Lens.identity<float>())).Drawn(plane, new View.Layers()) with {
-                    Key = track,
-                    BoxSizing = new BoxSizing(Fixed(200f), Fixed(40f)),
-                    Spoken = Accessible.Derived with { Role = AccessRole.Group },
-                }), new SKSize(400f, 300f));
-            SKRect frame = Framed(mount, track);
-            _ = Dispatch(mount, (scroll with { At = new SKPoint(frame.Left + 40f, frame.MidY) }, 10, None));
-            return Latest(moves, Initial) - Initial;
-        }
-
-        float wheel = Stepped(new InputEvent.Scroll(EditPhase.Step, SKPoint.Empty, new Vector2(0f, -120f)));
-        float fingers = Stepped(new InputEvent.Scroll(EditPhase.Step, SKPoint.Empty, new Vector2(0f, 120f)) { IsDirectionInvertedFromDevice = true });
-        Assert.NotEqual(0f, wheel);
-        Assert.Equal(wheel, fingers, 3);
-    }
 
     // --- [SELECTION]
 
@@ -99,6 +72,31 @@ public sealed class PartTests(RasterFixture ui) {
     }
 
     // --- [DRAGGING]
+
+    [Fact]
+    public void InvertedScrollingKeepsTheDragMovingInTheDeviceDirection() {
+        const float Initial = 20f;
+        Key track = new Key.Named("track");
+        PlotPlane.Track plane = new(PhysicalAxis.Horizontal, new Axis.Linear(AxisRange.Validated(0f, 100f).ThrowIfFail()));
+        float Stepped(InputEvent.Scroll scroll) {
+            Atom<Seq<Edit<float>>> moves = Atom(Seq<Edit<float>>());
+            Mount mount = ui.Open(new View.Flex(PhysicalAxis.Vertical,
+                new Part.Drag<float>(new Bound<float>(new Key.Named("value"), "Value", Some(Initial), Observe(moves)) { Settable = true },
+                    Grips.Along(plane, Lens.identity<float>())).Drawn(plane, new View.Layers()) with {
+                    Key = track,
+                    BoxSizing = new BoxSizing(Fixed(200f), Fixed(40f)),
+                    Spoken = Accessible.Derived with { Role = AccessRole.Group },
+                }), new SKSize(400f, 300f));
+            SKRect frame = Framed(mount, track);
+            _ = Dispatch(mount, (scroll with { At = new SKPoint(frame.Left + 40f, frame.MidY) }, 10, None));
+            return Latest(moves, Initial) - Initial;
+        }
+
+        float wheel = Stepped(new InputEvent.Scroll(EditPhase.Step, SKPoint.Empty, new Vector2(0f, -120f)));
+        float fingers = Stepped(new InputEvent.Scroll(EditPhase.Step, SKPoint.Empty, new Vector2(0f, 120f)) { IsDirectionInvertedFromDevice = true });
+        Assert.NotEqual(0f, wheel);
+        Assert.Equal(wheel, fingers, 3);
+    }
 
     [Theory]
     [InlineData(false)]
@@ -155,6 +153,80 @@ public sealed class PartTests(RasterFixture ui) {
         _ = Dispatch(start, (new InputEvent.Perform(act, new Target.Element(grip.Key)), 1, None));
 
         Assert.Equal(expected, Latest(edits, Initial), 1e-3f);
+    }
+
+    public static TheoryData<float, KeyModifiers, float, Option<DetentKind>> Stops
+        => new() {
+            { 101f, KeyModifiers.None, 50f, Some(DetentKind.Alignment) },
+            { 199f, KeyModifiers.None, 100f, Some(DetentKind.Limit) },
+            { 1f, KeyModifiers.None, 0f, Some(DetentKind.Limit) },
+            { 101f, KeyModifiers.Option, 50.5f, None },
+            { 199f, KeyModifiers.Option, 99.5f, None },
+        };
+
+    [Theory]
+    [MemberData(nameof(Stops), DisableDiscoveryEnumeration = true)]
+    public void ADragAnnouncesTheKindOfStopOnceUnlessOptionBypassesIt(float offset, KeyModifiers modifiers, float expected, Option<DetentKind> kind) {
+        Key slider = new Key.Named(nameof(slider));
+        Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
+        PlotPlane.Track track = new(PhysicalAxis.Horizontal, new Axis.Linear(AxisRange.Validated(0f, 100f).ThrowIfFail()));
+        Bound<float> value = new(slider, nameof(value), Some(20f), Observe(edits)) { Settable = true };
+        View face = new Part.Drag<float>(value, Grips.Along(track, Lens.identity<float>())) {
+            Fine = Factor.Unit,
+            Detents = [new(0f, 0.5f), new(50f, 0.5f), new(100f, 0.5f)],
+        }
+            .Drawn(track, new View.Layers()) with {
+            Key = slider,
+            BoxSizing = new(Fixed(200f), Fixed(36f)),
+            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+        };
+        Mount start = ui.Open(new View.Flex(PhysicalAxis.Vertical, face), new SKSize(400f, 300f));
+        SKRect frame = Framed(start, slider);
+        Mount down = Dispatch(start, (Pointer(EditPhase.Begin, new SKPoint(frame.Left + 40f, frame.MidY)) with { Modifiers = modifiers }, 1, None));
+        InputEvent.Pointer target = Pointer(EditPhase.Preview, new SKPoint(frame.Left + offset, frame.MidY)) with { Modifiers = modifiers };
+
+        (Mount moved, Dispatch first) = down.Receive(RasterFixture.Pane, target, NodaTime.Duration.FromMilliseconds(10));
+        Dispatch repeated = moved.Receive(RasterFixture.Pane, target, NodaTime.Duration.FromMilliseconds(20)).Dispatch;
+
+        Assert.Equal(kind.ToSeq(), first.Changes.OfType<PaneChange.Spoken>().SelectMany(static change => change.Notices)
+            .OfType<AccessibilityNotice.Detent>().Select(static notice => notice.Kind));
+        Assert.Empty(repeated.Changes.OfType<PaneChange.Spoken>().SelectMany(static change => change.Notices).OfType<AccessibilityNotice.Detent>());
+        first.Effects.Iter(static effect => effect.Run());
+        Assert.Equal(expected, Assert.Single(edits.Value).Change(20f).ThrowIfFail(), 1e-3f);
+    }
+
+    [Fact]
+    public void AClosedTraceClosesOnlyOnReleaseAndKeepsTheVerticesInPointerOrder() {
+        Atom<Seq<(Seq<StrokePoint> Trail, EditPhase Phase)>> strokes = Atom(Seq<(Seq<StrokePoint>, EditPhase)>());
+        Key key = new Key.Named(nameof(strokes));
+        Func<(Seq<StrokePoint>, EditPhase), IO<Unit>> record = Observe(strokes);
+        View plotted = new View.Plotted(PlotPlane.Cartesian.Unit, new Pinned(Vector2.Zero, new View.Layers())) {
+            Key = key,
+            BoxSizing = new(Fixed(200f), Fixed(200f)),
+            Behavior = Behavior.None with { Part = new Part.Trace((points, phase) => record((points, phase))) { Closed = true } },
+            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+        };
+        Mount start = ui.Open(new View.Flex(PhysicalAxis.Vertical, plotted), new SKSize(400f, 300f));
+        SKRect frame = Framed(start, key);
+        SKPoint first = new(frame.Left + 40f, frame.Top + 40f);
+        SKPoint second = new(frame.Left + 160f, frame.Top + 40f);
+        SKPoint third = new(frame.Left + 160f, frame.Top + 140f);
+        SKPoint last = new(frame.Left + 40f, frame.Top + 140f);
+        Mount moving = Dispatch(start, (Pointer(EditPhase.Begin, first), 1, None), (Pointer(EditPhase.Preview, second), 2, None),
+            (Pointer(EditPhase.Preview, third), 3, None));
+
+        Seq<StrokePoint> preview = strokes.Value.Last.IfNone(() => throw Xunit.Sdk.FailException.ForFailure("The stroke produced no preview.")).Trail;
+        Assert.NotEqual(preview.Head, preview.Last);
+        _ = Dispatch(moving, (Pointer(EditPhase.Commit, last), 4, None));
+
+        Seq<StrokePoint> committed = Assert.Single(strokes.Value, static stroke => stroke.Phase == EditPhase.Commit).Trail;
+        SKPoint[] vertices = [first, second, third, last, first];
+        Assert.Equal(vertices.Length, committed.Count);
+        Assert.All(vertices, (point, index) => {
+            Vector2 at = committed[index].At;
+            Assert.Equal(point.X, frame.Left + at.X * frame.Width, 1e-3f);
+            Assert.Equal(point.Y, frame.Bottom - at.Y * frame.Height, 1e-3f);
+        });
     }
 
     // --- [PRESSES]
@@ -217,49 +289,7 @@ public sealed class PartTests(RasterFixture ui) {
         Assert.Single(presses.Value);
     }
 
-    // --- [SNAPPING]
-
-    public static TheoryData<float, KeyModifiers, float, Option<DetentKind>> Stops
-        => new() {
-            { 101f, KeyModifiers.None, 50f, Some(DetentKind.Alignment) },
-            { 199f, KeyModifiers.None, 100f, Some(DetentKind.Limit) },
-            { 1f, KeyModifiers.None, 0f, Some(DetentKind.Limit) },
-            { 101f, KeyModifiers.Option, 50.5f, None },
-            { 199f, KeyModifiers.Option, 99.5f, None },
-        };
-
-    [Theory]
-    [MemberData(nameof(Stops), DisableDiscoveryEnumeration = true)]
-    public void ADragAnnouncesTheKindOfStopOnceUnlessOptionBypassesIt(float offset, KeyModifiers modifiers, float expected, Option<DetentKind> kind) {
-        Key slider = new Key.Named(nameof(slider));
-        Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
-        PlotPlane.Track track = new(PhysicalAxis.Horizontal, new Axis.Linear(AxisRange.Validated(0f, 100f).ThrowIfFail()));
-        Bound<float> value = new(slider, nameof(value), Some(20f), Observe(edits)) { Settable = true };
-        View face = new Part.Drag<float>(value, Grips.Along(track, Lens.identity<float>())) {
-            Fine = Factor.Unit,
-            Detents = [new(0f, 0.5f), new(50f, 0.5f), new(100f, 0.5f)],
-        }
-            .Drawn(track, new View.Layers()) with {
-            Key = slider,
-            BoxSizing = new(Fixed(200f), Fixed(36f)),
-            Spoken = Accessible.Derived with { Role = AccessRole.Group },
-        };
-        Mount start = ui.Open(new View.Flex(PhysicalAxis.Vertical, face), new SKSize(400f, 300f));
-        SKRect frame = Framed(start, slider);
-        Mount down = Dispatch(start, (Pointer(EditPhase.Begin, new SKPoint(frame.Left + 40f, frame.MidY)) with { Modifiers = modifiers }, 1, None));
-        InputEvent.Pointer target = Pointer(EditPhase.Preview, new SKPoint(frame.Left + offset, frame.MidY)) with { Modifiers = modifiers };
-
-        (Mount moved, Dispatch first) = down.Receive(RasterFixture.Pane, target, NodaTime.Duration.FromMilliseconds(10));
-        Dispatch repeated = moved.Receive(RasterFixture.Pane, target, NodaTime.Duration.FromMilliseconds(20)).Dispatch;
-
-        Assert.Equal(kind.ToSeq(), first.Changes.OfType<PaneChange.Spoken>().SelectMany(static change => change.Notices)
-            .OfType<AccessibilityNotice.Detent>().Select(static notice => notice.Kind));
-        Assert.Empty(repeated.Changes.OfType<PaneChange.Spoken>().SelectMany(static change => change.Notices).OfType<AccessibilityNotice.Detent>());
-        first.Effects.Iter(static effect => effect.Run());
-        Assert.Equal(expected, Assert.Single(edits.Value).Change(20f).ThrowIfFail(), 1e-3f);
-    }
-
-    // --- [BRUSHES]
+    // --- [GRIPS]
 
     [Fact]
     public void MovingAChartBrushHandleEditsTheBrushAndLeavesTheViewStill() {
@@ -289,6 +319,34 @@ public sealed class PartTests(RasterFixture ui) {
         Assert.Equal(brush.Y, changed.Y);
         Assert.Empty(viewEdits.Value);
     }
+
+    [Fact]
+    public void TranslatingARectangleThroughTheFrameEdgePreservesItsSize() {
+        UnitRect original = new(new UnitPoint(Fraction.Clamped(0.125f), Fraction.Clamped(0.25f)),
+            new UnitPoint(Fraction.Clamped(0.625f), Fraction.Clamped(0.5f)));
+        Grips<UnitRect> handles = Grips.Rect(None);
+        Grip center = Assert.Single(handles.Read(original), static grip => grip.At == new Vector2(0.375f));
+
+        UnitRect moved = handles.Moved(original, [center with { At = new(1f, 0f) }], KeyModifiers.None).Value;
+
+        Assert.Equal(new UnitPoint(Fraction.Half, Fraction.MinValue), moved.Low);
+        Assert.Equal(new UnitPoint(Fraction.MaxValue, Fraction.Clamped(0.25f)), moved.High);
+    }
+
+    [Fact]
+    public void RemovingHandlesPreservesTheIdentityAndOrderOfEverySurvivor()
+        => Gen.Int[0, 1].Array[1, 32].Sample(static deleted => {
+            Seq<Vector2> points = toSeq(deleted.Select(static (_, index) => new Vector2(index, 0f)));
+            Seq<Key> keys = toSeq(deleted.Select(static (_, index) => (Key)new Key.Ordinal((uint)index)));
+            Seq<Key> removed = toSeq(keys.AsEnumerable().Where((_, index) => deleted[index] is 1));
+            Grips<Seq<Vector2>> handles = Grips.Indexed(Lens.identity<Seq<Vector2>>());
+
+            (Seq<Vector2> remaining, HashMap<Key, Option<Key>> renames) = Assert.Single(handles.Removed(points, removed.Rev()).ToSeq());
+
+            Assert.Equal(points.AsEnumerable().Where((_, index) => deleted[index] is 0), remaining);
+            Assert.All(keys, (key, index) => Assert.Equal(deleted[index] is 1 ? Option<Vector2>.None : Some(points[index]),
+                renames[key].Map(next => remaining[(int)Assert.IsType<Key.Ordinal>(next).Index])));
+        });
 
     // --- [NAVIGATION]
 
@@ -381,71 +439,5 @@ public sealed class PartTests(RasterFixture ui) {
         Assert.Equal(0.25f, zoomed.X.Domain.Low, 1e-4f);
         Assert.Equal(0.75f, zoomed.X.Domain.High, 1e-4f);
         Assert.Equal(unit.Y, zoomed.Y);
-    }
-
-    // --- [GRIPS]
-
-    [Fact]
-    public void TranslatingARectangleThroughTheFrameEdgePreservesItsSize() {
-        UnitRect original = new(new UnitPoint(Fraction.Clamped(0.125f), Fraction.Clamped(0.25f)),
-            new UnitPoint(Fraction.Clamped(0.625f), Fraction.Clamped(0.5f)));
-        Grips<UnitRect> handles = Grips.Rect(None);
-        Grip center = Assert.Single(handles.Read(original), static grip => grip.At == new Vector2(0.375f));
-
-        UnitRect moved = handles.Moved(original, [center with { At = new(1f, 0f) }], KeyModifiers.None).Value;
-
-        Assert.Equal(new UnitPoint(Fraction.Half, Fraction.MinValue), moved.Low);
-        Assert.Equal(new UnitPoint(Fraction.MaxValue, Fraction.Clamped(0.25f)), moved.High);
-    }
-
-    [Fact]
-    public void RemovingHandlesPreservesTheIdentityAndOrderOfEverySurvivor()
-        => Gen.Int[0, 1].Array[1, 32].Sample(static deleted => {
-            Seq<Vector2> points = toSeq(deleted.Select(static (_, index) => new Vector2(index, 0f)));
-            Seq<Key> keys = toSeq(deleted.Select(static (_, index) => (Key)new Key.Ordinal((uint)index)));
-            Seq<Key> removed = toSeq(keys.AsEnumerable().Where((_, index) => deleted[index] is 1));
-            Grips<Seq<Vector2>> handles = Grips.Indexed(Lens.identity<Seq<Vector2>>());
-
-            (Seq<Vector2> remaining, HashMap<Key, Option<Key>> renames) = Assert.Single(handles.Removed(points, removed.Rev()).ToSeq());
-
-            Assert.Equal(points.AsEnumerable().Where((_, index) => deleted[index] is 0), remaining);
-            Assert.All(keys, (key, index) => Assert.Equal(deleted[index] is 1 ? Option<Vector2>.None : Some(points[index]),
-                renames[key].Map(next => remaining[(int)Assert.IsType<Key.Ordinal>(next).Index])));
-        });
-
-    // --- [TRACING]
-
-    [Fact]
-    public void AClosedTraceClosesOnlyOnReleaseAndKeepsTheVerticesInPointerOrder() {
-        Atom<Seq<(Seq<StrokePoint> Trail, EditPhase Phase)>> strokes = Atom(Seq<(Seq<StrokePoint>, EditPhase)>());
-        Key key = new Key.Named(nameof(strokes));
-        Func<(Seq<StrokePoint>, EditPhase), IO<Unit>> record = Observe(strokes);
-        View plotted = new View.Plotted(PlotPlane.Cartesian.Unit, new Pinned(Vector2.Zero, new View.Layers())) {
-            Key = key,
-            BoxSizing = new(Fixed(200f), Fixed(200f)),
-            Behavior = Behavior.None with { Part = new Part.Trace((points, phase) => record((points, phase))) { Closed = true } },
-            Spoken = Accessible.Derived with { Role = AccessRole.Group },
-        };
-        Mount start = ui.Open(new View.Flex(PhysicalAxis.Vertical, plotted), new SKSize(400f, 300f));
-        SKRect frame = Framed(start, key);
-        SKPoint first = new(frame.Left + 40f, frame.Top + 40f);
-        SKPoint second = new(frame.Left + 160f, frame.Top + 40f);
-        SKPoint third = new(frame.Left + 160f, frame.Top + 140f);
-        SKPoint last = new(frame.Left + 40f, frame.Top + 140f);
-        Mount moving = Dispatch(start, (Pointer(EditPhase.Begin, first), 1, None), (Pointer(EditPhase.Preview, second), 2, None),
-            (Pointer(EditPhase.Preview, third), 3, None));
-
-        Seq<StrokePoint> preview = strokes.Value.Last.IfNone(() => throw Xunit.Sdk.FailException.ForFailure("The stroke produced no preview.")).Trail;
-        Assert.NotEqual(preview.Head, preview.Last);
-        _ = Dispatch(moving, (Pointer(EditPhase.Commit, last), 4, None));
-
-        Seq<StrokePoint> committed = Assert.Single(strokes.Value, static stroke => stroke.Phase == EditPhase.Commit).Trail;
-        SKPoint[] vertices = [first, second, third, last, first];
-        Assert.Equal(vertices.Length, committed.Count);
-        Assert.All(vertices, (point, index) => {
-            Vector2 at = committed[index].At;
-            Assert.Equal(point.X, frame.Left + at.X * frame.Width, 1e-3f);
-            Assert.Equal(point.Y, frame.Bottom - at.Y * frame.Height, 1e-3f);
-        });
     }
 }

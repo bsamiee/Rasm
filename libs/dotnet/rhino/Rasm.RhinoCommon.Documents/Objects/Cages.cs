@@ -16,8 +16,6 @@ public enum CaptiveChange {
     ShowGrips = (int)rhino_captive_change_kind.show_grips,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed record CagePlace {
     public sealed record Control(Option<ObjectAttributes> Attributes = default, Option<HistoryRecord> History = default, Option<RowOrigin> Origin = default) : CagePlace;
 

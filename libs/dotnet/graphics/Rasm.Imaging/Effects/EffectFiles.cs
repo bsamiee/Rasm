@@ -6,6 +6,8 @@ using Rasm.Traversals;
 
 namespace Rasm.Imaging.Effects;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record EffectFiles(FileCache<PixelFrame> Images, FileCache<ColorTransform> Luts) {
     internal static FileRules Picture { get; } = new(FileChoice.Open) {
         Kinds = [("Image", toSeq(SixLabors.ImageSharp.Configuration.Default.ImageFormatsManager.ImageFormats

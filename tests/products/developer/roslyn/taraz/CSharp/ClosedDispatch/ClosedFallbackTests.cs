@@ -4,7 +4,31 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.ClosedDispatch;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ClosedFallbackTests : CSharpRuleTest<CatchAllArmRule> {
+    private const string Closed =
+        """
+        internal closed record Work {
+            public closed record Supplied : Work;
+            public sealed record Frame : Supplied;
+            public sealed record Guide(int Role) : Supplied;
+            public sealed record Data(double Size) : Work;
+        }
+
+        internal union Source(string, int);
+
+        namespace System.Runtime.CompilerServices {
+            [AttributeUsage(AttributeTargets.Class, Inherited = false)]
+            internal sealed class IsClosedTypeAttribute : Attribute { public Type[] DerivedTypes { get; set; } = []; }
+
+            [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, Inherited = false)]
+            internal sealed class UnionAttribute : Attribute;
+
+            internal interface IUnion { object? Value { get; } }
+        }
+        """;
+
     [Fact]
     public Task ReportsCatchAllWhenGeneratedSwitchCoversTheCases()
         => new CSharpCodeFixTest<CatchAllArmRule, CSharpCodeFix> {
@@ -314,26 +338,4 @@ public sealed class ClosedFallbackTests : CSharpRuleTest<CatchAllArmRule> {
         """,
             Diagnostic("TNET0202").WithLocation(0).WithArguments("Catch-all arm", "Work", "name every case in a `switch` expression over `work`"),
             Diagnostic("TNET0202").WithLocation(1).WithArguments("Conditional dispatch", "Work", "name every case in a `switch` expression over `work`"));
-
-    private const string Closed =
-        """
-        internal closed record Work {
-            public closed record Supplied : Work;
-            public sealed record Frame : Supplied;
-            public sealed record Guide(int Role) : Supplied;
-            public sealed record Data(double Size) : Work;
-        }
-
-        internal union Source(string, int);
-
-        namespace System.Runtime.CompilerServices {
-            [AttributeUsage(AttributeTargets.Class, Inherited = false)]
-            internal sealed class IsClosedTypeAttribute : Attribute { public Type[] DerivedTypes { get; set; } = []; }
-
-            [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, Inherited = false)]
-            internal sealed class UnionAttribute : Attribute;
-
-            internal interface IUnion { object? Value { get; } }
-        }
-        """;
 }

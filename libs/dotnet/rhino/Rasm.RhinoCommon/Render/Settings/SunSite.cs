@@ -14,7 +14,7 @@ using UnitsNet;
 
 namespace Rasm.RhinoCommon.Render.Settings;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<int>]
 public sealed partial class ClockFormat {
@@ -48,9 +48,6 @@ public sealed partial class ClockZone {
 }
 
 public sealed record SunSite {
-
-    // --- [SITES]
-
     private readonly Transform _rotation;
 
     private SunSite(GeoCoordinate place, Angle north, Offset standard, Option<NodaTime.Duration> saving) {

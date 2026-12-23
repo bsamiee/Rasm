@@ -7,7 +7,7 @@ using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage.Remote;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Refusal(StorageReason Reason, string Subject, Option<int> Index, Option<NodaTime.Duration> RetryAfter = default) {
     internal static Seq<Refusal> Of(Error error)
@@ -71,17 +71,6 @@ internal interface IValueReply<out TValue> {
 
 [TypeShape(InferClosedTypePolymorphism = true)]
 internal closed record Reply {
-    internal static Fin<T> At<T>(Seq<Reply> values, int index) where T : class
-        => index >= 0 && index < values.Count && values[index] is T reply
-            ? reply
-            : Fault.Of(StorageReason.Unreadable, (Expected: typeof(T), Index: index, Received: values.Count));
-
-    internal static Fin<RecordedEvent<TResult>> Convert<T, TResult>(RecordedEvent<T> recorded, Func<T, Fin<TResult>> convert)
-        where T : class where TResult : class => convert(recorded.Data).Map(data => new RecordedEvent<TResult>(recorded.Stream, recorded.Version, recorded.Sequence, recorded.At, data, recorded.Tags));
-
-    internal static Fin<Hit<TResult>> Convert<T, TResult>(Hit<T> hit, Func<T, Fin<TResult>> convert) where T : class where TResult : class
-        => convert(hit.Value).Map(value => new Hit<TResult>(value, hit.Score, hit.Highlights));
-
     internal sealed record Void : Reply;
 
     internal sealed record Flag(bool Value) : Reply, IValueReply<bool>;
@@ -131,4 +120,15 @@ internal closed record Reply {
     internal sealed record LeaseResult(LeaseTransition Value) : Reply, IValueReply<LeaseTransition>;
 
     internal sealed record WorkSummaries(Seq<WorkSummary> Value) : Reply, IValueReply<Seq<WorkSummary>>;
+
+    internal static Fin<T> At<T>(Seq<Reply> values, int index) where T : class
+        => index >= 0 && index < values.Count && values[index] is T reply
+            ? reply
+            : Fault.Of(StorageReason.Unreadable, (Expected: typeof(T), Index: index, Received: values.Count));
+
+    internal static Fin<RecordedEvent<TResult>> Convert<T, TResult>(RecordedEvent<T> recorded, Func<T, Fin<TResult>> convert)
+        where T : class where TResult : class => convert(recorded.Data).Map(data => new RecordedEvent<TResult>(recorded.Stream, recorded.Version, recorded.Sequence, recorded.At, data, recorded.Tags));
+
+    internal static Fin<Hit<TResult>> Convert<T, TResult>(Hit<T> hit, Func<T, Fin<TResult>> convert) where T : class where TResult : class
+        => convert(hit.Value).Map(value => new Hit<TResult>(value, hit.Score, hit.Highlights));
 }

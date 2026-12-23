@@ -9,15 +9,10 @@ using Xunit;
 
 namespace Rasm.Eto.Tests.Accessibility;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class WpfAccessibilityTests(WpfHost host) {
-
-    // --- [INSPECTOR]
-
     private sealed record Inspector(bool Expanded);
-
-    // --- [AUTOMATION]
 
     [Fact(Timeout = 15000)]
     public async Task UIAutomationFindsTheSwitchByItsCaptionAndTogglingItWritesTheState() {

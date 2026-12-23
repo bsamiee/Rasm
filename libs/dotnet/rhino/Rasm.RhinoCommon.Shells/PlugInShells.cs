@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace Rasm.RhinoCommon.Shells;
 
-// --- [OPTIONS] -------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum HostOutputKind {
     None,
@@ -39,7 +39,13 @@ internal sealed record ShellOptions(string Body, HostOutputKind Kind, ImmutableA
     }
 }
 
-// --- [DIAGNOSTICS] ---------------------------------------------------------------------
+internal sealed record ShellSource(string Hint, string Text);
+
+internal sealed record ShellPlan(ImmutableArray<ShellSource> Sources, ImmutableArray<Diagnostic> Diagnostics) {
+    internal static ShellPlan Empty { get; } = new([], []);
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ShellDiagnostics {
     internal static readonly DiagnosticDescriptor s_missingType = new("SHELL001", "Generator row names no type",
@@ -78,13 +84,7 @@ internal static class ShellDiagnostics {
             : Location.None;
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-internal sealed record ShellSource(string Hint, string Text);
-
-internal sealed record ShellPlan(ImmutableArray<ShellSource> Sources, ImmutableArray<Diagnostic> Diagnostics) {
-    internal static ShellPlan Empty { get; } = new([], []);
-}
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [Generator(LanguageNames.CSharp)]
 public sealed class PlugInShells : IIncrementalGenerator {

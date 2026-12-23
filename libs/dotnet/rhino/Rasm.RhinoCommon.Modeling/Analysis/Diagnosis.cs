@@ -7,7 +7,7 @@ using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Modeling.Analysis;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
 public sealed partial class DefectKind {

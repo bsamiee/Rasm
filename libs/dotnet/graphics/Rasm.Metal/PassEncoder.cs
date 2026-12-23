@@ -23,7 +23,7 @@ using TinyEXR;
 
 namespace Rasm.Metal;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record FrameTextures(IMTLTexture Read, IMTLTexture Write, FrozenDictionary<GuideRole, IMTLTexture> Guides) {
     public Option<UInt128> Content { get; init; }
@@ -46,8 +46,6 @@ public sealed record FramePixels(PixelExtent Extent) {
     public static implicit operator FramePixels(PixelFrame frame) => new(frame.Extent) { Frame = frame };
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class PassEncoder : IDisposable {
     public const string InstrumentationName = "Rasm.Metal";
 
@@ -62,6 +60,17 @@ public sealed class PassEncoder : IDisposable {
     private static readonly Lock s_gate = new();
 
     private bool _disposed;
+    private int _active = 1;
+
+    public IMTLDevice Device { get; }
+    public IMTLCommandQueue Queue { get; }
+    internal PipelineCache Pipelines { get; }
+    public TexturePool Textures { get; }
+    internal MpsKernelCache MpsKernels { get; }
+    internal GraphCache Graphs { get; }
+    internal ScalerCache Scalers { get; }
+    internal HeldResource<CIContext> Context { get; }
+    internal OidnDevice Oidn { get; }
 
     private PassEncoder(IMTLDevice device, IMTLCommandQueue queue) {
         Device = device;
@@ -74,16 +83,6 @@ public sealed class PassEncoder : IDisposable {
         Context = new HeldResource<CIContext>(() => CoreImageRendering.Context(queue));
         Oidn = new OidnDevice(queue);
     }
-
-    public IMTLDevice Device { get; }
-    public IMTLCommandQueue Queue { get; }
-    internal PipelineCache Pipelines { get; }
-    public TexturePool Textures { get; }
-    internal MpsKernelCache MpsKernels { get; }
-    internal GraphCache Graphs { get; }
-    internal ScalerCache Scalers { get; }
-    internal HeldResource<CIContext> Context { get; }
-    internal OidnDevice Oidn { get; }
 
     // --- [FRAMES]
 
@@ -286,6 +285,30 @@ public sealed class PassEncoder : IDisposable {
             from value in collect(buffer, pending)
             select value).Bracket();
 
+    private static PixelPass Ramp(PixelExtent extent, Vector4 low, Vector4 high) {
+        int count = extent.Width * extent.Height;
+        return Computed(extent, count, index => Vector4.Lerp(low, high, (float)index / (count - 1)));
+    }
+
+    private static unsafe PixelPass Computed(PixelExtent extent, int count, Func<int, Vector4> sample)
+        => PixelPass.Of(new PixelFrame(default, extent, extent, new PixelContent.Values(), block => {
+            block[(4 * count)..].Clear();
+            fixed (float* start = block)
+                ParallelHelper.For(0, count, new Placed((Vector4*)start, sample));
+        }));
+
+    private readonly unsafe struct Placed(Vector4* destination, Func<int, Vector4> sample) : IAction {
+        public void Invoke(int i) => destination[i] = sample(i);
+    }
+
+    private static ReadOnlyMemory<float> Samples(PixelFrame frame, int count) {
+        float[] samples = GC.AllocateUninitializedArray<float>(3 * count);
+        frame.Block[..(4 * count)].AsSpan2D(count, 4)[.., ..3].CopyTo(samples.AsSpan().AsSpan2D(count, 3));
+        return samples;
+    }
+
+    // --- [PASSES]
+
     public IO<Unit> Present(IMTLTexture source, IMTLTexture destination, Option<Rectangle> region = default,
         Option<(ColorMetadata Source, ColorMetadata Destination)> color = default)
         => (from stream in use(Opened())
@@ -363,31 +386,7 @@ public sealed class PassEncoder : IDisposable {
         pass.DispatchThreads(new MTLSize(lines, directions, 1), new MTLSize((nint)pipeline.ThreadExecutionWidth, 1, 1));
     }
 
-    private static PixelPass Ramp(PixelExtent extent, Vector4 low, Vector4 high) {
-        int count = extent.Width * extent.Height;
-        return Computed(extent, count, index => Vector4.Lerp(low, high, (float)index / (count - 1)));
-    }
-
-    private static unsafe PixelPass Computed(PixelExtent extent, int count, Func<int, Vector4> sample)
-        => PixelPass.Of(new PixelFrame(default, extent, extent, new PixelContent.Values(), block => {
-            block[(4 * count)..].Clear();
-            fixed (float* start = block)
-                ParallelHelper.For(0, count, new Placed((Vector4*)start, sample));
-        }));
-
-    private readonly unsafe struct Placed(Vector4* destination, Func<int, Vector4> sample) : IAction {
-        public void Invoke(int i) => destination[i] = sample(i);
-    }
-
-    private static ReadOnlyMemory<float> Samples(PixelFrame frame, int count) {
-        float[] samples = GC.AllocateUninitializedArray<float>(3 * count);
-        frame.Block[..(4 * count)].AsSpan2D(count, 4)[.., ..3].CopyTo(samples.AsSpan().AsSpan2D(count, 3));
-        return samples;
-    }
-
-    // --- [RELEASE]
-
-    private int _active = 1;
+    // --- [CLEANUP]
 
     internal static void DisposeCached(IMTLDevice device) => Cached(device.RegistryId).Iter(static encoder => encoder.Dispose());
 

@@ -8,7 +8,7 @@ using Rasm.RhinoCommon.Modeling.Solids;
 
 namespace Rasm.RhinoCommon.Modeling.Analysis;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MassSubject(GeometryBase Source) {
     [Range(0d, double.MaxValue)]
@@ -24,9 +24,6 @@ public sealed record MassReport<T>(Seq<Seq<T>> Parts, Option<T> Total) : IDispos
 }
 
 public sealed record MassProperties<T> where T : class, IDisposable {
-    internal MassProperties(Func<MassProperties<T>, Tolerances, GeometryBase, int, IO<T>> compute, Func<IEnumerable<T>, IEnumerable<double>, T> weighted,
-        Option<Func<T, Transform, bool>> moved) => (_compute, _weighted, _moved) = (compute, weighted, moved);
-
     private readonly Func<MassProperties<T>, Tolerances, GeometryBase, int, IO<T>> _compute;
     private readonly Func<IEnumerable<T>, IEnumerable<double>, T> _weighted;
     private readonly Option<Func<T, Transform, bool>> _moved;
@@ -37,7 +34,8 @@ public sealed record MassProperties<T> where T : class, IDisposable {
 
     public bool ProductMoments { get; init; }
 
-    // --- [RUN]
+    internal MassProperties(Func<MassProperties<T>, Tolerances, GeometryBase, int, IO<T>> compute, Func<IEnumerable<T>, IEnumerable<double>, T> weighted,
+        Option<Func<T, Transform, bool>> moved) => (_compute, _weighted, _moved) = (compute, weighted, moved);
 
     public IO<Seq<TResult>> Measure<TResult>(Conditions conditions, Seq<GeometryBase> sources, Func<T, TResult> read)
         => Calls.OnGeometry(sources, Calls.Each(sources.Map((source, index) =>

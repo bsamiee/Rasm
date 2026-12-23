@@ -8,7 +8,7 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Modeling.Placement;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Station(double Parameter, double Normalized, Plane Frame);
 
@@ -35,8 +35,6 @@ public closed record FrameArray {
         OnSurface grid => [grid.Surface],
         Through or Linear or Grid or Polar => [],
     };
-
-    // --- [STATIONS]
 
     public Fin<Seq<Station>> Stations(Tolerances tolerances)
         => this switch {

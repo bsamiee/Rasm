@@ -15,7 +15,7 @@ using NodaTime.Text;
 
 namespace Rasm.Storage.Records;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFault) {
     private bool Postgres => Provider is PostgreSQLDataProvider;

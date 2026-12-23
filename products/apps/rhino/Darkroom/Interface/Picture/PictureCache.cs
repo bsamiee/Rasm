@@ -19,6 +19,8 @@ using Rhino;
 
 namespace Darkroom.Interface.Picture;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record PictureKey(Guid SourceId, long SourceRevision, PictureKind Kind, UnitRect Crop, PixelExtent Extent) {
     public EffectScale Scale { get; init; } = EffectScale.Broad;
     public int Moment { get; init; }
@@ -49,6 +51,7 @@ internal sealed class PictureCache : IDisposable {
     private readonly Ref<Option<Owned<(ComparisonPage Page, CancellationToken Token)>>> _active =
         Ref(Option<Owned<(ComparisonPage, CancellationToken)>>.None);
     private readonly Channel<Unit> _displaying = Channel.CreateBounded<Unit>(1);
+    private readonly Channel<Unit> _reading = Channel.CreateBounded<Unit>(1);
     private int _disposed;
 
     static PictureCache()
@@ -59,7 +62,6 @@ internal sealed class PictureCache : IDisposable {
 
     public Source<Unit> Changed => _changes.Source;
     internal EnvIO Lifetime { get; } = EnvIO.New(token: CancellationToken.None);
-    private readonly Channel<Unit> _reading = Channel.CreateBounded<Unit>(1);
 
     internal IO<T> Read<T>(IO<T> read)
         => IO.env.Bind(scope => Serialized(_reading, read.Scoped(Some(scope))));

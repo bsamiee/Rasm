@@ -27,6 +27,8 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Widgets.Pictures;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 [SupportedOSPlatform("macos")]
 internal sealed class CameraPresentation(
     Atom<Seq<CameraPicture>> pictures,
@@ -36,8 +38,6 @@ internal sealed class CameraPresentation(
     Tolerances tolerances,
     EnvIO scope,
     Func<CameraPresentation.SlotKey, IO<Unit>, IO<Unit>> progressed) {
-    private static readonly ColorMetadata s_srgb = ColorMetadata.FromContent(new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Srgb));
-
     internal readonly record struct SlotKey(uint View, Guid Viewport, NativeHandle Device, CameraPicture.Slot Slot);
 
     private readonly record struct VisibleFrame(CameraPicture.FrameKey Source, CameraFrame Frame);
@@ -104,6 +104,10 @@ internal sealed class CameraPresentation(
 
     private sealed record Layer(CameraPicture.Placement Placement, Resident Resident, HashMap<CameraPicture.FrameKey, VisibleFrame> Frames);
 
+    private static readonly ColorMetadata s_srgb = ColorMetadata.FromContent(new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Srgb));
+
+    private sealed record Pass(IMTLRenderCommandEncoder Encoder, ViewportPresenter Presenter, NativeHandle Device, PresentTarget Target, MetalFrameInfo Facts);
+
     private readonly Ref<HashMap<SlotKey, Page>> _pages = Ref(HashMap<SlotKey, Page>());
     private readonly Ref<HashMap<CameraPicture.ReadinessKey, uint>> _outside = Ref(HashMap<CameraPicture.ReadinessKey, uint>());
     private readonly Atom<HashMap<NativeHandle, ViewportPresenter>> _presenters = Atom(HashMap<NativeHandle, ViewportPresenter>());
@@ -117,6 +121,8 @@ internal sealed class CameraPresentation(
             >> HostEvent.Of(pictures).Within(_ => pictures.ValueIO.Bind(Trimmed).OnMainThread)
             >> HostEvent.Of<ViewEventArgs>(static h => RhinoView.Destroy += h, static h => RhinoView.Destroy -= h)
                 .Within(args => Trim(key => key.View == args.View.RuntimeSerialNumber, pictures.Value, Some(args.View.RuntimeSerialNumber)).OnMainThread);
+
+    // --- [RETENTION]
 
     private static CameraPicture.Slot Batch(CameraPicture picture)
         => picture.FrameGroup.IsSome ? picture.Batch : picture.Batch with { Id = (picture.Identity, picture.SnapCropToPixels, picture.MaximumPixels) };
@@ -151,6 +157,11 @@ internal sealed class CameraPresentation(
             })
             from released in IO.lift(() => retired.Iter(static sample => sample.Dispose()))
             select unit).Uninterrupted;
+
+    private static IO<Unit> Retire(Seq<Page> pages)
+        => IO.lift(() => pages.Iter(static page => ignore(Session.StartAsync(page.Loading.Release.Ensuring(page.Resident.Release), nameof(CameraPicture)))));
+
+    // --- [DRAWING]
 
     private void Draw(DrawEventArgs args, FrameStage stage) {
         if (args.Viewport is not { } viewport) return;
@@ -332,33 +343,6 @@ internal sealed class CameraPresentation(
                select new Layer(placement, held, shown);
     }
 
-    private IO<Resident> Begin(SlotKey key, Seq<CameraPicture> drawn, HashSet<CameraPicture.FrameKey> needed, Request request)
-        => (from resident in Scopes.Owned(Opened(request))
-            from attempt in Scopes.Owned(unitIO)
-            let page = new Page(resident, attempt)
-            from prior in _pages.Exchange(held => held.AddOrUpdate(key, page))
-            from carried in Carry(resident.Value, prior.Find(key).Map(static held => held.Resident.Value), needed)
-            from retired in Retire(prior.Find(key).ToSeq())
-            from loading in Scopes.Forked(Loading(key, drawn, page, RedrawFor(key.View, key.Slot.Projection))
-                | @catch(static error => !error.IsCancellation,
-                    static error => IO.lift(() => Session.Failed(error, nameof(CameraPicture))))).Scoped(Some(attempt.Scope))
-            select resident.Value).Scoped(Some(scope));
-
-    private IO<Unit> Loading(SlotKey key, Seq<CameraPicture> batch, Page page, IO<Unit> redraw) {
-        Resident resident = page.Resident.Value;
-        IO<Unit> publish = Current(key, page, redraw);
-        return (resident.Request.Depth.Map(_ => ReadDepth(resident) >> MainLoop.Post(publish)).ToSeq()
-            + Pending(batch, resident).Map(picture => Load(picture, resident, progressed(key, publish))))
-            .MapM(static work => Scopes.Forked(work))
-            .Bind(static forks => forks.IterM(static fork => fork.Await))
-            .Bind(_ => MainLoop.Post(Current(key, page, resident.Changed(frames => !resident.Request.Slot.Grouped || frames.Values.All(static frame => frame.Exact.IsSome)
-                ? frames.Map(static frame => frame with { Fallback = None }) : frames)
-                >> redraw)));
-    }
-
-    private IO<Unit> Current(SlotKey key, Page page, IO<Unit> work)
-        => IO.lift(() => _pages.Value.Find(key).Exists(held => ReferenceEquals(held, page))).Bind(current => when(current, work).As());
-
     private static IO<Option<Submitted>> Painting(LengthUnit unit, Pass pass, Layer layer, CameraPicture picture, VisibleFrame shown,
         (UnitRect Clip, Seq<UnitPoint> Coverage) mask)
         => from borrowed in Scopes.Acquired(IO.lift(shown.Frame.Retain))
@@ -371,85 +355,6 @@ internal sealed class CameraPresentation(
                result.IsSome && !held.Find(key).Exists(static status => status is CameraPicture.Availability.Failed)
                    ? CameraPicture.Availability.Ready : CameraPicture.Availability.Failed))
            select result;
-
-    private static Option<CameraSample> Sample(Guid viewport, Seq<CameraPicture> drawn, CameraPicture.Placement placement, Option<VisibleFrame> shown)
-        => from visible in shown
-           where placement.Support == UnitRect.Unit
-               && drawn is [{ Projection: PictureProjection.Matched, Opacity: >= 1f, Clip.IsNone: true, Side.IsNone: true }]
-           let frame = visible.Frame
-           let sample = new CameraSample(viewport, visible.Source, frame.Tones.Map(field => field with { Bounds = placement.Located })) {
-               Surface = frame.ColorSpace.Filter(space => frame.Color.ForAll(mapping => space.IsSrgb && mapping.Source == s_srgb && mapping.Destination == s_srgb))
-                   .Map(colors => (frame.Texture, colors, placement.Surface)),
-           }
-           where sample.Tones.IsSome || sample.Surface.IsSome
-           select sample;
-
-    private IO<Unit> Status(Option<(uint Window, Guid Viewport, FrameStage Stage, DisplayPipeline Pipeline)> pass = default, Option<uint> closing = default)
-        => from current in pictures.ValueIO
-           let slots = current.ToLookup(Batch)
-           let submitted = toHashMap(toSeq(_pages.Value.AsIterable()).Bind(page => {
-               Option<Guid> viewport = Some(page.Key.Viewport);
-               HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability> statuses = page.Value.Resident.Value.Availability.Value;
-               return toSeq(slots[page.Key.Slot]).Filter(picture => picture.ActiveIn(viewport))
-                   .Map(picture => picture.ReadinessAt(viewport)).Choose(key => statuses.Find(key).Map(status => (key, status)));
-           }))
-           let skipped = pass.ToSeq().Bind(draw => current
-               .Filter(picture => picture.Projection.Flat == (draw.Stage == FrameStage.Overlay)
-                   && picture.ActiveIn(Some(draw.Viewport)) && picture.Serves?.Invoke(draw.Pipeline) is not false)
-               .Map(picture => picture.ReadinessAt(Some(draw.Viewport))).Filter(key => !submitted.ContainsKey(key))
-               .Map(key => (key, draw.Window))).Strict()
-           from outside in atomicIO(() => _outside.Swap(held => held.Filter((key, window) => closing != Some(window) && !submitted.ContainsKey(key)
-               && current.Exists(picture => picture.ReadinessAt(key.Viewport) == key && picture.ActiveIn(key.Viewport))).AddOrUpdateRange(skipped)))
-           let next = submitted.AddOrUpdateRange(outside.Map(static _ => CameraPicture.Availability.Outside).AsIterable())
-           from published in ready.SwapMaybeIO(prior => Conversions.Present(next != prior, next))
-           select unit;
-
-    private IO<Unit> RedrawFor(uint serial, PictureProjection projection)
-        => IO.lift(() => Viewports.Served(document, serial)).Bind(current => current.Map(view =>
-            projection.Flat ? IO.lift(() => view.RedrawOverlays()).Map(unit) : IO.lift(view.Redraw)).IfNone(unitIO));
-
-    private static IO<Unit> Retire(Seq<Page> pages)
-        => IO.lift(() => pages.Iter(static page => ignore(Session.StartAsync(page.Loading.Release.Ensuring(page.Resident.Release), nameof(CameraPicture)))));
-
-    private static Option<CameraPose> Viewed(RhinoViewport viewport) {
-        using ViewportInfo current = new(viewport);
-        return CameraPose.Of(current).ToOption();
-    }
-
-    private sealed record Pass(IMTLRenderCommandEncoder Encoder, ViewportPresenter Presenter, NativeHandle Device, PresentTarget Target, MetalFrameInfo Facts);
-
-    private static IO<Resident> Opened(Request request)
-        => IO.env.Bind(environment => Scopes.Acquired(IO.lift(() => new Resident(request, environment.Resources)), static held => IO.lift(held.DisposeFrames)));
-
-    private static IO<Unit> ReadDepth(Resident resident)
-        => resident.Request.Depth.Filter(_ => resident.Depth.Value.IsNone).Map(read =>
-            (from offered in Scopes.Acquired(read | @catch(static error => !error.IsCancellation, static _ => IO.pure(Option<TextureLease>.None)))
-             let compatible = offered.Filter(texture => texture.Texture.Supports(resident.Request.Device, MTLTextureUsage.ShaderRead))
-             from declined in IO.lift(() => offered.Filter(_ => compatible.IsNone).Iter(static texture => texture.Dispose()))
-             from stored in resident.Depth.Exchange(_ => compatible)
-             select unit).Scoped(resident.Resources)).IfNone(unitIO);
-
-    private static IO<Unit> Carry(Resident resident, Option<Resident> prior, HashSet<CameraPicture.FrameKey> visible)
-        => prior.Map(held =>
-            (from offered in IO.lift(() => held.Reused(resident.Request, visible))
-             from frames in resident.Changed(_ => offered)
-             from depth in Scopes.Acquired(IO.lift(() => held.Depth.Value.Bind(static texture => texture.Retain())))
-             from stored in resident.Depth.Exchange(_ => depth)
-             select unit).Scoped(resident.Resources).Uninterrupted).IfNone(unitIO);
-
-    private static Seq<CameraPicture> Pending(Seq<CameraPicture> batch, Resident resident)
-        => toSeq(batch.DistinctBy(static picture => picture.Frame)).Filter(picture => !resident.Frames.Value[picture.Frame].Result.IsSome).Strict();
-
-    private static IO<Unit> Load(CameraPicture picture, Resident resident, IO<Unit> progress)
-        => (Rendered(picture, resident.Request).Scoped(resident.Resources).RetryWhile(picture.Retry, static error => !error.IsCancellation)
-                .Map<Fin<CameraFrame>>(static frame => frame)
-            | @catch(static error => !error.IsCancellation, error => IO.lift(() => Session.Failed(error, nameof(CameraPicture))).Map<Fin<CameraFrame>>(_ => error)))
-            .Bind(result => resident.Changed(frames => frames.AddOrUpdate(picture.Frame, frames[picture.Frame] with { Result = Some(result) }))) >> progress;
-
-    private static IO<CameraFrame> Rendered(CameraPicture picture, Request request)
-        => (from frame in Scopes.Acquired(IO.lift(() => picture.Render(request.Size)).Bind(identity))
-            from drawable in IO.lift(Fault.Unless(frame.Texture.Texture.Supports(request.Device, MTLTextureUsage.ShaderRead), RhinoReason.Unsupported, frame.Texture.Shape))
-            select frame).BracketFail();
 
     private static Fin<bool> Presented(CameraPicture picture, LengthUnit unit, Pass pass, CameraPicture.Placement placement, CameraFrame frame,
         Option<TextureLease> depth, UnitRect clip) {
@@ -487,4 +392,107 @@ internal sealed class CameraPresentation(
                    clip: clip, color: mapping)
                select under.IsNone && grid.Fallback > 0f;
     }
+
+    private static Option<CameraSample> Sample(Guid viewport, Seq<CameraPicture> drawn, CameraPicture.Placement placement, Option<VisibleFrame> shown)
+        => from visible in shown
+           where placement.Support == UnitRect.Unit
+               && drawn is [{ Projection: PictureProjection.Matched, Opacity: >= 1f, Clip.IsNone: true, Side.IsNone: true }]
+           let frame = visible.Frame
+           let sample = new CameraSample(viewport, visible.Source, frame.Tones.Map(field => field with { Bounds = placement.Located })) {
+               Surface = frame.ColorSpace.Filter(space => frame.Color.ForAll(mapping => space.IsSrgb && mapping.Source == s_srgb && mapping.Destination == s_srgb))
+                   .Map(colors => (frame.Texture, colors, placement.Surface)),
+           }
+           where sample.Tones.IsSome || sample.Surface.IsSome
+           select sample;
+
+    private IO<Unit> Status(Option<(uint Window, Guid Viewport, FrameStage Stage, DisplayPipeline Pipeline)> pass = default, Option<uint> closing = default)
+        => from current in pictures.ValueIO
+           let slots = current.ToLookup(Batch)
+           let submitted = toHashMap(toSeq(_pages.Value.AsIterable()).Bind(page => {
+               Option<Guid> viewport = Some(page.Key.Viewport);
+               HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability> statuses = page.Value.Resident.Value.Availability.Value;
+               return toSeq(slots[page.Key.Slot]).Filter(picture => picture.ActiveIn(viewport))
+                   .Map(picture => picture.ReadinessAt(viewport)).Choose(key => statuses.Find(key).Map(status => (key, status)));
+           }))
+           let skipped = pass.ToSeq().Bind(draw => current
+               .Filter(picture => picture.Projection.Flat == (draw.Stage == FrameStage.Overlay)
+                   && picture.ActiveIn(Some(draw.Viewport)) && picture.Serves?.Invoke(draw.Pipeline) is not false)
+               .Map(picture => picture.ReadinessAt(Some(draw.Viewport))).Filter(key => !submitted.ContainsKey(key))
+               .Map(key => (key, draw.Window))).Strict()
+           from outside in atomicIO(() => _outside.Swap(held => held.Filter((key, window) => closing != Some(window) && !submitted.ContainsKey(key)
+               && current.Exists(picture => picture.ReadinessAt(key.Viewport) == key && picture.ActiveIn(key.Viewport))).AddOrUpdateRange(skipped)))
+           let next = submitted.AddOrUpdateRange(outside.Map(static _ => CameraPicture.Availability.Outside).AsIterable())
+           from published in ready.SwapMaybeIO(prior => Conversions.Present(next != prior, next))
+           select unit;
+
+    private IO<Unit> RedrawFor(uint serial, PictureProjection projection)
+        => IO.lift(() => Viewports.Served(document, serial)).Bind(current => current.Map(view =>
+            projection.Flat ? IO.lift(() => view.RedrawOverlays()).Map(unit) : IO.lift(view.Redraw)).IfNone(unitIO));
+
+    private static Option<CameraPose> Viewed(RhinoViewport viewport) {
+        using ViewportInfo current = new(viewport);
+        return CameraPose.Of(current).ToOption();
+    }
+
+    // --- [LOADING]
+
+    private IO<Resident> Begin(SlotKey key, Seq<CameraPicture> drawn, HashSet<CameraPicture.FrameKey> needed, Request request)
+        => (from resident in Scopes.Owned(Opened(request))
+            from attempt in Scopes.Owned(unitIO)
+            let page = new Page(resident, attempt)
+            from prior in _pages.Exchange(held => held.AddOrUpdate(key, page))
+            from carried in Carry(resident.Value, prior.Find(key).Map(static held => held.Resident.Value), needed)
+            from retired in Retire(prior.Find(key).ToSeq())
+            from loading in Scopes.Forked(Loading(key, drawn, page, RedrawFor(key.View, key.Slot.Projection))
+                | @catch(static error => !error.IsCancellation,
+                    static error => IO.lift(() => Session.Failed(error, nameof(CameraPicture))))).Scoped(Some(attempt.Scope))
+            select resident.Value).Scoped(Some(scope));
+
+    private IO<Unit> Loading(SlotKey key, Seq<CameraPicture> batch, Page page, IO<Unit> redraw) {
+        Resident resident = page.Resident.Value;
+        IO<Unit> publish = Current(key, page, redraw);
+        return (resident.Request.Depth.Map(_ => ReadDepth(resident) >> MainLoop.Post(publish)).ToSeq()
+            + Pending(batch, resident).Map(picture => Load(picture, resident, progressed(key, publish))))
+            .MapM(static work => Scopes.Forked(work))
+            .Bind(static forks => forks.IterM(static fork => fork.Await))
+            .Bind(_ => MainLoop.Post(Current(key, page, resident.Changed(frames => !resident.Request.Slot.Grouped || frames.Values.All(static frame => frame.Exact.IsSome)
+                ? frames.Map(static frame => frame with { Fallback = None }) : frames)
+                >> redraw)));
+    }
+
+    private IO<Unit> Current(SlotKey key, Page page, IO<Unit> work)
+        => IO.lift(() => _pages.Value.Find(key).Exists(held => ReferenceEquals(held, page))).Bind(current => when(current, work).As());
+
+    private static IO<Resident> Opened(Request request)
+        => IO.env.Bind(environment => Scopes.Acquired(IO.lift(() => new Resident(request, environment.Resources)), static held => IO.lift(held.DisposeFrames)));
+
+    private static IO<Unit> ReadDepth(Resident resident)
+        => resident.Request.Depth.Filter(_ => resident.Depth.Value.IsNone).Map(read =>
+            (from offered in Scopes.Acquired(read | @catch(static error => !error.IsCancellation, static _ => IO.pure(Option<TextureLease>.None)))
+             let compatible = offered.Filter(texture => texture.Texture.Supports(resident.Request.Device, MTLTextureUsage.ShaderRead))
+             from declined in IO.lift(() => offered.Filter(_ => compatible.IsNone).Iter(static texture => texture.Dispose()))
+             from stored in resident.Depth.Exchange(_ => compatible)
+             select unit).Scoped(resident.Resources)).IfNone(unitIO);
+
+    private static IO<Unit> Carry(Resident resident, Option<Resident> prior, HashSet<CameraPicture.FrameKey> visible)
+        => prior.Map(held =>
+            (from offered in IO.lift(() => held.Reused(resident.Request, visible))
+             from frames in resident.Changed(_ => offered)
+             from depth in Scopes.Acquired(IO.lift(() => held.Depth.Value.Bind(static texture => texture.Retain())))
+             from stored in resident.Depth.Exchange(_ => depth)
+             select unit).Scoped(resident.Resources).Uninterrupted).IfNone(unitIO);
+
+    private static Seq<CameraPicture> Pending(Seq<CameraPicture> batch, Resident resident)
+        => toSeq(batch.DistinctBy(static picture => picture.Frame)).Filter(picture => !resident.Frames.Value[picture.Frame].Result.IsSome).Strict();
+
+    private static IO<Unit> Load(CameraPicture picture, Resident resident, IO<Unit> progress)
+        => (Rendered(picture, resident.Request).Scoped(resident.Resources).RetryWhile(picture.Retry, static error => !error.IsCancellation)
+                .Map<Fin<CameraFrame>>(static frame => frame)
+            | @catch(static error => !error.IsCancellation, error => IO.lift(() => Session.Failed(error, nameof(CameraPicture))).Map<Fin<CameraFrame>>(_ => error)))
+            .Bind(result => resident.Changed(frames => frames.AddOrUpdate(picture.Frame, frames[picture.Frame] with { Result = Some(result) }))) >> progress;
+
+    private static IO<CameraFrame> Rendered(CameraPicture picture, Request request)
+        => (from frame in Scopes.Acquired(IO.lift(() => picture.Render(request.Size)).Bind(identity))
+            from drawable in IO.lift(Fault.Unless(frame.Texture.Texture.Supports(request.Device, MTLTextureUsage.ShaderRead), RhinoReason.Unsupported, frame.Texture.Shape))
+            select frame).BracketFail();
 }

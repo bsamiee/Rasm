@@ -18,7 +18,7 @@ using Rhino.DocObjects;
 
 namespace Arches.Viewport.Drawing;
 
-// --- [DRAWING] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ArchMotion {
     private static readonly WidgetStyle s_ink = new() {
@@ -29,6 +29,8 @@ internal static class ArchMotion {
     private static readonly WidgetStyle s_active = s_ink with { Stroke = Some<WidgetPaint>(GuideDrawing.Active), Width = Some<Scalar>(1.65d) };
     private static readonly ICache<(ArchShape From, ArchShape To), Seq<(System.Numerics.Complex From, System.Numerics.Complex To)>> s_correspondence =
         new ConcurrentLruBuilder<(ArchShape, ArchShape), Seq<(System.Numerics.Complex, System.Numerics.Complex)>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
+
+    // --- [PROFILES]
 
     private static WidgetPart Note(Point3d point, Readout words)
         => new(new Primitive.Label(words, point) {
@@ -146,7 +148,7 @@ internal static class ArchMotion {
             + (GuideDrawing.Trace(new Primitive.Path(from), s_ink with { Extent = Some<Scalar>(7d) }) with { Shown = Some(apart) });
     }
 
-    // --- [GROUND]
+    // --- [TRANSFORMS]
 
     public static Widget Transforming(WidgetState<ArchState> widget, Transform transform, RhinoViewport viewport) {
         ArchState state = widget.Value;

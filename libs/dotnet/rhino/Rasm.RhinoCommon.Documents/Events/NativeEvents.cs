@@ -19,8 +19,6 @@ public enum AliasChange {
     Current = (int)rhino_alias_event.current,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record RaisedEvent(
     rhino_event_kind Kind, uint DocumentSerial, uint ObjectSerial, Guid Id, Seq<Guid> Ids, Seq<uint> Numbers,
     int Split, string Text, uint Value, uint Previous, int Index, bool Flag) {
@@ -110,9 +108,6 @@ public closed record ApplicationEvent {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static unsafe class EventWatches {
-
-    // --- [REGISTRATION]
-
     internal static IO<Unit> Register(string label, rhino_watch watch, NativeEntry<rhino_event> receive)
         => unitIO.Bind(_ => Native.Available ? Registered(label, watch, receive) : IO.fail<Unit>(Native.Unavailable));
 
@@ -126,8 +121,6 @@ internal static unsafe class EventWatches {
     [SupportedOSPlatform("macos")]
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static rhino_status Raised(void* context, rhino_event* raised) => Native.Dispatch<NativeEntry<rhino_event>>(context, receive => receive(raised));
-
-    // --- [READS]
 
     internal static RaisedEvent Read(rhino_event* raised)
         => new(

@@ -2,6 +2,8 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Documents.Objects;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record FrameChange(Plane Frame, Vector3d Scale) {
     public static Fin<FrameChange> Of(Plane frame, Transform motion) => (motion.IsValid, motion.IsAffine) switch {
         (true, true) => Moved(frame, motion * frame.Origin, axis => motion * axis),

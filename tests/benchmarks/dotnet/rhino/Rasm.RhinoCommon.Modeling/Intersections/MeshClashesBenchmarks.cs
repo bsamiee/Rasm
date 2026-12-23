@@ -7,14 +7,14 @@ using Rhino.Geometry.Intersect;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks.Intersections;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public enum ClashDensity {
     Disjoint = 0,
     Paired = 1,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Intersections")]
 public class MeshClashesBenchmarks {

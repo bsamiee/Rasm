@@ -12,7 +12,7 @@ using UniformTypeIdentifiers;
 
 namespace Rasm.Metal.Frames;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<string>]
 public sealed partial class GainMapContainer {
@@ -22,12 +22,12 @@ public sealed partial class GainMapContainer {
     public static readonly GainMapContainer Jpeg = new(UTTypes.Jpeg, static (context, image, display, options) =>
         Optional(context.GetJpegRepresentation(image, display, options)).ToFin(Fault.Of(ImagingReason.Refused, UTTypes.Jpeg.Identifier)));
 
-    private GainMapContainer(UTType type, Func<CIContext, CIImage, CGColorSpace, CIImageRepresentationOptions, Fin<NSData>> encode)
-        : this(type.Identifier, $".{type.PreferredFilenameExtension}", type, encode) { }
-
     public string Extension { get; }
     internal UTType Type { get; }
     internal Func<CIContext, CIImage, CGColorSpace, CIImageRepresentationOptions, Fin<NSData>> Encode { get; }
+
+    private GainMapContainer(UTType type, Func<CIContext, CIImage, CGColorSpace, CIImageRepresentationOptions, Fin<NSData>> encode)
+        : this(type.Identifier, $".{type.PreferredFilenameExtension}", type, encode) { }
 }
 
 public sealed record GainMapImage(PixelFrame Frame, GainMapContainer Container, int Quality) {

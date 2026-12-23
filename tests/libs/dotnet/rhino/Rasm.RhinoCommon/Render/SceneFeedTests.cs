@@ -11,6 +11,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Render;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class SceneFeedTests(Fixtures fixtures) {
     [Fact(Timeout = 30_000)]

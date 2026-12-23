@@ -10,7 +10,7 @@ using Rasm.Skia.Editing;
 
 namespace Rasm.RhinoCommon.Settings;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record EntryKey(string Owner, Seq<string> Path, Option<Guid> Target = default) {
     private const char Separator = '.';
@@ -30,9 +30,6 @@ public sealed record EntryKey(string Owner, Seq<string> Path, Option<Guid> Targe
 
 [JsonConverter(typeof(ValueSetConverter))]
 public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
-
-    // --- [STATES]
-
     public static ValueSet Of(Seq<ValueSet> parts) => new(parts.Fold(HashMap<EntryKey, string>(), static (held, part) => held + part.Entries));
 
     public static ValueSet Fields<T>(string owner, T record, Seq<string> prefix = default, Option<Guid> target = default)
@@ -165,8 +162,6 @@ public sealed record ValueDiff(HashMap<EntryKey, Change<string>> Changes) {
     private ValueSet Recalled(Func<Change<string>, Option<string>> text) => new(toHashMap(toSeq(Changes.AsIterable()).Choose(entry => text(entry.Value).Map(held => (entry.Key, held)))));
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed record ValueBinding(
     string Owner, Guid Target, ValueSet Defaults, IO<(ValueSet Current, Func<ValueSet, Fin<(ValueDiff Diff, IO<IO<Unit>> Swap)>> Prepare)> Read) {
     public static ValueBinding Of<T>(string owner, Guid target, T @default, StateSource<T> state) where T : notnull
@@ -220,8 +215,6 @@ public sealed record BindingGroup(Seq<ValueBinding> Bindings) {
            from restore in Preference.Swap(edits.Map(static edit => edit.Swap))
            select (diff, restore);
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal sealed class ValueSetConverter : JsonConverter<ValueSet> {
     public override ValueSet Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)

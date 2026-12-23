@@ -12,6 +12,8 @@ using Rhino;
 
 namespace Darkroom.Looks;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record LookLibrary {
     private readonly HashMap<Guid, Look> _byId;
 

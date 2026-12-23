@@ -19,8 +19,6 @@ public enum HeadlessSources {
     All = Documents | Application,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subscribe) : Monoid<HostEvent<TArgs>> {
 
     // --- [COMBINATION]
@@ -32,26 +30,6 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
             deliver => Scopes.Attached(Subscribe(deliver).Bind(_ => other.Subscribe(deliver))));
 
     public static HostEvent<TArgs> operator +(HostEvent<TArgs> left, HostEvent<TArgs> right) => left.Combine(right);
-
-    // --- [REACTIONS]
-
-    public IO<Unit> Within(Func<TArgs, IO<Unit>> react, Delivery delivery = Delivery.Raised)
-        => Scopes.Attached(
-            from scope in IO.env
-            from owner in IO.lift(static () => Session.Current.ToOption())
-            from live in Scopes.Acquired(atomIO(value: true), static held => held.SwapIO(static _ => false).Map(unit))
-            from subscribed in Subscribe(args => {
-                IO<Unit> reaction = live.ValueIO.Bind(active => active ? react(args) : unitIO).Scoped(Some(scope));
-                IO<Unit> run = IO.lift(() => ignore(owner.Match(Some: session => session.Run(reaction, Label), None: () => Session.Run(reaction, Label))));
-                ignore((delivery switch {
-                    Delivery.Raised when !RhinoApp.InvokeRequired => run,
-                    Delivery.Raised or Delivery.Posted => MainLoop.Post(run),
-                    Delivery.Started => MainLoop.Post(IO.lift(() => ignore(owner.Match(
-                        Some: session => session.StartAsync(reaction, Label),
-                        None: () => Session.StartAsync(reaction, Label))))),
-                }).Run());
-            })
-            select unit);
 
     // --- [FILTERS]
 
@@ -73,9 +51,27 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
             MainLoop.Gathered(Seq<TArgs>(), static (Seq<TArgs> rows, TArgs args) => rows.Add(args), rows => IO.lift(() => deliver(rows)))
                 .Bind(post => Subscribe(args => post(args).Run()))));
 
-    // --- [PROJECTIONS]
-
     public DocumentEvent<TArgs> Documented(Func<TArgs, Option<uint>> document) => new(Label, Subscribe, document);
+
+    // --- [DELIVERY]
+
+    public IO<Unit> Within(Func<TArgs, IO<Unit>> react, Delivery delivery = Delivery.Raised)
+        => Scopes.Attached(
+            from scope in IO.env
+            from owner in IO.lift(static () => Session.Current.ToOption())
+            from live in Scopes.Acquired(atomIO(value: true), static held => held.SwapIO(static _ => false).Map(unit))
+            from subscribed in Subscribe(args => {
+                IO<Unit> reaction = live.ValueIO.Bind(active => active ? react(args) : unitIO).Scoped(Some(scope));
+                IO<Unit> run = IO.lift(() => ignore(owner.Match(Some: session => session.Run(reaction, Label), None: () => Session.Run(reaction, Label))));
+                ignore((delivery switch {
+                    Delivery.Raised when !RhinoApp.InvokeRequired => run,
+                    Delivery.Raised or Delivery.Posted => MainLoop.Post(run),
+                    Delivery.Started => MainLoop.Post(IO.lift(() => ignore(owner.Match(
+                        Some: session => session.StartAsync(reaction, Label),
+                        None: () => Session.StartAsync(reaction, Label))))),
+                }).Run());
+            })
+            select unit);
 
     public IO<Source<TArgs>> OpenFeed() => OpenFeedFrom(static () => Channel.CreateUnbounded<TArgs>());
 
@@ -113,9 +109,6 @@ public sealed record HostQuestion<TArgs, TAnswer>(string Label, Func<HeadlessSou
 }
 
 public sealed record NamedCallback(string Name) {
-
-    // --- [REGISTRY]
-
     private const string HandledEntry = "handled";
 
     public IO<Unit> Register(Func<NamedParametersEventArgs, IO<Unit>> react)
@@ -133,8 +126,6 @@ public sealed record NamedCallback(string Name) {
 
     public static Option<Unit> Handled(NamedParametersEventArgs args) => Conversions.Present(args.TryGetBool(HandledEntry, out bool handled) && handled, unit);
 
-    // --- [CALLS]
-
     public IO<T> Call<T>(Action<NamedParametersEventArgs> arguments, Func<NamedParametersEventArgs, Option<T>> read)
         => (from args in use(static () => new NamedParametersEventArgs())
             from entered in IO.lift(() => arguments(args))
@@ -146,12 +137,7 @@ public sealed record NamedCallback(string Name) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class HostEvent {
-
-    // --- [EMPTY]
-
     public static HostEvent<TArgs> Empty<TArgs>() => new("", static _ => unitIO);
-
-    // --- [HANDLERS]
 
     public static HostEvent<TArgs> Of<TArgs>(
         Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove, [CallerArgumentExpression(nameof(add))] string label = "")
@@ -170,15 +156,11 @@ public static class HostEvent {
             remove(held.Handler);
         })).Map(unit));
 
-    // --- [CELLS]
-
     public static HostEvent<T> Of<T>(Atom<T> cell, [CallerArgumentExpression(nameof(cell))] string label = "")
         => Of<AtomChangedEvent<T>, T>(handler => cell.Change += handler, handler => cell.Change -= handler, static deliver => deliver.Invoke, label);
 
     public static HostEvent<T> Of<T>(Ref<T> cell, [CallerArgumentExpression(nameof(cell))] string label = "")
         => Of<AtomChangedEvent<T>, T>(handler => cell.Change += handler, handler => cell.Change -= handler, static deliver => deliver.Invoke, label);
-
-    // --- [STREAMS]
 
     public static HostEvent<T> Of<T>(Source<T> source, [CallerArgumentExpression(nameof(source))] string label = "")
         => new(label, deliver => Scopes.Forked(source.ReduceIO(unit, (_, value) =>

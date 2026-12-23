@@ -8,12 +8,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Units;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class DocumentUnitsTests {
-
-    // --- [DOCUMENT_EDITS]
-
     [Fact]
     public async Task ARefusedUnitChangeLeavesTheExistingGeometryAndUnitSystemIntact() {
         Point3d location = new(2000d, 3000d, 5000d);
@@ -77,8 +74,6 @@ public sealed class DocumentUnitsTests {
                     (doc.PageUnits, doc.PageAbsoluteTolerance, doc.PageRelativeTolerance,
                         doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision)))
                 select unit));
-
-    // --- [DISPLAY_PRECISION]
 
     [Fact]
     public void PrecisionChoosesTheCoarsestDisplayIncrementWithinTheRequestedResolution()

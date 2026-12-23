@@ -27,6 +27,8 @@ using Rhino;
 
 namespace Darkroom.Interface.Views;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class QueueSession {
 
     // --- [NIGHT]

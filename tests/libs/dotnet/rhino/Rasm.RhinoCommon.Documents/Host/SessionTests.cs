@@ -8,9 +8,10 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Host;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SessionTests {
+    private sealed class SecondSkin : Skin;
 
     // --- [DISPATCH]
 
@@ -40,8 +41,6 @@ public sealed class SessionTests {
     }
 
     // --- [LIFETIME]
-
-    private sealed class SecondSkin : Skin;
 
     [Fact]
     public async Task SecondBindingIsRefusedWithoutReplacingTheExistingSession() {

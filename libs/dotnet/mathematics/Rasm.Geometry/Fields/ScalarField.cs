@@ -2,11 +2,45 @@ using Rasm.Geometry.Curves;
 
 namespace Rasm.Geometry.Fields;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed partial record ScalarField {
+    public sealed record Measured(Func<Vector3D<double>, double> Measure, Option<Bounds> Extent, double MinimumSlope = 0d) : ScalarField {
+        internal override double Steepness => MinimumSlope is > 0d and < double.PositiveInfinity ? MinimumSlope : 0d;
 
-    // --- [EVALUATION]
+        public override double Distance(Vector3D<double> point) => Measure(point);
+
+        public override Option<Bounds> BoundsAt(double level) => level <= 0d ? Extent : Extent.Bind(extent => Steepness > 0d ? extent.Inflated(level / Steepness).ToOption() : None);
+    }
+
+    public sealed record Level(Func<Vector3D<DScalar3<double>>, DScalar3<double>> Field) : ScalarField {
+        public override double Distance(Vector3D<double> point) => Evaluate(point) switch {
+            (0d, _) => 0d,
+            (var value, var gradient) => gradient.Norm is 0d ? value : value / gradient.Norm,
+        };
+
+        public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d)
+            => Evaluate(point).Gradient is var gradient && gradient.IsFinite && gradient.IsNonZero ? gradient.Unit : gradient;
+
+        private (double Value, Vector3D<double> Gradient) Evaluate(Vector3D<double> point) {
+            (DScalar3<double> x, DScalar3<double> y, DScalar3<double> z) = DScalar3<double>.Variables(point.X, point.Y, point.Z);
+            DScalar3<double> level = Field(new(x, y, z));
+            return (level.Value, new(level.G(0), level.G(1), level.G(2)));
+        }
+    }
+
+    public sealed record Uniform : ScalarField {
+        public double Value { get; }
+
+        private Uniform(double value) => Value = value;
+
+        internal override double Lipschitz => 0d;
+        public override double Distance(Vector3D<double> point) => Value;
+        public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) => default;
+
+        [MethodShape]
+        public static Fin<Uniform> Validated(double value) => guard<Error>(double.IsFinite(value), () => new GeometryReason.Range<double>(value)).ToFin().Map(_ => new Uniform(value));
+    }
 
     internal virtual double Steepness => 0d;
     internal virtual double Lipschitz => 1d;
@@ -99,38 +133,4 @@ public closed partial record ScalarField {
             guard<Error>(steps >= 1, () => new GeometryReason.Cardinality<int>(steps)).ToFin(),
             guard<Error>(stride is > 0d and < double.PositiveInfinity, () => new GeometryReason.Range<double>(stride)).ToFin())
             .Apply(static (_, _, _) => unit).As();
-
-    public sealed record Measured(Func<Vector3D<double>, double> Measure, Option<Bounds> Extent, double MinimumSlope = 0d) : ScalarField {
-        public override double Distance(Vector3D<double> point) => Measure(point);
-        internal override double Steepness => MinimumSlope is > 0d and < double.PositiveInfinity ? MinimumSlope : 0d;
-
-        public override Option<Bounds> BoundsAt(double level) => level <= 0d ? Extent : Extent.Bind(extent => Steepness > 0d ? extent.Inflated(level / Steepness).ToOption() : None);
-    }
-
-    public sealed record Level(Func<Vector3D<DScalar3<double>>, DScalar3<double>> Field) : ScalarField {
-        public override double Distance(Vector3D<double> point) => Evaluate(point) switch {
-            (0d, _) => 0d,
-            (var value, var gradient) => gradient.Norm is 0d ? value : value / gradient.Norm,
-        };
-
-        public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d)
-            => Evaluate(point).Gradient is var gradient && gradient.IsFinite && gradient.IsNonZero ? gradient.Unit : gradient;
-
-        private (double Value, Vector3D<double> Gradient) Evaluate(Vector3D<double> point) {
-            (DScalar3<double> x, DScalar3<double> y, DScalar3<double> z) = DScalar3<double>.Variables(point.X, point.Y, point.Z);
-            DScalar3<double> level = Field(new(x, y, z));
-            return (level.Value, new(level.G(0), level.G(1), level.G(2)));
-        }
-    }
-
-    public sealed record Uniform : ScalarField {
-        private Uniform(double value) => Value = value;
-        public double Value { get; }
-        internal override double Lipschitz => 0d;
-        public override double Distance(Vector3D<double> point) => Value;
-        public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) => default;
-
-        [MethodShape]
-        public static Fin<Uniform> Validated(double value) => guard<Error>(double.IsFinite(value), () => new GeometryReason.Range<double>(value)).ToFin().Map(_ => new Uniform(value));
-    }
 }

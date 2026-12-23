@@ -13,6 +13,35 @@ using Xunit;
 
 namespace Rasm.Metal.Tests;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+public sealed class GainMapReader : IDisposable {
+    private readonly CIContext _context = CIContext.Create();
+    private readonly CGColorSpace _linear = CGColorSpace.CreateWithName(CGColorSpaceNames.ExtendedLinearSrgb)
+        ?? throw new InvalidOperationException(nameof(CGColorSpaceNames.ExtendedLinearSrgb));
+
+    internal CGImage ConstantImage(PixelExtent extent) {
+        using CIColor color = new(0.25f, 0.5f, 0.75f);
+        using CIImage image = new(color);
+        return _context.CreateCGImage(image, new CGRect(0, 0, extent.Width, extent.Height))
+            ?? throw new InvalidOperationException(nameof(CIContext.CreateCGImage));
+    }
+
+    internal Vector4 Sample(CIImage image, int x, int y) {
+        Vector4 pixel = default;
+        int format = CIFormat.Rgbaf.GetConstant() ?? throw new InvalidOperationException(nameof(CIFormat.Rgbaf));
+        _context.RenderToBitmap(image, (nint)(&pixel), sizeof(Vector4), new CGRect(x, y, 1, 1), format, _linear);
+        return pixel;
+    }
+
+    public void Dispose() {
+        _context.Dispose();
+        _linear.Dispose();
+    }
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : IClassFixture<GainMapReader> {
     private static readonly PixelExtent s_extent = PixelExtent.Validated(128, 64).ThrowIfFail();
     private static readonly ColorEncoding s_linearSrgb = new(Gamut.StandardRgb, new Transfer.Linear());
@@ -113,30 +142,5 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
     private static async Task WriteAsync(string path, GainMapImage image, FileMetadata metadata) {
         await using FileStream output = File.Create(path);
         await image.Write(metadata, output).RunAsync(TestContext.Current.CancellationToken);
-    }
-}
-
-public sealed class GainMapReader : IDisposable {
-    private readonly CIContext _context = CIContext.Create();
-    private readonly CGColorSpace _linear = CGColorSpace.CreateWithName(CGColorSpaceNames.ExtendedLinearSrgb)
-        ?? throw new InvalidOperationException(nameof(CGColorSpaceNames.ExtendedLinearSrgb));
-
-    internal CGImage ConstantImage(PixelExtent extent) {
-        using CIColor color = new(0.25f, 0.5f, 0.75f);
-        using CIImage image = new(color);
-        return _context.CreateCGImage(image, new CGRect(0, 0, extent.Width, extent.Height))
-            ?? throw new InvalidOperationException(nameof(CIContext.CreateCGImage));
-    }
-
-    internal Vector4 Sample(CIImage image, int x, int y) {
-        Vector4 pixel = default;
-        int format = CIFormat.Rgbaf.GetConstant() ?? throw new InvalidOperationException(nameof(CIFormat.Rgbaf));
-        _context.RenderToBitmap(image, (nint)(&pixel), sizeof(Vector4), new CGRect(x, y, 1, 1), format, _linear);
-        return pixel;
-    }
-
-    public void Dispose() {
-        _context.Dispose();
-        _linear.Dispose();
     }
 }

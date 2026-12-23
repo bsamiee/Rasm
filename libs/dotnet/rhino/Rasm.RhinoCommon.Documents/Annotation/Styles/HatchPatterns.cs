@@ -11,15 +11,14 @@ using Rhino.DocObjects.Tables;
 
 namespace Rasm.RhinoCommon.Documents.Annotation.Styles;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class HatchPatterns : CurrentTable<HatchPattern> {
-
-    // --- [ROWS]
-
     private HatchPatterns() { }
 
     public static HatchPatterns Table { get; } = new();
+
+    // --- [ROWS]
 
     protected override RhinoDocCommonTable<HatchPattern> Host(RhinoDoc doc) => doc.HatchPatterns;
 
@@ -76,6 +75,17 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
              from lined in IO.lift(Fault.Unless(pattern.SetHatchLines([line]) is 1, RhinoReason.Declined, nameof(HatchPattern.SetHatchLines)))
              select lined).Bracket())]);
 
+    public static IO<int> FromDefaults(RhinoDoc doc, string name)
+        => IO.lift(() => Optional(doc.HatchPatterns.FindName(name)).Filter(static live => !live.IsDeleted))
+            .Bind(found => found.Match(
+                Some: static live => IO.pure(live.Index),
+                None: () =>
+                    (from defaults in Scopes.Acquired(Calls.Many(HatchPattern.GetDefaultHatchPatterns))
+                     from held in IO.lift(defaults.Find(row => Table.Names.Equals(row.Name, name)).ToFin(Fault.Of(RhinoReason.Missing, name)))
+                     from added in Table.Put(doc, Some<ComponentRef<HatchPattern>>(new ComponentRef<HatchPattern>.ByName(held.Name)), Table.Copied(held).Edits)
+                     select added.Index).Bracket()))
+            .OnMainThread;
+
     // --- [PREVIEW]
 
     public static IO<Seq<(Vector2 From, Vector2 To)>> Preview(HatchPattern pattern, UnitsNet.Angle angle, Size pixels)
@@ -96,19 +106,6 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
             from solid in Calls.Maybe(() => display.Solid)
             from value in body((bounds, toSeq(display.Lines ?? []), solid))
             select value).Bracket().OnMainThread;
-
-    // --- [DEFAULTS]
-
-    public static IO<int> FromDefaults(RhinoDoc doc, string name)
-        => IO.lift(() => Optional(doc.HatchPatterns.FindName(name)).Filter(static live => !live.IsDeleted))
-            .Bind(found => found.Match(
-                Some: static live => IO.pure(live.Index),
-                None: () =>
-                    (from defaults in Scopes.Acquired(Calls.Many(HatchPattern.GetDefaultHatchPatterns))
-                     from held in IO.lift(defaults.Find(row => Table.Names.Equals(row.Name, name)).ToFin(Fault.Of(RhinoReason.Missing, name)))
-                     from added in Table.Put(doc, Some<ComponentRef<HatchPattern>>(new ComponentRef<HatchPattern>.ByName(held.Name)), Table.Copied(held).Edits)
-                     select added.Index).Bracket()))
-            .OnMainThread;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

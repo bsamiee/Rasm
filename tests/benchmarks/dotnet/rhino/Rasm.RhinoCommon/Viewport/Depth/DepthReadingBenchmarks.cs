@@ -11,14 +11,28 @@ using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Benchmarks.Viewport.Depth;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 public enum DepthRegion {
     Tile = 0,
     Frame = 1,
 }
 
+// --- [BENCHMARKS] ----------------------------------------------------------------------
+
 [BenchmarkCategory("Viewport", "Interface", "macOS")]
 [SupportedOSPlatform("macos")]
 public class DepthReadingBenchmarks {
+    private sealed record ExpectedDepth(Option<Rectangle> Crop, Rectangle Area, int HitX, int HitY, double Depth, ulong Digest) {
+        public Unit Check(ReadOnlyMemory2D<double> image, Rectangle area) {
+            DigestValidator.RequireEqual(nameof(DepthReading.Area), Area, area);
+            DigestValidator.RequireEqual(nameof(Read), Area.Size, new Size(image.Width, image.Height));
+            DigestValidator.RequireEqual(nameof(Read), Depth, image.Span[HitY, HitX]);
+            DigestValidator.RequireEqual(nameof(Read), Digest, DigestValidator.HashSpan(Pixels(image).Span));
+            return unit;
+        }
+    }
+
     private RhinoBenchHost.Scope? _scope;
     private IO<ReadOnlyMemory2D<double>>? _read;
     private IO<Unit>? _verify;
@@ -87,14 +101,4 @@ public class DepthReadingBenchmarks {
         => image.TryGetMemory(out ReadOnlyMemory<double> samples)
             ? samples
             : throw new InvalidDataException("The depth image is not contiguous.");
-
-    private sealed record ExpectedDepth(Option<Rectangle> Crop, Rectangle Area, int HitX, int HitY, double Depth, ulong Digest) {
-        public Unit Check(ReadOnlyMemory2D<double> image, Rectangle area) {
-            DigestValidator.RequireEqual(nameof(DepthReading.Area), Area, area);
-            DigestValidator.RequireEqual(nameof(Read), Area.Size, new Size(image.Width, image.Height));
-            DigestValidator.RequireEqual(nameof(Read), Depth, image.Span[HitY, HitX]);
-            DigestValidator.RequireEqual(nameof(Read), Digest, DigestValidator.HashSpan(Pixels(image).Span));
-            return unit;
-        }
-    }
 }

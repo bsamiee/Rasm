@@ -11,7 +11,7 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.UI.Notices;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record ProgressScope {
     public sealed record Document(RhinoDoc Target) : ProgressScope;

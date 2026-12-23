@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Documents.Lifetimes;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class OpenHostStateTests : CodeFixVerifier<OpenHostStateRule, RhinoCodeFix, CSharpCodeFixTest<OpenHostStateRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task OnePopCannotRestoreTwoNestedTransforms()

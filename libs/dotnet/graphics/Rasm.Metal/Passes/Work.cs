@@ -7,7 +7,7 @@ using Rasm.Metal.Pipelines;
 
 namespace Rasm.Metal.Passes;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record Work {
     public sealed record Supplied(Option<GuideRole> Role = default) : Work;

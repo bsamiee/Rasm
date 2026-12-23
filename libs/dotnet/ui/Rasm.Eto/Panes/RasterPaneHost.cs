@@ -23,12 +23,9 @@ using SkiaSharp;
 
 namespace Rasm.Eto.Panes;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class RasterPaneHost : IPaneHost {
-
-    // --- [STATE]
-
     private sealed record FrameHold(Painting Painting, ResourceLease Lease) : IDisposable {
         public void Dispose() => Lease.Dispose();
     }
@@ -253,12 +250,6 @@ public sealed class RasterPaneHost : IPaneHost {
         window.Form.Bounds = Rectangle.Round(new RectangleF(origin.X + frame.Left, origin.Y + frame.Top, frame.Width, frame.Height));
         window.Form.Opacity = pane.Seat.Placement.Map(static moved => moved.Opacity).IfNone(1f);
         return unit;
-    }
-
-    private Unit Invalidated(Pane pane, Seq<SKRect> areas) {
-        (Drawable surface, _, SKPoint local) = Seated(pane);
-        return areas.Iter(area => surface.Invalidate(Rectangle.Ceiling(new RectangleF(area.Left
-            + local.X, area.Top + local.Y, area.Width, area.Height)), invalidateChildren: false));
     }
 
     // --- [SIGNALS]
@@ -508,16 +499,6 @@ public sealed class RasterPaneHost : IPaneHost {
     private static bool KeyboardWithin(Control control)
         => control.ControlObject is System.Windows.UIElement { IsKeyboardFocusWithin: true };
 
-    private void StartPrefetch(PaneTicket ticket, Painting painting) {
-        if (_disposed) return;
-        float scale = CurrentScale;
-        Action invalidate = () => ignore(PaneHost.PostUi(() => {
-            if (_disposed || !_changes.Ledger.Owns(ticket)) return;
-            _panes.Find(ticket.Pane).Iter(held => ignore(Invalidated(held, [SKRect.Create(held.Seat.Frame.Size)])));
-        }));
-        PaneHost.Prefetch(_painter, painting, scale, invalidate, ReportFailure, _prefetching.Token);
-    }
-
     // --- [CONTROLS]
 
     private IO<Unit> Placed(Pane pane, PaneChange.Placed? change = null) {
@@ -612,6 +593,12 @@ public sealed class RasterPaneHost : IPaneHost {
 
     // --- [DRAWING]
 
+    private Unit Invalidated(Pane pane, Seq<SKRect> areas) {
+        (Drawable surface, _, SKPoint local) = Seated(pane);
+        return areas.Iter(area => surface.Invalidate(Rectangle.Ceiling(new RectangleF(area.Left
+            + local.X, area.Top + local.Y, area.Width, area.Height)), invalidateChildren: false));
+    }
+
     private void Painted(SKCanvas canvas, Seq<(Pane Pane, SKPoint Local)> panes) {
         canvas.Clear(SKColors.Transparent);
         panes.Iter(held => (from frame in held.Pane.Held from place in held.Pane.Seat.Placement select (Frame: frame, Place: place)).Iter(drawn => {
@@ -624,6 +611,16 @@ public sealed class RasterPaneHost : IPaneHost {
                 nameof(Painted),
                 Some(ReportFailure));
         }));
+    }
+
+    private void StartPrefetch(PaneTicket ticket, Painting painting) {
+        if (_disposed) return;
+        float scale = CurrentScale;
+        Action invalidate = () => ignore(PaneHost.PostUi(() => {
+            if (_disposed || !_changes.Ledger.Owns(ticket)) return;
+            _panes.Find(ticket.Pane).Iter(held => ignore(Invalidated(held, [SKRect.Create(held.Seat.Frame.Size)])));
+        }));
+        PaneHost.Prefetch(_painter, painting, scale, invalidate, ReportFailure, _prefetching.Token);
     }
 
     // --- [TRANSFER]
@@ -967,7 +964,7 @@ public sealed class RasterPaneHost : IPaneHost {
         if (surface.ControlObject is System.Windows.UIElement native) native.LostMouseCapture += (_, _) => cancel();
     }
 
-    // --- [RELEASE]
+    // --- [CLEANUP]
 
     private static IO<Unit> Released(Pane pane)
         => PaneChanges.Releasing([

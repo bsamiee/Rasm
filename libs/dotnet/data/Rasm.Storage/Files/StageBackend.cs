@@ -3,6 +3,8 @@ using Rasm.Storage.Digests;
 
 namespace Rasm.Storage.Files;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public abstract class StageBackend {
     protected enum StageGate {
         Acquire,

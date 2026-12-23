@@ -7,6 +7,8 @@ using Xunit;
 
 namespace Rasm.Storage.Tests.Files;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public abstract class StageTests {
     protected static IO<Instant> Now { get; } = IO.pure(Instant.FromUnixTimeSeconds(1));
     protected abstract ValueTask<(StoreAddress Address, Func<string, byte[], Task> Write)> WorkspaceAsync();

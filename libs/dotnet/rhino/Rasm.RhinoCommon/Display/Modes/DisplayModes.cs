@@ -15,7 +15,7 @@ using UUIDNext;
 
 namespace Rasm.RhinoCommon.Display.Modes;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum DisplayModeBasis {
     Factory,
@@ -288,6 +288,8 @@ public static class DisplayModes {
     public static Step<DisplayModeDescription> Attributes(Action<DisplayPipelineAttributes> edit)
         => Step.Write<DisplayModeDescription>(mode => IO.lift(() => edit(mode.DisplayAttributes)));
 
+    // --- [SETTINGS]
+
     public static ModeSetting<(Color Color, float Amount)> ColorFade { get; } = new(
         static attributes => {
             attributes.GetColorFadeEffect(out Color color, out float amount);
@@ -355,6 +357,8 @@ public static class DisplayModes {
             surface_color = settings.SurfaceColor,
         }), draft);
 
+    // --- [LIGHTS]
+
     public static IO<T> LightRig<T>(DisplayModeDescription draft, Func<Seq<(Guid Id, Light Light)>, IO<T>> body)
         => Scopes.Captured(IO.lift(() => ReadLights(draft)), static lights => lights.Select(static entry => entry.Light))
             .Bind(body).Bracket().OnMainThread;
@@ -407,11 +411,6 @@ public static class DisplayModes {
         }));
 
     public static DisplayModeAppearance CustomLighting(Seq<ViewportLight> lights) => new([Lighting(lights)], []);
-
-    public static Step<DisplayModeDescription> Faces(Option<Material> front, Option<Material> back)
-        => Step.Write<DisplayModeDescription>(mode => Calls.Each(Seq(
-            front.Traverse(material => Copied(mode.DisplayAttributes.FrontMaterial, material)).As().Map(unit),
-            back.Traverse(material => Copied(mode.DisplayAttributes.BackMaterial, material)).As().Map(unit))).Map(unit));
 
     // --- [FILES]
 
@@ -472,6 +471,11 @@ public static class DisplayModes {
     internal static Unit Raise(Seq<Guid> ids) => ids.Iter(static id => ignore(s_raised.Swap(_ => Some(id))));
 
     // --- [MATERIALS]
+
+    public static Step<DisplayModeDescription> Faces(Option<Material> front, Option<Material> back)
+        => Step.Write<DisplayModeDescription>(mode => Calls.Each(Seq(
+            front.Traverse(material => Copied(mode.DisplayAttributes.FrontMaterial, material)).As().Map(unit),
+            back.Traverse(material => Copied(mode.DisplayAttributes.BackMaterial, material)).As().Map(unit))).Map(unit));
 
     internal static IO<Unit> CopyTextures(DisplayAttributeMaterial target, DisplayAttributeMaterial source)
         => Textures(target, source.GetTextures);

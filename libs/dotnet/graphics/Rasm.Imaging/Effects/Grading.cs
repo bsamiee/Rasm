@@ -16,7 +16,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SceneExposure([property: Range(-SceneExposure.Reach, SceneExposure.Reach)] float Stops = 0f) : IEffect<SceneExposure>, IDomains<SceneExposure> {
     public static Seq<DomainRule<SceneExposure>> Domains { get; } = [
@@ -251,12 +251,6 @@ public sealed record ColorLut(Option<string> Lut, LutInput Input) : IEffect<Colo
 }
 
 public closed record LutInput {
-    public Fin<LutSpace> Space
-        => this switch {
-            Encoded { Gamut: var gamut, Transfer: var transfer } => LutSpace.Of(new ColorEncoding(gamut, transfer)),
-            Log { Grading: var grading } => grading.Space,
-        };
-
     public sealed record Encoded(Gamut Gamut, Transfer Transfer) : LutInput, IDomains<Encoded> {
         public static Encoded Default { get; } = new(Gamut.StandardRgb, Transfer.Gamma.Srgb);
 
@@ -269,6 +263,12 @@ public closed record LutInput {
     public sealed record Log(GradingLog Grading) : LutInput {
         public static Log Default { get; } = new(GradingLog.AgXLog);
     }
+
+    public Fin<LutSpace> Space
+        => this switch {
+            Encoded { Gamut: var gamut, Transfer: var transfer } => LutSpace.Of(new ColorEncoding(gamut, transfer)),
+            Log { Grading: var grading } => grading.Space,
+        };
 }
 
 [SmartEnum<string>]

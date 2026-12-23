@@ -18,7 +18,7 @@ using SuperLinq;
 
 namespace Rasm.Skia.Controls.Collections;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ColumnLayout(Key Column) {
     public bool Hidden { get; init; }
@@ -46,8 +46,14 @@ public sealed record Column<T>(Key Key, string Name) where T : notnull {
 }
 
 public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<Column<T>> Columns) : View.Component where T : notnull {
+    private sealed record Writing(Snapshot<T> Held) : FieldReader<T, Option<string>> {
+        public override Option<string> Read<TValue>(Field<T, TValue> field) {
+            Bound<TValue> bound = field.Member.In(Held);
+            return TextField.Masked(bound.Domain, field.Form) ? None : bound.Text;
+        }
 
-    // --- [STATE]
+        public override Option<string> Read<TItem>(Items<T, TItem> items) => items.Member.In(Held).Text;
+    }
 
     private static readonly Key s_sharedColumns = new Key.Named(nameof(Table<>) + nameof(Columns));
 
@@ -75,8 +81,6 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
     private Seq<(Key Column, ListSortDirection Direction)> Sorts => Sort.Bind(static sort => sort.Value).IfNone([]);
 
     private HashMap<Key, float> Widths => Sized.Bind(static sized => sized.Value).IfNone([]);
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         BoxSizing fillWidth = BoxSizing.Content with { Width = Sizing.Fill };
@@ -396,16 +400,5 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
             [var only] when next.Lead == Some(only) => sorts.ForAll(entry => entry.Column == only) ? Cycled(sorts, only) : [(only, ListSortDirection.Ascending)],
             var held => held.Map(key => (key, directions.Find(key).IfNone(ListSortDirection.Ascending))),
         };
-    }
-
-    // --- [READERS]
-
-    private sealed record Writing(Snapshot<T> Held) : FieldReader<T, Option<string>> {
-        public override Option<string> Read<TValue>(Field<T, TValue> field) {
-            Bound<TValue> bound = field.Member.In(Held);
-            return TextField.Masked(bound.Domain, field.Form) ? None : bound.Text;
-        }
-
-        public override Option<string> Read<TItem>(Items<T, TItem> items) => items.Member.In(Held).Text;
     }
 }

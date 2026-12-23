@@ -5,6 +5,8 @@ using System.Runtime.InteropServices;
 
 namespace Rasm.Testing;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public static class PixelSamples {
     public static int Channels => Unsafe.SizeOf<Vector4>() / sizeof(float);
 

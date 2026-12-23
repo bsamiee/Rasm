@@ -12,6 +12,8 @@ using UnitsNet;
 
 namespace Rasm.Imaging.Effects.Warping;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record AffineTransform([property: Range(0f, float.MaxValue, MinimumIsExclusive = true)] float Zoom = 1f)
     : IEffect<AffineTransform>, IDomains<AffineTransform> {
     public Vector2 Offset { get; init; } = Vector2.Zero;

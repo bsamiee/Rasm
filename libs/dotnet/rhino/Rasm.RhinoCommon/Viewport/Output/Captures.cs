@@ -18,7 +18,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Viewport.Output;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record CaptureOutput {
     public sealed record Pdf(IterableNE<PdfSource> Pages, PageText Text) : CaptureOutput {
@@ -81,8 +81,6 @@ public static class Captures {
     internal static Fin<T> Pixels<T>(object source, Func<PixelView, T> read, NativeEntry<rhino_rows> capture, params ReadOnlySpan<object?> held)
         => Native.Rows<rhino_pixels, Fin<T>>(source, pixels => PixelView.Read(pixels, read), capture, held)
             .Bind(images => images.Head.ToFin(Fault.Of(RhinoReason.Missing, source))).Bind(identity);
-
-    // --- [OUTPUTS]
 
     public static IO<Seq<(OutputName Name, FilePath Path)>> Save(RhinoDoc doc, CaptureOutput output, CaptureDestination destination)
         => Planned(doc, output).Bind(planned => destination switch {
@@ -153,8 +151,6 @@ public static class Captures {
             Right: write => FilePublication.WritePath(path, write, mode, durability, Some(extension)));
 
     private static IO<Seq<PrintedPage>> Paged(RhinoDoc doc, IterableNE<PageSource> pages) => pages.MapM(page => page.Pages(doc)).Map(static planned => planned.Flatten());
-
-    // --- [SCOPES]
 
     public static IO<T> Clean<T>(RhinoDoc doc, ViewportSet views, IO<T> body)
         => (from rows in Viewports.Resolve(doc, views)

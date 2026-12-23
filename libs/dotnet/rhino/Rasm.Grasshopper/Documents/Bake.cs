@@ -18,6 +18,8 @@ using Rhino.FileIO;
 
 namespace Rasm.Grasshopper.Documents;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record BakedObject(BakeKey Key, Guid Id, BakeDataState State, Option<Site> Site, Option<Guid> PartId);
 
 public readonly union BakeTarget(RhinoDoc, File3dm) {
@@ -194,6 +196,8 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
 }
 
 public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
+    private readonly record struct Slot(Either<(int Twig, int Item), Site> Location, Either<int, Guid> Part);
+
     public StashOverwriteMode Edited { get; init; }
     public bool MatchByOrdinal { get; init; }
     public Func<Site, IPear, int, GeometryBase, Option<Guid>> PartId { get; init; } = static (_, _, _, _) => None;
@@ -262,8 +266,6 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
            from assigned in IO.lift(() => layer.Iter(index => attributes.LayerIndex = index))
            from grouped in when(Pattern.Group, target.Group(attributes, staging)).As()
            select attributes;
-
-    private readonly record struct Slot(Either<(int Twig, int Item), Site> Location, Either<int, Guid> Part);
 
     private Slot Address(BakeKey key, Option<Site> site, Option<Guid> part)
         => new(site.Filter(_ => !MatchByOrdinal).ToEither((key.TwigIndex, key.ItemIndex)), part.Filter(_ => !MatchByOrdinal).ToEither(key.PartIndex));

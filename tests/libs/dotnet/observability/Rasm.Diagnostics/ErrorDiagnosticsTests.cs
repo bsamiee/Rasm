@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Rasm.Diagnostics.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ErrorDiagnosticsTests {
 

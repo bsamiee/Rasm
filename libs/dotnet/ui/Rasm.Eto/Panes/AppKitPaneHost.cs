@@ -26,7 +26,7 @@ using UniformTypeIdentifiers;
 
 namespace Rasm.Eto.Panes;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
 public sealed record KeyGuardContext(NSEvent Event, Option<NSResponder> FirstResponder, bool InOwnedWindow) {
@@ -62,13 +62,8 @@ public sealed record KeyGuardContext(NSEvent Event, Option<NSResponder> FirstRes
     internal static bool Allowed(KeyGuardContext context) => context.InOwnedWindow && context.FirstResponder.ForAll(static responder => responder is not NSText);
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 [SupportedOSPlatform("macos")]
 public sealed class AppKitPaneHost : IPaneHost {
-
-    // --- [STATE]
-
     private sealed record Overlay(NSWindow Window, AppKitHostView View, HashMap<Key, NSView> Views, EnvIO Watched);
 
     private sealed record PaneEntry(AppKitPaneView View, PaneSeat Seat);
@@ -823,7 +818,7 @@ public sealed class AppKitPaneHost : IPaneHost {
         });
     }
 
-    // --- [RELEASE]
+    // --- [CLEANUP]
 
     private static IO<Unit> Released(AppKitPaneView view)
         => PaneChanges.Releasing([
@@ -877,7 +872,7 @@ public sealed class AppKitPaneHost : IPaneHost {
         }));
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
 public sealed class AppKitInitializer : IPlatformInitializer, IPaneHostHandler {

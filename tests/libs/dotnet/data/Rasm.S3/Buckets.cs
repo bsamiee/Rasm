@@ -11,6 +11,8 @@ using Xunit;
 
 namespace Rasm.S3.Tests;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 [CollectionDefinition]
 public sealed class RustFsFixture : ICollectionFixture<RustFs>;
 

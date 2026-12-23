@@ -25,8 +25,6 @@ public enum WindowShape { Point, Rectangle, SolidRectangle }
 
 public enum MouseEventKind { Move, EndMove, Down, EndDown, Up, EndUp, DoubleClick, Enter, Hover, Leave }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record ViewFrame(ViewportTarget Viewport, Plane ConstructionPlane) {
     public Vector3d Direction { get; init; }
     public Space Space { get; init; } = Space.Model;
@@ -117,12 +115,12 @@ public sealed record FaceHit(RhinoObject Object, ComponentIndex Face, Plane Fram
 }
 
 public sealed record PointMove(Point3d At, Option<PointSnap> Snap, ViewFrame View, HeldKey Keys, Option<double> Typed) {
+    private const HeldKey Pressed = HeldKey.Shift | HeldKey.Control | HeldKey.LeftButton | HeldKey.RightButton | HeldKey.MiddleButton;
+
     public System.Drawing.Point WindowPoint { get; init; }
     internal Option<Point3d> RawPoint { get; init; }
 
     public Point3d Resolved => RawPoint.IfNone(At);
-
-    private const HeldKey Pressed = HeldKey.Shift | HeldKey.Control | HeldKey.LeftButton | HeldKey.RightButton | HeldKey.MiddleButton;
 
     public Option<FaceHit> Face { get; init; }
     public Option<Plane> Frame { get; init; }
@@ -356,8 +354,6 @@ public sealed record TransformRequest(Func<RhinoViewport, PointPick, Transform> 
 }
 
 public sealed record PointHandler {
-    private PointHandler() { }
-
     internal Option<Func<GetPoint, Atom<Option<PointMove>>, PromptWake, IO<Unit>>> Attach { get; private init; }
 
     internal Option<Func<PointMove, IO<Unit>>> Follows { get; private init; }
@@ -367,6 +363,8 @@ public sealed record PointHandler {
     internal bool Releases { get; private init; }
 
     internal bool Redraws { get; private init; }
+
+    private PointHandler() { }
 
     public static PointHandler MouseMove(Func<PointMove, IO<Unit>> handle) => new() { Follows = Some(handle), Hovers = true };
 
@@ -410,8 +408,6 @@ public sealed record PointHandler {
                 (getter, hovered, wake) => source(getter).Within(args => IO.lift(() => handle(getter, hovered, args)).Flatten().Catch(wake.Fail).As())),
         };
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class TransformGetter(RhinoDoc document, Guide guide, Func<RhinoViewport, PointPick, Transform> transform, Atom<Option<PointMove>> sampled) : GetTransform {
     public override Transform CalculateTransform(RhinoViewport viewport, Point3d point) {

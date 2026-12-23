@@ -2,7 +2,7 @@ using Xunit;
 
 namespace MsbuildAnalyzer.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public sealed class TestDetectionWorkspace() : Analyzed(
         ("cases/TestProject/TestProject.csproj", TempWorkspace.Project("<PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup>")),
@@ -32,10 +32,9 @@ public sealed class TestDetectionWorkspace() : Analyzed(
     private static string Package(string id) => $"""<ItemGroup><PackageReference Include="{id}" Version="1.0.0" /></ItemGroup>""";
 }
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class TestDetectionTests(TestDetectionWorkspace analyzed) : IClassFixture<TestDetectionWorkspace> {
-
-    // --- [DETECTION]
-
     [Theory]
     [InlineData("TestProject", true)]
     [InlineData("PlatformApplication", true)]

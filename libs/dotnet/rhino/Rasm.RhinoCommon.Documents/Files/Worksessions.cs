@@ -7,7 +7,7 @@ using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.Files;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record WorksessionChange {
     public sealed record Attach(Seq<FilePath> Paths) : WorksessionChange;
@@ -84,6 +84,15 @@ public static class Worksessions {
 
     public static IO<Option<string>> LockedBy(FilePath model) => Archives.OffThread(IO.lift(() => Conversions.Present(Worksession.GetLockInformation(model))));
 
+    private static WorksessionInfo Snapshot(RhinoDoc doc, bool checkForUpdates) {
+        Worksession session = doc.Worksession;
+        return new(
+            doc.RuntimeSerialNumber,
+            Conversions.Present(session.FileName).Bind(static path => FilePath.From(path).ToOption()),
+            Conversions.Present(session.Name),
+            Conversions.Rows(session.GetModels(checkForUpdates)));
+    }
+
     // --- [FILES]
 
     public static IO<T> Use<T>(FilePath path, Func<WorksessionFile, IO<T>> body)
@@ -159,17 +168,6 @@ public static class Worksessions {
                     .ToFin(Fault.Of(RhinoReason.Unwritable, (path, Version: chosen)));
             })))
             .Bind(bytes => FilePublication.Write(path, stream => IO.liftVAsync(environment => stream.WriteAsync(bytes, environment.Token).ToUnit())));
-    }
-
-    // --- [HELPERS]
-
-    private static WorksessionInfo Snapshot(RhinoDoc doc, bool checkForUpdates) {
-        Worksession session = doc.Worksession;
-        return new(
-            doc.RuntimeSerialNumber,
-            Conversions.Present(session.FileName).Bind(static path => FilePath.From(path).ToOption()),
-            Conversions.Present(session.Name),
-            Conversions.Rows(session.GetModels(checkForUpdates)));
     }
 
     private static WorksessionLayerState FromNativeValues(WorksessionFileLayerValues values) {

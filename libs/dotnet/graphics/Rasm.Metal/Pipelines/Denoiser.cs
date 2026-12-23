@@ -8,15 +8,13 @@ using Rasm.Metal.Commands;
 
 namespace Rasm.Metal.Pipelines;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
     private readonly Lock _gate = new();
     private Option<nint> _opened;
     private Option<Func<Fin<Unit>>> _pending;
     private bool _disposed;
-
-    // --- [EXECUTION]
 
     internal Fin<Unit> Executed(CommandStream stream, metal_denoise_request request) {
         lock (_gate)
@@ -59,8 +57,6 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
             metal_status status = NativeMethods.metal_denoiser_create(NativeMethods.InterfaceDigest, (void*)queue.Handle, &denoiser, error);
             return (status, (nint)denoiser);
         }, queue.Device.Name);
-
-    // --- [RELEASE]
 
     public void Dispose() {
         lock (_gate) {

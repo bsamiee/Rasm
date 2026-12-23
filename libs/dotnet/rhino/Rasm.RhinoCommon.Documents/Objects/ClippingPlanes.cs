@@ -10,7 +10,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Documents.Objects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record ClipParticipation {
     public sealed record Everything : ClipParticipation;
@@ -126,6 +126,10 @@ public static unsafe class ClippingPlanes {
 
     // --- [STEPS]
 
+    extension(ClippingPlaneSurface surface) {
+        public Option<double> Depth => Conversions.Present(surface.PlaneDepthEnabled, surface.PlaneDepth);
+    }
+
     public static Step<ClippingPlaneSurface> Participation(ClipParticipation wanted)
         => Step.Set<ClippingPlaneSurface, ClipParticipation>(ClipParticipation.Of, static (surface, participation) => participation.Write(surface), wanted);
 
@@ -215,10 +219,4 @@ public static unsafe class ClippingPlanes {
             ClippingPlaneObject plane => Fin.Succ(plane),
             _ => Fault.Of(RhinoReason.Mismatched, (held.Id, held.ObjectType), index),
         })));
-
-    // --- [FACTS]
-
-    extension(ClippingPlaneSurface surface) {
-        public Option<double> Depth => Conversions.Present(surface.PlaneDepthEnabled, surface.PlaneDepth);
-    }
 }

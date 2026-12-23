@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SurfacePointTests {
     [Fact]

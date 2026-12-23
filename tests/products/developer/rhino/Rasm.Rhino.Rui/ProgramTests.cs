@@ -15,7 +15,7 @@ using Xunit;
 
 namespace Rasm.Rhino.Rui.Tests;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 internal abstract class PlotPlugIn : IDefined<PlugInDefinition> {
     private static readonly CommandItem<Macro>.Run s_open = new(
@@ -31,12 +31,9 @@ internal sealed class PlotHandler : PlotPlugIn {
     public static PlugInDefinition Definition { get; } = new();
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ProgramTests(Fixtures fixtures) {
-
-    // --- [DIAGNOSTICS]
-
     [Fact]
     public void AnIncompleteInvocationReportsAnArgumentErrorThatMSBuildCanLocate() {
         using StringWriter diagnostic = new(CultureInfo.InvariantCulture);
@@ -45,8 +42,6 @@ public sealed class ProgramTests(Fixtures fixtures) {
 
         Assert.StartsWith($"{AppDomain.CurrentDomain.FriendlyName} : error RUI0001 : ", diagnostic.ToString(), StringComparison.Ordinal);
     }
-
-    // --- [PUBLICATION]
 
     [Fact]
     public async Task TheInheritedDefinitionReplacesTheOldFileWithAButtonLinkedToItsCommandAndEmbeddedIcon() {

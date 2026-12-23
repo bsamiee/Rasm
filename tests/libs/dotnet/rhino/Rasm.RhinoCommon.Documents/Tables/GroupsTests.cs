@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Tables;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class GroupsTests {
     [Fact]

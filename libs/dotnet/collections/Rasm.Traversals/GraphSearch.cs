@@ -12,8 +12,7 @@ namespace Rasm.Traversals;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class GraphSearch {
-
-    // --- [DIRECTED]
+    private readonly record struct Frontier<TVertex, TRead>(Seq<TVertex> Pending, Seq<Seq<TVertex>> Layers, HashMap<TVertex, Fin<TRead>> Readings) where TVertex : notnull;
 
     extension<TVertex, TEdge>(IVertexListGraph<TVertex, TEdge> graph) where TVertex : notnull where TEdge : IEdge<TVertex> {
         public (Seq<Seq<TVertex>> All, Seq<Seq<TVertex>> Cyclic) Components {
@@ -115,8 +114,6 @@ public static class GraphSearch {
         }
     }
 
-    // --- [UNDIRECTED]
-
     extension<TVertex, TEdge>(IUndirectedGraph<TVertex, TEdge> graph) where TVertex : notnull where TEdge : IEdge<TVertex> {
         public Seq<Seq<TVertex>> Components {
             get {
@@ -145,8 +142,6 @@ public static class GraphSearch {
             }, cancellationToken);
     }
 
-    // --- [REACHABILITY]
-
     public static IO<(Seq<TVertex> Vertices, HashMap<TVertex, Fin<TRead>> Readings)> Reach<TVertex, TRead>(
         Seq<TVertex> roots, Func<TVertex, IO<TRead>> read, Func<TVertex, TRead, Seq<TVertex>> neighbors,
         Option<int> maxDepth = default, Func<TVertex, int, Error, bool>? retainFailure = null) where TVertex : notnull {
@@ -171,10 +166,6 @@ public static class GraphSearch {
             => IO.liftVAsync(scope => read(vertex).RunAsync(scope)).Map(Fin.Succ)
                 | @catch(error => !error.Is(Errors.Cancelled) && retain(vertex, depth, error), static error => IO.pure(Fin.Fail<TRead>(error)));
     }
-
-    private readonly record struct Frontier<TVertex, TRead>(Seq<TVertex> Pending, Seq<Seq<TVertex>> Layers, HashMap<TVertex, Fin<TRead>> Readings) where TVertex : notnull;
-
-    // --- [COMPUTATION]
 
     private static Seq<Seq<TVertex>> Partitioned<TVertex>(IEnumerable<TVertex> vertices, Func<TVertex, int> label) {
         ILookup<int, TVertex> groups = vertices.ToLookup(label);

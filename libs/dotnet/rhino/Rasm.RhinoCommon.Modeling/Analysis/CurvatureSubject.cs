@@ -9,7 +9,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Analysis;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum MeshCurvatureMethod { Stored, Dihedral, Laplacian, Approximation }
 
@@ -43,8 +43,6 @@ public closed record CurvatureSubject {
                     Native.Available ? Computed(Mesh, method is MeshCurvatureMethod.Laplacian) : Fault.Of(RhinoReason.Unavailable, method),
             };
     }
-
-    // --- [QUERIES]
 
     public static IO<MeshCurvatureStats> Statistics(CurvatureStyle style, params Seq<Mesh> meshes)
         => Calls.OnGeometry(meshes.Map(static GeometryBase (mesh) => mesh),

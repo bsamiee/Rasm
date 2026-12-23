@@ -9,6 +9,8 @@ using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage.Records;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record ColumnRef<T> where T : class {
     private static readonly FrozenDictionary<string, ColumnRef<T>> s_columns = ColumnRef.Properties(typeof(T))
         .GroupBy(static member => member.Name, StringComparer.Ordinal)
@@ -159,6 +161,8 @@ public sealed record ColumnRef<T> where T : class {
             .Run()
             .MapFail(error => Fault.Of(StorageReason.Invalid, (Column: MemberName, Value: value), inner: error)));
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ColumnRef {
     internal static readonly MethodInfo s_contains = StoreCodec.Family((Func<IEnumerable<object>, object, bool>)Enumerable.Contains);

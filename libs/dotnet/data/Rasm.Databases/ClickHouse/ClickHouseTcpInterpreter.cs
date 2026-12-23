@@ -7,7 +7,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Databases.ClickHouse;
 
-// --- [SERVICES]   ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #pragma warning disable CHTCP0001
 [Experimental(ClickHouseAddress.ExperimentalTcpDiagnosticId)]

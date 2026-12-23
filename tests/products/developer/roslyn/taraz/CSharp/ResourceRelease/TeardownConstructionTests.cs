@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.ResourceRelease;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class TeardownConstructionTests : CSharpRuleTest<TeardownConstructionRule> {
     [Fact]
     public Task ReportsAReleaseThatCreatesItsValue()

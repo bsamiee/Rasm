@@ -8,12 +8,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class LoftTests {
-
-    // --- [SECTIONS]
-
     [Fact]
     public Task ASlopingStraightLoftHasTheAreaOfItsTrapezoid()
         => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size, ModelGrid.Size).SampleAsync(static async (bottom, top, rise, run) => {
@@ -56,8 +53,6 @@ public sealed class LoftTests {
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(loft.Run(ModelGrid.Model, sections), RhinoReason.Unsupported);
         Assert.Equal(tangent.Direction, Assert.IsType<EdgeTangentMode>(fault.Subject));
     }
-
-    // --- [RULED_LOFTS]
 
     [Fact]
     public async Task ARuledLoftRefusesAThirdSection() {

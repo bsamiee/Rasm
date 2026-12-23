@@ -12,7 +12,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Finishing : ProceduralField {
     public sealed record Debanding(PixelPass Picture, float Radius, float Threshold, float Dither) : Finishing;

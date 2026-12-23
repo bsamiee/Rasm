@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Analysis;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class WallThicknessTests {
 

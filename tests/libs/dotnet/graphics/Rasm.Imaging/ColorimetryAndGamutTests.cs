@@ -7,7 +7,12 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ColorimetryAndGamutTests {
+
+    // --- [COLORIMETRY]
+
     [Fact]
     public void StandardObserverMatchesThePublishedFiveHundredFiftyFiveNanometerRow() {
         Arr<(float Wavelength, Vector3 Matching)> rows = StandardObserver.Matching(Gamut.StandardRgb).ThrowIfFail();
@@ -44,6 +49,13 @@ public sealed class ColorimetryAndGamutTests {
         Expect.Close(d65, Vector3.Transform(adapted, Gamut.StandardRgb.ToXyz), 5e-4f);
     }
 
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(-1f)]
+    public void LightWithoutPositiveLuminanceHasNoCorrelatedColorTemperature(float level) => Expect.FailedReason(Gamut.StandardRgb.Temperature(new Vector3(level)), ImagingReason.Range);
+
+    // --- [GAMUTS]
+
     [Fact]
     public void ACustomGamutConvertsEachPurePrimaryToItsStatedChromaticity() {
         Gamut gamut = Gamut.Parse("primaries:0.65:0.32:0.28:0.62:0.14:0.05:0.3127:0.3290", CultureInfo.InvariantCulture);
@@ -71,11 +83,6 @@ public sealed class ColorimetryAndGamutTests {
     [InlineData(0.30d, 0.30d, 0.40d, 0.40d, 0.50d, 0.50d)]
     public void PrimaryTriplesWithoutAColorVolumeAreRefused(double rx, double ry, double gx, double gy, double bx, double by)
         => Expect.FailedReason(Gamut.Of(new(rx, ry), new(gx, gy), new(bx, by), XyzConfiguration.D65.WhitePoint), ImagingReason.Degenerate);
-
-    [Theory]
-    [InlineData(0f)]
-    [InlineData(-1f)]
-    public void LightWithoutPositiveLuminanceHasNoCorrelatedColorTemperature(float level) => Expect.FailedReason(Gamut.StandardRgb.Temperature(new Vector3(level)), ImagingReason.Range);
 
     [Theory]
     [InlineData(-0.01f, 1.2f, 1.2f)]

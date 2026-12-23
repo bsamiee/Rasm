@@ -8,7 +8,7 @@ using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Documents.Files;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class RelationKind {

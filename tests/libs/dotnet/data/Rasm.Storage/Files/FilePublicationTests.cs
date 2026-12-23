@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Rasm.Storage.Tests.Files;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class FilePublicationTests(Fixtures fixtures) {
     [Fact]
     public async Task CreateNewCannotReplaceAFileThatAppearedDuringEncoding() {

@@ -15,7 +15,7 @@ using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Settings;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record RenderView {
     public sealed record Active : RenderView;

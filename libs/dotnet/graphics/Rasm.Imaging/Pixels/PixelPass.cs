@@ -7,6 +7,8 @@ using Rasm.Imaging.Warping;
 
 namespace Rasm.Imaging.Pixels;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record WarpSample(CoordinateMap Map, Vector4 Gains);
 
 public closed record ImageSource {
@@ -18,93 +20,6 @@ public closed record ImageSource {
 }
 
 public closed class PixelPass {
-
-    // --- [CONTENT]
-
-    public static PixelPass Of(PixelFrame frame) => new Image(new ImageSource.Frame(frame));
-
-    public static PixelPass Of(PixelFrame frame, ColorEncoding working)
-        => frame.Content.Encoding.Fold(Of(frame), (source, stated) => source.Converted(stated, working));
-
-    public PixelPass Converted(ColorEncoding source, ColorEncoding target)
-        => source == target ? this : new Point(this, source.To(target)) { Encoding = target };
-
-    public static Fin<PixelPass> Table(ReadOnlySpan<Vector4> texels) => PixelFrame.Row(texels, new PixelContent.Values()).Map(Of);
-
-    private static readonly PixelContent s_values = new PixelContent.Values();
-    private static readonly PixelContent s_colors = new PixelContent.Colors(AlphaConvention.Associated);
-
-    public PixelContent Content
-        => this switch {
-            Frame or Kernel or Measured { Measurement: Measurement.Scope } => s_colors,
-            Measured => s_values,
-            Guide guide => PlaneRole.FromGuide(guide.Role).IsColor ? s_colors : s_values,
-            Image image => image.Source switch {
-                ImageSource.Frame { Data: var frame } when frame.Origin.IsEmpty && frame.Size == frame.Extent => Uploaded(frame.Content),
-                ImageSource.Frame { Data.Content: var content } => content.WithAlpha(AlphaConvention.Associated),
-                ImageSource.File file => file.Content.Map(Uploaded).IfNone(s_colors),
-            },
-            Point point => point.Encoding.Fold(point.Input.Content, static (content, target) => content.Encoded(target)),
-            Composited pass => pass.Backdrop.Content.WithAlpha(AlphaConvention.Associated),
-            Positional pass => pass.Operation switch {
-                PositionalOperation.Difference or PositionalOperation.Contours or PositionalOperation.Isolation or PositionalOperation.Pull
-                    or PositionalOperation.PhotonNoise or PositionalOperation.Grain or PositionalOperation.BrightPass
-                    or PositionalOperation.DamageMarks or PositionalOperation.FlickerGain or PositionalOperation.VideoNoise or PositionalOperation.Raster
-                    or PositionalOperation.Snow or PositionalOperation.CrossColor or PositionalOperation.Premultiply
-                    => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
-                PositionalOperation.Matte or PositionalOperation.EdgeSource or PositionalOperation.WorldPosition or PositionalOperation.BokehDepth
-                    or PositionalOperation.Reciprocal => s_values,
-                PositionalOperation.Channels channels when channels.Alpha == ChannelSource.SourceAlpha
-                    && pass.Input.Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque
-                    => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
-                PositionalOperation.Channels => pass.Input.Content,
-                PositionalOperation.Opaque => pass.Input.Content.WithAlpha(AlphaConvention.Opaque),
-                PositionalOperation.Unpremultiply => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
-            },
-            Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap
-                or ProceduralField.Normals or ProceduralField.GlitchOffsets or ProceduralField.Surface
-                or Effects.Finishing.EncodeGain ? s_values : s_colors,
-            InputPass pass when pass is Filtered or Warped or Convolved or Upscaled => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
-            InputPass pass => pass.Input.Content,
-        };
-
-    private static PixelContent Uploaded(PixelContent content) => content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Straight
-        ? content.WithAlpha(AlphaConvention.Associated) : content;
-
-    // --- [ALPHA]
-
-    public PixelPass Opaque => Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque
-        ? this : new Positional(this, new PositionalOperation.Opaque());
-
-    public PixelPass Straight => Content switch {
-        PixelContent.Values => this,
-        PixelContent.Colors { Alpha: var alpha } when alpha == AlphaConvention.Associated => new Positional(this, new PositionalOperation.Unpremultiply()).Opaque,
-        PixelContent.Colors => Opaque,
-    };
-
-    public PixelPass WithAlpha(PixelPass source)
-        => new Positional(this, new PositionalOperation.Channels(source, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha));
-
-    public PixelPass Times(PixelPass light) => BlendingMode.Multiply.Composite(Opaque, light.Opaque, 1f, []).WithAlpha(this);
-
-    public PixelPass Exposed(float stops) => stops is 0f ? this : new Point(this, Exposure(stops));
-
-    internal static ColorTransform.Affine Exposure(float stops) => new(Matrix4x4.CreateScale(float.Exp2(stops)));
-
-    public PixelPass Graded(ColorTransform grade, float amount = 1f)
-        => amount switch {
-            0f => this,
-            1f => new Point(this, grade),
-            > 0f and < 1f when grade is ColorTransform.Affine affine => new Point(this, new ColorTransform.Affine(Matrix4x4.Lerp(Matrix4x4.Identity, affine.Matrix, amount))),
-            _ => BlendingMode.Normal.Mixed(this, new Point(this, grade), amount, []).IfNone(this),
-        };
-
-    public PixelPass Recolored(PixelPass color) => new Positional(color.WithAlpha(this), new PositionalOperation.Premultiply());
-
-    public PixelPass Through(CoordinateMap map) => new Warped(this, [new WarpSample(map, Vector4.One)]);
-
-    // --- [CASES]
-
     public sealed class Frame : PixelPass;
 
     public closed class InputPass(PixelPass input) : PixelPass {
@@ -186,4 +101,88 @@ public closed class PixelPass {
         public Seq<PixelPass> Arguments { get; } = arguments;
         public PixelExtent Extent { get; } = extent;
     }
+
+    private static readonly PixelContent s_values = new PixelContent.Values();
+    private static readonly PixelContent s_colors = new PixelContent.Colors(AlphaConvention.Associated);
+
+    // --- [CONTENT]
+
+    public static PixelPass Of(PixelFrame frame) => new Image(new ImageSource.Frame(frame));
+
+    public static PixelPass Of(PixelFrame frame, ColorEncoding working)
+        => frame.Content.Encoding.Fold(Of(frame), (source, stated) => source.Converted(stated, working));
+
+    public PixelPass Converted(ColorEncoding source, ColorEncoding target)
+        => source == target ? this : new Point(this, source.To(target)) { Encoding = target };
+
+    public static Fin<PixelPass> Table(ReadOnlySpan<Vector4> texels) => PixelFrame.Row(texels, new PixelContent.Values()).Map(Of);
+
+    public PixelContent Content
+        => this switch {
+            Frame or Kernel or Measured { Measurement: Measurement.Scope } => s_colors,
+            Measured => s_values,
+            Guide guide => PlaneRole.FromGuide(guide.Role).IsColor ? s_colors : s_values,
+            Image image => image.Source switch {
+                ImageSource.Frame { Data: var frame } when frame.Origin.IsEmpty && frame.Size == frame.Extent => Uploaded(frame.Content),
+                ImageSource.Frame { Data.Content: var content } => content.WithAlpha(AlphaConvention.Associated),
+                ImageSource.File file => file.Content.Map(Uploaded).IfNone(s_colors),
+            },
+            Point point => point.Encoding.Fold(point.Input.Content, static (content, target) => content.Encoded(target)),
+            Composited pass => pass.Backdrop.Content.WithAlpha(AlphaConvention.Associated),
+            Positional pass => pass.Operation switch {
+                PositionalOperation.Difference or PositionalOperation.Contours or PositionalOperation.Isolation or PositionalOperation.Pull
+                    or PositionalOperation.PhotonNoise or PositionalOperation.Grain or PositionalOperation.BrightPass
+                    or PositionalOperation.DamageMarks or PositionalOperation.FlickerGain or PositionalOperation.VideoNoise or PositionalOperation.Raster
+                    or PositionalOperation.Snow or PositionalOperation.CrossColor or PositionalOperation.Premultiply
+                    => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
+                PositionalOperation.Matte or PositionalOperation.EdgeSource or PositionalOperation.WorldPosition or PositionalOperation.BokehDepth
+                    or PositionalOperation.Reciprocal => s_values,
+                PositionalOperation.Channels channels when channels.Alpha == ChannelSource.SourceAlpha
+                    && pass.Input.Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque
+                    => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
+                PositionalOperation.Channels => pass.Input.Content,
+                PositionalOperation.Opaque => pass.Input.Content.WithAlpha(AlphaConvention.Opaque),
+                PositionalOperation.Unpremultiply => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
+            },
+            Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap
+                or ProceduralField.Normals or ProceduralField.GlitchOffsets or ProceduralField.Surface
+                or Effects.Finishing.EncodeGain ? s_values : s_colors,
+            InputPass pass when pass is Filtered or Warped or Convolved or Upscaled => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
+            InputPass pass => pass.Input.Content,
+        };
+
+    private static PixelContent Uploaded(PixelContent content) => content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Straight
+        ? content.WithAlpha(AlphaConvention.Associated) : content;
+
+    // --- [ADJUSTMENTS]
+
+    public PixelPass Opaque => Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque
+        ? this : new Positional(this, new PositionalOperation.Opaque());
+
+    public PixelPass Straight => Content switch {
+        PixelContent.Values => this,
+        PixelContent.Colors { Alpha: var alpha } when alpha == AlphaConvention.Associated => new Positional(this, new PositionalOperation.Unpremultiply()).Opaque,
+        PixelContent.Colors => Opaque,
+    };
+
+    public PixelPass WithAlpha(PixelPass source)
+        => new Positional(this, new PositionalOperation.Channels(source, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha));
+
+    public PixelPass Times(PixelPass light) => BlendingMode.Multiply.Composite(Opaque, light.Opaque, 1f, []).WithAlpha(this);
+
+    public PixelPass Exposed(float stops) => stops is 0f ? this : new Point(this, Exposure(stops));
+
+    internal static ColorTransform.Affine Exposure(float stops) => new(Matrix4x4.CreateScale(float.Exp2(stops)));
+
+    public PixelPass Graded(ColorTransform grade, float amount = 1f)
+        => amount switch {
+            0f => this,
+            1f => new Point(this, grade),
+            > 0f and < 1f when grade is ColorTransform.Affine affine => new Point(this, new ColorTransform.Affine(Matrix4x4.Lerp(Matrix4x4.Identity, affine.Matrix, amount))),
+            _ => BlendingMode.Normal.Mixed(this, new Point(this, grade), amount, []).IfNone(this),
+        };
+
+    public PixelPass Recolored(PixelPass color) => new Positional(color.WithAlpha(this), new PositionalOperation.Premultiply());
+
+    public PixelPass Through(CoordinateMap map) => new Warped(this, [new WarpSample(map, Vector4.One)]);
 }

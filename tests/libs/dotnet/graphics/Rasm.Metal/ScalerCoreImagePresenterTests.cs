@@ -14,9 +14,58 @@ using Xunit;
 
 namespace Rasm.Metal.Tests;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+public sealed class ViewportTarget(TestHost host) : IDisposable {
+    private readonly ViewportPresenter _presenter = new(host.Device);
+    private readonly IMTLCommandQueue _queue = host.Device.CreateCommandQueue() ?? throw new InvalidOperationException(nameof(IMTLDevice.CreateCommandQueue));
+
+    public PixelExtent Extent { get; } = PixelExtent.Validated(8, 8).ThrowIfFail();
+
+    public Vector4[] Render(
+        Vector4 clear, Option<double> sceneDepth, MTLCompareFunction depthCompare, bool blend, Action<ViewportPresenter, IMTLRenderCommandEncoder, PresentTarget> draw) {
+        using IMTLTexture color = TextureSamples.Allocate(host.Device, Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.RenderTarget);
+        using IMTLTexture? depth = sceneDepth.IsSome
+            ? TextureSamples.Allocate(host.Device, Extent, MTLPixelFormat.Depth32Float, MTLTextureUsage.RenderTarget, MTLStorageMode.Private)
+            : null;
+        using IMTLCommandBuffer? command = _queue.CommandBuffer();
+        Assert.NotNull(command);
+        using MTLRenderPassDescriptor pass = new();
+        pass.ColorAttachments[0].Texture = color;
+        pass.ColorAttachments[0].LoadAction = MTLLoadAction.Clear;
+        pass.ColorAttachments[0].StoreAction = MTLStoreAction.Store;
+        pass.ColorAttachments[0].ClearColor = new MTLClearColor(clear.X, clear.Y, clear.Z, clear.W);
+        sceneDepth.Iter(distance => {
+            MTLRenderPassDepthAttachmentDescriptor? attachment = pass.DepthAttachment;
+            Assert.NotNull(attachment);
+            attachment.Texture = depth;
+            attachment.LoadAction = MTLLoadAction.Clear;
+            attachment.ClearDepth = distance;
+        });
+        PresentTarget target = new(color.PixelFormat, MTLPixelFormat.Invalid, depth?.PixelFormat ?? MTLPixelFormat.Invalid, MTLPixelFormat.Invalid, 1, blend, depthCompare);
+        using IMTLRenderCommandEncoder? encoder = command.CreateRenderCommandEncoder(pass);
+        Assert.NotNull(encoder);
+        draw(_presenter, encoder, target);
+        encoder.EndEncoding();
+        command.Commit();
+        command.WaitUntilCompleted();
+        Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
+        return TextureSamples.Read(color);
+    }
+
+    public void Dispose() {
+        _presenter.Dispose();
+        _queue.Dispose();
+    }
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ScalerCoreImagePresenterTests(TestHost host, ViewportTarget viewport) : IClassFixture<ViewportTarget> {
     private static readonly PixelExtent s_low = PixelExtent.Validated(64, 48).ThrowIfFail();
     private static readonly PixelExtent s_high = PixelExtent.Validated(128, 96).ThrowIfFail();
+
+    // --- [SCALING]
 
     [Fact]
     public async Task SpatialScalingCopiesAllFourQuadrantsIntoTheCallersSharedTexture() {
@@ -115,6 +164,8 @@ public sealed class ScalerCoreImagePresenterTests(TestHost host, ViewportTarget 
         await Expect.FailReasonAsync(Rendered(narrower), ImagingReason.Range);
     }
 
+    // --- [CORE_IMAGE]
+
     [Fact]
     public async Task PaletteMappingReturnsTheNearestSwatchForEachPosition() {
         PixelExtent extent = PixelExtent.Validated(8, 4).ThrowIfFail();
@@ -165,6 +216,8 @@ public sealed class ScalerCoreImagePresenterTests(TestHost host, ViewportTarget 
 
         await Expect.FailReasonAsync(PassEncoder.Rendered(new PixelPass.Generated(cropped, glyphs), cropped), MetalReason.Mismatch);
     }
+
+    // --- [PRESENTATION]
 
     [Fact]
     public void VerticalFlipMovesTheImageThroughAFixedViewportClip() {
@@ -237,47 +290,4 @@ public sealed class ScalerCoreImagePresenterTests(TestHost host, ViewportTarget 
     }
 
     private static PixelPass Plane(PixelExtent extent, Vector4 value) => TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => value), extent).Opaque;
-}
-
-public sealed class ViewportTarget(TestHost host) : IDisposable {
-    private readonly ViewportPresenter _presenter = new(host.Device);
-    private readonly IMTLCommandQueue _queue = host.Device.CreateCommandQueue() ?? throw new InvalidOperationException(nameof(IMTLDevice.CreateCommandQueue));
-
-    public PixelExtent Extent { get; } = PixelExtent.Validated(8, 8).ThrowIfFail();
-
-    public Vector4[] Render(
-        Vector4 clear, Option<double> sceneDepth, MTLCompareFunction depthCompare, bool blend, Action<ViewportPresenter, IMTLRenderCommandEncoder, PresentTarget> draw) {
-        using IMTLTexture color = TextureSamples.Allocate(host.Device, Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.RenderTarget);
-        using IMTLTexture? depth = sceneDepth.IsSome
-            ? TextureSamples.Allocate(host.Device, Extent, MTLPixelFormat.Depth32Float, MTLTextureUsage.RenderTarget, MTLStorageMode.Private)
-            : null;
-        using IMTLCommandBuffer? command = _queue.CommandBuffer();
-        Assert.NotNull(command);
-        using MTLRenderPassDescriptor pass = new();
-        pass.ColorAttachments[0].Texture = color;
-        pass.ColorAttachments[0].LoadAction = MTLLoadAction.Clear;
-        pass.ColorAttachments[0].StoreAction = MTLStoreAction.Store;
-        pass.ColorAttachments[0].ClearColor = new MTLClearColor(clear.X, clear.Y, clear.Z, clear.W);
-        sceneDepth.Iter(distance => {
-            MTLRenderPassDepthAttachmentDescriptor? attachment = pass.DepthAttachment;
-            Assert.NotNull(attachment);
-            attachment.Texture = depth;
-            attachment.LoadAction = MTLLoadAction.Clear;
-            attachment.ClearDepth = distance;
-        });
-        PresentTarget target = new(color.PixelFormat, MTLPixelFormat.Invalid, depth?.PixelFormat ?? MTLPixelFormat.Invalid, MTLPixelFormat.Invalid, 1, blend, depthCompare);
-        using IMTLRenderCommandEncoder? encoder = command.CreateRenderCommandEncoder(pass);
-        Assert.NotNull(encoder);
-        draw(_presenter, encoder, target);
-        encoder.EndEncoding();
-        command.Commit();
-        command.WaitUntilCompleted();
-        Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
-        return TextureSamples.Read(color);
-    }
-
-    public void Dispose() {
-        _presenter.Dispose();
-        _queue.Dispose();
-    }
 }

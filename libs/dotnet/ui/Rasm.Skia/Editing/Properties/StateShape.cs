@@ -25,11 +25,82 @@ public interface IMemberReader<TOwner, TResult> where TOwner : notnull {
     public TResult Read<T>(StateMember<TOwner, T> member) where T : notnull;
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed partial record StateShape {
+    public sealed record Value(Option<Notation> Notation) : StateShape {
+        public Seq<StateMember> Members { get; internal init; }
+    }
 
-    // --- [SHAPES]
+    public sealed record Choice(Seq<(string Name, string Identifier, object Item)> Items) : StateShape {
+        public bool Flags { get; init; }
+    }
+
+    public sealed record Record(Seq<StateMember> Members) : StateShape {
+        public Option<StateMember> Lead { get; internal init; }
+    }
+
+    public sealed record Cases : StateShape {
+        private readonly Seq<(string Name, ITypeShape Shape)> _variants;
+        private readonly Lazy<Seq<(string Name, StateShape Shape)>> _resolved;
+        private readonly Lazy<Seq<object>> _instances;
+        private readonly (Func<int, object, Option<object>> Marshal, Func<object, Option<(int Index, object Payload)>> Unmarshal) _marshaling;
+
+        internal Cases(Seq<(string Name, ITypeShape Shape)> variants,
+            Option<(Func<int, object, Option<object>> Marshal, Func<object, Option<(int Index, object Payload)>> Unmarshal)> marshaling = default) {
+            _variants = variants;
+            _resolved = new(() => _variants.Map(static held => (held.Name, Of(held.Shape))).Strict());
+            _instances = new(() => Variants.Choose((index, held) => held.Shape.Seeded().Bind(payload => Marshal(index, payload))).Strict());
+            _marshaling = marshaling.IfNone(() => {
+                Seq<(Type Type, int Index)> types = variants.Map(static (held, index) => (held.Shape.Type, index)).Strict();
+                return (
+                    (index, payload) => types.At(index).Filter(held => held.Type.IsInstanceOfType(payload)).Map(_ => payload),
+                    value => (types.Find(held => held.Type == value.GetType()) || types.Find(held => held.Type.IsInstanceOfType(value))).Map(held => (held.Index, value)));
+            });
+        }
+
+        public Seq<(string Name, StateShape Shape)> Variants => _resolved.Value;
+        public Seq<object> Instances => _instances.Value;
+
+        public bool HasPayloads => _variants.Exists(variant => !variant.Shape.Type.IsAssignableTo(Type));
+
+        public Option<(int Index, object Payload)> Unmarshal(object value) => _marshaling.Unmarshal(value);
+
+        public Option<object> Marshal(int index, object payload) => _marshaling.Marshal(index, payload);
+    }
+
+    public sealed record Sequence : StateShape {
+        private readonly ITypeShape _element;
+
+        internal Sequence(ITypeShape element) => _element = element;
+
+        public StateShape Element => Of(_element);
+        public bool Set { get; init; }
+    }
+
+    public sealed record Mapping : StateShape {
+        private readonly ITypeShape _index;
+        private readonly ITypeShape _element;
+
+        internal Mapping(ITypeShape index, ITypeShape element) => (_index, _element) = (index, element);
+
+        public StateShape Index => Of(_index);
+        public StateShape Element => Of(_element);
+        public required Indexed Indexed { get; init; }
+    }
+
+    public sealed record Maybe : StateShape {
+        private readonly ITypeShape _inner;
+        private readonly Lazy<Option<object>> _instance;
+
+        internal Maybe(ITypeShape inner, Func<object?> empty, Func<object, Option<object>> lifted) {
+            (_inner, _instance, Empty, Lifted) = (inner, new(() => Of(inner).Seeded()), empty, lifted);
+            Seeded = () => Optional(empty());
+        }
+
+        public StateShape Inner => Of(_inner);
+        public Option<object> Instance => _instance.Value;
+        internal Func<object?> Empty { get; }
+        internal Func<object, Option<object>> Lifted { get; }
+    }
 
     private static readonly MultiProviderTypeCache s_shapes = new() { ValueBuilderFactory = static _ => new Shaping() };
 
@@ -43,6 +114,8 @@ public closed partial record StateShape {
     public Type Type => Source.Type;
 
     public sealed override string ToString() => Type.Name;
+
+    // --- [SHAPES]
 
     public static StateShape Of<T>() where T : notnull
         => Of(Shaping.GeneratedTypeShapeProvider.GetTypeShape<T>()
@@ -181,84 +254,6 @@ public closed partial record StateShape {
                .As()
            select whole;
 
-    // --- [CASES]
-
-    public sealed record Value(Option<Notation> Notation) : StateShape {
-        public Seq<StateMember> Members { get; internal init; }
-    }
-
-    public sealed record Choice(Seq<(string Name, string Identifier, object Item)> Items) : StateShape {
-        public bool Flags { get; init; }
-    }
-
-    public sealed record Record(Seq<StateMember> Members) : StateShape {
-        public Option<StateMember> Lead { get; internal init; }
-    }
-
-    public sealed record Cases : StateShape {
-        private readonly Seq<(string Name, ITypeShape Shape)> _variants;
-        private readonly Lazy<Seq<(string Name, StateShape Shape)>> _resolved;
-        private readonly Lazy<Seq<object>> _instances;
-        private readonly (Func<int, object, Option<object>> Marshal, Func<object, Option<(int Index, object Payload)>> Unmarshal) _marshaling;
-
-        internal Cases(Seq<(string Name, ITypeShape Shape)> variants,
-            Option<(Func<int, object, Option<object>> Marshal, Func<object, Option<(int Index, object Payload)>> Unmarshal)> marshaling = default) {
-            _variants = variants;
-            _resolved = new(() => _variants.Map(static held => (held.Name, Of(held.Shape))).Strict());
-            _instances = new(() => Variants.Choose((index, held) => held.Shape.Seeded().Bind(payload => Marshal(index, payload))).Strict());
-            _marshaling = marshaling.IfNone(() => {
-                Seq<(Type Type, int Index)> types = variants.Map(static (held, index) => (held.Shape.Type, index)).Strict();
-                return (
-                    (index, payload) => types.At(index).Filter(held => held.Type.IsInstanceOfType(payload)).Map(_ => payload),
-                    value => (types.Find(held => held.Type == value.GetType()) || types.Find(held => held.Type.IsInstanceOfType(value))).Map(held => (held.Index, value)));
-            });
-        }
-
-        public Seq<(string Name, StateShape Shape)> Variants => _resolved.Value;
-        public Seq<object> Instances => _instances.Value;
-
-        public bool HasPayloads => _variants.Exists(variant => !variant.Shape.Type.IsAssignableTo(Type));
-
-        public Option<(int Index, object Payload)> Unmarshal(object value) => _marshaling.Unmarshal(value);
-
-        public Option<object> Marshal(int index, object payload) => _marshaling.Marshal(index, payload);
-    }
-
-    public sealed record Sequence : StateShape {
-        private readonly ITypeShape _element;
-
-        internal Sequence(ITypeShape element) => _element = element;
-
-        public StateShape Element => Of(_element);
-        public bool Set { get; init; }
-    }
-
-    public sealed record Mapping : StateShape {
-        private readonly ITypeShape _index;
-        private readonly ITypeShape _element;
-
-        internal Mapping(ITypeShape index, ITypeShape element) => (_index, _element) = (index, element);
-
-        public StateShape Index => Of(_index);
-        public StateShape Element => Of(_element);
-        public required Indexed Indexed { get; init; }
-    }
-
-    public sealed record Maybe : StateShape {
-        private readonly ITypeShape _inner;
-        private readonly Lazy<Option<object>> _instance;
-
-        internal Maybe(ITypeShape inner, Func<object?> empty, Func<object, Option<object>> lifted) {
-            (_inner, _instance, Empty, Lifted) = (inner, new(() => Of(inner).Seeded()), empty, lifted);
-            Seeded = () => Optional(empty());
-        }
-
-        public StateShape Inner => Of(_inner);
-        public Option<object> Instance => _instance.Value;
-        internal Func<object?> Empty { get; }
-        internal Func<object, Option<object>> Lifted { get; }
-    }
-
     // --- [VISITOR]
 
     [GenerateShapeFor<ScaleCurve>(InferClosedTypePolymorphism = true)]
@@ -383,8 +378,6 @@ public closed partial record StateShape {
             => new Maybe(Inner, static () => Option<T>.None, static held => held is T item ? Optional<object>(Some(item)) : None) { Source = Shape };
     }
 }
-
-// --- [OPENINGS] ------------------------------------------------------------------------
 
 file sealed record Opening<TResult>(IShapeReader<TResult> Reader) : ITypeShapeFunc {
     public object Invoke<T>(ITypeShape<T> typeShape, object? state = null) => ValueTuple.Create(Bound<T>.Call(Reader));

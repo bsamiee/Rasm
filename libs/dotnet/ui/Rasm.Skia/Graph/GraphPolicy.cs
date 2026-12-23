@@ -5,7 +5,7 @@ using Rasm.Skia.Plotting;
 
 namespace Rasm.Skia.Graph;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class DuplicateEdgePolicy {

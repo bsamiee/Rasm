@@ -15,7 +15,7 @@ using Rhino.UI.Controls;
 
 namespace Rasm.RhinoCommon.UI.Views;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ViewCatalog(Seq<HostView> Rows) {
     public Option<HelpTopic> Help { get; init; }
@@ -64,8 +64,6 @@ public sealed record ViewCatalog(Seq<HostView> Rows) {
                    .Choose(args => parseGuid(args.UserData).Bind(byId.Find))
                    .Within(static panel => panel.Show(Panels.FloatPanelMode.Show), Delivery.Posted)).As()
            select unit;
-
-    // --- [REGISTRATION]
 
     internal static IO<Unit> Pages(PageDialog dialog, Option<RhinoDoc> document, ICollection<OptionsDialogPage> pages)
         => Loaded<HostView.Page>()

@@ -9,6 +9,8 @@ using Xunit;
 
 namespace Rasm.S3.Tests;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 public sealed class RefusalServer : IAsyncLifetime {
     private readonly WebApplication _host;
     private readonly ConcurrentDictionary<string, byte> _created = new(StringComparer.Ordinal);

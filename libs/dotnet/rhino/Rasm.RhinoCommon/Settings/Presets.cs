@@ -11,7 +11,7 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Settings;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ValueObject<string>(SkipIParsable = true)]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
@@ -133,8 +133,6 @@ public sealed record PresetShelf(Seq<(PresetTier Tier, Seq<Preset> Presets)> Tie
     private static HashMap<EntryKey, string> Common(ValueSet values, ValueSet captured, HashSet<EntryKey> locks) => values.Addressed(captured.Targets, locks).Intersect(captured.Entries.Keys);
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed record PresetBinding(
     Seq<PresetTier> Tiers, IO<Instant> Now, IO<ValueSet> Shown, IO<HashSet<EntryKey>> Locked, Func<ValueSet, IO<ValueDiff>> Commit) {
 
@@ -166,6 +164,8 @@ public sealed record PresetBinding(
 
     public IO<Option<Preset>> Current(PresetShelf shelf) => Selection.Map(held => shelf.Current(held.Values, held.Locks));
 
+    // --- [WRITES]
+
     public IO<ValueDiff> Apply(Preset preset) => Selection.Bind(held => Apply(preset, held.Values, held.Locks));
 
     private IO<ValueDiff> Apply(Preset preset, ValueSet captured, HashSet<EntryKey> locks)
@@ -184,8 +184,6 @@ public sealed record PresetBinding(
                Some: preset => Apply(preset, held.Values, held.Locks),
                None: static () => IO.pure(ValueDiff.Unchanged))
            select diff;
-
-    // --- [WRITES]
 
     public IO<Preset> Save(PresetName name, PresetTier.Stored tier) => Shown.Bind(static shown => IO.lift(shown.Shared())).Bind(values => Create(name, tier, values));
 

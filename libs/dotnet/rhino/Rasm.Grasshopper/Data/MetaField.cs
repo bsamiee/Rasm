@@ -8,7 +8,7 @@ using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.Grasshopper.Data;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MetaField<T>(MetaName Name) where T : notnull {
     public Option<T> Read(MetaData? meta)
@@ -67,16 +67,9 @@ public sealed record Tagged<T, TMeta>(T Value, TMeta Meta) where T : notnull whe
            select Garden.Pear(Value, additions.Length is 0 ? remaining : remaining.Merge(new MetaData(additions), MergeBehaviour.Overwrite));
 }
 
-public static class Tagged {
-    public static Fin<Tagged<T, TMeta>> Of<T, TMeta>(Pear<T> pear) where T : notnull where TMeta : notnull
-        => from fields in Fields<TMeta>.Validated
-           from decoded in fields.Traverse(row => row.Field.DecodeEntry(pear.Meta,
-                   row.Member.Shape is StateShape.Maybe { Inner: var inner } ? inner.Type : row.Member.Shape.Type)
-               .Map(value => value.Map(held => (row.Member.Key, held)))).As()
-           let byKey = toHashMap(decoded.Choose(static row => row))
-           from meta in StateShape.Of<TMeta>().Built<TMeta>(member => byKey.Find(member.Key))
-           select new Tagged<T, TMeta>(pear.Item, meta) { Kept = pear.Meta ?? MetaData.Empty };
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
+public static class Tagged {
     internal static class Fields<TMeta> where TMeta : notnull {
         internal static Seq<(StateMember Member, MetaField<object> Field)> All { get; } = StateShape.Of<TMeta>() switch {
             StateShape.Record { Members: var members } => members.Choose(static member => member.Key switch {
@@ -90,4 +83,13 @@ public static class Tagged {
 
         internal static Fin<Seq<(StateMember Member, MetaField<object> Field)>> Validated { get; } = Conversions.Unique(All, static row => row.Field.Name);
     }
+
+    public static Fin<Tagged<T, TMeta>> Of<T, TMeta>(Pear<T> pear) where T : notnull where TMeta : notnull
+        => from fields in Fields<TMeta>.Validated
+           from decoded in fields.Traverse(row => row.Field.DecodeEntry(pear.Meta,
+                   row.Member.Shape is StateShape.Maybe { Inner: var inner } ? inner.Type : row.Member.Shape.Type)
+               .Map(value => value.Map(held => (row.Member.Key, held)))).As()
+           let byKey = toHashMap(decoded.Choose(static row => row))
+           from meta in StateShape.Of<TMeta>().Built<TMeta>(member => byKey.Find(member.Key))
+           select new Tagged<T, TMeta>(pear.Item, meta) { Kept = pear.Meta ?? MetaData.Empty };
 }

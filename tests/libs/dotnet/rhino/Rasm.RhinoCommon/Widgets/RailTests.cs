@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Widgets;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class RailTests {
     private static readonly double s_close = ModelGrid.Model.Absolute;

@@ -5,6 +5,8 @@ using Xunit.v3;
 
 namespace Rasm.RhinoCommon.Host;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 [CollectionDefinition]
 public sealed class Grasshopper2PlugIn : ICollectionFixture<Grasshopper2PlugIn>, INotifyTestLifecycleAsync {
     private readonly AsyncLazy<Unit> _startup = new(StartAsync);

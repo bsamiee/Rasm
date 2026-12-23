@@ -22,7 +22,7 @@ using Rhino.DocObjects.Tables;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
 internal abstract unsafe class WidgetPeer : IDisposable {
@@ -95,22 +95,22 @@ internal sealed unsafe class WidgetPeer<TState>(
     EnvIO scope,
     Store<TState> store,
     Action<Widget, WidgetState<TState>> adopted) : WidgetPeer where TState : notnull {
-
-    // --- [STATE]
-
     private sealed record Definition(DisplayList List, Widget Authored, Seq<CameraPicture> Pictures, HashSet<DisplayImage> Images, bool Keyframed,
         object Request, Action Notify) {
         internal HashMap<Key, Point3d> Targets { get; } = List.Targets;
     }
 
-    private readonly Atom<(Option<Definition> Shown, Option<Definition> Pending, rhino_handle Handle, bool Sending)> _mount = Atom(
-        (Option<Definition>.None, Option<Definition>.None, default(rhino_handle), false));
-    private readonly Atom<Option<StyleEnvironment>> _environment = Atom(Option<StyleEnvironment>.None);
     private sealed record Sample(BoundComponents Codec, double[] Values);
+
     private sealed record Capture(ulong Hold, object Request, Option<Key> Mark, Seq<Sample> Samples, Option<StateEdit> Run, Option<ObjectType> Receivers);
+
     private sealed record GripEdit(uint Document, ObjectRevision Source, Option<TState> State, IO<Unit> Write, Seq<Sample> Samples) {
         internal Option<TransferredShell> Shell { get; set; }
     }
+
+    private readonly Atom<(Option<Definition> Shown, Option<Definition> Pending, rhino_handle Handle, bool Sending)> _mount = Atom(
+        (Option<Definition>.None, Option<Definition>.None, default(rhino_handle), false));
+    private readonly Atom<Option<StyleEnvironment>> _environment = Atom(Option<StyleEnvironment>.None);
 
     private readonly Ref<HashMap<ulong, Capture>> _captures = Ref(HashMap<ulong, Capture>());
     private readonly Ref<HashMap<ulong, GripEdit>> _gripEdits = Ref(HashMap<ulong, GripEdit>());

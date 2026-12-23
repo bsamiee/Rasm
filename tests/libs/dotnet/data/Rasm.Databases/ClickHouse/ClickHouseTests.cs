@@ -12,6 +12,8 @@ using Xunit.Sdk;
 
 namespace Rasm.Databases.Tests.ClickHouse;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 public sealed class Analytics(IMessageSink sink) : ContainerFixture<ClickHouseBuilder, ClickHouseContainer>(sink) {
     protected override ClickHouseBuilder Configure() => new ClickHouseBuilder(ContainerImages.Pinned("clickhouse")).WithTmpfsMount("/var/lib/clickhouse");
 
@@ -24,6 +26,8 @@ public sealed class Analytics(IMessageSink sink) : ContainerFixture<ClickHouseBu
         return new DbConnectionStringBuilder { ConnectionString = connection, ["Database"] = name }.ConnectionString;
     }
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics> {
     private sealed record Sample(int Id, ulong Version, long Value, Instant At);

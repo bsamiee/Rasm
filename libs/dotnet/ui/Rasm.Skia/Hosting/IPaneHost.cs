@@ -21,8 +21,6 @@ public interface IPaneHost : IDisposable {
     public IO<Unit> Dispatch(object owner, IO<Unit> actions) => actions;
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record PaneApplyRestored(IPaneHost Host, Error Cause) : Expected(Cause.Message, Cause.Code, Cause);
 
 public closed record HostSignal {

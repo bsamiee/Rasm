@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Settings;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "$kind")]
 [JsonDerivedType(typeof(Manual), "manual")]
@@ -22,9 +22,12 @@ internal abstract record Exposure {
     internal sealed record Automatic(int Bias = 0) : Exposure;
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ValueSetsTests {
+    private static readonly Gen<ValueSet> s_values =
+        Gen.Int[0, 4].Select(Gen.Int[0, 4]).Array[0, 6].Select(static pairs => new ValueSet(HashMap<EntryKey, string>().AddOrUpdateRange(
+            pairs.Select(static pair => (EntryKey.Named("owner", pair.Item1.ToString(CultureInfo.InvariantCulture)), pair.Item2.ToString(CultureInfo.InvariantCulture))))));
 
     // --- [OVERLAYS]
 
@@ -51,6 +54,20 @@ public sealed class ValueSetsTests {
                 await history.Undo.RunAsync(token);
                 Assert.Equal(cameras, await selection.RunAsync(token));
             });
+
+    [Fact]
+    public void SerializedUndoContainsOnlyFieldsThatDifferFromTheStartingValues()
+        => s_values.Select(s_values, s_values).Sample(static (start, middle, end) => {
+            ValueDiff composed = start.Diff(middle).Then(middle.Diff(end));
+            using JsonDocument undo = JsonDocument.Parse(JsonSerializer.Serialize(composed.Inverse()));
+            EntryKey[] changed = [.. start.Entries.Keys.Concat(end.Entries.Keys).Distinct().Where(key => start.Entries.Find(key) != end.Entries.Find(key))];
+
+            Assert.Collection(undo.RootElement.EnumerateArray().Select(static fields => toHashMap(fields.EnumerateObject()
+                    .SelectMany(static owner => owner.Value.EnumerateObject()
+                        .Select(field => (EntryKey.Named(owner.Name, field.Name), field.Value.GetRawText()))))),
+                before => Assert.Equal(end.Entries.Intersect(changed), before),
+                after => Assert.Equal(start.Entries.Intersect(changed), after));
+        });
 
     // --- [WRITES]
 
@@ -85,24 +102,4 @@ public sealed class ValueSetsTests {
         Assert.Equal(Seq(dim with { Gain = 4 }, bright with { Gain = 4 }), Assert.IsType<Seq<Exposure.Manual>>(refused.Subject));
         Assert.Equal(Seq(dim, bright), await cameras.RunAsync(token));
     }
-
-    // --- [DIFFERENCES]
-
-    [Fact]
-    public void SerializedUndoContainsOnlyFieldsThatDifferFromTheStartingValues()
-        => s_values.Select(s_values, s_values).Sample(static (start, middle, end) => {
-            ValueDiff composed = start.Diff(middle).Then(middle.Diff(end));
-            using JsonDocument undo = JsonDocument.Parse(JsonSerializer.Serialize(composed.Inverse()));
-            EntryKey[] changed = [.. start.Entries.Keys.Concat(end.Entries.Keys).Distinct().Where(key => start.Entries.Find(key) != end.Entries.Find(key))];
-
-            Assert.Collection(undo.RootElement.EnumerateArray().Select(static fields => toHashMap(fields.EnumerateObject()
-                    .SelectMany(static owner => owner.Value.EnumerateObject()
-                        .Select(field => (EntryKey.Named(owner.Name, field.Name), field.Value.GetRawText()))))),
-                before => Assert.Equal(end.Entries.Intersect(changed), before),
-                after => Assert.Equal(start.Entries.Intersect(changed), after));
-        });
-
-    private static readonly Gen<ValueSet> s_values =
-        Gen.Int[0, 4].Select(Gen.Int[0, 4]).Array[0, 6].Select(static pairs => new ValueSet(HashMap<EntryKey, string>().AddOrUpdateRange(
-            pairs.Select(static pair => (EntryKey.Named("owner", pair.Item1.ToString(CultureInfo.InvariantCulture)), pair.Item2.ToString(CultureInfo.InvariantCulture))))));
 }

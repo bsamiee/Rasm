@@ -20,7 +20,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.PlugIns;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ComputeEndpoint(string Path, Type Type) {
     internal static IO<Unit> Register(Seq<ComputeEndpoint> endpoints)
@@ -115,9 +115,6 @@ public sealed record DocumentSlot<T>(Guid Key) where T : notnull {
 }
 
 public sealed record PlugInDefinition {
-
-    // --- [CONTENTS]
-
     public Option<CommandPresentation> Presentation { get; init; }
     public Option<PlugInLoadTime> LoadTime { get; init; }
     public Option<LicenseDefinition> License { get; init; }
@@ -142,8 +139,6 @@ public sealed record PlugInDefinition {
     public Option<HelpTopic> Help { get; init; }
     public Option<Func<nint, IO<Unit>>> HelpWindow { get; init; }
     public Option<object> Published { get; init; }
-
-    // --- [APPLICATION]
 
     public IO<Unit> Apply(Seq<Registration> registered)
         => from valid in IO.lift(() => Fault.Unless(Frames.IsEmpty || Chunks.IsEmpty, RhinoReason.Invalid, nameof(Chunks)))

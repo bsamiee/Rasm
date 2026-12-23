@@ -14,7 +14,7 @@ using Rhino.Display;
 
 namespace Darkroom.Interface;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record ComparisonPage(Guid Session, int Index) {
     internal const int Length = 6;
@@ -48,6 +48,9 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
     internal Option<Guid> Editing { get; init; }
     internal Option<(Key Id, long Started)> Filling { get; init; }
     internal Seq<StyleVariation> SavedStyles { get; init; }
+
+    // --- [READINGS]
+
     internal Option<ViewportComparison> Back => Editing.Map(_ => this with { Editing = None, Filling = None });
 
     internal bool Stands(DarkroomState room) => room.Picture.LiveViewport == Some(ViewportId);

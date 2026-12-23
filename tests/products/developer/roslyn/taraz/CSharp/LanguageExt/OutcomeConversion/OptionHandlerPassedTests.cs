@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.OutcomeConversion;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class OptionHandlerPassedTests : CSharpRuleTest<OptionHandlerRule> {
     [Fact]
     public Task EliminatingAnIdentityHandlerPreservesWhenTheFallbackRuns()

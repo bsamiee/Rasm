@@ -4,7 +4,7 @@ using PolyType.Abstractions;
 
 namespace Rasm.Skia.Editing.Properties;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record Indexed {
     private protected Indexed() { }

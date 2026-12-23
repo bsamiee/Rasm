@@ -15,6 +15,8 @@ using Xunit;
 
 namespace Rasm.Databases.Tests.Postgres;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 public readonly record struct BookTag(Guid Id);
 public sealed record Posted(Guid Account, long Amount);
 public sealed record MemoAdded(Guid Account, string Text);
@@ -25,6 +27,8 @@ public sealed class StatementProjection : SingleStreamProjection<Statement, Guid
 
     public static Statement Apply(Posted entry, Statement statement) => statement with { Total = statement.Total + entry.Amount };
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 [Collection<PostgresFixture>]
 public sealed class TransactionTests(PostgresCluster cluster) {

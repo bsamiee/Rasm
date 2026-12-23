@@ -11,7 +11,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Controls.Fields;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Option<T>>> Pick) : View.Component where T : notnull {
     public Func<T, string> Format { get; init; } = static value => Item.Named(unit, value).Name;

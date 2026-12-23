@@ -10,14 +10,14 @@ using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Benchmarks.Passes;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public enum SortingRegime {
     HorizontalSpans,
     TailQuantiles,
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Sorting")]
 public class SortingBenchmarks : FramePassBenchmarks {

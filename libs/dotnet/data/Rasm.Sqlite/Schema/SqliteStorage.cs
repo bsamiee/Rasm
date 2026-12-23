@@ -10,7 +10,7 @@ using Rasm.Storage.Records;
 
 namespace Rasm.Sqlite.Schema;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum StrictType {
     Int,
@@ -21,10 +21,9 @@ internal enum StrictType {
     Any,
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class SqliteStorage {
-
-    // --- [CONVERSIONS]
-
     private static readonly Seq<(Type Member, StrictType Type, Func<MappingSchema, MappingSchema> Registered)> s_columns = [
         .. Native(StrictType.Integer, typeof(bool), typeof(sbyte), typeof(byte), typeof(short), typeof(ushort), typeof(int), typeof(uint), typeof(long)),
         .. Native(StrictType.Real, typeof(float), typeof(double)),
@@ -95,13 +94,9 @@ internal static class SqliteStorage {
         };
     }
 
-    // --- [STATEMENTS]
-
     extension(DataConnection db) {
         internal IO<Unit> Executed(string sql) => IO.liftAsync(env => db.ExecuteAsync(sql, env.Token)).Map(static _ => unit);
     }
-
-    // --- [LITERALS]
 
     extension(string text) {
         internal string IdentifierKey()

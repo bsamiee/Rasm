@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Units;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class TolerancesTests {
     public static TheoryData<double, double, double> RejectedToleranceLimits

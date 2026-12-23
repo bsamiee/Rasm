@@ -10,13 +10,10 @@ using SkiaSharp;
 
 namespace Rasm.Eto.Accessibility;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 [SupportedOSPlatform("windows")]
 internal static class WpfAccessibility {
-
-    // --- [PROVIDER]
-
     internal static Option<(Func<SKRect, AccessibilityTree, Seq<AccessibilityNotice>, HashMap<Key, Control>, Unit> PublishAccessibility, Action Released)> Provided(
         PixelLayout layout, Func<InputEvent, bool> sent, Func<Unit> focused, Func<Option<TextSession>> entering)
         => layout.ControlObject is System.Windows.Controls.Panel hosted ? Some(hosted)
@@ -33,8 +30,6 @@ internal static class WpfAccessibility {
             : None;
 
     internal static string RequiredText(string? value) => value ?? "";
-
-    // --- [SURFACE]
 
     internal sealed class Surface(Func<InputEvent, bool> sent, Func<Unit> focused, Func<Option<TextSession>> entering) : FrameworkElement {
         private AccessibilityPeers<WpfElementPeer> _elements = AccessibilityPeers<WpfElementPeer>.Empty;
@@ -134,8 +129,6 @@ internal static class WpfAccessibility {
                 false => unit,
             };
     }
-
-    // --- [PEERS]
 
     private sealed class SurfacePeer : FrameworkElementAutomationPeer {
         private readonly Surface _surface;

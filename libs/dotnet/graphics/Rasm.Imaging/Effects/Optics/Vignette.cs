@@ -12,6 +12,8 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects.Optics;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public closed record Vignette : IEffect<Vignette> {
     public sealed record Natural : Vignette, IDomains<Natural> {
         public static Seq<DomainRule<Natural>> Domains { get; } = [

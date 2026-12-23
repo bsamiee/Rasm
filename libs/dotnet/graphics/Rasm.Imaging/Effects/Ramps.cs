@@ -5,6 +5,8 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public static class Ramps {
     internal static Unicolour Clear { get; } = new(ColourSpace.Rgb, 0d, 0d, 0d, 0d);
 

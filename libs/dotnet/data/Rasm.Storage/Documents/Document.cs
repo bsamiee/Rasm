@@ -4,6 +4,8 @@ using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage.Documents;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public closed record Envelope<T, TRaw> {
     public sealed record Decoded(T Value) : Envelope<T, TRaw>;
 
@@ -69,6 +71,8 @@ public readonly record struct SchemaRange(Option<int> Minimum = default, Option<
 }
 
 public sealed record DocumentSet<T>(string Name, StoreCodec<T> Codec, SchemaRange Schema = default, Option<int> WriteVersion = default) {
+    private sealed record Proposal(T Value, Precondition Condition, Option<int> Version);
+
     public Operation<DocumentEntry<T>> Read(string key)
         => Schema.Valid.Reading((target, _) => target.GetDocument(Name, key).Map(plan => plan.Map(found =>
             found.Match(Some: Interpret, None: () => new DocumentEntry<T>.Missing(key)))));
@@ -134,9 +138,9 @@ public sealed record DocumentSet<T>(string Name, StoreCodec<T> Codec, SchemaRang
 
     private Either<UpdateOutcome<T>, Proposal> Candidate(T value, Precondition when, Option<int> version)
         => new Proposal(value, when, WriteVersion || version);
-
-    private sealed record Proposal(T Value, Precondition Condition, Option<int> Version);
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static partial class Document {
     public static Fin<Envelope<T, TRaw>> Decode<T, TRaw>(TRaw raw, Func<TRaw, Fin<T>> decode, Option<int> version, Option<int> maximum, Option<int> minimum = default) {
@@ -163,4 +167,3 @@ public static partial class Document {
     public static Operation<Seq<Stored<EncodedBytes>>> ListValues(string collection, Option<Page> page = default)
         => Page.Listed(page, (target, stated) => target.ListDocumentValues(collection, stated));
 }
-

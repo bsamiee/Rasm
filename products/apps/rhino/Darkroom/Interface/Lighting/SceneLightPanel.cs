@@ -22,6 +22,8 @@ using Wacton.Unicolour;
 
 namespace Darkroom.Interface.Lighting;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record SceneLightPanel(DarkroomState Room, Form<DarkroomState> Editor) {
     private static readonly Seq<LightStyle> s_styles = [
         LightStyle.WorldPoint, LightStyle.WorldSpot, LightStyle.WorldRectangular, LightStyle.WorldLinear, LightStyle.WorldDirectional,

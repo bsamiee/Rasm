@@ -4,7 +4,7 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Modeling.Deformation;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union ControlChange(Point3d, Vector3d, Transform, double, ControlPoint, (double U, double V, double N)) {
     public Fin<ControlPoint> Applied(ControlPoint source, Option<(Vector3d U, Vector3d V, Vector3d N)> directions = default) {

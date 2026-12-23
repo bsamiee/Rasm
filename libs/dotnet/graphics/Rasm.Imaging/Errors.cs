@@ -1,6 +1,6 @@
 namespace Rasm.Imaging;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class ImagingReason : IFaultReason {

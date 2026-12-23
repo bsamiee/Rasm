@@ -13,6 +13,8 @@ using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.Grasshopper.Documents;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public closed record WireEdit {
     public sealed record Between(WireEnds Endpoints, Func<IParameter, IParameter, WireEdit> Edit) : WireEdit;
 

@@ -11,6 +11,8 @@ using UnitsNet;
 
 namespace Rasm.Imaging.Effects.Video;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record Glitch(
     [property: Description("Spacing, size, and probability of damaged blocks")] Scatter Blocks,
     [property: Description("Block width divided by height")] Factor Aspect,
@@ -41,19 +43,6 @@ public sealed record Glitch(
         BlockShift = ShortSideLength.Create(0.02f),
     };
 
-    public static EffectLook<Glitch> Corruption
-        => new("Corruption", Default with {
-            BlockShift = ShortSideLength.Create(0.008f),
-            ChromaCorruption = 0.6f,
-        }) { Motions = [new Motion(Property.Of(static (Glitch state) => state.Blocks.Density.Value).Key, MotionCurve.Bursts.Default)] };
-
-    public static EffectLook<Glitch> BlockGlitch
-        => new("Block Glitch", Default with {
-            Aspect = Factor.Clamped(6f),
-            BlockShift = ShortSideLength.Create(0.1f),
-            Split = ShortSideLength.Create(0.06f),
-        }) { Motions = Corruption.Motions.Add(new Motion(Property.Of(static (Glitch state) => state.Split).Key, MotionCurve.Bursts.Default)) };
-
     [Description("Farthest a moved block travels across")]
     public Option<ShortSideLength> BlockShift { get; init; }
 
@@ -77,6 +66,19 @@ public sealed record Glitch(
 
     public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.Create(NodaTime.Duration.FromSeconds(1d / 12d)) };
 
+    public static EffectLook<Glitch> Corruption
+        => new("Corruption", Default with {
+            BlockShift = ShortSideLength.Create(0.008f),
+            ChromaCorruption = 0.6f,
+        }) { Motions = [new Motion(Property.Of(static (Glitch state) => state.Blocks.Density.Value).Key, MotionCurve.Bursts.Default)] };
+
+    public static EffectLook<Glitch> BlockGlitch
+        => new("Block Glitch", Default with {
+            Aspect = Factor.Clamped(6f),
+            BlockShift = ShortSideLength.Create(0.1f),
+            Split = ShortSideLength.Create(0.06f),
+        }) { Motions = Corruption.Motions.Add(new Motion(Property.Of(static (Glitch state) => state.Split).Key, MotionCurve.Bursts.Default)) };
+
     private bool Moves => (!Blocks.IsEmpty && (BlockShift.IsSome || BlockLift.IsSome)) || Tear.IsSome;
     private bool Corrupts => !Blocks.IsEmpty && CorruptionStops is not 0f && (LumaCorruption is not 0f || ChromaCorruption is not 0f);
 
@@ -85,8 +87,6 @@ public sealed record Glitch(
         (false, false, true) when SplitJitter is 0f => Blocks.Needs,
         _ => Blocks.Timed(Clock) + Clock.Needs,
     };
-
-    // --- [PIPELINE]
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => !Moves && !Corrupts && Split <= 0f ? Option<EffectResult>.None

@@ -5,6 +5,8 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.Projections;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 public sealed partial class IntermediateValueRule {
     private static AnalyzerAction.MemberReference? Sequences(CompilationStart host) {
         if (host.Members("M:Microsoft.IO.RecyclableMemoryStream.GetBuffer") is not { IsEmpty: false } buffers

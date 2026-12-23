@@ -4,6 +4,8 @@ using Rhino.DocObjects;
 
 namespace Taraz.Templates;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class InstanceDefinitionTemplates {
     [Rule("TRH0203")]
     internal static Template[] DefinitionInUse() => [

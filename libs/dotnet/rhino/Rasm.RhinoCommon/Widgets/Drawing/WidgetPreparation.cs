@@ -4,6 +4,8 @@ using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Widgets.Drawing;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed class WidgetPreparation : IDisposable {
     private closed record Request {
         internal sealed record Sample((Type Type, object Identity) Key) : Request;
@@ -30,12 +32,6 @@ internal sealed class WidgetPreparation : IDisposable {
     internal IO<Unit> Sweep
         => _cache.Exchange(static cache => cache with { Retired = [] })
             .Bind(cache => IO.lift(() => Dispose(cache.Retired, Geometry(cache.Entries)))).OnMainThread;
-
-    public void Dispose() {
-        Cache prior = atomic(() => (Held: _cache.Value, Closed: _cache.Swap(static _ => new Cache { Closed = true })).Held);
-        Retire(Workers(prior.Entries));
-        Dispose(Geometry(prior.Entries) + prior.Retired);
-    }
 
     internal IO<Widget> Prepare(Widget widget, Tolerances tolerances, IO<Unit> refreshed)
         => from cached in IO.lift(() => _cache.Value.Entries)
@@ -123,4 +119,10 @@ internal sealed class WidgetPreparation : IDisposable {
 
     private static void Dispose(Seq<GeometryBase> retired, Seq<GeometryBase> retained = default)
         => (retired.IsEmpty ? [] : toSeq(retired.Except<GeometryBase>(retained, System.Collections.Generic.ReferenceEqualityComparer.Instance))).Iter(static shape => shape.Dispose());
+
+    public void Dispose() {
+        Cache prior = atomic(() => (Held: _cache.Value, Closed: _cache.Swap(static _ => new Cache { Closed = true })).Held);
+        Retire(Workers(prior.Entries));
+        Dispose(Geometry(prior.Entries) + prior.Retired);
+    }
 }

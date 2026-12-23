@@ -16,8 +16,6 @@ public interface IFault {
     public Option<int> Index { get; }
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
 public sealed record Fault<TReason>(object? Subject, Option<TReason> Reason, Option<int> Index = default, Option<Error> Inner = default)
     : Expected("", 0, Inner),
     IValidationError<Fault<TReason>>,

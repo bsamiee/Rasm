@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.ThrowingForm;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class BypassedFactoryTests : CSharpRuleTest<BypassedFactoryRule> {
     [Fact]
     public Task RequiresAFactoryThatTestsWhatTheConstructorTakes()

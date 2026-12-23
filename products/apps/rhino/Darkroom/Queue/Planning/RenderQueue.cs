@@ -22,10 +22,9 @@ using Rhino.DocObjects;
 
 namespace Darkroom.Queue.Planning;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Output) {
-
-    // --- [STATE]
-
     private static readonly DictionaryCodec<RenderQueue> s_codec = DictionaryCodec.Json<RenderQueue>(nameof(RenderQueue), 1);
     private static readonly Seq<NamedTable> s_named = [NamedViews.Table, Snapshots.Table];
 
@@ -46,6 +45,8 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
             + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Create += handler, static handler => RhinoView.Create -= handler)
             + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler))
             .Choose(static args => Conversions.Serial(args.View.Document));
+
+    // --- [DOCUMENTS]
 
     public static StateSource<RenderQueue> Of(RhinoDoc doc)
         => new(

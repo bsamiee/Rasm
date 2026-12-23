@@ -14,7 +14,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Controls.Fields;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
     public ControlForm Form { get; init; } = ControlForm.Bar;
@@ -37,8 +37,6 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
     private static readonly StyleSheet s_span = Inked(StyleRole.Span, new ColorValue.Hue(PaletteHue.Mark));
 
     private static StyleSheet Inked(StyleRole role, ColorValue color) => new([(role, new ViewStyle { Fills = Seq<Material>(new Material.Solid(color)) })]);
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context)
         => Numbers<T>.Derived.Match(
@@ -151,8 +149,6 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
         };
     }
 
-    // --- [EDITS]
-
     private IO<Unit> Shifted(NumericField<T> field, EditPhase phase, int sign)
         => Value.Edited(new Edit<T>(phase, current => {
             Seq<double> shown = field.Numbers.Read(current).Strict();
@@ -175,8 +171,6 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
                     : Fault.Of(SkiaReason.Range, (from, to));
             }
         }));
-
-    // --- [PLACES]
 
     private Option<View> Spanned(Scale scale, Seq<double> shown)
         => Reach.Of([.. (shown.Count is 1 ? shown.Add(Neutral.IfNone(scale.Origin)) : shown).Map(held => (float)scale.Share(held))]).Range

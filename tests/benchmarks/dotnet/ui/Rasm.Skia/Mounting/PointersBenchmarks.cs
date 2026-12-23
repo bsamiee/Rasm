@@ -8,14 +8,14 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Benchmarks.Mounting;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public enum PointerMotion {
     Hover = 0,
     Scroll = 1,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory(nameof(Mounting), nameof(Input))]
 public class PointersBenchmarks : IDisposable {

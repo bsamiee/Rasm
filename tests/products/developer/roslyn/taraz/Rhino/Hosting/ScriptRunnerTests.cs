@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Hosting;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ScriptRunnerTests : CodeFixVerifier<CallReachabilityRule, RhinoCodeFix, CSharpCodeFixTest<CallReachabilityRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task TheConcreteCommandThatDropsTheInheritedStyleOwnsTheFinding()

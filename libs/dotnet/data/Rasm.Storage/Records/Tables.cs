@@ -31,8 +31,6 @@ public enum WriteMode {
     BulkCopy,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record RowSort<T>(ColumnRef<T> Column, SortOrder Order, NullOrder Nulls = NullOrder.Last) where T : class;
 
 public sealed record RowCursor<T>(Seq<(ColumnRef<T> Column, Option<FilterValue> Value)> Values) where T : class;

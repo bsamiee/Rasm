@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Rasm.Skia.Tests.Media;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ColorValueTests {
     [Fact]

@@ -31,17 +31,40 @@ using static Rasm.Skia.Tests.Rendering.RasterFixture;
 
 namespace Rasm.Skia.Tests.Controls;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ControlsTests(RasterFixture ui) {
+    [DefaultProperty(nameof(Value))]
+    internal sealed record Strength([property: System.ComponentModel.DataAnnotations.Range(-10d, 10d)] double Value,
+        [property: System.ComponentModel.DataAnnotations.Range(-1d, 1d)] float Least, Option<Key> Follows);
 
-    // --- [VIEWS]
+    internal sealed record Weighted(Strength Amount);
+
+    private sealed record TableRow(Key Key, string Name, string Group);
+
+    private sealed record TreeItem(string Name, Seq<TreeItem> Children);
+
+    private sealed record ClipItem(string Id, Cue Cue);
+
+    internal sealed record Tagged(string Name, [property: System.ComponentModel.DataAnnotations.Key] string Code);
+
+    internal sealed record Catalogued(Seq<Tagged> Rows) {
+        public Seq<Key> Chosen { get; init; }
+    }
+
+    internal sealed record Extent(double X, double Y, double Z);
+
+    internal sealed record Scaled(Extent Scale);
+
+    internal sealed record Exposed(double Exposure, string Note, string Opacity);
+
+    internal sealed record Switched(bool On);
+
+    private static readonly Key s_current = new Key.Named("current");
 
     private static bool Shows(AccessibilityNode node, Key key)
         => node.Key is Key.Path { Segments: var path }
             && path.Last == Some(key) && !path.Init.Exists(segment => segment == key);
-
-    private static readonly Key s_current = new Key.Named("current");
 
     private static Seq<View> Flattened(View root, Context context)
         => root.Cons((root switch {
@@ -343,6 +366,22 @@ public sealed class ControlsTests(RasterFixture ui) {
         Assert.Equal(mark, simultaneousLeft[1]);
     }
 
+    [Fact]
+    public void AnUnnamedReadOnlyTimelineSharesTheStripScrollWithoutAddingAVerticalScroller() {
+        Context context = ui.Context;
+        Seq<Key> strip = [new Key.Ordinal(1u), new Key.Ordinal(2u)];
+        Timeline<ClipItem> timeline = Timeline.ReadOnly(new Key.Named("track"), "Lane", PlotPlane.Track.Unit(PhysicalAxis.Horizontal),
+            Seq(new ClipItem("beat", new Cue.Point(0.5f))), static item => new Key.Named(item.Id), static item => item.Cue) with {
+            Follows = Some(strip),
+            Ends = Some(("Start", "End")),
+        };
+        Seq<View> views = Flattened(timeline, context);
+        View.Scroll scroll = Assert.Single(views.OfType<View.Scroll>());
+        Assert.Equal(PhysicalAxis.Horizontal, scroll.Axis);
+        Assert.Equal(Some(strip), scroll.Follows);
+        Assert.Equal(["Start", "End"], Texts(views).Filter(static label => label is "Start" or "End"), StringComparer.Ordinal);
+    }
+
     // --- [GRAPH]
 
     [Fact]
@@ -450,7 +489,18 @@ public sealed class ControlsTests(RasterFixture ui) {
         Assert.Equal(destinations.Select(static destination => new Uri(destination)), followed.Value);
     }
 
-    // --- [MEASUREMENT]
+    [Theory]
+    [InlineData(1d, "1 sheet for Ada")]
+    [InlineData(3d, "3 sheets for Ada")]
+    public void AParentCultureTranslationReordersNamedArgumentsAroundAPlural(double count, string expected) {
+        Messages messages = new(static (culture, _) => culture.Equals(CultureInfo.GetCultureInfo("en"))
+            ? Some("{count, plural, one {# sheet} other {# sheets}} for {owner}")
+            : None);
+
+        Assert.Equal(expected, messages.Write(CultureInfo.GetCultureInfo("en-GB"), "{owner} has {count}", ("owner", "Ada"), (nameof(count), count)));
+    }
+
+    // --- [QUANTITIES]
 
     [Theory]
     [InlineData(1, 0)]
@@ -465,8 +515,6 @@ public sealed class ControlsTests(RasterFixture ui) {
 
         Assert.Equal(edges, Flattened(viewer, ui.Context).OfType<View.Mark>().Count(static mark => mark.Figure is Figure.Label));
     }
-
-    // --- [QUANTITIES]
 
     [Fact]
     public void AZeroSweepLeavesTheDialValueAloneWhenDragged() {
@@ -910,33 +958,6 @@ public sealed class ControlsTests(RasterFixture ui) {
     }
 
     [Fact]
-    public void AnUnnamedReadOnlyTimelineSharesTheStripScrollWithoutAddingAVerticalScroller() {
-        Context context = ui.Context;
-        Seq<Key> strip = [new Key.Ordinal(1u), new Key.Ordinal(2u)];
-        Timeline<ClipItem> timeline = Timeline.ReadOnly(new Key.Named("track"), "Lane", PlotPlane.Track.Unit(PhysicalAxis.Horizontal),
-            Seq(new ClipItem("beat", new Cue.Point(0.5f))), static item => new Key.Named(item.Id), static item => item.Cue) with {
-            Follows = Some(strip),
-            Ends = Some(("Start", "End")),
-        };
-        Seq<View> views = Flattened(timeline, context);
-        View.Scroll scroll = Assert.Single(views.OfType<View.Scroll>());
-        Assert.Equal(PhysicalAxis.Horizontal, scroll.Axis);
-        Assert.Equal(Some(strip), scroll.Follows);
-        Assert.Equal(["Start", "End"], Texts(views).Filter(static label => label is "Start" or "End"), StringComparer.Ordinal);
-    }
-
-    [Theory]
-    [InlineData(1d, "1 sheet for Ada")]
-    [InlineData(3d, "3 sheets for Ada")]
-    public void AParentCultureTranslationReordersNamedArgumentsAroundAPlural(double count, string expected) {
-        Messages messages = new(static (culture, _) => culture.Equals(CultureInfo.GetCultureInfo("en"))
-            ? Some("{count, plural, one {# sheet} other {# sheets}} for {owner}")
-            : None);
-
-        Assert.Equal(expected, messages.Write(CultureInfo.GetCultureInfo("en-GB"), "{owner} has {count}", ("owner", "Ada"), (nameof(count), count)));
-    }
-
-    [Fact]
     public void AWeightedStripSharesSpaceByPositiveWeightAndExcludesANegativeWeight() {
         Catalogued state = new([new Tagged("First", "a"), new Tagged("Omitted", "b"), new Tagged("Last", "c")]);
         Items<Catalogued, Tagged> items = new(Property.Of(static (Catalogued row) => row.Rows)) {
@@ -1144,32 +1165,4 @@ public sealed class ControlsTests(RasterFixture ui) {
 
         Assert.Equal(Some((-8d, -2d)), bar.Value.Value);
     }
-
-    // --- [MODELS]
-
-    [DefaultProperty(nameof(Value))]
-    internal sealed record Strength([property: System.ComponentModel.DataAnnotations.Range(-10d, 10d)] double Value,
-        [property: System.ComponentModel.DataAnnotations.Range(-1d, 1d)] float Least, Option<Key> Follows);
-
-    internal sealed record Weighted(Strength Amount);
-
-    private sealed record TableRow(Key Key, string Name, string Group);
-
-    private sealed record TreeItem(string Name, Seq<TreeItem> Children);
-
-    private sealed record ClipItem(string Id, Cue Cue);
-
-    internal sealed record Tagged(string Name, [property: System.ComponentModel.DataAnnotations.Key] string Code);
-
-    internal sealed record Catalogued(Seq<Tagged> Rows) {
-        public Seq<Key> Chosen { get; init; }
-    }
-
-    internal sealed record Extent(double X, double Y, double Z);
-
-    internal sealed record Scaled(Extent Scale);
-
-    internal sealed record Exposed(double Exposure, string Note, string Opacity);
-
-    internal sealed record Switched(bool On);
 }

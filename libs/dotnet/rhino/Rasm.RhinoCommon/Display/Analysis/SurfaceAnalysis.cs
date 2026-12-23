@@ -5,7 +5,7 @@ using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Display.Analysis;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record SurfaceAnalysis {
     public sealed record Zebra(ZebraAnalysisSettingsState Settings) : SurfaceAnalysis;
@@ -13,8 +13,6 @@ public closed record SurfaceAnalysis {
     public sealed record DraftAngle(DraftAngleAnalysisSettingsState Settings) : SurfaceAnalysis;
     public sealed record EnvironmentMap(EmapAnalysisSettingsState Settings) : SurfaceAnalysis;
     public sealed record IsoContours(IsoDrawEffect Effect) : SurfaceAnalysis;
-
-    // --- [PREVIEWS]
 
     internal IO<T> Preview<T>(
         Func<EmapAnalysisSettingsState, IO<T>> environment, Func<IsoDrawEffect, IO<T>> contours,

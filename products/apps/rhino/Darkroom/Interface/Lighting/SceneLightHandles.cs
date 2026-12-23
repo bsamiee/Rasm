@@ -18,6 +18,8 @@ using Wacton.Unicolour;
 
 namespace Darkroom.Interface.Lighting;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record SceneLightHandles(WidgetState<DarkroomState> State, LightState Lamp, Plane View) {
     internal static Widget Of(WidgetState<DarkroomState> state)
         => (from lamp in SceneLighting.Focused(state.Value)

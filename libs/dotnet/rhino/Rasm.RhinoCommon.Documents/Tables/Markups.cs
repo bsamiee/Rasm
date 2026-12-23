@@ -9,22 +9,19 @@ using Rhino.DocObjects.Tables;
 
 namespace Rasm.RhinoCommon.Documents.Tables;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MarkupRevision(
     string CreatedBy, string ModifiedBy, int Revision, Option<NodaTime.LocalDateTime> Created, Option<NodaTime.LocalDateTime> Modified);
 
 public sealed record MarkupEraser(int Index, Transform Transform);
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class Markups : Table<Markup> {
-
-    // --- [ROWS]
-
     private Markups() { }
 
     public static Markups Table { get; } = new();
+
+    // --- [ROWS]
 
     protected override RhinoDocCommonTable<Markup> Host(RhinoDoc doc) => doc.Markups;
 

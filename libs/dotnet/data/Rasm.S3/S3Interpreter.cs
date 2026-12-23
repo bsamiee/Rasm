@@ -9,26 +9,55 @@ using Rasm.Traversals;
 
 namespace Rasm.S3;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-internal static class WriteConditions {
-    internal static Option<Precondition> Absent { get; } = Some<Precondition>(new Precondition.Absent());
-
-    extension(Option<Precondition> when) {
-        internal string? IfMatch => when.Bind(static held => held is Precondition.Matching { Revision: var revision } ? Some(revision.To()) : None).ValueUnsafe();
-
-        internal string? IfNoneMatch => when.Exists(static held => held is Precondition.Absent) ? "*" : null;
-
-        internal StorageReason Refusal => when.Map(static held => held is Precondition.Absent ? StorageReason.Taken : StorageReason.Conflict).IfNone(StorageReason.PreconditionFailed);
-
-        internal Fin<Option<Precondition>> Stated
-            => Fault.Unless(when.ForAll(static held => held is Precondition.Absent or Precondition.Matching), StorageReason.Unsupported,
-                (Engine: typeof(S3Address), When: when)).Map(_ => when);
-    }
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class S3Interpreter(IO<Instant> now, Bucket objects, S3StageBackend staging, Option<S3Interpreter.DeleteBatch> batch = default)
     : StoreInterpreter(now) {
+    internal sealed class DeleteBatch(Bucket objects) {
+        private sealed record Slot(string Key, Option<Precondition> When) {
+            internal Atom<Option<Fin<bool>>> Result { get; } = Atom(Option<Fin<bool>>.None);
+        }
+
+        private readonly Atom<Seq<Slot>> _slots = Atom(Seq<Slot>());
+
+        internal IO<IO<bool>> Enqueue(string key, Option<Precondition> condition)
+            => from slot in IO.lift(() => new Slot(key, condition))
+               from staged in _slots.SwapIO(held => held.Add(slot))
+               select IO.lift(() => slot.Result.Value.ToFin(Fault.Of(StorageReason.Unreadable, key)).Bind(identity));
+
+        internal IO<Unit> Flush(Option<string> key = default)
+            => IO.lift(() => _slots.Value).Bind(slots => slots.IsEmpty || !key.ForAll(name => slots.Exists(slot => string.Equals(slot.Key, name, StringComparison.Ordinal)))
+                ? IO.pure(unit)
+                : from cleared in _slots.SwapIO(static _ => Seq<Slot>())
+                  from settled in Rounds(slots).FoldM(HashMap<string, Error>(), Execute)
+                  let failures = slots.Choose(static slot => slot.Result.Value.Bind(static result => result.Match(_ => Option<Error>.None, Some))).Strict()
+                  let receipts = slots.Choose(static slot => slot.Result.Value.Bind(result => result.Match(
+                      deleted => deleted ? Some(slot.Key) : None, static _ => Option<string>.None))).Strict()
+                  from result in failures.IsEmpty ? IO.pure(unit) : IO.fail<Unit>(receipts.IsEmpty
+                      ? Error.Many(failures)
+                      : new StorageFailure(WriteDisposition.Partial, receipts, Error.Many(failures)))
+                  select result);
+
+        private IO<HashMap<string, Error>> Execute(HashMap<string, Error> blocked, Seq<Slot> round)
+            => from skipped in round.Choose(slot => blocked.Find(slot.Key).Map(cause => (Slot: slot, Cause: cause)))
+                   .IterM(row => row.Slot.Result.SwapIO(_ => Some(Fin.Fail<bool>(new StorageFailure(WriteDisposition.NotStarted, row.Slot.Key, row.Cause))))
+                       .Map(static _ => unit))
+               let ready = round.Filter(slot => !blocked.ContainsKey(slot.Key))
+               from sent in objects.Bounded(toSeq(ready.Chunk(Bucket.DeleteLimit)).Strict(), items =>
+                   objects.DeleteRound(toSeq(items.Select(static slot => (slot.Key, slot.When))).Strict())
+                       .Bind(rows => toSeq(items.Zip(rows)).IterM(static row => row.First.Result.SwapIO(_ => Some(row.Second)).Map(static _ => unit))))
+               select blocked.AddOrUpdateRange(ready.Choose(static slot => slot.Result.Value.Bind(result => result.Match(
+                   _ => Option<(string, Error)>.None, error => StorageFailure.CanReplay(error) ? None : Some((slot.Key, error))))));
+
+        private static Seq<Seq<Slot>> Rounds(Seq<Slot> slots)
+            => toSeq(slots.AsEnumerable().Index()
+                .GroupBy(static row => row.Item.Key, StringComparer.Ordinal)
+                .SelectMany(static key => key.Select(static (row, round) => (row.Index, row.Item, Round: round)))
+                .GroupBy(static row => row.Round)
+                .OrderBy(static round => round.Key)
+                .Select(static round => toSeq(round.OrderBy(static row => row.Index).Select(static row => row.Item)).Strict()));
+    }
+
     protected override StageBackend Staging => staging;
 
     internal Bucket Objects => objects;
@@ -90,49 +119,22 @@ internal sealed class S3Interpreter(IO<Instant> now, Bucket objects, S3StageBack
                 StorageReason.Invalid, (key, verb, expiry)))
             .Apply((valid, _) => Execution.Direct(Now.Bind(at => objects.Sign(valid, verb, at + expiry, configure))))
             .As();
+}
 
-    internal sealed class DeleteBatch(Bucket objects) {
-        private sealed record Slot(string Key, Option<Precondition> When) {
-            internal Atom<Option<Fin<bool>>> Result { get; } = Atom(Option<Fin<bool>>.None);
-        }
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-        private readonly Atom<Seq<Slot>> _slots = Atom(Seq<Slot>());
+internal static class WriteConditions {
+    internal static Option<Precondition> Absent { get; } = Some<Precondition>(new Precondition.Absent());
 
-        internal IO<IO<bool>> Enqueue(string key, Option<Precondition> condition)
-            => from slot in IO.lift(() => new Slot(key, condition))
-               from staged in _slots.SwapIO(held => held.Add(slot))
-               select IO.lift(() => slot.Result.Value.ToFin(Fault.Of(StorageReason.Unreadable, key)).Bind(identity));
+    extension(Option<Precondition> when) {
+        internal string? IfMatch => when.Bind(static held => held is Precondition.Matching { Revision: var revision } ? Some(revision.To()) : None).ValueUnsafe();
 
-        internal IO<Unit> Flush(Option<string> key = default)
-            => IO.lift(() => _slots.Value).Bind(slots => slots.IsEmpty || !key.ForAll(name => slots.Exists(slot => string.Equals(slot.Key, name, StringComparison.Ordinal)))
-                ? IO.pure(unit)
-                : from cleared in _slots.SwapIO(static _ => Seq<Slot>())
-                  from settled in Rounds(slots).FoldM(HashMap<string, Error>(), Execute)
-                  let failures = slots.Choose(static slot => slot.Result.Value.Bind(static result => result.Match(_ => Option<Error>.None, Some))).Strict()
-                  let receipts = slots.Choose(static slot => slot.Result.Value.Bind(result => result.Match(
-                      deleted => deleted ? Some(slot.Key) : None, static _ => Option<string>.None))).Strict()
-                  from result in failures.IsEmpty ? IO.pure(unit) : IO.fail<Unit>(receipts.IsEmpty
-                      ? Error.Many(failures)
-                      : new StorageFailure(WriteDisposition.Partial, receipts, Error.Many(failures)))
-                  select result);
+        internal string? IfNoneMatch => when.Exists(static held => held is Precondition.Absent) ? "*" : null;
 
-        private IO<HashMap<string, Error>> Execute(HashMap<string, Error> blocked, Seq<Slot> round)
-            => from skipped in round.Choose(slot => blocked.Find(slot.Key).Map(cause => (Slot: slot, Cause: cause)))
-                   .IterM(row => row.Slot.Result.SwapIO(_ => Some(Fin.Fail<bool>(new StorageFailure(WriteDisposition.NotStarted, row.Slot.Key, row.Cause))))
-                       .Map(static _ => unit))
-               let ready = round.Filter(slot => !blocked.ContainsKey(slot.Key))
-               from sent in objects.Bounded(toSeq(ready.Chunk(Bucket.DeleteLimit)).Strict(), items =>
-                   objects.DeleteRound(toSeq(items.Select(static slot => (slot.Key, slot.When))).Strict())
-                       .Bind(rows => toSeq(items.Zip(rows)).IterM(static row => row.First.Result.SwapIO(_ => Some(row.Second)).Map(static _ => unit))))
-               select blocked.AddOrUpdateRange(ready.Choose(static slot => slot.Result.Value.Bind(result => result.Match(
-                   _ => Option<(string, Error)>.None, error => StorageFailure.CanReplay(error) ? None : Some((slot.Key, error))))));
+        internal StorageReason Refusal => when.Map(static held => held is Precondition.Absent ? StorageReason.Taken : StorageReason.Conflict).IfNone(StorageReason.PreconditionFailed);
 
-        private static Seq<Seq<Slot>> Rounds(Seq<Slot> slots)
-            => toSeq(slots.AsEnumerable().Index()
-                .GroupBy(static row => row.Item.Key, StringComparer.Ordinal)
-                .SelectMany(static key => key.Select(static (row, round) => (row.Index, row.Item, Round: round)))
-                .GroupBy(static row => row.Round)
-                .OrderBy(static round => round.Key)
-                .Select(static round => toSeq(round.OrderBy(static row => row.Index).Select(static row => row.Item)).Strict()));
+        internal Fin<Option<Precondition>> Stated
+            => Fault.Unless(when.ForAll(static held => held is Precondition.Absent or Precondition.Matching), StorageReason.Unsupported,
+                (Engine: typeof(S3Address), When: when)).Map(_ => when);
     }
 }

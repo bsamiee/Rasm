@@ -5,7 +5,7 @@ using Rasm.RhinoCommon.Modeling.Meshes;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks.Meshes;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Meshes")]
 public class MeshFieldBenchmarks {

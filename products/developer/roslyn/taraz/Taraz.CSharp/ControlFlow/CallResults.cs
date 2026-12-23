@@ -30,7 +30,7 @@ file static class DroppedCalls {
         };
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class DroppedOutcomeRule() : CompilationStartAnalyzer(Descriptors.DroppedOutcome) {
@@ -106,8 +106,6 @@ public sealed class DroppedStructEditRule() : CompilationStartAnalyzer(Descripto
             ILocalReferenceOperation { Local: { IsForEach: true, RefKind: RefKind.None } or { RefKind: RefKind.RefReadOnly } } => true,
             _ => false,
         };
-
-    // --- [TABLES]
 
     private sealed class ReceiverEdits(CompilationStart host) {
         private readonly ImmutableHashSet<ISymbol> _declaredEdits = [

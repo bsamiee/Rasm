@@ -12,7 +12,20 @@ using Xunit;
 
 namespace Darkroom.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class NoticeTests {
+    private sealed class Recipient : HttpMessageHandler {
+        public ConcurrentQueue<(HttpMethod Method, string? Target, MediaTypeHeaderValue? ContentType, HttpRequestHeaders Headers, byte[] Body)> Requests { get; } = new();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
+            HttpContent content = Assert.IsType<HttpContent>(request.Content, exactMatch: false);
+            byte[] body = await content.ReadAsByteArrayAsync(cancellationToken);
+            Requests.Enqueue((request.Method, request.RequestUri?.PathAndQuery, content.Headers.ContentType, request.Headers, body));
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
+    }
+
     [Fact]
     public async Task AttachingTheFirstPrintMovesTheTextToTheMessageHeaderAndLeavesTheJpegIntact() {
         Recipient recipient = new();
@@ -78,16 +91,5 @@ public sealed class NoticeTests {
 
         Assert.Equal("Stopped. 17 of 43 saved, Resume starts at North & West", stop.Description(DateTimeZone.Utc, culture));
         Assert.Equal("Stopped. 17 of 43 saved", (stop with { NextView = None }).Description(DateTimeZone.Utc, culture));
-    }
-
-    private sealed class Recipient : HttpMessageHandler {
-        public ConcurrentQueue<(HttpMethod Method, string? Target, MediaTypeHeaderValue? ContentType, HttpRequestHeaders Headers, byte[] Body)> Requests { get; } = new();
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
-            HttpContent content = Assert.IsType<HttpContent>(request.Content, exactMatch: false);
-            byte[] body = await content.ReadAsByteArrayAsync(cancellationToken);
-            Requests.Enqueue((request.Method, request.RequestUri?.PathAndQuery, content.Headers.ContentType, request.Headers, body));
-            return new HttpResponseMessage(HttpStatusCode.OK);
-        }
     }
 }

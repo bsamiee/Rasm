@@ -14,7 +14,7 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Settings;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record PreferenceSource {
     public sealed record Node(SettingsNode Settings, bool Hidden = false) : PreferenceSource {
@@ -59,12 +59,7 @@ public closed record PreferenceSource {
     public static implicit operator PreferenceSource(SettingsNode settings) => new Node(settings);
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class Preference<T> where T : notnull {
-
-    // --- [STATE]
-
     private sealed record Layer(T Value);
 
     private readonly Ref<Seq<Layer>> _layers = Ref(Seq<Layer>());
@@ -90,8 +85,6 @@ public sealed class Preference<T> where T : notnull {
         => new(Read.Map(to), value => Write(from(value)), Signal, reset: _reset);
 
     public IO<Unit> Changed(Func<T, IO<Unit>> react) => Signal.Within(_ => Read.Bind(react));
-
-    // --- [WRITES]
 
     public IO<Unit> Write(T value) => Swap(value).Map(unit);
 

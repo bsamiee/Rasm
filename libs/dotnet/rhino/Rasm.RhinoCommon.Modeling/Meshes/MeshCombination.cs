@@ -6,7 +6,7 @@ using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Modeling.Meshes;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record MeshCombination : IOperation<Seq<Mesh>, Shapes<Mesh>> {
     public sealed record Joined : MeshCombination { public Option<Seq<Color>> MissingColors { get; init; } }
@@ -21,8 +21,6 @@ public closed record MeshCombination : IOperation<Seq<Mesh>, Shapes<Mesh>> {
     public sealed record Cleaned : MeshCombination;
 
     public sealed record Unwrapped(MeshUnwrapMethod Method) : MeshCombination { public Option<Plane> Symmetry { get; init; } }
-
-    // --- [COMBINATIONS]
 
     public unsafe IO<Shapes<Mesh>> Run(Conditions conditions, Seq<Mesh> meshes) {
         Seq<int> indices = toSeq(Range(0, meshes.Count));
@@ -74,8 +72,6 @@ public closed record Remesh : IOperation<Seq<GeometryBase>, Shapes<Mesh>> {
     public sealed record Quads(QuadRemeshParameters Settings) : Remesh { public Seq<Curve> Guides { get; init; } }
 
     public sealed record ShrinkWrap(ShrinkWrapParameters Settings) : Remesh { public Option<MeshingParameters> Meshing { get; init; } }
-
-    // --- [REMESHING]
 
     public IO<Shapes<Mesh>> Run(Conditions conditions, Seq<GeometryBase> sources)
         => Calls.OnGeometry(this is Quads withGuides ? [.. sources, .. withGuides.Guides] : sources,

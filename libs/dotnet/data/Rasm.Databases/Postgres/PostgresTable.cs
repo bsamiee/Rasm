@@ -24,8 +24,6 @@ internal enum CheckPhase {
     Reference,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 internal sealed record SqlCheck(CheckPhase Phase, DbObjectName Target, string Query) {
     internal static SqlCheck Unless(CheckPhase phase, DbObjectName target, string settled, Seq<string> sql, string rewrites = "false", string hazard = "NULL",
         string? subject = null)
@@ -143,8 +141,6 @@ internal sealed record TablePlan(Table Table, Func<Set<string>, Table> Live, Seq
             : new PlanRow(subject, [$"DO {SqlCheck.Literal(body)}"], Rewrites: true, Hazard: null);
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class TableReader(PostgresSources sources) : EntityReader<Fin<TablePlan>> {
     public override Fin<TablePlan> Read<T>(Seq<SchemaSpec<T>> specs, Seq<Retirement<T>> retirements)

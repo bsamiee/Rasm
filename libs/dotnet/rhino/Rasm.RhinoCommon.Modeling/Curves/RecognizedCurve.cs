@@ -6,7 +6,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union RecognizedCurve(Line, Polyline, Circle, Arc, Ellipse, RecognizedCurve.Parabolic, RecognizedCurve.Hyperbolic, Plane) {
     public sealed record Parabolic(Point3d Focus, Point3d Start, Point3d End);

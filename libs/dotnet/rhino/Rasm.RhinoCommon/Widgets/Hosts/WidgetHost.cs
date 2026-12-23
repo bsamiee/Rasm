@@ -38,8 +38,6 @@ public enum WidgetNeeds {
     SurfacePreview = 1 << 15,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record ObjectName(string Singular, string Plural);
 
 public closed record ViewScope {
@@ -334,8 +332,6 @@ public closed record WidgetHost {
                     or Primitive.Ruler or Primitive.Shape or Primitive.Label or Primitive.Inset.Pixels or Primitive.Image or Primitive.Object or Primitive.Grip => WidgetNeeds.None,
             })));
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class WidgetFocus(Atom<Option<(Guid Viewport, Key Target)>> observed) {
     private Option<(Guid Viewport, Key Target)> _owned;

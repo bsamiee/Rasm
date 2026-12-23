@@ -12,6 +12,8 @@ using UnitsNet;
 
 namespace Rasm.Imaging.Effects.Video;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record AnalogSync(
     [property: Description("Sideways shift of odd lines as a share of the short side")] float Interlace,
     [property: Description("Span of neighboring lines that jitter together")] ShortSideLength JitterPeriod,
@@ -119,9 +121,6 @@ public sealed record AnalogVideo(
     [property: Description("Share of each plane a ghost echo carries")] float Ghost = 0f,
     [property: Description("Ghost delay as a share of the short side")] float GhostDelay = 0f,
     int Seed = 0) : IEffect<AnalogVideo> {
-
-    // --- [STATE]
-
     public static AnalogVideo Default { get; } =
         new(
             VideoStandard.Rec601, ScanLines.Create(480),
@@ -150,8 +149,6 @@ public sealed record AnalogVideo(
     public EffectNeeds Needs => (Sync.Moves || Chroma.CrossColor is not 0f || Noise.Adds || Snow.Falls ? Clock.Needs : EffectNeeds.None)
         + (SnowVarying ? Snow.Density.Needs : EffectNeeds.None);
 
-    // --- [PIPELINE]
-
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
         PixelExtent extent = context.Extent;
         bool filter = Luma.Filters || Chroma.Filters(extent) || Noise.Adds || Ghost is not 0f;
@@ -172,8 +169,6 @@ public sealed record AnalogVideo(
         };
     }
 
-    // --- [SYNC]
-
     private Fin<PixelPass> Synced(PixelPass input, PixelExtent extent, double now)
         => from taps in Gaussian.Kernel(Sync.Jitter.IsSome ? Sync.JitterPeriod.Pixels(extent) * Lines / extent.Height : 0d, 2d)
            from offsets in PixelExtent.Validated(1, extent.Height)
@@ -187,8 +182,6 @@ public sealed record AnalogVideo(
                        Matrix3x2.CreateTranslation(0f, (float)(Phase(Sync.RollRate * now) * extent.Height)), Sampling.Linear, (WrapMode.Periodic, WrapMode.Periodic)),
                    new CoordinateMap.Offsets(sync, Matrix4x4.CreateScale(0f, 1f, 0f), Sampling.Linear, (WrapMode.Black, WrapMode.Black))),
                new CoordinateMap.Offsets(sync, Matrix4x4.CreateScale(1f, 0f, 0f), Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp))));
-
-    // --- [SIGNAL]
 
     private Fin<PixelPass> Signal(PixelPass signal, PixelExtent extent, double now)
         => from crossed in Chroma.CrossColor is 0f ? signal : Television.CrossColor(signal, extent.Width, Lines, Television.Frame(now), Chroma.CrossColor)
@@ -235,8 +228,6 @@ public sealed record AnalogVideo(
     private static PixelPass Added(PixelPass plane, PixelPass other, float weight)
         => BlendingMode.Add.Composite(plane.Opaque, new PixelPass.Point(other.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(new Vector3(weight)))),
             1f, []).WithAlpha(plane);
-
-    // --- [TIME]
 
     private uint Shot(double now) => unchecked((uint)Television.Frame(now));
 

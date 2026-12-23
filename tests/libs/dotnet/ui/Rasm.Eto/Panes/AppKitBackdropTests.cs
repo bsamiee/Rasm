@@ -11,12 +11,9 @@ using Xunit;
 
 namespace Rasm.Eto.Tests.Panes;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class AppKitBackdropTests {
-
-    // --- [MATERIAL]
-
     [Fact]
     public Task ReplacingGlassWithSolidKeepsThePaneAndRemovesTheNativeGlass()
         => Application.Instance.InvokeAsync(static () => {
@@ -42,8 +39,6 @@ public sealed class AppKitBackdropTests {
 
             Assert.Same(content, Assert.Single(seat.Subviews));
         });
-
-    // --- [CORNERS]
 
     [Theory]
     [InlineData(64, 64, 0f)]

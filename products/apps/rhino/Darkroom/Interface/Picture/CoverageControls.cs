@@ -24,6 +24,8 @@ using Wacton.Unicolour;
 
 namespace Darkroom.Interface.Picture;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class CoverageControls {
     internal static Unicolour Outline { get; } = new(ColourSpace.Rgb, 1d);
     private static readonly Unicolour s_shade = new(ColourSpace.Rgb, 0d);

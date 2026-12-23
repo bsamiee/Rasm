@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.MutableState;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class MutableStateTests : CSharpRuleTest<MutableStateRule> {
     [Fact]
     public Task ReportsASettableMemberAndWritableStaticState()

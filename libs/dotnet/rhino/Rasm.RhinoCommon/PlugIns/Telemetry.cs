@@ -15,7 +15,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.PlugIns;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 file sealed class SessionLogger : ILogger, IDisposable {
     private readonly EnvIO _scope;
@@ -40,9 +40,6 @@ file sealed class SessionLogger : ILogger, IDisposable {
 
 [ProviderAlias("CommandWindow")]
 file sealed class CommandWindowLoggerProvider : ILoggerProvider {
-
-    // --- [STATE]
-
     private readonly Channel<string> _lines = Channel.CreateBounded<string>(new BoundedChannelOptions(capacity: 256) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest });
     private readonly Atom<bool> _closed = Atom(value: false);
 
@@ -56,11 +53,7 @@ file sealed class CommandWindowLoggerProvider : ILoggerProvider {
         _ = Session.StartAsync(pump, nameof(CommandWindowLoggerProvider));
     }
 
-    // --- [LOGGERS]
-
     public ILogger CreateLogger(string categoryName) => new CommandWindowLogger(categoryName, _lines.Writer);
-
-    // --- [RELEASE]
 
     public void Dispose() {
         _ = _closed.Swap(static _ => true);
@@ -84,9 +77,6 @@ file sealed class CommandWindowLogger(string category, ChannelWriter<string> lin
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Telemetry {
-
-    // --- [BINDING]
-
     internal static Fin<HostSession> Open(Either<Skin, PlugIn> host, Assembly assembly, Seq<string> instrumentation, Func<HostSession, IO<Unit>> configure)
         => Session.Run(Scopes.Transfer(() => new SessionLogger(Composed(host, assembly.GetName(), instrumentation)),
                 logger => Session.Open(host, assembly, logger)), nameof(Session.Open))
@@ -95,8 +85,6 @@ internal static class Telemetry {
                 Fail: error => owner.Shutdown().Match<Fin<HostSession>>(Succ: _ => error, Fail: cleanup => error + cleanup)));
 
     internal static IO<Unit> Realized => IO.lift(static () => Session.Logger.Bind(static logger => Conversions.Cast<SessionLogger>(logger)).Bind(static held => held.Composed)).Map(unit);
-
-    // --- [COMPOSITION]
 
     private static IO<ILogger> Composed(Either<Skin, PlugIn> host, AssemblyName assembly, Seq<string> instrumentation)
         => from name in IO.lift(() => Conversions.Required(assembly.Name))

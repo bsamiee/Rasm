@@ -15,7 +15,7 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets.Drawing;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record InsetLayer(Seq<Guid> Objects) {
     public Seq<GeometryBase> PreviewGeometry { get; init; }
@@ -337,8 +337,6 @@ public closed record Primitive {
                 GripUserInterfaceObjectShape.X => Rhino.Display.PointStyle.X,
             });
     }
-
-    // --- [POSITIONS]
 
     internal T WithOutline<T>(ScalarScope scope, double tolerance, Func<Seq<Curve>, T> use, T absent) {
         using Curve? line = this is Path path ? path.CurveAt(scope) : null;

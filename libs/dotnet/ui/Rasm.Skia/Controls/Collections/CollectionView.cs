@@ -18,12 +18,9 @@ using SuperLinq;
 
 namespace Rasm.Skia.Controls.Collections;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Func<T, Key> Identity) : View.Component where T : notnull {
-
-    // --- [STATE]
-
     private static readonly Key s_added = new Key.Named(nameof(Added));
 
     public Arrangement Arrangement { get; init; } = new Arrangement.List();
@@ -74,8 +71,6 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
                 selection => selection.Lead.Bind(key => Descendants(Current.Filter(Holds))
                     .Find(row => Keyed.Address(row.Path, ScopeDescendants) == key)).Map(row => pick(row.Item)).IfNone(unitIO))),
         };
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         Projection Projected() => new(Rows(context.Format.Culture), toHashSet(Selection.Of(Chosen).Ordered), sectioned: !Hierarchical);
@@ -353,8 +348,6 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
         => Open.Bind(static open => open.Value).Map(open => open.Contains(key)).IfNone(() => Layout.Exists(layout => layout.Unfolded.Contains(Unfolding(key))));
 
     private Key Unfolding(Key key) => Key.Map(key.Under).IfNone(key);
-
-    // --- [ACTIONS]
 
     private Seq<Command<Unit>> Acting(Projection projection, Seq<Command<T>> actions, OutlineRow<CollectionItem> row) {
         Snapshot<T> Targets() {

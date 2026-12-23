@@ -26,8 +26,6 @@ public enum SceneInvalidation {
 
 public enum ObjectChangeKind { Added, Moved, Modified, Removed }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record ObjectChange(
     Guid Id, ObjectChangeKind Kind, Option<string> Name, Option<BoundingBox> Before, Option<BoundingBox> After) {
     public Seq<BoundingBox> Bounds => (Before.ToSeq() + After.ToSeq()).Filter(static box => box.IsValid);
@@ -47,8 +45,6 @@ public sealed record ObjectFingerprint(uint Crc, Option<string> Name, BoundingBo
 public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, uint SceneCrc) {
     public HashMap<SceneInvalidation, uint> Scene { get; init; }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class DocumentMark(
     IO<DocumentChanges> read, HostEvent<DocumentChanges> changed, IO<DocumentStamp> stamp, HostEvent<DocumentStamp> stamped,
@@ -75,6 +71,16 @@ public sealed class DocumentMark(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static unsafe partial class DocumentEvents {
+    private sealed record Refresh(HashSet<Guid> Objects, bool Rescan, bool Scene, bool BoundsChanged) {
+        public static Refresh Empty { get; } = new([], Rescan: false, Scene: false, BoundsChanged: false);
+        public static Refresh Full { get; } = new([], Rescan: true, Scene: true, BoundsChanged: true);
+        public static Refresh SceneOnly { get; } = new([], Rescan: false, Scene: true, BoundsChanged: false);
+
+        public Refresh Include(Refresh next)
+            => Rescan || next.Rescan
+                ? Full
+                : new(Objects.Union(next.Objects), Rescan: false, Scene: Scene || next.Scene, BoundsChanged: BoundsChanged || next.BoundsChanged);
+    }
 
     private static readonly FrozenSet<rhino_rendering_info> s_sceneSettings = [
         rhino_rendering_info.dithering,
@@ -97,17 +103,6 @@ public static unsafe partial class DocumentEvents {
         (rhino_event_kind.custom_render_meshes_changed, static (serial, _) => Some(NativeObject(serial).IfNone(Refresh.Full))),
         (rhino_event_kind.rendering_settings_changed, static (_, value) => Conversions.Present(s_sceneSettings.Contains((rhino_rendering_info)value), Refresh.SceneOnly)),
     ];
-
-    private sealed record Refresh(HashSet<Guid> Objects, bool Rescan, bool Scene, bool BoundsChanged) {
-        public static Refresh Empty { get; } = new([], Rescan: false, Scene: false, BoundsChanged: false);
-        public static Refresh Full { get; } = new([], Rescan: true, Scene: true, BoundsChanged: true);
-        public static Refresh SceneOnly { get; } = new([], Rescan: false, Scene: true, BoundsChanged: false);
-
-        public Refresh Include(Refresh next)
-            => Rescan || next.Rescan
-                ? Full
-                : new(Objects.Union(next.Objects), Rescan: false, Scene: Scene || next.Scene, BoundsChanged: BoundsChanged || next.BoundsChanged);
-    }
 
     public static IO<DocumentStamp> Stamp(RhinoDoc doc)
         => IO.lift(() => Fault.Unless(Reading(doc), RhinoReason.Missing, doc.RuntimeSerialNumber).Map(_ => Captured(doc))).OnMainThread;

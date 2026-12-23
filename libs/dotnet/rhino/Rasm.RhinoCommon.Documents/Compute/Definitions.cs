@@ -7,7 +7,7 @@ using System.Text.Json;
 
 namespace Rasm.RhinoCommon.Documents.Compute;
 
-// --- [MODELS] ----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record DefinitionSource {
     public sealed record Inline(ReadOnlyMemory<byte> Bytes, Option<string> FileName = default) : DefinitionSource;
@@ -89,8 +89,6 @@ public sealed record DefinitionContract(
 }
 
 public sealed record SolveContext {
-    private SolveContext(UnitSystem units, Tolerances tolerances) => (Units, Tolerances) = (units, tolerances);
-
     public UnitSystem Units { get; }
 
     public Tolerances Tolerances { get; }
@@ -104,6 +102,8 @@ public sealed record SolveContext {
     public Option<int> RecursionLevel { get; private init; }
 
     public double AngleToleranceDegrees => double.RadiansToDegrees(Tolerances.Angle);
+
+    private SolveContext(UnitSystem units, Tolerances tolerances) => (Units, Tolerances) = (units, tolerances);
 
     public static Fin<SolveContext> From(
         DocumentUnits units,

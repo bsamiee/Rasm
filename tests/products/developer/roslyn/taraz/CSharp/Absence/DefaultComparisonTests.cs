@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.Absence;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class DefaultComparisonTests : CSharpRuleTest<DefaultComparisonRule> {
     [Fact]
     public Task ReportsAComparisonWithTheDefaultOfAnUnconstrainedTypeParameter()

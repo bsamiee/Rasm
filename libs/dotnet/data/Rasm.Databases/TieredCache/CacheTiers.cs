@@ -19,9 +19,7 @@ using ZiggyCreatures.Caching.Fusion.Serialization.SystemTextJson;
 
 namespace Rasm.Databases.TieredCache;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class CacheTiers(
     FusionCache cache,
@@ -151,7 +149,7 @@ internal sealed class CacheTiers(
             ? new(close.RunAsync(CancellationToken.None).AsTask())
             : ValueTask.CompletedTask;
 
-    // --- [CODECS_KEYS]
+    // --- [CODECS]
 
     internal Option<RegisteredCodec<TValue>> FindCodec<TValue>(string region)
         => _registered.TryGetValue((region, typeof(TValue)), out RegisteredCodec? held) && held is RegisteredCodec<TValue> typed
@@ -159,6 +157,8 @@ internal sealed class CacheTiers(
             : None;
 
     internal bool AcceptsUnregistered(CodecKind kind) => !Cache.HasDistributedCache || kind == CodecKind.Json || address.AllowAdHocCodecs;
+
+    // --- [KEYS]
 
     internal Seq<string> KeysForRemoval(string region, string key)
         => Seq(Scoped(region, key))
@@ -169,7 +169,20 @@ internal sealed class CacheTiers(
                 ? toSeq(CodecKind.Items).Filter(AcceptsUnregistered).Map(kind => AdHocKey(region, kind, key))
                 : []);
 
-    // --- [ENTRIES]
+    internal static string Scoped(Option<string> region, string name) => $"{region.Map(Uri.EscapeDataString).IfNone("")}:{name}";
+
+    internal static string Unscope(string region, string tag) {
+        string prefix = $"{Uri.EscapeDataString(region)}:";
+        return tag.StartsWith(prefix, StringComparison.Ordinal) ? tag[prefix.Length..] : tag;
+    }
+
+    internal static string RegisteredKey(string region, string codecId, string key)
+        => $"{nameof(RegisteredCodec)}:{Uri.EscapeDataString(region)}:{Uri.EscapeDataString(codecId)}:{key}";
+
+    internal static string AdHocKey(string region, CodecKind kind, string key)
+        => $"v2:raw:{Uri.EscapeDataString(region)}:{Uri.EscapeDataString(kind.Key)}:{key}";
+
+    // --- [POLICIES]
 
     internal static Fin<Option<CacheEntryPolicy>> MergePolicy(Option<CacheEntryPolicy> defaults, Option<CacheEntryPolicy> current, bool allowSize) {
         Option<CacheEntryPolicy> policy = defaults.Bind(left => current.Map(right => Combine(left, right))) || current || defaults;
@@ -217,23 +230,8 @@ internal sealed class CacheTiers(
         _ = policy.Size.Iter(size => target.SetSize(size));
     }
 
-    internal static string Scoped(Option<string> region, string name) => $"{region.Map(Uri.EscapeDataString).IfNone("")}:{name}";
-
-    internal static string Unscope(string region, string tag) {
-        string prefix = $"{Uri.EscapeDataString(region)}:";
-        return tag.StartsWith(prefix, StringComparison.Ordinal) ? tag[prefix.Length..] : tag;
-    }
-
-    internal static string RegisteredKey(string region, string codecId, string key)
-        => $"{nameof(RegisteredCodec)}:{Uri.EscapeDataString(region)}:{Uri.EscapeDataString(codecId)}:{key}";
-
-    internal static string AdHocKey(string region, CodecKind kind, string key)
-        => $"v2:raw:{Uri.EscapeDataString(region)}:{Uri.EscapeDataString(kind.Key)}:{key}";
-
     internal static TimeSpan Clamped(NodaTime.Duration span) => span >= s_maxSpan ? TimeSpan.MaxValue : span.ToTimeSpan();
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal sealed class CacheLocker(ValkeyConnection connection) : IFusionCacheDistributedLocker {
     public object? AcquireLock(string cacheName, string cacheInstanceId, string operationId, string key, string lockName, TimeSpan timeout, ILogger? logger,

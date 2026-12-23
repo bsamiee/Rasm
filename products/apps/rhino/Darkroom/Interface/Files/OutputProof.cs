@@ -17,6 +17,8 @@ using Rhino;
 
 namespace Darkroom.Interface.Files;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal closed record OutputProof(FilePath Path) {
     internal sealed record Planned(FilePath Path, FileIdentity File) : OutputProof(Path) {
         internal Option<(LayerKey Layer, float Exposure)> Focus { get; init; }

@@ -6,12 +6,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Intersections;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ProjectionTests {
-
-    // --- [POINTS]
-
     [Fact]
     public async Task ProjectingNoPointsReturnsNoHitsForEveryTarget() {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8));
@@ -103,8 +100,6 @@ public sealed class ProjectionTests {
                 RhinoHost.PointsClose(new Point3d(6, 7, 0), third.Point, ModelGrid.Model.Absolute);
             });
     }
-
-    // --- [REFLECTIONS]
 
     [Fact]
     public async Task RayReflectsOffAMeshFaceOntoASurfaceAtTheNearestHit() {

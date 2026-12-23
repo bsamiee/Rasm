@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace Taraz;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class TemplateReplacement(IMethodSymbol owner, IAnonymousFunctionOperation lambda, CancellationToken token) {
     private readonly record struct Slot(TextSpan Span, int Parameter, int DotLength, ITypeSymbol? Type);
@@ -62,8 +62,6 @@ internal sealed class TemplateReplacement(IMethodSymbol owner, IAnonymousFunctio
             select new Slot(Relative(name), -1, 0, type);
         return (body.SyntaxTree.GetText(token).GetSubText(body.Span), [.. operands.Concat(types).OrderBy(static slot => slot.Span)], Positions(uses));
     }
-
-    // --- [RENDERING]
 
     internal (Edit.Replacement Edit, string Display) Render(
         SyntaxNode site, SemanticModel model, Bindings match, string prefix = "", SyntaxNode? declaredType = null, string suffix = "") {

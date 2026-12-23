@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class EdgeJointTests {
 
@@ -117,7 +117,7 @@ public sealed class EdgeJointTests {
         Assert.Equal(match.PreserveIso, Assert.IsType<PreserveIsoCurveMethod>(fault.Subject));
     }
 
-    // --- [MERGING]
+    // --- [JOINING]
 
     [Theory]
     [InlineData(-double.Epsilon)]
@@ -135,8 +135,6 @@ public sealed class EdgeJointTests {
         _ = await Expect.FailReasonAsync(new EdgeJoint.Merge { Roundness = roundness }.Run(ModelGrid.Model, (new EdgePick(seam0), new EdgePick(seam1))),
             RhinoReason.OutOfRange);
     }
-
-    // --- [CONNECTING]
 
     [Theory]
     [InlineData(true)]

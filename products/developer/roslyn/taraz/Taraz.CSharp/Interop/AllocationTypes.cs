@@ -5,6 +5,8 @@ using Taraz.CSharp.ControlFlow;
 
 namespace Taraz.CSharp.Interop;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class AllocatedTypeCastRule() : CompilationStartAnalyzer(Descriptors.AllocatedTypeCast) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)

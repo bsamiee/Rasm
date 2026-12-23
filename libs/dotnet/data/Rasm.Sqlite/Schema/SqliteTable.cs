@@ -4,7 +4,7 @@ using Rasm.Storage.Records;
 
 namespace Rasm.Sqlite.Schema;
 
-// --- [MODELS] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum SqliteObjectKind {
     Table,
@@ -24,8 +24,6 @@ internal enum SqliteChange {
     Rebuilt,
     Refused,
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record SqliteObject(SqliteObjectKind Kind, string Owner, string Name, string Sql) {
     internal bool IsAttached => Kind is SqliteObjectKind.Index or SqliteObjectKind.Lexical or SqliteObjectKind.Vector or SqliteObjectKind.Trigger;

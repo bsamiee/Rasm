@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Documents;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class UncommittedChangeTests : CodeFixVerifier<UncommittedChangeRule, RhinoCodeFix, CSharpCodeFixTest<UncommittedChangeRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task AThrowBetweenTheEditAndItsCommitLosesTheEdit()

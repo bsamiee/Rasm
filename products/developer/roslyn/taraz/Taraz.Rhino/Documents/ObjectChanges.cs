@@ -6,7 +6,7 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Rhino.Documents;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 file sealed class StateSymbols(CompilationStart host, RhinoCommonSymbols sdk) {
     private readonly ConcurrentDictionary<IMethodSymbol, bool> _commits = new(DeclarationComparer.s_shared);
@@ -46,7 +46,7 @@ file sealed class StateSymbols(CompilationStart host, RhinoCommonSymbols sdk) {
             .Where(candidate => candidate.Parameters is [{ Type: var stored }, ..] && IsSame(stored, texture)).Take(1)
         select (Read: (ISymbol)read, Write: (ISymbol)write)).ToImmutableDictionary(static pair => pair.Read, static pair => pair.Write, DeclarationComparer.s_shared);
 
-    // --- [VALUES]
+    // --- [OBJECT_STATE]
 
     internal IOperation? Shape(IOperation value)
         => value is IPropertyReferenceOperation { Instance: { } owner } part && (IsList(part.Type) || IsList(owner.Type)) ? owner : RhinoCommonSymbols.SourceCollection(value);
@@ -153,7 +153,7 @@ file sealed class StateEdit(
         };
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UncommittedChangeRule() : CompilationStartAnalyzer(Descriptors.UncommittedChange) {

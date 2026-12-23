@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Documents;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class UncheckedKeyReadTests : CodeFixVerifier<UncheckedKeyReadRule, RhinoCodeFix, CSharpCodeFixTest<UncheckedKeyReadRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task AKeyTestProtectsOnlyThatKeyInThatDictionaryUntilTheKeyChanges()

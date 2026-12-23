@@ -2,6 +2,8 @@ using System.Diagnostics;
 
 namespace Rasm.Storage;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record ExecutionPolicy(Option<Schedule> Retry = default, Option<Func<Error, bool>> RetryWhen = default, Option<ActivitySource> Trace = default) {
     internal bool CanRetry(Replay replay, Error error)
         => StorageFailure.CanReplay(error) && !StorageReason.ContainsCancellation(error) && (replay switch {

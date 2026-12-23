@@ -4,7 +4,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Host;
 
-// --- [MODELS] ----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record LocalHostInfo(Version Version, int ExeVersion, int SdkVersion, bool IsHeadless, bool IsBatchMode, bool IsUnattended);
 

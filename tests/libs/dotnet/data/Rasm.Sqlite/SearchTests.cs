@@ -12,6 +12,8 @@ using Xunit;
 
 namespace Rasm.Sqlite.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class RemoteSearchTests(Fixtures fixtures) : SearchTests("unicode61", VectorIndexKind.DiskAnn, VectorQuantization.Int8) {
     protected override async ValueTask<StoreAddress> AddressAsync(StoreSchema schema) {
         RemoteCatalog catalog = RemoteCatalog.Empty.WithType(new StoreCodec<Sheet>.MsgPack()).WithType(new StoreCodec<Point>.MsgPack()).WithType(new StoreCodec<Passage>.MsgPack());

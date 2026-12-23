@@ -21,7 +21,7 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets.Pictures;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record CameraFrame(TextureLease Texture) : IDisposable {
     public Option<ToneField.Grid> Tones { get; init; }
@@ -64,21 +64,6 @@ public closed record PictureProjection {
 }
 
 public sealed record CameraPicture(CameraView Camera, object Identity, object Content, Func<Size, IO<CameraFrame>> Render) : Primitive {
-    public PictureProjection Projection { get; init; } = new PictureProjection.Matched();
-    public Option<object> FrameGroup { get; init; }
-    public Option<(string Loading, string Failed)> Unavailable { get; init; }
-    public Option<UnitLine> Side { get; init; }
-    public Option<UnitRect> Clip { get; init; }
-    public bool SnapCropToPixels { get; init; } = true;
-    public Option<(TimeProvider Clock, TimingCurve Curve)> Transition { get; init; }
-    public Option<PixelExtent> MaximumPixels { get; init; }
-    public Schedule Retry { get; init; } = Schedule.Never;
-    public float Opacity { get; init; } = 1f;
-
-    public (CameraPicture Left, CameraPicture Right) Divided(UnitLine edge, CameraPicture right, object group)
-        => (this with { FrameGroup = Some(group), Side = Some(edge) },
-            right with { FrameGroup = Some(group), Side = Some(new UnitLine(edge.To, edge.From)) });
-
     internal readonly record struct Track(PictureProjection Projection, Option<object> Group, object Identity);
 
     internal readonly record struct FrameKey(Track Track, CameraView Camera, object Content) {
@@ -93,6 +78,21 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
     }
 
     internal readonly record struct ReadinessKey(Option<Guid> Viewport, FrameKey Frame, Option<(object Identity, int Primitive)> Site);
+
+    public PictureProjection Projection { get; init; } = new PictureProjection.Matched();
+    public Option<object> FrameGroup { get; init; }
+    public Option<(string Loading, string Failed)> Unavailable { get; init; }
+    public Option<UnitLine> Side { get; init; }
+    public Option<UnitRect> Clip { get; init; }
+    public bool SnapCropToPixels { get; init; } = true;
+    public Option<(TimeProvider Clock, TimingCurve Curve)> Transition { get; init; }
+    public Option<PixelExtent> MaximumPixels { get; init; }
+    public Schedule Retry { get; init; } = Schedule.Never;
+    public float Opacity { get; init; } = 1f;
+
+    public (CameraPicture Left, CameraPicture Right) Divided(UnitLine edge, CameraPicture right, object group)
+        => (this with { FrameGroup = Some(group), Side = Some(edge) },
+            right with { FrameGroup = Some(group), Side = Some(new UnitLine(edge.To, edge.From)) });
 
     internal FrameKey Frame => new(new Track(Projection, FrameGroup, Identity), Camera, Content);
 
@@ -118,6 +118,8 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
     internal CameraPicture In(Option<Guid> viewport)
         => viewport.IsSome && Projection is PictureProjection.Matched { Viewport.IsNone: true }
             ? this with { Projection = new PictureProjection.Matched(viewport) } : this;
+
+    // --- [AVAILABILITY]
 
     internal bool ActiveIn(Option<Guid> viewport) {
         Option<Guid> part = Occurrence.Bind(static at => at.Part.Viewport);

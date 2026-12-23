@@ -6,19 +6,9 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Tone;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record ToneCurveShape {
-    internal Seq<FrameStatistic> Statistics
-        => this switch {
-            Drago drago => drago.White.Statistics,
-            ReinhardExtended extended => extended.White.Statistics,
-            Hable hable => hable.White.Statistics,
-            Sigmoid or Segmented or Reinhard => [],
-        };
-
-    // --- [CASES]
-
     public sealed record Sigmoid(float White, float Offset, float Exponent, float Skew) : ToneCurveShape;
 
     public sealed record Segmented(Vector2 Toe, float Shoulder, float End, float Top, float Gamma, float White) : ToneCurveShape;
@@ -31,7 +21,13 @@ public closed record ToneCurveShape {
 
     public sealed record Hable(float A, float B, float C, float D, float E, float F, WhiteLevel White) : ToneCurveShape;
 
-    // --- [FITS]
+    internal Seq<FrameStatistic> Statistics
+        => this switch {
+            Drago drago => drago.White.Statistics,
+            ReinhardExtended extended => extended.White.Statistics,
+            Hable hable => hable.White.Statistics,
+            Sigmoid or Segmented or Reinhard => [],
+        };
 
     internal Fin<Unit> Validated()
         => Fault.Unless(this switch {

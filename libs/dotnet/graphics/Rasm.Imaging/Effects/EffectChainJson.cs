@@ -14,39 +14,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects;
 
-internal static class EffectChainJson {
-    internal static JsonTypeInfo<EffectChain> TypeInfo(EffectCatalog catalog)
-        => (JsonTypeInfo<EffectChain>)new JsonSerializerOptions(JsonSerializerDefaults.Strict) {
-            TypeInfoResolver = new DefaultJsonTypeInfoResolver {
-                Modifiers = {
-                    static info => toSeq(info.Properties).Filter(static property => property.Set is null
-                        && property.AssociatedParameter is null).Strict().Iter(property => info.Properties.Remove(property)),
-                    Cased,
-                    static info => (info.Type == typeof(EffectEntry) ? toSeq(info.Properties) : [])
-                        .Filter(static property => property.AssociatedParameter is null)
-                        .Iter(static property => property.ShouldSerialize = (_, value) => !Equals(value, property.Get?.Invoke(EffectEntry.Plain))),
-                },
-            },
-            IncludeFields = true,
-            NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
-            AllowOutOfOrderMetadataProperties = true,
-            UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
-            Converters = {
-                new ChainConverter(catalog), new VaryingConverterFactory(), new JsonStringEnumConverter(),
-                    new ThinktectureJsonConverterFactory(), new OptionConverterFactory(), new SeqConverterFactory(),
-                new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()), new HashMapConverterFactory(), new UnicolourConverter(),
-            },
-        }.ConfigureForNodaTime(NodaTime.DateTimeZoneProviders.Tzdb).GetTypeInfo(typeof(EffectChain));
-
-    private static void Cased(JsonTypeInfo info) {
-        Seq<Type> cases = info is { Kind: JsonTypeInfoKind.Object, Type.IsAbstract: true, PolymorphismOptions: null }
-            ? toSeq(info.Type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
-                .Map(nested => info.Type.IsGenericType ? nested.MakeGenericType(info.Type.GenericTypeArguments) : nested)
-                .Filter(nested => nested is { IsClass: true, IsSealed: true } && nested.IsAssignableTo(info.Type)).Strict()
-            : [];
-        cases.Iter(nested => (info.PolymorphismOptions ??= new JsonPolymorphismOptions()).DerivedTypes.Add(new JsonDerivedType(nested, nested.Name)));
-    }
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 file sealed record EffectEntry(Guid Id, Guid Kind, JsonNode State) {
     public static EffectEntry Plain { get; } = new(Guid.Empty, Guid.Empty, new JsonObject());
@@ -93,8 +61,6 @@ file sealed record EffectEntry(Guid Id, Guid Kind, JsonNode State) {
             && (first == Fraction.MaxValue || last == Fraction.MaxValue)
             && mid == Fraction.Clamped(float.Lerp((float)first, (float)last, (float)middle));
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 file sealed class ChainConverter(EffectCatalog catalog) : JsonConverter<EffectChain> {
     public override bool HandleNull => true;
@@ -202,4 +168,40 @@ file sealed class UnicolourConverter : JsonConverter<Unicolour> {
 
     public override void Write(Utf8JsonWriter writer, Unicolour value, JsonSerializerOptions options)
         => JsonSerializer.Serialize<double[]>(writer, [.. value.ConvertToConfiguration(Configuration.Default).RgbLinear.Triplet.ToArray(), value.Alpha.A], options);
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class EffectChainJson {
+    internal static JsonTypeInfo<EffectChain> TypeInfo(EffectCatalog catalog)
+        => (JsonTypeInfo<EffectChain>)new JsonSerializerOptions(JsonSerializerDefaults.Strict) {
+            TypeInfoResolver = new DefaultJsonTypeInfoResolver {
+                Modifiers = {
+                    static info => toSeq(info.Properties).Filter(static property => property.Set is null
+                        && property.AssociatedParameter is null).Strict().Iter(property => info.Properties.Remove(property)),
+                    Cased,
+                    static info => (info.Type == typeof(EffectEntry) ? toSeq(info.Properties) : [])
+                        .Filter(static property => property.AssociatedParameter is null)
+                        .Iter(static property => property.ShouldSerialize = (_, value) => !Equals(value, property.Get?.Invoke(EffectEntry.Plain))),
+                },
+            },
+            IncludeFields = true,
+            NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
+            AllowOutOfOrderMetadataProperties = true,
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
+            Converters = {
+                new ChainConverter(catalog), new VaryingConverterFactory(), new JsonStringEnumConverter(),
+                    new ThinktectureJsonConverterFactory(), new OptionConverterFactory(), new SeqConverterFactory(),
+                new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()), new HashMapConverterFactory(), new UnicolourConverter(),
+            },
+        }.ConfigureForNodaTime(NodaTime.DateTimeZoneProviders.Tzdb).GetTypeInfo(typeof(EffectChain));
+
+    private static void Cased(JsonTypeInfo info) {
+        Seq<Type> cases = info is { Kind: JsonTypeInfoKind.Object, Type.IsAbstract: true, PolymorphismOptions: null }
+            ? toSeq(info.Type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
+                .Map(nested => info.Type.IsGenericType ? nested.MakeGenericType(info.Type.GenericTypeArguments) : nested)
+                .Filter(nested => nested is { IsClass: true, IsSealed: true } && nested.IsAssignableTo(info.Type)).Strict()
+            : [];
+        cases.Iter(nested => (info.PolymorphismOptions ??= new JsonPolymorphismOptions()).DerivedTypes.Add(new JsonDerivedType(nested, nested.Name)));
+    }
 }

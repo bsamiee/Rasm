@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Rasm.Drafting.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SheetsTests {
 
@@ -35,13 +35,39 @@ public sealed class SheetsTests {
                     UnitsNet.Length.FromMillimeters(297 + horizontal / 10m), UnitsNet.Length.FromMillimeters(210 + vertical / 10m), UnitsNet.Length.FromMillimeters(1))));
 
     [Fact]
+    public void SheetFittingAndRasterizationSelectTheSmallestSheetAndExactPixelDimensions() {
+        Sheet a4 = SheetSize.Standard.A4.Sheet(SheetOrientation.Portrait);
+        Sheet a3 = SheetSize.Standard.A3.Sheet(SheetOrientation.Landscape);
+
+        Assert.Equal(Some(DrawingScale.FromTerms(1, 50).ThrowIfFail()),
+            a3.FitScale(ScaleSeries.Iso5455, UnitsNet.Length.FromMeters(18), UnitsNet.Length.FromMeters(12)));
+        Assert.Equal(Some(a3), Sheet.Fit(SheetSize.Series(DraftingConvention.Iso), DrawingScale.FromTerms(1, 50).ThrowIfFail(),
+            UnitsNet.Length.FromMeters(18), UnitsNet.Length.FromMeters(12)));
+        Assert.Equal((2480, 3508), a4.Pixels(300d).ThrowIfFail());
+        Assert.Equal((2550, 3300), SheetSize.Standard.AnsiA.Sheet(SheetOrientation.Portrait).Pixels(300d).ThrowIfFail());
+        Assert.Equal(0d, a4.Pixels(0d).RequireFailure().Single<DraftingReason.PixelDensity>().Density);
+    }
+
+    [Fact]
+    public void TheBottomCentringMarkStopsAtTheFrameOnlyWhereItWouldCrossTheTitleBlock()
+        => Assert.All(Seq<(Sheet Sheet, decimal Middle, decimal End)>(
+            (new(SheetSize.Standard.A4, SheetOrientation.Portrait, DraftingConvention.Iso), 105m, 10m),
+            (new(SheetSize.Standard.A3, SheetOrientation.Landscape, DraftingConvention.Iso), 210m, 20m)), static row => {
+                UnitsNet.Length middle = UnitsNet.Length.FromMillimeters(row.Middle);
+                FrameMark.Stroke mark = Assert.Single(row.Sheet.Frame.OfType<FrameMark.Stroke>(),
+                    stroke => stroke.Weight == LineWeight.ExtraWide && stroke.Points.Exists(point => point == (middle, UnitsNet.Length.Zero)));
+
+                Assert.Equal([(middle, UnitsNet.Length.Zero), (middle, UnitsNet.Length.FromMillimeters(row.End))], mark.Points);
+            });
+
+    // --- [ZONES]
+
+    [Fact]
     public void ARepeatedRowLabelLeavesZoneReferencesAmbiguous()
         => Assert.Equal(["A"], DraftingConvention.Validated(
             UnitsNet.Length.FromMillimeters(20), UnitsNet.Length.FromMillimeters(10), ListSortDirection.Descending, ListSortDirection.Ascending,
             LetteringStandard.Iso3098, Terminator.ClosedArrow, RevisionAlphabet.Iso, "ABAC", DraftingConvention.Iso.Divisions)
             .RequireFailure().Single<DraftingReason.Repeated>().Names);
-
-    // --- [ZONES]
 
     [Theory]
     [InlineData(20, 287, "A1")]
@@ -83,31 +109,5 @@ public sealed class SheetsTests {
                 Assert.True(sheet.ZoneBounds("A01").IsNone);
                 Assert.True(sheet.ZoneBounds("AB1").IsNone);
                 Assert.True(sheet.ZoneBounds(new string('A', 1000) + "1").IsNone);
-            });
-
-    [Fact]
-    public void SheetFittingAndRasterizationSelectTheSmallestSheetAndExactPixelDimensions() {
-        Sheet a4 = SheetSize.Standard.A4.Sheet(SheetOrientation.Portrait);
-        Sheet a3 = SheetSize.Standard.A3.Sheet(SheetOrientation.Landscape);
-
-        Assert.Equal(Some(DrawingScale.FromTerms(1, 50).ThrowIfFail()),
-            a3.FitScale(ScaleSeries.Iso5455, UnitsNet.Length.FromMeters(18), UnitsNet.Length.FromMeters(12)));
-        Assert.Equal(Some(a3), Sheet.Fit(SheetSize.Series(DraftingConvention.Iso), DrawingScale.FromTerms(1, 50).ThrowIfFail(),
-            UnitsNet.Length.FromMeters(18), UnitsNet.Length.FromMeters(12)));
-        Assert.Equal((2480, 3508), a4.Pixels(300d).ThrowIfFail());
-        Assert.Equal((2550, 3300), SheetSize.Standard.AnsiA.Sheet(SheetOrientation.Portrait).Pixels(300d).ThrowIfFail());
-        Assert.Equal(0d, a4.Pixels(0d).RequireFailure().Single<DraftingReason.PixelDensity>().Density);
-    }
-
-    [Fact]
-    public void TheBottomCentringMarkStopsAtTheFrameOnlyWhereItWouldCrossTheTitleBlock()
-        => Assert.All(Seq<(Sheet Sheet, decimal Middle, decimal End)>(
-            (new(SheetSize.Standard.A4, SheetOrientation.Portrait, DraftingConvention.Iso), 105m, 10m),
-            (new(SheetSize.Standard.A3, SheetOrientation.Landscape, DraftingConvention.Iso), 210m, 20m)), static row => {
-                UnitsNet.Length middle = UnitsNet.Length.FromMillimeters(row.Middle);
-                FrameMark.Stroke mark = Assert.Single(row.Sheet.Frame.OfType<FrameMark.Stroke>(),
-                    stroke => stroke.Weight == LineWeight.ExtraWide && stroke.Points.Exists(point => point == (middle, UnitsNet.Length.Zero)));
-
-                Assert.Equal([(middle, UnitsNet.Length.Zero), (middle, UnitsNet.Length.FromMillimeters(row.End))], mark.Points);
             });
 }

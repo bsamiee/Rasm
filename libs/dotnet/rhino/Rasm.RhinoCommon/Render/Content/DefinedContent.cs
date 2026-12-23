@@ -23,8 +23,6 @@ public interface IDefinedContent<TState> where TState : notnull {
     public ContentBinding<TState> Binding { get; }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record ContentDefinition<TState>(string Caption, string Help, IconResource Icon, TState Default) where TState : notnull {
     public Seq<ContentField<TState>> Fields { get; init; }
     public Seq<string> Sections { get; init; }
@@ -52,8 +50,6 @@ public sealed record ContentDefinition<TState>(string Caption, string Help, Icon
         };
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class ContentBinding<TState>(RenderContent content, ContentDefinition<TState> definition) where TState : notnull {
     private readonly Seq<(Field Field, ContentField<TState> Row)> _fields = Session.Run(Bound(content, definition)).ThrowIfFail();
 
@@ -66,8 +62,6 @@ public sealed class ContentBinding<TState>(RenderContent content, ContentDefinit
                 .Map(field => (Field: field, Row: row))).As())
             from attached in IO.lift(() => bound.Iter(held => content.BindParameterToField(held.Field.Name, held.Field, RenderContent.ChangeContexts.UI)))
             select bound).Bracket();
-
-    // --- [STATE]
 
     public TState State
         => Read().IfFail(error => Session.Failed(error, definition.Caption).Return(definition.Default));
@@ -85,8 +79,6 @@ public sealed class ContentBinding<TState>(RenderContent content, ContentDefinit
                return Conversions.Present(!Equals(bound.Row.Value(current), value), owner.Write(bound.Row.Key, value));
            }))
            select content;
-
-    // --- [HOST]
 
     internal string TypeName => LocalText.Of(definition.Caption).Local;
 
@@ -113,8 +105,6 @@ public sealed class ContentBinding<TState>(RenderContent content, ContentDefinit
 
     internal string[] Excluded(string[] names) => [.. names, .. definition.Fields.Filter(static field => !field.Hashed).Map(static field => field.Key)];
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public abstract class DefinedMaterial<TSelf, TState> : RenderMaterial, IDefinedContent<TState>
     where TSelf : DefinedMaterial<TSelf, TState>, IDefined<ContentDefinition<TState>> where TState : notnull {

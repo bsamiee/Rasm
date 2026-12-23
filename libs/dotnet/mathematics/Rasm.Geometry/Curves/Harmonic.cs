@@ -2,12 +2,14 @@ using MathNet.Numerics;
 
 namespace Rasm.Geometry.Curves;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed partial record AnalyticCurve {
     public sealed record Harmonic : AnalyticCurve {
         private readonly Vector3D<double> _constant;
         private readonly Seq<(Vector3D<double> Cosine, Vector3D<double> Sine)> _dense;
+
+        public Seq<(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine)> Terms { get; }
 
         private Harmonic(Seq<(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine)> terms, long divisor)
             : base(Seq(0d, double.Tau / divisor)) {
@@ -23,8 +25,6 @@ public closed partial record AnalyticCurve {
                 : toSeq(Enumerable.Range(0, peak).Select(offset =>
                     byFrequency.Find(peak - offset).IfNone((default(Vector3D<double>), default(Vector3D<double>))))).Strict();
         }
-
-        public Seq<(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine)> Terms { get; }
 
         public override Vector3D<double> At(double t) {
             static Vector3D<double> EvalDense(Vector3D<double> constant, Seq<(Vector3D<double> Cosine, Vector3D<double> Sine)> dense, double angle) {

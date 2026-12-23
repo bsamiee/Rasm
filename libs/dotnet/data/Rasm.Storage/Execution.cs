@@ -2,15 +2,11 @@ using Rasm.Traversals;
 
 namespace Rasm.Storage;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal readonly record struct Executed<T>(T Value, Seq<object> Receipts);
 
 internal readonly record struct Submitted<T>(IO<Executed<T>> Read, Seq<object> Receipts);
-
-public static class Execution {
-    public static Execution<T> Direct<T>(IO<T> run, Func<T, object?>? receipt = null) => new(run, receipt);
-
-    public static Execution<T> Deferred<T>(IO<IO<T>> submit, Func<T, object?>? receipt = null) => new(submit, receipt);
-}
 
 public sealed class Execution<T> {
     private readonly Either<IO<Executed<T>>, IO<Submitted<T>>> _steps;
@@ -80,3 +76,10 @@ public sealed class Execution<T> {
         => receipts.IsEmpty ? next : next.Map(held => new Executed<TResult>(held.Value, receipts + held.Receipts)).MapFail(error => failed(receipts, error));
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class Execution {
+    public static Execution<T> Direct<T>(IO<T> run, Func<T, object?>? receipt = null) => new(run, receipt);
+
+    public static Execution<T> Deferred<T>(IO<IO<T>> submit, Func<T, object?>? receipt = null) => new(submit, receipt);
+}

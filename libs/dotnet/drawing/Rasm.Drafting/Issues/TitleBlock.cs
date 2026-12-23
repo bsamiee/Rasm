@@ -3,7 +3,7 @@ using NodaTime.Text;
 
 namespace Rasm.Drafting.Issues;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union TitleValue(string, RevisionIndex, LocalDate) {
     public string Text

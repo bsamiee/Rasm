@@ -10,49 +10,11 @@ using Taraz.CSharp.Thinktecture;
 
 namespace Taraz.CSharp.State;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.CapturedWrite, Descriptors.ParallelWrite) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        Callbacks callbacks = new(host, host.Table(static start => new LanguageExtSymbols(start)));
-        return [
-            new AnalyzerAction.CompilationEnd(() => callbacks),
-            new AnalyzerAction.Operation([OperationKind.TranslatedQuery], callbacks.RangeVariableWrites),
-            new AnalyzerAction.MemberReference(callbacks.ParallelLoops, callbacks.ParallelWrites),
-        ];
-    }
-
-    private static IEnumerable<IOperation> EnclosingFunctions(IOperation operation)
-        => Iterate(operation.Parent, static ancestor => ancestor.Parent).Where(static ancestor => ancestor is IAnonymousFunctionOperation or ILocalFunctionOperation);
-
-    private static IOperation OutermostFunction(IOperation operation, IOperation? scope) => EnclosingFunctions(operation).TakeWhile(function => function != scope).LastOrDefault() ?? operation;
-
-    private static bool IsDeclaredIn(ISymbol variable, IOperation function)
-        => ContainingSymbols(variable).Any(scope => IsSame(scope, function switch {
-            IAnonymousFunctionOperation { Symbol: var symbol } => symbol,
-            ILocalFunctionOperation { Symbol: var symbol } => symbol,
-            _ => null,
-        }));
-
-    private static ISymbol? Storage(IOperation operation)
-        => Variable(operation) ?? operation switch {
-            IFieldReferenceOperation { Field: var field } => field,
-            IPropertyReferenceOperation { Property: { ContainingType.IsAnonymousType: true } property } => property,
-            _ => null,
-        };
-
-    private static IEnumerable<(IOperation Write, ISymbol Variable, IOperation? Receiver)> ReceiverWrites(IOperation write, IOperation receiver)
-        => Iterate(SkipConversions(receiver), static value => value is IConversionOperation { OperatorMethod: null, Operand: var operand } ? operand : null).Last() switch {
-            IFieldReferenceOperation { Field: { IsReadOnly: true, DeclaredAccessibility: Accessibility.Private } field, Instance: null or IInstanceReferenceOperation } => [(write, field, null)],
-            var value when Variable(value) is { } variable => [(write, variable, receiver)],
-            _ => [],
-        };
-
-    private static IEnumerable<(IOperation Write, ISymbol Variable)> FirstWrites(IEnumerable<(IOperation Write, ISymbol Variable)> writes)
-        => writes.GroupBy(static row => row.Variable, SymbolEqualityComparer.Default).Select(static rows => rows.OrderBy(static row => row.Write.Syntax.SpanStart).First());
-
     private readonly record struct Access(ISymbol Variable, ISymbol Member, Location? Write = null);
-
-    // --- [SCOPES]
 
     private sealed class Callbacks(CompilationStart host, LanguageExtSymbols package) : ScopeAnalyzer<Access, CompilationAnalysisContext> {
         private static readonly ImmutableArray<string> s_combinatorNames = [
@@ -297,7 +259,7 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
                 ? operation is IInvocationOperation invoked && IsSame(invoked.TargetMethod, local) && package.EvaluatesHere(invoked)
                 : operation.Syntax == start.Syntax).Nearest is { IsEmpty: false };
 
-        // --- [STATE]
+        // --- [RETURNED_VALUES]
 
         private bool IsAtom(ITypeSymbol? type) => IsOneOf(type?.OriginalDefinition, package.Atoms);
 
@@ -337,4 +299,42 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
         private static bool IsCovered(IOperation operation, ImmutableArray<SyntaxNode> sources)
             => sources.Any(node => node.SyntaxTree == operation.Syntax.SyntaxTree && node.Span.Contains(operation.Syntax.Span));
     }
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        Callbacks callbacks = new(host, host.Table(static start => new LanguageExtSymbols(start)));
+        return [
+            new AnalyzerAction.CompilationEnd(() => callbacks),
+            new AnalyzerAction.Operation([OperationKind.TranslatedQuery], callbacks.RangeVariableWrites),
+            new AnalyzerAction.MemberReference(callbacks.ParallelLoops, callbacks.ParallelWrites),
+        ];
+    }
+
+    private static IEnumerable<IOperation> EnclosingFunctions(IOperation operation)
+        => Iterate(operation.Parent, static ancestor => ancestor.Parent).Where(static ancestor => ancestor is IAnonymousFunctionOperation or ILocalFunctionOperation);
+
+    private static IOperation OutermostFunction(IOperation operation, IOperation? scope) => EnclosingFunctions(operation).TakeWhile(function => function != scope).LastOrDefault() ?? operation;
+
+    private static bool IsDeclaredIn(ISymbol variable, IOperation function)
+        => ContainingSymbols(variable).Any(scope => IsSame(scope, function switch {
+            IAnonymousFunctionOperation { Symbol: var symbol } => symbol,
+            ILocalFunctionOperation { Symbol: var symbol } => symbol,
+            _ => null,
+        }));
+
+    private static ISymbol? Storage(IOperation operation)
+        => Variable(operation) ?? operation switch {
+            IFieldReferenceOperation { Field: var field } => field,
+            IPropertyReferenceOperation { Property: { ContainingType.IsAnonymousType: true } property } => property,
+            _ => null,
+        };
+
+    private static IEnumerable<(IOperation Write, ISymbol Variable, IOperation? Receiver)> ReceiverWrites(IOperation write, IOperation receiver)
+        => Iterate(SkipConversions(receiver), static value => value is IConversionOperation { OperatorMethod: null, Operand: var operand } ? operand : null).Last() switch {
+            IFieldReferenceOperation { Field: { IsReadOnly: true, DeclaredAccessibility: Accessibility.Private } field, Instance: null or IInstanceReferenceOperation } => [(write, field, null)],
+            var value when Variable(value) is { } variable => [(write, variable, receiver)],
+            _ => [],
+        };
+
+    private static IEnumerable<(IOperation Write, ISymbol Variable)> FirstWrites(IEnumerable<(IOperation Write, ISymbol Variable)> writes)
+        => writes.GroupBy(static row => row.Variable, SymbolEqualityComparer.Default).Select(static rows => rows.OrderBy(static row => row.Write.Syntax.SpanStart).First());
 }

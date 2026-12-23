@@ -6,18 +6,28 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Host;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class Owned<T> {
-    internal Owned(T value, EnvIO scope, Resources owner) => (Value, Scope, _owner) = (value, scope, owner);
-
     private readonly Resources _owner;
 
     public T Value { get; }
 
     public EnvIO Scope { get; }
 
+    internal Owned(T value, EnvIO scope, Resources owner) => (Value, Scope, _owner) = (value, scope, owner);
+
     public IO<Unit> Release => IO.liftVAsync(environment => _owner.Release(this).RunAsync(environment)).Uninterrupted;
+}
+
+file sealed class Lease<T>(T value, Func<T, IO<Unit>> release) {
+    private Func<T, IO<Unit>>? _release = release;
+
+    internal T Value { get; } = value;
+
+    internal IO<Unit> Close()
+        => IO.lift(() => Interlocked.Exchange(ref _release, value: null))
+            .Bind(close => close is null ? unitIO : close(Value).Blocking);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -39,12 +49,6 @@ public static class Scopes {
             !ReferenceEquals(value, live) && value is IDisposable owned and not CommonObject { IsDocumentControlled: true }
                 ? Acquired(IO.pure(value), _ => IO.lift(owned.Dispose))
                 : IO.pure(value)).Uninterrupted);
-
-    // --- [CELLS]
-
-    extension<T>(Ref<T> cell) {
-        public IO<T> Exchange(Func<T, T> next) => atomicIO(() => (Held: cell.Value, Next: cell.Swap(next)).Held);
-    }
 
     // --- [OWNERSHIP]
 
@@ -156,6 +160,10 @@ public static class Scopes {
         }
     }
 
+    extension<T>(Ref<T> cell) {
+        public IO<T> Exchange(Func<T, T> next) => atomicIO(() => (Held: cell.Value, Next: cell.Swap(next)).Held);
+    }
+
     public static IO<T> Replace<T>(Ref<Option<Owned<T>>> slot, IO<T> body) => Replaced(body, owned => slot.Exchange(_ => Some(owned)));
 
     public static IO<T> Replace<TKey, T>(Ref<HashMap<TKey, Owned<T>>> slots, TKey key, IO<T> body)
@@ -173,14 +181,4 @@ public static class Scopes {
              select fresh.Value).Uninterrupted);
 
     private static IO<Unit> Release<T>(Option<Owned<T>> prior) => prior.Traverse(static owned => owned.Release).As().Map(unit);
-}
-
-file sealed class Lease<T>(T value, Func<T, IO<Unit>> release) {
-    private Func<T, IO<Unit>>? _release = release;
-
-    internal T Value { get; } = value;
-
-    internal IO<Unit> Close()
-        => IO.lift(() => Interlocked.Exchange(ref _release, value: null))
-            .Bind(close => close is null ? unitIO : close(Value).Blocking);
 }

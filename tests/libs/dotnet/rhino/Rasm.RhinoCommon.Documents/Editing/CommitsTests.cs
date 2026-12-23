@@ -9,9 +9,6 @@ namespace Rasm.RhinoCommon.Documents.Tests.Editing;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class CommitsTests {
-
-    // --- [RECORD_OWNERSHIP]
-
     [Fact]
     public async Task AJoinedCommitLeavesTheCallersRecordOpenAndAllThreeWritesUndoTogether() {
         (uint serial, Recording joined, string name, uint open, Guid[] present, Guid[] restored) =
@@ -95,8 +92,6 @@ public sealed class CommitsTests {
                 Assert.Empty(doc.GetUndoRecords());
             })
             select unit));
-
-    // --- [REDRAW]
 
     [Theory]
     [InlineData(true)]

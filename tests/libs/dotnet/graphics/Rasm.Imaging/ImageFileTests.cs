@@ -10,9 +10,13 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Collection<ImageProbeGroup>]
 public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
     private static readonly PixelContent.Colors s_srgb = new(AlphaConvention.Straight, ColorEncoding.Srgb);
+
+    // --- [COLOR]
 
     [Fact]
     public async Task ExternalColorMetadataDeterminesTheEncodingOfDecodedSamples() {
@@ -34,6 +38,25 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
             Expect.Close([.. sample.Pixels.Select(static pixel => new Vector4(pixel.AsSpan()))], MemoryMarshal.Cast<float, Vector4>(decoded.Block), sample.Tolerance);
         });
     }
+
+    public static TheoryData<RasterCodec> UntaggedColorCodecs { get; } = new() {
+        { new RasterCodec.Targa(RunLength: true) },
+        { RasterCodec.Jpeg.Validated(95, JpegColor.Cmyk).ThrowIfFail() },
+        { RasterCodec.Jpeg.Validated(95, JpegColor.Ycck).ThrowIfFail() },
+    };
+
+    [Theory]
+    [MemberData(nameof(UntaggedColorCodecs), DisableDiscoveryEnumeration = true)]
+    public async Task UntaggedRasterCodecsRefuseToDiscardWideGamutColorInterpretation(RasterCodec codec) {
+        PixelContent.Colors p3 = new(AlphaConvention.Straight, new ColorEncoding(Gamut.DisplayP3, Transfer.Gamma.Srgb));
+        PixelFrame frame = PixelFrame.Row([new(0.75f, 0.25f, 0.5f, 1f)], p3).ThrowIfFail();
+        await using MemoryStream sink = new();
+
+        _ = await Expect.FailReasonAsync(new ImageFile.Raster(frame, Alpha: false, codec).Write(FileMetadata.Empty, sink), ImagingReason.Unsupported);
+        Assert.Equal(0L, sink.Length);
+    }
+
+    // --- [PNG]
 
     [Theory]
     [InlineData(false)]
@@ -140,31 +163,7 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
         Assert.Equal(0L, sink.Length);
     }
 
-    public static TheoryData<RasterCodec, string> PackedRasters { get; } = new() {
-        { new RasterCodec.Bmp(), "rows.bmp" },
-        { new RasterCodec.Targa(RunLength: false), "rows.tga" },
-        { new RasterCodec.Targa(RunLength: true), "runs.tga" },
-    };
-
-    [Theory]
-    [MemberData(nameof(PackedRasters), DisableDiscoveryEnumeration = true)]
-    public async Task PackedRasterKeepsTopAndBottomRowsInOrderAcrossPaddingAndRunBoundaries(RasterCodec codec, string fileName) {
-        PixelExtent extent = PixelExtent.Validated(131, 2).ThrowIfFail();
-        Vector4 top = new(197f / 255f, 65f / 255f, 11f / 255f, 1f);
-        Vector4 bottom = new(13f / 255f, 71f / 255f, 223f / 255f, 1f);
-        PixelFrame frame = new(Point.Empty, extent, extent, s_srgb,
-            PixelSamples.Fill(extent.Width, extent.Height, at => at.Y is 0 ? top : bottom));
-        string path = await fixtures.PathAsync(fileName);
-        CancellationToken cancellation = TestContext.Current.CancellationToken;
-
-        await using (FileStream stream = File.Create(path))
-            await new ImageFile.Raster(frame, Alpha: false, codec).Write(FileMetadata.Empty, stream).RunAsync(cancellation);
-
-        ImageReport reopened = await probe.ReadImageAsync(path, unassociatedAlpha: false, cancellation);
-        Assert.Equal((131, 2), (reopened.Width, reopened.Height));
-        Assert.Equal(Enumerable.Repeat<double[]>([197d, 65d, 11d], extent.Width)
-            .Concat(Enumerable.Repeat<double[]>([13d, 71d, 223d], extent.Width)).SelectMany(static row => row), reopened.Pixels);
-    }
+    // --- [JPEG]
 
     public static TheoryData<JpegColor, int, int> ChromaSampling { get; } = new() {
         { JpegColor.Ratio444, 1, 1 },
@@ -217,21 +216,32 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
     [InlineData(101)]
     public void JpegRefusesQualityOutsideTheEncoderRange(int quality) => Expect.FailedReason(RasterCodec.Jpeg.Validated(quality, JpegColor.Ratio444), ImagingReason.Range);
 
-    public static TheoryData<RasterCodec> UntaggedColorCodecs { get; } = new() {
-        { new RasterCodec.Targa(RunLength: true) },
-        { RasterCodec.Jpeg.Validated(95, JpegColor.Cmyk).ThrowIfFail() },
-        { RasterCodec.Jpeg.Validated(95, JpegColor.Ycck).ThrowIfFail() },
+    // --- [FILES]
+
+    public static TheoryData<RasterCodec, string> PackedRasters { get; } = new() {
+        { new RasterCodec.Bmp(), "rows.bmp" },
+        { new RasterCodec.Targa(RunLength: false), "rows.tga" },
+        { new RasterCodec.Targa(RunLength: true), "runs.tga" },
     };
 
     [Theory]
-    [MemberData(nameof(UntaggedColorCodecs), DisableDiscoveryEnumeration = true)]
-    public async Task UntaggedRasterCodecsRefuseToDiscardWideGamutColorInterpretation(RasterCodec codec) {
-        PixelContent.Colors p3 = new(AlphaConvention.Straight, new ColorEncoding(Gamut.DisplayP3, Transfer.Gamma.Srgb));
-        PixelFrame frame = PixelFrame.Row([new(0.75f, 0.25f, 0.5f, 1f)], p3).ThrowIfFail();
-        await using MemoryStream sink = new();
+    [MemberData(nameof(PackedRasters), DisableDiscoveryEnumeration = true)]
+    public async Task PackedRasterKeepsTopAndBottomRowsInOrderAcrossPaddingAndRunBoundaries(RasterCodec codec, string fileName) {
+        PixelExtent extent = PixelExtent.Validated(131, 2).ThrowIfFail();
+        Vector4 top = new(197f / 255f, 65f / 255f, 11f / 255f, 1f);
+        Vector4 bottom = new(13f / 255f, 71f / 255f, 223f / 255f, 1f);
+        PixelFrame frame = new(Point.Empty, extent, extent, s_srgb,
+            PixelSamples.Fill(extent.Width, extent.Height, at => at.Y is 0 ? top : bottom));
+        string path = await fixtures.PathAsync(fileName);
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
 
-        _ = await Expect.FailReasonAsync(new ImageFile.Raster(frame, Alpha: false, codec).Write(FileMetadata.Empty, sink), ImagingReason.Unsupported);
-        Assert.Equal(0L, sink.Length);
+        await using (FileStream stream = File.Create(path))
+            await new ImageFile.Raster(frame, Alpha: false, codec).Write(FileMetadata.Empty, stream).RunAsync(cancellation);
+
+        ImageReport reopened = await probe.ReadImageAsync(path, unassociatedAlpha: false, cancellation);
+        Assert.Equal((131, 2), (reopened.Width, reopened.Height));
+        Assert.Equal(Enumerable.Repeat<double[]>([197d, 65d, 11d], extent.Width)
+            .Concat(Enumerable.Repeat<double[]>([13d, 71d, 223d], extent.Width)).SelectMany(static row => row), reopened.Pixels);
     }
 
     [Fact]

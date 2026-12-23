@@ -19,7 +19,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Controls.Forms;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TState>> Groups) : View.Component where TState : notnull {
     internal FieldControls Controls { get; init; } = new();
@@ -33,8 +33,6 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
     public bool Divided { get => Controls.Divided; init => Controls = Controls with { Divided = value }; }
     public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get => Controls.Pictures; init => Controls = Controls with { Pictures = value }; }
     internal HashSet<Type> Within { get; init; } = [typeof(TState)];
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         Option<Key> shared = Labels || Key;
@@ -78,6 +76,8 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
                     BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Points(current)), Sizing.Fill),
                 }).Stretched(PhysicalAxis.Horizontal)).IfNone(body);
     }
+
+    // --- [SECTIONS]
 
     private static Flex Evenly(Seq<View> views, Gap gap)
         => new(PhysicalAxis.Horizontal, views.Map(view => view with {
@@ -139,6 +139,8 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
             .Filter(static cells => !cells.IsEmpty).ToSeq() + row.Cells.Tail).Strict();
         return notes.IsEmpty ? face : new Flex(PhysicalAxis.Vertical, face, FieldRow.Laid(notes, columns)) { Gap = Gap.Row };
     }
+
+    // --- [FILTERING]
 
     private bool Holds(Row<TState> row)
         => row switch {
@@ -327,7 +329,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
 
 public static class Form {
 
-    // --- [AUTHORING]
+    // --- [CONTROLS]
 
     public static View Control<TState>(Field<TState> field, Snapshot<TState> state) where TState : notnull => field.Read(new FieldControls<TState>(state));
 
@@ -353,6 +355,44 @@ public static class Form {
             Style = new(StyleRole.Caption) { States = [StyleState.Refused] },
             Spoken = Accessible.Derived with { Role = AccessRole.Status, Live = AccessLive.Polite, StatusText = error.Message },
         };
+
+    // --- [LAYOUT]
+
+    public static Bound<bool> Unfolded(Key key, SessionLayout layout, Func<Func<SessionLayout, SessionLayout>, IO<Unit>> relaid)
+        => LayoutFlag(key, nameof(SessionLayout.Unfolded), layout, relaid,
+            static held => held.Unfolded, static (held, unfolded) => held with { Unfolded = unfolded });
+
+    internal static Bound<bool> LayoutFlag(Key key, string name, SessionLayout layout, Func<Func<SessionLayout, SessionLayout>, IO<Unit>> relaid,
+        Func<SessionLayout, HashSet<Key>> read, Func<SessionLayout, HashSet<Key>, SessionLayout> write)
+        => LayoutValue(key, name, layout, relaid, held => Some(read(held).Contains(key)),
+            (held, on) => write(held, on ? read(held).TryAdd(key) : read(held).Remove(key)));
+
+    internal static Bound<HashMap<Key, float>> Sized(Key key, SessionLayout layout, Func<Func<SessionLayout, SessionLayout>, IO<Unit>> relaid)
+        => LayoutValue(key, nameof(SessionLayout.Sized), layout, relaid, static held => Some(held.Sized), static (held, sized) => held with { Sized = sized });
+
+    internal static Bound<T> LayoutValue<T>(Key key, string name, SessionLayout layout, Func<Func<SessionLayout, SessionLayout>, IO<Unit>> relaid,
+        Func<SessionLayout, Option<T>> read, Func<SessionLayout, T, SessionLayout> write) where T : notnull {
+        Option<T> current = read(layout);
+        return new(key, name, current, edit => IO.lift(() => edit.From(current)).Bind(_ => relaid(held => edit.From(read(held)).Match(
+            Succ: wanted => write(held, wanted), Fail: _ => held)))) { Settable = true };
+    }
+
+    internal static Part.Drag<float> Resizer(Bound<HashMap<Key, float>> sized, Key key, string name, float length, Option<float> rest, PlotPlane.Track plane) {
+        Axis axis = plane.Axis;
+        float current = axis.Constrained(length);
+        Bound<float> width = sized.Focused(lengths => lengths.Find(key).Map(axis.Constrained) || Some(current), (lengths, next) => lengths.AddOrUpdate(key, axis.Constrained(next))) with {
+            Key = key,
+            Name = name,
+            Value = current,
+            Default = rest.Map(axis.Constrained),
+        };
+        return new(width, Grips.Along(plane, Lens.identity<float>()) with {
+            Placed = Grips<float>.s_fixedPlacement,
+            Incremented = Some<Func<float, Key, int, Gear, KeyModifiers, Option<float>>>((held, _, steps, gear, _) => axis.Constrained(held + steps * (float)gear.Factor * 8f)),
+        }) { Gearing = Some<float>(MathF.Sign(axis.Domain.Span)) };
+    }
+
+    // --- [BUTTONS]
 
     public static View.Layers Button(string label, Option<IO<Unit>> run, Option<string> help = default, Option<Icon> icon = default, Option<Emphasis> emphasis = default)
         => Pressed(Faced(icon.Map<View>(static glyph => new View.Glyph(glyph)).ToSeq().Add(new View.Text(label) { Role = TypeRole.Label, MaxLines = 1 }), iconOnly: false),
@@ -419,44 +459,6 @@ public static class Form {
         }
     }
 
-    // --- [LAYOUT]
-
-    public static Bound<bool> Unfolded(Key key, SessionLayout layout, Func<Func<SessionLayout, SessionLayout>, IO<Unit>> relaid)
-        => LayoutFlag(key, nameof(SessionLayout.Unfolded), layout, relaid,
-            static held => held.Unfolded, static (held, unfolded) => held with { Unfolded = unfolded });
-
-    internal static Bound<bool> LayoutFlag(Key key, string name, SessionLayout layout, Func<Func<SessionLayout, SessionLayout>, IO<Unit>> relaid,
-        Func<SessionLayout, HashSet<Key>> read, Func<SessionLayout, HashSet<Key>, SessionLayout> write)
-        => LayoutValue(key, name, layout, relaid, held => Some(read(held).Contains(key)),
-            (held, on) => write(held, on ? read(held).TryAdd(key) : read(held).Remove(key)));
-
-    internal static Bound<HashMap<Key, float>> Sized(Key key, SessionLayout layout, Func<Func<SessionLayout, SessionLayout>, IO<Unit>> relaid)
-        => LayoutValue(key, nameof(SessionLayout.Sized), layout, relaid, static held => Some(held.Sized), static (held, sized) => held with { Sized = sized });
-
-    internal static Bound<T> LayoutValue<T>(Key key, string name, SessionLayout layout, Func<Func<SessionLayout, SessionLayout>, IO<Unit>> relaid,
-        Func<SessionLayout, Option<T>> read, Func<SessionLayout, T, SessionLayout> write) where T : notnull {
-        Option<T> current = read(layout);
-        return new(key, name, current, edit => IO.lift(() => edit.From(current)).Bind(_ => relaid(held => edit.From(read(held)).Match(
-            Succ: wanted => write(held, wanted), Fail: _ => held)))) { Settable = true };
-    }
-
-    internal static Part.Drag<float> Resizer(Bound<HashMap<Key, float>> sized, Key key, string name, float length, Option<float> rest, PlotPlane.Track plane) {
-        Axis axis = plane.Axis;
-        float current = axis.Constrained(length);
-        Bound<float> width = sized.Focused(lengths => lengths.Find(key).Map(axis.Constrained) || Some(current), (lengths, next) => lengths.AddOrUpdate(key, axis.Constrained(next))) with {
-            Key = key,
-            Name = name,
-            Value = current,
-            Default = rest.Map(axis.Constrained),
-        };
-        return new(width, Grips.Along(plane, Lens.identity<float>()) with {
-            Placed = Grips<float>.s_fixedPlacement,
-            Incremented = Some<Func<float, Key, int, Gear, KeyModifiers, Option<float>>>((held, _, steps, gear, _) => axis.Constrained(held + steps * (float)gear.Factor * 8f)),
-        }) { Gearing = Some<float>(MathF.Sign(axis.Domain.Span)) };
-    }
-
-    // --- [CHROME]
-
     internal static View Dismiss(IO<Unit> remove)
         => new View.Layers {
             Style = new(StyleRole.Dismiss),
@@ -476,8 +478,6 @@ public static class Form {
             Style = new(StyleRole.Button),
             Spoken = Accessible.Derived with { Role = AccessRole.Button },
         };
-
-    // --- [BUTTONS]
 
     private static View.Layers Pressed(View face, HashSet<StyleState> states, Option<IO<Unit>> run, Accessible spoken)
         => new(face) {

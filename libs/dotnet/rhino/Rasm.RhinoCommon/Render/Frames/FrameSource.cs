@@ -36,7 +36,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Render.Frames;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record RenderOwnerId(RenderWindow.StandardChannels Channel, ushort Id, Seq<Guid> Owners) {
     internal static Option<ushort> Decoded(float id) => id is >= 0f and <= ushort.MaxValue && float.IsInteger(id) ? Some((ushort)id) : None;
@@ -66,8 +66,6 @@ public sealed record FrameSample(Unicolour Color, float Stops, Option<UnitsNet.L
         }
     }
 
-    // --- [SAMPLES]
-
     internal static FrameSample Read(FrameSource source, System.Drawing.Point pixel, Option<UnitsNet.Length> distance) {
         Gamut working = source.Working;
         Vector4 light = source.Light.View.Span[pixel.Y, pixel.X];
@@ -86,8 +84,6 @@ public sealed record FrameSample(Unicolour Color, float Stops, Option<UnitsNet.L
             => source.Planes.Find(role).Map(plane => plane.View.Span[pixel.Y, pixel.X].X)
                 .Bind(RenderOwnerId.Decoded).Bind(id => source.Owners.Find((role.Channel.Channel, id))).IfNone([]);
     }
-
-    // --- [PICKING]
 
     public IO<FrameSample> Resolved(Option<RhinoDoc> document, CameraView camera, UnitPoint point)
         => document.Filter(_ => SharedObjectId || SharedMaterialId).Match(
@@ -139,9 +135,6 @@ public sealed record FrameMetadata(FileMetadata File, Option<CameraView> Camera,
 }
 
 public sealed class FrameSource : IRenderedFrame {
-
-    // --- [PLANES]
-
     private FrameSource(PixelFrame light, Seq<(GuideRole Role, PixelFrame Frame)> guides, Rectangle window,
         HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> owners) {
         (Light, Guides, Window, Owners, Planes) = (light, guides, window, owners, toHashMap(guides));
@@ -169,7 +162,7 @@ public sealed class FrameSource : IRenderedFrame {
 
     public FrameChannels Available => FrameChannels.Of(Channels.Map(static channel => channel.Id).Strict(), Some(RenderChannel.Rgba.Id));
 
-    public FramePixels Pixels(PixelExtent target) => new(target) { Frame = Light, Guides = Planes };
+    // --- [CAPTURE]
 
     public static Fin<FrameSource> Of(PixelFrame light, Seq<(GuideRole Role, PixelFrame Frame)> guides = default, Option<Rectangle> window = default,
         HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> owners = default)
@@ -208,6 +201,10 @@ public sealed class FrameSource : IRenderedFrame {
         return guides == Guides && window.ForAll(area => area == Window) ? this :
             Of(Light, guides, window || Some(Window), Owners.Filter((key, _) => roles.Exists(role => role.Channel.Channel == key.Channel)));
     }
+
+    // --- [PLANES]
+
+    public FramePixels Pixels(PixelExtent target) => new(target) { Frame = Light, Guides = Planes };
 
     public Fin<PixelFrame> Plane(RenderWindow.StandardChannels channel)
         => channel == RenderChannel.Rgba.Channel
@@ -357,5 +354,4 @@ public sealed class FrameSource : IRenderedFrame {
 
     private static Fin<Option<(string, string)>> Encoded<T>(string name, Option<T> value)
         => value.Traverse(held => new StoreCodec<T>.Json(DictionaryCodec.Info<T>()).Encode(held).Map(encoded => (name, Encoding.UTF8.GetString(encoded.Bytes.Span)))).As();
-
 }

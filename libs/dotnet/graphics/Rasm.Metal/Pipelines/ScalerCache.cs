@@ -15,7 +15,7 @@ using Rasm.Metal.Commands;
 
 namespace Rasm.Metal.Pipelines;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal readonly record struct SpatialKey(
     PixelExtent Input, PixelExtent Output, MTLPixelFormat ColorFormat, MTLPixelFormat OutputFormat, MTLFXSpatialScalerColorProcessingMode Mode);
@@ -35,8 +35,6 @@ internal sealed class LockedScaler<T>(T scaler) : IDisposable where T : IDisposa
 
     public void Dispose() => Scaler.Dispose();
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
     private sealed class History : IDisposable {
@@ -71,13 +69,13 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
         }
     }
 
+    private delegate void* DescriptorFactory(metal_error** error);
+
     private readonly IScopedCache<SpatialKey, LockedScaler<IMTLFXSpatialScaler>> _spatial =
         PipelineCache.Scoped<SpatialKey, LockedScaler<IMTLFXSpatialScaler>>(16);
     private readonly ConditionalWeakTable<TemporalHistory, History> _histories = [];
 
     static ScalerCache() => _ = NativeLibrary.TryLoad(Constants.MetalFXLibrary, out _);
-
-    // --- [SCALERS]
 
     internal Fin<Lifetime<LockedScaler<IMTLFXSpatialScaler>>> Spatial(SpatialKey key) => PipelineCache.Cached(_spatial, key, CreatedSpatial);
 
@@ -149,8 +147,6 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
         return Locked(descriptor.Create(device), key);
     }
 
-    private delegate void* DescriptorFactory(metal_error** error);
-
     private static Fin<T> Descriptor<T>(DescriptorFactory create, object key) where T : NSObject
         => Denoiser.Called(error => {
             Option<T> made = Optional(Runtime.GetNSObject<T>((nint)create(error), owns: true));
@@ -165,8 +161,6 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
         float scaleY = (float)output.Height / input.Height;
         return Fault.Unless(scaleX >= min && scaleX <= max && scaleY >= min && scaleY <= max, ImagingReason.Range, (input, output, min, max));
     }
-
-    // --- [RELEASE]
 
     public void Dispose() {
         _spatial.Clear();

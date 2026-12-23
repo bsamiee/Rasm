@@ -173,7 +173,7 @@ internal static class GuideDrawing {
              + (side > 0d || !SettingOut.Axis(circle.Center) ? Crossed(center, style) : Widget.Empty);
     }
 
-    // --- [JOINTS_AND_PLAN]
+    // --- [STONEWORK]
 
     public static Widget Beds(Arch arch, RingSection section)
         => Traces(s_ink with { Width = Some<Scalar>(1.3d) },

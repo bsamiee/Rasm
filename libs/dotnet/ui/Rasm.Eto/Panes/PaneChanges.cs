@@ -9,7 +9,7 @@ using SkiaSharp;
 
 namespace Rasm.Eto.Panes;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class PaneChanges {
     private sealed record Pane(

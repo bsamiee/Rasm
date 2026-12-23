@@ -15,7 +15,13 @@ using Xunit;
 
 namespace Rasm.Metal.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class PipelineAndShaderAbiTests(TestHost host) {
+    private sealed class DirectProgress(Action<double> report) : IProgress<double> {
+        public void Report(double value) => report(value);
+    }
+
     public static TheoryData<ColorTransform, Vector4> StitchedColors { get; } = new() {
         { ColorTransform.Of([
             new ColorTransform.Affine(Matrix4x4.CreateScale(2f, 0.5f, 1f) with { Translation = new(0.125f, 0f, 0.25f) }),
@@ -148,9 +154,5 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
             _ = await PassEncoder.Completed(command).RunAsync(cancellation);
             return TextureSamples.Read(output);
         }
-    }
-
-    private sealed class DirectProgress(Action<double> report) : IProgress<double> {
-        public void Report(double value) => report(value);
     }
 }

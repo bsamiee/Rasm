@@ -16,6 +16,8 @@ using Rhino.Render;
 
 namespace Darkroom.Output;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 [SmartEnum<string>]
 internal sealed partial class LayerReader {
     private static readonly ChannelNaming s_nuke =
@@ -94,8 +96,6 @@ internal partial record OutputTarget {
             Png or Tiff or Dng or Jpeg or Heic or GainMap or Bmp or Targa => this,
         };
     }
-
-    // --- [LAYERS]
 
     private static readonly Seq<RenderChannel> s_standard = toSeq(MatteKind.Items)
         .Map<RenderChannel>(static matte => new RenderChannel.Standard(matte.Channel))

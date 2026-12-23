@@ -20,7 +20,7 @@ using Rhino;
 
 namespace Darkroom.Queue.Planning;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record QueueTarget {
     private static readonly NamePart s_jobs = NamePart.Create("jobs");
@@ -45,6 +45,10 @@ internal closed record QueueTarget {
 }
 
 internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<QueuedRender> Entries, OutputCapture Output, int RhinoVersion) {
+    private static readonly FileExtension s_model = FileExtension.Create(".3dm");
+    private static readonly FileExtension s_json = FileExtension.Create(".json");
+    private static readonly NamePart s_schema = NamePart.Create("Schema");
+
     public int Priority { get; init; }
     public Option<LocalTime> Starts { get; init; }
     public Option<LocalDate> Date { get; init; }
@@ -77,12 +81,6 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
             || (job.Document == serial && job.Author.Match(Some: static author => author.IsCurrent(),
                 None: () => source.IsNone && job.Origin.IsNone));
     }
-
-    // --- [FILES]
-
-    private static readonly FileExtension s_model = FileExtension.Create(".3dm");
-    private static readonly FileExtension s_json = FileExtension.Create(".json");
-    private static readonly NamePart s_schema = NamePart.Create("Schema");
 
     public static StoreCodec<QueueJob> Codec { get; } = DictionaryCodec.Info<QueueJob>();
 

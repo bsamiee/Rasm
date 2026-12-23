@@ -9,14 +9,14 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Documents.Benchmarks.Objects;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public enum ObjectCommitKind {
     TransformCurves = 0,
     AssignLayers = 1,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Objects")]
 public class ObjectEditsBenchmarks {

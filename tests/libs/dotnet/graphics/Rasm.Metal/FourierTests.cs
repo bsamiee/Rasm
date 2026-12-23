@@ -8,6 +8,8 @@ using Xunit;
 
 namespace Rasm.Metal.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class FourierTests {
     public static TheoryData<WrapMode, int, int, int> AsymmetricBorders { get; } = new() {
         { WrapMode.Black, 7, 11, 156 },

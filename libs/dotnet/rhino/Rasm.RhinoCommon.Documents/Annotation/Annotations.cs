@@ -34,8 +34,6 @@ public enum RichTextRunKind {
     ListItemEnd = 16,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record RichTextFont(
     string Family,
     string PostScriptName = "",
@@ -73,6 +71,7 @@ public sealed record RichTextRun(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Annotations {
+    private enum StackRole { None, Stacked, Top, Bottom }
 
     // --- [CREATION]
 
@@ -223,8 +222,6 @@ public static class Annotations {
         => IO.lift(() => Conversions.Required(create()).Map(static groups => toSeq(groups).Map(static group => Conversions.Rows(group)).Strict()));
 
     // --- [RICH_TEXT_RUNS]
-
-    private enum StackRole { None, Stacked, Top, Bottom }
 
     public static unsafe IO<Seq<RichTextRun>> RichTextRuns(AnnotationBase annotation)
         => IO.lift(() => Native.Rows<rhino_text_run, RichTextRun>(

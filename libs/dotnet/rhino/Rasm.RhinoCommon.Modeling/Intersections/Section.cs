@@ -8,7 +8,7 @@ using Rhino.Geometry.Intersect;
 
 namespace Rasm.RhinoCommon.Modeling.Intersections;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record CloudSection {
     public sealed record Points : CloudSection;
@@ -27,10 +27,6 @@ public closed record CloudSection {
 }
 
 public closed record SectionSubject {
-    public Transform Xform { get; init; } = Transform.Identity;
-
-    public Seq<Plane> Clips { get; init; }
-
     public sealed record Shape(GeometryBase Geometry) : SectionSubject;
     public sealed record Cloud(PointCloud Geometry) : SectionSubject {
         public CloudSection Form { get; init; } = new CloudSection.Connected();
@@ -38,6 +34,10 @@ public closed record SectionSubject {
     public sealed record Instance(InstanceReferenceGeometry Geometry, RhinoDoc Document) : SectionSubject {
         public bool HiddenObjects { get; init; }
     }
+
+    public Transform Xform { get; init; } = Transform.Identity;
+
+    public Seq<Plane> Clips { get; init; }
 
     internal GeometryBase Source
         => this switch {

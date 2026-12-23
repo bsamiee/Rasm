@@ -17,7 +17,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Metal.Commands;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class CommandStream : MPSCommandBuffer {
     private enum Submission { Open, Submitted, Abandoned }
@@ -39,14 +39,21 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private int _publishing;
     private long _spent;
 
+    internal CommandResources Resources { get; }
+
+    internal Option<(double GpuStart, double ScheduleStart)> FirstTimes { get; private set; }
+
     internal CommandStream(IMTLCommandBuffer first, CommandResources resources) : base(first) {
         Resources = resources;
         HeapProvider = Runtime.GetINativeObject<IMPSHeapProvider>(first.Device.Handle, owns: false);
     }
 
-    internal CommandResources Resources { get; }
+    internal static Fin<IMTLCommandBuffer> Opened(IMTLCommandQueue queue) {
+        using MTLCommandBufferDescriptor descriptor = new() { ErrorOptions = MTLCommandBufferErrorOption.EncoderExecutionStatus };
+        return Optional(queue.CreateCommandBuffer(descriptor)).ToFin(Fault.Of(MetalReason.Refused, queue.Device.Name));
+    }
 
-    internal void OnDrop(Action action) => _onDrop = action;
+    // --- [TRANSFERS]
 
     internal Fin<Unit> Output(IMTLTexture source, Option<FrameTextures> frame, PipelineCache pipelines,
         Action<(double GpuStart, double ScheduleStart, double GpuEnd, double ScheduleEnd), Fin<Unit>> completed)
@@ -167,7 +174,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
         return this;
     }
 
-    // --- [SEGMENTS]
+    // --- [SUBMISSION]
 
     public override void Commit()
         => ignore(Interlocked.CompareExchange(ref _submission, Submission.Submitted, Submission.Open) is Submission.Open ? Submitted() : unit);
@@ -257,6 +264,23 @@ internal sealed class CommandStream : MPSCommandBuffer {
             _ = completion.TrySetResult(Try.lift(() => Outcome(done)).Run());
         });
 
+    internal static Fin<Unit> Outcome(IMTLCommandBuffer buffer)
+        => buffer.Status is MTLCommandBufferStatus.Completed
+            ? unit
+            : Optional(buffer.Error).Match(
+                Some: error => Fault.Of(MetalReason.Failed, (buffer.Status, Encoders: Encoders(error)), inner: Some(LanguageExt.Common.Error.New(new NSErrorException(error)))),
+                None: () => Fault.Of(MetalReason.Failed, buffer.Status));
+
+    private static Seq<(string Label, MTLCommandEncoderErrorState State, Seq<string> Signposts)> Encoders(NSError error)
+        => Optional(error.UserInfo[MTLCommandBufferDescriptor.BufferEncoderInfoErrorKey] as NSArray)
+            .Bind(static infos => Optional(NSArray.ArrayFromHandle<IMTLCommandBufferEncoderInfo>(infos.Handle)))
+            .ToSeq().Bind(static infos => toSeq(infos).Choose(static info => Optional(info)))
+            .Filter(static info => info.ErrorState is MTLCommandEncoderErrorState.Faulted or MTLCommandEncoderErrorState.Affected)
+            .Map(static info => (info.Label, info.ErrorState, toSeq(info.DebugSignposts)))
+            .Strict();
+
+    // --- [SEGMENTS]
+
     public override void CommitAndContinue() {
         IMTLCommandBuffer segment = Settled().RootCommandBuffer;
         TaskCompletionSource<Fin<Unit>> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -265,8 +289,6 @@ internal sealed class CommandStream : MPSCommandBuffer {
         _segments.Add((segment, completion));
         _spent = 0L;
     }
-
-    internal Option<(double GpuStart, double ScheduleStart)> FirstTimes { get; private set; }
 
     internal bool Awaits(Func<Fin<Unit>> completion) => _completions.Contains(completion);
 
@@ -316,6 +338,10 @@ internal sealed class CommandStream : MPSCommandBuffer {
         return (results.Add(timing) + released + completed).Traverse(identity).As().Map(static _ => unit);
     }
 
+    // --- [CLEANUP]
+
+    internal void OnDrop(Action action) => _onDrop = action;
+
     protected override void Dispose(bool disposing) {
         if (Interlocked.Exchange(ref _closed, 1) is not 0)
             return;
@@ -360,24 +386,4 @@ internal sealed class CommandStream : MPSCommandBuffer {
             ignore(Resources?.Release(published: false));
         }
     }
-
-    internal static Fin<IMTLCommandBuffer> Opened(IMTLCommandQueue queue) {
-        using MTLCommandBufferDescriptor descriptor = new() { ErrorOptions = MTLCommandBufferErrorOption.EncoderExecutionStatus };
-        return Optional(queue.CreateCommandBuffer(descriptor)).ToFin(Fault.Of(MetalReason.Refused, queue.Device.Name));
-    }
-
-    internal static Fin<Unit> Outcome(IMTLCommandBuffer buffer)
-        => buffer.Status is MTLCommandBufferStatus.Completed
-            ? unit
-            : Optional(buffer.Error).Match(
-                Some: error => Fault.Of(MetalReason.Failed, (buffer.Status, Encoders: Encoders(error)), inner: Some(LanguageExt.Common.Error.New(new NSErrorException(error)))),
-                None: () => Fault.Of(MetalReason.Failed, buffer.Status));
-
-    private static Seq<(string Label, MTLCommandEncoderErrorState State, Seq<string> Signposts)> Encoders(NSError error)
-        => Optional(error.UserInfo[MTLCommandBufferDescriptor.BufferEncoderInfoErrorKey] as NSArray)
-            .Bind(static infos => Optional(NSArray.ArrayFromHandle<IMTLCommandBufferEncoderInfo>(infos.Handle)))
-            .ToSeq().Bind(static infos => toSeq(infos).Choose(static info => Optional(info)))
-            .Filter(static info => info.ErrorState is MTLCommandEncoderErrorState.Faulted or MTLCommandEncoderErrorState.Affected)
-            .Map(static info => (info.Label, info.ErrorState, toSeq(info.DebugSignposts)))
-            .Strict();
 }

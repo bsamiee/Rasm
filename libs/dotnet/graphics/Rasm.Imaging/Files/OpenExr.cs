@@ -5,12 +5,14 @@ using TinyEXR.IO;
 
 namespace Rasm.Imaging.Files;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class ExrSource {
     private readonly ExrReader _reader;
     private readonly FileStream _file;
     private readonly Seq<(ExrPlane Plane, Seq<Channel> Channels, Option<ExrLayout> Layout)> _groups;
+
+    public Seq<Header> Parts { get; }
 
     private ExrSource(ExrReader reader, FileStream file) {
         (_reader, _file) = (reader, file);
@@ -19,7 +21,6 @@ public sealed class ExrSource {
         _groups = Parts.Map((header, index) => (Header: header, Index: index)).Bind(part => Groups(part.Header, part.Index, generation)).Strict();
     }
 
-    public Seq<Header> Parts { get; }
     public Seq<ExrPlane> Planes => _groups.Map(static group => group.Plane);
     public Seq<string> Layers => Planes.Bind(static plane => plane.PartName.ToSeq() + plane.Layer.ToSeq()).Distinct().Strict();
     public FileMetadata Metadata => ExrHeader.Metadata(Parts[0]);

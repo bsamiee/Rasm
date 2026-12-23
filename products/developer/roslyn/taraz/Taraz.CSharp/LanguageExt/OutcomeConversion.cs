@@ -9,6 +9,8 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.LanguageExt;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ResultLiftRule() : CompilationStartAnalyzer(Descriptors.ResultLift) {
     private readonly record struct Lift(SyntaxNode Site, SemanticModel Model, INamedTypeSymbol Target, IMethodSymbol Conversion, ExpressionSyntax Value, SyntaxNode Scope);
@@ -62,8 +64,6 @@ public sealed class ResultLiftRule() : CompilationStartAnalyzer(Descriptors.Resu
         ];
     }
 
-    // --- [CANDIDATES]
-
     private static SyntaxNode? SpeculationScope(SyntaxNode node)
         => Iterate(node, static inner => inner.Ancestors()
                 .FirstOrDefault(static ancestor => ancestor is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax or MemberDeclarationSyntax or AttributeSyntax)
@@ -74,8 +74,6 @@ public sealed class ResultLiftRule() : CompilationStartAnalyzer(Descriptors.Resu
                 or MemberDeclarationSyntax or AttributeSyntax) is { } scope and (StatementSyntax or ArrowExpressionClauseSyntax or EqualsValueClauseSyntax)
             ? scope
             : null;
-
-    // --- [REMOVAL]
 
     private static ImmutableArray<Lift> RemovableLifts(ImmutableArray<Lift> lifts, ImmutableArray<(SyntaxNode Site, ISymbol? Symbol)> calls, CancellationToken token)
         => CanRemove(lifts, calls, token) ? lifts

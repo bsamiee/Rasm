@@ -17,7 +17,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.UI.Pickers;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record TablePicker<T>(Bound<Picked<ComponentRef<T>>> Value) : View.Component where T : ModelComponent {
     public override View Drawn(Context context) => Picker.Drawn(Value, static picked => picked.Name, Choose);

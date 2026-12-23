@@ -3,6 +3,8 @@ using NodaTime;
 
 namespace Rasm.Storage.Caching;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duration> defaultExpiry, FavorWarmPartition fallback, Map<string, FavorWarmPartition> capacities)
     : StoreInterpreter(now) {
     private readonly Lock _gate = new();
@@ -10,6 +12,26 @@ internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duratio
     private Task? _closing;
 
     protected internal override StoreCapabilities Capabilities => StoreCapabilities.Cache | StoreCapabilities.LocalCache;
+
+    public override async ValueTask DisposeAsync() {
+        Task closing;
+        lock (_gate) {
+            _closing ??= CloseAsync();
+            closing = _closing;
+        }
+
+        try {
+            await closing.ConfigureAwait(false);
+        } finally {
+            await base.DisposeAsync().ConfigureAwait(false);
+        }
+
+        Task CloseAsync() {
+            HashMap<string, CacheRegion> regions = _regions;
+            _regions = default;
+            return Task.WhenAll(regions.Values.Select(static region => region.DisposeAsync().AsTask()));
+        }
+    }
 
     protected internal override Fin<Execution<CacheLookup<TValue>>> LookupCache<TKey, TValue>(CacheEntry<TKey, TValue> entry, bool allowStale)
         => Execution.Direct(IO.lift(() => Region(entry, create: false)).Bind(held => held.Match(
@@ -43,26 +65,6 @@ internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duratio
 
     protected internal override Fin<Execution<Unit>> Retain<TKey>(string region, Func<TKey, bool> keep)
         => Changed(region, held => Now.Bind(at => IO.lift(held.Retain(keep, at))));
-
-    public override async ValueTask DisposeAsync() {
-        Task closing;
-        lock (_gate) {
-            _closing ??= CloseAsync();
-            closing = _closing;
-        }
-
-        try {
-            await closing.ConfigureAwait(false);
-        } finally {
-            await base.DisposeAsync().ConfigureAwait(false);
-        }
-
-        Task CloseAsync() {
-            HashMap<string, CacheRegion> regions = _regions;
-            _regions = default;
-            return Task.WhenAll(regions.Values.Select(static region => region.DisposeAsync().AsTask()));
-        }
-    }
 
     private static Fin<Unit> Supported(string region, Option<CacheEntryPolicy> policy)
         => Fault.Unless(

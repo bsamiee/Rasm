@@ -6,12 +6,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Units;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class DocumentUnitsTests {
-
-    // --- [DISPLAY]
-
     [Theory]
     [InlineData(DistanceDisplayMode.Decimal, -1)]
     [InlineData(DistanceDisplayMode.Fractional, 9)]
@@ -25,8 +22,6 @@ public sealed class DocumentUnitsTests {
         Tolerances valid = Tolerances.Validated(0.01, 0.01, 0.01).ThrowIfFail();
         _ = Expect.FailedReason(DocumentUnits.Validated(default, valid, (DistanceDisplayMode)99, 4), RhinoReason.Unsupported);
     }
-
-    // --- [RESOLUTION]
 
     [Theory]
     [InlineData(0d)]

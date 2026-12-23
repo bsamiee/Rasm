@@ -3,14 +3,14 @@ using System.Text.Json;
 
 namespace Rasm.RhinoCommon.Documents.Compute;
 
-// --- [MODELS] ----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ReturnProjection {
-    private ReturnProjection(string typeName, Seq<string> properties) => (TypeName, Properties) = (typeName, properties);
-
     public string TypeName { get; }
 
     public Seq<string> Properties { get; }
+
+    private ReturnProjection(string typeName, Seq<string> properties) => (TypeName, Properties) = (typeName, properties);
 
     public (string Key, string Value) Query => ($"return.{TypeName}", string.Join(',', Properties));
 
@@ -23,13 +23,13 @@ public sealed record ReturnProjection {
 }
 
 public sealed record GeometryCall {
-    private GeometryCall(string route, Seq<Seq<JsonElement>> rows, Option<ReturnProjection> projection) => (Route, Rows, Projection) = (route, rows, projection);
-
     public string Route { get; }
 
     public Seq<Seq<JsonElement>> Rows { get; }
 
     public Option<ReturnProjection> Projection { get; }
+
+    private GeometryCall(string route, Seq<Seq<JsonElement>> rows, Option<ReturnProjection> projection) => (Route, Rows, Projection) = (route, rows, projection);
 
     public static Fin<GeometryCall> Of(string route, Seq<JsonElement> arguments, Option<ReturnProjection> projection = default) => From(route, [arguments], projection);
 

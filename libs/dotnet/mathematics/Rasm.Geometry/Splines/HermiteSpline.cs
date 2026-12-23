@@ -4,7 +4,7 @@ using MathNet.Numerics;
 
 namespace Rasm.Geometry.Splines;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ComplexValueObject(SkipFactoryMethods = true)]
 public sealed partial class HermiteSpline {
@@ -81,8 +81,6 @@ public sealed partial class HermiteSpline {
                 CurveSampling.Ends(span, index, index + 1d, maxDepth, Split,
                     (panel, _, last) => (Parameter: last, Point: panel.End, Tangent: Velocity(span, last - index)))).Flatten()).Strict());
     }
-
-    // --- [CONSTRUCTION]
 
     public static Fin<HermiteSpline> Through(Seq<(Vector3D<double> Point, Vector3D<double> In, Vector3D<double> Out)> stations)
         => guard<Error>(stations.Count >= 2, () => new GeometryReason.Cardinality<int>(stations.Count)).ToFin()

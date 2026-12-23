@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.SymbolText;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class MissingAccessorTargetTests : CSharpRuleTest<MissingAccessorTargetRule> {
     [Fact]
     public Task ReportsAccessorsWhoseNameKindParametersOrResultMatchNoMember()

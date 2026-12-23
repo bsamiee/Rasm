@@ -13,7 +13,7 @@ using Rhino.PlugIns;
 
 namespace Rasm.RhinoCommon.PlugIns;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record RhinoStart {
     public Option<FilePath> Model { get; init; }
@@ -31,9 +31,6 @@ public sealed record RhinoStart {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class RhinoProcess {
-
-    // --- [CONSTANTS]
-
     private const string PackageDirectoriesVariable = "RHINO_PACKAGE_DIRS";
 
     // --- [PROCESSES]
@@ -85,7 +82,7 @@ public static class RhinoProcess {
             return ProcessEnvironment.Inject(target, Session.Activities.Map(static source => source.Name).ToOption());
         });
 
-    // --- [MACOS]
+    // --- [PLATFORMS]
 
     [SupportedOSPlatform("macos")]
     private static IO<int> Launched(RhinoStart start)
@@ -107,8 +104,6 @@ public static class RhinoProcess {
                 Some: url => NSWorkspace.SharedWorkspace.OpenUrlsAsync([url], bundle, configuration),
                 None: () => NSWorkspace.SharedWorkspace.OpenApplicationAsync(bundle, configuration))))
             select application.ProcessIdentifier).Bracket();
-
-    // --- [WINDOWS]
 
     [SupportedOSPlatform("windows")]
     private static IO<int> Started(RhinoStart start)

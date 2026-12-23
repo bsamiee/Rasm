@@ -8,7 +8,12 @@ using Xunit;
 
 namespace Rasm.Metal.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class TexturePoolTests(TestHost host) {
+
+    // --- [LEASES]
+
     [Theory]
     [InlineData(TexturePool.MaximumExtent + 1, 2)]
     [InlineData(2, TexturePool.MaximumExtent + 1)]
@@ -78,6 +83,8 @@ public sealed class TexturePoolTests(TestHost host) {
             toSeq(active).Iter(static result => result.IfSucc(static lease => lease.Dispose()));
         }
     }
+
+    // --- [UPLOADS]
 
     [Theory]
     [InlineData(false)]

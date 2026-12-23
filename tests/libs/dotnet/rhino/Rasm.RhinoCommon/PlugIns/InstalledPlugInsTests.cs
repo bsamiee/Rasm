@@ -11,6 +11,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.PlugIns;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class InstalledPlugInsTests {
     [Fact]
     public async Task InstalledSchemesListEachStoredSchemeAndTheActiveSchemeOnce() {

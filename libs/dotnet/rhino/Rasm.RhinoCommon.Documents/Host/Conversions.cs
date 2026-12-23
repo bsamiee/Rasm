@@ -122,14 +122,12 @@ public static class Conversions {
         return Optional(mass).Map(static found => found.Volume);
     }
 
-    // --- [TYPES]
+    // --- [DECODING]
 
     public static Fin<T> Cast<T>(object? value, object? subject = null) where T : notnull
         => value is T typed ? typed : Fault.Of(RhinoReason.Mismatched, subject is null ? (value?.GetType(), typeof(T)) : (subject, value?.GetType(), typeof(T)));
 
     public static Fin<T> Known<T>(T value) where T : struct, Enum => Enum.IsDefined(value) ? value : Fault.Of(RhinoReason.Unsupported, value);
-
-    // --- [SETTINGS]
 
     extension(HostSetting setting) {
         public Fin<T> Apply<T>(T kept, Func<bool, T> set)
@@ -146,7 +144,7 @@ public static class Conversions {
             _ => Fault.Of(RhinoReason.Missing, (typeof(GuidAttribute), owner)),
         };
 
-    // --- [VALUES]
+    // --- [REQUIREMENTS]
 
     public static Fin<T> Required<T>(
         T? value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class

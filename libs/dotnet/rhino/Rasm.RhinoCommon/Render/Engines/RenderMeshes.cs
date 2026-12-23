@@ -13,14 +13,12 @@ using Rhino.Render.CustomRenderMeshes;
 
 namespace Rasm.RhinoCommon.Render.Engines;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
     public RenderMeshProvider.Flags Flags { get; init; }
     public Option<PlugIn> Requester { get; init; }
     public Option<DisplayPipelineAttributes> Display { get; init; }
-
-    // --- [READS]
 
     public IO<RenderMeshes> Meshes(RhinoObject rhinoObject, Seq<InstanceObject> ancestry = default) => Awaited(rhinoObject.Document, Finished(rhinoObject, ancestry));
 
@@ -65,15 +63,10 @@ public sealed record MeshProvider(
     Guid Id,
     Func<MeshRequest, RhinoDoc, Guid, IO<(bool Provides, RenderMeshProvider.Flags Flags)>> Provides,
     Func<MeshRequest, RhinoDoc, Guid, Seq<InstanceObject>, Seq<Instance>, IO<MeshBuild>> Build) {
-
-    // --- [ROWS]
-
     public IO<Seq<Guid>> Ids { get; init; } = IO.pure(Seq<Guid>());
     public Option<Func<RhinoDoc, Seq<Guid>, IO<Option<RenderMeshProviderProgress>>>> Progress { get; init; }
     public Option<Func<RhinoDoc, Guid, string, IO<Option<object>>>> Parameter { get; init; }
     public Option<Func<RhinoDoc, Guid, string, object, IO<Unit>>> Parametrized { get; init; }
-
-    // --- [REGISTRATION]
 
     public IO<Unit> Register
         => from plugIn in IO.lift(Session.PlugIn)
@@ -82,17 +75,10 @@ public sealed record MeshProvider(
            select unit;
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 file sealed class ProviderHost(MeshProvider provider) : RenderMeshProvider {
-
-    // --- [IDENTITY]
-
     public override string Name => LocalText.Of(provider.Name).Local;
 
     public override Guid ProviderId => provider.Id;
-
-    // --- [CALLBACKS]
 
     public override List<Guid> NonObjectIds => [.. Session.Run(provider.Ids).IfFail(Seq<Guid>())];
 

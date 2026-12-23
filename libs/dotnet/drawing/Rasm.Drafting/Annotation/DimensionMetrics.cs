@@ -13,8 +13,6 @@ public enum DimensionFit {
     BothOutside,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record DimensionMetrics(
     Terminator Start, Terminator End, Terminator Leader, UnitsNet.Length ArrowLength, UnitsNet.Length LeaderArrowLength, UnitsNet.Length TextGap,
     UnitsNet.Length ExtensionOffset, UnitsNet.Length ExtensionOverrun, UnitsNet.Length BaselineSpacing, UnitsNet.Length LeaderLanding) {

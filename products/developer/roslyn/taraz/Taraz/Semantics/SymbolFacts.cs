@@ -4,16 +4,27 @@ using Microsoft.CodeAnalysis;
 
 namespace Taraz;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal sealed class DeclarationComparer : IEqualityComparer<ISymbol> {
+    internal static readonly DeclarationComparer s_shared = new();
+
+    public bool Equals(ISymbol? x, ISymbol? y)
+        => ReferenceEquals(x, y) || (x is not null && y is not null && SymbolEqualityComparer.Default.Equals(OriginalDeclaration(x), OriginalDeclaration(y)));
+
+    public int GetHashCode(ISymbol obj) => obj is null ? 0 : SymbolEqualityComparer.Default.GetHashCode(OriginalDeclaration(obj));
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class SymbolFacts {
-
-    // --- [REPORTS]
+    private sealed record Frontier<TNode>(ImmutableHashSet<TNode> Seen, ImmutableArray<TNode> Nodes) {
+        internal static Frontier<TNode>? After(ImmutableHashSet<TNode> seen, IEnumerable<TNode> candidates)
+            => candidates.Where(node => !seen.Contains(node)).Distinct(seen.KeyComparer).ToImmutableArray() is { IsEmpty: false } nodes ? new(seen.Union(nodes), nodes) : null;
+    }
 
     internal static readonly SymbolDisplayFormat s_displayFormat
         = SymbolDisplayFormat.MinimallyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
-
-    // --- [SYMBOLS]
 
     internal static ImmutableArray<IMethodSymbol> GetMethods(INamedTypeSymbol? owner, params ImmutableArray<string> names)
         => owner is null ? [] : [.. names.SelectMany(name => owner.GetMembers(name)).OfType<IMethodSymbol>()];
@@ -30,11 +41,6 @@ internal static class SymbolFacts {
     internal static IEnumerable<TNode> TraverseBreadthFirst<TNode>(IEnumerable<TNode> seeds, Func<TNode, IEnumerable<TNode>> next, IEqualityComparer<TNode>? comparer = null)
         => Iterate(Frontier<TNode>.After(ImmutableHashSet<TNode>.Empty.WithComparer(comparer), seeds), frontier => Frontier<TNode>.After(frontier.Seen, frontier.Nodes.SelectMany(next)))
             .SelectMany(static frontier => frontier.Nodes);
-
-    private sealed record Frontier<TNode>(ImmutableHashSet<TNode> Seen, ImmutableArray<TNode> Nodes) {
-        internal static Frontier<TNode>? After(ImmutableHashSet<TNode> seen, IEnumerable<TNode> candidates)
-            => candidates.Where(node => !seen.Contains(node)).Distinct(seen.KeyComparer).ToImmutableArray() is { IsEmpty: false } nodes ? new(seen.Union(nodes), nodes) : null;
-    }
 
     internal static IEnumerable<ISymbol> ContainingSymbols(ISymbol? symbol) => Iterate(symbol, static inner => inner.ContainingSymbol);
 
@@ -140,13 +146,4 @@ internal static class SymbolFacts {
             IEventSymbol { PartialDefinitionPart: { } notification } => notification.OriginalDefinition,
             _ => value.OriginalDefinition,
         };
-}
-
-internal sealed class DeclarationComparer : IEqualityComparer<ISymbol> {
-    internal static readonly DeclarationComparer s_shared = new();
-
-    public bool Equals(ISymbol? x, ISymbol? y)
-        => ReferenceEquals(x, y) || (x is not null && y is not null && SymbolEqualityComparer.Default.Equals(OriginalDeclaration(x), OriginalDeclaration(y)));
-
-    public int GetHashCode(ISymbol obj) => obj is null ? 0 : SymbolEqualityComparer.Default.GetHashCode(OriginalDeclaration(obj));
 }

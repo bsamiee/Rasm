@@ -23,8 +23,6 @@ public enum UpscaleColorMode {
     Hdr,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed record DenoiseFilter {
     public sealed record Beauty(Option<DenoiseGuides> Guides, float InputScale = 0f, DenoiseColorEncoding Encoding = DenoiseColorEncoding.HdrLinear) : DenoiseFilter;
     public sealed record Lightmap(bool Directional, float InputScale = 0f) : DenoiseFilter;

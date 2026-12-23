@@ -13,12 +13,9 @@ using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Collections;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> Chosen) : View.Component {
-
-    // --- [STATE]
-
     public Func<Key, bool> Enabled { get; init; } = static _ => true;
     public Option<Func<Option<Key>, IO<Unit>>> Hovered { get; init; }
     public Option<Func<Key, IO<Unit>>> Activated { get; init; }
@@ -27,8 +24,6 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
     public bool Ordered { get; init; } = true;
     public bool Removable { get; init; } = true;
     public PhysicalAxis Axis { get; init; } = PhysicalAxis.Horizontal;
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         Seq<Key> keys = Keys.Distinct().Strict();
@@ -92,8 +87,6 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
             };
         }
     }
-
-    // --- [FACES]
 
     internal static Flex Faced(Item<Key> face, bool compact = false)
         => new(PhysicalAxis.Horizontal, face.Icon.Map<View>(static icon => new Glyph(icon)).ToSeq()

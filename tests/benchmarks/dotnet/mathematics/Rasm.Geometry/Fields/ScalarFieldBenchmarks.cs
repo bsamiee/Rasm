@@ -5,14 +5,14 @@ using Rasm.Benchmarking;
 
 namespace Rasm.Geometry.Benchmarks.Fields;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public enum PrimitiveSpacing {
     Separated = 0,
     Overlapping = 1,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Fields")]
 public class ScalarFieldBenchmarks {

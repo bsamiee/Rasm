@@ -27,8 +27,6 @@ public enum ElevatorMode { Off, FromPlane, Vertical }
 [Flags]
 public enum CurveSnapMarks { None = 0, TangentBar = 1, PerpendicularBar = 1 << 1, Arrow = 1 << 2, ReversedArrow = 1 << 3 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record Guide {
     public Option<GuideConstraint> Constraint { get; init; }
     public GuidePermits Permits { get; init; } = GuidePermits.Standard;
@@ -45,8 +43,6 @@ public sealed record Guide {
     public Option<bool> SnapCursors { get; init; }
     public Option<bool> SnapsToCurves { get; init; }
     public Option<bool> RedrawsOnExit { get; init; }
-
-    // --- [SWITCHES]
 
     private static readonly Seq<(GuidePermits Permit, Action<GetPoint, bool> Set, rhino_drag_flags Drag)> s_permits = [
         (GuidePermits.ObjectSnap, static (getter, on) => getter.PermitObjectSnap(on), rhino_drag_flags.object_snap),
@@ -69,7 +65,7 @@ public sealed record Guide {
             (CurveMarks is not CurveSnapMarks.None, rhino_guide_flags.none, rhino_drag_flags.curve_marks),
         ];
 
-    // --- [MANAGED]
+    // --- [GETTERS]
 
     internal Option<Plane> Frame(GetPoint getter, Option<RhinoViewport> viewport, Point3d at)
         => Constraint.Bind(held => held switch {
@@ -101,8 +97,6 @@ public sealed record Guide {
            from guided in when(native.IsSome || BaseObject.IsSome || Excluded.IsSome || DrawBounds.IsSome || DrawsShadedMeshes || Preview.IsSome || TimesOutAtOnce || ProjectsSnaps,
                IO.lift(() => Point(getter, native))).As()
            select unit;
-
-    // --- [NATIVE]
 
     private unsafe Fin<Unit> Point(GetPoint getter, Option<GuideConstraint> native)
         => Native.Sent(Conversions.Unset(Preview), preview => {

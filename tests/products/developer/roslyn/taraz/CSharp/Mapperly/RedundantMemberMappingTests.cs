@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.Mapperly;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class RedundantMemberMappingTests : CSharpRuleTest<MappingDeclarationRule> {
     [Fact]
     public Task FixAllRemovesOnlyInferredMappingsBesideAnExplicitConversionAndARename()

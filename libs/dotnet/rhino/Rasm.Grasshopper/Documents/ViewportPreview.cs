@@ -23,6 +23,8 @@ using Rhino.Runtime;
 
 namespace Rasm.Grasshopper.Documents;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class DocumentVisibility {
     internal static bool Enabled(DocumentDisplay display)
         => display.Document.State is DocumentState.Active && display.Enabled && (display.DrawWires || display.DrawMeshes);
@@ -33,6 +35,30 @@ internal static class DocumentVisibility {
 }
 
 public static class ViewportPreview {
+    private readonly record struct DrawPass(nint Pipeline, int Render, int Eye, uint Projection, uint? Serial);
+    private sealed record Observation(PreviewFrame? Ready = null, DrawPass? Entered = null, bool Drawn = false);
+
+    private sealed record PreviewOwner(
+        IDocumentObject Owner, ObjectSolutionState? State, DisplayCache? Cache, ObjectDisplayStyle Style, Grasshopper2.Types.Colour.Colour? ColourOverride,
+        bool Selected, Seq<PreviewOwner> Parameters, HashMap<Guid, Color> Overrides, HashMap<string, Option<HashMap<Key, WidgetPresentation>>> Receipts) {
+        internal bool Ready => Parameters.ForAll(static parameter => parameter.Ready) && ((State?.Data, Cache) switch {
+            (null, _) => true,
+            ( { } data, _) when Owner is IDeclaredHost && data.CustomData.Get(nameof(ComponentRun.Ready), out bool accepted) && !accepted => false,
+            _ when !Owner.DisplayCapable => true,
+            ( { } data, { } cache) => ReferenceEquals(cache.Object, Owner) && cache.Solution == data.Id,
+            (_, null) => Owner is not (IDeclaredHost or AbstractParameter),
+        });
+
+        internal static PreviewOwner Of(IDocumentObject owner)
+            => new(owner, owner.State is { Data.Id.IsValid: true } state ? state : null, (owner as ActiveObject)?.DisplayCache,
+                owner.DisplayStyle, (owner as IParameter)?.ColourOverride, owner.Selected,
+                owner is Component component ? toSeq(DisplayParameters(component)).Map(Of).Strict() : [],
+                owner is IDeclaredHost { Host.Widgets.IsEmpty: false } host ? WidgetPreview.ColoursOf(host.Host.Owner) : [],
+                owner is IDeclaredHost declared ? declared.Host.Widgets.Map(static widget => widget.Receipts) : []);
+    }
+
+    private sealed record PreviewFrame(Guises Guises, DisplayRules Rules, bool Wires, bool Faces, bool OnlySelected, Seq<PreviewOwner> Owners);
+
     public static IO<Option<BoundingBox>> Bounds(Document document, RhinoDoc model, Guid viewport, bool selectedOnly = false)
         => IO.lift(() => Fault.Unless(Visible(document, model), RhinoReason.Unavailable, viewport)).OnMainThread
             >> BoundsOf(document, model, viewport, selectedOnly).Map(Conversions.Present);
@@ -108,8 +134,6 @@ public static class ViewportPreview {
             from accepted in IO.lift(presented)
             select unit).Bracket().OnMainThread;
 
-    private readonly record struct DrawPass(nint Pipeline, int Render, int Eye, uint Projection, uint? Serial);
-
     private static Option<DrawPass> Serving(DrawEventArgs args, uint model, ViewportRef view, TaskCompletionSource<Fin<Unit>> reached) {
         DisplayPipeline pipeline = args.Display;
         return !RhinoApp.IsOnMainThread || args.Viewport is not { } port || port.Id != view.Id
@@ -131,8 +155,6 @@ public static class ViewportPreview {
         }
     }
 
-    private sealed record Observation(PreviewFrame? Ready = null, DrawPass? Entered = null, bool Drawn = false);
-
     private static Observation Advanced(Document document, Atom<Observation> pending, DrawPass pass, bool entering) {
         Observation prior = pending.Value;
         Observation next = prior switch {
@@ -143,27 +165,6 @@ public static class ViewportPreview {
         };
         return pending.Swap(held => ReferenceEquals(held, prior) ? next : held);
     }
-
-    private sealed record PreviewOwner(
-        IDocumentObject Owner, ObjectSolutionState? State, DisplayCache? Cache, ObjectDisplayStyle Style, Grasshopper2.Types.Colour.Colour? ColourOverride,
-        bool Selected, Seq<PreviewOwner> Parameters, HashMap<Guid, Color> Overrides, HashMap<string, Option<HashMap<Key, WidgetPresentation>>> Receipts) {
-        internal bool Ready => Parameters.ForAll(static parameter => parameter.Ready) && ((State?.Data, Cache) switch {
-            (null, _) => true,
-            ( { } data, _) when Owner is IDeclaredHost && data.CustomData.Get(nameof(ComponentRun.Ready), out bool accepted) && !accepted => false,
-            _ when !Owner.DisplayCapable => true,
-            ( { } data, { } cache) => ReferenceEquals(cache.Object, Owner) && cache.Solution == data.Id,
-            (_, null) => Owner is not (IDeclaredHost or AbstractParameter),
-        });
-
-        internal static PreviewOwner Of(IDocumentObject owner)
-            => new(owner, owner.State is { Data.Id.IsValid: true } state ? state : null, (owner as ActiveObject)?.DisplayCache,
-                owner.DisplayStyle, (owner as IParameter)?.ColourOverride, owner.Selected,
-                owner is Component component ? toSeq(DisplayParameters(component)).Map(Of).Strict() : [],
-                owner is IDeclaredHost { Host.Widgets.IsEmpty: false } host ? WidgetPreview.ColoursOf(host.Host.Owner) : [],
-                owner is IDeclaredHost declared ? declared.Host.Widgets.Map(static widget => widget.Receipts) : []);
-    }
-
-    private sealed record PreviewFrame(Guises Guises, DisplayRules Rules, bool Wires, bool Faces, bool OnlySelected, Seq<PreviewOwner> Owners);
 
     private static PreviewFrame Sampled(Document document) {
         DocumentDisplay display = document.Display;

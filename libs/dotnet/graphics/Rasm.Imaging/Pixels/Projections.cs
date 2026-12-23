@@ -5,17 +5,17 @@ using UnitsNet;
 
 namespace Rasm.Imaging.Pixels;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ComplexValueObject(SkipFactoryMethods = true)]
 public sealed partial class FrameQuad {
-
-    // --- [CORNERS]
-
     public Vector2 TopLeft { get; }
     public Vector2 TopRight { get; }
     public Vector2 BottomRight { get; }
     public Vector2 BottomLeft { get; }
+
+    public Matrix4x4 Homography { get; }
+    internal Matrix4x4 Inverse { get; }
 
     internal bool Mirrored => Turn(BottomLeft, TopLeft, TopRight) < 0f;
 
@@ -39,11 +39,6 @@ public sealed partial class FrameQuad {
     }
 
     private static float Turn(Vector2 previous, Vector2 corner, Vector2 next) => Vector2.Cross(corner - previous, next - corner);
-
-    // --- [MAPPING]
-
-    public Matrix4x4 Homography { get; }
-    internal Matrix4x4 Inverse { get; }
 }
 
 public sealed record PanoramaView(Angle Heading, Angle Elevation, Angle Roll) {
@@ -51,12 +46,6 @@ public sealed record PanoramaView(Angle Heading, Angle Elevation, Angle Roll) {
 }
 
 public closed record Projection {
-    private Projection(PixelExtent extent) => Extent = extent;
-
-    public PixelExtent Extent { get; }
-    public bool Upright => this is Equirectangular or Cylindrical or Panini;
-    public (WrapMode Across, WrapMode Down) Wrap => this is Equirectangular ? (WrapMode.Periodic, WrapMode.Clamp) : (WrapMode.Black, WrapMode.Black);
-
     public sealed record Rectilinear(PixelExtent Extent, ViewWindow Window, Option<LensDistortion> Distortion = default) : Projection(Extent);
 
     public sealed record Fitted(Rectilinear Distorted, float Alpha) : Projection(Distorted.Extent) {
@@ -70,19 +59,19 @@ public closed record Projection {
     public sealed record Cylindrical(PixelExtent Extent, ViewWindow Window) : Projection(Extent);
 
     public sealed record Equidistant : Projection {
-        private Equidistant(PixelExtent extent, Angle sweep) : base(extent) => Sweep = sweep;
-
         public Angle Sweep { get; }
+
+        private Equidistant(PixelExtent extent, Angle sweep) : base(extent) => Sweep = sweep;
 
         [MethodShape]
         public static Fin<Equidistant> Validated(PixelExtent extent, Angle sweep) => Opening(sweep, double.PositiveInfinity).Map(angle => new Equidistant(extent, angle));
     }
 
     public sealed record Equisolid : Projection {
-        private Equisolid(PixelExtent extent, Angle sweep, double focalRatio) : base(extent) => (Sweep, FocalRatio) = (sweep, focalRatio);
-
         public Angle Sweep { get; }
         public double FocalRatio { get; }
+
+        private Equisolid(PixelExtent extent, Angle sweep, double focalRatio) : base(extent) => (Sweep, FocalRatio) = (sweep, focalRatio);
 
         public static Equisolid MirrorBall(PixelExtent extent) => new(extent, Angle.FromRadians(double.Tau), (double)extent.ShortSide / extent.Width / 4d);
 
@@ -94,20 +83,20 @@ public closed record Projection {
     }
 
     public sealed record Stereographic : Projection {
-        private Stereographic(PixelExtent extent, Angle sweep) : base(extent) => Sweep = sweep;
-
         public Angle Sweep { get; }
+
+        private Stereographic(PixelExtent extent, Angle sweep) : base(extent) => Sweep = sweep;
 
         [MethodShape]
         public static Fin<Stereographic> Validated(PixelExtent extent, Angle sweep) => Opening(sweep, double.Tau).Map(angle => new Stereographic(extent, angle));
     }
 
     public sealed record Panini : Projection {
-        private Panini(PixelExtent extent, Angle field, float distance, float compression) : base(extent) => (Field, Distance, Compression) = (field, distance, compression);
-
         public Angle Field { get; }
         public float Distance { get; }
         public float Compression { get; }
+
+        private Panini(PixelExtent extent, Angle field, float distance, float compression) : base(extent) => (Field, Distance, Compression) = (field, distance, compression);
 
         [MethodShape]
         public static Fin<Panini> Validated(PixelExtent extent, Angle field, float distance, float compression) {
@@ -119,6 +108,13 @@ public closed record Projection {
                 .Map(_ => new Panini(extent, field, distance, compression));
         }
     }
+
+    public PixelExtent Extent { get; }
+
+    private Projection(PixelExtent extent) => Extent = extent;
+
+    public bool Upright => this is Equirectangular or Cylindrical or Panini;
+    public (WrapMode Across, WrapMode Down) Wrap => this is Equirectangular ? (WrapMode.Periodic, WrapMode.Clamp) : (WrapMode.Black, WrapMode.Black);
 
     private static Fin<Angle> Opening(Angle angle, double limit) => (double)angle.Radians is > 0d and var radians && radians < limit ? angle : Fault.Of(ImagingReason.Range, angle);
 }

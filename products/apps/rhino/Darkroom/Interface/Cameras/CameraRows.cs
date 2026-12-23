@@ -20,6 +20,8 @@ using Rhino;
 
 namespace Darkroom.Interface.Cameras;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class CameraRows {
     private static readonly Notation.Time s_cueTime = new(NodaTime.Duration.FromMilliseconds(1));
 

@@ -20,7 +20,7 @@ using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.Grasshopper.Objects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record ObjectDefinition(Guid Id) {
     public Option<Nomen> Nomen { get; init; }
@@ -31,12 +31,12 @@ public abstract record ObjectDefinition(Guid Id) {
     public Func<IDocumentObject, InputPanel, IO<Unit>> Panel { get; init; } = static (_, _) => unitIO;
     public Func<IDocumentObject, IO<Unit>> Attached { get; init; } = static _ => unitIO;
 
+    internal virtual (int Inputs, int Outputs) Sides => (1, 1);
+
     internal abstract Fin<ObjectFactory> Host<TMarker>() where TMarker : IDefined<ObjectDefinition>;
 
     private protected ObjectFactory Factory<THost>() where THost : class, IDocumentObject, new()
         => new(this, typeof(THost), static () => new THost());
-
-    internal virtual (int Inputs, int Outputs) Sides => (1, 1);
 
     internal Nomen Named(Type marker)
         => Nomen.IfNone(() => new Nomen(

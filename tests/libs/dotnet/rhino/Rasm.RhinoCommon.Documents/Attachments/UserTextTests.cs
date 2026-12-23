@@ -9,9 +9,10 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Attachments;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class UserTextTests(Fixtures fixtures) {
+    private static readonly IO<Instant> s_now = IO.pure(Instant.FromUnixTimeSeconds(0));
 
     // --- [SECTIONS]
 
@@ -45,8 +46,6 @@ public sealed class UserTextTests(Fixtures fixtures) {
     }
 
     // --- [KEYSPACES]
-
-    private static readonly IO<Instant> s_now = IO.pure(Instant.FromUnixTimeSeconds(0));
 
     [Fact]
     public async Task ObjectUserTextKeepsOtherScopesAndSurvivesAnArchiveWrite() {

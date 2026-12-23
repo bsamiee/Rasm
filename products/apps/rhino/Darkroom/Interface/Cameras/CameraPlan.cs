@@ -34,7 +34,9 @@ using Wacton.Unicolour;
 
 namespace Darkroom.Interface.Cameras;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [SNAPSHOTS]
 
 internal sealed record KeyPlanCamera(Option<Guid> Entry, Vector2 Position, Vector2 Direction, Seq<Vector2> Field, GradientShape Fade, CameraView Camera) {
     internal Option<double> HorizontalAngle => Camera.HorizontalFieldOfView;
@@ -65,8 +67,6 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
         return current.Fold(Cameras, static (cameras, now) =>
             cameras.Map(station => station.Entry == now.Entry ? now : station).Strict());
     }
-
-    // --- [CAPTURE]
 
     private sealed record Site(long Revision, DocumentUnits Units, Option<Rhino.Geometry.Plane> Compass, BoundingBox Model);
     internal sealed record Request((long Model, long Cameras) Revision, Seq<Source> Sources, Option<CameraView> Live, Option<Guid> Moving);

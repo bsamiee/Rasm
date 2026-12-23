@@ -15,7 +15,7 @@ using Topten.RichTextKit;
 
 namespace Rasm.Skia.Controls.SourceCode;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record LineMark(int Line) {
     public Option<System.Range> Range { get; init; }
@@ -30,9 +30,6 @@ internal sealed record CodeRows(View.List List, Func<float, Func<Key, float>> Es
 }
 
 public sealed record CodeView(Seq<string> Lines) : View.Component {
-
-    // --- [STATE]
-
     private sealed record Structure(HashMap<int, Seq<LineMark>> Marks, HashMap<int, int> Folds, HashMap<int, int> Hidden, Seq<Key> Keys) {
         internal bool HasGlyphs { get; } = Marks.Values.Any(static marks => marks.Exists(static mark => mark.Glyph.IsSome));
     }

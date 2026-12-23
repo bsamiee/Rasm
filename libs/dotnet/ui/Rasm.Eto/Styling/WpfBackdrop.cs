@@ -10,7 +10,7 @@ using SkiaSharp;
 
 namespace Rasm.Eto.Styling;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 [SupportedOSPlatform("windows")]
 internal static partial class WpfBackdrop {

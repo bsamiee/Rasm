@@ -5,6 +5,8 @@ using Taraz.CSharp.ControlFlow;
 
 namespace Taraz.CSharp.Numerics;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class Numeric {
     internal static bool? Compare(BinaryOperatorKind kind, double? left, double? right)
         => (left, right) is (double first, double second)

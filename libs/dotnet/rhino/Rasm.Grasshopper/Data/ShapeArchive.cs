@@ -9,7 +9,7 @@ using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.Grasshopper.Data;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record StoredForm<T>(Func<IWriter, Name, T, Fin<Unit>> Write, Func<IReader, Name, Fin<T>> Read);
 
@@ -38,7 +38,7 @@ public static class ShapeArchive {
     internal static Option<object> Held(StateMember member, object owner)
         => member.Held(owner).Bind(value => member.Shape is StateShape.Maybe maybe ? FormatOf(maybe.Inner).Present(value) : Some(value));
 
-    // --- [WRITES]
+    // --- [WRITING]
 
     private static Fin<Unit> Staged(IWriter writer, Name name, StateShape shape, object value, Option<ITypeAssistant> assistant) {
         Node staged = Node.Create(writer.Name);
@@ -102,7 +102,7 @@ public static class ShapeArchive {
         return held.Match(Some: value => Written(node, s_item, inner, value, Assistant(inner)), None: static () => unit);
     }
 
-    // --- [READS]
+    // --- [READING]
 
     private static Fin<object> Restored(IReader reader, Name name, StateShape shape, Option<ITypeAssistant> assistant)
         => shape switch {

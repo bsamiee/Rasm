@@ -8,7 +8,7 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Rhino.Grasshopper.Parameters;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 file sealed record Slot(ImmutableArray<ISymbol> Accesses, ITypeSymbol? Item) {
     internal Slot Merge(Slot other)
@@ -23,8 +23,6 @@ file sealed record Layout(ImmutableArray<Slot> Slots, bool Complete = true) {
     internal Layout Merge(Layout other)
         => new([.. Slots.Zip(other.Slots, static (left, right) => left.Merge(right))], Complete && other.Complete && Slots.Length == other.Slots.Length);
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 file sealed class ParameterLayouts(CompilationStart host, GrasshopperSymbols sdk) {
     private readonly ConcurrentDictionary<IParameterSymbol, Layout> _layouts = new(DeclarationComparer.s_shared);
@@ -126,7 +124,7 @@ file sealed class ParameterLayouts(CompilationStart host, GrasshopperSymbols sdk
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class MismatchedAccessRule() : CompilationStartAnalyzer(Descriptors.MismatchedAccess, Descriptors.MismatchedItem) {

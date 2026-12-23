@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Interop;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class UntestedResultTests : CodeFixVerifier<UntestedResultRule, RhinoCodeFix, CSharpCodeFixTest<UntestedResultRule, RhinoCodeFix>, DefaultVerifier> {
     private static readonly (string Path, string Content) s_nullResults = MetadataReferences.Table(typeof(RhinoCodeFix).Assembly, "NullResults.Rhino.txt");
 

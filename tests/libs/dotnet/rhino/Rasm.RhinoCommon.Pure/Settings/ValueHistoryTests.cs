@@ -9,9 +9,10 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Settings;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ValueHistoryTests {
+    private readonly FakeTimeProvider _clock = new();
 
     // --- [UNDO_POINTS]
 
@@ -43,8 +44,6 @@ public sealed class ValueHistoryTests {
         });
 
     // --- [HISTORY_EDITS]
-
-    private readonly FakeTimeProvider _clock = new();
 
     private HistoryBinding History(params Seq<ValueBinding> bindings)
         => new(Guid.NewGuid(), nameof(Exposure), new BindingGroup(bindings), new HistoryScope.ApplicationScope(Atom(HashMap<Guid, ValueHistory>())),

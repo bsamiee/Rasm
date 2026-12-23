@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Rasm.Geometry.Tests.Statics;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class FunicularTests {
 

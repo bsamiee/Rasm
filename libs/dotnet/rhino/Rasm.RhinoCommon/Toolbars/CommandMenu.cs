@@ -13,7 +13,7 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Toolbars;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record CommandMenu<TAction>(
     Seq<Seq<CommandItem<TAction>>> Groups, Func<Option<RhinoDoc>, TAction, IO<Unit>> Dispatch) where TAction : notnull {
@@ -21,8 +21,6 @@ public sealed record CommandMenu<TAction>(
     private sealed record Binding(Seq<Condition<Option<RhinoDoc>>> Conditions, Func<Option<RhinoDoc>, bool, IO<Unit>> Refresh);
 
     private sealed record Rendered(MenuItem Item, Seq<Binding> Bindings);
-
-    // --- [LIFETIME]
 
     public IO<Option<RhinoDoc>> Document {
         get => CapturedDocument.IsSome ? IO.lift(() => CapturedDocument.Bind(Live)).OnMainThread : field ?? CommandMenu.ActiveDocument;

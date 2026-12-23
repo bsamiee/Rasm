@@ -20,6 +20,8 @@ using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Widgets;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 internal sealed record WidgetState(double Value) : IDefined<TypeDefinition> {
     public static TypeDefinition Definition { get; } = new TypeDefinition<WidgetState>(new(0x5d0c8a4e, 0x3b71, 0x4f2a, 0x9e, 0x16, 0x7c, 0x4b, 0x2d, 0x8f, 0x1a, 0x63));
 }
@@ -36,6 +38,8 @@ internal sealed class WidgetProbe : IDefined<ObjectDefinition> {
             }),
     };
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class WidgetTests(Fixtures fixtures) {

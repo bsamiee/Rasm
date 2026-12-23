@@ -10,6 +10,8 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects.Optics;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record Halation(
     [property: Range(0d, double.PositiveInfinity)] float Threshold = 0.65f, [property: Range(0d, double.PositiveInfinity)] float Knee = 0.15f)
     : IEffect<Halation>, IDomains<Halation> {

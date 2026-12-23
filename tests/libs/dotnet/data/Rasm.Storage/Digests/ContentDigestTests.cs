@@ -8,7 +8,20 @@ using Xunit;
 
 namespace Rasm.Storage.Tests.Digests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ContentDigestTests {
+    private sealed class LeaseStream : MemoryStream {
+        private int _releases;
+
+        public int Releases => Volatile.Read(ref _releases);
+
+        protected override void Dispose(bool disposing) {
+            _ = Interlocked.Increment(ref _releases);
+            base.Dispose(disposing);
+        }
+    }
+
     [Fact]
     public Task AShortReadHashesOnlyTheRequestedPrefixAndLeavesTheFollowingRecordUnread()
         => Gen.Byte.Array[1, 4096].Select(Gen.Byte.Array[1, 32], Gen.Int[1, 64]).SampleAsync(static async (payload, tail, split) => {
@@ -111,15 +124,4 @@ public sealed class ContentDigestTests {
             Assert.NotEqual(Key(0d), Key(double.NaN));
             Assert.NotEqual(Key(payload), Key(-payload));
         });
-
-    private sealed class LeaseStream : MemoryStream {
-        private int _releases;
-
-        public int Releases => Volatile.Read(ref _releases);
-
-        protected override void Dispose(bool disposing) {
-            _ = Interlocked.Increment(ref _releases);
-            base.Dispose(disposing);
-        }
-    }
 }

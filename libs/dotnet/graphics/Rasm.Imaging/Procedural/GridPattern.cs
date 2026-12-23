@@ -4,7 +4,7 @@ using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Procedural;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<string>]
 public sealed partial class GridPattern {

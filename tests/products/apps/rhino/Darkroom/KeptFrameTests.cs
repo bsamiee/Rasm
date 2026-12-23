@@ -28,6 +28,8 @@ using Xunit;
 
 namespace Darkroom.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Collection<Studio>]
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class KeptFrameTests(Studio studio) {

@@ -9,14 +9,11 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Color;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
 [ValidationError<Fault<ImagingReason>>]
 public sealed partial record Gamut : IConvertible<string> {
-
-    // --- [PRIMARIES]
-
     private const string PrimariesForm = "primaries";
     private static readonly WhitePoint s_d65 = XyzConfiguration.D65.WhitePoint;
 

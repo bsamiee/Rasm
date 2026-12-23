@@ -8,7 +8,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Solids;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record EdgeReplacement {
     public sealed record Line : EdgeReplacement;
@@ -160,7 +160,7 @@ public closed record BrepEdit : GeometryEdit<Brep> {
         public bool Trims { get; init; } = true;
     }
 
-    // --- [WHOLE]
+    // --- [BREPS]
 
     public sealed record Move(Seq<ComponentIndex> Components, Transform By) : BrepEdit {
         public Option<NodaTime.Duration> TimeLimit { get; init; }
@@ -186,7 +186,7 @@ public closed record BrepEdit : GeometryEdit<Brep> {
 
     public sealed record ChangeSeam(int Face, SurfaceDirection Direction, double At) : BrepEdit;
 
-    // --- [STEPS]
+    // --- [APPLICATION]
 
     public override unsafe Step<Brep> Stepped(Conditions conditions)
         => this switch {

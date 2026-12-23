@@ -5,6 +5,8 @@ using Rasm.Traversals;
 
 namespace Rasm.Storage;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public abstract record StoreAddress {
     public IO<Store> Open(IO<Instant> now, Option<ExecutionPolicy> policy = default) => Connect(now).Map(interpreter => new Store(interpreter, policy, None));
 
@@ -12,8 +14,6 @@ public abstract record StoreAddress {
 
     protected internal abstract IO<StoreInterpreter> Connect(IO<Instant> now);
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class Store : IAsyncDisposable {
     private readonly Option<ExecutionPolicy> _policy;

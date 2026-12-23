@@ -2,7 +2,7 @@ using Rasm.Benchmarking;
 
 namespace Rasm.Metal.Benchmarks;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 public static class Program {
     public static Task<int> Main(string[] args) {

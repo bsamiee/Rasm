@@ -5,6 +5,8 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Viewport.Cameras;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed class PlanProjection {
     private readonly Transform _normalized;
 

@@ -23,7 +23,7 @@ using Rhino;
 
 namespace Darkroom.Installed.Tests;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 public static partial class Scene {
     internal const int FrameCount = 5;
@@ -344,8 +344,6 @@ public static partial class Scene {
         File.WriteAllText(temporary, text);
         File.Move(temporary, path, overwrite: true);
     }
-
-    // --- [CYCLES]
 
     private const string CyclesCore = "RhinoCyclesCore.Core.RcCore, RhinoCyclesCore";
     private const string CyclesAllSettings = "RhinoCyclesCore.Settings.ApplicationAndDocumentSettings, RhinoCyclesCore";

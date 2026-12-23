@@ -9,7 +9,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.Grasshopper.Benchmarks.Documents;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Documents")]
 public class BakeBenchmarks {

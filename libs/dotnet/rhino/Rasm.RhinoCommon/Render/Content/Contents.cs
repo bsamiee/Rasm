@@ -19,8 +19,6 @@ namespace Rasm.RhinoCommon.Render.Content;
 
 public enum UngroupReach { Content, Descendants, Unused }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed record ContentSource {
     public sealed record Existing(Guid Id) : ContentSource;
     public sealed record Named(string Name) : ContentSource;
@@ -74,9 +72,6 @@ public sealed record ContentBrowser(RenderContentKind Kinds) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Contents {
-
-    // --- [TABLES]
-
     private sealed record ContentTable(
         RenderContentKind Kind, PurgeFilter Purged, Func<RenderContent, bool> Holds, Func<RhinoDoc, IEnumerable<RenderContent>> Rows, Func<RhinoDoc, RenderContent, bool> Add) {
         public static ContentTable Of<T>(RenderContentKind kind, PurgeFilter purged, Func<RhinoDoc, IEnumerable<T>> rows, Func<RhinoDoc, T, bool> add) where T : RenderContent

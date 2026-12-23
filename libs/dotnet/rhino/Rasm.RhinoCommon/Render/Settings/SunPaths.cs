@@ -5,20 +5,15 @@ using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.RhinoCommon.Render.Settings;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<Point3d> Vertices, Seq<MeshFace> Faces) {
-
-    // --- [COVERAGE]
-
     public IO<Mesh> ToMesh()
         => Scopes.Transfer(static () => new Mesh(), mesh =>
             from vertices in IO.lift(() => mesh.Vertices.AddVertices(Vertices))
             from faces in IO.lift(() => mesh.Faces.AddFaces(Faces))
             from normals in IO.lift(() => mesh.Normals.ComputeNormals())
             select mesh);
-
-    // --- [PATHS]
 
     public static IO<SunPaths> Of(SunSite site, int year, Sphere dome, int lineMinutes = 60, int dayStep = 1)
         => from valid in IO.lift(() => (
@@ -51,8 +46,6 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
                    { Low: var low, High: var high } => Horizon(sky[low], sky[high]),
                })).Strict(),
                covered.Map(polygon => new MeshFace(positions[polygon[0]], positions[polygon[1]], positions[polygon[2]], positions[polygon[^1]])).Strict());
-
-    // --- [SKY]
 
     private static Seq<Seq<Vector3d>> Arcs(Seq<Vector3d> loop)
         => toSeq(Enumerable.Range(0, loop.Count)).Find(index => loop[index].Z <= 0d).Match(

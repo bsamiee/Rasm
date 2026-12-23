@@ -12,7 +12,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Controls.Images;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ImageRegistration {
     private static readonly HashMap<(int XX, int XY, int YX, int YY), SKEncodedOrigin> s_axes = toHashMap(
@@ -209,6 +209,8 @@ public sealed record ImageRegistration {
             .IfNone(() => Transform.IsNone && !Transposed ? turned : new View.Layers(turned.Grown()) { Style = Clipped });
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ImageBacking {
     private static readonly StyleRole s_surface = new();

@@ -9,7 +9,7 @@ using Xunit.Sdk;
 
 namespace MsbuildAnalyzer.Tests;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public sealed class TempWorkspace : IDisposable {
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("nx-dotnet-");
@@ -69,7 +69,7 @@ public sealed class TempWorkspace : IDisposable {
         return result.StandardOutput;
     }
 
-    // --- [LIFECYCLE]
+    // --- [CLEANUP]
 
     public void Dispose() => _root.Delete(recursive: true);
 }

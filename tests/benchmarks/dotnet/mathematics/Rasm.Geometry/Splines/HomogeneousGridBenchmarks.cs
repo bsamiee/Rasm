@@ -10,13 +10,13 @@ using Rasm.Benchmarking;
 
 namespace Rasm.Geometry.Benchmarks.Splines;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public readonly record struct GridDegree(int U, int V) {
     public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{U}x{V}");
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Bezier")]
 public class HomogeneousGridBenchmarks {

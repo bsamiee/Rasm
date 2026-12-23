@@ -10,13 +10,9 @@ namespace Rasm.Metal.Pipelines;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class PixelKernels {
-    // --- [ALPHA]
-
     internal static KernelDispatch Unpremultiply { get; } = Parameters.NoArguments.Called(new PositionalOperation.Unpremultiply());
 
     internal static KernelDispatch Premultiply { get; } = Parameters.NoArguments.Called(new PositionalOperation.Premultiply());
-
-    // --- [POSITIONAL]
 
     internal static Fin<KernelDispatch> Positional(PositionalOperation operation, PixelPass input)
         => operation switch {
@@ -139,8 +135,6 @@ internal static class PixelKernels {
             PositionalOperation.Reciprocal reciprocal => Parameters.NoArguments.Called(reciprocal),
         };
 
-    // --- [COMPOSITING]
-
     internal static KernelDispatch Composited(PixelPass.Composited composited)
         => Parameters.Of(new Composited_parameters {
             mode = composited.Mode.Code(), opacity = composited.Opacity, alpha = composited.Alpha.Code(), masks = (uint)composited.Masks.Count,
@@ -165,8 +159,6 @@ internal static class PixelKernels {
 
     private static Spot_parameters Spotted(SpotMarks spots, Func<PixelPass, metal_table_texture> bind)
         => new() { elements = Scattering(spots.Elements, bind), mark = spots.Mark.Parameters(), softness = spots.Softness };
-
-    // --- [VARIATION]
 
     internal static metal_scatter_parameters Scattering(PointScatter scatter, Func<PixelPass, metal_table_texture> bind)
         => scatter.Parameters(scatter.Density.Parameters(bind), scatter.Size.Parameters(bind), scatter.Gain.Parameters(bind), scatter.Flying.Flag);

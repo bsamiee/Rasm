@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Rasm.Drafting.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ScalesTests {
 
@@ -52,15 +52,13 @@ public sealed class ScalesTests {
         Assert.Equal(UnitsNet.Area.FromSquareMeters(1), oneToFifty.ToPaper(UnitsNet.Area.FromSquareMeters(2500)));
     }
 
-    // --- [NOTATION]
-
     [Fact]
     public void RemovingTheSpaceInAMixedInchFractionMustNotSelectTheSameScale() {
         Assert.Equal(Some(UnitsNet.Length.FromFeet(1)), ScaleSeries.Architectural.Read("1 1/2\"=1'-0\"").Map(static scale => scale.ToModel(UnitsNet.Length.FromInches(1.5m))));
         Assert.True(ScaleSeries.Architectural.Read("11/2\"=1'-0\"").IsNone);
     }
 
-    // --- [TOLERANCE]
+    // --- [SELECTION]
 
     [Theory]
     [InlineData(0.72, 0.45, "1:1")]

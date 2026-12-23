@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Rasm.Testing.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class PixelSamplesTests {
     [Fact]

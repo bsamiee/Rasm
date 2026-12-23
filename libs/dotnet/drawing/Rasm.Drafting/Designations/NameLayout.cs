@@ -1,13 +1,8 @@
 namespace Rasm.Drafting.Designations;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record NameLayout {
-    internal abstract (int Kind, char Symbol, Option<char> Suffix) Order { get; }
-    internal abstract bool CanReplace(ReadOnlySpan<char> value, bool unambiguousPrefix);
-    internal abstract string Compose(Seq<NameField> fields, HashMap<NameField, string> entries);
-    internal abstract Option<Seq<(System.Range Slot, Option<int> Rank)>> Parse(NamingStandard standard, string text);
-
     public sealed record Delimited(char Separator) : NameLayout {
         internal override (int Kind, char Symbol, Option<char> Suffix) Order => (0, Separator, None);
         internal override bool CanReplace(ReadOnlySpan<char> value, bool unambiguousPrefix) => unambiguousPrefix && !value.Contains(Separator);
@@ -72,4 +67,9 @@ public closed record NameLayout {
             }
         }
     }
+
+    internal abstract (int Kind, char Symbol, Option<char> Suffix) Order { get; }
+    internal abstract bool CanReplace(ReadOnlySpan<char> value, bool unambiguousPrefix);
+    internal abstract string Compose(Seq<NameField> fields, HashMap<NameField, string> entries);
+    internal abstract Option<Seq<(System.Range Slot, Option<int> Rank)>> Parse(NamingStandard standard, string text);
 }

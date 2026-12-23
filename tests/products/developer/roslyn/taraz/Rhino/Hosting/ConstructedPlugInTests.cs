@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Hosting;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ConstructedPlugInTests : CodeFixVerifier<HostRegistrationRule, RhinoCodeFix, CSharpCodeFixTest<HostRegistrationRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task GenericFactoriesStillEnterTheHostOwnedConstructor()

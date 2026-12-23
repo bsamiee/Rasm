@@ -13,7 +13,7 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.UI.Pickers;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Picked<T>(T Value, string Name) where T : notnull {
     public override string ToString() => Name;

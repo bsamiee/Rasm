@@ -20,6 +20,8 @@ using Rhino;
 
 namespace Darkroom.Output;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 [SmartEnum<string>]
 internal sealed partial class NameField {
     public static readonly NameField Project = new(nameof(Project), static (_, _, _) => None);
@@ -32,9 +34,6 @@ internal sealed partial class NameField {
 }
 
 internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Folder, Stem Stem, bool Overwrite) {
-
-    // --- [TARGETS]
-
     public Seq<OutputTarget> Targets { get; init => field = Identified(value); } = Identified(Targets);
 
     public static OutputCapture Default { get; } = new([new OutputTarget.Png()], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
@@ -68,8 +67,6 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
     private static Seq<OutputTarget> Identified(Seq<OutputTarget> targets) => targets.Map((target, index) => target.Recipe == Guid.Empty
         ? target with { Recipe = ContentKeys.Of(nameof(OutputCapture), hash => hash.Integer(index)).Id }
         : target).Strict();
-
-    // --- [FILES]
 
     public IO<(Option<FilePath> Document, Func<QueuedRender, Fin<FileOutput>> Name)> Scoped(RhinoDoc doc, LookLibrary looks, Option<Guid> activeLook,
         EffectChain docStack, Option<LocalDate> date = default, Option<FilePath> original = default)
@@ -109,8 +106,6 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
             | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled),
                 error => IO.pure((Print: print, Written: Fin.Fail<Seq<FilePath>>(error)))));
 
-    // --- [COMMANDS]
-
     public static CommandDefinition Command { get; } = new("DarkroomOutput", new CommandInput.Document(static run =>
         from queue in RenderQueue.Read(run.Document)
         from capture in (Stages.Edit(new OutputEdit(queue.Output, 0), DarkroomWords.Write(LocalText.Culture, "Files.Targets"), static edit => edit.Capture)
@@ -126,8 +121,6 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
         => Target.ToFin(Fault.Of(DarkroomReason.Missing, Current)).Map(change).Map(replacement => new OutputEdit(Capture with {
             Targets = Capture.Targets.Take(Current) + replacement.Map(next => next with { Recipe = Capture.Targets[Current].Recipe }).ToSeq() + Capture.Targets.Skip(Current + 1),
         }, replacement.IsSome ? Current : int.Max(Current - 1, 0)));
-
-    // --- [ROWS]
 
     public static Func<OutputEdit, Seq<Property<OutputEdit>>> Properties { get; } = static edit => [
         Property.Of(static (OutputEdit held) => held.Capture.Folder),

@@ -32,8 +32,6 @@ public enum OverlayFeatures {
     SectionBoundary = (int)rhino_overlay_features_flags.section_boundary,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public readonly union OverlaySource(CameraView, CaptureRegistration);
 
 public closed record OverlayFormat {

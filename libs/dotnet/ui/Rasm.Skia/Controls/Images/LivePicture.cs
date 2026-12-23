@@ -8,7 +8,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Controls.Images;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record LivePicture(ItemPicture.Live Picture) : View.Component {
     private static readonly ImageRules s_cover = ImageRules.Default with { Fit = ImageFit.Cover };
@@ -28,8 +28,6 @@ public sealed record LivePicture(ItemPicture.Live Picture) : View.Component {
 
     internal Option<ImageSource> ReadyImage => Shown.Bind(static result => result.ToOption()) || Previous;
 
-    // --- [DRAWING]
-
     public override View Drawn(Context context) {
         Content<ImageSource> content = Shown.Map(Content.Arrived).IfNone(() => new Content<ImageSource>.Pending { Prior = Previous });
         return Presentation.Map(draw => draw(content)).IfNone(() => content.Current.Map(source => Backing.Behind(
@@ -37,8 +35,6 @@ public sealed record LivePicture(ItemPicture.Live Picture) : View.Component {
             Spoken = Accessible.Derived with { Role = AccessRole.Image },
         }).IfNone(() => Backing.Stated(content)));
     }
-
-    // --- [COMPOSITION]
 
     internal static View Pictured(ItemPicture picture, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures,
         Option<SKSize> footprint = default, Option<FootprintPolicy> policy = default, Option<ColorRamp> scale = default)

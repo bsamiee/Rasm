@@ -5,7 +5,7 @@ using SuperLinq;
 
 namespace Rasm.Rhino.Rui;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class MenuElements(RuiDocument document) {
 

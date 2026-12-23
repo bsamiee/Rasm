@@ -14,7 +14,7 @@ using SuperLinq;
 
 namespace Rasm.Skia.Controls.Commands;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State) : View.Component where TState : notnull {
     private static readonly Func<Key, Option<View>> s_noPreview = static _ => None;
@@ -27,8 +27,6 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
     public Messages Messages { get; init; } = Messages.Of(typeof(TState).Assembly);
     public bool LivePreview { get; init; } = true;
     public Option<NodaTime.Duration> SubmenuDelay { get; init; } = NodaTime.Duration.Zero;
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         CultureInfo culture = context.Format.Culture;
@@ -135,8 +133,6 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
         View Label(Row<TState> row) => new Flex(PhysicalAxis.Horizontal,
             CommandAppearance.Caption(row, label => new Text(found.Marked(label, culture)) { Role = TypeRole.Body, MaxLines = 1 })) { Align = UnitPoint.Leading };
     }
-
-    // --- [ENTRIES]
 
     private Seq<CommandEntry<TState>> Matching(Search search, CultureInfo culture) {
         Seq<CommandEntry<TState>> rows = CommandEntry<TState>.Shown(Rows, State).Bind(Entry).Strict();

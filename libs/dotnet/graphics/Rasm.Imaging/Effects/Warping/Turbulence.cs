@@ -9,6 +9,8 @@ using Rasm.Skia.Editing.Values;
 
 namespace Rasm.Imaging.Effects.Warping;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record Turbulence(
     [property: Description("Rise in short sides per second")] float Rate = 0.35f,
     [property: Description("Change of the noise field per second")] float Evolution = 0.35f, int Seed = 0) : IEffect<Turbulence>, IDomains<Turbulence> {

@@ -4,6 +4,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.StoredDerivation;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class StoredCollectionViewTests : CSharpRuleTest<StoredCollectionViewRule> {
     [Fact]
     public Task ReportsAFieldHoldingACopyOfAnotherMember()

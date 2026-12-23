@@ -10,7 +10,7 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace Taraz;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [InterpolatedStringHandler]
 internal readonly ref struct Rewrite(int literalLength, int formattedCount) {

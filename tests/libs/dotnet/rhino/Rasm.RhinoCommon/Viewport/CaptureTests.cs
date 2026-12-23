@@ -12,6 +12,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Viewport;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class CaptureTests(Fixtures fixtures) {
     [Fact]
     public async Task AFailedSecondEncodingPublishesNoPicturesAndLeavesNoStagingFiles() {

@@ -15,7 +15,7 @@ using Rhino;
 
 namespace Darkroom.Queue.Runs;
 
-// --- [WORKER] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed partial class QueueWorker(Store store, Lease<QueueJob, QueueProgress> lease, QueueSettings settings, Instant started) : IDisposable {
     private static readonly Atom<HashMap<WorkId, QueueWorker>> s_active = Atom(HashMap<WorkId, QueueWorker>());

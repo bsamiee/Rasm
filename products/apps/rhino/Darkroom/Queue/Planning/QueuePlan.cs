@@ -21,7 +21,7 @@ using Rhino;
 
 namespace Darkroom.Queue.Planning;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedTake> entries, Seq<FileOutput> outputs, TakeFailure failure,
     Seq<(OutputTarget Target, FileExtension Extension, Seq<NamePart> Parts)> formats, Seq<RenderFinding> refusals) {
@@ -47,6 +47,8 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedTake> en
     public RenderBatch Batch { get; } = new(entries.Map(static row => row.Take).Strict()) { Clock = DarkroomPlugIn.Clock, Failure = failure };
     public RenderPlan Checked { get; } = new(document, entries.Map(static row => row.Take.Job).Strict(), outputs);
 
+    // --- [PLANNING]
+
     internal RenderBatch Sample(int frames) => Batch with { Takes = Batch.Takes.Map(take => take with { Moments = take.Moments.Take(frames) }) };
     internal Seq<OutputName> NamesFor(FileOutput output, Seq<Option<SequenceNumber>> positions)
         => Formats.Bind(format => positions.Map(position => new OutputName(output.Scope, output.Version, format.Parts, position, format.Extension)));
@@ -54,8 +56,6 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedTake> en
     internal QueuePlan Without(HashSet<int> excluded)
         => excluded.IsEmpty ? this : new(Checked.Document, Entries.Filter(row => !excluded.Contains(row.Index)).Strict(),
             Checked.Outputs, Batch.Failure, Formats, Refusals);
-
-    // --- [PLANS]
 
     public static IO<QueuePlan> Inspect(RhinoDoc doc, QueueJob job, QueueSettings settings, Retention? retention = null)
         => from open in IO.lift(() => Fault.Unless(!doc.IsClosing, RhinoReason.Exited, doc.RuntimeSerialNumber)).OnMainThread

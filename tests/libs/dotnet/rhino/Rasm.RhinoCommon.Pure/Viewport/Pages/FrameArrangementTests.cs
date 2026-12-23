@@ -6,12 +6,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Viewport.Pages;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class FrameArrangementTests {
-
-    // --- [PLACEMENT]
-
     [Fact]
     public void ADeletedDetailLeavesItsCellVacantAndTheShortLastRowUsesTheWholeWidth() {
         Guid first = Guid.NewGuid();
@@ -45,8 +42,6 @@ public sealed class FrameArrangementTests {
                 IEnumerable<Point3d> ends = placed.Select(row => frames[row.Id].Max + row.Offset).Prepend(field.Min);
                 Assert.All(starts.Zip(ends), pair => Assert.Equal(gap, (pair.First - pair.Second) * along));
             });
-
-    // --- [KEEP_OUT]
 
     [Fact]
     public void AKeepOutCrossingThePaperEdgeLeavesTheLargestUnobstructedStrip()

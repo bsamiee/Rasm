@@ -4,7 +4,7 @@ using Rasm.Skia.Mounting;
 
 namespace Rasm.Skia.Editing.Values;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ValueObject<float>(ConstructorAccessModifier = AccessModifier.Internal, AllowDefaultStructs = true, DefaultInstancePropertyName = nameof(MinValue))]
 [ValidationError<Fault<SkiaReason>>]

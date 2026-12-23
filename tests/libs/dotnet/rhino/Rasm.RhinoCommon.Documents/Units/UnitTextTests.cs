@@ -7,11 +7,13 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Units;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class UnitTextTests {
+    private static readonly Gen<(string Text, double Millimeters)> s_suffixed =
+        Gen.OneOf(("mm", 1d), ("cm", 10d), ("m", 1000d), ("in", 25.4d), ("ft", 304.8d));
 
-    // --- [LENGTHS]
+    private static readonly LengthUnit s_custom = LengthUnit.FromCustomUnitSystem("brick module", 0.25d);
 
     [CulturedFact(["en-US", "de-DE"])]
     public Task ASuffixDeterminesPhysicalLengthEvenWhenTheDocumentUsesAnotherUnit()
@@ -34,17 +36,8 @@ public sealed class UnitTextTests {
             await Expect.FailReasonAsync(UnitText.ParseLength(text, LengthUnit.None), RhinoReason.Unreadable);
         });
 
-    private static readonly Gen<(string Text, double Millimeters)> s_suffixed =
-        Gen.OneOf(("mm", 1d), ("cm", 10d), ("m", 1000d), ("in", 25.4d), ("ft", 304.8d));
-
-    private static readonly LengthUnit s_custom = LengthUnit.FromCustomUnitSystem("brick module", 0.25d);
-
-    // --- [ANGLES]
-
     [Fact]
     public async Task AnAngleCannotDiscardTrailingText() => await Expect.FailReasonAsync(UnitText.ParseAngle("90° extra"), RhinoReason.Unreadable);
-
-    // --- [SCALES]
 
     [CulturedFact(["en-US", "de-DE"])]
     public Task MixedUnitScalesPreservePhysicalProportionsInLowestTerms()

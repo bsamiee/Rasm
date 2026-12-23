@@ -13,6 +13,8 @@ using SkiaSharp;
 
 namespace Darkroom.Interface.Grading;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor Aspect, bool Enabled, bool Near, bool Selected = false) : View.Component {
     private static readonly SKMatrix s_tilt = new(0.745f, -0.4f, 0f, 0.152f, 0.335f, 0f, 0.018f, -0.052f, 1f);
     private static readonly StyleRole s_edge = new(StyleRole.Card);

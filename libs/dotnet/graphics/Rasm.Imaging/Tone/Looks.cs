@@ -7,7 +7,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Tone;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<string>]
 public sealed partial class AgXLook {
@@ -77,7 +77,7 @@ public sealed partial class FilmicLook {
         => (ViewTables.Lattice("filmic_desat_33.cube"), _table.Traverse(ViewTables.Curve).As()).Apply(static (desaturation, curve) => ViewTransform.Filmic(desaturation, curve)).As();
 }
 
-// --- [TABLES] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ViewTables {
     public static Func<(string Name, LutFormat Format), Fin<ColorTransform>> Table { get; } = memoUnsafe(static ((string Name, LutFormat Format) source) =>

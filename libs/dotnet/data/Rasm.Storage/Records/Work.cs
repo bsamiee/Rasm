@@ -22,8 +22,6 @@ public enum LeaseOutcome {
     Lost,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 [ValueObject<Guid>]
 [ValidationError<Fault<StorageReason>>]
 [TypeShape(Marshaler = typeof(NullableKeyMarshaler<WorkId, Guid, Fault<StorageReason>>))]

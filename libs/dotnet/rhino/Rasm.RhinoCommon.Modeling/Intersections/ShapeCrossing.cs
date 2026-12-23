@@ -13,8 +13,6 @@ namespace Rasm.RhinoCommon.Modeling.Intersections;
 
 public enum ContactKind { Transverse = 0, Tangent = 1 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record CrossingShapes(params Seq<Curve> Values) : Shapes<Curve>(Values) {
     public Seq<Point3d> Points { get; init; }
 }

@@ -12,8 +12,31 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Collection<ImageProbeGroup>]
 public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
+    private static void CreateTiff(string path, ExtraSample[] extras, ReadOnlySpan<float> samples) {
+        using Tiff? tiff = Tiff.Open(path, "w");
+        Assert.NotNull(tiff);
+        Assert.True(tiff.SetField(TiffTag.IMAGEWIDTH, 1));
+        Assert.True(tiff.SetField(TiffTag.IMAGELENGTH, 1));
+        Assert.True(tiff.SetField(TiffTag.BITSPERSAMPLE, 32));
+        Assert.True(tiff.SetField(TiffTag.SAMPLEFORMAT, SampleFormat.IEEEFP));
+        Assert.True(tiff.SetField(TiffTag.SAMPLESPERPIXEL, samples.Length));
+        Assert.True(tiff.SetField(TiffTag.PHOTOMETRIC, Photometric.RGB));
+        Assert.True(tiff.SetField(TiffTag.PLANARCONFIG, PlanarConfig.CONTIG));
+        if (extras.Length > 0)
+            Assert.True(tiff.SetField(TiffTag.EXTRASAMPLES, extras.Length, extras.Select(static kind => (short)kind).ToArray()));
+        Assert.True(tiff.WriteScanline(MemoryMarshal.AsBytes(samples).ToArray(), 0));
+    }
+
+    private static byte[] TileBytes(int tx, int ty)
+        => MemoryMarshal.AsBytes(Enumerable.Range(0, 256)
+            .SelectMany(i => new[] { tx + i % 16, ty + i / 16, 0.5f }).ToArray().AsSpan()).ToArray();
+
+    // --- [SAMPLES]
+
     [Fact]
     public async Task CroppedTiffStoresStraightRgbaAtSixteenBits() {
         PixelExtent size = PixelExtent.Validated(2, 1).ThrowIfFail();
@@ -63,75 +86,6 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
         Assert.Equal((bits, dtype), (report.BitsPerSample, report.Dtype));
         double[] expected = [.. samples.SelectMany(static pixel => new double[] { pixel.X, pixel.Y, pixel.Z })];
         Assert.Equal(expected, report.Pixels, (wanted, stored) => double.Abs(wanted - stored / scale) <= tolerance);
-    }
-
-    [Fact]
-    public async Task DngWritesLinearRawAndConvertsFocalLengthToMillimeters() {
-        PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
-        PixelFrame frame = new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(Gamut.Acescg, new Transfer.Linear())),
-            PixelSamples.Fill(extent.Width, extent.Height, static at => new(at.Index + 0.25f, -0.5f, 2f, 1f)));
-        string path = await fixtures.PathAsync("camera.dng");
-        CancellationToken cancellation = TestContext.Current.CancellationToken;
-
-        await using (FileStream stream = File.Create(path))
-            await new ImageFile.Dng(frame, "Camera", Some(1.5f), Some(UnitsNet.Length.FromInches(2d)), Some(2.8f))
-                .Write(FileMetadata.Empty, stream).RunAsync(cancellation);
-
-        await using FileStream source = File.OpenRead(path);
-        (TiffPhotometricInterpretation photometric, int bits, SampleFormat format, float focal, float aperture) = await TiffFiles.Opened(source, path, "r")
-            .Map(static tiff => (
-                (TiffPhotometricInterpretation)Assert.Single(tiff.GetField(TiffTag.PHOTOMETRIC)).ToInt(),
-                Assert.Single(tiff.GetField(TiffTag.BITSPERSAMPLE)).ToInt(),
-                (SampleFormat)Assert.Single(tiff.GetField(TiffTag.SAMPLEFORMAT)).ToInt(),
-                Assert.Single(tiff.GetField(TiffTag.EXIF_FOCALLENGTH)).ToFloat(),
-                Assert.Single(tiff.GetField(TiffTag.EXIF_FNUMBER)).ToFloat())).Bracket().RunAsync(cancellation);
-
-        Assert.Equal((TiffPhotometricInterpretation.LinearRaw, 32, SampleFormat.IEEEFP), (photometric, bits, format));
-        Assert.Equal(50.8f, focal, 1e-4f);
-        Assert.Equal(2.8f, aperture, 1e-4f);
-    }
-
-    public static TheoryData<Option<float>, Option<UnitsNet.Length>, Option<float>> InvalidOptics { get; } = new() {
-        { Some(float.PositiveInfinity), None, None },
-        { None, Some(UnitsNet.Length.FromMillimeters(-1d)), None },
-        { None, None, Some(-2f) },
-    };
-
-    [Theory]
-    [MemberData(nameof(InvalidOptics), DisableDiscoveryEnumeration = true)]
-    public async Task DngRefusesInvalidOpticsBeforeWritingAHeader(Option<float> exposure, Option<UnitsNet.Length> focalLength, Option<float> aperture) {
-        PixelFrame frame = PixelFrame.Row([new(1.25f, -0.5f, 2f, 1f)],
-            new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(Gamut.Acescg, new Transfer.Linear()))).ThrowIfFail();
-        await using MemoryStream sink = new();
-
-        _ = await Expect.FailReasonAsync(new ImageFile.Dng(frame, "Camera", exposure, focalLength, aperture).Write(FileMetadata.Empty, sink), ImagingReason.Range);
-        Assert.Equal(0L, sink.Length);
-    }
-
-    [Fact]
-    public async Task MetadataSurvivesARasterTheDecoderCannotIdentify() {
-        string path = await fixtures.PathAsync("unidentified.tif");
-        using (Tiff file = Tiff.Open(path, "w")) {
-            Assert.True(file.SetField(TiffTag.IMAGEWIDTH, 1));
-            Assert.True(file.SetField(TiffTag.IMAGELENGTH, 1));
-            Assert.True(file.SetField(TiffTag.SAMPLESPERPIXEL, 5));
-            Assert.True(file.SetField(TiffTag.PHOTOMETRIC, Photometric.MINISBLACK));
-            Assert.True(file.SetField(TiffTag.PLANARCONFIG, PlanarConfig.CONTIG));
-            Assert.True(file.SetField(TiffTag.SOFTWARE, "Press"));
-            Assert.True(file.SetField(TiffTag.IMAGEDESCRIPTION, "Caption: North: winter\nfree text\nView: West"));
-            Assert.True(file.SetField(TiffTag.XRESOLUTION, 100f));
-            Assert.True(file.SetField(TiffTag.YRESOLUTION, 50f));
-            Assert.True(file.SetField(TiffTag.RESOLUTIONUNIT, ResUnit.CENTIMETER));
-            Assert.True(file.WriteScanline([0], 0));
-        }
-
-        _ = Assert.ThrowsAny<Exception>(() => SixLabors.ImageSharp.Image.Identify(path));
-
-        FileMetadata metadata = await ImageFile.Metadata(path).RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(Some("Press"), metadata.Software);
-        Assert.Equal(Some(254d), metadata.Density);
-        Assert.Equal(Map(("Caption", "North: winter"), ("View", "West")), metadata.Fields);
     }
 
     public static TheoryData<ExtraSample[], float[]> ExtraSamples { get; } = new() {
@@ -245,24 +199,95 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
         Assert.Equal(PixelSamples.Create(18, 17, static at => new(at.X, at.Y, 0.5f, 1f)), MemoryMarshal.Cast<float, Vector4>(tiled.Block).ToArray());
     }
 
-    private static void CreateTiff(string path, ExtraSample[] extras, ReadOnlySpan<float> samples) {
-        using Tiff? tiff = Tiff.Open(path, "w");
-        Assert.NotNull(tiff);
-        Assert.True(tiff.SetField(TiffTag.IMAGEWIDTH, 1));
-        Assert.True(tiff.SetField(TiffTag.IMAGELENGTH, 1));
-        Assert.True(tiff.SetField(TiffTag.BITSPERSAMPLE, 32));
-        Assert.True(tiff.SetField(TiffTag.SAMPLEFORMAT, SampleFormat.IEEEFP));
-        Assert.True(tiff.SetField(TiffTag.SAMPLESPERPIXEL, samples.Length));
-        Assert.True(tiff.SetField(TiffTag.PHOTOMETRIC, Photometric.RGB));
-        Assert.True(tiff.SetField(TiffTag.PLANARCONFIG, PlanarConfig.CONTIG));
-        if (extras.Length > 0)
-            Assert.True(tiff.SetField(TiffTag.EXTRASAMPLES, extras.Length, extras.Select(static kind => (short)kind).ToArray()));
-        Assert.True(tiff.WriteScanline(MemoryMarshal.AsBytes(samples).ToArray(), 0));
+    // --- [DNG]
+
+    [Fact]
+    public async Task DngWritesLinearRawAndConvertsFocalLengthToMillimeters() {
+        PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
+        PixelFrame frame = new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(Gamut.Acescg, new Transfer.Linear())),
+            PixelSamples.Fill(extent.Width, extent.Height, static at => new(at.Index + 0.25f, -0.5f, 2f, 1f)));
+        string path = await fixtures.PathAsync("camera.dng");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+
+        await using (FileStream stream = File.Create(path))
+            await new ImageFile.Dng(frame, "Camera", Some(1.5f), Some(UnitsNet.Length.FromInches(2d)), Some(2.8f))
+                .Write(FileMetadata.Empty, stream).RunAsync(cancellation);
+
+        await using FileStream source = File.OpenRead(path);
+        (TiffPhotometricInterpretation photometric, int bits, SampleFormat format, float focal, float aperture) = await TiffFiles.Opened(source, path, "r")
+            .Map(static tiff => (
+                (TiffPhotometricInterpretation)Assert.Single(tiff.GetField(TiffTag.PHOTOMETRIC)).ToInt(),
+                Assert.Single(tiff.GetField(TiffTag.BITSPERSAMPLE)).ToInt(),
+                (SampleFormat)Assert.Single(tiff.GetField(TiffTag.SAMPLEFORMAT)).ToInt(),
+                Assert.Single(tiff.GetField(TiffTag.EXIF_FOCALLENGTH)).ToFloat(),
+                Assert.Single(tiff.GetField(TiffTag.EXIF_FNUMBER)).ToFloat())).Bracket().RunAsync(cancellation);
+
+        Assert.Equal((TiffPhotometricInterpretation.LinearRaw, 32, SampleFormat.IEEEFP), (photometric, bits, format));
+        Assert.Equal(50.8f, focal, 1e-4f);
+        Assert.Equal(2.8f, aperture, 1e-4f);
     }
 
-    private static byte[] TileBytes(int tx, int ty)
-        => MemoryMarshal.AsBytes(Enumerable.Range(0, 256)
-            .SelectMany(i => new[] { tx + i % 16, ty + i / 16, 0.5f }).ToArray().AsSpan()).ToArray();
+    public static TheoryData<Option<float>, Option<UnitsNet.Length>, Option<float>> InvalidOptics { get; } = new() {
+        { Some(float.PositiveInfinity), None, None },
+        { None, Some(UnitsNet.Length.FromMillimeters(-1d)), None },
+        { None, None, Some(-2f) },
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidOptics), DisableDiscoveryEnumeration = true)]
+    public async Task DngRefusesInvalidOpticsBeforeWritingAHeader(Option<float> exposure, Option<UnitsNet.Length> focalLength, Option<float> aperture) {
+        PixelFrame frame = PixelFrame.Row([new(1.25f, -0.5f, 2f, 1f)],
+            new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(Gamut.Acescg, new Transfer.Linear()))).ThrowIfFail();
+        await using MemoryStream sink = new();
+
+        _ = await Expect.FailReasonAsync(new ImageFile.Dng(frame, "Camera", exposure, focalLength, aperture).Write(FileMetadata.Empty, sink), ImagingReason.Range);
+        Assert.Equal(0L, sink.Length);
+    }
+
+    [Fact]
+    public async Task DngReopensInTheGamutItsColorMatrixStates() {
+        Vector4[] samples = [new(0.25f, 0.5f, 2f, 1f), new(1f, 0f, 0.125f, 1f)];
+        PixelFrame frame = PixelFrame.Row(samples, new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(Gamut.Rec2020, new Transfer.Linear()))).ThrowIfFail();
+        string path = await fixtures.PathAsync("wide.dng");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+
+        await using (FileStream stream = File.Create(path))
+            await new ImageFile.Dng(frame, "Camera", None, None, None).Write(FileMetadata.Empty, stream).RunAsync(cancellation);
+
+        PixelFrame reopened = await ImageFile.Read(path).RunAsync(cancellation);
+        Vector4[] read = new Vector4[samples.Length];
+        reopened.CopyTo(read, AlphaConvention.Straight);
+        Assert.Equal(Some(Gamut.Rec2020), reopened.Content.Encoding.Map(static encoding => encoding.Gamut));
+        Expect.Close(samples, read, 0f);
+    }
+
+    // --- [METADATA]
+
+    [Fact]
+    public async Task MetadataSurvivesARasterTheDecoderCannotIdentify() {
+        string path = await fixtures.PathAsync("unidentified.tif");
+        using (Tiff file = Tiff.Open(path, "w")) {
+            Assert.True(file.SetField(TiffTag.IMAGEWIDTH, 1));
+            Assert.True(file.SetField(TiffTag.IMAGELENGTH, 1));
+            Assert.True(file.SetField(TiffTag.SAMPLESPERPIXEL, 5));
+            Assert.True(file.SetField(TiffTag.PHOTOMETRIC, Photometric.MINISBLACK));
+            Assert.True(file.SetField(TiffTag.PLANARCONFIG, PlanarConfig.CONTIG));
+            Assert.True(file.SetField(TiffTag.SOFTWARE, "Press"));
+            Assert.True(file.SetField(TiffTag.IMAGEDESCRIPTION, "Caption: North: winter\nfree text\nView: West"));
+            Assert.True(file.SetField(TiffTag.XRESOLUTION, 100f));
+            Assert.True(file.SetField(TiffTag.YRESOLUTION, 50f));
+            Assert.True(file.SetField(TiffTag.RESOLUTIONUNIT, ResUnit.CENTIMETER));
+            Assert.True(file.WriteScanline([0], 0));
+        }
+
+        _ = Assert.ThrowsAny<Exception>(() => SixLabors.ImageSharp.Image.Identify(path));
+
+        FileMetadata metadata = await ImageFile.Metadata(path).RunAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(Some("Press"), metadata.Software);
+        Assert.Equal(Some(254d), metadata.Density);
+        Assert.Equal(Map(("Caption", "North: winter"), ("View", "West")), metadata.Fields);
+    }
 
     [Theory]
     [InlineData("", "West")]
@@ -300,22 +325,5 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
                 tiff.GetField(TiffTag.IMAGEDESCRIPTION)[0].ToString().TrimEnd('\0').Split('\n').Order(StringComparer.Ordinal), StringComparer.Ordinal);
 
         Assert.Equal(written.Fields, (await ImageFile.Metadata(path).RunAsync(cancellation)).Fields);
-    }
-
-    [Fact]
-    public async Task DngReopensInTheGamutItsColorMatrixStates() {
-        Vector4[] samples = [new(0.25f, 0.5f, 2f, 1f), new(1f, 0f, 0.125f, 1f)];
-        PixelFrame frame = PixelFrame.Row(samples, new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(Gamut.Rec2020, new Transfer.Linear()))).ThrowIfFail();
-        string path = await fixtures.PathAsync("wide.dng");
-        CancellationToken cancellation = TestContext.Current.CancellationToken;
-
-        await using (FileStream stream = File.Create(path))
-            await new ImageFile.Dng(frame, "Camera", None, None, None).Write(FileMetadata.Empty, stream).RunAsync(cancellation);
-
-        PixelFrame reopened = await ImageFile.Read(path).RunAsync(cancellation);
-        Vector4[] read = new Vector4[samples.Length];
-        reopened.CopyTo(read, AlphaConvention.Straight);
-        Assert.Equal(Some(Gamut.Rec2020), reopened.Content.Encoding.Map(static encoding => encoding.Gamut));
-        Expect.Close(samples, read, 0f);
     }
 }

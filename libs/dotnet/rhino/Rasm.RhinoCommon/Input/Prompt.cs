@@ -22,7 +22,7 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Input;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record Prompt<T>(string Text) {
     public Option<PromptOptions<T>> Options { get; init; }
@@ -57,9 +57,6 @@ internal sealed record PromptOption<T>(int Index, Func<CommandLineOption, IO<T>>
 internal sealed record Route<T>(GetResult Result, IO<T> Then);
 
 internal sealed record Asked<T>(string Text, Option<PromptOptions<T>> Options, Accepts<T> Accepts, bool TransparentCommands) {
-
-    // --- [TEXT]
-
     internal string Shown => LocalText.Of(Text).Local;
 
     internal bool Bare => TransparentCommands && Options.IsNone && Accepts == new Accepts<T>();
@@ -138,8 +135,6 @@ internal sealed record Asked<T>(string Text, Option<PromptOptions<T>> Options, A
            from value in option.Chosen(chosen)
            select value;
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class PromptWake(RhinoDoc doc) {
     private Action? _interrupt = doc.TimeoutActiveGet;

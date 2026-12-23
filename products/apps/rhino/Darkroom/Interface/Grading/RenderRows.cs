@@ -18,6 +18,8 @@ using Rasm.Skia;
 
 namespace Darkroom.Interface.Grading;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class RenderRows {
     internal static Group<DarkroomState> Render { get; } = new() {
         Content = static (snapshot, _, _, _) => snapshot.Targets.Head.ToSeq().Bind(room => Rendering(room, snapshot.Format.Culture)),

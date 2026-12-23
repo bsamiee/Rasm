@@ -5,7 +5,7 @@ using Taraz.Rhino.Interop;
 
 namespace Taraz.Rhino.Geometry;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class MeshReports(CompilationStart start, RhinoCommonSymbols sdk) : ArgumentAnalysis(start) {
     internal IEnumerable<AnalyzerAction> Actions() {

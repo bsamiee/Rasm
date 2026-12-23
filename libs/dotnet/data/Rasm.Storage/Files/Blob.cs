@@ -11,8 +11,6 @@ public enum PresignMethod {
     Put,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record BlobHeaders(Option<string> ContentType = default, Option<string> ContentEncoding = default, Map<string, string> Metadata = default) {
     public BlobHeaders Over(BlobHeaders fallback) {
         FrozenSet<string> replaced = Metadata.Keys.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
@@ -108,8 +106,6 @@ public sealed record FileReceipt(string Key, long ByteCount, ContentDigest Diges
         => ContentDigest.Compute(Digest.Kind, content, ByteCount).Map(actual => actual == Digest)
             | @catch(static error => StorageReason.Corrupt.IsCauseOf(error) || StorageReason.Invalid.IsCauseOf(error), static _ => IO.pure(value: false));
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class RangeStream(Stream content, long length) : Stream {
     private long _remaining = length;

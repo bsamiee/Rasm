@@ -11,6 +11,8 @@ using Taraz.CSharp.State;
 
 namespace Taraz.CSharp.Collections;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class EmptySequenceRule() : CompilationStartAnalyzer(Descriptors.EmptySequence) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {

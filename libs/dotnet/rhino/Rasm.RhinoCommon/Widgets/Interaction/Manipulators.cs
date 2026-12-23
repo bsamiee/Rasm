@@ -11,20 +11,20 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Widgets.Interaction;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Manipulators {
-    internal abstract Widget Drawn();
-
-    public static implicit operator Widget(Manipulators value) => value.Drawn();
-
-    public static Widget operator +(Manipulators value, Widget other) => value.Drawn() + other;
-
     private static readonly WidgetStyle s_dot = new() { Point = PointStyle.RoundControlPoint };
     private static readonly WidgetStyle s_square = new() { Point = PointStyle.ControlPoint };
     private static readonly WidgetStyle s_diamond = new() { Point = PointStyle.DiamondControlPoint };
     private static readonly WidgetStyle s_span = new() { Width = Some<Scalar>(2d) };
     private static readonly WidgetStyle s_lined = new() { Fade = new Rhino.Geometry.Interval(0.02d, 0.10d) };
+
+    internal abstract Widget Drawn();
+
+    public static implicit operator Widget(Manipulators value) => value.Drawn();
+
+    public static Widget operator +(Manipulators value, Widget other) => value.Drawn() + other;
 
     // --- [RANGES]
 
@@ -32,15 +32,6 @@ public closed record Manipulators {
         public Seq<Graduation> Graduations { get; init; }
 
         internal override Widget Drawn() => Windowed(Rail, Low, High, s_span, bound => Graduations.IsEmpty ? Ladder(bound) : Graduations);
-    }
-
-    public sealed record Stops(Bound Choice, Curve Curve) : Manipulators {
-        internal override Widget Drawn() => Labels(Choice) is { Count: > 1 } labels ? Stopped(labels) : Widget.Empty;
-
-        private Widget Stopped(Seq<string> labels) {
-            Rail rail = new(Curve, 0d, labels.Count - 1d);
-            return Ticks(new Primitive.Ruler(rail, [new Graduation(1d, new ReadoutFormat.Named(labels))])) + Handles.Along(Choice, rail);
-        }
     }
 
     public sealed record Falloff(Bound<double> Inner, Bound<double> Outer, Plane Plane) : Manipulators {
@@ -232,6 +223,15 @@ public closed record Manipulators {
     }
 
     // --- [CHOICES]
+
+    public sealed record Stops(Bound Choice, Curve Curve) : Manipulators {
+        internal override Widget Drawn() => Labels(Choice) is { Count: > 1 } labels ? Stopped(labels) : Widget.Empty;
+
+        private Widget Stopped(Seq<string> labels) {
+            Rail rail = new(Curve, 0d, labels.Count - 1d);
+            return Ticks(new Primitive.Ruler(rail, [new Graduation(1d, new ReadoutFormat.Named(labels))])) + Handles.Along(Choice, rail);
+        }
+    }
 
     public sealed record Radial(Bound Choice, ScalarPoint At, Scalar Radius, Option<Scalar> Shown = default) : Manipulators {
         internal override Widget Drawn() {

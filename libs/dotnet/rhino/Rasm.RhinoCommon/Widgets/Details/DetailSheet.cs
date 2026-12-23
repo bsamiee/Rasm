@@ -14,7 +14,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Widgets.Details;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, SolvedTheme Theme, TextFace Face, Func<ColorBinding, Fin<Unicolour>> Color,
     QuantityFormat Format, ScalarScope Scope) {

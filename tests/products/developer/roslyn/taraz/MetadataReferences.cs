@@ -6,6 +6,8 @@ using Thinktecture.CodeAnalysis.SmartEnums;
 
 namespace Taraz.Tests;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 public static class MetadataReferences {
     private static string Metadata(string key) => typeof(MetadataReferences).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
         .Single(attribute => string.Equals(attribute.Key, key, StringComparison.Ordinal)).Value ?? throw new InvalidDataException(key);

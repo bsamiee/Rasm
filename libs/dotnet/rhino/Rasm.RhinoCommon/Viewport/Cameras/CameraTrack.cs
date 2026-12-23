@@ -7,7 +7,7 @@ using Rasm.Skia.Editing.Values;
 
 namespace Rasm.RhinoCommon.Viewport.Cameras;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum CameraInterpolation { RelativePose, Spline }
 
@@ -169,8 +169,6 @@ public sealed class CameraTrack {
            from path in CameraPath.Pair(CameraRail.FromCurve(eye), CameraRail.FromCurve(target))
            select path.Track(start, frames);
 }
-
-// --- [RAILS] ---------------------------------------------------------------------------
 
 internal sealed record CameraPath(bool Closed, Func<double, Fin<(Point3d Eye, Point3d Target)>> At) {
     internal CameraTrack Track(CameraView opening, int frames, double scale = 1d)

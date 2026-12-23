@@ -18,11 +18,7 @@ public enum WriteState {
     Failed = (int)rhino_write_state.failed,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed partial record SaveDestination {
-    private const int DarwinCaseSensitive = 11;
-
     public sealed record Document(FilePath Path) : SaveDestination;
 
     public sealed record Export(FilePath Path, Option<(Guid PlugIn, uint Index)> Format) : SaveDestination;
@@ -32,6 +28,8 @@ public closed partial record SaveDestination {
     public sealed record Clipboard : SaveDestination;
 
     public sealed record Reported(string Path) : SaveDestination;
+
+    private const int DarwinCaseSensitive = 11;
 
     internal bool Matches(FilePath target)
         => this switch {
@@ -109,6 +107,26 @@ public sealed record DocumentSave(
         return new(doc.RuntimeSerialNumber, destination, Automatic: false, selected, Batch: batch, None, None);
     }
 
+    private static Fin<DocumentSave> Fact(uint document, rhino_document_write row)
+        => from destination in Conversions.Known(row.destination)
+           from state in Conversions.Known(row.state).Map(static held => (WriteState)held)
+           let text = Native.Text(row.path)
+           let path = FilePath.From(text).ToOption()
+           select new DocumentSave(
+               document,
+               (destination switch {
+                   rhino_write_destination.document => path.Map<SaveDestination>(static file => new SaveDestination.Document(file)),
+                   rhino_write_destination.export => path.Map<SaveDestination>(file => new SaveDestination.Export(file,
+                       Conversions.Present(row.file_type).Map(plugIn => (PlugIn: plugIn, Index: row.file_type_index)))),
+                   rhino_write_destination.template => path.Map<SaveDestination>(static file => new SaveDestination.Template(file)),
+                   rhino_write_destination.clipboard => Some<SaveDestination>(new SaveDestination.Clipboard()),
+               }).IfNone(() => new SaveDestination.Reported(text)),
+               Automatic: row.autosave,
+               Selected: row.selected,
+               Batch: row.batch,
+               Some(state),
+               Conversions.Present(row.failure is not 0, (Code: row.failure, Reason: Native.Text(row.reason))));
+
     // --- [WRITES]
 
     internal static IO<FileWritten> Observed(
@@ -159,24 +177,4 @@ public sealed record DocumentSave(
     private Fin<FileWritten> Result(FilePath path, bool accepted)
         => Fault.Unless(accepted && !State.Exists(static state => state is WriteState.Failed) && Failure.IsNone, RhinoReason.Unwritable, this)
             .Map(_ => new FileWritten(path, Some(this)));
-
-    private static Fin<DocumentSave> Fact(uint document, rhino_document_write row)
-        => from destination in Conversions.Known(row.destination)
-           from state in Conversions.Known(row.state).Map(static held => (WriteState)held)
-           let text = Native.Text(row.path)
-           let path = FilePath.From(text).ToOption()
-           select new DocumentSave(
-               document,
-               (destination switch {
-                   rhino_write_destination.document => path.Map<SaveDestination>(static file => new SaveDestination.Document(file)),
-                   rhino_write_destination.export => path.Map<SaveDestination>(file => new SaveDestination.Export(file,
-                       Conversions.Present(row.file_type).Map(plugIn => (PlugIn: plugIn, Index: row.file_type_index)))),
-                   rhino_write_destination.template => path.Map<SaveDestination>(static file => new SaveDestination.Template(file)),
-                   rhino_write_destination.clipboard => Some<SaveDestination>(new SaveDestination.Clipboard()),
-               }).IfNone(() => new SaveDestination.Reported(text)),
-               Automatic: row.autosave,
-               Selected: row.selected,
-               Batch: row.batch,
-               Some(state),
-               Conversions.Present(row.failure is not 0, (Code: row.failure, Reason: Native.Text(row.reason))));
 }

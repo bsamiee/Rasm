@@ -21,8 +21,6 @@ public enum CommandPhase {
     Ended,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record CommandIdentity(Guid Id, Option<string> EnglishName, Option<string> LocalName, Style Style, Option<string> HelpUrl);
 
 public sealed record CommandOutcome(Guid Id, Result Result);
@@ -84,126 +82,6 @@ public sealed record PromptOption(int Index, CommandLineOptionType Kind, Localiz
 public sealed record PromptState(string Text, string Default, Seq<PromptOption> Entries) {
     public Seq<LocalizeStringPair> Options => Entries.Map(static entry => entry.Name);
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class ActiveCommands {
-    private static readonly AsyncSemaphore s_proxyGate = new(1);
-
-    public static IO<Seq<Guid>> Stack { get; } = IO.lift(ReadStack).OnMainThread;
-
-    public static IO<Option<Guid>> Current => Stack.Map(static stack => stack.Last);
-
-    public static IO<Seq<CommandIdentity>> Active { get; } = IO.lift(static () => ReadStack().Map(ReadIdentity).Strict()).OnMainThread;
-
-    public static IO<Option<CommandIdentity>> ActiveCommand => Current.Map(static id => id.Map(ReadIdentity)).OnMainThread;
-
-    public static IO<Option<Guid>> Lookup(string name, bool english = true)
-        => IO.lift(() => Conversions.Present(Command.LookupCommandId(name, english))).OnMainThread;
-
-    public static IO<bool> Exists(string name) => IO.lift(() => Command.IsCommand(name)).OnMainThread;
-
-    public static IO<Option<CommandIdentity>> Describe(Guid id)
-        => IO.lift(() => Conversions.Present(id).Bind(valid => Conversions.Present(Command.LookupCommandName(valid, englishName: true))
-            .Map(english => ReadIdentity(valid, Some(english))))).OnMainThread;
-
-    public static IO<Option<CommandOutcome>> Last { get; } =
-        IO.lift(static () => Conversions.Present(Command.LastCommandId).Map(static id => new CommandOutcome(id, Command.LastCommandResult))).OnMainThread;
-
-    public static IO<string> Prompt { get; } = IO.lift(static () => RhinoApp.CommandPrompt).OnMainThread;
-
-    public static Condition<Option<RhinoDoc>> IsCurrent(CommandDefinition command)
-        => new(document => IO.lift(() => (
-            HasDocument: document.ForAll(doc => !doc.IsClosing && doc.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber),
-            Id: Command.LookupCommandId(command.EnglishName, searchForEnglishName: true)))
-            .Bind(target => Current.Map(current => target.HasDocument && target.Id != Guid.Empty && current == Some(target.Id))).OnMainThread) {
-            Changed = static _ => Changed.Signal(),
-            Menus = true,
-        };
-
-    private static HostEvent<(CommandPhase Phase, CommandEventArgs Args)> Callbacks { get; } =
-        HostEvent.Of<CommandEventArgs>(static handler => Command.BeginCommand += handler, static handler => Command.BeginCommand -= handler)
-            .Choose(static args => Some((Phase: CommandPhase.Begun, Args: args)))
-        + HostEvent.Of<CommandEventArgs>(static handler => Command.EndCommand += handler, static handler => Command.EndCommand -= handler)
-            .Choose(static args => Some((Phase: CommandPhase.Ended, Args: args)));
-
-    public static DocumentEvent<CommandNotice> Events { get; } = Callbacks.Choose(static call => Some(ReadNotice(call.Phase, call.Args)))
-        .Documented(static notice => Conversions.Present(notice.DocumentSerial));
-
-    public static HostEvent<Seq<Guid>> Changed { get; } = Callbacks.Signal().PerTurn().Choose(static _ => Some(ReadStack()));
-
-    internal static IO<Unit> Track(Seq<Command> commands) {
-        FrozenDictionary<Guid, SelectionHost> selectors = commands.OfType<SelectionHost>().ToFrozenDictionary(static command => command.Id);
-        return selectors.Count is 0 ? unitIO : Callbacks.Subscribe(call =>
-            Optional(selectors.GetValueOrDefault(call.Args.CommandId)).Iter(host => host.FrameChanged(call.Phase))).Scoped();
-    }
-
-    public static HostEvent<PromptState> Prompted { get; } =
-        HostEvent.Of<CommandPromptChangedEventArgs>(static handler => RhinoApp.CommandPromptChanged += handler, static handler => RhinoApp.CommandPromptChanged -= handler)
-            .Choose(static args => Some(new PromptState(args.Prompt, args.PromptDefault, Conversions.Rows(args.Options).Map(PromptOption.Read).Strict())));
-
-    public static IO<Seq<MostRecentCommandDescription>> Recent { get; } =
-        IO.lift(static () => Conversions.Rows(Command.GetMostRecentCommands()).Strict()).OnMainThread;
-
-    public static IO<Seq<RecentCommand>> RecentCommands { get; } = Recent.Map(static rows => rows.Map(static entry => new RecentCommand(entry.DisplayString, entry.Macro)).Strict());
-
-    public static IO<Seq<string>> Names(bool english, bool loadedOnly)
-        => IO.lift(() => Conversions.Rows(Command.GetCommandNames(english, loadedOnly)).Strict()).OnMainThread;
-
-    public static IO<Style> StyleOf(Guid command) => IO.lift(() => Command.GetCommandStyle(command)).OnMainThread;
-
-    public static IO<Result> Execute(RhinoDoc doc, string commandName, bool scripted = false) => CommandInvocation.Execute(doc, commandName, scripted);
-
-    public static IO<Unit> RunProxyCommand(RhinoDoc doc, IO<Unit> body)
-        => IO.lift(Command.InCommand).Bind(running => running ? body : Proxied(doc, body)).OnMainThread;
-
-    private static IO<Unit> Proxied(RhinoDoc doc, IO<Unit> body)
-        => Scopes.Acquired(IO.liftAsync(static environment => s_proxyGate.EnterAsync(environment.Token)))
-            .Bind(_ => IO.lift(Command.InCommand).Bind(running => running ? body : ExecuteProxy(doc, body)).OnMainThread)
-            .Bracket();
-
-    private static IO<Unit> ExecuteProxy(RhinoDoc doc, IO<Unit> body)
-        => CommandInvocation.OpenDocument(doc).Bind(open => IO.lift(Fin<Unit> (EnvIO environment) => {
-            Fin<Unit> answer = Fault.Of(RhinoReason.Unfinished, open.RuntimeSerialNumber);
-            return CommandInvocation.Guarded(() => {
-                Command.RunProxyCommand((_, _, _) => {
-                    answer = Session.Run(body.Scoped(Some(environment)));
-                    return answer.ToResult().IfFail(Result.Failure);
-                }, open, data: null);
-                return answer;
-            }, open.RuntimeSerialNumber).Bind(static result => result);
-        }));
-
-    private static Seq<Guid> ReadStack() => Conversions.Rows(Command.GetCommandStack()).Strict();
-
-    private static CommandIdentity ReadIdentity(Guid id) => ReadIdentity(id, Conversions.Present(Command.LookupCommandName(id, englishName: true)));
-
-    private static CommandIdentity ReadIdentity(Guid id, Option<string> english)
-        => new(
-            id,
-            english,
-            Conversions.Present(Command.LookupCommandName(id, englishName: false)),
-            Command.GetCommandStyle(id),
-            Conversions.Present(Command.GetCommandContextHelpUrl(id)));
-
-    private static CommandNotice ReadNotice(CommandPhase phase, CommandEventArgs args)
-        => new(
-            phase,
-            args.CommandId,
-            args.DocumentRuntimeSerialNumber,
-            args.CommandEnglishName,
-            args.CommandLocalName,
-            Conversions.Present(args.CommandHelpURL),
-            Conversions.Present(args.CommandPluginName),
-            args.CommandIsHiddenFromUser,
-            phase switch {
-                CommandPhase.Begun => None,
-                CommandPhase.Ended => Some(args.CommandResult),
-            },
-            ReadStack());
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public abstract class DocumentHost(CommandDefinition definition) : Command {
     internal CommandBody Body { get; } = new(definition);
@@ -328,8 +206,6 @@ internal sealed class SelectionCommand(CommandDefinition definition) : Selection
 
 internal sealed class TransformationCommand(CommandDefinition definition) : TransformationHost(definition);
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class CommandBody(CommandDefinition definition) {
     private readonly Ref<Option<(HostSession Owner, Guid Id)>> _bound = Ref(Option<(HostSession, Guid)>.None);
 
@@ -398,4 +274,122 @@ internal sealed class CommandBody(CommandDefinition definition) {
         => Owner.Match(
             Some: owner => owner.Run(work, Definition.EnglishName),
             None: () => Session.Run(work, Definition.EnglishName));
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class ActiveCommands {
+    private static readonly AsyncSemaphore s_proxyGate = new(1);
+
+    public static IO<Seq<Guid>> Stack { get; } = IO.lift(ReadStack).OnMainThread;
+
+    public static IO<Option<Guid>> Current => Stack.Map(static stack => stack.Last);
+
+    public static IO<Seq<CommandIdentity>> Active { get; } = IO.lift(static () => ReadStack().Map(ReadIdentity).Strict()).OnMainThread;
+
+    public static IO<Option<CommandIdentity>> ActiveCommand => Current.Map(static id => id.Map(ReadIdentity)).OnMainThread;
+
+    public static IO<Option<Guid>> Lookup(string name, bool english = true)
+        => IO.lift(() => Conversions.Present(Command.LookupCommandId(name, english))).OnMainThread;
+
+    public static IO<bool> Exists(string name) => IO.lift(() => Command.IsCommand(name)).OnMainThread;
+
+    public static IO<Option<CommandIdentity>> Describe(Guid id)
+        => IO.lift(() => Conversions.Present(id).Bind(valid => Conversions.Present(Command.LookupCommandName(valid, englishName: true))
+            .Map(english => ReadIdentity(valid, Some(english))))).OnMainThread;
+
+    public static IO<Option<CommandOutcome>> Last { get; } =
+        IO.lift(static () => Conversions.Present(Command.LastCommandId).Map(static id => new CommandOutcome(id, Command.LastCommandResult))).OnMainThread;
+
+    public static IO<string> Prompt { get; } = IO.lift(static () => RhinoApp.CommandPrompt).OnMainThread;
+
+    public static Condition<Option<RhinoDoc>> IsCurrent(CommandDefinition command)
+        => new(document => IO.lift(() => (
+            HasDocument: document.ForAll(doc => !doc.IsClosing && doc.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber),
+            Id: Command.LookupCommandId(command.EnglishName, searchForEnglishName: true)))
+            .Bind(target => Current.Map(current => target.HasDocument && target.Id != Guid.Empty && current == Some(target.Id))).OnMainThread) {
+            Changed = static _ => Changed.Signal(),
+            Menus = true,
+        };
+
+    private static HostEvent<(CommandPhase Phase, CommandEventArgs Args)> Callbacks { get; } =
+        HostEvent.Of<CommandEventArgs>(static handler => Command.BeginCommand += handler, static handler => Command.BeginCommand -= handler)
+            .Choose(static args => Some((Phase: CommandPhase.Begun, Args: args)))
+        + HostEvent.Of<CommandEventArgs>(static handler => Command.EndCommand += handler, static handler => Command.EndCommand -= handler)
+            .Choose(static args => Some((Phase: CommandPhase.Ended, Args: args)));
+
+    public static DocumentEvent<CommandNotice> Events { get; } = Callbacks.Choose(static call => Some(ReadNotice(call.Phase, call.Args)))
+        .Documented(static notice => Conversions.Present(notice.DocumentSerial));
+
+    public static HostEvent<Seq<Guid>> Changed { get; } = Callbacks.Signal().PerTurn().Choose(static _ => Some(ReadStack()));
+
+    internal static IO<Unit> Track(Seq<Command> commands) {
+        FrozenDictionary<Guid, SelectionHost> selectors = commands.OfType<SelectionHost>().ToFrozenDictionary(static command => command.Id);
+        return selectors.Count is 0 ? unitIO : Callbacks.Subscribe(call =>
+            Optional(selectors.GetValueOrDefault(call.Args.CommandId)).Iter(host => host.FrameChanged(call.Phase))).Scoped();
+    }
+
+    public static HostEvent<PromptState> Prompted { get; } =
+        HostEvent.Of<CommandPromptChangedEventArgs>(static handler => RhinoApp.CommandPromptChanged += handler, static handler => RhinoApp.CommandPromptChanged -= handler)
+            .Choose(static args => Some(new PromptState(args.Prompt, args.PromptDefault, Conversions.Rows(args.Options).Map(PromptOption.Read).Strict())));
+
+    public static IO<Seq<MostRecentCommandDescription>> Recent { get; } =
+        IO.lift(static () => Conversions.Rows(Command.GetMostRecentCommands()).Strict()).OnMainThread;
+
+    public static IO<Seq<RecentCommand>> RecentCommands { get; } = Recent.Map(static rows => rows.Map(static entry => new RecentCommand(entry.DisplayString, entry.Macro)).Strict());
+
+    public static IO<Seq<string>> Names(bool english, bool loadedOnly)
+        => IO.lift(() => Conversions.Rows(Command.GetCommandNames(english, loadedOnly)).Strict()).OnMainThread;
+
+    public static IO<Style> StyleOf(Guid command) => IO.lift(() => Command.GetCommandStyle(command)).OnMainThread;
+
+    public static IO<Result> Execute(RhinoDoc doc, string commandName, bool scripted = false) => CommandInvocation.Execute(doc, commandName, scripted);
+
+    public static IO<Unit> RunProxyCommand(RhinoDoc doc, IO<Unit> body)
+        => IO.lift(Command.InCommand).Bind(running => running ? body : Proxied(doc, body)).OnMainThread;
+
+    private static IO<Unit> Proxied(RhinoDoc doc, IO<Unit> body)
+        => Scopes.Acquired(IO.liftAsync(static environment => s_proxyGate.EnterAsync(environment.Token)))
+            .Bind(_ => IO.lift(Command.InCommand).Bind(running => running ? body : ExecuteProxy(doc, body)).OnMainThread)
+            .Bracket();
+
+    private static IO<Unit> ExecuteProxy(RhinoDoc doc, IO<Unit> body)
+        => CommandInvocation.OpenDocument(doc).Bind(open => IO.lift(Fin<Unit> (EnvIO environment) => {
+            Fin<Unit> answer = Fault.Of(RhinoReason.Unfinished, open.RuntimeSerialNumber);
+            return CommandInvocation.Guarded(() => {
+                Command.RunProxyCommand((_, _, _) => {
+                    answer = Session.Run(body.Scoped(Some(environment)));
+                    return answer.ToResult().IfFail(Result.Failure);
+                }, open, data: null);
+                return answer;
+            }, open.RuntimeSerialNumber).Bind(static result => result);
+        }));
+
+    private static Seq<Guid> ReadStack() => Conversions.Rows(Command.GetCommandStack()).Strict();
+
+    private static CommandIdentity ReadIdentity(Guid id) => ReadIdentity(id, Conversions.Present(Command.LookupCommandName(id, englishName: true)));
+
+    private static CommandIdentity ReadIdentity(Guid id, Option<string> english)
+        => new(
+            id,
+            english,
+            Conversions.Present(Command.LookupCommandName(id, englishName: false)),
+            Command.GetCommandStyle(id),
+            Conversions.Present(Command.GetCommandContextHelpUrl(id)));
+
+    private static CommandNotice ReadNotice(CommandPhase phase, CommandEventArgs args)
+        => new(
+            phase,
+            args.CommandId,
+            args.DocumentRuntimeSerialNumber,
+            args.CommandEnglishName,
+            args.CommandLocalName,
+            Conversions.Present(args.CommandHelpURL),
+            Conversions.Present(args.CommandPluginName),
+            args.CommandIsHiddenFromUser,
+            phase switch {
+                CommandPhase.Begun => None,
+                CommandPhase.Ended => Some(args.CommandResult),
+            },
+            ReadStack());
 }

@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Rasm.Geometry.Tests.Fields;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ScalarFieldTests {
 
@@ -35,7 +35,7 @@ public sealed class ScalarFieldTests {
         Assert.Equal(3d, plane.Distance(new(double.MaxValue, 5d, 0d)));
     }
 
-    // --- [UNIONS]
+    // --- [COMBINATIONS]
 
     [Fact]
     public void AUnionFindsTheDeepestContainingSolidEvenWithAnUnboundedOperand()
@@ -64,8 +64,6 @@ public sealed class ScalarFieldTests {
 
         Assert.Equal(nearest, Assert.Single(sampled));
     }
-
-    // --- [DIFFERENCES]
 
     [Fact]
     public void AConcentricCavityLeavesTheCuttersInteriorOutsideTheBody()

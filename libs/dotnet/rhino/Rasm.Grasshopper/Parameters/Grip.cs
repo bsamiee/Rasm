@@ -15,7 +15,13 @@ using Rhino;
 
 namespace Rasm.Grasshopper.Parameters;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal interface IGripDrag {
+    public bool Current { get; }
+
+    public IO<bool> Edit(RhinoDoc model, Guid viewport);
+}
 
 public sealed record GripPoint<TPart>(TPart Part, Point3d Point) where TPart : notnull {
     public PointKind Kind { get; init; } = PointKind.Active;
@@ -117,14 +123,6 @@ internal readonly record struct GripMatch<T>(Point3d Point, double Depth, double
            let distance = ray.PixelDistance(valid, ray.Ray.PointAt(depth))
            where distance is >= 0d and < double.PositiveInfinity && distance <= radius
            select new GripMatch<T>(valid, depth, distance, kind);
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-internal interface IGripDrag {
-    public bool Current { get; }
-
-    public IO<bool> Edit(RhinoDoc model, Guid viewport);
 }
 
 internal sealed class GripDrag<T>(

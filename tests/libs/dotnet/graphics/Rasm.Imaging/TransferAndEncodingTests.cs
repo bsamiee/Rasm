@@ -9,8 +9,13 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Collection<ImageProbeGroup>]
 public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
+
+    // --- [TRANSFERS]
+
     [Fact]
     public void StoredHdrTransfersKeepEveryLevelOfTheirDisplay() {
         DynamicRange display = new(203.5d, 4000d, 0.005d, 0.5d);
@@ -40,6 +45,23 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
     public void TransferReaderDistinguishesUnknownMalformedAndUnusableValues(string token, ImagingReason reason) => Expect.FailedReason(Transfer.Read(token), reason);
 
     [Fact]
+    public void SameGamutHdrConversionScalesLinearLightBetweenDifferentWhites() {
+        ColorEncoding source = new(Gamut.Rec2020, Transfer.Pq.Of(new DynamicRange(100d, 1000d, 0d)).ThrowIfFail());
+        ColorEncoding target = new(Gamut.Rec2020, Transfer.Pq.Of(new DynamicRange(200d, 1000d, 0d)).ThrowIfFail());
+
+        Seq<ColorTransform> steps = source.To(target).Steps;
+        ColorTransform.Affine scale = Assert.Single(steps.OfType<ColorTransform.Affine>());
+
+        Assert.Equal(new Vector3(0.125f, 0.5f, 2f), Vector3.Transform(new Vector3(0.25f, 1f, 4f), scale.Matrix));
+        Assert.Collection(steps,
+            static step => Assert.True(Assert.IsType<ColorTransform.Transfer>(step).Inverted),
+            static step => Assert.IsType<ColorTransform.Affine>(step),
+            static step => Assert.False(Assert.IsType<ColorTransform.Transfer>(step).Inverted));
+    }
+
+    // --- [CICP]
+
+    [Fact]
     public void CicpCarriesPqAnd2020PrimariesWithoutARgbMatrix() {
         ColorEncoding encoding = ColorEncoding.Of(new CicpProfile {
             ColorPrimaries = CicpColorPrimaries.ItuRBt2020_2,
@@ -59,6 +81,8 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
             MatrixCoefficients = CicpMatrixCoefficients.ItuRBt709_6,
             FullRange = true,
         }), ImagingReason.Unsupported);
+
+    // --- [ICC]
 
     public static TheoryData<ColorEncoding, int, int, int, int> ProfileColors { get; } = new() {
         { new(Gamut.StandardRgb, Transfer.Gamma.Srgb), 128, 32, 128, 224 },
@@ -111,20 +135,5 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
         Transfer.Gamma gamma = Transfer.Gamma.Of(exponent, offset).ThrowIfFail();
 
         Assert.True(new ColorEncoding(Gamut.StandardRgb, gamma).Icc().IsNone);
-    }
-
-    [Fact]
-    public void SameGamutHdrConversionScalesLinearLightBetweenDifferentWhites() {
-        ColorEncoding source = new(Gamut.Rec2020, Transfer.Pq.Of(new DynamicRange(100d, 1000d, 0d)).ThrowIfFail());
-        ColorEncoding target = new(Gamut.Rec2020, Transfer.Pq.Of(new DynamicRange(200d, 1000d, 0d)).ThrowIfFail());
-
-        Seq<ColorTransform> steps = source.To(target).Steps;
-        ColorTransform.Affine scale = Assert.Single(steps.OfType<ColorTransform.Affine>());
-
-        Assert.Equal(new Vector3(0.125f, 0.5f, 2f), Vector3.Transform(new Vector3(0.25f, 1f, 4f), scale.Matrix));
-        Assert.Collection(steps,
-            static step => Assert.True(Assert.IsType<ColorTransform.Transfer>(step).Inverted),
-            static step => Assert.IsType<ColorTransform.Affine>(step),
-            static step => Assert.False(Assert.IsType<ColorTransform.Transfer>(step).Inverted));
     }
 }

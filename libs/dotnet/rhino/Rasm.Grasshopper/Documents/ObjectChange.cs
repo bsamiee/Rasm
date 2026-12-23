@@ -15,14 +15,12 @@ using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.Grasshopper.Documents;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 [Flags]
 public enum IsolatedWires { None = 0, Pins = 1, Inputs = 1 << 1, Outputs = 1 << 2 }
 
 public closed record ObjectChange {
-    private const IsolatedWires AllIsolated = IsolatedWires.Pins | IsolatedWires.Inputs | IsolatedWires.Outputs;
-
-    public DocumentEdit.Change At(IDocumentObject owner) => new(new ObjectQuery.Ids(owner.InstanceId), this);
-
     public sealed record Removed : ObjectChange {
         public Seq<WireEnds> Wires { get; init; }
     }
@@ -66,11 +64,11 @@ public closed record ObjectChange {
     }
 
     public sealed record Set : ObjectChange {
-        internal Set(Fin<(Type Owner, PropertyInfo Property, Action<IDocumentObject> Assign)> binding) => Binding = binding;
-
         internal Fin<(Type Owner, PropertyInfo Property, Action<IDocumentObject> Assign)> Binding { get; }
         public Effects Response { get; init; } = Effects.ExpireSolution;
         public bool AutoExtend { get; init; } = true;
+
+        internal Set(Fin<(Type Owner, PropertyInfo Property, Action<IDocumentObject> Assign)> binding) => Binding = binding;
     }
 
     public sealed record Grouped(string Name, Option<OpenColor.Family> Colour) : ObjectChange;
@@ -78,6 +76,10 @@ public closed record ObjectChange {
     public sealed record Clustered : ObjectChange;
 
     public sealed record Chained : ObjectChange;
+
+    private const IsolatedWires AllIsolated = IsolatedWires.Pins | IsolatedWires.Inputs | IsolatedWires.Outputs;
+
+    public DocumentEdit.Change At(IDocumentObject owner) => new(new ObjectQuery.Ids(owner.InstanceId), this);
 
     public static Set Setting<TObject, T>(Expression<Func<TObject, T>> property, T value) where TObject : IDocumentObject
         => new(property.Body is MemberExpression { Expression: ParameterExpression receiver, Member: PropertyInfo { CanRead: true, CanWrite: true } member }
@@ -190,13 +192,13 @@ public closed record ObjectChange {
 
 [GrasshopperIO.IoId("4f0c5d63-9b1e-4f43-8d0e-2a7c6b5e91d4")]
 internal sealed class GestureAction : ObjectAction {
-    internal GestureAction(ObjectAction inner, Guid gesture) : base(inner.Id, inner.Response) => (Inner, Gesture) = (inner, gesture);
-
-    public GestureAction(GrasshopperIO.IReader reader) : base(reader) => (Inner, Gesture) = (reader.Storable<ObjectAction>(nameof(Inner)), reader.Guid128(nameof(Gesture)));
-
     private ObjectAction Inner { get; }
 
     private Guid Gesture { get; }
+
+    internal GestureAction(ObjectAction inner, Guid gesture) : base(inner.Id, inner.Response) => (Inner, Gesture) = (inner, gesture);
+
+    public GestureAction(GrasshopperIO.IReader reader) : base(reader) => (Inner, Gesture) = (reader.Storable<ObjectAction>(nameof(Inner)), reader.Guid128(nameof(Gesture)));
 
     public override void Store(GrasshopperIO.IWriter writer) {
         base.Store(writer);

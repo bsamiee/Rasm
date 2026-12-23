@@ -6,6 +6,8 @@ using UnitsNet;
 
 namespace Rasm.Imaging.Effects.Warping;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public closed record MapDisplacement : IEffect<MapDisplacement> {
     public sealed record Displaced(MapReading Reading) : MapDisplacement {
         public Option<string> Source { get; init; }

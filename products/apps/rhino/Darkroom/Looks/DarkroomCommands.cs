@@ -17,7 +17,7 @@ using Rhino;
 
 namespace Darkroom.Looks;
 
-// --- [COMMANDS] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class DarkroomCommands {
     public static Seq<CommandDefinition> All { get; }

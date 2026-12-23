@@ -8,7 +8,7 @@ using Rasm.Skia.Typography;
 
 namespace Rasm.Skia.Editing.Properties;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record Property<TState>(Key Key, string Name) where TState : notnull {
     internal static readonly ConditionalWeakTable<StateShape, ConcurrentDictionary<Key, Lazy<Property<TState>>>> s_walked = [];
@@ -221,8 +221,6 @@ public static class Property {
         Key.Path flattened = new(path);
         return flattened.Segments is [var only] ? only : flattened;
     }
-
-    // --- [LINKS]
 
     private sealed record Link<TState, TOwner>(
         Func<TState, Option<TOwner>> Read, Option<Func<TState, TOwner, Fin<TState>>> Write, StateShape Shape, Key Key, Seq<Key> Rest)

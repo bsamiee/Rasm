@@ -4,7 +4,7 @@ using Rasm.RhinoCommon.Documents.Units;
 
 namespace Rasm.RhinoCommon.Modeling.Deformation;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record AlignedShapes(params Seq<GeometryBase> Values) : Shapes<GeometryBase>(Values) {
     public int Moved { get; init; }

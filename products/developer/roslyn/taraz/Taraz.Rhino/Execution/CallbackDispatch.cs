@@ -7,7 +7,7 @@ using Taraz.Rhino.Documents.Lifetimes;
 
 namespace Taraz.Rhino.Execution;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class CallbackDispatch(CompilationStart host, RhinoCommonSymbols rhino) {
     private readonly ConcurrentDictionary<IParameterSymbol, bool> _dispatch = new(DeclarationComparer.s_shared);

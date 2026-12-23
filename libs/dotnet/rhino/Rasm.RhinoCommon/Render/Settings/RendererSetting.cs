@@ -9,7 +9,7 @@ using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Settings;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public record RendererSetting<T>(IO<SettingsNode> Owner, [CallerMemberName] string Name = "") where T : notnull {
     public Option<string> ApplicationName { get; init; }
@@ -43,9 +43,6 @@ public record RendererDocumentSetting<TStored, T>(IO<SettingsNode> Owner, Func<T
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class CyclesSettings {
-
-    // --- [NODES]
-
     public static IO<Guid> PlugInId => Installed("Rhino Render");
 
     public static IO<SettingsNode> Node => Installed("RhinoCycles").Map(static id => new SettingsNode(new SettingsRoot.PlugInNode(id)));

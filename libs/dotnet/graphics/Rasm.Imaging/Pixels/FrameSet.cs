@@ -2,14 +2,19 @@ using Rasm.Imaging.Color;
 
 namespace Rasm.Imaging.Pixels;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed class FrameSet : IDisposable {
     private Map<PlaneRole, ImageBuffer> _planes;
     private readonly Lock _gate = new();
 
+    public PixelExtent Extent { get; }
+    public ColorMetadata Color { get; }
+    public ulong Revision { get; }
+
     private FrameSet(PixelExtent extent, Map<PlaneRole, ImageBuffer> planes, ColorMetadata color, ulong revision)
         => (Extent, _planes, Color, Revision) = (extent, planes, color, revision);
 
-    public PixelExtent Extent { get; }
     public Map<PlaneRole, ImageBuffer> Planes {
         get {
             lock (_gate) {
@@ -18,8 +23,7 @@ public sealed class FrameSet : IDisposable {
             }
         }
     }
-    public ColorMetadata Color { get; }
-    public ulong Revision { get; }
+
     public bool IsDisposed {
         get {
             lock (_gate)
@@ -63,6 +67,8 @@ public sealed class FrameSet : IDisposable {
         }
     }
 
+    private static void Release(Map<PlaneRole, ImageBuffer> planes) => toSeq(planes.Values).Iter(static plane => plane.Dispose());
+
     public void Dispose() {
         lock (_gate) {
             Map<PlaneRole, ImageBuffer> planes = _planes;
@@ -70,6 +76,4 @@ public sealed class FrameSet : IDisposable {
             Release(planes);
         }
     }
-
-    private static void Release(Map<PlaneRole, ImageBuffer> planes) => toSeq(planes.Values).Iter(static plane => plane.Dispose());
 }

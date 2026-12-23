@@ -21,8 +21,6 @@ public enum RecentPeriod {
     Older,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record RecentDocumentRecord(string Path, DateTime Timestamp, RecentFiles.State State);
 
 public sealed record RecentPeriodGroup(RecentPeriod Period, Seq<RecentFiles.File> Files);
@@ -100,8 +98,6 @@ public static class RecentDocuments {
                 .Map(static group => new RecentPeriodGroup(group.Key, toSeq(group).Strict())).Strict();
         });
 
-    // --- [MUTATIONS]
-
     public static IO<Unit> Add(FilePath path, RecentFiles.State state = RecentFiles.State.Unchanged)
         => IO.lift(() => Fault.Unless(path.To().AsSpan().IndexOfAny(',', '\r', '\n') < 0, RhinoReason.Invalid, path)
             .Map(_ => fun(() => RecentFiles.AddFile(path.To(), state))()));
@@ -109,4 +105,3 @@ public static class RecentDocuments {
     public static IO<int> Purge(FilePath path)
         => IO.lift(() => RecentFiles.GetFiles().Count(entry => StringComparer.OrdinalIgnoreCase.Equals(entry.Path, path.To()) && RecentFiles.PurgeFile(entry.Path)));
 }
-

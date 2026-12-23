@@ -4,7 +4,7 @@ using Rasm.RhinoCommon.Modeling.Analysis;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks.Analysis;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Analysis")]
 public class TopologyGraphBenchmarks {

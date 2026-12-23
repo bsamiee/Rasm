@@ -13,11 +13,9 @@ using Rasm.Skia.Editing.Quantities;
 
 namespace Arches.Viewport.Controls;
 
-// --- [PROJECTIONS] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ArchGuides {
-    // --- [RAILS]
-
     public static (Ray3d Ray, double Factor) CrownRay(Arch arch)
         => (new Ray3d(arch.Facing.Origin, arch.Span.Frame.YAxis), arch.Shape.Profile.Foiled ? arch.Shape.Profile.Rise / double.Abs(arch.Shape.Rise) : 1d);
 

@@ -6,7 +6,7 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Rhino.Hosting;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class HostRegistrationRule() : CompilationStartAnalyzer(Descriptors.ConstructedPlugIn, Descriptors.UnusableRegistration) {

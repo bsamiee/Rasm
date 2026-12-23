@@ -13,9 +13,6 @@ namespace Rasm.RhinoCommon.Documents.Tests.Annotation;
 
 [Collection(typeof(PythonEngine))]
 public sealed class TextFieldsTests(Fixtures fixtures) {
-
-    // --- [EVALUATION_ORDER]
-
     [Fact]
     public Task LiteralRunsKeepTheirPositionsAmongPresentAndMissingFields() {
         const string Revision = "rév \"A\"";
@@ -37,8 +34,6 @@ public sealed class TextFieldsTests(Fixtures fixtures) {
             Assert.Equal(toSeq(order).Map(static row => row.Value), values);
         });
     }
-
-    // --- [ESCAPING]
 
     [Fact]
     public async Task RenderingALiteralFieldExpressionNeverSubstitutesDocumentText() {

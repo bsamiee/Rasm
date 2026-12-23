@@ -5,7 +5,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Grasshopper;
 
-// --- [OPERATIONS] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class GrasshopperCodecs {
     public static GrasshopperCodec<bool> Boolean { get; } = Json<bool>(static _ => true, RhinoReason.Invalid);

@@ -12,7 +12,7 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Viewport.Output;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PrinterMargins(UnitsNet.Length Left, UnitsNet.Length Top, UnitsNet.Length Right, UnitsNet.Length Bottom);
 
@@ -29,9 +29,6 @@ public sealed record PageTile(ViewCaptureSettings Page, Rectangle Area) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Printers {
-
-    // --- [PRINTERS]
-
     public static IO<Seq<string>> Names => IO.lift(static () => Conversions.Rows(HostUtils.GetPrinterNames()));
 
     public static IO<Seq<PrinterForm>> Forms(string printer)
@@ -52,8 +49,6 @@ public static class Printers {
         });
 
     private static UnitsNet.Length Millimeters(double value) => UnitsNet.Length.FromMillimeters(Quantities.Exact(value));
-
-    // --- [CUSTOM_PAGES]
 
     public static IO<T> WithCustomPages<T>(Seq<PrintedPageDefinition> pages, IO<T> write)
         => pages.IsEmpty ? write : Scopes.Acquired(

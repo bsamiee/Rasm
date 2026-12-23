@@ -10,9 +10,18 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Collection<ImageProbeGroup>]
 public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
     private static readonly PixelContent.Colors s_linear = new(AlphaConvention.Straight, new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()));
+
+    private static void AssertChannel(ExrChannelReport actual, string dtype, double[] expected) {
+        Assert.Equal(dtype, actual.Dtype);
+        Assert.Equal(expected, actual.Values);
+    }
+
+    // --- [SAMPLES]
 
     [Theory]
     [InlineData(false)]
@@ -122,49 +131,25 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
         Assert.Equal(samples.Select(static sample => (double)sample.W), part.Channels["A"].Values);
     }
 
-    [Theory]
-    [InlineData(345, -20700f)]
-    [InlineData(-210, 12600f)]
-    public async Task ExrStoresCaptureMetadataInTheFileHeader(int offsetMinutes, float secondsToUtc) {
-        DateTimeOffset captured = new(2031, 1, 2, 0, 15, 5, TimeSpan.FromMinutes(offsetMinutes));
-        FileMetadata written = FileMetadata.Empty with { Software = Some("Studio"), Created = Some(captured), Density = Some(143.5d), Fields = Map(("scene", "studio")) };
-        PixelFrame frame = PixelFrame.Row([Vector4.One], s_linear).ThrowIfFail();
-        string path = await fixtures.PathAsync("capture.exr");
-        CancellationToken cancellation = TestContext.Current.CancellationToken;
+    [Fact]
+    public async Task IntegerExrIsRefusedBeforeAnyBytesLeaveTheWriter() {
+        PixelFrame frame = PixelFrame.Row([new(2f, 0.5f, -0.25f, 1f)], s_linear).ThrowIfFail();
+        await using MemoryStream sink = new();
 
-        await using (FileStream stream = File.Create(path))
-            await new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.Float16, ExrCompression.Zip, Multipart: false)
-                .Write(written, stream).RunAsync(cancellation);
-
-        ExrPartReport part = Assert.Single((await probe.ReadExrAsync(path, cancellation)).Parts);
-        Assert.Equal("2031:01:02 00:15:05", part.Attributes["capDate"].GetString());
-        Assert.Equal(secondsToUtc, part.Attributes["utcOffset"].GetSingle());
-        Assert.Equal(143.5f, part.Attributes["xDensity"].GetSingle());
-        Assert.Equal("Studio", part.Attributes["Software"].GetString());
-        Assert.Equal("studio", part.Attributes["scene"].GetString());
+        _ = await Expect.FailReasonAsync(new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.UInt16, ExrCompression.Zip, Multipart: false)
+            .Write(FileMetadata.Empty, sink), ImagingReason.Unsupported);
+        Assert.Equal(0L, sink.Length);
     }
 
     [Fact]
-    public async Task ExrMetadataReopensAsTheMetadataItWasWrittenWith() {
-        FileMetadata written = FileMetadata.Empty with {
-            Software = Some("Studio"),
-            Created = Some(new DateTimeOffset(2031, 1, 2, 0, 15, 5, TimeSpan.FromMinutes(-210))),
-            Density = Some(143.5d),
-            Fields = Map(("scene", "studio"), ("view", "Courtyard")),
-        };
-        PixelFrame frame = PixelFrame.Row([Vector4.One], s_linear).ThrowIfFail();
-        string path = await fixtures.PathAsync("described.exr");
-        CancellationToken cancellation = TestContext.Current.CancellationToken;
+    public async Task EmptyExrIsRefusedAsHavingNoSamples() {
+        await using MemoryStream sink = new();
 
-        await using (FileStream stream = File.Create(path))
-            await new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.Float16, ExrCompression.Zip, Multipart: false).Write(written, stream).RunAsync(cancellation);
-
-        FileMetadata read = await ImageFile.Metadata(path).RunAsync(cancellation);
-        Assert.Equal(written.Software, read.Software);
-        Assert.Equal(written.Created.Map(static created => (created.DateTime, created.Offset)), read.Created.Map(static created => (created.DateTime, created.Offset)));
-        Assert.Equal(written.Density, read.Density);
-        Assert.Equal(written.Fields, read.Fields);
+        _ = await Expect.FailReasonAsync(new ImageFile.Exr([], OutputDepth.Float16, ExrCompression.Zip, Multipart: false)
+            .Write(FileMetadata.Empty, sink), ImagingReason.NoSamples);
     }
+
+    // --- [LAYERS]
 
     [Fact]
     public async Task MultipartExrKeepsSeparateDataWindowsAndAvoidsLossyCompressionForData() {
@@ -259,24 +244,6 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
         Assert.Equal(["ink", "paper"], (await ImageFile.Layers(path).RunAsync(cancellation)).Order(StringComparer.Ordinal), StringComparer.Ordinal);
     }
 
-    [Fact]
-    public async Task IntegerExrIsRefusedBeforeAnyBytesLeaveTheWriter() {
-        PixelFrame frame = PixelFrame.Row([new(2f, 0.5f, -0.25f, 1f)], s_linear).ThrowIfFail();
-        await using MemoryStream sink = new();
-
-        _ = await Expect.FailReasonAsync(new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.UInt16, ExrCompression.Zip, Multipart: false)
-            .Write(FileMetadata.Empty, sink), ImagingReason.Unsupported);
-        Assert.Equal(0L, sink.Length);
-    }
-
-    [Fact]
-    public async Task EmptyExrIsRefusedAsHavingNoSamples() {
-        await using MemoryStream sink = new();
-
-        _ = await Expect.FailReasonAsync(new ImageFile.Exr([], OutputDepth.Float16, ExrCompression.Zip, Multipart: false)
-            .Write(FileMetadata.Empty, sink), ImagingReason.NoSamples);
-    }
-
     [Theory]
     [InlineData(2, 1)]
     [InlineData(3, 0)]
@@ -305,9 +272,50 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
         _ = await Expect.FailReasonAsync(ImageFile.Read(path, "missing"), ImagingReason.NoSamples);
     }
 
-    private static void AssertChannel(ExrChannelReport actual, string dtype, double[] expected) {
-        Assert.Equal(dtype, actual.Dtype);
-        Assert.Equal(expected, actual.Values);
+    // --- [METADATA]
+
+    [Theory]
+    [InlineData(345, -20700f)]
+    [InlineData(-210, 12600f)]
+    public async Task ExrStoresCaptureMetadataInTheFileHeader(int offsetMinutes, float secondsToUtc) {
+        DateTimeOffset captured = new(2031, 1, 2, 0, 15, 5, TimeSpan.FromMinutes(offsetMinutes));
+        FileMetadata written = FileMetadata.Empty with { Software = Some("Studio"), Created = Some(captured), Density = Some(143.5d), Fields = Map(("scene", "studio")) };
+        PixelFrame frame = PixelFrame.Row([Vector4.One], s_linear).ThrowIfFail();
+        string path = await fixtures.PathAsync("capture.exr");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+
+        await using (FileStream stream = File.Create(path))
+            await new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.Float16, ExrCompression.Zip, Multipart: false)
+                .Write(written, stream).RunAsync(cancellation);
+
+        ExrPartReport part = Assert.Single((await probe.ReadExrAsync(path, cancellation)).Parts);
+        Assert.Equal("2031:01:02 00:15:05", part.Attributes["capDate"].GetString());
+        Assert.Equal(secondsToUtc, part.Attributes["utcOffset"].GetSingle());
+        Assert.Equal(143.5f, part.Attributes["xDensity"].GetSingle());
+        Assert.Equal("Studio", part.Attributes["Software"].GetString());
+        Assert.Equal("studio", part.Attributes["scene"].GetString());
+    }
+
+    [Fact]
+    public async Task ExrMetadataReopensAsTheMetadataItWasWrittenWith() {
+        FileMetadata written = FileMetadata.Empty with {
+            Software = Some("Studio"),
+            Created = Some(new DateTimeOffset(2031, 1, 2, 0, 15, 5, TimeSpan.FromMinutes(-210))),
+            Density = Some(143.5d),
+            Fields = Map(("scene", "studio"), ("view", "Courtyard")),
+        };
+        PixelFrame frame = PixelFrame.Row([Vector4.One], s_linear).ThrowIfFail();
+        string path = await fixtures.PathAsync("described.exr");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+
+        await using (FileStream stream = File.Create(path))
+            await new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.Float16, ExrCompression.Zip, Multipart: false).Write(written, stream).RunAsync(cancellation);
+
+        FileMetadata read = await ImageFile.Metadata(path).RunAsync(cancellation);
+        Assert.Equal(written.Software, read.Software);
+        Assert.Equal(written.Created.Map(static created => (created.DateTime, created.Offset)), read.Created.Map(static created => (created.DateTime, created.Offset)));
+        Assert.Equal(written.Density, read.Density);
+        Assert.Equal(written.Fields, read.Fields);
     }
 
     [Theory]

@@ -17,7 +17,7 @@ using Rasm.Traversals;
 
 namespace Rasm.S3.Objects;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtilityConfig config, IAmazonS3 client, bool ownsClient, string namespacePrefix,
     IO<Instant> now) : IDisposable {
@@ -28,22 +28,6 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
     private readonly SemaphoreSlim _download = new(1);
     private readonly ConcurrentDictionary<UploadAttemptKey, MultipartSession> _ownedUploads = new();
     private readonly ConcurrentDictionary<UploadAttemptKey, byte> _activeUploads = new();
-
-    internal bool Has(S3Conditions conditions) => address.Conditions.IfNone(address.Profile switch {
-        S3Profile.Standard => S3Conditions.PutAbsent | S3Conditions.PutMatching | S3Conditions.CopySource | S3Conditions.CopyAbsent | S3Conditions.CopyMatching
-            | S3Conditions.CompleteAbsent | S3Conditions.CompleteMatching | S3Conditions.ReadMatching | S3Conditions.DeleteMatching | S3Conditions.DeleteManyMatching
-            | S3Conditions.CopyPartSource,
-        S3Profile.CloudflareR2 => S3Conditions.PutAbsent | S3Conditions.PutMatching | S3Conditions.CopySource | S3Conditions.CopyAbsent | S3Conditions.CopyMatching
-            | S3Conditions.CompleteAbsent | S3Conditions.CompleteMatching | S3Conditions.ReadMatching,
-        S3Profile.Compatible => S3Conditions.None,
-    }).HasFlag(conditions);
-
-    internal Fin<Unit> StageConditions => Requires(S3Conditions.PutAbsent | S3Conditions.PutMatching | S3Conditions.DeleteMatching | S3Conditions.ReadMatching);
-
-    internal Fin<Unit> Requires(S3Conditions conditions) => Fault.Unless(Has(conditions), StorageReason.Unsupported, (Bucket: Name, Conditions: conditions));
-
-    internal Fin<Page> Listing(Page page)
-        => Fault.Unless(page.After.IsNone || address.OrderedListing, StorageReason.Unsupported, (Bucket: Name, Cursor: page.After)).Map(_ => page);
 
     internal S3Profile Profile => address.Profile;
 
@@ -68,6 +52,24 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
         using IDisposable? owned = ownsClient ? client : null;
     }
 
+    // --- [CAPABILITIES]
+
+    internal bool Has(S3Conditions conditions) => address.Conditions.IfNone(address.Profile switch {
+        S3Profile.Standard => S3Conditions.PutAbsent | S3Conditions.PutMatching | S3Conditions.CopySource | S3Conditions.CopyAbsent | S3Conditions.CopyMatching
+            | S3Conditions.CompleteAbsent | S3Conditions.CompleteMatching | S3Conditions.ReadMatching | S3Conditions.DeleteMatching | S3Conditions.DeleteManyMatching
+            | S3Conditions.CopyPartSource,
+        S3Profile.CloudflareR2 => S3Conditions.PutAbsent | S3Conditions.PutMatching | S3Conditions.CopySource | S3Conditions.CopyAbsent | S3Conditions.CopyMatching
+            | S3Conditions.CompleteAbsent | S3Conditions.CompleteMatching | S3Conditions.ReadMatching,
+        S3Profile.Compatible => S3Conditions.None,
+    }).HasFlag(conditions);
+
+    internal Fin<Unit> StageConditions => Requires(S3Conditions.PutAbsent | S3Conditions.PutMatching | S3Conditions.DeleteMatching | S3Conditions.ReadMatching);
+
+    internal Fin<Unit> Requires(S3Conditions conditions) => Fault.Unless(Has(conditions), StorageReason.Unsupported, (Bucket: Name, Conditions: conditions));
+
+    internal Fin<Page> Listing(Page page)
+        => Fault.Unless(page.After.IsNone || address.OrderedListing, StorageReason.Unsupported, (Bucket: Name, Cursor: page.After)).Map(_ => page);
+
     // --- [NAMESPACE]
 
     internal string StorageKey(string publicKey) => namespacePrefix + publicKey;
@@ -89,7 +91,7 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
     internal Fin<string> ValidKey(string key)
         => Fault.Unless(!string.IsNullOrWhiteSpace(key) && Encoding.UTF8.GetByteCount(StorageKey(key)) <= 1024, StorageReason.Invalid, key).Map(_ => key);
 
-    // --- [OWNED_UPLOADS]
+    // --- [UPLOADS]
 
     internal Option<MultipartSession> FindOwnedUpload(UploadAttemptKey key) => _ownedUploads.TryGetValue(key, out MultipartSession? held) ? Some(held) : None;
 
@@ -100,6 +102,23 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
     internal IO<T> Uploading<T>(UploadAttemptKey key, IO<T> transfer)
         => IO.lift(() => Fault.Unless(_activeUploads.TryAdd(key, default), StorageReason.Contended, key))
             .Using(_ => transfer, held => IO.lift(() => _activeUploads.TryRemove(key, out _)).Map(static _ => unit));
+
+    internal IO<Seq<(string Key, string UploadId, Instant InitiatedAt)>> Uploads(Option<string> prefix)
+        => Pages(prefix.IfNone(Name), pages => pages.ListMultipartUploads(new ListMultipartUploadsRequest {
+            BucketName = Name,
+            Prefix = StoragePrefix(prefix),
+        }).Uploads).Bind(uploads => IO.lift(uploads.Filter(upload => namespacePrefix.Length is 0
+            || !string.Equals(upload.Key, namespacePrefix, StringComparison.Ordinal)).Traverse(upload => upload switch {
+            { Key: { Length: > 0 } key, UploadId: { Length: > 0 } uploadId, Initiated: { } initiated } =>
+                PublicKey(key).Map(publicKey => (publicKey, uploadId, initiated.ToUniversalTime().ToInstant())),
+                _ => Fin.Fail<(string, string, Instant)>(Fault.Of(StorageReason.Unreadable, (upload.Key, upload.UploadId))),
+            }).As()));
+
+    internal IO<Unit> Abort(string key, string uploadId)
+        => Found(Change(uploadId, (s3, token) => s3.AbortMultipartUploadAsync(new AbortMultipartUploadRequest {
+            BucketName = Name, Key = StorageKey(key), UploadId = uploadId,
+        }, token)))
+            .Map(static _ => unit);
 
     // --- [REQUESTS]
 
@@ -189,87 +208,6 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
                     }).ConfigureAwait(false);
                 return toSeq(results);
             }),
-        };
-
-    // --- [FAILURES]
-
-    internal static IO<Option<T>> Found<T>(IO<T> sent) => sent.Map(static held => Some(held)) | @catch(StorageReason.NotFound.IsCauseOf, static _ => IO.pure(Option<T>.None));
-
-    internal IO<T> Answered<T>(object subject, IO<T> effect, Option<StorageReason> refusal = default)
-        => effect.IfFail(error => Failure(subject, error, refusal).Bind(IO.fail<T>));
-
-    private IO<Error> Failure(object subject, Error error, Option<StorageReason> refusal = default)
-        => error.Exception
-            .Bind(thrown => Reason(thrown, refusal.IfNone(StorageReason.PreconditionFailed))
-                .Map(reason => (Reason: reason, Thrown: thrown)))
-            .Match(
-                Some: mapped => (mapped.Reason == StorageReason.Throttled || mapped.Reason == StorageReason.Unavailable
-                        ? RetryAfterHeader(mapped.Thrown)
-                        : Option<RetryConditionHeaderValue>.None)
-                    .Match(
-                        Some: parsed => parsed switch {
-                            { Delta: { } delta } when delta > TimeSpan.Zero
-                                => IO.pure<Error>(mapped.Reason.WithRetryAfter(subject, NodaTime.Duration.FromTimeSpan(delta), inner: error)),
-                            { Date: { } date } => now.Bind(at => Instant.FromDateTimeOffset(date) - at is var span && span > NodaTime.Duration.Zero
-                                ? IO.pure<Error>(mapped.Reason.WithRetryAfter(subject, span, inner: error))
-                                : IO.pure<Error>(Fault.Of(mapped.Reason, subject, inner: error))),
-                            _ => IO.pure<Error>(Fault.Of(mapped.Reason, subject, inner: error)),
-                        },
-                        None: () => IO.pure<Error>(Fault.Of(mapped.Reason, subject, inner: error))),
-                None: () => IO.pure(error));
-
-    internal static ErrorException? Translate(string key, Exception thrown)
-        => Reason(thrown, StorageReason.PreconditionFailed)
-            .Map(reason => Fault.Of(reason, key, inner: Error.New(thrown)).ToErrorException())
-            .ValueUnsafe();
-
-    internal static bool IsHttp412(Error error)
-        => error.CausalChain().Any(static cause =>
-            cause.Exception.Exists(static thrown => thrown is AmazonServiceException { StatusCode: HttpStatusCode.PreconditionFailed }));
-
-    private static Option<RetryConditionHeaderValue> RetryAfterHeader(Exception thrown)
-        => thrown switch {
-            HttpErrorResponseException { Response: { } response } when response.IsHeaderPresent("Retry-After")
-                && RetryConditionHeaderValue.TryParse(response.GetHeaderValue("Retry-After"), out RetryConditionHeaderValue? parsed) => Some(parsed),
-            { InnerException: { } inner } => RetryAfterHeader(inner),
-            _ => None,
-        };
-
-    internal static Option<StorageReason> CodeReason(string? code, StorageReason refusal)
-        => code switch {
-            "RequestTimeout" or "RequestTimeTooSkewed" or "OperationAborted" or "InternalError" or "ServiceUnavailable" => StorageReason.Unavailable,
-            "SlowDown" => StorageReason.Throttled,
-            "BadDigest" or "InvalidDigest" or "XAmzContentSHA256Mismatch" or "InvalidPart" or "InvalidPartOrder" => StorageReason.Corrupt,
-            "NoSuchBucket" => StorageReason.Invalid,
-            "NoSuchKey" or "NoSuchUpload" => StorageReason.NotFound,
-            "ConditionalRequestConflict" or "PreconditionFailed" => refusal,
-            "InvalidObjectState" => StorageReason.PreconditionFailed,
-            "InvalidRange" => StorageReason.RangeNotSatisfiable,
-            "ExpiredToken" or "InvalidToken" or "AccessDenied" => StorageReason.AccessDenied,
-            "NotImplemented" => StorageReason.Unsupported,
-            _ => None,
-        };
-
-    private static Option<StorageReason> Reason(Exception thrown, StorageReason refusal)
-        => thrown switch {
-            OperationCanceledException => None,
-            { InnerException: OperationCanceledException } => None,
-            AmazonUnmarshallingException => StorageReason.Unreadable,
-            AmazonServiceException service => CodeReason(service.ErrorCode, refusal) || service.StatusCode switch {
-                HttpStatusCode.TooManyRequests => StorageReason.Throttled,
-                HttpStatusCode.NotFound => StorageReason.NotFound,
-                HttpStatusCode.PreconditionFailed => refusal,
-                HttpStatusCode.RequestedRangeNotSatisfiable => StorageReason.RangeNotSatisfiable,
-                HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => StorageReason.AccessDenied,
-                HttpStatusCode.NotImplemented => StorageReason.Unsupported,
-                HttpStatusCode.Conflict or >= HttpStatusCode.InternalServerError => StorageReason.Unavailable,
-                _ => StorageReason.Invalid,
-            },
-            FileNotFoundException or DirectoryNotFoundException => StorageReason.NotFound,
-            UnauthorizedAccessException => StorageReason.AccessDenied,
-            AmazonClientException or HttpRequestException or IOException or TimeoutException => StorageReason.Unavailable,
-            { InnerException: { } cause } => Reason(cause, refusal),
-            _ => None,
         };
 
     // --- [OBJECTS]
@@ -443,8 +381,6 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
             };
     }
 
-    // --- [DIGESTS]
-
     internal IO<ObjectMetadata> Digested(ObjectMetadata held, DigestKind kind)
         => held.Digests.ContainsKey(kind)
             ? IO.pure(held)
@@ -455,22 +391,84 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
                 .MapFail(error => StorageReason.Conflict.IsCauseOf(error) ? Fault.Of(StorageReason.Corrupt, held.Blob.Key, inner: error) : error)
                 .Map(digest => held with { Digests = held.Digests.Add(kind, digest) });
 
-    // --- [UPLOADS]
+    // --- [FAULTS]
 
-    internal IO<Seq<(string Key, string UploadId, Instant InitiatedAt)>> Uploads(Option<string> prefix)
-        => Pages(prefix.IfNone(Name), pages => pages.ListMultipartUploads(new ListMultipartUploadsRequest {
-            BucketName = Name,
-            Prefix = StoragePrefix(prefix),
-        }).Uploads).Bind(uploads => IO.lift(uploads.Filter(upload => namespacePrefix.Length is 0
-            || !string.Equals(upload.Key, namespacePrefix, StringComparison.Ordinal)).Traverse(upload => upload switch {
-            { Key: { Length: > 0 } key, UploadId: { Length: > 0 } uploadId, Initiated: { } initiated } =>
-                PublicKey(key).Map(publicKey => (publicKey, uploadId, initiated.ToUniversalTime().ToInstant())),
-                _ => Fin.Fail<(string, string, Instant)>(Fault.Of(StorageReason.Unreadable, (upload.Key, upload.UploadId))),
-            }).As()));
+    internal static IO<Option<T>> Found<T>(IO<T> sent) => sent.Map(static held => Some(held)) | @catch(StorageReason.NotFound.IsCauseOf, static _ => IO.pure(Option<T>.None));
 
-    internal IO<Unit> Abort(string key, string uploadId)
-        => Found(Change(uploadId, (s3, token) => s3.AbortMultipartUploadAsync(new AbortMultipartUploadRequest {
-            BucketName = Name, Key = StorageKey(key), UploadId = uploadId,
-        }, token)))
-            .Map(static _ => unit);
+    internal IO<T> Answered<T>(object subject, IO<T> effect, Option<StorageReason> refusal = default)
+        => effect.IfFail(error => Failure(subject, error, refusal).Bind(IO.fail<T>));
+
+    private IO<Error> Failure(object subject, Error error, Option<StorageReason> refusal = default)
+        => error.Exception
+            .Bind(thrown => Reason(thrown, refusal.IfNone(StorageReason.PreconditionFailed))
+                .Map(reason => (Reason: reason, Thrown: thrown)))
+            .Match(
+                Some: mapped => (mapped.Reason == StorageReason.Throttled || mapped.Reason == StorageReason.Unavailable
+                        ? RetryAfterHeader(mapped.Thrown)
+                        : Option<RetryConditionHeaderValue>.None)
+                    .Match(
+                        Some: parsed => parsed switch {
+                            { Delta: { } delta } when delta > TimeSpan.Zero
+                                => IO.pure<Error>(mapped.Reason.WithRetryAfter(subject, NodaTime.Duration.FromTimeSpan(delta), inner: error)),
+                            { Date: { } date } => now.Bind(at => Instant.FromDateTimeOffset(date) - at is var span && span > NodaTime.Duration.Zero
+                                ? IO.pure<Error>(mapped.Reason.WithRetryAfter(subject, span, inner: error))
+                                : IO.pure<Error>(Fault.Of(mapped.Reason, subject, inner: error))),
+                            _ => IO.pure<Error>(Fault.Of(mapped.Reason, subject, inner: error)),
+                        },
+                        None: () => IO.pure<Error>(Fault.Of(mapped.Reason, subject, inner: error))),
+                None: () => IO.pure(error));
+
+    internal static ErrorException? Translate(string key, Exception thrown)
+        => Reason(thrown, StorageReason.PreconditionFailed)
+            .Map(reason => Fault.Of(reason, key, inner: Error.New(thrown)).ToErrorException())
+            .ValueUnsafe();
+
+    internal static bool IsHttp412(Error error)
+        => error.CausalChain().Any(static cause =>
+            cause.Exception.Exists(static thrown => thrown is AmazonServiceException { StatusCode: HttpStatusCode.PreconditionFailed }));
+
+    private static Option<RetryConditionHeaderValue> RetryAfterHeader(Exception thrown)
+        => thrown switch {
+            HttpErrorResponseException { Response: { } response } when response.IsHeaderPresent("Retry-After")
+                && RetryConditionHeaderValue.TryParse(response.GetHeaderValue("Retry-After"), out RetryConditionHeaderValue? parsed) => Some(parsed),
+            { InnerException: { } inner } => RetryAfterHeader(inner),
+            _ => None,
+        };
+
+    internal static Option<StorageReason> CodeReason(string? code, StorageReason refusal)
+        => code switch {
+            "RequestTimeout" or "RequestTimeTooSkewed" or "OperationAborted" or "InternalError" or "ServiceUnavailable" => StorageReason.Unavailable,
+            "SlowDown" => StorageReason.Throttled,
+            "BadDigest" or "InvalidDigest" or "XAmzContentSHA256Mismatch" or "InvalidPart" or "InvalidPartOrder" => StorageReason.Corrupt,
+            "NoSuchBucket" => StorageReason.Invalid,
+            "NoSuchKey" or "NoSuchUpload" => StorageReason.NotFound,
+            "ConditionalRequestConflict" or "PreconditionFailed" => refusal,
+            "InvalidObjectState" => StorageReason.PreconditionFailed,
+            "InvalidRange" => StorageReason.RangeNotSatisfiable,
+            "ExpiredToken" or "InvalidToken" or "AccessDenied" => StorageReason.AccessDenied,
+            "NotImplemented" => StorageReason.Unsupported,
+            _ => None,
+        };
+
+    private static Option<StorageReason> Reason(Exception thrown, StorageReason refusal)
+        => thrown switch {
+            OperationCanceledException => None,
+            { InnerException: OperationCanceledException } => None,
+            AmazonUnmarshallingException => StorageReason.Unreadable,
+            AmazonServiceException service => CodeReason(service.ErrorCode, refusal) || service.StatusCode switch {
+                HttpStatusCode.TooManyRequests => StorageReason.Throttled,
+                HttpStatusCode.NotFound => StorageReason.NotFound,
+                HttpStatusCode.PreconditionFailed => refusal,
+                HttpStatusCode.RequestedRangeNotSatisfiable => StorageReason.RangeNotSatisfiable,
+                HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => StorageReason.AccessDenied,
+                HttpStatusCode.NotImplemented => StorageReason.Unsupported,
+                HttpStatusCode.Conflict or >= HttpStatusCode.InternalServerError => StorageReason.Unavailable,
+                _ => StorageReason.Invalid,
+            },
+            FileNotFoundException or DirectoryNotFoundException => StorageReason.NotFound,
+            UnauthorizedAccessException => StorageReason.AccessDenied,
+            AmazonClientException or HttpRequestException or IOException or TimeoutException => StorageReason.Unavailable,
+            { InnerException: { } cause } => Reason(cause, refusal),
+            _ => None,
+        };
 }

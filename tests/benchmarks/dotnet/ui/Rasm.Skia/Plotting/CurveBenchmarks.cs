@@ -7,7 +7,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Benchmarks.Plotting;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public enum SampleContinuity {
     Continuous = 0,
@@ -19,7 +19,7 @@ public enum PlotWindow {
     Detail = 1,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory(nameof(Plotting))]
 public class CurveBenchmarks {

@@ -13,7 +13,7 @@ using Rhino.Display;
 
 namespace Arches.Viewport.Drawing;
 
-// --- [DRAWING] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ArchPreview {
     internal static WidgetStyle Previous { get; } = new() {

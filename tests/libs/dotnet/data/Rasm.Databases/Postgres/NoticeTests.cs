@@ -10,6 +10,8 @@ using Xunit;
 
 namespace Rasm.Databases.Tests.Postgres;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Collection<PostgresFixture>]
 public sealed class NoticeTests(PostgresCluster cluster) {
     [Fact(Timeout = 60_000)]

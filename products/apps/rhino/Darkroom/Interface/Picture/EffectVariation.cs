@@ -10,6 +10,8 @@ using Rasm.Skia.Editing.Values;
 
 namespace Darkroom.Interface.Picture;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record EffectVariation(Property<Effect> Value) {
     public Option<Property<Effect, Option<Coverage>>> Follows { get; init; }
     public Option<Property<Effect, float>> Least { get; init; }

@@ -6,16 +6,17 @@ using Xunit;
 
 namespace Rasm.Storage.Tests.Contracts;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public abstract class SearchTests(string tokenizer, VectorIndexKind index, VectorQuantization quantization) {
     internal sealed record Sheet(int Id, string Title, string Body);
     internal sealed record Point(int Id, bool Visible, ReadOnlyMemory<float> Coordinates);
+    internal sealed record Passage(int Id, string Body, ReadOnlyMemory<float> Embedding);
 
     protected static IO<Instant> Now { get; } = IO.pure(Instant.FromUnixTimeSeconds(1));
     protected StoreSchema Sheets { get; } = StoreSchema.Empty.Entity(static map => map
         .HasAttribute(new TableAttribute("sheets") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id),
         [new SchemaSpec<Sheet>.Bm25("words", [(ColumnRef.Of(static (Sheet row) => row.Title), 8d), (ColumnRef.Of(static (Sheet row) => row.Body), 1d)], tokenizer)]);
-
-    internal sealed record Passage(int Id, string Body, ReadOnlyMemory<float> Embedding);
 
     private StoreSchema Passages { get; } = StoreSchema.Empty.Entity(static map => map
         .HasAttribute(new TableAttribute("passages") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id), [

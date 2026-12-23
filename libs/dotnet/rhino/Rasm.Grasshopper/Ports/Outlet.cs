@@ -17,7 +17,7 @@ using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.Grasshopper.Ports;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>> Write) {
     private static readonly Outlet s_empty = new([], static (_, _) => unit);
@@ -102,7 +102,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
                 select unit,
         };
 
-    // --- [VALUES]
+    // --- [ITEMS]
 
     private sealed class Carried(Slot slot, Type carrier) : IShapeReader<Outlet> {
         public Outlet Read<T>() where T : notnull

@@ -40,8 +40,6 @@ public interface IRenderedFrame {
     public IO<Unit> Write(FrameSave save, FilePath path);
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record EffectRun(Rectangle Region, Guid Showing, RenderChannel Output) {
     public EffectStages Stages { get; init; } = EffectStages.All;
     public PostEffectExecuteContexts Context { get; init; } = PostEffectExecuteContexts.ProductionRendering;
@@ -78,12 +76,7 @@ public sealed record FramePrint(IRenderedFrame Frame, RhinoDoc Document, CameraV
     };
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class RenderFrame : IRenderedFrame {
-
-    // --- [WINDOWS]
-
     private readonly IO<Option<RenderWindow>> _window;
     private readonly Option<(RhinoDoc Document, CameraView Camera)> _owner;
 
@@ -101,7 +94,7 @@ public sealed class RenderFrame : IRenderedFrame {
             static cell => cell.Exchange(static _ => None).Bind(prior => prior.Traverse(static window => Destroy(window.SessionId)).As().Map(unit)).OnMainThread)
             .Map(cell => new RenderFrame(IO.lift(() => cell.Value), Some((doc, camera))));
 
-    // --- [STATE]
+    // --- [WINDOW]
 
     public IO<Size> Size => Use(static window => Fin.Succ(window.Size()));
 
@@ -172,6 +165,8 @@ public sealed class RenderFrame : IRenderedFrame {
             from added in Calls.Each(missing.Filter(channel => wired.IsNone || !channel.Wireframe), (channel, index) => Added(window, channel, index))
             select unit).OnMainThread;
 
+    public IO<bool> Has(RenderChannel channel) => Use(window => Fin.Succ(window.IsChannelAvailable(channel.Id)));
+
     public IO<Unit> Show(RenderChannel channel)
         => Use(window => Native.Value<byte>(channel, _ => HostNative.rhino_render_window_channel_show(window.SessionId, channel.Id), window).Map(static _ => unit))
             .OnMainThread;
@@ -199,8 +194,6 @@ public sealed class RenderFrame : IRenderedFrame {
                        ReadPlane(role.Channel, new PixelContent.Values(), extent).Map(frame => (role, frame))).As()
                    select (light, guides);
         }));
-
-    public IO<bool> Has(RenderChannel channel) => Use(window => Fin.Succ(window.IsChannelAvailable(channel.Id)));
 
     public IO<Memory2D<byte>> Read(RenderChannel.Custom channel, Option<Rectangle> region = default)
         => Use(window => RenderChannel.Pixels(channel, ChannelSource(window, channel.Id), region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, window.Size()))));

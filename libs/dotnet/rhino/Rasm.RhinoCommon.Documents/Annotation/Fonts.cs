@@ -9,7 +9,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Annotation;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MissingFontReading(Option<uint> RhinoCount, Seq<string> CandidateNames);
 
@@ -38,9 +38,6 @@ public sealed record FontMetrics(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Fonts {
-
-    // --- [HOST_ACCESSORS]
-
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ConstPointer")]
     internal static extern nint FontConstPointer(Font font);
 

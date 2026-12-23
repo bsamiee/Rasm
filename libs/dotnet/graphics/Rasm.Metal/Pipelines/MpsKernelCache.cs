@@ -5,7 +5,7 @@ using Rasm.Metal.Commands;
 
 namespace Rasm.Metal.Pipelines;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
     private readonly IScopedCache<(Type Kind, MPSImageEdgeMode Edge, object Parameters), MPSUnaryImageKernel> _kernels =

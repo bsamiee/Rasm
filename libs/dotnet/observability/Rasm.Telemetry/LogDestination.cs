@@ -6,7 +6,7 @@ using NLog.Targets;
 
 namespace Rasm.Telemetry;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [RegularUnion]
 public abstract partial record LogDestination {
@@ -32,19 +32,7 @@ public abstract partial record LogDestination {
         custom: static (record, sink) => sink.CreateTarget(record));
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed partial class DarwinFileTarget : AtomicFileTarget {
-    protected override Stream CreateFileStream(string filePath, int bufferSize) {
-        using SafeFileHandle? created = OperatingSystem.IsMacOS() && ConcurrentWrites && KeepFileOpen && !ReplaceFileContentsOnEachWrite
-            ? File.OpenHandle(filePath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)
-            : null;
-        Stream stream = base.CreateFileStream(filePath, bufferSize);
-        return created is not null && stream is FileStream file
-            ? new AppendStream(file, filePath)
-            : stream;
-    }
-
     private sealed partial class AppendStream(FileStream stream, string path) : Stream {
         private readonly SafeFileHandle _handle = stream.SafeFileHandle;
 
@@ -77,13 +65,23 @@ internal sealed partial class DarwinFileTarget : AtomicFileTarget {
             };
         }
 
+        [LibraryImport("libc", EntryPoint = "write", SetLastError = true)]
+        private static partial nint Append(SafeFileHandle handle, in byte buffer, nuint count);
+
         protected override void Dispose(bool disposing) {
             if (disposing)
                 stream.Dispose();
             base.Dispose(disposing);
         }
+    }
 
-        [LibraryImport("libc", EntryPoint = "write", SetLastError = true)]
-        private static partial nint Append(SafeFileHandle handle, in byte buffer, nuint count);
+    protected override Stream CreateFileStream(string filePath, int bufferSize) {
+        using SafeFileHandle? created = OperatingSystem.IsMacOS() && ConcurrentWrites && KeepFileOpen && !ReplaceFileContentsOnEachWrite
+            ? File.OpenHandle(filePath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)
+            : null;
+        Stream stream = base.CreateFileStream(filePath, bufferSize);
+        return created is not null && stream is FileStream file
+            ? new AppendStream(file, filePath)
+            : stream;
     }
 }

@@ -4,7 +4,7 @@ using Xunit;
 
 namespace MsbuildAnalyzer.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public sealed class ProjectFactsWorkspace() : Analyzed(
         ("graph/Directory.Build.props", """
@@ -66,6 +66,8 @@ public sealed class ProjectFactsWorkspace() : Analyzed(
         """).GetRawText();
 }
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFixture<ProjectFactsWorkspace> {
 
     // --- [GRAPH]
@@ -98,7 +100,7 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
     [Fact]
     public void LockFileIsTheOneNuGetLockFilePathNames() => Assert.Equal(["locked/Custom/locks/custom.json"], analyzed.Node("locked/Custom/Custom.csproj").Locks);
 
-    // --- [STATED]
+    // --- [METADATA]
 
     [Fact]
     public void TestHostEnvironmentInputsTestPackagesAndPlatformsComeFromEveryFrameworkEvaluationAndImplicitDependenciesFromTheProject() {
@@ -118,8 +120,6 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
         Assert.Null(analyzed.Node("stated/App/App.csproj").Releases);
     }
 
-    // --- [RELEASE]
-
     [Fact]
     public void PackablePackageIsNamedByItsPackageIdAndVersionedByItsOwnFile() {
         Node own = analyzed.Node("release/Own/Own.csproj");
@@ -130,7 +130,7 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
         Assert.Null(inherited.Version);
     }
 
-    // --- [INCREMENTAL_AND_ENV]
+    // --- [EVALUATION]
 
     [Fact]
     public async Task TracksEnvironmentPropertiesReadWhileEvaluatingTheProject() {

@@ -22,6 +22,8 @@ using Xunit;
 
 namespace Darkroom.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ViewTests(Fixtures fixtures) {
     [Fact]
     public async Task TheEightiethViewCanMoveToTheFrontWithoutLosingTheSelectedShot() {

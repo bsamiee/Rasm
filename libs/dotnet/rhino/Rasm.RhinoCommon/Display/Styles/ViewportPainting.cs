@@ -3,6 +3,8 @@ using Rasm.RhinoCommon.Display.Modes;
 
 namespace Rasm.RhinoCommon.Display.Styles;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public enum PaintingMedium {
     Watercolor,
     Oil,

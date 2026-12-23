@@ -3,7 +3,7 @@ using NodaTime;
 
 namespace Rasm.Storage.Remote;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record RemoteLimits(
     int MaxFrameBytes = 16 * 1024 * 1024,

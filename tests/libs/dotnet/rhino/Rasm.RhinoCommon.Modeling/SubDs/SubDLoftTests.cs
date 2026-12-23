@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.SubDs;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SubDLoftTests {
     [Fact]

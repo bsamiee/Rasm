@@ -9,7 +9,7 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Meshes;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class PointGroup {

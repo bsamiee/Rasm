@@ -12,6 +12,8 @@ using static CsCheck.Gen;
 
 namespace Rasm.RhinoCommon.Tests.Render;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class RenderSettingsTests(Fixtures fixtures) {
     [Fact]
     public async Task AFailedNestedRenderRestoresEachCallersImageSizeAndPrintUnits() {

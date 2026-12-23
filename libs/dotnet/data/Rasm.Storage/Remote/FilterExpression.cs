@@ -3,7 +3,7 @@ using SuperLinq;
 
 namespace Rasm.Storage.Remote;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [TypeShape(InferClosedTypePolymorphism = true)]
 internal closed record FilterExpression {

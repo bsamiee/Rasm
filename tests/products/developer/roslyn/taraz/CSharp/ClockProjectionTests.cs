@@ -4,6 +4,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ClockProjectionTests : CSharpRuleTest<TemplateRule> {
     [Fact]
     public Task ProjectingOneInstantReadsTheProviderExactlyOnce()

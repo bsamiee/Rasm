@@ -5,16 +5,16 @@ using System.IO.Compression;
 
 namespace Rasm.RhinoCommon.Documents.Grasshopper;
 
-// --- [MODELS] ----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class GrasshopperArchive : IEquatable<GrasshopperArchive> {
-    private GrasshopperArchive(byte[] data) => (_data, CompressedDigest) = (data, ContentDigest.Compute(DigestKind.Sha256, data));
-
     private readonly byte[] _data;
 
     public ReadOnlyMemory<byte> Data => _data;
 
     public ContentDigest CompressedDigest { get; }
+
+    private GrasshopperArchive(byte[] data) => (_data, CompressedDigest) = (data, ContentDigest.Compute(DigestKind.Sha256, data));
 
     public static Fin<GrasshopperArchive> FromBytes(ReadOnlySpan<byte> bytes) => Admitted(bytes.ToArray());
 

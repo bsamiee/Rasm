@@ -7,12 +7,9 @@ using Xunit;
 
 namespace Rasm.Skia.Tests.Editing.Quantities;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ScaleTests {
-
-    // --- [PRECISION]
-
     [Fact]
     public void CelsiusStepsHaveTheSamePrecisionAsKelvinDifferences()
         => Gen.Int[0, 4].Sample(static places => {
@@ -61,8 +58,6 @@ public sealed class ScaleTests {
         CultureInfo culture = new("de-DE") { NumberFormat = { PositiveSign = "↑", NegativeSign = "-" } };
         Assert.Equal(expected, new QuantityFormat(culture).Write(new Notation.Number(1) { Signed = true }, value), StringComparer.Ordinal);
     }
-
-    // --- [PERIODS]
 
     [Fact]
     public void WholeTurnsReturnToTheSamePhaseFromAnUnboundedOrigin()

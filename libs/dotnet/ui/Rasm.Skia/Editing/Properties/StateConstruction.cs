@@ -12,9 +12,7 @@ namespace Rasm.Skia.Editing.Properties;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal delegate Fin<TResult> Step<TArgs, in TInput, TResult>(ref TArgs args, TInput input);
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [MEMBERS]
 
 public abstract record StateMember {
     internal ITypeShape Source { get; }
@@ -79,7 +77,9 @@ public sealed record StateMember<TOwner, T> : StateMember<TOwner> where TOwner :
             : Fault.Of(SkiaReason.Unfit, Name);
 }
 
-// --- [CONSTRUCTION] --------------------------------------------------------------------
+// --- [CONSTRUCTION]
+
+internal delegate Fin<TResult> Step<TArgs, in TInput, TResult>(ref TArgs args, TInput input);
 
 internal record Argument(Key Key, IParameterShape Shape, Option<IPropertyShape> Property) {
     internal Option<object> Default => Shape.HasDefaultValue ? Optional(Shape.DefaultValue) : None;

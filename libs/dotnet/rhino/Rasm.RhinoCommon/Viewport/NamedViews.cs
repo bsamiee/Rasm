@@ -19,7 +19,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Viewport;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record RestorePacing {
     public sealed record Immediate(bool MatchAspect = false) : RestorePacing;
@@ -95,15 +95,12 @@ public sealed record NamedViewRestore(StateName Name, ViewportSet Viewports, Res
         => NamedViews.Restore(doc, this);
 }
 
-// --- [TABLES] --------------------------------------------------------------------------
-
 public sealed class NamedViews : NamedTable {
-
-    // --- [ROWS]
-
     private NamedViews() : base(StringComparer.OrdinalIgnoreCase) { }
 
     public static NamedViews Table { get; } = new();
+
+    // --- [ROWS]
 
     public override IO<Seq<NamedEntry>> Entries(RhinoDoc doc) => Rows(doc, static view => IO.pure(Entry(view)));
 

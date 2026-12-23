@@ -1,6 +1,6 @@
 namespace Rasm.Metal.Pipelines;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class HeldResource<T>(Func<Fin<T>> create) : IDisposable where T : IDisposable {
     private readonly Lock _gate = new();

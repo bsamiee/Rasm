@@ -11,7 +11,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Color;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
     private static readonly Transfer s_linear = new Transfer.Linear();

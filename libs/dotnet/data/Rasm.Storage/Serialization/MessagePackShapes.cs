@@ -10,6 +10,8 @@ using Rasm.Storage.Watching;
 
 namespace Rasm.Storage.Serialization;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed class KeyMarshaler<TValue, TKey, TError> : IMarshaler<TValue, TKey>
     where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey> where TKey : notnull where TError : class, IValidationError<TError> {
     public TKey? Marshal(TValue? value) => value is null ? default : value.ToValue();

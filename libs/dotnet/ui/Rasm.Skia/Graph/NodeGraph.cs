@@ -15,7 +15,7 @@ using Topten.RichTextKit;
 
 namespace Rasm.Skia.Graph;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class GraphLod {
@@ -42,9 +42,6 @@ public closed record GraphFocus {
 }
 
 public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate Navigation) : View.Component {
-
-    // --- [STATE]
-
     private static readonly Key s_positions = new Key.Named(nameof(Positions));
     private static readonly Key s_previewWire = new Key.Named("PreviewWire");
     private static readonly Seq<View> s_gridlines = toSeq(PhysicalAxis.Items).Bind(static along => Seq<View>(

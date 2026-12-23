@@ -5,7 +5,75 @@ using System.Text.Json.Serialization;
 
 namespace Rasm.RhinoCommon.Documents.Compute;
 
-// --- [OPERATIONS] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+file sealed class CoordinatesJson<T, TNumber>(
+    Func<TNumber, TNumber, TNumber, T> create, Func<T, (TNumber X, TNumber Y, Option<TNumber> Z)> coords,
+    bool planar = false, bool legacyArray = false) : JsonConverter<T>
+    where T : struct where TNumber : System.Numerics.IFloatingPointIeee754<TNumber> {
+    public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
+        JsonElement node = JsonElement.ParseValue(ref reader);
+        return legacyArray && node is { ValueKind: JsonValueKind.Array } && node.GetArrayLength() is 3
+            ? create(Finite(Node.Finite(node[0])), Finite(Node.Finite(node[1])), Finite(Node.Finite(node[2])))
+            : create(Finite(Node.Number(node, nameof(Point3d.X))), Finite(Node.Number(node, nameof(Point3d.Y))),
+                planar ? TNumber.Zero : Finite(Node.Number(node, nameof(Point3d.Z))));
+    }
+
+    public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) {
+        (TNumber x, TNumber y, Option<TNumber> z) = coords(value);
+        writer.WriteStartObject();
+        WriteNumber(nameof(Point3d.X), x);
+        WriteNumber(nameof(Point3d.Y), y);
+        z.Iter(number => WriteNumber(nameof(Point3d.Z), number));
+        writer.WriteEndObject();
+
+        void WriteNumber(string name, TNumber number) {
+            writer.WritePropertyName(name);
+            JsonSerializer.Serialize(writer, number, options);
+        }
+    }
+
+    private static TNumber Finite(double number)
+        => TNumber.CreateChecked(number) is var value && TNumber.IsFinite(value) ? value : throw new JsonException(number.ToString(CultureInfo.InvariantCulture));
+}
+
+file sealed class TransformJson : JsonConverter<Transform> {
+    private static readonly int s_side = (int)double.Sqrt(Transform.Identity.ToDoubleArray(rowDominant: true).Length);
+    private static readonly Seq<(int Row, int Column, string Name)> s_cells = toSeq(
+        from row in Enumerable.Range(0, s_side)
+        from column in Enumerable.Range(0, s_side)
+        select (row, column, string.Create(CultureInfo.InvariantCulture, $"{nameof(Transform.M00)[0]}{row}{column}"))).Strict();
+
+    public override Transform Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
+        JsonElement node = JsonElement.ParseValue(ref reader);
+        return s_cells.Fold(Transform.Identity, (matrix, cell) => {
+            matrix[cell.Row, cell.Column] = Node.Number(node, cell.Name);
+            return matrix;
+        });
+    }
+
+    public override void Write(Utf8JsonWriter writer, Transform value, JsonSerializerOptions options) {
+        writer.WriteStartObject();
+        s_cells.Iter(cell => writer.WriteNumber(cell.Name, value[cell.Row, cell.Column]));
+        writer.WriteEndObject();
+    }
+}
+
+file sealed class FieldsJson<T>(Func<JsonElement, JsonSerializerOptions, T> read, Func<T, Seq<(string Name, object Value)>> fields) : JsonConverter<T> where T : struct {
+    public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => read(JsonElement.ParseValue(ref reader), options);
+
+    public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options)
+        => JsonSerializer.Serialize(writer, fields(value).ToDictionary(static field => field.Name, static field => field.Value, StringComparer.Ordinal), options);
+}
+
+file sealed class RhinoArchiveJson : JsonConverter<RhinoArchive> {
+    public override RhinoArchive Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => RhinoArchive.FromJson(JsonElement.ParseValue(ref reader).GetRawText()).IfFail(static error => throw new JsonException(error.Message, error.ToException()));
+
+    public override void Write(Utf8JsonWriter writer, RhinoArchive value, JsonSerializerOptions options) => writer.WriteRawValue(value.ToJson());
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ComputeJson {
     public static JsonSerializerOptions Options { get; } = new() {
@@ -75,72 +143,6 @@ public static class ComputeJson {
         => Try.lift(read).Run()
             .MapFail(static error => Fault.Of(RhinoReason.Unreadable, typeof(T), inner: error))
             .Bind(static value => Optional(value).ToFin(Fault.Of(RhinoReason.Unreadable, typeof(T))));
-}
-
-file sealed class CoordinatesJson<T, TNumber>(
-    Func<TNumber, TNumber, TNumber, T> create, Func<T, (TNumber X, TNumber Y, Option<TNumber> Z)> coords,
-    bool planar = false, bool legacyArray = false) : JsonConverter<T>
-    where T : struct where TNumber : System.Numerics.IFloatingPointIeee754<TNumber> {
-    public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        return legacyArray && node is { ValueKind: JsonValueKind.Array } && node.GetArrayLength() is 3
-            ? create(Finite(Node.Finite(node[0])), Finite(Node.Finite(node[1])), Finite(Node.Finite(node[2])))
-            : create(Finite(Node.Number(node, nameof(Point3d.X))), Finite(Node.Number(node, nameof(Point3d.Y))),
-                planar ? TNumber.Zero : Finite(Node.Number(node, nameof(Point3d.Z))));
-    }
-
-    public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) {
-        (TNumber x, TNumber y, Option<TNumber> z) = coords(value);
-        writer.WriteStartObject();
-        WriteNumber(nameof(Point3d.X), x);
-        WriteNumber(nameof(Point3d.Y), y);
-        z.Iter(number => WriteNumber(nameof(Point3d.Z), number));
-        writer.WriteEndObject();
-
-        void WriteNumber(string name, TNumber number) {
-            writer.WritePropertyName(name);
-            JsonSerializer.Serialize(writer, number, options);
-        }
-    }
-
-    private static TNumber Finite(double number)
-        => TNumber.CreateChecked(number) is var value && TNumber.IsFinite(value) ? value : throw new JsonException(number.ToString(CultureInfo.InvariantCulture));
-}
-
-file sealed class TransformJson : JsonConverter<Transform> {
-    private static readonly int s_side = (int)double.Sqrt(Transform.Identity.ToDoubleArray(rowDominant: true).Length);
-    private static readonly Seq<(int Row, int Column, string Name)> s_cells = toSeq(
-        from row in Enumerable.Range(0, s_side)
-        from column in Enumerable.Range(0, s_side)
-        select (row, column, string.Create(CultureInfo.InvariantCulture, $"{nameof(Transform.M00)[0]}{row}{column}"))).Strict();
-
-    public override Transform Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-        JsonElement node = JsonElement.ParseValue(ref reader);
-        return s_cells.Fold(Transform.Identity, (matrix, cell) => {
-            matrix[cell.Row, cell.Column] = Node.Number(node, cell.Name);
-            return matrix;
-        });
-    }
-
-    public override void Write(Utf8JsonWriter writer, Transform value, JsonSerializerOptions options) {
-        writer.WriteStartObject();
-        s_cells.Iter(cell => writer.WriteNumber(cell.Name, value[cell.Row, cell.Column]));
-        writer.WriteEndObject();
-    }
-}
-
-file sealed class FieldsJson<T>(Func<JsonElement, JsonSerializerOptions, T> read, Func<T, Seq<(string Name, object Value)>> fields) : JsonConverter<T> where T : struct {
-    public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => read(JsonElement.ParseValue(ref reader), options);
-
-    public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options)
-        => JsonSerializer.Serialize(writer, fields(value).ToDictionary(static field => field.Name, static field => field.Value, StringComparer.Ordinal), options);
-}
-
-file sealed class RhinoArchiveJson : JsonConverter<RhinoArchive> {
-    public override RhinoArchive Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => RhinoArchive.FromJson(JsonElement.ParseValue(ref reader).GetRawText()).IfFail(static error => throw new JsonException(error.Message, error.ToException()));
-
-    public override void Write(Utf8JsonWriter writer, RhinoArchive value, JsonSerializerOptions options) => writer.WriteRawValue(value.ToJson());
 }
 
 file static class Node {

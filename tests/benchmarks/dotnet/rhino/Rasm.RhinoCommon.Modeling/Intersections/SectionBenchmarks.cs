@@ -5,7 +5,7 @@ using Rasm.RhinoCommon.Modeling.Placement;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks.Intersections;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Intersections")]
 public class SectionBenchmarks {

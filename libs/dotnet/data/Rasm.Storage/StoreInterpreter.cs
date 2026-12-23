@@ -14,6 +14,8 @@ using Rasm.Traversals;
 
 namespace Rasm.Storage;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 [Flags]
 public enum StoreCapabilities {
     None = 0,
@@ -46,9 +48,6 @@ public enum StoreCapabilities {
 }
 
 public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
-
-    // --- [LIFECYCLE]
-
     protected IO<Instant> Now { get; } = now;
 
     protected internal virtual StoreCapabilities Capabilities => StoreCapabilities.None;

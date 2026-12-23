@@ -4,7 +4,7 @@ using UnitsNet;
 
 namespace Rasm.Imaging.Procedural;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<string>]
 public sealed partial class SpotFunction {

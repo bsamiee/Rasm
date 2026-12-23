@@ -22,6 +22,8 @@ using Xunit;
 
 namespace Arches.Tests;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 public sealed class CommandSession : IAsyncLifetime {
     internal XDocument File { get; } = XDocument.Load(Path.ChangeExtension(RhinoPlatform.PlugInFile.To(), ".rui"));
 
@@ -29,6 +31,8 @@ public sealed class CommandSession : IAsyncLifetime {
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IClassFixture<CommandSession> {

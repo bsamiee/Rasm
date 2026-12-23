@@ -11,7 +11,7 @@ using UnitsNet;
 
 namespace Rasm.RhinoCommon.Documents.Objects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record RigEmitter {
     public sealed record PointLight : RigEmitter;

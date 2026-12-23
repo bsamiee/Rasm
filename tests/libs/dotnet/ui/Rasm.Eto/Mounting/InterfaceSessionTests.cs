@@ -14,12 +14,9 @@ using Xunit;
 
 namespace Rasm.Eto.Tests.Mounting;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class InterfaceSessionTests {
-
-    // --- [INSPECTOR]
-
     private sealed record Inspector(bool Expanded, double Amount);
 
     private static readonly Size s_client = new(640, 480);
@@ -27,6 +24,7 @@ public sealed class InterfaceSessionTests {
     private readonly StateSource<Inspector> _source = StateSource.Held(new Inspector(Expanded: true, 3d));
     private readonly Tool<Inspector> _tool = new("Edit", new Group<Inspector>(
         new Field<Inspector, bool>(Property.Of(static (Inspector state) => state.Expanded))));
+
     private readonly Pane<Inspector> _pane = new(nameof(Inspector), new Place.Floating(UnitPoint.Center),
         new Group<Inspector>(new Field<Inspector, double>(Property.Of(static (Inspector state) => state.Amount)))) {
         Open = Some(new Field<Inspector, bool>(Property.Of(static (Inspector state) => state.Expanded))),
@@ -96,7 +94,7 @@ public sealed class InterfaceSessionTests {
             Assert.DoesNotContain(session.Mounted.Run().Panes, mounted => mounted.Pane == _pane.Key);
         });
 
-    // --- [PAGES]
+    // --- [PANES]
 
     [Fact]
     public Task ASessionWithNoKeptLayoutOpensOnItsStartPageWhateverTheTabOrder()
@@ -108,8 +106,6 @@ public sealed class InterfaceSessionTests {
 
             Assert.Equal(review.Key, session.Shown.Run().Layout.Tool);
         });
-
-    // --- [VISIBILITY]
 
     [Fact]
     public Task AnUnboundPaneAnnouncesItsRefusalOnceWhenAnotherPaneTurnsUnfit()

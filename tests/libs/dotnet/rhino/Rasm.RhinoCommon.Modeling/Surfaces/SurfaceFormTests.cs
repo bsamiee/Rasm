@@ -9,12 +9,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SurfaceFormTests {
-
-    // --- [HERMITE_GRIDS]
-
     [Fact]
     public void APatchGridRefusesAMissingOrSurplusStation()
         => Gen.Int[2, 8].Select(Gen.Bool).Sample(static (columns, surplus) => {
@@ -38,8 +35,6 @@ public sealed class SurfaceFormTests {
 
         _ = Expect.FailedReason(HermiteGrid.Validated([0d, 1d], [start, end], stations), RhinoReason.OutOfRange);
     }
-
-    // --- [INTERPOLATION]
 
     [Fact]
     public Task AQuadraticPatchReproducesItsMixedPartialBetweenStations()
@@ -83,15 +78,11 @@ public sealed class SurfaceFormTests {
             Assert.Equal(new Interval(1d, 5d), surface.Domain(1));
         }, iter: 16);
 
-    // --- [REVOLUTION]
-
     [Fact]
     public async Task AFlatRevolutionCannotRepresentAHyperboloid() {
         SurfaceForm.Hyperboloid profile = new(2d, 0d, new Interval(-2d, 3d));
         _ = await Expect.FailReasonAsync(profile.Run(ModelGrid.Model, Plane.WorldXY), RhinoReason.OutOfRange);
     }
-
-    // --- [COVERAGE]
 
     [Theory]
     [InlineData(-0.1d)]

@@ -24,43 +24,30 @@ using Rhino;
 
 namespace Darkroom.Looks;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class LookStorage {
+    private sealed record StoredLook(Guid Id, string Name, bool Single, EffectChain Effects, Option<LookBasis> Basis = default) {
+        public bool Matches(StoredLook other)
+            => Id == other.Id && Single == other.Single && string.Equals(Name, other.Name, StringComparison.Ordinal)
+                && Look.SameGrade(Effects, other.Effects)
+                && Basis.Map(static basis => basis.Look) == other.Basis.Map(static basis => basis.Look)
+                && Basis.ForAll(basis => other.Basis.Exists(held => Look.SameGrade(basis.Effects, held.Effects)));
 
-    // --- [STORAGE]
+        public static Fin<StoredLook> From(Look look)
+            => look switch {
+                Look.Stack stack => new StoredLook(look.Id, look.Name, Single: false, stack.Effects, stack.Basis),
+                Look.Single single => EffectChain.Validated([single.Effect]).Map(chain => new StoredLook(look.Id, look.Name, Single: true, chain)),
+            };
 
-    private const int FileSchemaVersion = 1;
-
-    private static readonly DictionaryCodec<Seq<StoredLook>> s_document =
-        DictionaryCodec.Of(nameof(Looks), FileSchemaVersion, StoreCodec.Json<Seq<StoredLook>>(EffectCatalog.Standard.Info.Options));
-
-    private static readonly StoreCodec<StoredLook> s_file = StoreCodec.Json<StoredLook>(EffectCatalog.Standard.Info.Options);
-
-    private static readonly StoreCodec<EffectChain> s_chain = EffectCatalog.Standard.Info;
-
-    internal static IO<Look> Import(FilePath path)
-        => from bytes in IO.liftAsync(env => File.ReadAllBytesAsync(path, env.Token))
-           let encoded = new EncodedBytes(CodecKind.Json, bytes)
-           from array in IO.lift(() => {
-               Utf8JsonReader reader = new(bytes);
-               return reader.Read() && reader.TokenType is JsonTokenType.StartArray;
-           })
-           let id = Guid.CreateVersion7()
-           from look in IO.lift(array
-               ? s_chain.Decode(encoded).Map<Look>(chain => new Look.Stack(id, Path.GetFileNameWithoutExtension(path.To()), LookPlace.Document, chain))
-               : s_file.Decode(encoded).Bind(stored => (stored with { Id = id }).Placed(LookPlace.Document)))
-           select look;
-
-    internal static IO<Unit> Export(FilePath path, Look look)
-        => IO.lift(StoredLook.From(look)).Bind(stored => FilePublication.Write(path, stored, s_file, FileWriteMode.CreateNew));
-
-    private static readonly Atom<(uint Document, long Revision)> s_edited = Atom((Document: 0u, Revision: 0L));
-    private static readonly Atom<long> s_fileChanges = Atom(0L);
-    private static readonly Channel<Unit> s_gate = Channel.CreateBounded<Unit>(1);
-    private static readonly Atom<HashMap<PresetTier.Stored, Seq<FileLook>>> s_seen = Atom(HashMap<PresetTier.Stored, Seq<FileLook>>());
-    private static readonly Ref<HashMap<PresetTier.Stored, Owned<LiveSnapshot<StoredLook>>>> s_watch =
-        Ref(HashMap<PresetTier.Stored, Owned<LiveSnapshot<StoredLook>>>());
-    private static readonly Ref<Claims> s_writing = Ref(new Claims([], []));
-    private static readonly Atom<HashMap<(uint Document, Guid Look), PendingMove>> s_moving = Atom(HashMap<(uint Document, Guid Look), PendingMove>());
+        public Fin<Look> Placed(LookPlace place)
+            => Single switch {
+                true when Effects is { Effects: [var effect], Unread.IsEmpty: true } => new Look.Single(Id, Name, place, effect),
+                true when Effects.Effects.IsEmpty => Fault.Of(DarkroomReason.Missing, Id),
+                true => Fault.Of(StorageReason.Invalid, Id),
+                false => new Look.Stack(Id, Name, place, Effects) { Basis = Basis },
+            };
+    }
 
     private sealed record FileLook(string Key, Revision Revision, Look Look);
     private sealed record TierLooks(LookPlace Place, PresetTier.Stored Tier, Seq<FileLook> Files) {
@@ -84,6 +71,42 @@ internal static class LookStorage {
         public bool Overlaps(Claims other) => Ids.Overlaps(other.Ids) || Names.Overlaps(other.Names);
         public Claims Add(Claims other) => new(Ids.Union(other.Ids), Names.Union(other.Names));
     }
+
+    private const int FileSchemaVersion = 1;
+
+    private static readonly DictionaryCodec<Seq<StoredLook>> s_document =
+        DictionaryCodec.Of(nameof(Looks), FileSchemaVersion, StoreCodec.Json<Seq<StoredLook>>(EffectCatalog.Standard.Info.Options));
+
+    private static readonly StoreCodec<StoredLook> s_file = StoreCodec.Json<StoredLook>(EffectCatalog.Standard.Info.Options);
+
+    private static readonly StoreCodec<EffectChain> s_chain = EffectCatalog.Standard.Info;
+
+    private static readonly Atom<(uint Document, long Revision)> s_edited = Atom((Document: 0u, Revision: 0L));
+    private static readonly Atom<long> s_fileChanges = Atom(0L);
+    private static readonly Channel<Unit> s_gate = Channel.CreateBounded<Unit>(1);
+    private static readonly Atom<HashMap<PresetTier.Stored, Seq<FileLook>>> s_seen = Atom(HashMap<PresetTier.Stored, Seq<FileLook>>());
+    private static readonly Ref<HashMap<PresetTier.Stored, Owned<LiveSnapshot<StoredLook>>>> s_watch =
+        Ref(HashMap<PresetTier.Stored, Owned<LiveSnapshot<StoredLook>>>());
+    private static readonly Ref<Claims> s_writing = Ref(new Claims([], []));
+    private static readonly Atom<HashMap<(uint Document, Guid Look), PendingMove>> s_moving = Atom(HashMap<(uint Document, Guid Look), PendingMove>());
+
+    // --- [LIBRARY]
+
+    internal static IO<Look> Import(FilePath path)
+        => from bytes in IO.liftAsync(env => File.ReadAllBytesAsync(path, env.Token))
+           let encoded = new EncodedBytes(CodecKind.Json, bytes)
+           from array in IO.lift(() => {
+               Utf8JsonReader reader = new(bytes);
+               return reader.Read() && reader.TokenType is JsonTokenType.StartArray;
+           })
+           let id = Guid.CreateVersion7()
+           from look in IO.lift(array
+               ? s_chain.Decode(encoded).Map<Look>(chain => new Look.Stack(id, Path.GetFileNameWithoutExtension(path.To()), LookPlace.Document, chain))
+               : s_file.Decode(encoded).Bind(stored => (stored with { Id = id }).Placed(LookPlace.Document)))
+           select look;
+
+    internal static IO<Unit> Export(FilePath path, Look look)
+        => IO.lift(StoredLook.From(look)).Bind(stored => FilePublication.Write(path, stored, s_file, FileWriteMode.CreateNew));
 
     private static IO<Instant> Now => IO.lift(static () => DarkroomPlugIn.Now);
 
@@ -322,7 +345,7 @@ internal static class LookStorage {
                 .Bind(move => StoredLook.From(look).ToOption().Map(target => move with { Target = target }))))
             .Match(Some: move => moves.AddOrUpdate((serial, change.Id), move), None: () => moves.Remove((serial, change.Id)));
 
-    // --- [DOCUMENT_PUBLICATION]
+    // --- [PUBLICATION]
 
     private closed record Publication(uint Serial) {
         internal sealed record Saved(uint Serial, FilePath Path, Seq<PendingMove> Moves) : Publication(Serial);
@@ -449,27 +472,4 @@ internal static class LookStorage {
     private static IO<T> Serialized<T>(IO<T> work)
         => IO.liftVAsync(static scope => s_gate.Writer.WriteAsync(unit, scope.Token).ToUnit())
             .Using(_ => work, static permit => IO.lift(static () => ignore(s_gate.Reader.TryRead(out _))));
-    // --- [WIRE_FORMAT]
-
-    private sealed record StoredLook(Guid Id, string Name, bool Single, EffectChain Effects, Option<LookBasis> Basis = default) {
-        public bool Matches(StoredLook other)
-            => Id == other.Id && Single == other.Single && string.Equals(Name, other.Name, StringComparison.Ordinal)
-                && Look.SameGrade(Effects, other.Effects)
-                && Basis.Map(static basis => basis.Look) == other.Basis.Map(static basis => basis.Look)
-                && Basis.ForAll(basis => other.Basis.Exists(held => Look.SameGrade(basis.Effects, held.Effects)));
-
-        public static Fin<StoredLook> From(Look look)
-            => look switch {
-                Look.Stack stack => new StoredLook(look.Id, look.Name, Single: false, stack.Effects, stack.Basis),
-                Look.Single single => EffectChain.Validated([single.Effect]).Map(chain => new StoredLook(look.Id, look.Name, Single: true, chain)),
-            };
-
-        public Fin<Look> Placed(LookPlace place)
-            => Single switch {
-                true when Effects is { Effects: [var effect], Unread.IsEmpty: true } => new Look.Single(Id, Name, place, effect),
-                true when Effects.Effects.IsEmpty => Fault.Of(DarkroomReason.Missing, Id),
-                true => Fault.Of(StorageReason.Invalid, Id),
-                false => new Look.Stack(Id, Name, place, Effects) { Basis = Basis },
-            };
-    }
 }

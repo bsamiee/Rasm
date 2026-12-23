@@ -8,7 +8,7 @@ using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Modeling.Meshes;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MeshCutting {
     public HostSetting SplitAtCoplanar { get; init; }
@@ -81,8 +81,6 @@ public closed record MeshCut : IOperation<Mesh, MeshPieces> {
 
     public sealed record ExtractFaces(Seq<int> Indices) : MeshCut;
 
-    // --- [CUTS]
-
     public IO<MeshPieces> Run(Conditions conditions, Mesh mesh) {
         IO<MeshPieces> Split(MeshCutting cutting, Func<MeshSplitOptions, Mesh[]?> cut)
             => cutting.Options(conditions, static () => new MeshSplitOptions()).Bind(options =>
@@ -137,8 +135,6 @@ public closed record MeshThickening : IOperation<Mesh, WalledMeshes> {
         public Option<MeshExtruderParameterMode> SurfaceParameters { get; init; }
         public Option<MeshExtruderFaceDirectionMode> FaceDirection { get; init; }
     }
-
-    // --- [THICKENING]
 
     public IO<WalledMeshes> Run(Conditions conditions, Mesh mesh)
         => Calls.OnGeometry([mesh], this switch {

@@ -9,7 +9,7 @@ using Rasm.Skia.Typography;
 
 namespace Rasm.Skia.Accessibility;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record AccessText {
     public bool ReadOnly { get; init; }
@@ -267,17 +267,6 @@ public sealed partial class AccessRole {
 }
 
 public closed record AccessValue {
-    public string Spoken(QuantityFormat format)
-        => this switch {
-            Text { Value: var text } => text,
-            Ranged { Value: var value, Min: var min, Max: var max, Axis: var axis, Description: var description } =>
-                (description || axis.Map(held => held.Spoken((float)value, format)))
-                .IfNone(() => (double.IsFinite(value) && double.IsFinite(min) && double.IsFinite(max) && max > min
-                    ? double.IsFinite(max - min) ? (value - min) / (max - min) : (value * 0.5d - min * 0.5d) / (max * 0.5d - min * 0.5d)
-                    : 0d).ToString("P0", format.Culture)),
-            Point { Plane: var plane, At: var at } => plane.Spoken(at, format),
-        };
-
     public sealed record Text(string Value) : AccessValue;
 
     public sealed record Ranged(double Value, double Min, double Max) : AccessValue {
@@ -288,6 +277,17 @@ public closed record AccessValue {
     }
 
     public sealed record Point(PlotPlane Plane, Vector2 At) : AccessValue;
+
+    public string Spoken(QuantityFormat format)
+        => this switch {
+            Text { Value: var text } => text,
+            Ranged { Value: var value, Min: var min, Max: var max, Axis: var axis, Description: var description } =>
+                (description || axis.Map(held => held.Spoken((float)value, format)))
+                .IfNone(() => (double.IsFinite(value) && double.IsFinite(min) && double.IsFinite(max) && max > min
+                    ? double.IsFinite(max - min) ? (value - min) / (max - min) : (value * 0.5d - min * 0.5d) / (max * 0.5d - min * 0.5d)
+                    : 0d).ToString("P0", format.Culture)),
+            Point { Plane: var plane, At: var at } => plane.Spoken(at, format),
+        };
 }
 
 [SmartEnum]

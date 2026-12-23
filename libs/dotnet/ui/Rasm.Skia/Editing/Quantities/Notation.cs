@@ -11,9 +11,32 @@ using UnitsNet.Units;
 
 namespace Rasm.Skia.Editing.Quantities;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Notation {
+    public sealed record Number(int Decimals = 2) : Notation {
+        public bool Signed { get; init; }
+        public string Suffix { get; init; } = "";
+
+        internal string Bare(string text)
+            => Suffix.Length > 0 && text.EndsWith(Suffix, StringComparison.Ordinal) ? text[..^Suffix.Length].TrimEnd() : text;
+    }
+
+    public sealed record Spatial(int Power = 1) : Notation {
+        public Option<int> Places { get; init; }
+    }
+
+    public sealed record Angle(AngleUnit Unit = AngleUnit.Degree) : Notation {
+        public Option<int> Places { get; init; }
+    }
+
+    public sealed record Time(NodaTime.Duration Smallest) : Notation;
+
+    public sealed record Physical(UnitKey Unit) : Notation {
+        public Option<int> Places { get; init; }
+        internal int CoordinatePower { get; init; }
+    }
+
     private static readonly FrozenDictionary<int, UnitInfo> s_spatial = ((QuantityInfo[])[
         UnitsNet.Length.Info, UnitsNet.Area.Info, Volume.Info, AreaMomentOfInertia.Info, WarpingMomentOfInertia.Info,
         ReciprocalLength.Info, ReciprocalArea.Info,
@@ -121,29 +144,6 @@ public closed record Notation {
             return int.Max(0, parts[0].Length - 1 - (parts[0].IndexOf('.', StringComparison.Ordinal) is >= 0 and var point ? point : parts[0].Length - 1)
                 - (parts is [_, var exponent] ? int.Parse(exponent, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture) : 0));
         }
-    }
-
-    public sealed record Number(int Decimals = 2) : Notation {
-        public bool Signed { get; init; }
-        public string Suffix { get; init; } = "";
-
-        internal string Bare(string text)
-            => Suffix.Length > 0 && text.EndsWith(Suffix, StringComparison.Ordinal) ? text[..^Suffix.Length].TrimEnd() : text;
-    }
-
-    public sealed record Spatial(int Power = 1) : Notation {
-        public Option<int> Places { get; init; }
-    }
-
-    public sealed record Angle(AngleUnit Unit = AngleUnit.Degree) : Notation {
-        public Option<int> Places { get; init; }
-    }
-
-    public sealed record Time(NodaTime.Duration Smallest) : Notation;
-
-    public sealed record Physical(UnitKey Unit) : Notation {
-        public Option<int> Places { get; init; }
-        internal int CoordinatePower { get; init; }
     }
 }
 

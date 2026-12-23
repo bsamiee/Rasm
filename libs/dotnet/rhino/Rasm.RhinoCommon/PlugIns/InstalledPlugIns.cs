@@ -10,7 +10,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.PlugIns;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record PlugInReference {
     public sealed record Located(FilePath Path) : PlugInReference;

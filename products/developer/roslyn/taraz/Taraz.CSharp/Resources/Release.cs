@@ -9,19 +9,10 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.Resources;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TeardownConstructionRule() : CompilationStartAnalyzer(Descriptors.TeardownConstruction) {
-    private const string TestFirst = "test `IsValueCreated` first";
-
-    private const string KeepInField = "keep the value in a field the release can test";
-
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => [new AnalyzerAction.Operation([OperationKind.PropertyReference], host.Table(static start => new LazyProperties(start)).ReleaseConstructions)];
-
-    // --- [TABLES]
-
     private sealed class LazyProperties(CompilationStart host) {
         private readonly Disposal _runtime = host.Table(static start => new Disposal(start));
         private readonly LanguageExtSymbols _package = host.Table(static start => new LanguageExtSymbols(start));
@@ -83,15 +74,17 @@ public sealed class TeardownConstructionRule() : CompilationStartAnalyzer(Descri
             => value?.DescendantsAndSelf(static part => part is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).OfType<ISimpleAssignmentOperation>().Select(static assignment => assignment.Target)
                 .Where(target => IsSame(ReferencedSymbol(target), variable)) ?? [];
     }
+
+    private const string TestFirst = "test `IsValueCreated` first";
+
+    private const string KeepInField = "keep the value in a field the release can test";
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
+        => [new AnalyzerAction.Operation([OperationKind.PropertyReference], host.Table(static start => new LazyProperties(start)).ReleaseConstructions)];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class FinalizerDisposeRule() : CompilationStartAnalyzer(Descriptors.FinalizerDispose) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => [new AnalyzerAction.Operation([OperationKind.Invocation, OperationKind.MethodReference], host.Table(static start => new Finalizers(start)).Find)];
-
-    // --- [TABLES]
-
     private sealed class Finalizers(CompilationStart host) {
         private readonly Ownership _ownership = host.Table(static start => new Ownership(start));
         private readonly INamedTypeSymbol? _critical = host.Type("T:System.Runtime.ConstrainedExecution.CriticalFinalizerObject");
@@ -152,25 +145,13 @@ public sealed class FinalizerDisposeRule() : CompilationStartAnalyzer(Descriptor
                 _ => [],
             };
     }
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
+        => [new AnalyzerAction.Operation([OperationKind.Invocation, OperationKind.MethodReference], host.Table(static start => new Finalizers(start)).Find)];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UnremovedHandlerRule() : CompilationStartAnalyzer(Descriptors.UnremovedHandler) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        Disposal runtime = host.Table(static start => new Disposal(start));
-        ImmutableArray<ISymbol> scoped = host.Members(MemberRole.ScopedLifetime);
-        ImmutableArray<ISymbol> processWide = host.Members(MemberRole.ProcessLifetime);
-        ImmutableArray<ISymbol> weakEvents = host.Members("E:System.Windows.Input.CommandManager.RequerySuggested");
-        return [
-            new AnalyzerAction.NamedType(type => !type.IsStatic && !BaseTypesAndSelf(type).Any(ancestor => IsOneOf(ancestor, processWide))
-                && (runtime.IsDisposable(type) || BaseTypesAndSelf(type).Concat(type.AllInterfaces).Any(contract => IsOneOf(contract, scoped)))
-                    ? new Subscriptions(host, type, weakEvents)
-                    : null),
-        ];
-    }
-
-    // --- [MODELS]
-
     private closed record SubscriptionFact {
         internal sealed record Added(IEventSymbol Event, Location Site, ImmutableArray<ISymbol> Handlers) : SubscriptionFact;
 
@@ -178,8 +159,6 @@ public sealed class UnremovedHandlerRule() : CompilationStartAnalyzer(Descriptor
 
         internal sealed record Stored(IFieldSymbol Field, ISymbol Handler) : SubscriptionFact;
     }
-
-    // --- [SERVICES]
 
     private sealed class Subscriptions(CompilationStart host, INamedTypeSymbol owner, ImmutableArray<ISymbol> weakEvents)
         : ScopeAnalyzer<SubscriptionFact, SymbolAnalysisContext> {
@@ -246,5 +225,18 @@ public sealed class UnremovedHandlerRule() : CompilationStartAnalyzer(Descriptor
                     when body.Descendants().Any(static step => step is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }) => function,
                 _ => null,
             };
+    }
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        Disposal runtime = host.Table(static start => new Disposal(start));
+        ImmutableArray<ISymbol> scoped = host.Members(MemberRole.ScopedLifetime);
+        ImmutableArray<ISymbol> processWide = host.Members(MemberRole.ProcessLifetime);
+        ImmutableArray<ISymbol> weakEvents = host.Members("E:System.Windows.Input.CommandManager.RequerySuggested");
+        return [
+            new AnalyzerAction.NamedType(type => !type.IsStatic && !BaseTypesAndSelf(type).Any(ancestor => IsOneOf(ancestor, processWide))
+                && (runtime.IsDisposable(type) || BaseTypesAndSelf(type).Concat(type.AllInterfaces).Any(contract => IsOneOf(contract, scoped)))
+                    ? new Subscriptions(host, type, weakEvents)
+                    : null),
+        ];
     }
 }

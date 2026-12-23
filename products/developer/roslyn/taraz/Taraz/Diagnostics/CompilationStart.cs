@@ -32,9 +32,26 @@ internal enum MemberRole {
     PngFormat,
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions options, ImmutableArray<DiagnosticDescriptor> descriptors) {
+    private sealed class CompilationFacts(Compilation compilation, AnalyzerOptions options) {
+        internal Lazy<CompilationStart> Host { get; } = new(() => new(compilation, options, []));
+
+        internal ConcurrentDictionary<Type, Lazy<object>> Tables { get; } = new();
+
+        internal ConcurrentDictionary<string, ImmutableArray<ISymbol>> Symbols { get; } = new(StringComparer.Ordinal);
+
+        internal ConditionalWeakTable<ControlFlowGraph, ControlFlow> Graphs { get; } = new();
+
+        internal ConditionalWeakTable<SyntaxTree, SemanticModel> Models { get; } = new();
+
+        internal ConcurrentDictionary<string, ImmutableArray<ImmutableArray<string>>> Rows { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        internal Lazy<Compilation> Metadata { get; } = new(() =>
+            compilation.Options.MetadataImportOptions is MetadataImportOptions.All
+                ? compilation
+                : compilation.RemoveAllSyntaxTrees().WithOptions(compilation.Options.WithMetadataImportOptions(MetadataImportOptions.All)));
+    }
+
     private static readonly ConditionalWeakTable<Compilation, ConditionalWeakTable<AnalyzerOptions, CompilationFacts>> s_facts = new();
 
     private readonly CompilationFacts _facts = FactsOf(compilation, options);
@@ -54,25 +71,6 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
 
     private static CompilationFacts FactsOf(Compilation compilation, AnalyzerOptions options)
         => s_facts.GetValue(compilation, static _ => new()).GetValue(options, settings => new(compilation, settings));
-
-    private sealed class CompilationFacts(Compilation compilation, AnalyzerOptions options) {
-        internal Lazy<CompilationStart> Host { get; } = new(() => new(compilation, options, []));
-
-        internal ConcurrentDictionary<Type, Lazy<object>> Tables { get; } = new();
-
-        internal ConcurrentDictionary<string, ImmutableArray<ISymbol>> Symbols { get; } = new(StringComparer.Ordinal);
-
-        internal ConditionalWeakTable<ControlFlowGraph, ControlFlow> Graphs { get; } = new();
-
-        internal ConditionalWeakTable<SyntaxTree, SemanticModel> Models { get; } = new();
-
-        internal ConcurrentDictionary<string, ImmutableArray<ImmutableArray<string>>> Rows { get; } = new(StringComparer.OrdinalIgnoreCase);
-
-        internal Lazy<Compilation> Metadata { get; } = new(() =>
-            compilation.Options.MetadataImportOptions is MetadataImportOptions.All
-                ? compilation
-                : compilation.RemoveAllSyntaxTrees().WithOptions(compilation.Options.WithMetadataImportOptions(MetadataImportOptions.All)));
-    }
 
     // --- [SYMBOLS]
 

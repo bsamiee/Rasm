@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace Taraz.Rhino.Geometry;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class VectorAngleRule() : CompilationStartAnalyzer(Descriptors.VectorAngle) {
@@ -46,8 +46,6 @@ public sealed class VectorAngleRule() : CompilationStartAnalyzer(Descriptors.Vec
                     ? [finding] : []),
         ];
     }
-
-    // --- [REPLACEMENT]
 
     private static Diagnostic? Replacement(IConditionalOperation choice, ILocalSymbol first, ILocalSymbol second, IMethodSymbol angle, CancellationToken token) {
         static IVariableDeclaratorOperation? Declaration(IOperation statement)

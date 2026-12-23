@@ -5,6 +5,8 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.CSharp.Resources;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed class Disposal(CompilationStart host) {
     private readonly INamedTypeSymbol _disposable = host.Compilation.GetSpecialType(SpecialType.System_IDisposable);
     private readonly INamedTypeSymbol? _asyncDisposable = host.Type("T:System.IAsyncDisposable");

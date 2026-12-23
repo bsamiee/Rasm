@@ -7,7 +7,7 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks.Deformation;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Deformation", "macOS")]
 [SupportedOSPlatform("macos")]

@@ -13,7 +13,7 @@ using UnitsNet;
 
 namespace Rasm.Imaging.Warping;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<string>]
 public sealed partial class MapReading {
@@ -60,7 +60,6 @@ public sealed partial class MapReading {
 [JsonDerivedType(typeof(Frosted), nameof(Frosted))]
 [JsonDerivedType(typeof(TinyLens), nameof(TinyLens))]
 public closed record GlassSurface {
-
     public sealed record Raindrops(
         Scatter Elements,
         [property: Description("Fall in short sides per second")] float Fall = 0.015f,

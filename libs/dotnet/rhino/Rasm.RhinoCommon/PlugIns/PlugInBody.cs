@@ -13,7 +13,7 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.PlugIns;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record HostMembers(
     Func<LicenseCapabilities, string?, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> GetLicense,
@@ -25,12 +25,7 @@ public sealed record HostMembers(
     public delegate bool OwnerReader(out string owner, out string organization);
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class PlugInBody {
-
-    // --- [STATE]
-
     private readonly Ref<Option<Func<Fin<Unit>>>> _stop = Ref(Option<Func<Fin<Unit>>>.None);
     private readonly HostMembers _members;
     private readonly PlugInDefinition _definition;

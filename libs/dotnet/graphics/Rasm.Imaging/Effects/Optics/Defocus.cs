@@ -10,11 +10,9 @@ using UnitsNet;
 
 namespace Rasm.Imaging.Effects.Optics;
 
-public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
-    public static Seq<DomainRule<Defocus>> Domains { get; } = [
-        DomainRule.Of(static (Defocus state) => state.Radius.Value, static _ => Scale.Free.Within(0d, 0.25d) with { Usual = Some((0d, 0.05d)) }),
-    ];
+// --- [TYPES] ---------------------------------------------------------------------------
 
+public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
     public sealed record Uniform : Defocus;
 
     public sealed record Depth : Defocus {
@@ -37,6 +35,10 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
         public ShortSideLength Extent { get; init; } = ShortSideLength.Create(0.15f);
         public ShortSideLength Feather { get; init; } = ShortSideLength.Create(0.25f);
     }
+
+    public static Seq<DomainRule<Defocus>> Domains { get; } = [
+        DomainRule.Of(static (Defocus state) => state.Radius.Value, static _ => Scale.Free.Within(0d, 0.25d) with { Usual = Some((0d, 0.05d)) }),
+    ];
 
     public static Defocus Default { get; } = new Uniform { Radius = ShortSideLength.Create(0.006f) };
     public static Defocus Portrait { get; } = new Depth { Radius = ShortSideLength.Create(0.018f), CatEye = 0.4f, Highlights = 1.5f };

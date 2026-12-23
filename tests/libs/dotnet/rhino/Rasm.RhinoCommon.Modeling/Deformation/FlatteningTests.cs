@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Deformation;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class FlatteningTests {
 

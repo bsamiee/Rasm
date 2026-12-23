@@ -8,32 +8,10 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.Thinktecture;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class EnumScanRule() : CompilationStartAnalyzer(Descriptors.EnumScan) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        ThinktectureSymbols generated = host.Table(static start => new ThinktectureSymbols(start));
-        if (generated.Items.IsEmpty) return [];
-
-        KeyScans scans = new(host, generated, host.Table(static start => new LanguageExtSymbols(start)));
-        return [
-            new AnalyzerAction.MemberReference([.. scans.Required, .. scans.Membership, .. scans.Optional], (operation, analysis)
-                => operation is IInvocationOperation { SemanticModel: { } model } call && !IsCapturedAsSyntax(call, host) && scans.Search(call) is (var source, var predicate)
-                && scans.Items(source) is { Property.ContainingType: var owner } items
-                && Lambda(predicate) is { Symbol.Parameters: [var item], Body: var body } && scans.Equality(SingleOperation(body)) is (var left, var right, var comparison)
-                && (scans.IsKeyEquality(left, right, item, owner, comparison) ? right : scans.IsKeyEquality(right, left, item, owner, comparison) ? left : null) is { } key
-                && (!IsOneOf(call.TargetMethod, scans.Required) || scans.IsKnownKey(call, owner, key, analysis))
-                    ? [
-                        Descriptors.EnumScan.With(
-                            call.Syntax.GetLocation(), model, scans.Lookup(call, items, key), analysis.CancellationToken, call.TargetMethod.Name, owner.Name),
-                    ]
-                    : []),
-        ];
-    }
-
-    // --- [TABLES]
-
     private sealed class KeyScans(CompilationStart host, ThinktectureSymbols generated, LanguageExtSymbols package) {
         private readonly INamedTypeSymbol? _guid = host.Type(typeof(Guid));
         private readonly INamedTypeSymbol? _scanFailure = host.Type(typeof(InvalidOperationException));
@@ -156,6 +134,26 @@ public sealed class EnumScanRule() : CompilationStartAnalyzer(Descriptors.EnumSc
             => type.TypeKind is TypeKind.Enum || IsSame(type, _guid)
             || type.SpecialType is (>= SpecialType.System_Boolean and <= SpecialType.System_UInt64)
                 or SpecialType.System_Decimal or SpecialType.System_IntPtr or SpecialType.System_UIntPtr;
+    }
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        ThinktectureSymbols generated = host.Table(static start => new ThinktectureSymbols(start));
+        if (generated.Items.IsEmpty) return [];
+
+        KeyScans scans = new(host, generated, host.Table(static start => new LanguageExtSymbols(start)));
+        return [
+            new AnalyzerAction.MemberReference([.. scans.Required, .. scans.Membership, .. scans.Optional], (operation, analysis)
+                => operation is IInvocationOperation { SemanticModel: { } model } call && !IsCapturedAsSyntax(call, host) && scans.Search(call) is (var source, var predicate)
+                && scans.Items(source) is { Property.ContainingType: var owner } items
+                && Lambda(predicate) is { Symbol.Parameters: [var item], Body: var body } && scans.Equality(SingleOperation(body)) is (var left, var right, var comparison)
+                && (scans.IsKeyEquality(left, right, item, owner, comparison) ? right : scans.IsKeyEquality(right, left, item, owner, comparison) ? left : null) is { } key
+                && (!IsOneOf(call.TargetMethod, scans.Required) || scans.IsKnownKey(call, owner, key, analysis))
+                    ? [
+                        Descriptors.EnumScan.With(
+                            call.Syntax.GetLocation(), model, scans.Lookup(call, items, key), analysis.CancellationToken, call.TargetMethod.Name, owner.Name),
+                    ]
+                    : []),
+        ];
     }
 }
 

@@ -11,6 +11,8 @@ using System.Globalization;
 
 namespace Darkroom.Interface.Filmstrips;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal closed record StripContent {
     internal sealed record Looks : StripContent;
     internal sealed record Strengths(StripSource.Strengths Source) : StripContent;
@@ -32,6 +34,8 @@ internal sealed record TestBand(Key Id, string Label, bool Current, Fin<Option<E
 
 internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
     Option<(Key Id, long Started)> Filling = default) {
+    private static readonly Property<Effect, float> s_exposure = Effect.Setting(static (SceneExposure exposure) => exposure.Stops);
+
     internal Guid Session { get; } = Guid.CreateVersion7();
     internal ComparisonPage Comparison => new(Session, Page);
     public int Page { get; init; }
@@ -56,8 +60,6 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
         return Step(scale) == next.Step(scale) ? Error.New(DarkroomWords.Write(LocalText.Culture,
             shift > 0 ? "Refusal.Strip.FullRange" : "Refusal.Strip.SmallestStep")) : next;
     }
-
-    private static readonly Property<Effect, float> s_exposure = Effect.Setting(static (SceneExposure exposure) => exposure.Stops);
 
     public Seq<TestBand> Bands(DarkroomState room) {
         QuantityFormat format = RhinoQuantities.Of(room.Document);

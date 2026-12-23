@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Grasshopper.Solutions;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class UncancelledSolveTests : CodeFixVerifier<CallReachabilityRule, RhinoCodeFix, CSharpCodeFixTest<CallReachabilityRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task PollingInOneLoopCannotCancelTheNextLoop()

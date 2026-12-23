@@ -18,7 +18,7 @@ using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 
 namespace Rasm.Imaging.Files;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record DocumentLayer {
     private DocumentLayer(string name, float opacity, bool visible) => (Name, Opacity, Visible) = (name, opacity, visible);
@@ -343,7 +343,7 @@ internal static class Documents {
                 .Map(_ => new PixelFrame(bounds.Location, size, canvas, content, pixels));
         });
 
-    // --- [COMPOSITION]
+    // --- [COMPOSITING]
 
     public static IO<ImageFile.Document> From(OutputDepth depth, Seq<DocumentLayer> layers, Func<PixelPass, PixelExtent, IO<PixelFrame>> render)
         => from supported in IO.lift(Fault.Unless(Keys.ContainsKey(depth), ImagingReason.Unsupported, depth))

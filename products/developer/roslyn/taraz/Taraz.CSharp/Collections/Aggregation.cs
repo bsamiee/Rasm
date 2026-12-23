@@ -7,6 +7,8 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.Collections;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class FoldedSumRule() : CompilationStartAnalyzer(Descriptors.FoldedSum) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {

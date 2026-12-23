@@ -6,6 +6,8 @@ using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Host;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class DisplayBenchHarness {
     internal static IO<T> InDocument<T>(Func<RhinoDoc, IO<T>> prepare)
         => Prepared(RhinoBenchHost.Native, _ => Prepared(

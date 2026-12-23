@@ -3,47 +3,9 @@ using System.Text.Json;
 
 namespace Rasm.Skia.Editing;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Key {
-    private const char Prefix = '#';
-    private const char Seat = '@';
-    private const string Joint = "/";
-    private const string Escape = "\\";
-
-    private protected Key(string identifier) => Identifier = identifier;
-
-    public string Identifier { get; }
-
-    public Key Under(Key outer) => new Path([outer, this]);
-
-    internal static Path Composed(params Seq<Key> parts)
-        => new(parts.Bind(static part => Seq(new Position(part is Path path ? (uint)path.Segments.Count + 1u : 0u), part)));
-
-    internal bool Ends(Seq<Key> path)
-        => path.Last == Some(this) || (this is Path target && path.Fold(Some(0), (matched, segment) => matched.Bind(count => segment switch {
-            Path nested => target.Segments.AsSpan()[count..].StartsWith(nested.Segments.AsSpan()) ? Some(count + nested.Segments.Count) : None,
-            Named or Ordinal or Position or Slot => target.Segments.At(count) == Some(segment) ? Some(count + 1) : None,
-        })).Exists(count => count == target.Segments.Count));
-
-    public Key Caption() => new Path([this, new Named(nameof(Caption))]);
-
-    internal Option<int> Place
-        => this switch {
-            Position { Index: <= int.MaxValue and var index } => Some((int)index),
-            Position or Named or Ordinal or Slot or Path => None,
-        };
-
-    public bool Within(Key outer)
-        => (this, outer) switch {
-            (Path inner, Path parent) => inner.Segments.StartsWith(parent.Segments),
-            (Path inner, _) => inner.Segments.Head == Some(outer),
-            (_, Path { Segments: [] }) => true,
-            (_, Path { Segments: [var only] }) => only == this,
-            (_, Path) => false,
-            _ => this == outer,
-        };
-
     public sealed record Named(string Name) : Key((Name is [Prefix, ..] ? $"{Prefix}{Name}" : Name)
         .Replace(Escape, Escape + Escape, StringComparison.Ordinal)
         .Replace(Joint, Escape + Joint, StringComparison.Ordinal)) {
@@ -88,6 +50,44 @@ public closed record Key {
             Named or Ordinal or Position or Slot => [segment],
         }).Strict();
     }
+
+    private const char Prefix = '#';
+    private const char Seat = '@';
+    private const string Joint = "/";
+    private const string Escape = "\\";
+
+    private protected Key(string identifier) => Identifier = identifier;
+
+    public string Identifier { get; }
+
+    public Key Under(Key outer) => new Path([outer, this]);
+
+    internal static Path Composed(params Seq<Key> parts)
+        => new(parts.Bind(static part => Seq(new Position(part is Path path ? (uint)path.Segments.Count + 1u : 0u), part)));
+
+    internal bool Ends(Seq<Key> path)
+        => path.Last == Some(this) || (this is Path target && path.Fold(Some(0), (matched, segment) => matched.Bind(count => segment switch {
+            Path nested => target.Segments.AsSpan()[count..].StartsWith(nested.Segments.AsSpan()) ? Some(count + nested.Segments.Count) : None,
+            Named or Ordinal or Position or Slot => target.Segments.At(count) == Some(segment) ? Some(count + 1) : None,
+        })).Exists(count => count == target.Segments.Count));
+
+    public Key Caption() => new Path([this, new Named(nameof(Caption))]);
+
+    internal Option<int> Place
+        => this switch {
+            Position { Index: <= int.MaxValue and var index } => Some((int)index),
+            Position or Named or Ordinal or Slot or Path => None,
+        };
+
+    public bool Within(Key outer)
+        => (this, outer) switch {
+            (Path inner, Path parent) => inner.Segments.StartsWith(parent.Segments),
+            (Path inner, _) => inner.Segments.Head == Some(outer),
+            (_, Path { Segments: [] }) => true,
+            (_, Path { Segments: [var only] }) => only == this,
+            (_, Path) => false,
+            _ => this == outer,
+        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -7,6 +7,8 @@ using Rasm.Skia.Editing.Quantities;
 
 namespace Rasm.RhinoCommon.Widgets.Interaction;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 [Flags]
 public enum CurveSnaps {
     None = (int)rhino_snap_curve_flags.none,
@@ -123,7 +125,7 @@ public sealed record Rail {
         return curve;
     }
 
-    // --- [PLACES]
+    // --- [CURVES]
 
     private Fin<Curve> Shaped()
         => Shape switch {
@@ -185,6 +187,8 @@ public sealed record Rail {
                    Calls.Accepted(() => held.Translate(offset)).Map(_ => held))
            select Some<GuideConstraint>(new GuideConstraint.OnGeometry(trace));
 
+    // --- [STATIONS]
+
     public Fin<Plane> At(double value, Option<ScalarScope> scope = default) {
         ScalarScope evaluated = scope.IfNone(ScalarScope.Still);
         return OnCurve(evaluated, curve => Located(evaluated, curve, value));
@@ -234,6 +238,41 @@ public sealed record Rail {
         return Conversions.Present(new Plane(curve.PointAt(parameter), tangent, across.IsTiny() ? Vector3d.CrossProduct(Vector3d.YAxis, tangent) : across))
             .ToFin(Fault.Of(RhinoReason.Declined, parameter));
     }
+
+    internal Option<Func<Scalar, ScalarPoint>> Place
+        => Shape switch {
+            RailShape.Circular { Arc: var arc } => Polar(arc),
+            RailShape.Geometry { Curve: { Disposed: false } curve } when ByLength && curve.TryGetArc(out Arc arc) => Polar(arc),
+            RailShape.Geometry { Curve: { Disposed: false } curve } when ByLength && curve.IsLinear()
+                => Some<Func<Scalar, ScalarPoint>>(at => ((ScalarPoint)curve.PointAtStart).Toward(curve.PointAtEnd, Shared(at, closed: false))),
+            RailShape.Path { Value: { Closed: false, Through: [var from, var to] } }
+                => Some<Func<Scalar, ScalarPoint>>(at => from.Toward(to, Shared(at, closed: false))),
+            RailShape.Stationed { Stations: [var from, var to] }
+                => Some<Func<Scalar, ScalarPoint>>(at => ((ScalarPoint)from.Point).Toward(to.Point, Shared(at, closed: false))),
+            RailShape.Geometry or RailShape.Path or RailShape.Stationed => None,
+        };
+
+    internal (ScalarPoint Start, ScalarPoint End) Ends
+        => Shape switch {
+            RailShape.Geometry { Curve: { Disposed: false } curve } => (curve.PointAtStart, curve.PointAtEnd),
+            RailShape.Geometry => (ScalarPoint.Origin, ScalarPoint.Origin),
+            RailShape.Path { Value: var path } => (path.Through.Head.IfNone(ScalarPoint.Origin), (path.Closed ? path.Through.Head : path.Through.Last).IfNone(ScalarPoint.Origin)),
+            RailShape.Circular { Arc: var arc } => (arc.StartPoint, arc.EndPoint),
+            RailShape.Stationed { Stations: var stations } => (stations[0].Point, stations[^1].Point),
+        };
+
+    private Func<Scalar, ScalarPoint> Polar(Arc arc) => at => ScalarPoint.Polar(arc.Plane, arc.Radius, arc.StartAngle + arc.Angle * Shared(at, arc.IsCircle));
+
+    private Scalar Shared(Scalar at, bool closed) {
+        Scalar start = Scaling.Warped(From);
+        Scalar length = Scaling.Warped(To) - start;
+        Scalar moving = (length > 0d) + (length < 0d);
+        Scalar station = Mappings.Fold(at, static (value, mapping) => mapping.Forward(value));
+        Scalar share = moving * (Scaling.Warped(station) - start) / (length + (1d - moving));
+        return closed ? share : share.Max(0d).Min(1d);
+    }
+
+    // --- [PROJECTION]
 
     public Fin<(double Value, Plane Frame)> Project(Point3d point, Option<double> near = default, Option<ScalarScope> scope = default, bool local = true) {
         ScalarScope evaluated = scope.IfNone(ScalarScope.Still);
@@ -298,39 +337,6 @@ public sealed record Rail {
             return (snapped ? end : Parameter(scope, curve, range, value).Map(parameter => curve.PointAt(parameter) + (end - start)))
                 .Bind(at => Reached(scope, curve, range, at, reference, local: !snapped)).Map(static reached => reached.Value);
         });
-
-    internal Option<Func<Scalar, ScalarPoint>> Place
-        => Shape switch {
-            RailShape.Circular { Arc: var arc } => Polar(arc),
-            RailShape.Geometry { Curve: { Disposed: false } curve } when ByLength && curve.TryGetArc(out Arc arc) => Polar(arc),
-            RailShape.Geometry { Curve: { Disposed: false } curve } when ByLength && curve.IsLinear()
-                => Some<Func<Scalar, ScalarPoint>>(at => ((ScalarPoint)curve.PointAtStart).Toward(curve.PointAtEnd, Shared(at, closed: false))),
-            RailShape.Path { Value: { Closed: false, Through: [var from, var to] } }
-                => Some<Func<Scalar, ScalarPoint>>(at => from.Toward(to, Shared(at, closed: false))),
-            RailShape.Stationed { Stations: [var from, var to] }
-                => Some<Func<Scalar, ScalarPoint>>(at => ((ScalarPoint)from.Point).Toward(to.Point, Shared(at, closed: false))),
-            RailShape.Geometry or RailShape.Path or RailShape.Stationed => None,
-        };
-
-    internal (ScalarPoint Start, ScalarPoint End) Ends
-        => Shape switch {
-            RailShape.Geometry { Curve: { Disposed: false } curve } => (curve.PointAtStart, curve.PointAtEnd),
-            RailShape.Geometry => (ScalarPoint.Origin, ScalarPoint.Origin),
-            RailShape.Path { Value: var path } => (path.Through.Head.IfNone(ScalarPoint.Origin), (path.Closed ? path.Through.Head : path.Through.Last).IfNone(ScalarPoint.Origin)),
-            RailShape.Circular { Arc: var arc } => (arc.StartPoint, arc.EndPoint),
-            RailShape.Stationed { Stations: var stations } => (stations[0].Point, stations[^1].Point),
-        };
-
-    private Func<Scalar, ScalarPoint> Polar(Arc arc) => at => ScalarPoint.Polar(arc.Plane, arc.Radius, arc.StartAngle + arc.Angle * Shared(at, arc.IsCircle));
-
-    private Scalar Shared(Scalar at, bool closed) {
-        Scalar start = Scaling.Warped(From);
-        Scalar length = Scaling.Warped(To) - start;
-        Scalar moving = (length > 0d) + (length < 0d);
-        Scalar station = Mappings.Fold(at, static (value, mapping) => mapping.Forward(value));
-        Scalar share = moving * (Scaling.Warped(station) - start) / (length + (1d - moving));
-        return closed ? share : share.Max(0d).Min(1d);
-    }
 }
 
 public sealed record SnapCurve(Rail Rail) {

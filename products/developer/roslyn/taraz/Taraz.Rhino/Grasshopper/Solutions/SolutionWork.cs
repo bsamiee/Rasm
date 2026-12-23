@@ -8,9 +8,11 @@ using Taraz.Rhino.Execution;
 
 namespace Taraz.Rhino.Grasshopper.Solutions;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class SolutionWork(CompilationStart host, RhinoCommonSymbols rhino, GrasshopperSymbols grasshopper) {
+    private sealed record Polling(ImmutableHashSet<ISymbol> Independent, ImmutableHashSet<ISymbol> Supplied);
+
     private readonly ImmutableArray<ISymbol> _operatorTypes = host.Members($"T:{typeof(ParallelEnumerable).FullName}", $"T:{typeof(Enumerable).FullName}");
 
     private readonly ImmutableArray<ISymbol> _parallelQueries = host.Members($"O:{typeof(ParallelEnumerable).FullName}.{nameof(ParallelEnumerable.AsParallel)}");
@@ -178,8 +180,6 @@ internal sealed class SolutionWork(CompilationStart host, RhinoCommonSymbols rhi
         }).Last();
         return (result.Independent, result.Supplied);
     }
-
-    private sealed record Polling(ImmutableHashSet<ISymbol> Independent, ImmutableHashSet<ISymbol> Supplied);
 
     private bool RepeatsWithoutCancellation(Observation.Loop loop, ImmutableHashSet<Location> inspections, CancellationToken token) {
         IOperation? operation = host.Operation(loop.Syntax.GetSyntax(token), token);

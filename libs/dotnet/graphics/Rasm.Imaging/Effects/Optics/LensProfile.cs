@@ -10,6 +10,8 @@ using Rasm.Skia.Editing.Quantities;
 using Rasm.Imaging.Effects.Warping;
 namespace Rasm.Imaging.Effects.Optics;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record LensProfile(double Dispersion = 0.05d, [property: Range(0d, 1d)] float Fit = 0f) : IEffect<LensProfile>, IDomains<LensProfile> {
     public static Seq<DomainRule<LensProfile>> Domains { get; } = [
         DomainRule.Of(static (LensProfile state) => state.Dispersion, static _ => Scale.Free with { Usual = Some((0d, 0.15d)) }),

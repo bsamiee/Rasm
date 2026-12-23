@@ -11,6 +11,8 @@ using Rasm.Skia.Editing.Quantities;
 using Rasm.Imaging.Effects.Optics;
 namespace Rasm.Imaging.Effects.Warping;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record Glass(
     float Strength = 0.06f,
     [property: Range(0f, float.MaxValue, MinimumIsExclusive = true)] float RefractiveIndex = 1.5f,

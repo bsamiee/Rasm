@@ -9,7 +9,7 @@ using UUIDNext;
 
 namespace Rasm.Rhino.Rui;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record RuiTab(Guid Id, ToolbarTab Tab, ToolbarLayout Layout, Option<(ToolbarContainer Container, HostPlatforms Scope)> Sidebar);
 
@@ -31,8 +31,6 @@ internal sealed class ToolbarLayout(Guid id, ToolbarDefinition toolbar, HostPlat
     internal HostPlatforms Scope { get; } = scope;
     internal bool Visible => !_slots.IsEmpty;
     internal Seq<ToolbarLayout> Reachable => toSeq(SuperEnumerable.TraverseDepthFirst(this, static row => row._slots.Choose(static slot => slot.Child)));
-
-    // --- [ROUTES]
 
     private static Slot Place(Guid owner, int group, CommandItem<Macro> item, int occurrence, HostPlatforms scope) {
         CommandPresentation presentation = item.Presentation;

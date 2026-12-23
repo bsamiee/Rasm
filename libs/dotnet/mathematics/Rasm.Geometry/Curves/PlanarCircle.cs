@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace Rasm.Geometry.Curves;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PlanarCircle(Complex Center, double Radius) {
     public Complex At(double angle) => Center + Complex.FromPolarCoordinates(Radius, angle);

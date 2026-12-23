@@ -12,7 +12,7 @@ using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Content;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ContentSerializer(FileExtension FileExtension, RenderContentKind ContentKind, string EnglishDescription) {
     public Option<Func<FilePath, RenderContent?>> Read { get; init; }
@@ -52,8 +52,6 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
            }, content)).OnMainThread
            select unit;
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal sealed class DefinedContentSerializer(ContentSerializer row)
     : RenderContentSerializer(row.FileExtension.Name, row.ContentKind, row.Read.IsSome || row.Load.IsSome, row.Write.IsSome) {
@@ -96,8 +94,6 @@ internal sealed class DefinedContentSerializer(ContentSerializer row)
             Contents.SetOwnership(content, owned: false);
         });
     }
-
-    // --- [STEPS]
 
     private Fin<Action<RenderContent, string, int>> Reported(LoadMultipleFlags flags)
         => Conversions.Known(flags).Map(Action<RenderContent, string, int> (known) => known switch {

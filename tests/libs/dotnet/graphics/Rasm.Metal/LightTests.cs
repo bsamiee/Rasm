@@ -16,7 +16,12 @@ using Xunit;
 
 namespace Rasm.Metal.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class LightTests {
+
+    // --- [SKIES]
+
     [Fact]
     public void AStillSkyKeepsTheSameSparseStarsWhenSceneTimeAdvances() {
         PixelExtent extent = PixelExtent.Validated(640, 360).ThrowIfFail();
@@ -34,26 +39,6 @@ public sealed class LightTests {
         Assert.Contains(sky, static pixel => pixel != Vector4.UnitW);
         Assert.Contains(sky, static pixel => pixel == Vector4.UnitW);
         Expect.Close(sky, Sky(1), 1e-6f);
-    }
-
-    [Fact]
-    public void EmittedLightIsIndependentOfBackdropAlphaAndNeverAddsCoverage() {
-        PixelExtent extent = PixelExtent.Validated(128, 96).ThrowIfFail();
-        Effect stars = EffectSamples.Entry(Starfield.Default with { SkyExposure = 0f }) with { Where = Coverage.Whole };
-        EffectChain chain = EffectChain.Validated([stars]).ThrowIfFail();
-        EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb);
-        Vector4[] Render(float alpha) {
-            PixelPass dark = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => Vector4.UnitW * alpha), extent);
-            PixelPass root = chain.Graph(dark, context, EffectFiles.Create()).Run().Root;
-            return [.. PassEncoder.Rendered(root, extent).Run().View.Span];
-        }
-
-        Vector4[] opaque = Render(1f);
-        Vector4[] transparent = Render(0f);
-
-        Assert.Contains(opaque, static pixel => pixel.X > 0f);
-        Assert.All(opaque, static pixel => Assert.Equal(1f, pixel.W));
-        Expect.Close(opaque.Select(static pixel => pixel with { W = 0f }).ToArray(), transparent, 1e-6f);
     }
 
     [Fact]
@@ -108,60 +93,26 @@ public sealed class LightTests {
         Assert.InRange(reference.Zip(averaged, static (a, b) => double.Abs(a.Y - b.Y)).Sum() / energy, 0d, 0.15d);
     }
 
+    // --- [EMISSION]
+
     [Fact]
-    public void GrainPreservesMeanLightAndNoiseStaysAnchoredInADetail() {
-        PixelExtent extent = PixelExtent.Validated(512, 256).ThrowIfFail();
-        Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, p =>
-            new Vector4(new Vector3(p.X < extent.Width / 2 ? 0.0625f : 1f), 1f));
-        Effect grain = EffectSamples.Entry(FilmGrain.Default);
+    public void EmittedLightIsIndependentOfBackdropAlphaAndNeverAddsCoverage() {
+        PixelExtent extent = PixelExtent.Validated(128, 96).ThrowIfFail();
+        Effect stars = EffectSamples.Entry(Starfield.Default with { SkyExposure = 0f }) with { Where = Coverage.Whole };
+        EffectChain chain = EffectChain.Validated([stars]).ThrowIfFail();
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb);
-        static PixelFrame Render(EffectChain chain, PixelPass input, EffectContext view) {
-            EffectGraph graph = chain.Graph(input, view, EffectFiles.Create()).Run();
-            return PassEncoder.Rendered(graph.Root, view.Extent).Run();
+        Vector4[] Render(float alpha) {
+            PixelPass dark = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => Vector4.UnitW * alpha), extent);
+            PixelPass root = chain.Graph(dark, context, EffectFiles.Create()).Run().Root;
+            return [.. PassEncoder.Rendered(root, extent).Run().View.Span];
         }
 
-        PixelPass full = TextureSamples.Pass(source, extent);
-        PixelFrame frame = Render(EffectChain.Validated([grain]).ThrowIfFail(), full, context);
-        Vector4[] image = [.. frame.View.Span];
-        double[] residuals = [.. image.Zip(source, static (sample, reference) => (double)sample.Y / reference.Y - 1d)];
-        double[] shadows = [.. residuals.Where(static (_, i) => i % 512 < 256)];
-        double[] highlights = [.. residuals.Where(static (_, i) => i % 512 >= 256)];
+        Vector4[] opaque = Render(1f);
+        Vector4[] transparent = Render(0f);
 
-        Assert.InRange(double.Abs(shadows.Average()), 0d, 0.01d);
-        Assert.InRange(double.Abs(highlights.Average()), 0d, 0.01d);
-        double highlightPower = highlights.Average(static error => error * error);
-        Assert.True(highlightPower > 0d);
-        Assert.True(shadows.Average(static error => error * error) > highlightPower);
-
-        Point origin = new(247, 27);
-        PixelExtent detail = PixelExtent.Validated(23, 17).ThrowIfFail();
-        int At(int x, int y) => (y + origin.Y) * extent.Width + x + origin.X;
-        PixelPass cropped = TextureSamples.Pass(PixelSamples.Create(detail.Width, detail.Height, pixel => source[At(pixel.X, pixel.Y)]), detail);
-        Effect sensor = EffectSamples.Entry(SensorNoise.Default with { Row = 0.01f });
-        EffectChain chain = EffectChain.Validated([grain, sensor]).ThrowIfFail();
-        Vector4[] sheet = [.. Render(chain, full, context).View.Span];
-        PixelFrame patch = Render(chain, cropped, context with { Extent = detail, Window = Some((extent, origin)) });
-        Vector4[] expected = PixelSamples.Create(detail.Width, detail.Height, pixel => sheet[At(pixel.X, pixel.Y)]);
-        Expect.Close(expected, [.. patch.View.Span], 1e-6f);
-    }
-
-    [Theory]
-    [InlineData(320, 240)]
-    [InlineData(640, 480)]
-    public void HeatHazeBendsAStraightHorizonWithoutDoublingItOrPullingBlackIntoTheFrame(int width, int height) {
-        PixelExtent extent = PixelExtent.Validated(width, height).ThrowIfFail();
-        Vector4[] source = PixelSamples.Create(width, height, p => new Vector4(new Vector3(p.Y < height / 2 ? 0.25f : 0.75f), 1f));
-        EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb);
-        EffectChain chain = EffectChain.Validated([EffectSamples.Entry(Turbulence.Default)]).ThrowIfFail();
-        PixelPass root = chain.Graph(TextureSamples.Pass(source, extent), context, EffectFiles.Create()).Run().Root;
-        PixelFrame image = PassEncoder.Rendered(root, extent).Run();
-
-        int[] horizon = [.. Enumerable.Range(0, width).Select(x => {
-            Assert.Equal(0.25f, image.View.Span[0, x].X, 0.001f);
-            Assert.Equal(0.75f, image.View.Span[height - 1, x].X, 0.001f);
-            return Assert.Single(Enumerable.Range(1, height - 1), y => image.View.Span[y - 1, x].X < 0.5f && image.View.Span[y, x].X >= 0.5f);
-        })];
-        Assert.True(horizon.Max() > horizon.Min());
+        Assert.Contains(opaque, static pixel => pixel.X > 0f);
+        Assert.All(opaque, static pixel => Assert.Equal(1f, pixel.W));
+        Expect.Close(opaque.Select(static pixel => pixel with { W = 0f }).ToArray(), transparent, 1e-6f);
     }
 
     [Theory]
@@ -193,6 +144,75 @@ public sealed class LightTests {
         Assert.Contains(wide.Zip(narrow), static pair => float.Abs(pair.First.X - pair.Second.X) > 0.001f);
         Assert.All(BehindMask(Spill(14d) with { Where = left }), static pixel => Assert.Equal(Vector4.UnitW, pixel));
     }
+
+    // --- [ATMOSPHERE]
+
+    [Theory]
+    [InlineData(320, 240)]
+    [InlineData(640, 480)]
+    public void HeatHazeBendsAStraightHorizonWithoutDoublingItOrPullingBlackIntoTheFrame(int width, int height) {
+        PixelExtent extent = PixelExtent.Validated(width, height).ThrowIfFail();
+        Vector4[] source = PixelSamples.Create(width, height, p => new Vector4(new Vector3(p.Y < height / 2 ? 0.25f : 0.75f), 1f));
+        EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb);
+        EffectChain chain = EffectChain.Validated([EffectSamples.Entry(Turbulence.Default)]).ThrowIfFail();
+        PixelPass root = chain.Graph(TextureSamples.Pass(source, extent), context, EffectFiles.Create()).Run().Root;
+        PixelFrame image = PassEncoder.Rendered(root, extent).Run();
+
+        int[] horizon = [.. Enumerable.Range(0, width).Select(x => {
+            Assert.Equal(0.25f, image.View.Span[0, x].X, 0.001f);
+            Assert.Equal(0.75f, image.View.Span[height - 1, x].X, 0.001f);
+            return Assert.Single(Enumerable.Range(1, height - 1), y => image.View.Span[y - 1, x].X < 0.5f && image.View.Span[y, x].X >= 0.5f);
+        })];
+        Assert.True(horizon.Max() > horizon.Min());
+    }
+
+    [Fact]
+    public void SnowAtFullDensityAddsHalfAStreakOfAssociatedWhiteOnlyInTheSelectedHalf() {
+        PixelExtent extent = PixelExtent.Validated(16, 5).ThrowIfFail();
+        Vector4 black = new(0f, 0f, 0f, 0.5f);
+        PixelPass source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => black), extent);
+        PixelPass region = PixelPass.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
+        PositionalOperation.Snow snow = new(5, 1d, 1f, new VaryingNumber(1f, Coverage: Some(region)),
+            0f, 0d, Gamut.StandardRgb.Luminance, HashSeed.Of(NoiseSequence.VideoSnow, 15));
+        PixelFrame frame = PassEncoder.Rendered(new PixelPass.Positional(source, snow), extent).Run();
+
+        Assert.All(Enumerable.Range(0, 5), y => {
+            Assert.Equal(black, frame.View.Span[y, 1]);
+            Assert.Equal(new Vector4(0.25f, 0.25f, 0.25f, 0.5f), frame.View.Span[y, 14]);
+        });
+    }
+
+    [Fact]
+    public async Task EachAdditionalHalfDistanceHalvesOnlyTheLightAboveTheFogColorAfterExposure() {
+        PixelExtent extent = PixelExtent.Validated(6, 1).ThrowIfFail();
+        PixelPass depth = PixelPass.Table([new(1f), new(2f), new(5f), new(8f), new(8f), new(8f)]).ThrowIfFail();
+        PixelPass density = PixelPass.Table([Vector4.One, Vector4.One, Vector4.One, Vector4.One, new(0.5f, 0.5f, 0.5f, 1f), Vector4.UnitW]).ThrowIfFail();
+        PixelPass source = TextureSamples.Pass(PixelSamples.Create(6, 1, static _ => new Vector4(new Vector3(0.5f), 1f)), extent);
+        Camera camera = new(Matrix4x4.Identity, new Projection.Orthographic(extent, ViewWindow.Centered(2f, extent).ThrowIfFail()), None);
+        EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) {
+            Camera = Some(camera),
+            Subject = Some(density),
+            Guides = HashMap((GuideRole.Depth, depth)),
+        };
+        Fog.Depth fog = new() {
+            Start = UnitsNet.Length.FromMeters(2),
+            Visibility = UnitsNet.Length.FromMeters(3d * double.Log(20d)),
+            Density = new Varying<float>(float.Log(2f)) { Follows = Some<Coverage>(new CoverageSource.Subject()) },
+            Colors = Ramps.Solid(new Unicolour(ColourSpace.RgbLinear, 0.25d)),
+        };
+        EffectChain chain = EffectChain.Validated([
+            EffectSamples.Entry(new SceneExposure(1f)),
+            EffectSamples.Entry<Fog>(fog),
+        ]).ThrowIfFail();
+        CancellationToken token = TestContext.Current.CancellationToken;
+        EffectGraph graph = await chain.Graph(source, context, EffectFiles.Create()).RunAsync(token);
+        PixelFrame frame = await PassEncoder.Rendered(graph.Root, extent).RunAsync(token);
+
+        float[] light = [1f, 1f, 0.625f, 0.4375f, 0.625f, 1f];
+        Expect.Close(light.Select(static value => new Vector4(new Vector3(value), 1f)).ToArray(), frame.View.Span.GetRowSpan(0), 0.002f);
+    }
+
+    // --- [FOCUS]
 
     [Fact]
     public void FocusKeepsTheSignedBlurOnOppositeSidesOfTheFocalPlaneAndScalesItLocally() {
@@ -238,20 +258,43 @@ public sealed class LightTests {
         Assert.Contains(row[85..], static pixel => pixel.Z > 0f);
     }
 
-    [Fact]
-    public void SnowAtFullDensityAddsHalfAStreakOfAssociatedWhiteOnlyInTheSelectedHalf() {
-        PixelExtent extent = PixelExtent.Validated(16, 5).ThrowIfFail();
-        Vector4 black = new(0f, 0f, 0f, 0.5f);
-        PixelPass source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => black), extent);
-        PixelPass region = PixelPass.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
-        PositionalOperation.Snow snow = new(5, 1d, 1f, new VaryingNumber(1f, Coverage: Some(region)),
-            0f, 0d, Gamut.StandardRgb.Luminance, HashSeed.Of(NoiseSequence.VideoSnow, 15));
-        PixelFrame frame = PassEncoder.Rendered(new PixelPass.Positional(source, snow), extent).Run();
+    // --- [SIGNALS]
 
-        Assert.All(Enumerable.Range(0, 5), y => {
-            Assert.Equal(black, frame.View.Span[y, 1]);
-            Assert.Equal(new Vector4(0.25f, 0.25f, 0.25f, 0.5f), frame.View.Span[y, 14]);
-        });
+    [Fact]
+    public void GrainPreservesMeanLightAndNoiseStaysAnchoredInADetail() {
+        PixelExtent extent = PixelExtent.Validated(512, 256).ThrowIfFail();
+        Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, p =>
+            new Vector4(new Vector3(p.X < extent.Width / 2 ? 0.0625f : 1f), 1f));
+        Effect grain = EffectSamples.Entry(FilmGrain.Default);
+        EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb);
+        static PixelFrame Render(EffectChain chain, PixelPass input, EffectContext view) {
+            EffectGraph graph = chain.Graph(input, view, EffectFiles.Create()).Run();
+            return PassEncoder.Rendered(graph.Root, view.Extent).Run();
+        }
+
+        PixelPass full = TextureSamples.Pass(source, extent);
+        PixelFrame frame = Render(EffectChain.Validated([grain]).ThrowIfFail(), full, context);
+        Vector4[] image = [.. frame.View.Span];
+        double[] residuals = [.. image.Zip(source, static (sample, reference) => (double)sample.Y / reference.Y - 1d)];
+        double[] shadows = [.. residuals.Where(static (_, i) => i % 512 < 256)];
+        double[] highlights = [.. residuals.Where(static (_, i) => i % 512 >= 256)];
+
+        Assert.InRange(double.Abs(shadows.Average()), 0d, 0.01d);
+        Assert.InRange(double.Abs(highlights.Average()), 0d, 0.01d);
+        double highlightPower = highlights.Average(static error => error * error);
+        Assert.True(highlightPower > 0d);
+        Assert.True(shadows.Average(static error => error * error) > highlightPower);
+
+        Point origin = new(247, 27);
+        PixelExtent detail = PixelExtent.Validated(23, 17).ThrowIfFail();
+        int At(int x, int y) => (y + origin.Y) * extent.Width + x + origin.X;
+        PixelPass cropped = TextureSamples.Pass(PixelSamples.Create(detail.Width, detail.Height, pixel => source[At(pixel.X, pixel.Y)]), detail);
+        Effect sensor = EffectSamples.Entry(SensorNoise.Default with { Row = 0.01f });
+        EffectChain chain = EffectChain.Validated([grain, sensor]).ThrowIfFail();
+        Vector4[] sheet = [.. Render(chain, full, context).View.Span];
+        PixelFrame patch = Render(chain, cropped, context with { Extent = detail, Window = Some((extent, origin)) });
+        Vector4[] expected = PixelSamples.Create(detail.Width, detail.Height, pixel => sheet[At(pixel.X, pixel.Y)]);
+        Expect.Close(expected, [.. patch.View.Span], 1e-6f);
     }
 
     [Theory]
@@ -278,35 +321,5 @@ public sealed class LightTests {
         Assert.All(Enumerable.Range(0, pixels.Length).Where(static index => index % 64 < 20),
             index => Assert.InRange(Vector4.Distance(pixels[index], input[index]), 0f, 0.0002f));
         Assert.Contains(Enumerable.Range(0, pixels.Length), index => index % 64 >= 44 && Vector4.Distance(pixels[index], input[index]) > 0.01f);
-    }
-
-    [Fact]
-    public async Task EachAdditionalHalfDistanceHalvesOnlyTheLightAboveTheFogColorAfterExposure() {
-        PixelExtent extent = PixelExtent.Validated(6, 1).ThrowIfFail();
-        PixelPass depth = PixelPass.Table([new(1f), new(2f), new(5f), new(8f), new(8f), new(8f)]).ThrowIfFail();
-        PixelPass density = PixelPass.Table([Vector4.One, Vector4.One, Vector4.One, Vector4.One, new(0.5f, 0.5f, 0.5f, 1f), Vector4.UnitW]).ThrowIfFail();
-        PixelPass source = TextureSamples.Pass(PixelSamples.Create(6, 1, static _ => new Vector4(new Vector3(0.5f), 1f)), extent);
-        Camera camera = new(Matrix4x4.Identity, new Projection.Orthographic(extent, ViewWindow.Centered(2f, extent).ThrowIfFail()), None);
-        EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) {
-            Camera = Some(camera),
-            Subject = Some(density),
-            Guides = HashMap((GuideRole.Depth, depth)),
-        };
-        Fog.Depth fog = new() {
-            Start = UnitsNet.Length.FromMeters(2),
-            Visibility = UnitsNet.Length.FromMeters(3d * double.Log(20d)),
-            Density = new Varying<float>(float.Log(2f)) { Follows = Some<Coverage>(new CoverageSource.Subject()) },
-            Colors = Ramps.Solid(new Unicolour(ColourSpace.RgbLinear, 0.25d)),
-        };
-        EffectChain chain = EffectChain.Validated([
-            EffectSamples.Entry(new SceneExposure(1f)),
-            EffectSamples.Entry<Fog>(fog),
-        ]).ThrowIfFail();
-        CancellationToken token = TestContext.Current.CancellationToken;
-        EffectGraph graph = await chain.Graph(source, context, EffectFiles.Create()).RunAsync(token);
-        PixelFrame frame = await PassEncoder.Rendered(graph.Root, extent).RunAsync(token);
-
-        float[] light = [1f, 1f, 0.625f, 0.4375f, 0.625f, 1f];
-        Expect.Close(light.Select(static value => new Vector4(new Vector3(value), 1f)).ToArray(), frame.View.Span.GetRowSpan(0), 0.002f);
     }
 }

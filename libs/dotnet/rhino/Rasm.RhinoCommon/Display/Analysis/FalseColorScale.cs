@@ -11,7 +11,7 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Display.Analysis;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record OutOfRangePolicy {
     public sealed record Clamp : OutOfRangePolicy;
@@ -136,14 +136,12 @@ public closed record AnalysisPalette {
         };
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class ColorLookup {
     private readonly Func<double, Color> _lookup;
 
-    internal ColorLookup(Color missing, Func<double, Color> lookup) => (Missing, _lookup) = (missing, lookup);
-
     public Color Missing { get; }
+
+    internal ColorLookup(Color missing, Func<double, Color> lookup) => (Missing, _lookup) = (missing, lookup);
     public Color Map(double value) => RhinoMath.IsValidDouble(value) ? _lookup(value) : Missing;
     public Color Map(Option<double> value) => Map(value.IfNone(double.NaN));
     public Color MapCode(int code) => Map(code);

@@ -16,7 +16,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Documents;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record DocumentSource {
     public sealed record Live(RhinoDoc Document) : DocumentSource;

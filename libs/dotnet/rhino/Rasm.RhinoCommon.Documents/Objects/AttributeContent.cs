@@ -143,5 +143,4 @@ internal static class AttributeContent {
             return (PlugIn: held.PlugInId, Front: held.FrontFaceMaterialId, Back: held.BackFaceMaterialId,
                 Source: held.MaterialSource, FrontIndex: held.FrontFaceMaterialIndex, BackIndex: held.BackFaceMaterialIndex);
         }).OrderBy(static row => row.PlugIn)).Strict();
-
 }

@@ -4,6 +4,8 @@ using Xunit.Sdk;
 
 namespace Rasm.Testing;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class Snapshots {
     public static SKSurface Raster(SKImageInfo info)
         => SKSurface.Create(info) ?? throw FailException.ForFailure(string.Create(CultureInfo.InvariantCulture,

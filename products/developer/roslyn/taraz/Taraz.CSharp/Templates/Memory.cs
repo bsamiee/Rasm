@@ -1,6 +1,8 @@
 #nullable enable
 namespace Taraz.Templates;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class MemoryTemplates {
     [Rule("TNET0503")]
     internal static Template[] Fill<T>() => [

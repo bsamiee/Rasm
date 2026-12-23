@@ -11,7 +11,7 @@ using Rhino.UI.Controls;
 
 namespace Rasm.RhinoCommon.UI.Views;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class HostedSection : IDisposable {
     private readonly EtoCollapsibleSection _section;
@@ -90,8 +90,6 @@ internal sealed class HostedSection : IDisposable {
         public void DeleteThis() { }
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSection {
     private readonly HostView.Section _view;

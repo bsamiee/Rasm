@@ -14,9 +14,6 @@ namespace Rasm.Grasshopper.Framework;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class SnippetCatalog {
-
-    // --- [EVENTS]
-
     public static HostEvent<Unit> SnippetsChanged { get; } = HostEvent
         .Of<EventHandler, EventArgs>(
             static handler => SnippetServer.SnippetsChanged += handler,
@@ -70,9 +67,6 @@ public static class SnippetCatalog {
 }
 
 public static class FunctionCatalog {
-
-    // --- [QUERIES]
-
     public static IO<Seq<FunctionProxy>> Proxies => IO.lift(static () => toSeq(FunctionProxies.Proxies).Strict()).OnMainThread;
 
     public static IO<int> Count => IO.lift(static () => FunctionProxies.Count).OnMainThread;
@@ -90,8 +84,6 @@ public static class FunctionCatalog {
     public static IO<Seq<FunctionProxy>> Search(string query, int maxResults = 32)
         => IO.lift(() => Fault.Unless(maxResults > 0, RhinoReason.OutOfRange, maxResults)
             .Map(_ => Conversions.Rows(FunctionProxies.Search(query, maxResults)))).OnMainThread;
-
-    // --- [REGISTRATION]
 
     public static IO<Unit> Register<TFunction>(Plugin owner) where TFunction : Function
         => IO.lift(() => Fault.Unless(FunctionProxies.RegisterObject(typeof(TFunction), owner), RhinoReason.Declined, (typeof(TFunction), owner.Id)))

@@ -17,9 +17,6 @@ namespace Rasm.Imaging.Files;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class PngBands {
-
-    // --- [CHUNKS]
-
     private const int Frame = 3 * sizeof(uint);
     private const uint AdlerModulus = 65521;
     private static readonly uint s_header = BinaryPrimitives.ReadUInt32BigEndian("IHDR"u8);
@@ -31,6 +28,8 @@ internal static class PngBands {
 
     private static readonly PngImageFormatDetector s_detector = new();
 
+    // --- [READING]
+
     private static IEnumerable<(uint Name, long Data, uint Length)> Chunks(Stream stream)
         => LanguageExt.List.unfold((long)s_detector.HeaderSize, at => {
             Span<byte> header = stackalloc byte[2 * sizeof(uint)];
@@ -41,8 +40,6 @@ internal static class PngBands {
                 ? Some(((Name: BinaryPrimitives.ReadUInt32BigEndian(header[sizeof(uint)..]), Data: at + count, Length: length), at + Frame + length))
                 : None;
         }).TakeWhile(static chunk => chunk.Name != s_end);
-
-    // --- [COLOR]
 
     public static Option<ColorEncoding> Encoding(Stream stream) {
         Seq<(uint Name, long Data, uint Length)> chunks = toSeq(Chunks(stream).TakeWhile(static chunk => chunk.Name != s_data)).Strict();

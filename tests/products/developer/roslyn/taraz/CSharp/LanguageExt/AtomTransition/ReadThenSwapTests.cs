@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.AtomTransition;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ReadThenSwapTests : CSharpRuleTest<ReadThenSwapRule> {
     [Fact]
     public Task RequiresAnEarlierReadOfTheSameAtomReachingTheSwap()

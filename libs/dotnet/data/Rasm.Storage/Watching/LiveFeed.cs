@@ -3,6 +3,8 @@ using Rasm.Traversals;
 
 namespace Rasm.Storage.Watching;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed class LiveFeed<T> : IAsyncDisposable {
     private sealed record Snapshot(T Value, LiveState State, LiveState Connection, long Generation, long Applied) {
         internal (T Value, LiveState State) View => (Value, State);

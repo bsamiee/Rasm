@@ -6,7 +6,7 @@ using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.Benchmarks.Files;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 internal sealed record Building(File3dm Archive, Seq<int> Layers, Seq<int> Materials, Seq<int> Blocks, Seq<int> Groups) {
     internal Seq<Guid> Place(int count, int start)
@@ -28,8 +28,6 @@ internal sealed record Building(File3dm Archive, Seq<int> Layers, Seq<int> Mater
             return (id, next);
         }).Items);
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ArchiveFixtures {
     internal static Building Populate(File3dm archive, int objects) {

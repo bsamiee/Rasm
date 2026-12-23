@@ -7,18 +7,20 @@ using static Taraz.DataFlow;
 
 namespace Taraz;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ControlFlow(ControlFlowGraph graph, ControlFlow? outer = null) {
     internal closed record Continuation {
-        internal Continuation? Parent { get; init; }
-
         internal sealed record Resume(Step Target) : Continuation;
 
         internal sealed record Filter(ControlFlowRegion Handler, ITypeSymbol? Exception, bool Implicit, ImmutableStack<ControlFlowRegion> Pending) : Continuation;
+
+        internal Continuation? Parent { get; init; }
     }
 
     internal sealed record Branch(Step From, Step To, int End, IOperation? Condition = null, bool Outcome = false);
+
+    private sealed record Routes(ILookup<BasicBlock, Step> Blocks, ILookup<Step, Branch> Incoming);
 
     private readonly ConcurrentDictionary<IMethodSymbol, ControlFlow> _nested = new(SymbolEqualityComparer.Default);
 
@@ -33,8 +35,6 @@ internal sealed class ControlFlow(ControlFlowGraph graph, ControlFlow? outer = n
     private ImmutableArray<IOperation> _callSites;
 
     private Routes? _routes;
-
-    private sealed record Routes(ILookup<BasicBlock, Step> Blocks, ILookup<Step, Branch> Incoming);
 
     private ControlFlow Root => outer?.Root ?? this;
 

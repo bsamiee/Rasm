@@ -1,6 +1,6 @@
 namespace Rasm.Metal;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class MetalReason : IFaultReason {

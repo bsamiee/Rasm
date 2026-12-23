@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.IntegerArithmetic;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class IntegralParityTests : CSharpRuleTest<IntegralParityRule> {
     [Fact]
     public Task SimplifiesCompoundPatternsOnlyWhenBothOddRemaindersMatch()

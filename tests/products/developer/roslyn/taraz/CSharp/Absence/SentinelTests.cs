@@ -4,6 +4,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.Absence;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class SentinelTests : CSharpRuleTest<SentinelRule> {
     [Fact]
     public Task OnlyTheSentinelThatReachesTheStoredMemberRepresentsAbsence()

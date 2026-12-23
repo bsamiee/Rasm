@@ -22,12 +22,9 @@ using static Rasm.Skia.Tests.Rendering.RasterFixture;
 
 namespace Rasm.Skia.Tests.Mounting;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MountTests(RasterFixture raster) {
-
-    // --- [PANES]
-
     private Mount Over(float width = 360f, float height = 240f) => raster.Over(new Stage(SKRect.Create(width, height), 1f));
 
     private static PaneContent Floating(Key pane, View content)
@@ -41,47 +38,6 @@ public sealed class MountTests(RasterFixture raster) {
             Behavior = Behavior.None with { Part = new Part.Press(_ => run) },
             Spoken = Accessible.Derived with { Role = AccessRole.Button },
         };
-
-    // --- [ANNOUNCEMENTS]
-
-    [Fact]
-    public void AChangedLiveValueAnnouncesItsNewTextExactlyOnce() {
-        Key pane = new Key.Named("status");
-        Key value = new Key.Named("value");
-        View initial = new View.Layers {
-            Key = value,
-            BoxSizing = new(Fixed(100f), Fixed(24f)),
-            Spoken = Accessible.Derived with { Role = AccessRole.Text, Value = new AccessValue.Text("0%"), Live = AccessLive.Polite },
-        };
-        Mount mounted = Over().Show([Floating(pane, initial)], NodaTime.Duration.Zero).ThrowIfFail().Next;
-        View updated = initial with { Spoken = initial.Spoken with { Value = new AccessValue.Text("100%") } };
-
-        (_, Dispatch changed) = mounted.Show([Floating(pane, updated)], NodaTime.Duration.FromSeconds(1)).ThrowIfFail();
-
-        PaneChange.Spoken spoken = Assert.Single(changed.Changes.OfType<PaneChange.Spoken>(), change => change.Pane == pane);
-        AccessibilityNotice.Announced announcement = Assert.Single(spoken.Notices.OfType<AccessibilityNotice.Announced>());
-        Assert.Equal(new AccessibilityNotice.Announced(value.Under(pane), "100%", AccessLive.Polite), announcement);
-    }
-
-    // --- [CAPTURE]
-
-    [Fact]
-    public async Task DeactivatingDuringAPressDisarmsThePendingRelease() {
-        Atom<int> calls = Atom(0);
-        Key pane = new Key.Named("panel");
-        Key key = new Key.Named("control");
-        SKPoint inside = new(20f, 15f);
-        Mount mounted = Over().Show([Floating(pane, Button(key, calls.SwapIO(static count => count + 1).Map(static _ => unit)))], NodaTime.Duration.Zero).ThrowIfFail().Next;
-        Mount held = mounted.Receive(pane, Pointer(EditPhase.Begin, inside), NodaTime.Duration.FromMilliseconds(10)).Next;
-        Assert.Equal(Some(key.Under(pane)), held.Captured);
-
-        (Mount inactive, Dispatch deactivated) = held.Measured(held.Stage with { Activity = Activity.Inactive }, raster.Solved, NodaTime.Duration.FromMilliseconds(20));
-        (_, Dispatch released) = inactive.Receive(pane, Pointer(EditPhase.Commit, inside), NodaTime.Duration.FromMilliseconds(30));
-        await (deactivated.Effects + released.Effects).MapM(identity).RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.True(inactive.Captured.IsNone);
-        Assert.Equal(0, calls.Value);
-    }
 
     // --- [PLACEMENT]
 
@@ -124,8 +80,6 @@ public sealed class MountTests(RasterFixture raster) {
         Assert.Equal(Some(torn), placed.Region);
         Assert.Equal(SKRect.Create(760f, 180f, 80f, 40f), placed.Frame);
     }
-
-    // --- [RESIZING]
 
     [Fact]
     public void AWidenedPaneRedrawsItsComponentAsIfOpenedAtTheNewWidth() {
@@ -284,6 +238,83 @@ public sealed class MountTests(RasterFixture raster) {
         Assert.Equal<bool>([true, false], transitions.Value);
     }
 
+    [Fact]
+    public void ArrowNavigationSpeaksSuccessiveDataFromTheFocusedPlot() {
+        Key pane = new Key.Named("pane");
+        Key plot = new Key.Named("plot");
+        Axis x = new Axis.Linear(AxisRange.Validated(0f, 10f).ThrowIfFail()) { Notation = new Notation.Number(0) };
+        Axis y = new Axis.Linear(AxisRange.Validated(0f, 10f).ThrowIfFail()) { Notation = new Notation.Number(0) };
+        View.Mark series = new(new Figure.Path([new Vector2(1f, 7f), new Vector2(4f, 2f), new Vector2(9f, 8f)])) {
+            Key = new Key.Named("line"),
+            Spoken = Accessible.Derived with { Label = "Signal" },
+        };
+        View.Plotted plotted = new(new PlotPlane.Cartesian(x, y), new Pinned(Vector2.Zero, series) { Span = Vector2.One }) {
+            Key = plot,
+            BoxSizing = new(Fixed(100f), Fixed(100f)),
+            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+            Crosshair = Some<Func<Nearest, View>>(static _ => new View.Layers { BoxSizing = new(Fixed(4f), Fixed(4f)) }),
+        };
+        Mount mounted = Over().Show([Floating(pane, plotted)], NodaTime.Duration.Zero).ThrowIfFail().Next;
+        Mount focused = mounted.Focus(Some(plot.Under(pane)), NodaTime.Duration.Zero).Next;
+        Assert.Equal(Some(plot.Under(pane)), focused.Focused);
+        InputEvent.Pressed right = new(ConsoleKey.RightArrow);
+
+        (Mount first, Dispatch initial) = focused.Receive(pane, right, NodaTime.Duration.FromMilliseconds(10));
+        (_, Dispatch next) = first.Receive(pane, right, NodaTime.Duration.FromMilliseconds(20));
+
+        string[] labels = [.. (initial.Changes + next.Changes).OfType<PaneChange.Spoken>()
+            .Where(change => change.Pane == pane).SelectMany(change => change.Notices.OfType<AccessibilityNotice.Announced>())
+            .Select(static announced => announced.Text)];
+        Assert.Equal(["Signal 1, 7", "Signal 4, 2"], labels);
+    }
+
+    // --- [POINTER]
+
+    [Fact]
+    public async Task DeactivatingDuringAPressDisarmsThePendingRelease() {
+        Atom<int> calls = Atom(0);
+        Key pane = new Key.Named("panel");
+        Key key = new Key.Named("control");
+        SKPoint inside = new(20f, 15f);
+        Mount mounted = Over().Show([Floating(pane, Button(key, calls.SwapIO(static count => count + 1).Map(static _ => unit)))], NodaTime.Duration.Zero).ThrowIfFail().Next;
+        Mount held = mounted.Receive(pane, Pointer(EditPhase.Begin, inside), NodaTime.Duration.FromMilliseconds(10)).Next;
+        Assert.Equal(Some(key.Under(pane)), held.Captured);
+
+        (Mount inactive, Dispatch deactivated) = held.Measured(held.Stage with { Activity = Activity.Inactive }, raster.Solved, NodaTime.Duration.FromMilliseconds(20));
+        (_, Dispatch released) = inactive.Receive(pane, Pointer(EditPhase.Commit, inside), NodaTime.Duration.FromMilliseconds(30));
+        await (deactivated.Effects + released.Effects).MapM(identity).RunAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(inactive.Captured.IsNone);
+        Assert.Equal(0, calls.Value);
+    }
+
+    [Fact]
+    public async Task ASequenceOfMagnificationTicksKeepsItsAnchorAndMultipliesTheZoom() {
+        Key pane = new Key.Named("plot");
+        Key property = new Key.Named("plane");
+        PlotPlane.Cartesian original = new(new Axis.Linear(AxisRange.Validated(0f, 120f).ThrowIfFail()), new Axis.Linear(AxisRange.Validated(0f, 60f).ThrowIfFail()));
+        Atom<Seq<Edit<PlotPlane>>> zoomed = Atom(Seq<Edit<PlotPlane>>());
+        Bound<PlotPlane> bound = new(property, nameof(PlotPlane), Some<PlotPlane>(original), Observe(zoomed)) { Settable = true };
+        View plot = new View.Plotted(original, new Pinned(Vector2.Zero, new View.Layers())) {
+            BoxSizing = new(Fixed(240f), Fixed(120f)),
+            Behavior = Behavior.None with { Part = new Part.Navigate(bound) },
+        };
+        Mount mounted = Over().Show([Floating(pane, plot)], NodaTime.Duration.Zero).ThrowIfFail().Next;
+        SKPoint center = new(120f, 60f);
+        Mount began = mounted.Receive(pane, new InputEvent.Magnify(EditPhase.Begin, center, 0f), NodaTime.Duration.FromMilliseconds(10)).Next;
+        Mount once = began.Receive(pane, new InputEvent.Magnify(EditPhase.Preview, center, 0.5f), NodaTime.Duration.FromMilliseconds(20)).Next;
+
+        (_, Dispatch released) = once.Receive(pane, new InputEvent.Magnify(EditPhase.Commit, center, 1f), NodaTime.Duration.FromMilliseconds(30));
+        await released.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
+
+        Edit<PlotPlane> committed = Assert.Single(zoomed.Value, static edit => edit.Phase == EditPhase.Commit);
+        PlotPlane.Cartesian final = Assert.IsType<PlotPlane.Cartesian>(committed.Change(original).ThrowIfFail());
+        Assert.Equal(40f, final.X.Domain.Low, 1e-4f);
+        Assert.Equal(80f, final.X.Domain.High, 1e-4f);
+        Assert.Equal(20f, final.Y.Domain.Low, 1e-4f);
+        Assert.Equal(40f, final.Y.Domain.High, 1e-4f);
+    }
+
     // --- [DROPS]
 
     [Theory]
@@ -351,39 +382,26 @@ public sealed class MountTests(RasterFixture raster) {
         Assert.Equal((Some(row), expected), Assert.Single(handled.Value));
     }
 
-    // --- [PLOTS]
+    // --- [UPDATES]
 
     [Fact]
-    public void ArrowNavigationSpeaksSuccessiveDataFromTheFocusedPlot() {
-        Key pane = new Key.Named("pane");
-        Key plot = new Key.Named("plot");
-        Axis x = new Axis.Linear(AxisRange.Validated(0f, 10f).ThrowIfFail()) { Notation = new Notation.Number(0) };
-        Axis y = new Axis.Linear(AxisRange.Validated(0f, 10f).ThrowIfFail()) { Notation = new Notation.Number(0) };
-        View.Mark series = new(new Figure.Path([new Vector2(1f, 7f), new Vector2(4f, 2f), new Vector2(9f, 8f)])) {
-            Key = new Key.Named("line"),
-            Spoken = Accessible.Derived with { Label = "Signal" },
+    public void AChangedLiveValueAnnouncesItsNewTextExactlyOnce() {
+        Key pane = new Key.Named("status");
+        Key value = new Key.Named("value");
+        View initial = new View.Layers {
+            Key = value,
+            BoxSizing = new(Fixed(100f), Fixed(24f)),
+            Spoken = Accessible.Derived with { Role = AccessRole.Text, Value = new AccessValue.Text("0%"), Live = AccessLive.Polite },
         };
-        View.Plotted plotted = new(new PlotPlane.Cartesian(x, y), new Pinned(Vector2.Zero, series) { Span = Vector2.One }) {
-            Key = plot,
-            BoxSizing = new(Fixed(100f), Fixed(100f)),
-            Spoken = Accessible.Derived with { Role = AccessRole.Group },
-            Crosshair = Some<Func<Nearest, View>>(static _ => new View.Layers { BoxSizing = new(Fixed(4f), Fixed(4f)) }),
-        };
-        Mount mounted = Over().Show([Floating(pane, plotted)], NodaTime.Duration.Zero).ThrowIfFail().Next;
-        Mount focused = mounted.Focus(Some(plot.Under(pane)), NodaTime.Duration.Zero).Next;
-        Assert.Equal(Some(plot.Under(pane)), focused.Focused);
-        InputEvent.Pressed right = new(ConsoleKey.RightArrow);
+        Mount mounted = Over().Show([Floating(pane, initial)], NodaTime.Duration.Zero).ThrowIfFail().Next;
+        View updated = initial with { Spoken = initial.Spoken with { Value = new AccessValue.Text("100%") } };
 
-        (Mount first, Dispatch initial) = focused.Receive(pane, right, NodaTime.Duration.FromMilliseconds(10));
-        (_, Dispatch next) = first.Receive(pane, right, NodaTime.Duration.FromMilliseconds(20));
+        (_, Dispatch changed) = mounted.Show([Floating(pane, updated)], NodaTime.Duration.FromSeconds(1)).ThrowIfFail();
 
-        string[] labels = [.. (initial.Changes + next.Changes).OfType<PaneChange.Spoken>()
-            .Where(change => change.Pane == pane).SelectMany(change => change.Notices.OfType<AccessibilityNotice.Announced>())
-            .Select(static announced => announced.Text)];
-        Assert.Equal(["Signal 1, 7", "Signal 4, 2"], labels);
+        PaneChange.Spoken spoken = Assert.Single(changed.Changes.OfType<PaneChange.Spoken>(), change => change.Pane == pane);
+        AccessibilityNotice.Announced announcement = Assert.Single(spoken.Notices.OfType<AccessibilityNotice.Announced>());
+        Assert.Equal(new AccessibilityNotice.Announced(value.Under(pane), "100%", AccessLive.Polite), announcement);
     }
-
-    // --- [DAMAGE]
 
     [Fact]
     public void DirtyPixelsRepaintAReadingGlassPaneWithoutRepaintingDistantSiblings() {
@@ -413,35 +431,6 @@ public sealed class MountTests(RasterFixture raster) {
         PaneChange.Painted painted = Assert.Single(output.Changes.OfType<PaneChange.Painted>(), change => change.Pane == pane);
         Assert.Contains(painted.Damage, rect => rect.Contains(sampled.MidX, sampled.MidY));
         Assert.DoesNotContain(painted.Damage, rect => rect.Contains(unchanged.MidX, unchanged.MidY));
-    }
-
-    // --- [MAGNIFICATION]
-
-    [Fact]
-    public async Task ASequenceOfMagnificationTicksKeepsItsAnchorAndMultipliesTheZoom() {
-        Key pane = new Key.Named("plot");
-        Key property = new Key.Named("plane");
-        PlotPlane.Cartesian original = new(new Axis.Linear(AxisRange.Validated(0f, 120f).ThrowIfFail()), new Axis.Linear(AxisRange.Validated(0f, 60f).ThrowIfFail()));
-        Atom<Seq<Edit<PlotPlane>>> zoomed = Atom(Seq<Edit<PlotPlane>>());
-        Bound<PlotPlane> bound = new(property, nameof(PlotPlane), Some<PlotPlane>(original), Observe(zoomed)) { Settable = true };
-        View plot = new View.Plotted(original, new Pinned(Vector2.Zero, new View.Layers())) {
-            BoxSizing = new(Fixed(240f), Fixed(120f)),
-            Behavior = Behavior.None with { Part = new Part.Navigate(bound) },
-        };
-        Mount mounted = Over().Show([Floating(pane, plot)], NodaTime.Duration.Zero).ThrowIfFail().Next;
-        SKPoint center = new(120f, 60f);
-        Mount began = mounted.Receive(pane, new InputEvent.Magnify(EditPhase.Begin, center, 0f), NodaTime.Duration.FromMilliseconds(10)).Next;
-        Mount once = began.Receive(pane, new InputEvent.Magnify(EditPhase.Preview, center, 0.5f), NodaTime.Duration.FromMilliseconds(20)).Next;
-
-        (_, Dispatch released) = once.Receive(pane, new InputEvent.Magnify(EditPhase.Commit, center, 1f), NodaTime.Duration.FromMilliseconds(30));
-        await released.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
-
-        Edit<PlotPlane> committed = Assert.Single(zoomed.Value, static edit => edit.Phase == EditPhase.Commit);
-        PlotPlane.Cartesian final = Assert.IsType<PlotPlane.Cartesian>(committed.Change(original).ThrowIfFail());
-        Assert.Equal(40f, final.X.Domain.Low, 1e-4f);
-        Assert.Equal(80f, final.X.Domain.High, 1e-4f);
-        Assert.Equal(20f, final.Y.Domain.Low, 1e-4f);
-        Assert.Equal(40f, final.Y.Domain.High, 1e-4f);
     }
 
     // --- [MOTION]

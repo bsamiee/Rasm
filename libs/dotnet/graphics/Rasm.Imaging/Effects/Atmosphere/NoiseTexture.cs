@@ -13,6 +13,8 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects.Atmosphere;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<NoiseTexture>, IDomains<NoiseTexture> {
     public static Seq<DomainRule<NoiseTexture>> Domains { get; } = [
         DomainRule.Of(static (NoiseTexture state) => state.Warp, static _ => Scale.Free with { Usual = Some((0d, 0.5d)) }),

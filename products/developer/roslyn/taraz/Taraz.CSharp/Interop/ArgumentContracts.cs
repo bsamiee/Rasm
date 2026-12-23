@@ -10,7 +10,7 @@ using Taraz.CSharp.Numerics;
 
 namespace Taraz.CSharp.Interop;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors.RefusedArgument) {

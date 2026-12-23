@@ -12,7 +12,7 @@ using SQLitePCL;
 
 namespace Rasm.Sqlite.Schema;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record EventRow(long Sequence, StreamKey Stream, long Version, string Type, ReadOnlyMemory<byte> Data, Instant At);
 
@@ -30,6 +30,9 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
         Attach,
         Refill,
     }
+
+    private sealed record TableObservation(
+        SqliteTable Table, string Name, Option<string> Former, Option<HashSet<string>> Columns, Seq<(string Former, string Next)> Renames);
 
     // --- [DECLARATION]
 
@@ -85,9 +88,6 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
     internal Fin<SqliteTable> Table(Type entity) => Tables.TryGetValue(entity, out SqliteTable? table) ? table : Fault.Of(StorageReason.Unsupported, (typeof(SqliteSchema), entity));
 
     // --- [PLAN]
-
-    private sealed record TableObservation(
-        SqliteTable Table, string Name, Option<string> Former, Option<HashSet<string>> Columns, Seq<(string Former, string Next)> Renames);
 
     private (Seq<(Phase Phase, SchemaStep Step)> Steps, Seq<SqliteObject> Recorded) Plan(Seq<SqliteObject> recorded, HashMap<string, HashSet<string>> live) {
         Seq<TableObservation> tables = toSeq(Tables.Values.OrderBy(static table => table.Descriptor.Name.Name, StringComparer.Ordinal)).Map(table => {

@@ -12,7 +12,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Databases;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record HostedStoreStatus {
     public sealed record Pending : HostedStoreStatus;
@@ -37,8 +37,6 @@ public sealed record HostedStoreReadiness(Option<string> Key, HostedStoreStatus 
 public interface IHostedStoreReadiness {
     public HostedStoreReadiness Snapshot();
 }
-
-// --- [TELEMETRY] -----------------------------------------------------------------------
 
 internal readonly record struct CacheLevels(bool Memory, bool Distributed, bool Backplane) {
     internal CacheLevels Combined(CacheLevels other) => new(Memory || other.Memory, Distributed || other.Distributed, Backplane || other.Backplane);
@@ -101,8 +99,6 @@ file sealed class TelemetryRegistry {
         }));
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 file sealed class StoreHost(Option<string> key, IO<(Store Store, Option<CacheTiers> Tiers)> open) : IAsyncDisposable {
     private readonly Lock _gate = new();

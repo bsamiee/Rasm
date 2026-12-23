@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Rhino.Documents.Lifetimes;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ClosingPairs(CompilationStart host, RhinoCommonSymbols sdk) {
     private ImmutableArray<ISymbol> DrawPipeline { get; } = host.Members("P:Rhino.Display.DrawEventArgs.Display");
@@ -176,8 +176,6 @@ internal sealed class ClosingPairs(CompilationStart host, RhinoCommonSymbols sdk
         return implementation.DeclaringSyntaxReferences.Select(declaration => host.Operation(declaration.GetSyntax(token), token)).OfType<IOperation>()
             .ToImmutableArray() is { IsEmpty: false } bodies && bodies.All(Paired);
     }
-
-    // --- [DRAWING]
 
     internal bool IsDrawCall(IOperation operation, ISymbol container, DataFlow flow, ImmutableArray<ISymbol> callbacks)
         => container is IMethodSymbol { IsOverride: true } method && OverriddenMembersAndSelf(method).Any(member => IsOneOf(member, callbacks))

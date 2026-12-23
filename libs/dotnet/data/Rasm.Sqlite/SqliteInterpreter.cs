@@ -23,7 +23,7 @@ using SQLitePCL;
 
 namespace Rasm.Sqlite;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database, JsonSerializerOptions json, Option<(DataConnection Db, Scope Scope)> ambient)
     : SqlInterpreter(now, s_dialect, database, ambient) {
@@ -38,11 +38,11 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
         .Bind(static row => row.Codes.Map(code => (code, row.Reason))));
     private static readonly SqlDialect s_dialect = new(SQLiteTools.GetDataProvider(SQLiteProvider.Microsoft), FaultedSqlite) { TablePrefix = "_" };
 
-    // --- [LIFECYCLE]
-
     protected override MappingSchema Mapping => database.Schema.Mapping;
 
     protected override StoreCapabilities Capabilities => base.Capabilities | StoreCapabilities.Maintain | StoreCapabilities.Events | StoreCapabilities.Search;
+
+    // --- [LIFECYCLE]
 
     internal static IO<StoreInterpreter> Open(SqliteAddress address, IO<Instant> now)
         => SqliteDatabase.OffUi(
@@ -108,19 +108,7 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
     protected override IO<T> WithSavepoint<T>(DataConnection db, DbTransaction transaction, Func<IO<T>> work)
         => database.Savepoint(db, transaction, work);
 
-    private static Error FaultedSqlite(Error error)
-        => error is ManyErrors group ? Error.Many(group.Errors.Map(FaultedSqlite)) : error.Exception
-            .Bind(Unwrapped)
-            .Bind(sqlite => sqlite.SqliteErrorCode is raw.SQLITE_INTERRUPT
-                ? Some(Errors.Cancelled)
-                : (s_reasons.Find(sqlite.SqliteExtendedErrorCode) || s_reasons.Find(sqlite.SqliteErrorCode))
-                    .Map<Error>(reason => Fault.Of(reason, typeof(SqliteInterpreter), inner: error)))
-            .IfNone(error);
-
-    private static Option<SqliteException> Unwrapped(Exception thrown)
-        => thrown is SqliteException sqlite ? Some(sqlite) : Optional(thrown.InnerException).Bind(Unwrapped);
-
-    // --- [SNAPSHOTS]
+    // --- [MAINTENANCE]
 
     internal Fin<Execution<Unit>> Backup(FilePath destination, TimeProvider clock, int pagesPerStep, Option<Scope> scope)
         => (Fault.Unless(scope.IsNone && AmbientScope.IsNone, StorageReason.Unsupported, (Operation: nameof(Backup), Scope: scope || AmbientScope)),
@@ -147,6 +135,28 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
 
     internal Fin<Execution<Unit>> Optimize(Option<Scope> scope)
         => Session(SqlAccess.Direct, static (db, _) => db.Executed("PRAGMA optimize;"), scope: scope);
+
+    protected override Fin<Execution<Seq<SchemaStep>>> Reconcile(SchemaMode mode)
+        => mode switch {
+            SchemaMode.PlanOnly => Session(SqlAccess.Read, database.Schema.Inspect, Some(IsolationLevel.Serializable)),
+            SchemaMode.ApplySafe or SchemaMode.ApplyAllowRebuild => Execution.Direct(ApplySchema(mode).MapFail(Faulted), static applied => applied),
+        };
+
+    private IO<Seq<SchemaStep>> ApplySchema(SchemaMode mode)
+        => database.Session(SqlAccess.Write, None, db => database.Schema.Apply(db, mode), suspendForeignKeys: true);
+
+    protected override Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention) {
+        return Fault.Unless(retention.SilentSubscribers.IsNone, StorageReason.Unsupported, (Engine: typeof(SqliteInterpreter), retention.SilentSubscribers))
+            .Bind(_ => Session(SqlAccess.Write, MaintainDatabase));
+
+        IO<Seq<MaintenanceStep>> MaintainDatabase(DataConnection db, Instant at)
+            => from cleared in Cleared<long>(db, at, mode, retention)
+               from merged in database.Schema.Merged(db, mode)
+               from freed in IO.liftAsync(env => db.ExecuteAsync<long>("SELECT freelist_count FROM pragma_freelist_count", env.Token))
+               from settled in when(mode is MaintenanceMode.Apply, db.Executed("PRAGMA incremental_vacuum; PRAGMA optimize;"))
+               from found in database.Schema.Damaged(db)
+               select cleared + merged + Emptied("freelist", freed) + found;
+    }
 
     // --- [BLOBS]
 
@@ -182,30 +192,6 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
         }
 
         IO<TResult> Consume(SqliteBlob blob) => IO.token.Bind(token => IO.liftVAsync(() => consume(blob, token)));
-    }
-
-    // --- [SCHEMA]
-
-    protected override Fin<Execution<Seq<SchemaStep>>> Reconcile(SchemaMode mode)
-        => mode switch {
-            SchemaMode.PlanOnly => Session(SqlAccess.Read, database.Schema.Inspect, Some(IsolationLevel.Serializable)),
-            SchemaMode.ApplySafe or SchemaMode.ApplyAllowRebuild => Execution.Direct(ApplySchema(mode).MapFail(Faulted), static applied => applied),
-        };
-
-    private IO<Seq<SchemaStep>> ApplySchema(SchemaMode mode)
-        => database.Session(SqlAccess.Write, None, db => database.Schema.Apply(db, mode), suspendForeignKeys: true);
-
-    protected override Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention) {
-        return Fault.Unless(retention.SilentSubscribers.IsNone, StorageReason.Unsupported, (Engine: typeof(SqliteInterpreter), retention.SilentSubscribers))
-            .Bind(_ => Session(SqlAccess.Write, MaintainDatabase));
-
-        IO<Seq<MaintenanceStep>> MaintainDatabase(DataConnection db, Instant at)
-            => from cleared in Cleared<long>(db, at, mode, retention)
-               from merged in database.Schema.Merged(db, mode)
-               from freed in IO.liftAsync(env => db.ExecuteAsync<long>("SELECT freelist_count FROM pragma_freelist_count", env.Token))
-               from settled in when(mode is MaintenanceMode.Apply, db.Executed("PRAGMA incremental_vacuum; PRAGMA optimize;"))
-               from found in database.Schema.Damaged(db)
-               select cleared + merged + Emptied("freelist", freed) + found;
     }
 
     // --- [EVENTS]
@@ -302,4 +288,18 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
            from vectorReady in Fault.Unless(table.Vector.IsNone || database.Schema.Vec0.IsSome, StorageReason.Unavailable, (Row: typeof(TRow), Extension: "vec0"))
            from plan in Session(SqlAccess.Write, (db, _) => table.Refills(hasVec0: true).IterM(statement => db.Executed(statement.Sql)), Some(IsolationLevel.Serializable))
            select plan;
+
+    // --- [FAULTS]
+
+    private static Error FaultedSqlite(Error error)
+        => error is ManyErrors group ? Error.Many(group.Errors.Map(FaultedSqlite)) : error.Exception
+            .Bind(Unwrapped)
+            .Bind(sqlite => sqlite.SqliteErrorCode is raw.SQLITE_INTERRUPT
+                ? Some(Errors.Cancelled)
+                : (s_reasons.Find(sqlite.SqliteExtendedErrorCode) || s_reasons.Find(sqlite.SqliteErrorCode))
+                    .Map<Error>(reason => Fault.Of(reason, typeof(SqliteInterpreter), inner: error)))
+            .IfNone(error);
+
+    private static Option<SqliteException> Unwrapped(Exception thrown)
+        => thrown is SqliteException sqlite ? Some(sqlite) : Optional(thrown.InnerException).Bind(Unwrapped);
 }

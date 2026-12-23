@@ -11,6 +11,8 @@ using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Components;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 internal sealed class Sampling : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0x33eac3e4, 0x7341, 0x4366, 0x95, 0x79, 0x1e, 0x9c, 0xfa, 0x49, 0x2d, 0x51),
@@ -26,6 +28,8 @@ internal sealed class ReverseRotation : IDefined<ObjectDefinition> {
         new(0xf5857601, 0x1980, 0x48fe, 0xbb, 0x81, 0x95, 0x19, 0x65, 0x53, 0xb1, 0x37),
         static (Quaternion orientation) => orientation.Inverse);
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class HostValueTests {

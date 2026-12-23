@@ -5,7 +5,7 @@ using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Files;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class ChannelNaming(string beautyLayer, Func<GuideRole, string> guideName, string positionLayer, string inverseDepthLayer, Matrix4x4 fromZUp, Matrix4x4 viewAxes) {
     public Func<GuideRole, string> MatteLayer { get; init; } = static role => role.ToString();

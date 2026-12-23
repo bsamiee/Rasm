@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Documents;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ActiveDocumentTests : CodeFixVerifier<ActiveDocumentRule, RhinoCodeFix, CSharpCodeFixTest<ActiveDocumentRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task EachReplacementBindsTheDocumentInItsOwnScopeEvenWhenItsNameIsAKeyword()

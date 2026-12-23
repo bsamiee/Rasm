@@ -12,7 +12,7 @@ using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Fields;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
     public ControlForm Form { get; init; } = ControlForm.Pad;
@@ -20,8 +20,6 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
     public Option<Factor> Fine { get; init; }
     public bool Snaps { get; init; }
     public Option<double> Neutral { get; init; }
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         QuantityFormat format = Value.Formatted(context.Format);

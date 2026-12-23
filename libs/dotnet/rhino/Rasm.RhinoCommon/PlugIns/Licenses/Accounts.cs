@@ -6,7 +6,7 @@ using Rhino.Runtime.RhinoAccounts;
 
 namespace Rasm.RhinoCommon.PlugIns.Licenses;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Entitlement {
     public sealed record Entitled(Option<string> Signature) : Entitlement;

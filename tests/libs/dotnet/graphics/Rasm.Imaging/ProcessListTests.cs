@@ -10,7 +10,12 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ProcessListTests {
+
+    // --- [NODES]
+
     [Fact]
     public void BypassedNodesAndPrivateMetadataHaveNoEffectOnPixels() {
         ColorTransform transform = LutFormat.Ctf.Decode("""
@@ -28,6 +33,69 @@ public sealed class ProcessListTests {
         Matrix4x4 applied = transform.Steps.Fold(Matrix4x4.Identity, static (combined, step) => combined * Assert.IsType<ColorTransform.Affine>(step).Matrix);
         Assert.Equal(new Vector3(0.5f, 1f, 1.25f), Vector3.Transform(new Vector3(0.25f, 0.5f, 1.5f), applied));
     }
+
+    [Theory]
+    [InlineData("noClamp", "<minInValue>0</minInValue><minOutValue>0</minOutValue>")]
+    [InlineData("Clamp", "<minInValue>0</minInValue><minOutValue>0.25</minOutValue>")]
+    [InlineData("Clamp", "<minInValue>0</minInValue>")]
+    public void AOneSidedRangeRequiresClampingAndAnUnchangedBound(string style, string limits)
+        => Expect.FailedReason(LutFormat.Clf.Decode(Encoding.UTF8.GetBytes($"""
+            <ProcessList id="limits" compCLFversion="3.0">
+                <Range inBitDepth="32f" outBitDepth="32f" style="{style}">{limits}</Range>
+            </ProcessList>
+            """)), ImagingReason.Malformed);
+
+    [Theory]
+    [InlineData("<Log inBitDepth=\"32f\" outBitDepth=\"32f\" style=\"linToLog\" />")]
+    [InlineData("<Exponent inBitDepth=\"32f\" outBitDepth=\"32f\" style=\"basicFwd\" />")]
+    public void ParametricNodesRefuseMissingParameterElements(string node)
+        => Expect.FailedReason(LutFormat.Clf.Decode(Encoding.UTF8.GetBytes($"""
+            <ProcessList id="parameters" compCLFversion="3.0">{node}</ProcessList>
+            """)), ImagingReason.Malformed);
+
+    [Fact]
+    public void ClfRefusesAFunctionReservedForCtf()
+        => Expect.FailedReason(LutFormat.Clf.Decode("""
+            <ProcessList id="ctf-in-clf" compCLFversion="3.0">
+                <FixedFunction inBitDepth="32f" outBitDepth="32f" style="GamutComp13Fwd" params="1.147 1.264 1.312 0.815 0.803 0.88 1.2" />
+            </ProcessList>
+            """u8.ToArray()), ImagingReason.Unsupported);
+
+    [Theory]
+    [InlineData("GamutComp13Fwd", false)]
+    [InlineData("GamutComp13Rev", true)]
+    public void CtfCompressionKeepsItsDirectionAndMapsThresholdsSeparatelyFromLimits(string style, bool reversed) {
+        ColorTransform transform = LutFormat.Ctf.Decode(Encoding.UTF8.GetBytes($"""
+            <ProcessList id="compression" version="2.1">
+                <FixedFunction inBitDepth="32f" outBitDepth="32f" style="{style}" params="1.25 1.5 1.75 0.25 0.5 0.75 2" />
+            </ProcessList>
+            """)).ThrowIfFail();
+
+        ColorTransform.GamutCompression compression = Assert.IsType<ColorTransform.GamutCompression>(transform);
+        Assert.Equal(reversed, compression.Inverted);
+        Assert.Equal(new Vector3(0.25f, 0.5f, 0.75f), compression.Compression.Threshold);
+        Assert.Equal(new Vector3(1.25f, 1.5f, 1.75f), compression.Compression.Limit);
+        Assert.Equal(2f, compression.Compression.Power);
+    }
+
+    [Fact]
+    public async Task AnAscCorrectionStoresTheUnclampedForwardGradeAndReopensItEqual() {
+        ColorTransform.Cdl grade = new(CdlStyle.FwdNoClamp, new Vector3(1.25f, 0.5f, 2f), new Vector3(0.125f, -0.25f, 0f), new Vector3(1f, 0.5f, 2f), 0.75f);
+        await using MemoryStream stream = new();
+        await LutFormat.ColorCorrection.Encode(grade, "grade", FileMetadata.Empty).ThrowIfFail()(stream).RunAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(grade, LutFormat.ColorCorrection.Decode(stream.ToArray()).ThrowIfFail());
+    }
+
+    public static TheoryData<CdlStyle> ClampingOrReversedStyles { get; } = [CdlStyle.Fwd, CdlStyle.Rev, CdlStyle.RevNoClamp];
+
+    [Theory]
+    [MemberData(nameof(ClampingOrReversedStyles), DisableDiscoveryEnumeration = true)]
+    public void AnAscCorrectionRefusesTheStylesItCannotStore(CdlStyle style)
+        => _ = Expect.FailedReason(LutFormat.ColorCorrection.Encode(new ColorTransform.Cdl(style, Vector3.One, Vector3.Zero, Vector3.One, 1f), "grade",
+            FileMetadata.Empty), ImagingReason.Unsupported);
+
+    // --- [TABLES]
 
     [Fact]
     public void RawHalfCodesPreserveSignedValuesAndSubnormals() {
@@ -76,25 +144,6 @@ public sealed class ProcessListTests {
             cube.Lattice.Data, 1e-6f);
     }
 
-    [Theory]
-    [InlineData("noClamp", "<minInValue>0</minInValue><minOutValue>0</minOutValue>")]
-    [InlineData("Clamp", "<minInValue>0</minInValue><minOutValue>0.25</minOutValue>")]
-    [InlineData("Clamp", "<minInValue>0</minInValue>")]
-    public void AOneSidedRangeRequiresClampingAndAnUnchangedBound(string style, string limits)
-        => Expect.FailedReason(LutFormat.Clf.Decode(Encoding.UTF8.GetBytes($"""
-            <ProcessList id="limits" compCLFversion="3.0">
-                <Range inBitDepth="32f" outBitDepth="32f" style="{style}">{limits}</Range>
-            </ProcessList>
-            """)), ImagingReason.Malformed);
-
-    [Theory]
-    [InlineData("<Log inBitDepth=\"32f\" outBitDepth=\"32f\" style=\"linToLog\" />")]
-    [InlineData("<Exponent inBitDepth=\"32f\" outBitDepth=\"32f\" style=\"basicFwd\" />")]
-    public void ParametricNodesRefuseMissingParameterElements(string node)
-        => Expect.FailedReason(LutFormat.Clf.Decode(Encoding.UTF8.GetBytes($"""
-            <ProcessList id="parameters" compCLFversion="3.0">{node}</ProcessList>
-            """)), ImagingReason.Malformed);
-
     [Fact]
     public async Task AnInverseLutExportsAsAnInverseNodeWithoutResamplingTheForwardTable() {
         float[] samples = [0f, 0f, 0f, 0.125f, 0.25f, 0.5f, 1f, 1f, 1f];
@@ -113,48 +162,6 @@ public sealed class ProcessListTests {
             array.Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
                 .Select(static value => float.Parse(value, CultureInfo.InvariantCulture)));
     }
-
-    [Fact]
-    public void ClfRefusesAFunctionReservedForCtf()
-        => Expect.FailedReason(LutFormat.Clf.Decode("""
-            <ProcessList id="ctf-in-clf" compCLFversion="3.0">
-                <FixedFunction inBitDepth="32f" outBitDepth="32f" style="GamutComp13Fwd" params="1.147 1.264 1.312 0.815 0.803 0.88 1.2" />
-            </ProcessList>
-            """u8.ToArray()), ImagingReason.Unsupported);
-
-    [Theory]
-    [InlineData("GamutComp13Fwd", false)]
-    [InlineData("GamutComp13Rev", true)]
-    public void CtfCompressionKeepsItsDirectionAndMapsThresholdsSeparatelyFromLimits(string style, bool reversed) {
-        ColorTransform transform = LutFormat.Ctf.Decode(Encoding.UTF8.GetBytes($"""
-            <ProcessList id="compression" version="2.1">
-                <FixedFunction inBitDepth="32f" outBitDepth="32f" style="{style}" params="1.25 1.5 1.75 0.25 0.5 0.75 2" />
-            </ProcessList>
-            """)).ThrowIfFail();
-
-        ColorTransform.GamutCompression compression = Assert.IsType<ColorTransform.GamutCompression>(transform);
-        Assert.Equal(reversed, compression.Inverted);
-        Assert.Equal(new Vector3(0.25f, 0.5f, 0.75f), compression.Compression.Threshold);
-        Assert.Equal(new Vector3(1.25f, 1.5f, 1.75f), compression.Compression.Limit);
-        Assert.Equal(2f, compression.Compression.Power);
-    }
-
-    [Fact]
-    public async Task AnAscCorrectionStoresTheUnclampedForwardGradeAndReopensItEqual() {
-        ColorTransform.Cdl grade = new(CdlStyle.FwdNoClamp, new Vector3(1.25f, 0.5f, 2f), new Vector3(0.125f, -0.25f, 0f), new Vector3(1f, 0.5f, 2f), 0.75f);
-        await using MemoryStream stream = new();
-        await LutFormat.ColorCorrection.Encode(grade, "grade", FileMetadata.Empty).ThrowIfFail()(stream).RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(grade, LutFormat.ColorCorrection.Decode(stream.ToArray()).ThrowIfFail());
-    }
-
-    public static TheoryData<CdlStyle> ClampingOrReversedStyles { get; } = [CdlStyle.Fwd, CdlStyle.Rev, CdlStyle.RevNoClamp];
-
-    [Theory]
-    [MemberData(nameof(ClampingOrReversedStyles), DisableDiscoveryEnumeration = true)]
-    public void AnAscCorrectionRefusesTheStylesItCannotStore(CdlStyle style)
-        => _ = Expect.FailedReason(LutFormat.ColorCorrection.Encode(new ColorTransform.Cdl(style, Vector3.One, Vector3.Zero, Vector3.One, 1f), "grade",
-            FileMetadata.Empty), ImagingReason.Unsupported);
 
     [Fact]
     public void AnIndexMapPlacesItsInputsOnTheTableEnds() {

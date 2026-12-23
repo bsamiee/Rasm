@@ -5,6 +5,8 @@ using System.Text.Json;
 
 namespace Rasm.Testing;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public static class ContainerImages {
     private const string ManifestName = "package.json";
     private const string ImagePath = "nx.metadata.docker.images";

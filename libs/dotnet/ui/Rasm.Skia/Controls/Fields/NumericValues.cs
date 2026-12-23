@@ -15,13 +15,12 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Controls.Fields;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>, Fin<T>> Written) where T : notnull {
-
-    // --- [DERIVATION]
-
     internal bool Ordered { get; init; }
+
+    // --- [PARSING]
 
     internal Fin<T> Parsed(T value, Scale scale, QuantityFormat format, string text)
         => Scanned(scale, format, Read(value), text).Bind(held => held.Limits.Choose(static item => item.Stop.Refusal).Head.Match(
@@ -96,9 +95,6 @@ internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>
 }
 
 internal sealed class NumericField<T>(Numbers<T> numbers, Bound<T> bound, QuantityFormat format, Option<Factor> fine, Option<double> neutral, bool ordered = false) where T : notnull {
-
-    // --- [STATE]
-
     private readonly bool _ordered = numbers.Ordered || ordered;
 
     internal Numbers<T> Numbers => numbers;
@@ -113,7 +109,7 @@ internal sealed class NumericField<T>(Numbers<T> numbers, Bound<T> bound, Quanti
 
     internal Option<AccessValue> Spoken => Written.Map<AccessValue>(static value => new AccessValue.Text(value));
 
-    // --- [EXACT_ENTRY]
+    // --- [ENTRY]
 
     internal View Text
         => (Values.Bind(static shown => shown is [var held] ? Some(held) : None).Bind(Scale.LandmarkAt).Map(static mark => mark.Title) || Written).Map<View>(label => new View.Text(label) {
@@ -173,7 +169,7 @@ internal sealed class NumericField<T>(Numbers<T> numbers, Bound<T> bound, Quanti
                     Fail: error => bound.Edited(new Edit<T>(EditPhase.Preview, _ => error)));
     }
 
-    // --- [PRECISION]
+    // --- [DRAGGING]
 
     internal Part.Drag<T> Drag(Seq<int> channels, Func<double, Vector2> project, Func<Vector2, Gear, double> place, bool snaps) {
         Grips<T> grips = FieldGrips.Fixed<T>(value => {
@@ -266,6 +262,8 @@ internal sealed class Ticks(Scale scale, Option<Factor> fine, Option<double> neu
             }),
         });
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class FieldGrips {
     private static readonly StyleSheet s_hidden = new([(StyleRole.Handle, ViewStyle.Unpainted with { Lengths = [(StyleLength.Extent, new Metric.Controls(0f))] })]);

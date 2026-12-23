@@ -17,9 +17,6 @@ public sealed class LinksTests
     (Fixtures fixtures)
 #endif
 {
-
-    // --- [ARCHIVES]
-
     [Fact]
     public async Task ALinkWithoutAnArchiveReportsTheMissingDefinition() {
         Guid definition = Guid.NewGuid();
@@ -29,8 +26,6 @@ public sealed class LinksTests
     }
 
 #if !WINDOWS
-
-    // --- [LAYERS]
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]

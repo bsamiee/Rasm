@@ -13,7 +13,7 @@ internal static class Edits {
     private static readonly SymbolDisplayFormat s_escapedFormat
         = SymbolDisplayFormat.MinimallyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.EscapeKeywordIdentifiers);
 
-    // --- [EDITS]
+    // --- [REWRITES]
 
     internal static Edit.Replacement Replace(SyntaxNode target, Rewrite rewrite) => rewrite.ToEdit(target.GetLocation());
 

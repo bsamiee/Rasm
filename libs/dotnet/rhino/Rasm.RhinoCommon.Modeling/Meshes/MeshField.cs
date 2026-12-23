@@ -13,7 +13,7 @@ using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Modeling.Meshes;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class MeshVertexSpace {
@@ -104,15 +104,6 @@ public sealed record MeshField {
     private readonly Seq<int> _corners;
     private readonly Seq<int> _topologyVertices;
 
-    private MeshField(Mesh mesh, MeshVertexSpace space, Seq<double> values, MeshFieldTopology topology, Option<double> totalAngleDefect = default) {
-        (Source, Space, Values, Topology, TotalAngleDefect) = (mesh, space, values.Strict(), topology, totalAngleDefect);
-        _points = toSeq(mesh.Vertices.ToPoint3dArray());
-        _corners = toSeq(mesh.Faces.ToIntArray(asTriangles: false));
-        _topologyVertices = toSeq(Enumerable.Range(0, mesh.Vertices.Count).Select(mesh.TopologyVertices.TopologyVertexIndex)).Strict();
-    }
-
-    // --- [VALUES]
-
     public Mesh Source { get; }
 
     public MeshVertexSpace Space { get; }
@@ -127,7 +118,14 @@ public sealed record MeshField {
 
     public MeshFieldTopology Topology { get; }
 
-    // --- [READS]
+    private MeshField(Mesh mesh, MeshVertexSpace space, Seq<double> values, MeshFieldTopology topology, Option<double> totalAngleDefect = default) {
+        (Source, Space, Values, Topology, TotalAngleDefect) = (mesh, space, values.Strict(), topology, totalAngleDefect);
+        _points = toSeq(mesh.Vertices.ToPoint3dArray());
+        _corners = toSeq(mesh.Faces.ToIntArray(asTriangles: false));
+        _topologyVertices = toSeq(Enumerable.Range(0, mesh.Vertices.Count).Select(mesh.TopologyVertices.TopologyVertexIndex)).Strict();
+    }
+
+    // --- [FIELDS]
 
     [MethodShape]
     public static Fin<MeshField> Validated(Mesh mesh, MeshVertexSpace space, Seq<double> values)
@@ -297,6 +295,14 @@ public sealed record MeshField {
 }
 
 public closed record MeshManifold {
+    public sealed record NonManifold : MeshManifold;
+
+    public sealed record Open(bool IsOriented) : MeshManifold;
+
+    public sealed record Closed : MeshManifold;
+
+    public sealed record Solid(bool Outward) : MeshManifold;
+
     public static IO<MeshManifold> Of(Mesh mesh)
         => Calls.OnGeometry([mesh], IO.lift(MeshManifold () => {
             bool manifold = mesh.IsManifold(topologicalTest: true, out bool oriented, out bool boundary);
@@ -311,14 +317,6 @@ public closed record MeshManifold {
                 _ => new Closed(),
             };
         }));
-
-    public sealed record NonManifold : MeshManifold;
-
-    public sealed record Open(bool IsOriented) : MeshManifold;
-
-    public sealed record Closed : MeshManifold;
-
-    public sealed record Solid(bool Outward) : MeshManifold;
 }
 
 public closed record MeshSelection {

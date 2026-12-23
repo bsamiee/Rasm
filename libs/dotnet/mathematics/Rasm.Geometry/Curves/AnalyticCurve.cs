@@ -3,11 +3,13 @@ using MathNet.Numerics;
 
 namespace Rasm.Geometry.Curves;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed partial record AnalyticCurve {
-    private AnalyticCurve(Seq<double> joins) => Joins = joins;
     public Seq<double> Joins { get; }
+
+    private AnalyticCurve(Seq<double> joins) => Joins = joins;
+
     public abstract Vector3D<double> At(double t);
     public abstract Vector3D<double> Derivative(double t);
     public abstract Vector3D<double> SecondDerivative(double t);

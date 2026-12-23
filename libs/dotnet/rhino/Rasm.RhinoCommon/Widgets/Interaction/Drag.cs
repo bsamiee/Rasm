@@ -15,6 +15,8 @@ using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Widgets.Interaction;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record DragReading(Bound Binding, Seq<double> Initial, Seq<double> Requested, Seq<double> Resolved);
 
 public sealed record Drag(params Seq<Motion> Motions) {
@@ -93,7 +95,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
                 or GuideConstraint.OnConstructionPlane or GuideConstraint.OnTargetPlane or GuideConstraint.OnVirtualPlane => [],
         };
 
-    // --- [WRITES]
+    // --- [SOLVING]
 
     private readonly record struct Pointer(Point3d At, Option<System.Drawing.Point> Parent, Option<PointSnap> Snap, Option<ViewFrame> View, HeldKey Keys, bool Typed) {
         internal bool Exact => Typed || Snap.Exists(static snap => snap.Mode is not OsnapModes.None || snap.At.IsSome);

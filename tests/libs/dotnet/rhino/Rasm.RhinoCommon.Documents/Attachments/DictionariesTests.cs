@@ -15,22 +15,21 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Attachments;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 [Guid("a7ae8c26-b958-451c-b90c-485b22eb8666")]
 public sealed class SurveyData : AttachedDocuments;
 
 public sealed class ArchivePlugIn : PlugIn;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class DictionariesTests(Fixtures fixtures) {
-
-    // --- [ARCHIVES]
-
     private static readonly Instant s_written = Instant.FromUnixTimeTicks(0x0102_0304_0506_0708);
     private static readonly IO<Instant> s_now = IO.pure(s_written);
     private static readonly DocumentSet<int> s_doors = new("Doors", DictionaryCodec.Info<int>());
+
+    // --- [ARCHIVES]
 
     public static TheoryData<CodecKind, string, byte[]> Payloads
         => new() {

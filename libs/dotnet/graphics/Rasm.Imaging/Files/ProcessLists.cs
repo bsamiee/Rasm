@@ -87,16 +87,22 @@ internal static partial class ProcessLists {
                     : Malformed(node))
             select (ColorTransform)new ColorTransform.GamutCompression(compression, inverted), Dialect.Ctf);
 
-        private ClfNode(string key, Func<XElement, (float In, float Out), Fin<ColorTransform>> read) : this(key, read, None) { }
-
         public Func<XElement, (float In, float Out), Fin<ColorTransform>> Read { get; }
         public Option<Dialect> Exclusive { get; }
+
+        private ClfNode(string key, Func<XElement, (float In, float Out), Fin<ColorTransform>> read) : this(key, read, None) { }
     }
 
     private sealed record Tokens<T>(Seq<(string Token, T Value)> Rows) where T : notnull {
         public Option<XAttribute> Of(string name, T value) => Rows.Find(row => row.Value.Equals(value)).Map(row => new XAttribute(name, row.Token));
 
         public Option<T> Read(string token) => Rows.Find(row => string.Equals(row.Token, token, StringComparison.OrdinalIgnoreCase)).Map(static row => row.Value);
+    }
+
+    private sealed class TableText(LutFormat.Section table) : XText("") {
+        public override async Task WriteToAsync(XmlWriter writer, CancellationToken cancellationToken)
+            => _ = await LutFormat.Section.Written(Seq(table), (text, _) => new ValueTask(writer.WriteStringAsync(Encoding.UTF8.GetString(text.Span))))
+                .RunAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static readonly Tokens<(Option<float> Base, bool Camera, bool Inverted)> s_logs = new([
@@ -462,10 +468,4 @@ internal static partial class ProcessLists {
     private static int Line(XElement node) => ((IXmlLineInfo)node).LineNumber;
 
     private static Fault<ImagingReason> Malformed(XElement node) => Fault.Of(ImagingReason.Malformed, node.Name.LocalName, Line(node));
-
-    private sealed class TableText(LutFormat.Section table) : XText("") {
-        public override async Task WriteToAsync(XmlWriter writer, CancellationToken cancellationToken)
-            => _ = await LutFormat.Section.Written(Seq(table), (text, _) => new ValueTask(writer.WriteStringAsync(Encoding.UTF8.GetString(text.Span))))
-                .RunAsync(cancellationToken).ConfigureAwait(false);
-    }
 }

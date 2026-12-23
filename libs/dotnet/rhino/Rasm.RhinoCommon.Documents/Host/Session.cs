@@ -12,15 +12,37 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Host;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record TraceLink(ActivityContext Parent, ActivityKind Kind = ActivityKind.Internal);
 
 internal readonly record struct ForkHandle<T>(IO<T> Await, IO<T> Join);
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class HostSession {
+    internal SessionRegistration Registration { get; }
+
+    internal EnvIO Scope { get; }
+
+    internal JoinableTaskCollection Pending { get; }
+
+    internal Ref<Option<Seq<IO<Unit>>>> Finalizers { get; } = Ref(Some(Seq<IO<Unit>>()));
+
+    internal JoinableTaskFactory Starting { get; }
+
+    internal IDisposable HangNotifications { get; }
+
+    internal Fin<NativeSession> Native { get; }
+
+    public Option<Either<Skin, PlugIn>> Host { get; }
+
+    public Assembly Assembly { get; }
+
+    public ActivitySource Activities { get; }
+
+    public ILogger Logger { get; }
+
+    public Fin<Guid> Product { get; }
+
     internal HostSession(
         SessionRegistration slot, Option<Either<Skin, PlugIn>> host, Assembly assembly, ActivitySource activities, ILogger logger,
         EnvIO scope, JoinableTaskCollection pending, IDisposable hangNotifications, Fin<Guid> product, Fin<NativeSession> native) {
@@ -37,35 +59,11 @@ public sealed class HostSession {
         Native = native;
     }
 
-    internal SessionRegistration Registration { get; }
-
-    internal EnvIO Scope { get; }
-
-    internal JoinableTaskCollection Pending { get; }
-
-    internal Ref<Option<Seq<IO<Unit>>>> Finalizers { get; } = Ref(Some(Seq<IO<Unit>>()));
-
-    internal JoinableTaskFactory Starting { get; }
-
-    internal IDisposable HangNotifications { get; }
-
-    internal Fin<NativeSession> Native { get; }
-
     internal Fin<PersistentSettings> Settings
         => Host.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(PersistentSettings)))
             .Bind(static host => host.Match(
                 Left: static skin => Conversions.Required(skin.Settings),
                 Right: static plugIn => Conversions.Required(plugIn.Settings)));
-
-    public Option<Either<Skin, PlugIn>> Host { get; }
-
-    public Assembly Assembly { get; }
-
-    public ActivitySource Activities { get; }
-
-    public ILogger Logger { get; }
-
-    public Fin<Guid> Product { get; }
 
     public Fin<PlugIn> PlugIn
         => Host.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(PlugIn)))
@@ -85,9 +83,41 @@ public sealed class HostSession {
         => Session.StartInAsync(this, work, operation, link);
 }
 
-public static class Session {
+file sealed class MainThreadWaits(JoinableTaskContext context) : JoinableTaskContextNode(context) {
+    internal IDisposable Register() => RegisterOnHangDetected();
 
-    // --- [STATE]
+    protected override void OnHangDetected(JoinableTaskContext.HangDetails details) {
+        if (IsOnMainThread && HostResponsiveness.Events.IsEnabled(EventLevel.Warning, EventKeywords.None))
+            HostResponsiveness.Events.MainThreadWaiting(details.HangId.ToString(), details.HangDuration.TotalMilliseconds, details.NotificationCount);
+    }
+
+    protected override void OnFalseHangDetected(TimeSpan hangDuration, Guid hangId) {
+        if (IsOnMainThread && HostResponsiveness.Events.IsEnabled(EventLevel.Informational, EventKeywords.None))
+            HostResponsiveness.Events.MainThreadResumed(hangId.ToString(), hangDuration.TotalMilliseconds);
+    }
+}
+
+[EventSource(Name = "Managed-Host-Responsiveness")]
+file sealed class HostResponsiveness : EventSource {
+    internal static HostResponsiveness Events { get; } = new();
+
+    [Event(1, Level = EventLevel.Warning)]
+    public void MainThreadWaiting(string waitId, double elapsedMilliseconds, int notificationCount) => WriteEvent(1, waitId, elapsedMilliseconds, notificationCount);
+
+    [Event(2, Level = EventLevel.Informational)]
+    public void MainThreadResumed(string waitId, double elapsedMilliseconds) => WriteEvent(2, waitId, elapsedMilliseconds);
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class Session {
+    private sealed class ActiveRun(SessionRegistration slot, ActiveRun? parent) {
+        private volatile bool _completed;
+
+        internal bool Contains(SessionRegistration target) => (!_completed && ReferenceEquals(slot, target)) || parent?.Contains(target) is true;
+
+        internal void Complete() => _completed = true;
+    }
 
     private static readonly Lazy<JoinableTaskContext> s_threading = new(static () => new JoinableTaskContext());
     private static readonly Lock s_gate = new();
@@ -105,21 +135,6 @@ public static class Session {
         => ambient is not null
             ? Conversions.Present(ambient.Registration.IsLive, ambient)
             : Optional(s_registrations.Where(static slot => slot.IsLive).MinBy(static slot => slot.Priority)?.LiveSession);
-
-    private static IO<JoinableTaskContext> Threading
-        => IO.liftVAsync(static environment => s_threading.IsValueCreated || RhinoApp.IsOnMainThread
-            ? ValueTask.FromResult(s_threading.Value)
-            : Application.Instance switch {
-                { } app => new(app.InvokeAsync(static () => s_threading.Value).WaitAsync(environment.Token)),
-                null when RhinoApp.IsRunningHeadless => HeadlessAsync(IO.lift(static () => s_threading.Value), environment),
-                null => RhinoThreadingAsync(environment.Token),
-            });
-
-    private static async ValueTask<JoinableTaskContext> RhinoThreadingAsync(CancellationToken cancellation) {
-        TaskCompletionSource<Fin<JoinableTaskContext>> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        RhinoApp.InvokeOnUiThread(() => ignore(ready.TrySetResult(Try.lift(static () => s_threading.Value).Run())));
-        return (await ready.Task.WaitAsync(cancellation).ConfigureAwait(false)).ThrowIfFail();
-    }
 
     public static Fin<HostSession> Current => ResolvePrimary().ToFin(Fault.Of(RhinoReason.Unavailable, typeof(Session)));
 
@@ -327,14 +342,6 @@ public static class Session {
             }
         });
 
-    private sealed class ActiveRun(SessionRegistration slot, ActiveRun? parent) {
-        private volatile bool _completed;
-
-        internal bool Contains(SessionRegistration target) => (!_completed && ReferenceEquals(slot, target)) || parent?.Contains(target) is true;
-
-        internal void Complete() => _completed = true;
-    }
-
     public static Unit Failed(Error error, [CallerMemberName] string operation = "") => ResolvePrimary().Iter(bound => bound.Logger.Failed(error, operation));
 
     public static IO<T> Waited<T>(Func<CancellationToken, Task<T>> wait, [CallerMemberName] string operation = "")
@@ -455,34 +462,24 @@ public static class Session {
                 .Bind(scope => IO.liftVAsync(_ => work.RunAsync(scope))).Bracket());
     }
 
+    private static IO<JoinableTaskContext> Threading
+        => IO.liftVAsync(static environment => s_threading.IsValueCreated || RhinoApp.IsOnMainThread
+            ? ValueTask.FromResult(s_threading.Value)
+            : Application.Instance switch {
+                { } app => new(app.InvokeAsync(static () => s_threading.Value).WaitAsync(environment.Token)),
+                null when RhinoApp.IsRunningHeadless => HeadlessAsync(IO.lift(static () => s_threading.Value), environment),
+                null => RhinoThreadingAsync(environment.Token),
+            });
+
+    private static async ValueTask<JoinableTaskContext> RhinoThreadingAsync(CancellationToken cancellation) {
+        TaskCompletionSource<Fin<JoinableTaskContext>> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        RhinoApp.InvokeOnUiThread(() => ignore(ready.TrySetResult(Try.lift(static () => s_threading.Value).Run())));
+        return (await ready.Task.WaitAsync(cancellation).ConfigureAwait(false)).ThrowIfFail();
+    }
+
     private static async ValueTask<T> SwitchedAsync<T>(IO<T> work, EnvIO environment) {
         JoinableTaskContext threading = await Threading.RunAsync(environment).ConfigureAwait(false);
         await threading.Factory.SwitchToMainThreadAsync(environment.Token);
         return await work.RunAsync(environment).ConfigureAwait(false);
     }
-}
-
-file sealed class MainThreadWaits(JoinableTaskContext context) : JoinableTaskContextNode(context) {
-    internal IDisposable Register() => RegisterOnHangDetected();
-
-    protected override void OnHangDetected(JoinableTaskContext.HangDetails details) {
-        if (IsOnMainThread && HostResponsiveness.Events.IsEnabled(EventLevel.Warning, EventKeywords.None))
-            HostResponsiveness.Events.MainThreadWaiting(details.HangId.ToString(), details.HangDuration.TotalMilliseconds, details.NotificationCount);
-    }
-
-    protected override void OnFalseHangDetected(TimeSpan hangDuration, Guid hangId) {
-        if (IsOnMainThread && HostResponsiveness.Events.IsEnabled(EventLevel.Informational, EventKeywords.None))
-            HostResponsiveness.Events.MainThreadResumed(hangId.ToString(), hangDuration.TotalMilliseconds);
-    }
-}
-
-[EventSource(Name = "Managed-Host-Responsiveness")]
-file sealed class HostResponsiveness : EventSource {
-    internal static HostResponsiveness Events { get; } = new();
-
-    [Event(1, Level = EventLevel.Warning)]
-    public void MainThreadWaiting(string waitId, double elapsedMilliseconds, int notificationCount) => WriteEvent(1, waitId, elapsedMilliseconds, notificationCount);
-
-    [Event(2, Level = EventLevel.Informational)]
-    public void MainThreadResumed(string waitId, double elapsedMilliseconds) => WriteEvent(2, waitId, elapsedMilliseconds);
 }

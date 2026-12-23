@@ -10,7 +10,7 @@ using Taraz.Rhino.Grasshopper.Solutions;
 
 namespace Taraz.Rhino.Execution;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum ExecutionThread {
     Inherited,
@@ -49,10 +49,10 @@ internal closed record Observation {
     internal sealed record SdkReference(ISymbol Body, ISymbol Member, Location Site) : Observation;
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhino, GrasshopperSymbols grasshopper)
     : ScopeAnalyzer<Observation, CompilationAnalysisContext> {
+    private sealed record Body(bool ChangesThread, bool TestsIterations, ImmutableArray<IOperation> Records);
+
     private readonly ComponentThreading _components = new(host, grasshopper);
 
     private readonly ThreadAccess _threads = new(host, rhino, grasshopper);
@@ -79,8 +79,6 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
         $"P:{typeof(AssemblyName).FullName}.{nameof(AssemblyName.Name)}", $"P:{typeof(ResolveEventArgs).FullName}.{nameof(ResolveEventArgs.Name)}");
 
     private readonly INamedTypeSymbol? _moduleInitializer = host.Type("T:System.Runtime.CompilerServices.ModuleInitializerAttribute");
-
-    private sealed record Body(bool ChangesThread, bool TestsIterations, ImmutableArray<IOperation> Records);
 
     internal override ImmutableArray<OperationKind> Kinds => field.IsDefault ? field = [
         .. CallGraph.s_kinds,
@@ -146,8 +144,6 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
 
     internal static string? Source(Location site, CancellationToken token) => site.SourceTree?.GetText(token).ToString(site.SourceSpan);
 
-    // --- [SCRIPTS]
-
     private IEnumerable<Diagnostic> Scripts(CallGraph graph, ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method)> commands) {
         bool IsPosted(ISymbol member) => IsOneOf(member, rhino.AsynchronousDispatchers);
         return [
@@ -163,8 +159,6 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
                select Diagnostic.Create(Descriptors.ScriptRunner, location, command.Type.Name),
         ];
     }
-
-    // --- [RESOLVERS]
 
     private IEnumerable<Observation> ResolverFacts(IOperation operation, OperationAnalysisContext analysis, ImmutableArray<CallGraph.Edge> edges, Func<DataFlow> flow)
         => operation switch {
@@ -237,7 +231,7 @@ internal sealed class Reachability(CompilationStart host, RhinoCommonSymbols rhi
         };
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CallReachabilityRule() : CompilationStartAnalyzer(

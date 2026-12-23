@@ -11,14 +11,11 @@ using Rasm.Skia.Layout;
 
 namespace Rasm.Eto.Panes;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
 [Register]
 internal sealed class AppKitHostView : NSView {
-
-    // --- [STATE]
-
     private static readonly NSString s_occluded = new("NSWindowDidChangeOcclusionStateNotification");
 
     private readonly Option<AppKitPaneHost> _host;
@@ -56,16 +53,6 @@ internal sealed class AppKitHostView : NSView {
 
     [Export(nameof(Ticked) + ":")]
     public void Ticked(CADisplayLink link) => _host.Iter(host => host.Ticked(this, link.TargetTimestamp));
-
-    private void Detached() {
-        _watched.Iter(static held => held.Dispose());
-        _link.Iter(static held => {
-            held.Paused = true;
-            held.Invalidate();
-            held.Dispose();
-        });
-        (_watched, _link) = (None, None);
-    }
 
     public override void ViewDidMoveToWindow() {
         base.ViewDidMoveToWindow();
@@ -158,7 +145,17 @@ internal sealed class AppKitHostView : NSView {
 
     public override bool PerformKeyEquivalent(NSEvent theEvent) => _host.Exists(host => host.Chorded(theEvent, this)) || base.PerformKeyEquivalent(theEvent);
 
-    // --- [RELEASE]
+    // --- [CLEANUP]
+
+    private void Detached() {
+        _watched.Iter(static held => held.Dispose());
+        _link.Iter(static held => {
+            held.Paused = true;
+            held.Invalidate();
+            held.Dispose();
+        });
+        (_watched, _link) = (None, None);
+    }
 
     protected override void Dispose(bool disposing) {
         if (disposing) Detached();

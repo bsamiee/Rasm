@@ -22,9 +22,17 @@ public enum CanvasAppearanceMode {
     Dark = 2,
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class SettingsStore : IDisposable {
+    private sealed class SharedFile(string path, SettingsFile file) {
+        private readonly Lock _gate = new();
+        internal string Path { get; } = path;
+        internal SettingsFile File { get; } = file;
+
+        internal T Use<T>(Func<SettingsFile, T> action) {
+            lock (_gate) return action(File);
+        }
+    }
+
     private static readonly Lock s_registry = new();
     private static readonly ConditionalWeakTable<SettingsStore, SharedFile> s_open = [];
     private readonly SharedFile _shared;
@@ -50,7 +58,7 @@ public sealed class SettingsStore : IDisposable {
     public static SettingsStore FromFolder(SettingsFolder folder, string name)
         => new(Path.Join(folder.Folder, name + SettingsFile.Extension), () => folder.GetSettings(name));
 
-    // --- [TYPED]
+    // --- [ENTRIES]
 
     public IO<Option<T>> Read<T>(string key, int version = 0, int minimumVersion = 0, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull
         => ReadEnvelope<T>(key, version, minimumVersion, migrations).Map(static envelope => envelope.Present);
@@ -148,16 +156,6 @@ public sealed class SettingsStore : IDisposable {
         => IO.lift(static () => toSeq(s_open.GroupBy(static pair => pair.Value, static pair => pair.Key)).Strict())
             .Bind(groups => Calls.Each(groups.Map(handles => IO.lift(() => handles.Key.Use(file =>
                 handles.Any(static handle => s_open.TryGetValue(handle, out _)) ? action(file) : unit)))).Map(static _ => unit));
-
-    private sealed class SharedFile(string path, SettingsFile file) {
-        private readonly Lock _gate = new();
-        internal string Path { get; } = path;
-        internal SettingsFile File { get; } = file;
-
-        internal T Use<T>(Func<SettingsFile, T> action) {
-            lock (_gate) return action(File);
-        }
-    }
 
     // --- [FOLDERS]
 

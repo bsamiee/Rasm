@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Grasshopper.Solutions;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class UiThreadReadTests : CodeFixVerifier<CallReachabilityRule, RhinoCodeFix, CSharpCodeFixTest<CallReachabilityRule, RhinoCodeFix>, DefaultVerifier> {
     private const string Components = """
         using System.Threading.Tasks;

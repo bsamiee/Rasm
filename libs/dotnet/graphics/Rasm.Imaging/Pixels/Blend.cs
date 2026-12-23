@@ -21,8 +21,6 @@ public enum AlphaComposition {
     Plus = 12,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 [SmartEnum<string>]
 public sealed partial class MaskOperation {
     public static readonly MaskOperation Add = new("add");
@@ -41,9 +39,6 @@ public sealed record Mask(MaskOperation Operation, MaskKey Key, Option<PixelPass
 
 [SmartEnum<string>]
 public sealed partial class BlendingMode {
-
-    // --- [MODES]
-
     public static readonly BlendingMode Normal = new("normal", "norm"u8);
     public static readonly BlendingMode Multiply = new("multiply", "mul "u8);
     public static readonly BlendingMode Screen = new("screen", "scrn"u8);
@@ -72,11 +67,9 @@ public sealed partial class BlendingMode {
     public static readonly BlendingMode PinLight = new("pin-light", "pLit"u8);
     public static readonly BlendingMode HardMix = new("hard-mix", "hMix"u8);
 
-    private BlendingMode(string key, ReadOnlySpan<byte> blendModeKey) : this(key, BinaryPrimitives.ReadUInt32BigEndian(blendModeKey)) { }
-
     internal uint BlendModeKey { get; }
 
-    // --- [BUILDERS]
+    private BlendingMode(string key, ReadOnlySpan<byte> blendModeKey) : this(key, BinaryPrimitives.ReadUInt32BigEndian(blendModeKey)) { }
 
     public PixelPass.Composited Composite(PixelPass backdrop, PixelPass layer, float opacity, Seq<Mask> masks, AlphaComposition alpha = AlphaComposition.SrcOver)
         => new(backdrop, layer, this, opacity, masks, alpha);

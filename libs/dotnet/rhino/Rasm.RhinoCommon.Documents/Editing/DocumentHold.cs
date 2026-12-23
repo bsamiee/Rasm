@@ -5,7 +5,7 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Documents.Editing;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record HoldMode {
     public sealed record Transient(bool PreserveModified = true) : HoldMode;

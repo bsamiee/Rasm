@@ -10,7 +10,7 @@ using Rasm.Metal.Commands;
 
 namespace Rasm.Metal.Pipelines;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record KernelDispatch(Assembly Library, string Function, Parameters Parameters) {
     internal long WorkUnits { get; init => field = long.Max(1, value); } = 1L;

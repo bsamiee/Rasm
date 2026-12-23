@@ -9,7 +9,7 @@ using OpenTelemetry.Trace;
 
 namespace Rasm.Telemetry;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SignalExporter(
     string Name,

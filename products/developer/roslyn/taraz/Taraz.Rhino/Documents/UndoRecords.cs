@@ -5,9 +5,15 @@ using Taraz.Rhino.Execution;
 
 namespace Taraz.Rhino.Documents;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class DocumentEdits(CompilationStart host, RhinoCommonSymbols rhino) {
+    private readonly record struct Edit(ISymbol Body, ImmutableArray<object> Document) {
+        public bool Equals(Edit other) => SymbolEqualityComparer.Default.Equals(Body, other.Body) && SameDocument(Document, other.Document);
+
+        public override int GetHashCode() => SymbolEqualityComparer.Default.GetHashCode(Body);
+    }
+
     private readonly ImmutableArray<ISymbol> _recordEnds = host.Members("M:Rhino.RhinoDoc.EndUndoRecord(System.UInt32)");
 
     private readonly ImmutableArray<ISymbol> _recordConstructors = host.Members("O:Rhino.RhinoDocUndoRecord.#ctor");
@@ -17,12 +23,6 @@ internal sealed class DocumentEdits(CompilationStart host, RhinoCommonSymbols rh
     private readonly ImmutableArray<ISymbol> _recordingTests = host.Members("P:Rhino.RhinoDoc.UndoRecordingIsActive");
 
     private readonly ImmutableArray<ISymbol> _recordSerials = host.Members("P:Rhino.RhinoDoc.CurrentUndoRecordSerialNumber");
-
-    private readonly record struct Edit(ISymbol Body, ImmutableArray<object> Document) {
-        public bool Equals(Edit other) => SymbolEqualityComparer.Default.Equals(Body, other.Body) && SameDocument(Document, other.Document);
-
-        public override int GetHashCode() => SymbolEqualityComparer.Default.GetHashCode(Body);
-    }
 
     internal bool IsUndoStart(ISymbol? member)
         => IsOneOf(member, rhino.UndoRecords) || IsOneOf(member, _recordConstructors) || IsOneOf(member, _recordingTests) || IsOneOf(member, _recordSerials);
@@ -67,8 +67,6 @@ internal sealed class DocumentEdits(CompilationStart host, RhinoCommonSymbols rh
         ];
     }
 
-    // --- [INPUTS]
-
     internal IEnumerable<Diagnostic> Unrecorded(
         CallGraph graph, ImmutableArray<Observation.Document> documents, IEnumerable<Observation.Record> undo, ImmutableHashSet<Location> headless, CancellationToken token) {
         ILookup<Location, Observation.Document> uses = documents.ToLookup(static document => document.Site);
@@ -109,8 +107,6 @@ internal sealed class DocumentEdits(CompilationStart host, RhinoCommonSymbols rh
                    select (edit.Site, Root: root)).Distinct()
                select Diagnostic.Create(Descriptors.UnrecordedEdit, finding.Site, Reachability.Source(finding.Site, token), finding.Root);
     }
-
-    // --- [RECORDS]
 
     private static IOperation? RecordedDocument(IOperation undo)
         => undo is IObjectCreationOperation creation ? creation.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0)?.Value : CallGraph.Instance(undo);

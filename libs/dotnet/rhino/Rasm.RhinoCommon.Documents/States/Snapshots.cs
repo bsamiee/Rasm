@@ -22,7 +22,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.States;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ValidationError<Fault<RhinoReason>>]
 [ValueObject<string>(EqualityComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads, ComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads)]
@@ -84,21 +84,15 @@ public sealed record SnapshotAddress(TableSource Source, SnapshotName Name) : St
         };
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed unsafe class Snapshots : NamedTable {
-
     private static readonly SearchValues<char> s_leadingBrackets = SearchValues.Create("()[]{}");
     private static readonly SearchValues<char> s_forbidden = SearchValues.Create(";:*?<>|/\\\"");
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "NonConstPointer")]
-    private static extern nint ViewNonConstPointer(ViewInfo view);
-
-    // --- [ROWS]
 
     private Snapshots() : base(StringComparer.OrdinalIgnoreCase) { }
 
     public static Snapshots Table { get; } = new();
+
+    // --- [ROWS]
 
     protected internal override bool Batches => true;
 
@@ -232,11 +226,6 @@ public sealed unsafe class Snapshots : NamedTable {
                 (ReadOnlyMemory<byte>)edit.Data.ToArray());
         }).Uninterrupted.OnMainThread;
 
-    internal static IO<Option<ReadOnlyMemory<byte>>> OptionalData(RhinoDoc doc, SnapshotName name, Guid id)
-        => (Data(doc, name, id).Map(Some)
-                | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<ReadOnlyMemory<byte>>.None)))
-            .Map(static found => found.Filter(static bytes => !bytes.IsEmpty));
-
     private static IO<Unit> ClientState(RhinoDoc doc, string label, IO<bool> read, Func<bool, IO<Unit>> write, bool value)
         => read.Bind(prior => unless(prior == value, UndoRecords.Write(doc, label, IO.pure(prior), write, value)).As()).Uninterrupted.OnMainThread;
 
@@ -343,6 +332,9 @@ public sealed unsafe class Snapshots : NamedTable {
             .Map(_ => view))
             .OnMainThread;
 
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "NonConstPointer")]
+    private static extern nint ViewNonConstPointer(ViewInfo view);
+
     public static IO<ReadOnlyMemory<byte>> Data(RhinoDoc doc, StateName name, Guid client)
         => IO.lift(() => SnapshotName.From(name)).Bind(valid => Data(doc, valid, client));
 
@@ -350,6 +342,11 @@ public sealed unsafe class Snapshots : NamedTable {
         => IO.lift(() => Requested<byte, ReadOnlyMemory<byte>>(doc, name, new() {
             kind = rhino_snapshot_read_kind.client_data, client = client,
         }, static bytes => bytes.ToArray())).OnMainThread;
+
+    internal static IO<Option<ReadOnlyMemory<byte>>> OptionalData(RhinoDoc doc, SnapshotName name, Guid id)
+        => (Data(doc, name, id).Map(Some)
+                | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<ReadOnlyMemory<byte>>.None)))
+            .Map(static found => found.Filter(static bytes => !bytes.IsEmpty));
 
     private static Fin<Seq<SnapshotClient>> Clients(RhinoDoc doc, SnapshotName name, Option<FrozenDictionary<Guid, SnapshotClientInfo>> registered = default) {
         if (Native.Available)
@@ -399,7 +396,7 @@ public sealed unsafe class Snapshots : NamedTable {
             return DocumentNative.rhino_snapshot_read(doc.RuntimeSerialNumber, &query, rows);
         }).Map(static result => result.Rows));
 
-    // --- [ARMS]
+    // --- [ACCESS]
 
     private static Fin<Unit> Applied(RhinoDoc doc, SnapshotName name, rhino_snapshot_change_kind kind, rhino_snapshot_change_data data)
         => Native.Sent(name, title => Native.Value<Unit>(name, _ => {

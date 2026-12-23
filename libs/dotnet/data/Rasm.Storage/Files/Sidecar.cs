@@ -7,6 +7,8 @@ using Rasm.Traversals;
 
 namespace Rasm.Storage.Files;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record SidecarEntry(Revision Revision, Option<int> SchemaVersion, Instant UpdatedAt, long ByteCount, long Written, ContentDigest Digest, BlobHeaders Headers) {
     public Option<(ulong VolumeId, ulong FileId)> FileId { get; init; }
 

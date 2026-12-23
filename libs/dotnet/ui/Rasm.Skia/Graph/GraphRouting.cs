@@ -13,7 +13,7 @@ using SuperLinq;
 
 namespace Rasm.Skia.Graph;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PortAnchor(Socket Socket, Port Port, PortDirection Direction, Vector2 Anchor, Vector2 OutwardTangent, Vector2 Unit) {
     internal Option<Key> CollapsedFrame { get; init; }

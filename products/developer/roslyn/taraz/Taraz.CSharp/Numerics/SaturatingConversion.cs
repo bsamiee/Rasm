@@ -6,6 +6,8 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.CSharp.Numerics;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class SaturatingConversionRule() : CompilationStartAnalyzer(Descriptors.SaturatingConversion) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {

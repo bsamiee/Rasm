@@ -29,13 +29,12 @@ public static class ApplicationEvents {
 }
 
 public static class MainLoop {
-
-    // --- [TURNS]
-
     private static readonly Ref<Seq<IO<Unit>>> s_posted = Ref(Seq<IO<Unit>>());
 
     public static HostEvent<Unit> Idle { get; } =
         HostEvent.Of<EventHandler, EventArgs>(static h => RhinoApp.Idle += h, static h => RhinoApp.Idle -= h, static deliver => (_, args) => deliver(args)).Signal();
+
+    // --- [TURNS]
 
     public static IO<Unit> Turn
         => IO.lift(static () => Fault.Unless(!RhinoApp.IsRunningHeadless, RhinoReason.Unavailable, nameof(Turn)))

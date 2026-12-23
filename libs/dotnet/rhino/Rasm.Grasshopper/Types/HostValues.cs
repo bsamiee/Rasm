@@ -76,8 +76,6 @@ internal static class HostValues {
 
     internal static Colour ToColour(Unicolour colour) => Colour.FromOklab(colour.Oklab.L, colour.Oklab.A, colour.Oklab.B, (float)colour.Alpha.A);
 
-    // --- [ROWS]
-
     private static Unicolour Oklab(Colour oklab) => new(ColourSpace.Oklab, oklab[0], oklab[1], oklab[2], oklab.Alpha);
 
     private static Wire<TQuantity> Quantity<TQuantity>(int power, Func<UnitsNet.QuantityValue, TQuantity> made, Func<TQuantity, UnitsNet.QuantityValue> based) where TQuantity : notnull

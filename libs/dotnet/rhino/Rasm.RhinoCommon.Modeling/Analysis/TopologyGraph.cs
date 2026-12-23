@@ -10,7 +10,7 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Analysis;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union TopologySource(Brep, Mesh, SubD, Seq<Curve>);
 
@@ -72,8 +72,6 @@ public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<in
         toSeq(pairs).Iter(pair => ignore(components.Union(pair.First, pair.Second)));
         return components;
     }
-
-    // --- [CURVES]
 
     private static TopologyGraph Network(Seq<Curve> curves, Seq<Seq<int>> near, bool dual) {
         ForestDisjointSet<int> ends = Partition(Enumerable.Range(0, near.Count),

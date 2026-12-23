@@ -10,7 +10,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Modeling.Drawings;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SectionSlice(Station Station, double Thickness, Seq<(Guid ObjectId, GeometryPair Piece)> Pieces);
 
@@ -22,8 +22,6 @@ public sealed record SectionSliceShapes(Seq<SectionSlice> Slices) : Shapes {
 
 public sealed record SectionSlices(FrameArray Planes, Func<Station, double> Thickness) : IOperation<(RhinoDoc Document, ObjectTarget Target), SectionSliceShapes> {
     public Func<Station, string> Name { get; init; } = static _ => "";
-
-    // --- [RUN]
 
     public IO<SectionSliceShapes> Run(RhinoDoc doc, ObjectTarget target)
         => Tolerances.Read(doc).Bind(tolerances => Run(tolerances, (doc, target)));

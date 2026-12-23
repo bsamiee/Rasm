@@ -11,7 +11,7 @@ using TinyEXR;
 
 namespace Rasm.Imaging.Benchmarks.Files;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Files", CpuCounterDiagnoser.ProcessCounters)]
 public class LutFormatBenchmarks {

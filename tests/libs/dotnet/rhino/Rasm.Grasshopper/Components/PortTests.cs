@@ -18,6 +18,8 @@ using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Components;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 internal sealed class Reach : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0x29d37958, 0x15be, 0x44d8, 0xb4, 0x6b, 0x80, 0xac, 0x7b, 0x95, 0x20, 0x81),
@@ -100,6 +102,8 @@ internal sealed class Stack : IDefined<ObjectDefinition> {
             static port => port with { Placement = new Placement.Repeated(Minimum: 2, Maximum: 3) }),
     };
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class PortTests {

@@ -12,7 +12,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Grasshopper;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class GrasshopperTreeTests {
 

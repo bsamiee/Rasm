@@ -18,7 +18,7 @@ using Rhino.FileIO;
 
 namespace Rasm.Grasshopper;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PluginMembers(Action OnLoaded, IIcon Icon, Func<Assembly[]> SatelliteAssemblies) {
     public string? LicenceDescription { get; init; }
@@ -32,6 +32,28 @@ public closed record Hosted {
     public sealed record Data(Type Marker, IO<(Type Host, Guid Id)> Registered) : Hosted;
 
     public sealed record Object(Type Marker, Func<Fin<ObjectFactory>> Host) : Hosted;
+}
+
+file sealed class HostedAssembly(Assembly body, Func<Fin<Seq<Fin<Type>>>> register) : Assembly {
+    private readonly Lazy<(Seq<Error> Refused, Seq<Type> Hosts)> _harvest = new(() => {
+        (Seq<Error> refused, Seq<Type> types) = register().IfFail(static error => Seq(Fin.Fail<Type>(error))).Partition();
+        return (refused, types.Filter(static type => type.IsAssignableTo(typeof(IDocumentObject))).Distinct().Strict());
+    });
+
+    public override string? FullName => body.FullName;
+
+    public override Type[] GetExportedTypes() => [.. _harvest.Value.Hosts];
+
+    internal Fin<Unit> Admit(Plugin host, Admission admission, Fin<GrasshopperDefinition> declared) {
+        (Seq<Error> refused, Seq<Type> hosts) = _harvest.Value;
+        Seq<Error> failures = declared.Match(Succ: static _ => Seq<Error>(), Fail: static error => Seq(error))
+            + refused + hosts.Filter(type => !host.OwnsObject(type)).Map(static Error (type) => Fault.Of(RhinoReason.Declined, type));
+        return (admission, failures) switch {
+            (_, []) => unit,
+            (Admission.Whole, _) => Fault.Of(RhinoReason.Declined, (host.Id, host.Name), inner: Error.Many(failures)),
+            (Admission.Partial, _) => failures.Iter(static error => Session.Failed(error)),
+        };
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -140,28 +162,4 @@ public static class PluginShell {
             (host, id));
 
     private static Fin<T> Claimed<T>(Type marker, Func<Fin<T>> claim) => Try.lift(claim).Run().MapFail(error => Fault.Of(RhinoReason.Declined, marker, inner: error));
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-file sealed class HostedAssembly(Assembly body, Func<Fin<Seq<Fin<Type>>>> register) : Assembly {
-    private readonly Lazy<(Seq<Error> Refused, Seq<Type> Hosts)> _harvest = new(() => {
-        (Seq<Error> refused, Seq<Type> types) = register().IfFail(static error => Seq(Fin.Fail<Type>(error))).Partition();
-        return (refused, types.Filter(static type => type.IsAssignableTo(typeof(IDocumentObject))).Distinct().Strict());
-    });
-
-    public override string? FullName => body.FullName;
-
-    public override Type[] GetExportedTypes() => [.. _harvest.Value.Hosts];
-
-    internal Fin<Unit> Admit(Plugin host, Admission admission, Fin<GrasshopperDefinition> declared) {
-        (Seq<Error> refused, Seq<Type> hosts) = _harvest.Value;
-        Seq<Error> failures = declared.Match(Succ: static _ => Seq<Error>(), Fail: static error => Seq(error))
-            + refused + hosts.Filter(type => !host.OwnsObject(type)).Map(static Error (type) => Fault.Of(RhinoReason.Declined, type));
-        return (admission, failures) switch {
-            (_, []) => unit,
-            (Admission.Whole, _) => Fault.Of(RhinoReason.Declined, (host.Id, host.Name), inner: Error.Many(failures)),
-            (Admission.Partial, _) => failures.Iter(static error => Session.Failed(error)),
-        };
-    }
 }

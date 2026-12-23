@@ -7,6 +7,8 @@ using Taraz.CSharp.LanguageExt;
 
 namespace Taraz.CSharp.State;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed class Mutations(CompilationStart host, LanguageExtSymbols package) {
     private static readonly ImmutableArray<Type> s_collections = [
         typeof(List<>), typeof(Dictionary<,>), typeof(HashSet<>), typeof(SortedSet<>), typeof(SortedDictionary<,>), typeof(SortedList<,>),

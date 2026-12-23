@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Rhino.Hosting;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class HostModeRule() : CompilationStartAnalyzer(Descriptors.UnattendedDialog, Descriptors.AbsentHostRead, Descriptors.HeadlessEvent) {
@@ -98,8 +98,6 @@ public sealed class HostModeRule() : CompilationStartAnalyzer(Descriptors.Unatte
             Subscriptions(host, sdk),
         ];
     }
-
-    // --- [EVENTS]
 
     private static AnalyzerAction.MemberReference Subscriptions(CompilationStart host, RhinoCommonSymbols sdk) {
         ImmutableArray<ISymbol> watchedEvents = [

@@ -6,17 +6,42 @@ using Xunit;
 
 namespace Rasm.Geometry.Tests.Curves;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class AnalyticCurveTests {
 
-    // --- [DOMAIN]
+    // --- [DOMAINS]
 
     [Fact]
     public void FiniteEndpointsCannotEncloseAnUnrepresentableParameterLength()
         => ParameterSpan.Validated(-double.MaxValue, double.MaxValue).RequireFailure().Single<GeometryReason.Range<(double, double)>>();
 
-    // --- [ROLLING]
+    [Fact]
+    public void AConstantAndASilentFrequencyDoNotLengthenTheFundamentalPeriod() {
+        AnalyticCurve curve = AnalyticCurve.Harmonic.Validated([
+            (0, new(3, 0, 0), default), (5, default, default), (6, default, new(0, 1, 0)), (9, new(1, 0, 0), default),
+        ]).ThrowIfFail();
+
+        Assert.Equal(double.Tau / 3, curve.Joins[^1], 1e-12);
+    }
+
+    [Fact]
+    public void EqualAndOppositeHarmonicsCannotDescribeAMovingPoint()
+        => AnalyticCurve.Harmonic.Validated([(2, new(1, 0, 0), default), (2, new(-1, 0, 0), default)])
+            .RequireFailure().Single<GeometryReason.Degenerate<Seq<(int, Vector3D<double>, Vector3D<double>)>>>();
+
+    [Fact]
+    public void TheSpansOfAPolarDiamondMeetAtItsAxisVerticesInOrder()
+        => Gen.Double[0.5d, 10d].Select(Gen.Double[0.5d, 10d]).Sample(static (width, height) => {
+            AnalyticCurve diamond = AnalyticCurve.Superformula.Validated((4, 1), (1, 1, 1), (width, height)).ThrowIfFail();
+            Vector3D<double>[] vertices = [new(width, 0d, 0d), new(0d, height, 0d), new(-width, 0d, 0d), new(0d, -height, 0d), new(width, 0d, 0d)];
+
+            Assert.Equal(vertices.Length, diamond.Joins.Count);
+            Assert.All(diamond.Joins.Map(diamond.At).Zip(toSeq(vertices)), static pair =>
+                Expect.Close(pair.Second, pair.First, 1e-12, static (expected, actual) => (expected - actual).Length()));
+        });
+
+    // --- [TRACES]
 
     [Fact]
     public void AQuarterRadiusWheelTracesAnAstroidInsideTheFixedCircle()
@@ -49,35 +74,6 @@ public sealed class AnalyticCurveTests {
     [Fact]
     public void AFiniteRollingRadiusCannotAuthorizeAnInfiniteOrbit()
         => AnalyticCurve.Trochoid.Validated(new Roll.Outside(1, 1), double.MaxValue, 0d).RequireFailure().Single<GeometryReason.Range<(double, double)>>();
-
-    // --- [PERIODS]
-
-    [Fact]
-    public void AConstantAndASilentFrequencyDoNotLengthenTheFundamentalPeriod() {
-        AnalyticCurve curve = AnalyticCurve.Harmonic.Validated([
-            (0, new(3, 0, 0), default), (5, default, default), (6, default, new(0, 1, 0)), (9, new(1, 0, 0), default),
-        ]).ThrowIfFail();
-
-        Assert.Equal(double.Tau / 3, curve.Joins[^1], 1e-12);
-    }
-
-    [Fact]
-    public void EqualAndOppositeHarmonicsCannotDescribeAMovingPoint()
-        => AnalyticCurve.Harmonic.Validated([(2, new(1, 0, 0), default), (2, new(-1, 0, 0), default)])
-            .RequireFailure().Single<GeometryReason.Degenerate<Seq<(int, Vector3D<double>, Vector3D<double>)>>>();
-
-    [Fact]
-    public void TheSpansOfAPolarDiamondMeetAtItsAxisVerticesInOrder()
-        => Gen.Double[0.5d, 10d].Select(Gen.Double[0.5d, 10d]).Sample(static (width, height) => {
-            AnalyticCurve diamond = AnalyticCurve.Superformula.Validated((4, 1), (1, 1, 1), (width, height)).ThrowIfFail();
-            Vector3D<double>[] vertices = [new(width, 0d, 0d), new(0d, height, 0d), new(-width, 0d, 0d), new(0d, -height, 0d), new(width, 0d, 0d)];
-
-            Assert.Equal(vertices.Length, diamond.Joins.Count);
-            Assert.All(diamond.Joins.Map(diamond.At).Zip(toSeq(vertices)), static pair =>
-                Expect.Close(pair.Second, pair.First, 1e-12, static (expected, actual) => (expected - actual).Length()));
-        });
-
-    // --- [CURVATURE]
 
     [Fact]
     public void AClothoidKeepsItsFresnelEndpointWhenTheSourcePolynomialIsReused() {

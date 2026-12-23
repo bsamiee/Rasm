@@ -6,12 +6,9 @@ using Xunit;
 
 namespace Rasm.Drafting.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class LinesTests {
-
-    // --- [WIDTHS]
-
     [Fact]
     public void RoundEndsLeaveTwelveWidthsOfInkAndThreeOfDaylightOnHiddenLines()
         => Assert.All(LineWidth.Items, static pen => {
@@ -48,8 +45,6 @@ public sealed class LinesTests {
         Assert.Equal(LineGroup.Group070, LineGroup.ForSheet(SheetSize.Standard.A1));
         Assert.Equal(Some(LineGroup.Group050), LineGroup.Nearest(UnitsNet.Length.FromMillimeters(0.52m)));
     }
-
-    // --- [PATTERNS]
 
     [Fact]
     public void StrokePeriodAndSymmetricSpanFitPlaceDashesAtBothEndsOfNonContinuousLines() {

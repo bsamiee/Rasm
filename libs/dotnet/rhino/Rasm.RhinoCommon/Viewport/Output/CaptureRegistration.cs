@@ -10,7 +10,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Viewport.Output;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class CaptureRegistration {
     private CaptureRegistration(uint document, Guid viewport, CameraView full, CameraView camera, Rectangle window,

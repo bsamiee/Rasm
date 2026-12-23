@@ -7,7 +7,7 @@ using Rasm.Skia.Input;
 
 namespace Rasm.Eto.Input;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class EtoTextInput : IDisposable {
     private readonly Drawable _surface;

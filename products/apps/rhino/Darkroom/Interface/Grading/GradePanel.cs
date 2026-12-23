@@ -28,9 +28,13 @@ using UnitsNet.Units;
 
 namespace Darkroom.Interface.Grading;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class GradePanel {
     internal static Property<DarkroomState, float> Contrast { get; } =
         LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade state) => state.Amount));
+
+    private static readonly Limits s_graph = new(new Metric.Controls(2f), new Metric.Controls(3f));
 
     private static IO<Unit> Saved(DarkroomState room, LookDraft draft)
         => EffectGallery.Updated(room, new LookEdit.Saved(new Looks.Look.Stack(draft.Id, draft.Name.Trim(), draft.Place, draft.Stack) { Basis = draft.Basis }), LocalText.Culture)
@@ -260,8 +264,6 @@ internal static class GradePanel {
 
     private static Scale Measured<T>(Domain<T> domain, Scale fallback) where T : notnull
         => domain is Domain<T>.Measured measured ? measured.Scale : fallback;
-
-    private static readonly Limits s_graph = new(new Metric.Controls(2f), new Metric.Controls(3f));
 
     private static View Title(DarkroomState room, Snapshot<DarkroomState> snapshot) {
         CultureInfo culture = snapshot.Format.Culture;

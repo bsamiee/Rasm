@@ -11,12 +11,9 @@ using Rhino.UI.Controls;
 
 namespace Rasm.RhinoCommon.UI.Views;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class HostedView(Panel frame, Func<IO<Mounted>> mount) : IDisposable {
-
-    // --- [STATE]
-
     private readonly Ref<Option<Owned<Mounted>>> _mounted = Ref(Option<Owned<Mounted>>.None);
     private readonly Ref<Option<Owned<Unit>>> _listening = Ref(Option<Owned<Unit>>.None);
     private bool _disposed;
@@ -106,7 +103,7 @@ internal sealed class HostedView(Panel frame, Func<IO<Mounted>> mount) : IDispos
             .ToResult()
             .IfFail(Result.Failure);
 
-    // --- [RELEASE]
+    // --- [CLEANUP]
 
     internal IO<Unit> Cleared
         => Scopes.Clear(_listening)

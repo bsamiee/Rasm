@@ -40,7 +40,7 @@ using Wacton.Unicolour;
 
 namespace Darkroom.Interface;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record LookDraft(Guid Id, string Name, LookPlace Place, EffectChain Stack) {
     public Option<LookBasis> Basis { get; init; }
@@ -374,8 +374,6 @@ internal sealed record DarkroomState(
         };
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 file sealed record FileSetting(FilePath File) : EffectReader<Option<Effect>> {
     public override Option<Effect> Read<T>(Effect<T> effect)

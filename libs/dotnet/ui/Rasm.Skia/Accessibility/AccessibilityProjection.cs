@@ -12,16 +12,16 @@ using SuperLinq;
 
 namespace Rasm.Skia.Accessibility;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> open) {
-    private static readonly Seq<Act> s_offered = toSeq(Act.Items).Filter(static act => act.Offered || act == Act.SelectAll).Strict();
-    private static readonly Seq<Act> s_directions = toSeq(Act.Items).Filter(static act => act.Toward.IsSome).Strict();
-
     private sealed record References(HashMap<Key, Seq<(LayoutNode Layout, bool Secret)>> Nodes, HashMap<Seq<Key>, bool> Targets);
 
     private sealed record Scope(Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> Owner, Seq<HashSet<Seq<Key>>> SelectionTargets,
         bool Absorbed, bool Secret, Accessible Inherited, Seq<Act> InheritedActs, HashSet<string> Superseded, HashMap<Seq<Key>, AccessGrid> Cells);
+
+    private static readonly Seq<Act> s_offered = toSeq(Act.Items).Filter(static act => act.Offered || act == Act.SelectAll).Strict();
+    private static readonly Seq<Act> s_directions = toSeq(Act.Items).Filter(static act => act.Toward.IsSome).Strict();
 
     private References Refs => field ??= ReferencesIn(tree.Layout);
 

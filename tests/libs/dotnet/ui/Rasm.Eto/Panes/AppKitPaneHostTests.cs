@@ -15,7 +15,7 @@ using Xunit.Sdk;
 
 namespace Rasm.Eto.Tests.Panes;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class AppKitPaneHostTests {
 
@@ -79,7 +79,7 @@ public sealed class AppKitPaneHostTests {
             Assert.Equal(pane, Assert.Single(received.Value).Pane);
         });
 
-    // --- [DOCKING]
+    // --- [PLACEMENT]
 
     [Fact]
     public Task RedockingKeepsTheSameNativePaneAndDetachesTheAbandonedOverlay()
@@ -105,6 +105,19 @@ public sealed class AppKitPaneHostTests {
             Assert.Same(main, view.Window);
             Assert.Equal(new CGRect(home.Left, home.Top, home.Width, home.Height),
                 Assert.IsType<NSView>(TestHost.Overlay(main).Superview, exactMatch: false).ConvertRectFromView(view.Frame, view.Superview));
+        });
+
+    [Fact]
+    public Task AFramedPlaneIsRefusedWithoutOpeningAnAppKitPane()
+        => Application.Instance.InvokeAsync(static () => {
+            using TestHost.Window window = new(new CGRect(0, 0, 320, 240));
+            using AppKitPaneHost host = new(TimeProvider.System);
+            Key pane = new Key.Ordinal(1u);
+            host.Cover(Some<NSWindow>(window), HashMap<Key, NSView>((new Key.Ordinal(2u), Assert.IsType<NSView>(window.ContentView, exactMatch: false)))).Run();
+
+            Expect.FailedReason(host.Apply([new PaneChange.Opened(pane, PanePlane.Framed)]).RunSafe(), SkiaReason.Refused);
+            Expect.FailedReason(host.Apply([new PaneChange.Closed(pane)]).RunSafe(), SkiaReason.Missing);
+            Assert.Empty(Assert.IsType<NSView>(TestHost.Overlay(window).ContentView, exactMatch: false).Subviews);
         });
 
     // --- [ACCESSIBILITY]
@@ -173,20 +186,5 @@ public sealed class AppKitPaneHostTests {
                 };
             Assert.Same(spoken.Caption, spoken.Field.AccessibilityTitleUIElement);
             Assert.Same(spoken.Field, Assert.Single(spoken.Caption.AccessibilityServesAsTitleForUIElements ?? []));
-        });
-
-    // --- [PLACEMENT]
-
-    [Fact]
-    public Task AFramedPlaneIsRefusedWithoutOpeningAnAppKitPane()
-        => Application.Instance.InvokeAsync(static () => {
-            using TestHost.Window window = new(new CGRect(0, 0, 320, 240));
-            using AppKitPaneHost host = new(TimeProvider.System);
-            Key pane = new Key.Ordinal(1u);
-            host.Cover(Some<NSWindow>(window), HashMap<Key, NSView>((new Key.Ordinal(2u), Assert.IsType<NSView>(window.ContentView, exactMatch: false)))).Run();
-
-            Expect.FailedReason(host.Apply([new PaneChange.Opened(pane, PanePlane.Framed)]).RunSafe(), SkiaReason.Refused);
-            Expect.FailedReason(host.Apply([new PaneChange.Closed(pane)]).RunSafe(), SkiaReason.Missing);
-            Assert.Empty(Assert.IsType<NSView>(TestHost.Overlay(window).ContentView, exactMatch: false).Subviews);
         });
 }

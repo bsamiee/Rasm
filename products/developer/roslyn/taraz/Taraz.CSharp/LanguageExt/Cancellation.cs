@@ -7,7 +7,7 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.LanguageExt;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CancellationRule() : CompilationStartAnalyzer(Descriptors.EarlyRun, Descriptors.CancelledRun, Descriptors.RecoveredCancellation) {

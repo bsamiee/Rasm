@@ -11,7 +11,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Storage.Digests;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<string>]
 [TypeShape(Marshaler = typeof(KeyMarshaler<DigestKind, string, ValidationError>))]

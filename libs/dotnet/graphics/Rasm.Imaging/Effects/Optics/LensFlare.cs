@@ -13,6 +13,8 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects.Optics;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public closed record FlareSource {
     public sealed record Point(Vector2 At) : FlareSource;
 

@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.States;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class NamedStatesTests(Fixtures fixtures) {
     [Fact]

@@ -9,6 +9,8 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Widgets.Details;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed class DetailProjection {
     private readonly Plane _frame;
     private readonly Option<(DetailViewport View, Point2d Origin)> _live;
@@ -229,6 +231,8 @@ public readonly record struct DetailViewport {
         return new SKRect((float)top.X, (float)top.Y, (float)bottom.X, (float)bottom.Y);
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ViewportProjection {
     internal static Option<Point3d> Lift(RhinoViewport viewport, System.Drawing.Rectangle port, Point2d client, Plane plane)

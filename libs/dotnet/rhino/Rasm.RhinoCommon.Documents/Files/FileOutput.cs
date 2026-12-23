@@ -10,16 +10,16 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Documents.Files;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
 [ValidationError<Fault<StorageReason>>]
 public closed partial record OutputFolder : IConvertible<string> {
-    private const string DocumentMark = "//";
-
     public sealed record Absolute(FolderPath Folder) : OutputFolder;
 
     public sealed record BesideDocument(Seq<NamePart> Segments) : OutputFolder;
+
+    private const string DocumentMark = "//";
 
     [MethodShape]
     public static Fin<OutputFolder> Validated(string value)
@@ -53,13 +53,13 @@ public closed partial record OutputFolder : IConvertible<string> {
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
 [ValidationError<Fault<StorageReason>>]
 public closed partial record Stem : IConvertible<string> {
-    private const string TitleFallback = "/" + nameof(DocumentName.FallbackToTitle);
-
     public sealed record DocumentName : Stem {
         public bool FallbackToTitle { get; init; }
     }
 
     public sealed record Literal(NamePart Value) : Stem;
+
+    private const string TitleFallback = "/" + nameof(DocumentName.FallbackToTitle);
 
     [MethodShape]
     public static Fin<Stem> Validated(string value)

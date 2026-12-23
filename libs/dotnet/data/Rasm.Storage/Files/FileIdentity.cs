@@ -3,6 +3,8 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Rasm.Storage.Files;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public static partial class FilePublication {
     public static IO<Option<(ulong VolumeId, ulong FileId)>> Identity(FilePath path, bool follow = false)
         => IO.lift(() => PathIdentity(path, follow));

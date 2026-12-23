@@ -13,6 +13,8 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects.Atmosphere;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record ParticleField(
     float Evolution = 0.16f, float Depth = 6f, float DepthVariation = 1f, float Focus = 0.5f, float Fringe = 0f, float Fade = 0f, bool Covering = true,
     float Incandescence = 0f, float Twinkle = 0.4f, float TwinkleRate = 1.5f) : IEffect<ParticleField>, IDomains<ParticleField> {

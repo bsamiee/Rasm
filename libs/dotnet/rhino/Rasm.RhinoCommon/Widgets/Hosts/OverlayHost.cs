@@ -25,11 +25,17 @@ using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class OverlayHost<TState> where TState : notnull {
+    private sealed record Contact(uint Document, uint View, Guid Viewport, WidgetPart Part, Point3d Anchor, Option<Point3d> Surface,
+        Option<(Point2d Client, double Dpi)> Pointer, ScalarScope Scope, Option<Point3d> Image) {
+        internal bool Same(Contact other) => View == other.View && Viewport == other.Viewport && DisplayIdentity.Same(Part, other.Part);
+    }
 
-    // --- [STATE]
+    private sealed record Capture(Contact Contact, bool Modal, object Request, Option<Key> Mark);
+
+    private enum Activation { Gesture, Click, Alternate }
 
     private readonly WidgetSource<TState>.State _source;
     private readonly RhinoDoc _document;
@@ -39,13 +45,6 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private readonly Atom<HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>> _readiness;
     private readonly Atom<ViewportFrame> _current;
     private readonly EditSamples _edits;
-    private sealed record Contact(uint Document, uint View, Guid Viewport, WidgetPart Part, Point3d Anchor, Option<Point3d> Surface,
-        Option<(Point2d Client, double Dpi)> Pointer, ScalarScope Scope, Option<Point3d> Image) {
-        internal bool Same(Contact other) => View == other.View && Viewport == other.Viewport && DisplayIdentity.Same(Part, other.Part);
-    }
-    private sealed record Capture(Contact Contact, bool Modal, object Request, Option<Key> Mark);
-    private enum Activation { Gesture, Click, Alternate }
-
     private readonly Ref<Option<Contact>> _hovered = Ref(Option<Contact>.None);
     private readonly Ref<Option<Capture>> _pressed = Ref(Option<Capture>.None);
     private readonly Ref<Option<Owned<Unit>>> _grips = Ref(Option<Owned<Unit>>.None);

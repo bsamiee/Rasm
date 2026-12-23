@@ -12,6 +12,8 @@ using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Widgets.Drawing;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed class WidgetAppearance {
     private static readonly Func<DimensionStyle.ArrowType, Option<double>> s_arrowBases = memoUnsafe<DimensionStyle.ArrowType, Option<double>>(type => {
         Seq<Point2d> outline = toSeq(Arrowhead.GetPoints(type));

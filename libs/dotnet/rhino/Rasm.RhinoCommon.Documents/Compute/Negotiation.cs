@@ -29,8 +29,6 @@ public sealed partial class ScriptLanguage {
     public static readonly ScriptLanguage CSharp = new("csharp");
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public readonly union MetadataValue(string, long, double, bool) {
     internal Fin<Unit> Validated(int maxTextLength)
         => this switch {
@@ -57,11 +55,11 @@ public sealed record RequestMetadata {
     public const int MaxValueLength = 500;
     public const int MaxHeaderLength = 4096;
 
-    private RequestMetadata(Map<string, MetadataValue> fields, string header) => (Fields, Header) = (fields, header);
-
     public Map<string, MetadataValue> Fields { get; }
 
     public string Header { get; }
+
+    private RequestMetadata(Map<string, MetadataValue> fields, string header) => (Fields, Header) = (fields, header);
 
     public static Fin<RequestMetadata> From(Seq<(string Key, MetadataValue Value)> entries)
         => from count in Fault.Unless(entries.Count is >= 1 and <= MaxKeys, RhinoReason.OutOfRange, entries.Count)
@@ -80,8 +78,6 @@ public sealed record RequestMetadata {
 }
 
 public sealed record RequestIdentity {
-    private RequestIdentity(Guid correlationId) => CorrelationId = correlationId;
-
     public Guid CorrelationId { get; }
 
     public Option<RequestMetadata> Metadata { get; private init; }
@@ -89,6 +85,8 @@ public sealed record RequestIdentity {
     public Option<TraceLink> Trace { get; private init; }
 
     public Option<NodaTime.Duration> Timeout { get; private init; }
+
+    private RequestIdentity(Guid correlationId) => CorrelationId = correlationId;
 
     public Fin<RequestMetadata> Header
         => RequestMetadata.From(toSeq(Metadata.Map(static held => held.Fields).IfNone(Map<string, MetadataValue>())

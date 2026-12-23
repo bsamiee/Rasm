@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class IndexedIterTests : CSharpRuleTest<TemplateRule> {
     [Fact]
     public Task MovingTheIndexToTheLastArgumentPreservesTheItemType()

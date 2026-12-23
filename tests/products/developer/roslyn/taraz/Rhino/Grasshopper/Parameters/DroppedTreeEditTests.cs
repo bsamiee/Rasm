@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Grasshopper.Parameters;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class DroppedTreeEditTests : CodeFixVerifier<CallResultRule, RhinoCodeFix, CSharpCodeFixTest<CallResultRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task OnlyTheLastEditOfADiscardedChainLosesItsResult()

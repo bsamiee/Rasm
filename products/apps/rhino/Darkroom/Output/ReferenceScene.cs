@@ -12,6 +12,27 @@ using Rasm.Metal;
 
 namespace Darkroom.Output;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+file static class Gel {
+    public static readonly Vector3 Warm = new(1f, 0.78f, 0.5f);
+    public static readonly Vector3 DeepWarm = new(1f, 0.58f, 0.28f);
+    public static readonly Vector3 Neutral = Vector3.One;
+    public static readonly Vector3 Cool = new(0.6f, 0.72f, 1f);
+    public static readonly Vector3 Sky = new(0.5f, 0.68f, 1f);
+    public static readonly Vector3 Magenta = new(1f, 0.3f, 0.85f);
+    public static readonly Vector3 Cyan = new(0.2f, 0.85f, 0.95f);
+    public static readonly Vector3 Pink = new(1f, 0.45f, 0.7f);
+    public static readonly Vector3 Blue = new(0.3f, 0.5f, 1f);
+    public static readonly Vector3 Green = new(0.45f, 0.95f, 0.5f);
+    public static readonly Vector3 Fire = new(1f, 0.5f, 0.2f);
+    public static readonly Vector3 Teal = new(0.2f, 0.72f, 0.72f);
+
+    public static readonly Seq<Vector3> All = [Warm, DeepWarm, Neutral, Cool, Sky, Magenta, Cyan, Pink, Blue, Green, Fire, Teal];
+}
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record ReferenceChoice(ReferencePreset Preset, Option<ReferenceDistribution> Distribution = default, [property: Range(0, int.MaxValue)] int Seed = 0) {
     internal IO<PixelFrame> Rendered(PixelExtent extent)
         => PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.ReferenceScene(
@@ -25,8 +46,6 @@ internal sealed record ReferenceChoice(ReferencePreset Preset, Option<ReferenceD
             None: () => metadata.Fields.Add(nameof(ReferencePreset), Preset.Key)).Add(nameof(Seed), Seed.ToString(CultureInfo.InvariantCulture))
         };
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 [SmartEnum<string>]
 internal sealed partial class ReferencePreset {
@@ -170,23 +189,6 @@ internal sealed partial class ReferenceDistribution {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-file static class Gel {
-    public static readonly Vector3 Warm = new(1f, 0.78f, 0.5f);
-    public static readonly Vector3 DeepWarm = new(1f, 0.58f, 0.28f);
-    public static readonly Vector3 Neutral = Vector3.One;
-    public static readonly Vector3 Cool = new(0.6f, 0.72f, 1f);
-    public static readonly Vector3 Sky = new(0.5f, 0.68f, 1f);
-    public static readonly Vector3 Magenta = new(1f, 0.3f, 0.85f);
-    public static readonly Vector3 Cyan = new(0.2f, 0.85f, 0.95f);
-    public static readonly Vector3 Pink = new(1f, 0.45f, 0.7f);
-    public static readonly Vector3 Blue = new(0.3f, 0.5f, 1f);
-    public static readonly Vector3 Green = new(0.45f, 0.95f, 0.5f);
-    public static readonly Vector3 Fire = new(1f, 0.5f, 0.2f);
-    public static readonly Vector3 Teal = new(0.2f, 0.72f, 0.72f);
-
-    public static readonly Seq<Vector3> All = [Warm, DeepWarm, Neutral, Cool, Sky, Magenta, Cyan, Pink, Blue, Green, Fire, Teal];
-}
 
 file static class RandomDraws {
     extension(Random random) {

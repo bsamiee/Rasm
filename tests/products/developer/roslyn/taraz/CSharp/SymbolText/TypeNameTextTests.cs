@@ -4,6 +4,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.SymbolText;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class TypeNameTextTests : CSharpRuleTest<TypeNameTextRule> {
     [Fact]
     public Task ReportsTypeNameStoredAsDataButNotTextRenderedForAPerson()

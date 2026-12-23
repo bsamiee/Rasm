@@ -3,7 +3,7 @@ using MathNet.Numerics;
 
 namespace Rasm.Geometry.Curves;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed partial record AnalyticCurve {
     public sealed record Intrinsic : AnalyticCurve {
@@ -14,6 +14,9 @@ public closed partial record AnalyticCurve {
         private readonly double _step;
         private readonly double _relativeAccuracy;
         private readonly Complex _origin;
+
+        public Polynomial Curvature => Copied(_curvature);
+        public ParameterSpan Length { get; }
 
         private Intrinsic(Polynomial curvature, ParameterSpan length, double relativeAccuracy, int maxAnchors) : base(Seq(length.Start, length.End)) {
             (_curvature, Length, _first, _relativeAccuracy) = (Copied(curvature), length, double.Min(length.Start, 0d), relativeAccuracy);
@@ -26,8 +29,6 @@ public closed partial record AnalyticCurve {
             _origin = Reached(0d);
         }
 
-        public Polynomial Curvature => Copied(_curvature);
-        public ParameterSpan Length { get; }
         public double SignedCurvatureAt(double t) => _curvature.Evaluate(t);
         public override Vector3D<double> At(double t) => Planar(Reached(t) - _origin);
         public override Vector3D<double> Derivative(double t) => Planar(Complex.FromPolarCoordinates(1d, _turning.Evaluate(t)));

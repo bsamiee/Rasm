@@ -6,12 +6,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SurfaceEditTests {
-
-    // --- [KNOTS]
-
     [Fact]
     public Task TheClosestInteriorKnotInParameterSpaceDisappearsOnlyFromTheRequestedAxis()
         => Gen.Bool.Select(Gen.Int[35, 45]).SampleAsync(static async (alongU, step) => {
@@ -54,8 +51,6 @@ public sealed class SurfaceEditTests {
             RhinoReason.OutOfRange);
     }
 
-    // --- [MATCHING]
-
     [Fact]
     public async Task MatchingToADocumentCurveDispatchesFromAWorkerToRhinosMainThread() {
         bool dispatched = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
@@ -80,8 +75,6 @@ public sealed class SurfaceEditTests {
         Assert.True(dispatched);
     }
 
-    // --- [PARAMETERIZATION]
-
     [Fact]
     public Task ChangingTheVDomainPreservesThePhysicalSurfaceAndItsUDomain()
         => ModelGrid.Fraction.Select(ModelGrid.Fraction).SampleAsync(static async (u, v) => {
@@ -95,8 +88,6 @@ public sealed class SurfaceEditTests {
             RhinoHost.PointsClose(expected, result.PointAt(10d * u - 3d, 2d * v - 1d), ModelGrid.Model.Absolute);
             RhinoHost.PointsClose(expected, patch.PointAt(10d * u - 3d, 4d * v + 2d), ModelGrid.Model.Absolute);
         }, iter: 16);
-
-    // --- [DIVISION]
 
     [Fact]
     public async Task TakingTheLowerPieceReleasesTheUpperPieceWithoutClosingTheOriginalSurface() {

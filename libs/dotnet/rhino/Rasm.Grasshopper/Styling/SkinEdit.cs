@@ -9,6 +9,8 @@ using Wacton.Unicolour;
 
 namespace Rasm.Grasshopper.Styling;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public readonly union SkinColour(Unicolour, Color, Colour) {
     public Colour ToColour()
         => this switch {

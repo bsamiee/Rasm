@@ -6,7 +6,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Storage.Remote;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class Connection(RemoteAddress address, HttpClient client, RemoteLimits limits, IO<Instant> now) {
     private static readonly StreamPipeReaderOptions s_reader = new(leaveOpen: true);

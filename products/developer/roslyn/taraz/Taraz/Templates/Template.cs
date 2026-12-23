@@ -1,7 +1,7 @@
 #nullable enable
 namespace Taraz.Templates;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal readonly struct Template {
     public Template(Delegate replacement, params Delegate[] patterns) { }

@@ -13,12 +13,9 @@ using Rhino.PlugIns;
 
 namespace Rasm.RhinoCommon.Documents.States;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record LayerStateMask(RestoreLayerProperties Properties, bool ModelProperties, bool ViewportProperties) {
-
-    // --- [STATE]
-
     public const RestoreLayerProperties ViewportPropertiesMask =
         RestoreLayerProperties.ViewportVisible | RestoreLayerProperties.ViewportColor | RestoreLayerProperties.ViewportPrintColor
         | RestoreLayerProperties.ViewportPrintWidth | RestoreLayerProperties.NewDetailOn;
@@ -27,6 +24,9 @@ public sealed record LayerStateMask(RestoreLayerProperties Properties, bool Mode
         RestoreLayerProperties.Current | RestoreLayerProperties.Visible | RestoreLayerProperties.Locked | RestoreLayerProperties.Color
         | RestoreLayerProperties.Linetype | RestoreLayerProperties.PrintColor | RestoreLayerProperties.PrintWidth
         | RestoreLayerProperties.RenderMaterial | RestoreLayerProperties.SectionStyle | RestoreLayerProperties.Expanded;
+
+    private const string Model = nameof(ModelProperties) + "Checked";
+    private const string Viewport = nameof(ViewportProperties) + "Checked";
 
     public static LayerStateMask Default { get; } = new(RestoreLayerProperties.All, ModelProperties: true, ViewportProperties: true);
 
@@ -40,11 +40,6 @@ public sealed record LayerStateMask(RestoreLayerProperties Properties, bool Mode
     public bool IncludesExpanded => Effective.HasFlag(RestoreLayerProperties.Expanded);
 
     public bool IncludesNewDetailOn => Effective.HasFlag(RestoreLayerProperties.NewDetailOn);
-
-    // --- [PANELS]
-
-    private const string Model = nameof(ModelProperties) + "Checked";
-    private const string Viewport = nameof(ViewportProperties) + "Checked";
 
     private static IO<Guid> Panel => IO.lift(static () => Conversions.Required(Conversions.Present(PlugIn.IdFromName("Commands"))));
 
@@ -134,15 +129,12 @@ public sealed record LayerStateRestore(StateName Name, Option<LayerStateMask> Ma
            select NamedWrite.Undoable;
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class LayerStates : NamedTable {
-
-    // --- [ROWS]
-
     private LayerStates() : base(StringComparer.Ordinal) { }
 
     public static LayerStates Table { get; } = new();
+
+    // --- [ROWS]
 
     public override IO<Seq<NamedEntry>> Entries(RhinoDoc doc)
         => IO.lift(() => Conversions.Rows(doc.NamedLayerStates.Names).Map(static name => new NamedEntry(Table, name, None)).Strict()).OnMainThread;

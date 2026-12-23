@@ -6,12 +6,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Toolbars;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MenuExtensionTests {
-
-    // --- [ENTRIES]
-
     [Fact]
     public void AChoiceNarrowsItsMembersToTheSupportedPlatformsAndKeepsRadioMarksInsideItsSubmenu() {
         CommandItem<Macro>.Run both = new("Edges", new Macro("ShowEdges", []));
@@ -48,8 +45,6 @@ public sealed class MenuExtensionTests {
         Assert.NotEqual(id, Assert.Single(MenuEntry.Of(file, second)).Id);
         Assert.Equal(id, Assert.Single(MenuEntry.Of(file, renamed)).Id);
     }
-
-    // --- [INSERTION]
 
     [Fact]
     public void ATopLevelMenuAloneDoesNotIdentifyAnInsertionPoint() => Expect.FailedReason(MenuExtension.Of(["View"], []), RhinoReason.Invalid);

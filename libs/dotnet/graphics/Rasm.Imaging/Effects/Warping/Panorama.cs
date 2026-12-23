@@ -8,6 +8,8 @@ using UnitsNet;
 
 namespace Rasm.Imaging.Effects.Warping;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record Panorama : IEffect<Panorama>, IDomains<Panorama> {
     public static Seq<DomainRule<Panorama>> Domains { get; } = [
         DomainRule.Of(static (Panorama state) => state.Heading, static _ => Scale.Angle with { Usual = Some((-double.Pi, double.Pi)) }),

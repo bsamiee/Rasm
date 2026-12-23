@@ -4,12 +4,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Analysis;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class DiagnosisTests {
-
-    // --- [CLOSURE]
-
     [Fact]
     public Task OnlyAGapWithinModelToleranceIsDiagnosedAsAnOpenCurve()
         => ModelGrid.Size.Select(ModelGrid.Size, Gen.Int[1, 999], Gen.Bool).SampleAsync(static async (width, depth, deviation, beyond) => {
@@ -36,8 +33,6 @@ public sealed class DiagnosisTests {
             Assert.Equal(2d * (width + depth), closed.GetLength(), 2d * ModelGrid.Model.Absolute);
         }, iter: 16);
 
-    // --- [VALIDITY]
-
     [Fact]
     public async Task AnInvalidBrepReportsItsValidityLogAloneAndNoEdgeOrOrientationDefect() {
         using PlaneSurface sheet = new(Plane.WorldXY, new Interval(0, 6), new Interval(0, 4));
@@ -51,8 +46,6 @@ public sealed class DiagnosisTests {
         Assert.Equal(DefectKind.Invalid, Assert.Single(diagnosis.Defects).Kind);
     }
 
-    // --- [SHEET_BOUNDARY]
-
     [Fact]
     public async Task OnlyThePerimeterEdgesOfAJoinedSheetAreNaked() {
         using Brep left = Brep.CreateFromCornerPoints(new Point3d(0, 0, 0), new Point3d(3, 0, 0), new Point3d(3, 2, 0), new Point3d(0, 2, 0), ModelGrid.Model.Absolute);
@@ -64,8 +57,6 @@ public sealed class DiagnosisTests {
         Assert.Equal(outer.Order(), naked.At.Map(static at => at.Index).Order());
         Assert.All(naked.At, static at => Assert.Equal(ComponentIndexType.BrepEdge, at.ComponentIndexType));
     }
-
-    // --- [VERTICES]
 
     [Fact]
     public Task RemovingUnusedVerticesPreservesEveryVertexUsedByTheFaces()

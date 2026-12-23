@@ -11,7 +11,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Storage.Remote;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class RemoteInterpreter(
     IO<Instant> now,
@@ -21,9 +21,6 @@ internal sealed class RemoteInterpreter(
     WireFeatures features,
     RemoteLimits sending,
     Option<Atom<(Seq<Command> Commands, Seq<Reply> Replies)>> scoped = default, bool planning = false) : StoreInterpreter(now) {
-
-    // --- [LIFECYCLE]
-
     private bool InScope => planning || scoped.IsSome;
 
     protected internal override StoreCapabilities Capabilities => capabilities;

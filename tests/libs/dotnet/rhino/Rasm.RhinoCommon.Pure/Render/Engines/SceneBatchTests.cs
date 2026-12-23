@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Render.Engines;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SceneBatchTests {
     [Fact]

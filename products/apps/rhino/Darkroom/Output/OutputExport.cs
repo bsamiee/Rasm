@@ -34,7 +34,7 @@ using Wacton.Unicolour;
 
 namespace Darkroom.Output;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record LegendChoice([property: Range(-24f, 0f)] float Low = -16f, [property: Range(0f, 16f)] float High = 8f,
     [property: Range(2, 65536)] int Samples = 4096) {

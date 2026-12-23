@@ -13,9 +13,11 @@ using Rasm.Skia.Editing.Quantities;
 
 namespace Arches.Viewport.Controls;
 
-// --- [PROPERTIES] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 internal static class ArchParameters {
+
+    // --- [BINDINGS]
 
     public static Handle Incremented(WidgetState<ArchState> state, Handle handle) {
         return handle.Grip.Input switch {
@@ -38,8 +40,6 @@ internal static class ArchParameters {
             };
         }
     }
-
-    // --- [VALUES]
 
     private static Property<ArchState, double> Length(Property<ArchState, double> value, Func<ArchState, Scale> scale)
         => Ruled(value, state => scale(state) with { Whole = Some(state.Span) }).Rescaled(static state => state.Metres);

@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record ResultFamily(
     ImmutableArray<ISymbol> Members, ImmutableArray<object?> Values, ImmutableArray<ISymbol> Refusing, ImmutableArray<ISymbol> Guards = default,
@@ -19,8 +19,6 @@ internal sealed record ResultFamily(
             _ => Convert.ToString(value, CultureInfo.InvariantCulture),
         }));
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class TestSymbols(CompilationStart host) {
     internal INamedTypeSymbol? AllowNull { get; } = host.Type(typeof(AllowNullAttribute));
@@ -100,7 +98,7 @@ internal sealed class AssumedValue(DataFlow flow, TestSymbols tests, object? ass
                 || (parameter.Ordinal is 0 && Value(argument.Value) is { HasValue: true, Value: double number }
                     && ((number < 0d && IsOneOf(guard, tests.NegativeGuards)) || (number <= 0d && IsOneOf(guard, tests.PositiveGuards))))));
 
-    // --- [VALUES]
+    // --- [EVALUATION]
 
     private Optional<object?> Value(IOperation? operation)
         => operation switch {
@@ -219,8 +217,6 @@ internal sealed class AssumedValue(DataFlow flow, TestSymbols tests, object? ass
             };
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public abstract class UntestedResultAnalyzer(DiagnosticDescriptor rule) : CompilationStartAnalyzer(rule) {
     internal abstract IEnumerable<ResultFamily> Families(CompilationStart host);
 
@@ -250,8 +246,6 @@ public abstract class UntestedResultAnalyzer(DiagnosticDescriptor rule) : Compil
             ? operation.SemanticModel?.GetNullableContext(operation.Syntax.SpanStart).WarningsEnabled() is true
             : annotation is NullableAnnotation.NotAnnotated
                 && !OverriddenOrImplementedMembers(member).Any(contract => Annotation(contract) is NullableAnnotation.NotAnnotated && IsOneOf(contract, family.Members)));
-
-    // --- [USES]
 
     private static IEnumerable<IOperation> UntestedUses(IOperation operation, ResultFamily family, TestSymbols tests, DataFlow flow)
         => from read in flow.Copies(operation)

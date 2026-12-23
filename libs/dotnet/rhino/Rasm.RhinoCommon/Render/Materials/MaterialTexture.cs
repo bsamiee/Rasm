@@ -14,7 +14,7 @@ using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Materials;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
     public Option<Either<double, UnitsNet.Length>> Amount { get; init; }
@@ -38,8 +38,6 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
                 material.SetChildSlotOn(parameter, Enabled, RenderContent.ChangeContexts.Program);
             })
             select applied);
-
-    // --- [LINEAR MAPS]
 
     public static IO<Seq<MaterialTexture>> Publish(
         MaterialPlanes<PixelFrame> maps, Seq<TextureType> roles, Func<TextureType, PixelFrame, IO<FilePath>> publish,

@@ -44,8 +44,6 @@ public enum CircleMode {
     AroundCurve = (int)rhino_circle_mode.around_curve,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public abstract record ShapeRequest<TShape> : Request<TShape> {
     internal sealed override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<TShape, IO<T>> answered)
         => asked.Closed(doc, Got(doc, asked.Shown), shape => IO.lift(Conversions.Required(shape, subject: asked.Text)).Bind(answered));

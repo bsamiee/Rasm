@@ -18,8 +18,6 @@ namespace Rasm.Skia.Hosting;
 [Flags]
 public enum Touches { None = 0, Press = 1, Menu = 1 << 1, Scroll = 1 << 2, Magnify = 1 << 3 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 [SmartEnum]
 public sealed partial class PanePlane {
     public static readonly PanePlane Docked = new();

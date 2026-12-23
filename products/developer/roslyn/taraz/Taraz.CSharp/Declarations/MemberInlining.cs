@@ -11,7 +11,7 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.Declarations;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.SingleReader, Descriptors.ForwardingProperty, Descriptors.FoldedMember, Descriptors.ForwardingMethod) {
@@ -27,188 +27,11 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
 
     private static string ReaderName(ISymbol reader) => reader is IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor } ? reader.ContainingType.Name : reader.Name;
 
-    // --- [READS]
-
-    private sealed record MemberRead(SyntaxReference Site, OperationKind Kind, ISymbol Reader, bool IsPinned) {
-        internal IOperation? FindOperation(CompilationStart host, CancellationToken token)
-            => Site.GetSyntax(token) is var node && host.Operation(node, token) is { } root
-                ? root.DescendantsAndSelf(part => part.Syntax == node).FirstOrDefault(operation => operation.Kind == Kind && operation.Syntax == node)
-                : null;
-    }
-
-    private sealed class MemberUses(ImmutableArray<(ISymbol Member, MemberRead? Read)> references) {
-        private readonly ImmutableDictionary<ISymbol, ImmutableArray<MemberRead>> _reads = references.GroupBy(static reference => reference.Member, DeclarationComparer.s_shared)
-            .ToImmutableDictionary(static group => group.Key, static group => group.Select(static reference => reference.Read).OfType<MemberRead>().ToImmutableArray(), DeclarationComparer.s_shared);
-
-        internal IEnumerable<ISymbol> Members => _reads.Where(static entry => !entry.Value.Any(static read => read.IsPinned)).Select(static entry => entry.Key);
-
-        internal ImmutableArray<MemberRead> this[ISymbol member] => _reads.GetValueOrDefault(member, []);
-
-        internal bool IsUnreferenced(ISymbol member) => !_reads.ContainsKey(member);
-
-        internal MemberRead? OnlyRead(ISymbol member) => this[member] is [var read] ? read : null;
-
-        internal bool IsCyclic(ISymbol member)
-            => TraverseBreadthFirst([member], reader => OnlyRead(reader) is { Reader: var caller } ? [caller] : [], DeclarationComparer.s_shared)
-                .Any(reader => IsSame(OnlyRead(reader)?.Reader, member));
-    }
-
-    private sealed class MemberReferences<TEnd>(Func<ISymbol, bool> isCandidate, Func<MemberUses, TEnd, IEnumerable<Diagnostic>> find, params ImmutableArray<SymbolKind> declarations)
-        : ScopeAnalyzer<(ISymbol Member, MemberRead? Read), TEnd> {
-        internal override ImmutableArray<OperationKind> Kinds
-            => [OperationKind.FieldReference, OperationKind.PropertyReference, OperationKind.Invocation, OperationKind.MethodReference, OperationKind.NameOf];
-
-        internal override ImmutableArray<SymbolKind> SymbolKinds => declarations;
-
-        protected override IEnumerable<(ISymbol Member, MemberRead? Read)> Facts(ISymbol symbol, SymbolAnalysisContext analysis)
-            => !analysis.IsGeneratedCode && symbol is IPropertySymbol { DeclaredAccessibility: not Accessibility.Private, SetMethod: null } && isCandidate(symbol) ? [(symbol, null)] : [];
-
-        protected override IEnumerable<(ISymbol Member, MemberRead? Read)> Facts(IOperation operation, OperationAnalysisContext analysis) {
-            ImmutableArray<ISymbol> symbols = operation is INameOfOperation { SemanticModel: { } model, Argument.Syntax: var name }
-                ? model.GetSymbolInfo(name, analysis.CancellationToken) switch {
-                    { Symbol: { } symbol } => [symbol],
-                    { CandidateSymbols: var candidates } => candidates,
-                }
-                : TargetSymbol(operation) is { } target ? [target] : [];
-            return symbols.Select(static symbol => AssociatedMember(OriginalDeclaration(symbol))).Where(isCandidate)
-                .Select((ISymbol, MemberRead?) (member) => (member, new(operation.Syntax.GetReference(), operation.Kind, AssociatedMember(EnclosingMember(analysis.ContainingSymbol)),
-                    operation is INameOfOperation || analysis.IsGeneratedCode)));
-        }
-
-        protected override IEnumerable<Diagnostic> Find(ImmutableArray<(ISymbol Member, MemberRead? Read)> facts, TEnd end) => find(new(facts), end);
-    }
-
-    // --- [EVALUATION]
-
-    private static bool IsDeferred(IOperation operation, IOperation root)
-        => Iterate(operation, static child => child.Parent).TakeWhile(ancestor => ancestor != root)
-            .Any(static ancestor => IsConditionallyEvaluated(ancestor)
-                || ancestor.Parent is IWhileLoopOperation { ConditionIsTop: false } or IAnonymousFunctionOperation or ILocalFunctionOperation or ITranslatedQueryOperation);
-
-    private static bool IsMutated(IOperation variable)
-        => Iterate(variable, static part => part.Type is { IsReferenceType: false } && part.Parent is IFieldReferenceOperation { Instance: var receiver } field
-                && receiver == part ? field : null)
-            .Any(static part => IsWrite(part) || part.Syntax.Parent is RefExpressionSyntax || (part.Type is { IsReferenceType: false } && part.Parent switch {
-                IInvocationOperation { Instance: var receiver, TargetMethod.IsReadOnly: false } => receiver == part,
-                IPropertyReferenceOperation { Instance: var receiver } property => receiver == part && (IsWrite(property) || property.Property.GetMethod is { IsReadOnly: false }),
-                _ => false,
-            }));
-
-    private static bool KeepsValue(ImmutableArray<IOperation> reads, IOperation value, IOperation argument)
-        => !reads.Any(IsMutated) && (argument.ConstantValue.HasValue
-            || (argument.Syntax is IdentifierNameSyntax && Variable(argument) is { } variable and not IParameterSymbol { RefKind: not RefKind.None }
-                && !References(argument, variable).Any(IsMutated))
-            || (reads is [var read] && !IsDeferred(read, value) && ValueSemantics.IsTotal(argument) && ValueSemantics.IsTotal(value)));
-
-    private static bool IsAddressTaken(IOperation variable)
-        => Iterate(variable, static part => part.Parent is IFieldReferenceOperation { Instance: var receiver } field && receiver == part ? field : null).Last().Parent is IAddressOfOperation;
-
-    private static bool IsUncapturedVariable(IOperation argument)
-        => Variable(argument) is (ILocalSymbol { RefKind: RefKind.None } or IParameterSymbol { RefKind: RefKind.None }) and { } variable
-        && References(argument, variable).All(reference => CallGraph.EnclosingFunction(reference) switch {
-            IAnonymousFunctionOperation function => IsSame(function.Symbol, variable.ContainingSymbol),
-            ILocalFunctionOperation function => IsSame(function.Symbol, variable.ContainingSymbol),
-            _ => true,
-        });
-
-    private static bool ChangesOverload(IOperation read, IOperation value)
-        => value.DescendantsAndSelf().OfType<IAnonymousFunctionOperation>().Any() is var hasLambda
-        && (hasLambda || read is IMethodReferenceOperation)
-        && Iterate(read, static child => child.Parent)
-            .Where(ancestor => ancestor is IAnonymousFunctionOperation || (hasLambda && ancestor == read && ancestor is IMethodReferenceOperation))
-            .Select(static function => Iterate(function.Parent, static outer => outer is IDelegateCreationOperation or IConversionOperation ? outer.Parent : null).LastOrDefault())
-            .OfType<IArgumentOperation>().Select(static argument => argument.Parent).OfType<IInvocationOperation>()
-            .Any(static call => call is { TargetMethod: var method, SemanticModel: { } model }
-                && (method.IsGenericMethod || method.ContainingType is { IsExtension: true, IsGenericType: true })
-                && model.LookupSymbols(
-                    call.Syntax.SpanStart, (method.IsExtensionMethod ? Receiver(call) : call.Instance) is { } receiver ? SkipConversions(receiver).Type : method.ContainingType,
-                    method.Name, includeReducedExtensionMethods: true).OfType<IMethodSymbol>().Skip(1).Any());
-
-    private static bool IsUnsafe(SyntaxNode node)
-        => node.AncestorsAndSelf().Any(static ancestor => ancestor is UnsafeStatementSyntax || (ancestor is MemberDeclarationSyntax member && member.Modifiers.Any(SyntaxKind.UnsafeKeyword)));
-
-    // --- [NAMES]
-
     private static IEnumerable<string> DeclaredNames(SyntaxNode node, SemanticModel model, CancellationToken token)
         => from identifier in node.DescendantTokens()
            where identifier.IsKind(SyntaxKind.IdentifierToken) && identifier.Parent is not SimpleNameSyntax
                && model.GetDeclaredSymbol(identifier.Parent!, token) is ILocalSymbol or IParameterSymbol or IRangeVariableSymbol or ITypeParameterSymbol or IMethodSymbol { MethodKind: MethodKind.LocalFunction }
            select identifier.ValueText;
-
-    // --- [FORWARDERS]
-
-    private static IMethodSymbol? ForwardedMethod(IMethodSymbol method, IOperation value)
-        => method is { IsStatic: true, MethodKind: MethodKind.Ordinary, ReturnsByRef: false, ReturnsByRefReadonly: false, ContainingType.StaticConstructors.IsEmpty: true }
-            && SkipConversions(value) is IInvocationOperation {
-                Instance: null, TargetMethod: { MethodKind: MethodKind.Ordinary, IsExtensionMethod: false, ContainingType.IsGenericType: false } target,
-            } call
-            && !IsSame(target.ContainingType, method.ContainingType) && method.Arity == target.Arity
-            && method.HasSameResult(target) && method.HasParameters(target.Parameters)
-            && method.GetReturnTypeAttributes().IsEmpty && target.GetReturnTypeAttributes().IsEmpty
-            && target.TypeArguments.SequenceEqual<ITypeSymbol>(method.TypeParameters, SymbolEqualityComparer.Default)
-            && call.Arguments.Length == method.Parameters.Length
-            && call.Arguments.All(static argument => argument is {
-                ArgumentKind: ArgumentKind.Explicit, Parameter: { RefKind: RefKind.None } parameter, Value: IParameterReferenceOperation source,
-            }
-                && parameter.Ordinal == source.Parameter.Ordinal && !source.Parameter.IsParams && !source.Parameter.HasExplicitDefaultValue
-                && parameter.GetAttributes().IsEmpty)
-            ? target
-            : null;
-
-    private static bool CanCall(IInvocationOperation invocation, IMethodSymbol target)
-        => invocation.Syntax is InvocationExpressionSyntax call && invocation.SemanticModel is { } model
-        && call.InvokedName is { } name
-        && SyntaxFactory.ParseToken($"@{target.Name}") is var identifier
-        && SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression,
-            SyntaxFactory.ParseExpression(target.ContainingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)),
-            name is GenericNameSyntax generic ? generic.WithIdentifier(identifier) : SyntaxFactory.IdentifierName(identifier)) is var qualified
-        && DeclaredOperations.RetargetedLabels(invocation, target).ToDictionary(static pair => pair.Label, static pair => pair.Target) is var labels
-        && call.ArgumentList.ReplaceNodes(labels.Keys, (original, rewritten) => rewritten.WithIdentifier(SyntaxFactory.ParseToken($"@{labels[original].Name}"))) is var arguments
-        && model.GetSpeculativeSymbolInfo(call.SpanStart, call.WithExpression(qualified).WithArgumentList(arguments), SpeculativeBindingOption.BindAsExpression).Symbol is IMethodSymbol bound
-        && IsSame(bound, target)
-        && SymbolEqualityComparer.IncludeNullability.Equals(bound.ContainingType, target.ContainingType)
-        && bound.TypeArguments.SequenceEqual<ITypeSymbol>(invocation.TargetMethod.TypeArguments, SymbolEqualityComparer.IncludeNullability);
-
-    private static bool IsPublic(ISymbol symbol, INamedTypeSymbol owner)
-        => symbol switch {
-            _ when symbol is ITypeParameterSymbol or IDynamicTypeSymbol || SymbolEqualityComparer.Default.Equals(symbol, owner) => true,
-            IArrayTypeSymbol array => IsPublic(array.ElementType, owner),
-            IErrorTypeSymbol or { DeclaredAccessibility: not Accessibility.Public } or IPropertySymbol { GetMethod: null } => false,
-            { ContainingType: { } container } when !IsPublic(container, owner) => false,
-            INamedTypeSymbol type => type.TypeArguments.All(argument => IsPublic(argument, owner)),
-            IMethodSymbol method => method.TypeArguments.All(argument => IsPublic(argument, owner)),
-            IPropertySymbol { GetMethod: { } getter } => IsPublic(getter, owner),
-            _ => true,
-        };
-
-    private static bool BindsTo(ISymbol symbol, SyntaxNode syntax, IPropertyReferenceOperation access)
-        => syntax is ExpressionSyntax expression && access.SemanticModel is { } model
-        && model.GetSpeculativeSymbolInfo(access.Syntax.SpanStart, expression, SpeculativeBindingOption.BindAsExpression) is var binding
-        && (SymbolEqualityComparer.Default.Equals(binding.Symbol, symbol)
-            || (symbol is IMethodSymbol && binding.CandidateReason is CandidateReason.MemberGroup && binding.CandidateSymbols.Contains(symbol, SymbolEqualityComparer.Default)));
-
-    private static bool IsReachable(
-        IPropertySymbol property, IPropertyReferenceOperation access, INamedTypeSymbol reader, ImmutableArray<IMemberReferenceOperation> references,
-        ImmutableArray<IParameterReferenceOperation> parameters, Compilation compilation)
-        => (SymbolEqualityComparer.Default.Equals(reader, property.ContainingType)
-            && access.Instance is null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }) is var isOwnInstance
-        && parameters.All(parameter => isOwnInstance && BindsTo(parameter.Parameter, parameter.Syntax, access))
-        && references.All(reference => compilation.IsSymbolAccessibleWithin(reference.Member, reader, reference.Instance?.Type)
-            && (reference is not IPropertyReferenceOperation { Property.GetMethod: var getter }
-                || (getter is not null && compilation.IsSymbolAccessibleWithin(getter, reader, reference.Instance?.Type)))
-            && (!isOwnInstance || reference.Instance is not (null or IInstanceReferenceOperation) || BindsTo(reference.Member, reference.Syntax, access)));
-
-    private static bool IsInvokedAs(IPropertyReferenceOperation access, IMethodReferenceOperation reference)
-        => access.Instance is null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }
-        && ExplicitParent(access) is IInvocationOperation {
-            TargetMethod: { MethodKind: MethodKind.DelegateInvoke } invoke, Syntax: InvocationExpressionSyntax call, SemanticModel: { } model,
-        }
-        && reference.Syntax is ExpressionSyntax method
-        && reference.Method.HasSameResult(invoke) && reference.Method.HasParameters(invoke.Parameters)
-        && SymbolEqualityComparer.IncludeNullability.Equals(reference.Method,
-            model.GetSpeculativeSymbolInfo(call.SpanStart, call.WithExpression(method), SpeculativeBindingOption.BindAsExpression).Symbol);
-
-    // --- [FOLDS]
 
     private sealed class MemberFolding(CompilationStart host, IMethodSymbol? entryPoint) {
         private readonly bool _hasFriendAssembly = HasFriendAssembly(host);
@@ -336,30 +159,6 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
                 _ => false,
             } && !ImplementsInterfaceMember(symbol);
 
-        // --- [VALUES]
-
-        private (ExpressionSyntax Body, IOperation Value)? ReturnedValue(ISymbol member, CancellationToken token)
-            => member.DeclaringSyntaxReferences is [var declaration] && host.Compilation.ContainsSyntaxTree(declaration.SyntaxTree)
-                && ReturnedExpression(declaration.GetSyntax(token)) is { } body && DeclaredOperations.Expression(host.Model(body.SyntaxTree), body, token) is { } operation
-                    ? (body, Iterate(operation, value => value.Parent is { Syntax: var syntax } parent && syntax == body
-                        && parent is not (IReturnOperation or IBlockOperation or IExpressionStatementOperation or ISymbolInitializerOperation) ? parent : null).Last())
-                    : null;
-
-        private static ExpressionSyntax? ReturnedExpression(SyntaxNode? declaration)
-            => declaration switch {
-                VariableDeclaratorSyntax { Initializer.Value: var value } => value,
-                MethodDeclarationSyntax method => method.ExpressionBody?.Expression ?? ReturnedExpression(method.Body),
-                PropertyDeclarationSyntax { ExpressionBody.Expression: var value } => value,
-                IndexerDeclarationSyntax { ExpressionBody.Expression: var value } => value,
-                BasePropertyDeclarationSyntax { AccessorList.Accessors: [{ RawKind: (int)SyntaxKind.GetAccessorDeclaration } getter] }
-                    => getter.ExpressionBody?.Expression ?? ReturnedExpression(getter.Body),
-                BlockSyntax { Statements: [ReturnStatementSyntax { Expression: var value }] } => value,
-                BlockSyntax { Statements: [ExpressionStatementSyntax { Expression: var value }] } => value,
-                _ => null,
-            };
-
-        // --- [PROPERTIES]
-
         private bool IsForwarding(IPropertySymbol property, IOperation value, CancellationToken token) {
             bool IsStable(IOperation receiver)
                 => Iterate(receiver, static operation => operation switch {
@@ -400,6 +199,28 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
                     _ => false,
                 };
         }
+
+        // --- [VALUES]
+
+        private (ExpressionSyntax Body, IOperation Value)? ReturnedValue(ISymbol member, CancellationToken token)
+            => member.DeclaringSyntaxReferences is [var declaration] && host.Compilation.ContainsSyntaxTree(declaration.SyntaxTree)
+                && ReturnedExpression(declaration.GetSyntax(token)) is { } body && DeclaredOperations.Expression(host.Model(body.SyntaxTree), body, token) is { } operation
+                    ? (body, Iterate(operation, value => value.Parent is { Syntax: var syntax } parent && syntax == body
+                        && parent is not (IReturnOperation or IBlockOperation or IExpressionStatementOperation or ISymbolInitializerOperation) ? parent : null).Last())
+                    : null;
+
+        private static ExpressionSyntax? ReturnedExpression(SyntaxNode? declaration)
+            => declaration switch {
+                VariableDeclaratorSyntax { Initializer.Value: var value } => value,
+                MethodDeclarationSyntax method => method.ExpressionBody?.Expression ?? ReturnedExpression(method.Body),
+                PropertyDeclarationSyntax { ExpressionBody.Expression: var value } => value,
+                IndexerDeclarationSyntax { ExpressionBody.Expression: var value } => value,
+                BasePropertyDeclarationSyntax { AccessorList.Accessors: [{ RawKind: (int)SyntaxKind.GetAccessorDeclaration } getter] }
+                    => getter.ExpressionBody?.Expression ?? ReturnedExpression(getter.Body),
+                BlockSyntax { Statements: [ReturnStatementSyntax { Expression: var value }] } => value,
+                BlockSyntax { Statements: [ExpressionStatementSyntax { Expression: var value }] } => value,
+                _ => null,
+            };
 
         // --- [FOLDS]
 
@@ -544,4 +365,171 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
                 ]
                 : [];
     }
+
+    private sealed record MemberRead(SyntaxReference Site, OperationKind Kind, ISymbol Reader, bool IsPinned) {
+        internal IOperation? FindOperation(CompilationStart host, CancellationToken token)
+            => Site.GetSyntax(token) is var node && host.Operation(node, token) is { } root
+                ? root.DescendantsAndSelf(part => part.Syntax == node).FirstOrDefault(operation => operation.Kind == Kind && operation.Syntax == node)
+                : null;
+    }
+
+    private sealed class MemberUses(ImmutableArray<(ISymbol Member, MemberRead? Read)> references) {
+        private readonly ImmutableDictionary<ISymbol, ImmutableArray<MemberRead>> _reads = references.GroupBy(static reference => reference.Member, DeclarationComparer.s_shared)
+            .ToImmutableDictionary(static group => group.Key, static group => group.Select(static reference => reference.Read).OfType<MemberRead>().ToImmutableArray(), DeclarationComparer.s_shared);
+
+        internal IEnumerable<ISymbol> Members => _reads.Where(static entry => !entry.Value.Any(static read => read.IsPinned)).Select(static entry => entry.Key);
+
+        internal ImmutableArray<MemberRead> this[ISymbol member] => _reads.GetValueOrDefault(member, []);
+
+        internal bool IsUnreferenced(ISymbol member) => !_reads.ContainsKey(member);
+
+        internal MemberRead? OnlyRead(ISymbol member) => this[member] is [var read] ? read : null;
+
+        internal bool IsCyclic(ISymbol member)
+            => TraverseBreadthFirst([member], reader => OnlyRead(reader) is { Reader: var caller } ? [caller] : [], DeclarationComparer.s_shared)
+                .Any(reader => IsSame(OnlyRead(reader)?.Reader, member));
+    }
+
+    private sealed class MemberReferences<TEnd>(Func<ISymbol, bool> isCandidate, Func<MemberUses, TEnd, IEnumerable<Diagnostic>> find, params ImmutableArray<SymbolKind> declarations)
+        : ScopeAnalyzer<(ISymbol Member, MemberRead? Read), TEnd> {
+        internal override ImmutableArray<OperationKind> Kinds
+            => [OperationKind.FieldReference, OperationKind.PropertyReference, OperationKind.Invocation, OperationKind.MethodReference, OperationKind.NameOf];
+
+        internal override ImmutableArray<SymbolKind> SymbolKinds => declarations;
+
+        protected override IEnumerable<(ISymbol Member, MemberRead? Read)> Facts(ISymbol symbol, SymbolAnalysisContext analysis)
+            => !analysis.IsGeneratedCode && symbol is IPropertySymbol { DeclaredAccessibility: not Accessibility.Private, SetMethod: null } && isCandidate(symbol) ? [(symbol, null)] : [];
+
+        protected override IEnumerable<(ISymbol Member, MemberRead? Read)> Facts(IOperation operation, OperationAnalysisContext analysis) {
+            ImmutableArray<ISymbol> symbols = operation is INameOfOperation { SemanticModel: { } model, Argument.Syntax: var name }
+                ? model.GetSymbolInfo(name, analysis.CancellationToken) switch {
+                    { Symbol: { } symbol } => [symbol],
+                    { CandidateSymbols: var candidates } => candidates,
+                }
+                : TargetSymbol(operation) is { } target ? [target] : [];
+            return symbols.Select(static symbol => AssociatedMember(OriginalDeclaration(symbol))).Where(isCandidate)
+                .Select((ISymbol, MemberRead?) (member) => (member, new(operation.Syntax.GetReference(), operation.Kind, AssociatedMember(EnclosingMember(analysis.ContainingSymbol)),
+                    operation is INameOfOperation || analysis.IsGeneratedCode)));
+        }
+
+        protected override IEnumerable<Diagnostic> Find(ImmutableArray<(ISymbol Member, MemberRead? Read)> facts, TEnd end) => find(new(facts), end);
+    }
+
+    private static bool IsDeferred(IOperation operation, IOperation root)
+        => Iterate(operation, static child => child.Parent).TakeWhile(ancestor => ancestor != root)
+            .Any(static ancestor => IsConditionallyEvaluated(ancestor)
+                || ancestor.Parent is IWhileLoopOperation { ConditionIsTop: false } or IAnonymousFunctionOperation or ILocalFunctionOperation or ITranslatedQueryOperation);
+
+    private static bool IsMutated(IOperation variable)
+        => Iterate(variable, static part => part.Type is { IsReferenceType: false } && part.Parent is IFieldReferenceOperation { Instance: var receiver } field
+                && receiver == part ? field : null)
+            .Any(static part => IsWrite(part) || part.Syntax.Parent is RefExpressionSyntax || (part.Type is { IsReferenceType: false } && part.Parent switch {
+                IInvocationOperation { Instance: var receiver, TargetMethod.IsReadOnly: false } => receiver == part,
+                IPropertyReferenceOperation { Instance: var receiver } property => receiver == part && (IsWrite(property) || property.Property.GetMethod is { IsReadOnly: false }),
+                _ => false,
+            }));
+
+    private static bool KeepsValue(ImmutableArray<IOperation> reads, IOperation value, IOperation argument)
+        => !reads.Any(IsMutated) && (argument.ConstantValue.HasValue
+            || (argument.Syntax is IdentifierNameSyntax && Variable(argument) is { } variable and not IParameterSymbol { RefKind: not RefKind.None }
+                && !References(argument, variable).Any(IsMutated))
+            || (reads is [var read] && !IsDeferred(read, value) && ValueSemantics.IsTotal(argument) && ValueSemantics.IsTotal(value)));
+
+    private static bool IsAddressTaken(IOperation variable)
+        => Iterate(variable, static part => part.Parent is IFieldReferenceOperation { Instance: var receiver } field && receiver == part ? field : null).Last().Parent is IAddressOfOperation;
+
+    private static bool IsUncapturedVariable(IOperation argument)
+        => Variable(argument) is (ILocalSymbol { RefKind: RefKind.None } or IParameterSymbol { RefKind: RefKind.None }) and { } variable
+        && References(argument, variable).All(reference => CallGraph.EnclosingFunction(reference) switch {
+            IAnonymousFunctionOperation function => IsSame(function.Symbol, variable.ContainingSymbol),
+            ILocalFunctionOperation function => IsSame(function.Symbol, variable.ContainingSymbol),
+            _ => true,
+        });
+
+    private static bool ChangesOverload(IOperation read, IOperation value)
+        => value.DescendantsAndSelf().OfType<IAnonymousFunctionOperation>().Any() is var hasLambda
+        && (hasLambda || read is IMethodReferenceOperation)
+        && Iterate(read, static child => child.Parent)
+            .Where(ancestor => ancestor is IAnonymousFunctionOperation || (hasLambda && ancestor == read && ancestor is IMethodReferenceOperation))
+            .Select(static function => Iterate(function.Parent, static outer => outer is IDelegateCreationOperation or IConversionOperation ? outer.Parent : null).LastOrDefault())
+            .OfType<IArgumentOperation>().Select(static argument => argument.Parent).OfType<IInvocationOperation>()
+            .Any(static call => call is { TargetMethod: var method, SemanticModel: { } model }
+                && (method.IsGenericMethod || method.ContainingType is { IsExtension: true, IsGenericType: true })
+                && model.LookupSymbols(
+                    call.Syntax.SpanStart, (method.IsExtensionMethod ? Receiver(call) : call.Instance) is { } receiver ? SkipConversions(receiver).Type : method.ContainingType,
+                    method.Name, includeReducedExtensionMethods: true).OfType<IMethodSymbol>().Skip(1).Any());
+
+    private static bool IsUnsafe(SyntaxNode node)
+        => node.AncestorsAndSelf().Any(static ancestor => ancestor is UnsafeStatementSyntax || (ancestor is MemberDeclarationSyntax member && member.Modifiers.Any(SyntaxKind.UnsafeKeyword)));
+
+    private static IMethodSymbol? ForwardedMethod(IMethodSymbol method, IOperation value)
+        => method is { IsStatic: true, MethodKind: MethodKind.Ordinary, ReturnsByRef: false, ReturnsByRefReadonly: false, ContainingType.StaticConstructors.IsEmpty: true }
+            && SkipConversions(value) is IInvocationOperation {
+                Instance: null, TargetMethod: { MethodKind: MethodKind.Ordinary, IsExtensionMethod: false, ContainingType.IsGenericType: false } target,
+            } call
+            && !IsSame(target.ContainingType, method.ContainingType) && method.Arity == target.Arity
+            && method.HasSameResult(target) && method.HasParameters(target.Parameters)
+            && method.GetReturnTypeAttributes().IsEmpty && target.GetReturnTypeAttributes().IsEmpty
+            && target.TypeArguments.SequenceEqual<ITypeSymbol>(method.TypeParameters, SymbolEqualityComparer.Default)
+            && call.Arguments.Length == method.Parameters.Length
+            && call.Arguments.All(static argument => argument is {
+                ArgumentKind: ArgumentKind.Explicit, Parameter: { RefKind: RefKind.None } parameter, Value: IParameterReferenceOperation source,
+            }
+                && parameter.Ordinal == source.Parameter.Ordinal && !source.Parameter.IsParams && !source.Parameter.HasExplicitDefaultValue
+                && parameter.GetAttributes().IsEmpty)
+            ? target
+            : null;
+
+    private static bool CanCall(IInvocationOperation invocation, IMethodSymbol target)
+        => invocation.Syntax is InvocationExpressionSyntax call && invocation.SemanticModel is { } model
+        && call.InvokedName is { } name
+        && SyntaxFactory.ParseToken($"@{target.Name}") is var identifier
+        && SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression,
+            SyntaxFactory.ParseExpression(target.ContainingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)),
+            name is GenericNameSyntax generic ? generic.WithIdentifier(identifier) : SyntaxFactory.IdentifierName(identifier)) is var qualified
+        && DeclaredOperations.RetargetedLabels(invocation, target).ToDictionary(static pair => pair.Label, static pair => pair.Target) is var labels
+        && call.ArgumentList.ReplaceNodes(labels.Keys, (original, rewritten) => rewritten.WithIdentifier(SyntaxFactory.ParseToken($"@{labels[original].Name}"))) is var arguments
+        && model.GetSpeculativeSymbolInfo(call.SpanStart, call.WithExpression(qualified).WithArgumentList(arguments), SpeculativeBindingOption.BindAsExpression).Symbol is IMethodSymbol bound
+        && IsSame(bound, target)
+        && SymbolEqualityComparer.IncludeNullability.Equals(bound.ContainingType, target.ContainingType)
+        && bound.TypeArguments.SequenceEqual<ITypeSymbol>(invocation.TargetMethod.TypeArguments, SymbolEqualityComparer.IncludeNullability);
+
+    private static bool IsPublic(ISymbol symbol, INamedTypeSymbol owner)
+        => symbol switch {
+            _ when symbol is ITypeParameterSymbol or IDynamicTypeSymbol || SymbolEqualityComparer.Default.Equals(symbol, owner) => true,
+            IArrayTypeSymbol array => IsPublic(array.ElementType, owner),
+            IErrorTypeSymbol or { DeclaredAccessibility: not Accessibility.Public } or IPropertySymbol { GetMethod: null } => false,
+            { ContainingType: { } container } when !IsPublic(container, owner) => false,
+            INamedTypeSymbol type => type.TypeArguments.All(argument => IsPublic(argument, owner)),
+            IMethodSymbol method => method.TypeArguments.All(argument => IsPublic(argument, owner)),
+            IPropertySymbol { GetMethod: { } getter } => IsPublic(getter, owner),
+            _ => true,
+        };
+
+    private static bool BindsTo(ISymbol symbol, SyntaxNode syntax, IPropertyReferenceOperation access)
+        => syntax is ExpressionSyntax expression && access.SemanticModel is { } model
+        && model.GetSpeculativeSymbolInfo(access.Syntax.SpanStart, expression, SpeculativeBindingOption.BindAsExpression) is var binding
+        && (SymbolEqualityComparer.Default.Equals(binding.Symbol, symbol)
+            || (symbol is IMethodSymbol && binding.CandidateReason is CandidateReason.MemberGroup && binding.CandidateSymbols.Contains(symbol, SymbolEqualityComparer.Default)));
+
+    private static bool IsReachable(
+        IPropertySymbol property, IPropertyReferenceOperation access, INamedTypeSymbol reader, ImmutableArray<IMemberReferenceOperation> references,
+        ImmutableArray<IParameterReferenceOperation> parameters, Compilation compilation)
+        => (SymbolEqualityComparer.Default.Equals(reader, property.ContainingType)
+            && access.Instance is null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }) is var isOwnInstance
+        && parameters.All(parameter => isOwnInstance && BindsTo(parameter.Parameter, parameter.Syntax, access))
+        && references.All(reference => compilation.IsSymbolAccessibleWithin(reference.Member, reader, reference.Instance?.Type)
+            && (reference is not IPropertyReferenceOperation { Property.GetMethod: var getter }
+                || (getter is not null && compilation.IsSymbolAccessibleWithin(getter, reader, reference.Instance?.Type)))
+            && (!isOwnInstance || reference.Instance is not (null or IInstanceReferenceOperation) || BindsTo(reference.Member, reference.Syntax, access)));
+
+    private static bool IsInvokedAs(IPropertyReferenceOperation access, IMethodReferenceOperation reference)
+        => access.Instance is null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }
+        && ExplicitParent(access) is IInvocationOperation {
+            TargetMethod: { MethodKind: MethodKind.DelegateInvoke } invoke, Syntax: InvocationExpressionSyntax call, SemanticModel: { } model,
+        }
+        && reference.Syntax is ExpressionSyntax method
+        && reference.Method.HasSameResult(invoke) && reference.Method.HasParameters(invoke.Parameters)
+        && SymbolEqualityComparer.IncludeNullability.Equals(reference.Method,
+            model.GetSpeculativeSymbolInfo(call.SpanStart, call.WithExpression(method), SpeculativeBindingOption.BindAsExpression).Symbol);
 }

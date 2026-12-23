@@ -14,9 +14,13 @@ using SuperLinq;
 
 namespace Rasm.Skia.Controls.Collections;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> Identity, Metric Tile) : View.Component where T : notnull {
+    private sealed record TilePosition(T Item, Key Key, int Row, int Column, CellSpan Span, int Band) {
+        internal int End => Row + Span.Rows;
+    }
+
     public Func<T, CellSpan> Span { get; init; } = static _ => new(1, 1);
     public Factor Cell { get; init; } = Factor.Unit;
     public Option<Bound<Selection>> Chosen { get; init; }
@@ -26,10 +30,6 @@ public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> 
     public Option<SessionLayout> Layout { get; init; }
     public Func<Func<SessionLayout, SessionLayout>, IO<Unit>> Relaid { get; init; } = static _ => unitIO;
     public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
-
-    private sealed record TilePosition(T Item, Key Key, int Row, int Column, CellSpan Span, int Band) {
-        internal int End => Row + Span.Rows;
-    }
 
     public override View Drawn(Context context) => Items.IsEmpty ? new Layers() : Tiled(context);
 

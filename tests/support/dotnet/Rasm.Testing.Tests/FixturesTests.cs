@@ -6,17 +6,19 @@ using Xunit.v3;
 
 namespace Rasm.Testing.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class FixturesTests(Fixtures fixtures) {
+    private sealed class Disposable(Func<ValueTask> dispose) : IAsyncDisposable {
+        public ValueTask DisposeAsync() => dispose();
+    }
+
     private static IXunitTest Current => Assert.IsType<IXunitTest>(TestContext.Current.Test, exactMatch: false);
 
     private static async ValueTask<Fixtures> StartedAsync() {
         Fixtures own = new();
         await own.OnTestStartingAsync(Current);
         return own;
-    }
-
-    private sealed class Disposable(Func<ValueTask> dispose) : IAsyncDisposable {
-        public ValueTask DisposeAsync() => dispose();
     }
 
     [Fact]

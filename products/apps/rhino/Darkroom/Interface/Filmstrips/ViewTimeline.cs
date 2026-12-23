@@ -20,6 +20,8 @@ using Rasm.Skia;
 
 namespace Darkroom.Interface.Filmstrips;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class ViewTimeline {
     private const float Height = 30f;
     private const float Needle = 8f;

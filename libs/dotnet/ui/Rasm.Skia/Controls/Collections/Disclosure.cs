@@ -9,7 +9,7 @@ using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Collections;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Disclosure(string Title, Bound<bool> Open, Func<View> Content) : View.Component {
     public Disclosure(string title, Bound<bool> open, View content) : this(title, open, () => content) { }

@@ -8,7 +8,7 @@ using Rasm.Skia.Editing;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class DisplayRows {
 
@@ -151,9 +151,6 @@ internal abstract class Pool(rhino_display_pool kind) {
 }
 
 internal sealed class Pool<T>(rhino_display_pool kind) : Pool(kind) where T : unmanaged {
-
-    // --- [STORAGE]
-
     private T[] _rows = [];
     private int _count;
 
@@ -177,8 +174,6 @@ internal sealed class Pool<T>(rhino_display_pool kind) : Pool(kind) where T : un
     public override void Clear() => _count = 0;
 
     public override bool Same(Pool other) => other is Pool<T> held && MemoryMarshal.AsBytes(Rows).SequenceEqual(MemoryMarshal.AsBytes(held.Rows));
-
-    // --- [ROWS]
 
     public uint Add(T row) {
         MemoryMarshal.GetReference(Free(1)) = row;
@@ -210,4 +205,3 @@ internal sealed class Pool<T>(rhino_display_pool kind) : Pool(kind) where T : un
             ? shown : Add(System.Array.ConvertAll(rows, static row => row.Alternate)));
     }
 }
-

@@ -1,14 +1,14 @@
 namespace Rasm.Geometry.Fields;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed partial record ScalarField {
-    // --- [LEAVES]
-
     public sealed record HalfSpace : ScalarField {
-        private HalfSpace(Vector3D<double> origin, Vector3D<double> normal) => (Origin, Normal) = (origin, normal);
         public Vector3D<double> Origin { get; }
         public new Vector3D<double> Normal { get; }
+
+        private HalfSpace(Vector3D<double> origin, Vector3D<double> normal) => (Origin, Normal) = (origin, normal);
+
         public override double Distance(Vector3D<double> point) => (point / 2d - Origin / 2d).Dot(Normal) * 2d;
         public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) => Normal;
 
@@ -20,17 +20,19 @@ public closed partial record ScalarField {
     }
 
     public sealed record Ball : ScalarField {
-        private Ball(Vector3D<double> center, double radius) => (Center, Radius) = (center, radius);
         public Vector3D<double> Center { get; }
         public double Radius { get; }
+
+        private Ball(Vector3D<double> center, double radius) => (Center, Radius) = (center, radius);
+
+        internal override double Steepness => 1d;
+
         public override double Distance(Vector3D<double> point) => (point - Center).Norm - Radius;
 
         public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) {
             Vector3D<double> offset = point - Center;
             return offset.Norm is > 0d and < double.PositiveInfinity and var length ? offset / length : default;
         }
-
-        internal override double Steepness => 1d;
 
         public override Option<Bounds> BoundsAt(double level) {
             double reach = Radius + double.Max(level, 0d);
@@ -47,6 +49,8 @@ public closed partial record ScalarField {
     }
 
     public sealed record Box(Bounds Extent) : ScalarField {
+        internal override double Steepness => 1d;
+
         public override double Distance(Vector3D<double> point) => Extent.SignedDistance(point);
 
         public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) {
@@ -70,7 +74,6 @@ public closed partial record ScalarField {
             };
         }
 
-        internal override double Steepness => 1d;
         public override Option<Bounds> BoundsAt(double level) => Extent.Inflated(double.Max(level, 0d)).ToOption();
     }
 
@@ -78,15 +81,16 @@ public closed partial record ScalarField {
         private readonly Vector3D<double> _segment;
         private readonly double _lengthSquared;
 
+        public Vector3D<double> Start { get; }
+        public Vector3D<double> End { get; }
+        public double Radius { get; }
+
         private Capsule(Vector3D<double> start, Vector3D<double> end, double radius) {
             (Start, End, Radius) = (start, end, radius);
             _segment = end - start;
             _lengthSquared = _segment.Dot(in _segment);
         }
 
-        public Vector3D<double> Start { get; }
-        public Vector3D<double> End { get; }
-        public double Radius { get; }
         internal override double Steepness => 1d;
 
         public override double Distance(Vector3D<double> point) => OffsetFromAxis(point).Norm - Radius;
@@ -112,13 +116,14 @@ public closed partial record ScalarField {
     }
 
     public sealed record Cylinder : ScalarField {
-        private Cylinder(Vector3D<double> basePoint, Vector3D<double> axis, double height, double radius)
-            => (Base, Axis, Height, Radius) = (basePoint, axis, height, radius);
-
         public Vector3D<double> Base { get; }
         public Vector3D<double> Axis { get; }
         public double Height { get; }
         public double Radius { get; }
+
+        private Cylinder(Vector3D<double> basePoint, Vector3D<double> axis, double height, double radius)
+            => (Base, Axis, Height, Radius) = (basePoint, axis, height, radius);
+
         internal override double Steepness => 1d;
 
         public override double Distance(Vector3D<double> point) {
@@ -150,13 +155,14 @@ public closed partial record ScalarField {
     }
 
     public sealed record Torus : ScalarField {
-        private Torus(Vector3D<double> center, Vector3D<double> axis, double major, double minor)
-            => (Center, Axis, Major, Minor) = (center, axis, major, minor);
-
         public Vector3D<double> Center { get; }
         public Vector3D<double> Axis { get; }
         public double Major { get; }
         public double Minor { get; }
+
+        private Torus(Vector3D<double> center, Vector3D<double> axis, double major, double minor)
+            => (Center, Axis, Major, Minor) = (center, axis, major, minor);
+
         internal override double Steepness => 1d;
 
         public override double Distance(Vector3D<double> point) {

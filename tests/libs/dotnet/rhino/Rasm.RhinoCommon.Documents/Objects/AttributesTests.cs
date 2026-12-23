@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Objects;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class AttributesTests {
 
@@ -57,6 +57,46 @@ public sealed class AttributesTests {
         Assert.Equal((Some(RhinoReason.Declined), Some(1)), (fault.Reason, fault.Index));
         Assert.Equal(id, Assert.IsType<Guid>(fault.Subject));
         Assert.Equal("original", kept);
+    }
+
+    [Fact]
+    public async Task RemovingTheWiderDecalByCrcPreservesTheNarrowOneWithTheSameTexture() {
+        (Interval horizontal, Interval vertical) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from attributes in use(doc.CreateDefaultAttributes)
+            let settings = new DecalCreateParams {
+                TextureInstanceId = Guid.NewGuid(),
+                DecalMapping = DecalMapping.Spherical,
+                Radius = 1,
+                VectorUp = Vector3d.ZAxis,
+                VectorAcross = Vector3d.XAxis,
+            }
+            from narrow in use(() => Decal.Create(settings))
+            from wide in use(() => Decal.Create(settings))
+            from id in IO.lift(() => {
+                narrow.SetHorzSweep(0, Math.PI / 4);
+                narrow.SetVertSweep(-0.5, 0.5);
+                wide.SetHorzSweep(0, Math.PI);
+                wide.SetVertSweep(-0.25, 0.25);
+                attributes.Decals.Add(narrow);
+                attributes.Decals.Add(wide);
+                return doc.Objects.AddPoint(Point3d.Origin, attributes);
+            })
+            from decals in Scopes.Acquired(IO.lift(() => toSeq(Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.Decals).Strict()))
+            let removed = Assert.Single(decals, static decal => {
+                decal.HorzSweep(out double left, out double right);
+                return right - left > Math.PI / 2;
+            })
+            from changed in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), _ => [AttributeSteps.Decals(new DecalEdit.Remove(unchecked((uint)removed.CRC)))])
+            from survivor in use(() => Assert.Single(Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.Decals))
+            from angles in IO.lift(() => {
+                survivor.HorzSweep(out double left, out double right);
+                survivor.VertSweep(out double bottom, out double top);
+                return (new Interval(left, right), new Interval(bottom, top));
+            })
+            select angles));
+
+        Assert.Equal(new Interval(0, Math.PI / 4), horizontal);
+        Assert.Equal(new Interval(-0.5, 0.5), vertical);
     }
 
     // --- [VIEWPORT_OVERRIDES]
@@ -110,47 +150,5 @@ public sealed class AttributesTests {
         Assert.Equal(DisplayModeDescription.ShadedId, pinned);
         Assert.True(cleared);
         Assert.Equal(DisplayModeDescription.WireframeId, fallback);
-    }
-
-    // --- [DECALS]
-
-    [Fact]
-    public async Task RemovingTheWiderDecalByCrcPreservesTheNarrowOneWithTheSameTexture() {
-        (Interval horizontal, Interval vertical) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from attributes in use(doc.CreateDefaultAttributes)
-            let settings = new DecalCreateParams {
-                TextureInstanceId = Guid.NewGuid(),
-                DecalMapping = DecalMapping.Spherical,
-                Radius = 1,
-                VectorUp = Vector3d.ZAxis,
-                VectorAcross = Vector3d.XAxis,
-            }
-            from narrow in use(() => Decal.Create(settings))
-            from wide in use(() => Decal.Create(settings))
-            from id in IO.lift(() => {
-                narrow.SetHorzSweep(0, Math.PI / 4);
-                narrow.SetVertSweep(-0.5, 0.5);
-                wide.SetHorzSweep(0, Math.PI);
-                wide.SetVertSweep(-0.25, 0.25);
-                attributes.Decals.Add(narrow);
-                attributes.Decals.Add(wide);
-                return doc.Objects.AddPoint(Point3d.Origin, attributes);
-            })
-            from decals in Scopes.Acquired(IO.lift(() => toSeq(Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.Decals).Strict()))
-            let removed = Assert.Single(decals, static decal => {
-                decal.HorzSweep(out double left, out double right);
-                return right - left > Math.PI / 2;
-            })
-            from changed in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), _ => [AttributeSteps.Decals(new DecalEdit.Remove(unchecked((uint)removed.CRC)))])
-            from survivor in use(() => Assert.Single(Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.Decals))
-            from angles in IO.lift(() => {
-                survivor.HorzSweep(out double left, out double right);
-                survivor.VertSweep(out double bottom, out double top);
-                return (new Interval(left, right), new Interval(bottom, top));
-            })
-            select angles));
-
-        Assert.Equal(new Interval(0, Math.PI / 4), horizontal);
-        Assert.Equal(new Interval(-0.5, 0.5), vertical);
     }
 }

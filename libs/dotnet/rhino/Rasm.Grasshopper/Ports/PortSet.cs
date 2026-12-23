@@ -14,13 +14,10 @@ using Rasm.Skia.Typography;
 
 namespace Rasm.Grasshopper.Ports;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PortSet {
     internal Func<Solving, LanguageExt.Unit> Solve { get; }
-
-    private PortSet(Seq<Port> inputs, Seq<Port> outputs, Func<Solving, LanguageExt.Unit> solve)
-        => (Inputs, Outputs, Solve) = (Coded(inputs), Coded(outputs), solve);
 
     public Seq<Port> Inputs { get; private init; }
     public Seq<Port> Outputs { get; private init; }
@@ -38,7 +35,10 @@ public sealed record PortSet {
     internal LanguageExt.HashSet<Name> CaseChoosers { get; private init; }
     private HashMap<(Side Side, Name Key), Port> Bindings { get; init; }
 
-    // --- [CHANGES]
+    private PortSet(Seq<Port> inputs, Seq<Port> outputs, Func<Solving, LanguageExt.Unit> solve)
+        => (Inputs, Outputs, Solve) = (Coded(inputs), Coded(outputs), solve);
+
+    // --- [LOOKUP]
 
     private Seq<Port> On(Option<Side> side) => side.Match(Some: selected => selected switch { Side.Input => Inputs, Side.Output => Outputs }, None: () => Inputs + Outputs);
 
@@ -48,6 +48,10 @@ public sealed record PortSet {
 
     public Seq<Port<T>> Select<T>(Func<Port<T>, bool> match, Option<Side> side = default) where T : notnull
         => On(side).Choose(port => port is Port<T> typed && match(typed) ? Some(typed) : None);
+
+    internal Port Bound(Side side, Port port) => Bindings.Find((side, port.Origin)).IfNone(port);
+
+    // --- [CHANGES]
 
     public PortSet With<TState, T>(Expression<Func<TState, T>> member, Func<Port<T>, Port<T>> change) where T : notnull
         => With<T>(member, change);
@@ -90,9 +94,7 @@ public sealed record PortSet {
             _ => static _ => false,
         };
 
-    // --- [SOLVES]
-
-    internal Port Bound(Side side, Port port) => Bindings.Find((side, port.Origin)).IfNone(port);
+    // --- [DERIVATION]
 
     public static PortSet Of(Seq<Port> inputs, Seq<Port> outputs, Func<Solving, IO<LanguageExt.Unit>> solve,
         Seq<Guid> pins = default, bool whole = false, bool timed = false, bool preview = false) {
@@ -101,8 +103,6 @@ public sealed record PortSet {
         };
         return declared.BoundTo(declared);
     }
-
-    // --- [DERIVATION]
 
     public static Fin<PortSet> Of(Delegate function, Func<PortSet, PortSet>? configure = null, Option<Side> expansion = default)
         => Try.lift(() => Conversions.Cast<PortSet>(StateShape.Of(function.GetType()).Source.Accept(new Invocation(function, expansion)), function.GetType())

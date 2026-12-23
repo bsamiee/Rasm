@@ -28,17 +28,10 @@ public delegate rhino_status NativeRegistration(rhino_session* session, void* co
 
 public delegate T SentEntry<TValue, out T>(TValue* value) where TValue : unmanaged;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 internal sealed record HostArchive(
     [property: JsonPropertyName("archive3dm")] int Version, [property: JsonPropertyName("opennurbs")] uint OpenNurbs, [property: JsonPropertyName("data")] byte[] Data);
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid(ownsHandle: true) {
-
-    // --- [LIFECYCLE]
-
     public static Fin<NativeSession> Open(Guid product)
         => OperatingSystem.IsMacOS()
             ? use(static () => new NativeSession()).Bind(held => IO.lift(() => Adopted(held, product))).BracketFail().RunSafe()
@@ -57,8 +50,6 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
         return true;
     }
 
-    // --- [CALLS]
-
     public Fin<T> Invoke<T>(object subject, SessionEntry<T> entry) where T : unmanaged {
         T value = default;
         SafeHandleMarshaller<NativeSession>.ManagedToUnmanagedIn held = new();
@@ -73,10 +64,13 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
     }
 }
 
+[JsonSourceGenerationOptions(RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
+[JsonSerializable(typeof(HostArchive))]
+internal sealed partial class HostArchives : JsonSerializerContext;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static unsafe class Native {
-
     private delegate rhino_status GeometryDelivery(void* rows, nuint count, void* batch, delegate* unmanaged[Cdecl]<void*, nuint, void*> take);
 
     private sealed class RowReceiver<TRow, T> : IDisposable where TRow : unmanaged {
@@ -369,9 +363,3 @@ public static unsafe class Native {
         return Optional(held.Target as IDisposable).Iter(static target => target.Dispose());
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-[JsonSourceGenerationOptions(RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
-[JsonSerializable(typeof(HostArchive))]
-internal sealed partial class HostArchives : JsonSerializerContext;

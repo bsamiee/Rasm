@@ -6,7 +6,7 @@ using Rhino.Input.Custom;
 
 namespace Rasm.RhinoCommon.Input;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MeshDensity(int Vertical, int Around) {
     public Option<(int Vertical, int Around)> Minimum { get; init; }
@@ -35,11 +35,11 @@ public sealed record SphereRequest(params Seq<Step<GetSphere>> Steps) : ShapeReq
 }
 
 public abstract record MeshedRequest<TShape> : ShapeRequest<Solid<TShape, MeshDensity>> {
-    public Option<MeshDensity> Mesh { get; init; }
-
     private protected delegate Result ExactGetter<T>(out T shape);
     private protected delegate Result MeshGetter<T>(ref int vertical, ref int around, out T shape);
     private protected delegate Result CappedMeshGetter<T>(ref int vertical, ref int around, ref int cap, out T shape);
+
+    public Option<MeshDensity> Mesh { get; init; }
 
     private protected IO<(Result Result, Option<Solid<TShape, MeshDensity>> Shape)> From<TGetter>(
         Seq<Step<TGetter>> steps, Func<TGetter, (Result Result, Option<Solid<TShape, MeshDensity>> Shape)> read, Action<TGetter, (int Vertical, int Around)> least) where TGetter : class, IDisposable, new()

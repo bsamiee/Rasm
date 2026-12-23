@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Files;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SavesTests(Fixtures fixtures) {
 #if !WINDOWS

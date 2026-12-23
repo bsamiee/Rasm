@@ -16,30 +16,9 @@ using SkiaSharp;
 
 namespace Arches.Viewport;
 
-internal static class ArchWidget {
-    private static Widget Pressure(WidgetState<ArchState> state, ArchDetail view) {
-        ArchState current = state.Value;
-        bool comparing = state.Held && (state.Holds(ArchParameters.Ring) || state.Holds(ArchParameters.Foot));
-        bool local = state.PointerViewport == Some(view.Screen.Id) || (state.Held && state.Focus.IsSome);
-        bool field = state.Field.IsSome;
-        bool inspect = field ? ArchParts.Field(state).IsSome : local && (state.Inspecting || state.Held || state.Hovered.IsSome);
-        bool approaching = local && !state.Held && current.Arch.Ring.IsSome && (ArchParts.HoveredStone(state.Hovered).IsSome
-            || state.Hovered.Exists(key => key.Within(state.Of(ArchParameters.Ring).Key) || key.Within(state.Of(ArchParameters.Foot).Key)));
-        Seq<ArchState> targets = (current.Thrust, comparing, approaching) switch {
-            (true, false, _) => state.Targets.Filter(static target => target.Touched && target.Arch.Ring.IsSome),
-            (_, true, _) => state.Targets,
-            (_, _, true) => [current],
-            _ => [],
-        };
-        bool diagram = !field && !state.Held && targets.Exists(target => target.Owner == current.Owner && target.Thrust)
-            && current.Primary.ForAll(primary => primary.Owner == current.Owner);
-        bool plotted = diagram && inspect && state.Inspecting && ThrustDrawing.SelectedBed(state.Hovered, current.Owner).IsSome;
-        Option<DetailPlacement> detail = inspect && !plotted ? view.Inspect(state) : None;
-        ArchDetail remaining = detail.Map(view.Avoiding).IfNone(view);
-        return Monoid.combine(targets.Map(target => ThrustDrawing.Draw(target, state, remaining, diagram, comparing, plotted, field)))
-            + detail.Map(static placed => placed.Widget).IfNone(Widget.Empty);
-    }
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
+internal static class ArchWidget {
     private static readonly WidgetStyleSheet s_figures = new(HashMap(
         ((WidgetRole.Readout, Option<uint>.None), new WidgetStyle {
             Ink = Some<WidgetPaint>(GuideDrawing.Ink), Stroke = WidgetStyleSheet.Tint(GuideDrawing.Ink, 0.25d), Width = Some<Scalar>(0.75d),
@@ -52,6 +31,18 @@ internal static class ArchWidget {
                 (WidgetStyleState.Faulted, new WidgetStyle { Stroke = Some<WidgetPaint>(GuideDrawing.Fault), Width = Some<Scalar>(1.35d) })),
         }),
         ((WidgetRole.Caught, Option<uint>.None), new WidgetStyle { Ink = Some<WidgetPaint>(GuideDrawing.Caught), Stroke = Some<WidgetPaint>(GuideDrawing.Caught) })));
+
+    public static WidgetDefinition<ArchState> Definition { get; } = Over(ArchParts.Controls) with {
+        Echo = Some<(TimingCurve, Func<ArchState, ArchState, Widget>)>((ArchMotion.Leaving, ArchMotion.Echo)),
+        Transforming = Some(ArchMotion.Transforming),
+    };
+
+    public static WidgetDefinition<ArchState> Prompted { get; } = Over(ArchParts.Placement);
+
+    public static WidgetDefinition<ArchState> Review { get; } = Over(ArchParts.Controls, proposed: true);
+
+    public static WidgetDefinition<ArchState> Opening { get; } = Over(
+        ArchParts.Controls.Filter(static handle => handle.Value.Key != ArchParameters.Depth.Key), proposed: true, opening: true);
 
     private static WidgetDefinition<ArchState> Over(Seq<Handle<ArchState>> handles, bool proposed = false, bool opening = false) {
         WidgetDefinition<ArchState> controls = new(handles);
@@ -95,15 +86,26 @@ internal static class ArchWidget {
     private static Widget Crown(WidgetState<ArchState> state, Option<DraftingAids> aids)
         => new WidgetDefinition<ArchState>([ArchParts.Crown(aids)]).Of(state).Styled(s_figures);
 
-    public static WidgetDefinition<ArchState> Definition { get; } = Over(ArchParts.Controls) with {
-        Echo = Some<(TimingCurve, Func<ArchState, ArchState, Widget>)>((ArchMotion.Leaving, ArchMotion.Echo)),
-        Transforming = Some(ArchMotion.Transforming),
-    };
-
-    public static WidgetDefinition<ArchState> Prompted { get; } = Over(ArchParts.Placement);
-
-    public static WidgetDefinition<ArchState> Review { get; } = Over(ArchParts.Controls, proposed: true);
-
-    public static WidgetDefinition<ArchState> Opening { get; } = Over(
-        ArchParts.Controls.Filter(static handle => handle.Value.Key != ArchParameters.Depth.Key), proposed: true, opening: true);
+    private static Widget Pressure(WidgetState<ArchState> state, ArchDetail view) {
+        ArchState current = state.Value;
+        bool comparing = state.Held && (state.Holds(ArchParameters.Ring) || state.Holds(ArchParameters.Foot));
+        bool local = state.PointerViewport == Some(view.Screen.Id) || (state.Held && state.Focus.IsSome);
+        bool field = state.Field.IsSome;
+        bool inspect = field ? ArchParts.Field(state).IsSome : local && (state.Inspecting || state.Held || state.Hovered.IsSome);
+        bool approaching = local && !state.Held && current.Arch.Ring.IsSome && (ArchParts.HoveredStone(state.Hovered).IsSome
+            || state.Hovered.Exists(key => key.Within(state.Of(ArchParameters.Ring).Key) || key.Within(state.Of(ArchParameters.Foot).Key)));
+        Seq<ArchState> targets = (current.Thrust, comparing, approaching) switch {
+            (true, false, _) => state.Targets.Filter(static target => target.Touched && target.Arch.Ring.IsSome),
+            (_, true, _) => state.Targets,
+            (_, _, true) => [current],
+            _ => [],
+        };
+        bool diagram = !field && !state.Held && targets.Exists(target => target.Owner == current.Owner && target.Thrust)
+            && current.Primary.ForAll(primary => primary.Owner == current.Owner);
+        bool plotted = diagram && inspect && state.Inspecting && ThrustDrawing.SelectedBed(state.Hovered, current.Owner).IsSome;
+        Option<DetailPlacement> detail = inspect && !plotted ? view.Inspect(state) : None;
+        ArchDetail remaining = detail.Map(view.Avoiding).IfNone(view);
+        return Monoid.combine(targets.Map(target => ThrustDrawing.Draw(target, state, remaining, diagram, comparing, plotted, field)))
+            + detail.Map(static placed => placed.Widget).IfNone(Widget.Empty);
+    }
 }

@@ -11,6 +11,8 @@ using Xunit;
 
 namespace Arches.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class SettingOutTests {
     [Fact]
     public void TheStringBetweenThePinsReachesEveryPointOfTheEllipseWithoutChangingLength()

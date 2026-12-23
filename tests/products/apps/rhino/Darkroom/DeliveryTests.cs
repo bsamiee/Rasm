@@ -34,6 +34,8 @@ using Xunit;
 
 namespace Darkroom.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Collection<Studio>]
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {

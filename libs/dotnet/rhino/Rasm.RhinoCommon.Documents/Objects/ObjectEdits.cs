@@ -15,11 +15,9 @@ using Rhino.UI.Gumball;
 
 namespace Rasm.RhinoCommon.Documents.Objects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ObjectModes {
-    private ObjectModes(bool ignores) => Ignores = ignores;
-
     public static ObjectModes Respected { get; } = new(ignores: false);
 
     public static ObjectModes Ignored { get; } = new(ignores: true);
@@ -27,6 +25,8 @@ public sealed record ObjectModes {
     internal bool Ignores { get; }
 
     public bool Quiet { get; init; } = true;
+
+    private ObjectModes(bool ignores) => Ignores = ignores;
 
     internal bool Admits(RhinoDoc doc, RhinoObject found)
         => Ignores || (found.IsNormal && Optional(doc.Layers.FindIndex(found.Attributes.LayerIndex)).Exists(static layer => layer.IsVisible && !layer.IsLocked));
@@ -36,7 +36,7 @@ public sealed record ObjectModes {
 
 public static unsafe class ObjectEdits {
 
-    // --- [ADDS]
+    // --- [LIFECYCLE]
 
     public static IO<Seq<Guid>> Add(RhinoDoc doc, Seq<GeometryPair> members, Option<HistoryRecord> history = default, Option<RowOrigin> origin = default) {
         bool reference = origin.Exists(static held => held == RowOrigin.Reference);
@@ -55,6 +55,25 @@ public static unsafe class ObjectEdits {
         return Commits.Commit(doc, nameof(Add), additions, new Redraw.Silent())
             .Map(static committed => committed.Value)
             .OnMainThread;
+    }
+
+    public static IO<Seq<Guid>> Remove(RhinoDoc doc, ObjectTarget target, Prune prune, Option<ObjectModes> modes = default) {
+        ObjectModes mode = modes.IfNone(ObjectModes.Respected);
+        return prune.Switch(
+            (Doc: doc, Target: target, Mode: mode),
+            delete: static state => Commits.Commit(state.Doc, nameof(Remove),
+                state.Target.Each(state.Doc, found => state.Doc.Objects.Delete(found, state.Mode.Quiet, state.Mode.Ignores)),
+                new Redraw.Silent()).Map(static applied => applied.Value),
+            purge: static state => Purge(state.Doc, state.Target, Some(state.Mode)).Bind(static outcomes => IO.lift(
+                outcomes.Traverse(static row => row.Outcome.Map(_ => row.Id)).As()
+                    .MapFail(error => outcomes.Exists(static row => row.Outcome.IsSucc) ? Fault.Of(RhinoReason.Unfinished, outcomes, inner: error) : error))));
+    }
+
+    public static IO<Seq<(Guid Id, Fin<Unit> Outcome)>> Purge(RhinoDoc doc, ObjectTarget target, Option<ObjectModes> modes = default) {
+        ObjectModes mode = modes.IfNone(ObjectModes.Respected);
+        return target.In(doc).Map(found => found.Map(static item => (Item: item, item.Id)).Strict().Map((row, index) => (
+            row.Id, Outcome: Fault.Unless(!row.Item.IsReference && mode.Admits(doc, row.Item) && doc.Objects.Purge(row.Item), RhinoReason.Declined, row.Id, index)))
+            .Strict()).OnMainThread;
     }
 
     // --- [EDITS]
@@ -111,6 +130,35 @@ public static unsafe class ObjectEdits {
                 new Redraw.Silent()).Map(static applied => applied.Value))
             .OnMainThread;
     }
+
+    public static IO<Guid> Replace(RhinoDoc doc, Guid id, GeometryBase geometry, ObjectModes modes, bool preserveGrips = false)
+        => (from found in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id))
+            from editable in IO.lift(() => Fault.Unless(!found.IsReference && modes.Admits(doc, found), RhinoReason.Declined, id))
+            from written in geometry switch {
+                Light light => IO.lift(() => Fault.Unless(doc.Lights.Modify(id, light), RhinoReason.Declined, id)).Map(_ => id),
+                _ when preserveGrips && Native.Available => IO.lift(() => Native.Value<byte>(id, _ => DocumentNative.rhino_object_replace_keep_grips(
+                    doc.RuntimeSerialNumber, id, (void*)Interop.NativeGeometryConstPointer(geometry), modes.Ignores, keep_grips: true), geometry)).Map(_ => id),
+                _ => Calls.Accepted(() => doc.Objects.Replace(id, geometry, modes.Ignores)).Map(_ => id),
+            }
+            select written).OnMainThread;
+
+    private static EditStage<T> Staging<T>(RhinoDoc doc) where T : GeometryBase {
+        EditStage<T> stage = EditStage.Geometry<T>();
+        return stage with {
+            Copy = live => Scopes.Transfer(stage.Copy(live), staged => Parented(doc, live, staged)),
+            Unchanged = ComponentContent.Same,
+            Commit = (live, staged) => staged is AnnotationBase { TextIsWrapped: true } text
+                ? IO.lift(text.WrapText).Bind(_ => stage.Commit(live, staged))
+                : stage.Commit(live, staged),
+        };
+    }
+
+    private static IO<T> Parented<T>(RhinoDoc doc, T live, T staged) where T : GeometryBase
+        => (live, staged) switch {
+            (AnnotationBase annotation, AnnotationBase copy)
+                => DimensionStyles.Parent(doc, annotation).Bind(parent => IO.lift(() => copy.ParentDimensionStyle = parent)).Map(_ => staged),
+            _ => IO.pure(staged),
+        };
 
     // --- [BATCH]
 
@@ -180,59 +228,7 @@ public static unsafe class ObjectEdits {
                 return item.Id;
             }).Strict())).OnMainThread;
 
-    // --- [REMOVES]
-
-    public static IO<Seq<Guid>> Remove(RhinoDoc doc, ObjectTarget target, Prune prune, Option<ObjectModes> modes = default) {
-        ObjectModes mode = modes.IfNone(ObjectModes.Respected);
-        return prune.Switch(
-            (Doc: doc, Target: target, Mode: mode),
-            delete: static state => Commits.Commit(state.Doc, nameof(Remove),
-                state.Target.Each(state.Doc, found => state.Doc.Objects.Delete(found, state.Mode.Quiet, state.Mode.Ignores)),
-                new Redraw.Silent()).Map(static applied => applied.Value),
-            purge: static state => Purge(state.Doc, state.Target, Some(state.Mode)).Bind(static outcomes => IO.lift(
-                outcomes.Traverse(static row => row.Outcome.Map(_ => row.Id)).As()
-                    .MapFail(error => outcomes.Exists(static row => row.Outcome.IsSucc) ? Fault.Of(RhinoReason.Unfinished, outcomes, inner: error) : error))));
-    }
-
-    public static IO<Seq<(Guid Id, Fin<Unit> Outcome)>> Purge(RhinoDoc doc, ObjectTarget target, Option<ObjectModes> modes = default) {
-        ObjectModes mode = modes.IfNone(ObjectModes.Respected);
-        return target.In(doc).Map(found => found.Map(static item => (Item: item, item.Id)).Strict().Map((row, index) => (
-            row.Id, Outcome: Fault.Unless(!row.Item.IsReference && mode.Admits(doc, row.Item) && doc.Objects.Purge(row.Item), RhinoReason.Declined, row.Id, index)))
-            .Strict()).OnMainThread;
-    }
-
-    // --- [REPLACES]
-
-    public static IO<Guid> Replace(RhinoDoc doc, Guid id, GeometryBase geometry, ObjectModes modes, bool preserveGrips = false)
-        => (from found in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id))
-            from editable in IO.lift(() => Fault.Unless(!found.IsReference && modes.Admits(doc, found), RhinoReason.Declined, id))
-            from written in geometry switch {
-                Light light => IO.lift(() => Fault.Unless(doc.Lights.Modify(id, light), RhinoReason.Declined, id)).Map(_ => id),
-                _ when preserveGrips && Native.Available => IO.lift(() => Native.Value<byte>(id, _ => DocumentNative.rhino_object_replace_keep_grips(
-                    doc.RuntimeSerialNumber, id, (void*)Interop.NativeGeometryConstPointer(geometry), modes.Ignores, keep_grips: true), geometry)).Map(_ => id),
-                _ => Calls.Accepted(() => doc.Objects.Replace(id, geometry, modes.Ignores)).Map(_ => id),
-            }
-            select written).OnMainThread;
-
-    private static EditStage<T> Staging<T>(RhinoDoc doc) where T : GeometryBase {
-        EditStage<T> stage = EditStage.Geometry<T>();
-        return stage with {
-            Copy = live => Scopes.Transfer(stage.Copy(live), staged => Parented(doc, live, staged)),
-            Unchanged = ComponentContent.Same,
-            Commit = (live, staged) => staged is AnnotationBase { TextIsWrapped: true } text
-                ? IO.lift(text.WrapText).Bind(_ => stage.Commit(live, staged))
-                : stage.Commit(live, staged),
-        };
-    }
-
-    private static IO<T> Parented<T>(RhinoDoc doc, T live, T staged) where T : GeometryBase
-        => (live, staged) switch {
-            (AnnotationBase annotation, AnnotationBase copy)
-                => DimensionStyles.Parent(doc, annotation).Bind(parent => IO.lift(() => copy.ParentDimensionStyle = parent)).Map(_ => staged),
-            _ => IO.pure(staged),
-        };
-
-    // --- [SECTIONS]
+    // --- [ANALYSIS]
 
     public static IO<Seq<GeometryPair>> Sections(RhinoDoc doc, ObjectTarget target, Plane plane, string name, Option<double> thickness = default)
         => IO.env.Bind(IO<Seq<GeometryPair>> (EnvIO scope) => (
@@ -252,8 +248,6 @@ public static unsafe class ObjectEdits {
            from attributes in Scopes.Acquired(IO.pure(toSeq(made.Out)))
            from paired in IO.lift(() => Fault.Unless(geometry.Count == attributes.Count, RhinoReason.Mismatched, (source.Id, geometry.Count, attributes.Count)))
            select geometry.Zip(attributes, static (shape, style) => new GeometryPair(shape, Some(style))).Strict();
-
-    // --- [INTERFERENCES]
 
     public static IO<Seq<MeshInterference>> Interferences(
         RhinoDoc doc, ObjectTarget first, ObjectTarget second, double distance, MeshType meshType, MeshingParameters parameters)

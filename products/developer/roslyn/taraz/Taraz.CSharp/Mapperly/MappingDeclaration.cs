@@ -9,23 +9,10 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.Mapperly;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class MappingDeclarationRule() : CompilationStartAnalyzer(Descriptors.MemberPathMapping, Descriptors.WrappedMappingResult, Descriptors.RedundantMemberMapping) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        MapperlySymbols mappers = host.Table(static start => new MapperlySymbols(start));
-        if (mappers.MapperAttribute is null) return [];
-
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
-        INamedTypeSymbol? unreachable = host.Type("T:System.Diagnostics.UnreachableException");
-        string remedy = package.Kind is null
-            ? "validate the source before the mapping"
-            : "map success types and call that mapping inside `Map`, `Bind`, or a traversal at the boundary";
-        return [new AnalyzerAction.NamedType(owner => FindAttribute(owner, mappers.MapperAttribute) is { } mapper
-            ? new Mappings(host, owner, mapper, mappers, package, unreachable, remedy) : null)];
-    }
-
     private sealed class Mappings(
         CompilationStart host, INamedTypeSymbol owner, AttributeData mapper, MapperlySymbols mappers, LanguageExtSymbols package, INamedTypeSymbol? unreachable, string remedy)
         : ScopeAnalyzer<Diagnostic, SymbolAnalysisContext> {
@@ -94,7 +81,7 @@ public sealed class MappingDeclarationRule() : CompilationStartAnalyzer(Descript
         private bool IsWrapper(ITypeSymbol type)
             => package.IsKind(type) && !type.AllInterfaces.Any(static contract => contract.OriginalDefinition.SpecialType is SpecialType.System_Collections_Generic_IEnumerable_T);
 
-        // --- [MEMBER PATHS]
+        // --- [MEMBER_PATHS]
 
         protected override IEnumerable<Diagnostic> Facts(OperationBlockAnalysisContext block)
             => block.OwningSymbol is IMethodSymbol { PartialDefinitionPart: null, Parameters: [var source] } method && _mappings.Contains(method)
@@ -165,7 +152,7 @@ public sealed class MappingDeclarationRule() : CompilationStartAnalyzer(Descript
             ];
         }
 
-        // --- [INFERRED MAPPINGS]
+        // --- [INFERRED_MAPPINGS]
 
         private IEnumerable<Diagnostic> RedundantMembers(CancellationToken token) {
             INamedTypeSymbol? obsolete = host.Type(typeof(ObsoleteAttribute));
@@ -243,5 +230,18 @@ public sealed class MappingDeclarationRule() : CompilationStartAnalyzer(Descript
         private static bool IsNamed(IOperation path, string name, ISymbol member)
             => string.Equals(member.Name, name, StringComparison.Ordinal) && (path is not INameOfOperation { Argument: var argument }
                 || (!argument.Syntax.GetFirstToken().Text.StartsWith("@", StringComparison.Ordinal) && IsSame(ReferencedSymbol(argument), member)));
+    }
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        MapperlySymbols mappers = host.Table(static start => new MapperlySymbols(start));
+        if (mappers.MapperAttribute is null) return [];
+
+        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        INamedTypeSymbol? unreachable = host.Type("T:System.Diagnostics.UnreachableException");
+        string remedy = package.Kind is null
+            ? "validate the source before the mapping"
+            : "map success types and call that mapping inside `Map`, `Bind`, or a traversal at the boundary";
+        return [new AnalyzerAction.NamedType(owner => FindAttribute(owner, mappers.MapperAttribute) is { } mapper
+            ? new Mappings(host, owner, mapper, mappers, package, unreachable, remedy) : null)];
     }
 }

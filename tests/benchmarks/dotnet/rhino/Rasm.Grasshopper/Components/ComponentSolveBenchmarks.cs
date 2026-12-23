@@ -12,14 +12,12 @@ using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.Grasshopper.Benchmarks.Components;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public enum SolveDispatch {
     PerItem = 0,
     WholeTree = 1,
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record StructuralBay(double Span, double Depth, double Load);
 
@@ -43,7 +41,7 @@ internal sealed class WholeTreeBay : IDefined<ObjectDefinition> {
         static (Seq<Iteration<StructuralBay>> bays) => bays.Map(static row => BayForces.Of(row.Input)).Strict());
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Components")]
 public class ComponentSolveBenchmarks {

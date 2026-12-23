@@ -11,6 +11,8 @@ using Rasm.Imaging.Warping;
 
 namespace Rasm.Imaging.Tone;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public closed record DisplayMapping {
     public sealed record Color(Option<ViewTransform> Formation, float Exposure = 0f) : DisplayMapping {
         public Option<ColorEncoding> Unstated { get; init; }
@@ -27,6 +29,15 @@ public closed record DisplayMapping {
     public sealed record Scalar(ChannelSource Component, Option<LevelRange> Interval = default) : DisplayMapping;
 
     public sealed record Identifiers : DisplayMapping;
+
+    private readonly struct Raster<T>(PixelFrame frame, PixelExtent extent, ReadOnlyMemory2D<T> samples, Func<T, Vector4> map, Memory2D<Vector4> output) : IAction2D {
+        public void Invoke(int i, int j) {
+            long x = (long)At(j, extent.Width, frame.Extent.Width) - frame.Origin.X;
+            long y = (long)At(i, extent.Height, frame.Extent.Height) - frame.Origin.Y;
+            output.Span[i, j] = x >= 0 && x < frame.Size.Width && y >= 0 && y < frame.Size.Height
+                ? map(samples.Span[(int)y, (int)x]) : Vector4.Zero;
+        }
+    }
 
     private static readonly ColorEncoding s_linear = ColorMetadata.LinearSrgb.Encoding;
     private static readonly PixelContent s_signal = new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Srgb));
@@ -176,13 +187,4 @@ public closed record DisplayMapping {
     }
 
     private static int At(int index, int count, int size) => (int)((2L * index + 1L) * size / (2L * count));
-
-    private readonly struct Raster<T>(PixelFrame frame, PixelExtent extent, ReadOnlyMemory2D<T> samples, Func<T, Vector4> map, Memory2D<Vector4> output) : IAction2D {
-        public void Invoke(int i, int j) {
-            long x = (long)At(j, extent.Width, frame.Extent.Width) - frame.Origin.X;
-            long y = (long)At(i, extent.Height, frame.Extent.Height) - frame.Origin.Y;
-            output.Span[i, j] = x >= 0 && x < frame.Size.Width && y >= 0 && y < frame.Size.Height
-                ? map(samples.Span[(int)y, (int)x]) : Vector4.Zero;
-        }
-    }
 }

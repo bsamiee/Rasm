@@ -19,55 +19,15 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Render.Engines;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-internal static unsafe class RealtimeHost {
-    internal static IO<rhino_handle> Register(RealtimeDefinition definition, Guid id, Func<rhino_realtime_event, Fin<rhino_status>> raised)
-        => Native.Register(id, raised, (session, context, handle) => Native.Sent(LocalText.Of(definition.Product).Local, name => {
-            rhino_realtime_mode mode = new() {
-                id = id,
-                name = name,
-                hud = definition.Hud.Fold(rhino_realtime_hud_flags.none, static (flags, part) => flags | part.Flag),
-                fast_draw = definition.FastDraw,
-                capture_progress = definition.CaptureProgress,
-            };
-            return HostNative.rhino_realtime_mode_register(session, &mode, new() { on = &Raised, released = &Native.Released, context = context }, handle);
-        }));
-
-    internal static IO<Unit> State(rhino_handle mode, uint instance, RealtimeSession session)
-        => Native.Call<byte>(instance, (native, _) => Native.Sent(Conversions.Unset(session.Status), status => {
-            rhino_realtime_state state = new() {
-                status = status,
-                progress = session.Progress.IfNone(0d),
-                pass = session.Pass,
-                maximum_passes = Conversions.Unset(session.Limit),
-                started = true,
-                completed = session.Completed,
-                frame_available = session.Frame.IsSome,
-                paused = session.PausedAt.IsSome,
-                locked = session.Locked,
-                post_effects = session.Effects,
-            };
-            return HostNative.rhino_realtime_state_set(native, mode, instance, &state);
-        })).Map(static _ => unit);
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static rhino_status Raised(void* context, rhino_realtime_event* raised)
-        => Native.Dispatch<Func<rhino_realtime_event, Fin<rhino_status>>>(context, send => send(*raised));
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract class RealtimeEngine<TSelf> : RealtimeDisplayMode where TSelf : RealtimeEngine<TSelf>, IDefined<RealtimeDefinition>, new() {
-
-    // --- [STATE]
+    private sealed record RealtimeRun(Atom<RealtimeSession> Session, RealtimeWork Work, Option<(rhino_handle Mode, uint Instance)> Native);
 
     internal static readonly Atom<HashMap<Guid, (TSelf Engine, Atom<RealtimeSession> Session)>> s_running = Atom(HashMap<Guid, (TSelf, Atom<RealtimeSession>)>());
 
     private readonly Ref<Option<Owned<RealtimeRun>>> _runs = Ref(Option<Owned<RealtimeRun>>.None);
     private readonly Ref<Option<Owned<DisplayPipelineAttributes>>> _attributes = Ref(Option<Owned<DisplayPipelineAttributes>>.None);
-
-    private sealed record RealtimeRun(Atom<RealtimeSession> Session, RealtimeWork Work, Option<(rhino_handle Mode, uint Instance)> Native);
-
-    // --- [ROWS]
 
     protected abstract IO<RealtimeWork> Start(RealtimeStart start);
 
@@ -259,18 +219,6 @@ public sealed class RealtimeEngineInfo<TEngine> : RealtimeDisplayModeClassInfo w
     public override Type RealtimeDisplayModeType => typeof(TEngine);
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class RealtimeEngine {
-    public static IO<Unit> Register<TSelf>() where TSelf : RealtimeEngine<TSelf>, IDefined<RealtimeDefinition>, new()
-        => (Native.Available && TSelf.Definition.DynamicMeshes
-            ? IO.lift(static () => new RealtimeMode<TSelf>()).Bind(static host => host.Register)
-            : IO.lift(Session.PlugIn).Bind(static plugIn => Registrations.Register(plugIn, [Registrations.DisplayMode<RealtimeEngineInfo<TSelf>>()]))).Scoped();
-
-    public static IO<Option<TSelf>> In<TSelf>(RhinoDoc doc, ViewportTarget viewport) where TSelf : RealtimeEngine<TSelf>, IDefined<RealtimeDefinition>, new()
-        => Viewports.With(doc, viewport, static row => IO.lift(() => RealtimeEngine<TSelf>.s_running.Value.Find(row.Viewport.Id).Map(static active => active.Engine)));
-}
-
 file sealed unsafe class RealtimeMode<TSelf> where TSelf : RealtimeEngine<TSelf>, IDefined<RealtimeDefinition>, new() {
     private readonly Ref<(Option<rhino_handle> Mode, HashMap<uint, (TSelf Engine, Option<Seq<(Mesh Mesh, Material Material)>> Batch)> Instances)> _state =
         Ref((Option<rhino_handle>.None, HashMap<uint, (TSelf, Option<Seq<(Mesh, Material)>>)>()));
@@ -359,4 +307,51 @@ file sealed unsafe class RealtimeMode<TSelf> where TSelf : RealtimeEngine<TSelf>
             .Map(_ => held.Engine);
 
     private static IO<Unit> Disposed(Seq<(Mesh Mesh, Material Material)> batch) => Calls.Each(batch.Bind(static row => Seq(IO.lift(row.Mesh.Dispose), IO.lift(row.Material.Dispose)))).Map(unit);
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static unsafe class RealtimeHost {
+    internal static IO<rhino_handle> Register(RealtimeDefinition definition, Guid id, Func<rhino_realtime_event, Fin<rhino_status>> raised)
+        => Native.Register(id, raised, (session, context, handle) => Native.Sent(LocalText.Of(definition.Product).Local, name => {
+            rhino_realtime_mode mode = new() {
+                id = id,
+                name = name,
+                hud = definition.Hud.Fold(rhino_realtime_hud_flags.none, static (flags, part) => flags | part.Flag),
+                fast_draw = definition.FastDraw,
+                capture_progress = definition.CaptureProgress,
+            };
+            return HostNative.rhino_realtime_mode_register(session, &mode, new() { on = &Raised, released = &Native.Released, context = context }, handle);
+        }));
+
+    internal static IO<Unit> State(rhino_handle mode, uint instance, RealtimeSession session)
+        => Native.Call<byte>(instance, (native, _) => Native.Sent(Conversions.Unset(session.Status), status => {
+            rhino_realtime_state state = new() {
+                status = status,
+                progress = session.Progress.IfNone(0d),
+                pass = session.Pass,
+                maximum_passes = Conversions.Unset(session.Limit),
+                started = true,
+                completed = session.Completed,
+                frame_available = session.Frame.IsSome,
+                paused = session.PausedAt.IsSome,
+                locked = session.Locked,
+                post_effects = session.Effects,
+            };
+            return HostNative.rhino_realtime_state_set(native, mode, instance, &state);
+        })).Map(static _ => unit);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static rhino_status Raised(void* context, rhino_realtime_event* raised)
+        => Native.Dispatch<Func<rhino_realtime_event, Fin<rhino_status>>>(context, send => send(*raised));
+}
+
+public static class RealtimeEngine {
+    public static IO<Unit> Register<TSelf>() where TSelf : RealtimeEngine<TSelf>, IDefined<RealtimeDefinition>, new()
+        => (Native.Available && TSelf.Definition.DynamicMeshes
+            ? IO.lift(static () => new RealtimeMode<TSelf>()).Bind(static host => host.Register)
+            : IO.lift(Session.PlugIn).Bind(static plugIn => Registrations.Register(plugIn, [Registrations.DisplayMode<RealtimeEngineInfo<TSelf>>()]))).Scoped();
+
+    public static IO<Option<TSelf>> In<TSelf>(RhinoDoc doc, ViewportTarget viewport) where TSelf : RealtimeEngine<TSelf>, IDefined<RealtimeDefinition>, new()
+        => Viewports.With(doc, viewport, static row => IO.lift(() => RealtimeEngine<TSelf>.s_running.Value.Find(row.Viewport.Id).Map(static active => active.Engine)));
 }

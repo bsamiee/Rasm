@@ -28,8 +28,6 @@ public enum WireframeLines {
     TangentSeams = (int)rhino_wireframe_lines.tangent_seams,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record ObjectScope {
     public ObjectType Geometry { get; init; } = ObjectType.AnyObject;
     public SelectionFilter Selection { get; init; }
@@ -58,7 +56,6 @@ public sealed record ObjectScope {
 }
 
 public sealed record ObjectLook(ObjectScope Scope, Seq<LookEffect> Effects) {
-
     internal static unsafe T Rows<T>(Seq<ObjectLook> looks, Func<ReadOnlySpan<rhino_object_look>, T> written) {
         Guid[] objects = [.. looks.Bind(static look => look.Scope.Objects)];
         rhino_look_effect[] effects = [.. looks.Bind(static look => look.Effects).Map(static effect => effect.Row)];

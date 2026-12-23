@@ -18,7 +18,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Controls.Fields;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record TextField(Bound<string> Value) : View.Component {
     private static readonly StyleSheet s_masked = new(HashMap((StyleRole.Field, new ViewStyle { Face = new() { Replacement = '•' } })));
@@ -30,8 +30,6 @@ public sealed record TextField(Bound<string> Value) : View.Component {
     public Option<Func<string, IO<Unit>>> Submitted { get; init; }
     public Option<Func<string, Option<string>, Fin<string>>> Confirm { get; init; }
     public bool PreserveOnBlur { get; init; }
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         QuantityFormat format = Value.Formatted(context.Format);
@@ -157,8 +155,6 @@ public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : n
     public Option<Seq<T>> Offered { get; init; }
     public Func<T, Item<T>> Face { get; init; } = static value => Item.Named(unit, value);
 
-    // --- [DRAWING]
-
     public override View Drawn(Context context) {
         CultureInfo culture = Value.Formatted(context.Format).Culture;
         Item<T> Labeled(T item) => Face(item).In(culture);
@@ -266,8 +262,6 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
     public Option<Func<SKRect, IO<Option<T>>>> Pick { get; init; }
     public Option<Func<T, string>> Named { get; init; }
 
-    // --- [DRAWING]
-
     public override View Drawn(Context context) {
         Option<Paths<T>> paths = Paths<T>.Derived;
         Func<T, string> named = Named.IfNone(() => paths.Map(static held => held.Read).IfNone(static () => static value => Item.Named(unit, value).Name));
@@ -328,14 +322,9 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
 }
 
 public sealed record Search(Seq<string> Terms) {
-
-    // --- [STATE]
-
     public static Search Everything { get; } = new(Seq<string>());
 
     public static Search Of(string pattern) => new(toSeq(pattern.Split('*', StringSplitOptions.RemoveEmptyEntries)));
-
-    // --- [MATCHING]
 
     public bool Matches(string text, CultureInfo culture) => Hits(text, culture).IsSome;
 

@@ -14,13 +14,9 @@ using Wacton.Unicolour.Datasets;
 
 namespace Rasm.Imaging.Effects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Mosaic : IEffect<Mosaic>, IDomains<Mosaic> {
-    public static Seq<DomainRule<Mosaic>> Domains { get; } = [
-        DomainRule.Of(static (Mosaic state) => state.Size, static _ => Scale.Free with { Usual = Some((0.002d, 0.08d)) }),
-    ];
-
     public sealed record Square : Mosaic;
 
     public sealed record Cellular(
@@ -31,6 +27,10 @@ public closed record Mosaic : IEffect<Mosaic>, IDomains<Mosaic> {
         int Seed = 0) : Mosaic {
         public EffectClock Clock { get; init; } = EffectClock.Default with { Pace = 0f, Hold = Hold.MinValue };
     }
+
+    public static Seq<DomainRule<Mosaic>> Domains { get; } = [
+        DomainRule.Of(static (Mosaic state) => state.Size, static _ => Scale.Free with { Usual = Some((0.002d, 0.08d)) }),
+    ];
 
     [Description("Side of each square cell, or spacing of cellular sites")]
     public ShortSideLength Size { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(24d));
@@ -126,8 +126,6 @@ public sealed record PaletteMapping(
         DomainRule.Of(static (PaletteMapping state) => state.DitherStrength, static _ => Scale.Free with { Usual = Some((0d, 1d)) }),
     ];
 
-    public static PaletteMapping Default => Lithograph;
-
     public static PaletteMapping Lithograph { get; } = new([
         new(ColourSpace.Rgb, 0.13d, 0.14d, 0.17d), new(ColourSpace.Rgb, 0.25d, 0.39d, 0.47d), new(ColourSpace.Rgb, 0.48d, 0.51d, 0.38d),
         new(ColourSpace.Rgb, 0.67d, 0.32d, 0.26d), new(ColourSpace.Rgb, 0.78d, 0.60d, 0.34d), new(ColourSpace.Rgb, 0.94d, 0.90d, 0.81d),
@@ -141,6 +139,8 @@ public sealed record PaletteMapping(
     public static PaletteMapping Primaries { get; } = new([Css.Black, Css.Red, Css.Lime, Css.Blue, Css.Yellow, Css.Magenta, Css.Cyan, Css.White], Dither.FloydSteinberg);
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
+
+    public static PaletteMapping Default => Lithograph;
 
     public EffectNeeds Needs => Clock.Reseeding;
 

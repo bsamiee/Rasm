@@ -4,7 +4,7 @@ using NetTopologySuite.Index.Strtree;
 
 namespace Rasm.Geometry.Curves;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ComplexValueObject(SkipFactoryMethods = true)]
 public sealed partial class ArcChain {
@@ -131,8 +131,6 @@ public sealed partial class ArcChain {
         int index = int.Min(found < 0 ? ~found : found, Arcs.Count - 1);
         return (index, (reach - Reached[index]) / (Reached[index + 1] - Reached[index]));
     }
-
-    // --- [CONSTRUCTION]
 
     [MethodShape]
     public static Fin<ArcChain> Validated(Seq<CircularArc> arcs, double tolerance)

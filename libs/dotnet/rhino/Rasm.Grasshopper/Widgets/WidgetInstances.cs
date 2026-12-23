@@ -25,7 +25,7 @@ using Rhino;
 
 namespace Rasm.Grasshopper.Widgets;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal readonly record struct WidgetBinding(AbstractParameter Parameter, Option<Site> Site, ITree Persistent, bool Driven, Option<MetaData> Meta) {
     internal Option<ITree> SourceTree { get; } = Optional(Parameter.State.Data?.Tree());
@@ -55,8 +55,6 @@ internal sealed record Instance<TState>(WidgetItem<TState> Item, TState Linked, 
             && Bindings.Count == other.Bindings.Count && Bindings.AsIterable().All(entry => other.Bindings.Find(entry.Key).Exists(entry.Value.Same));
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal abstract class WidgetInstances {
     public abstract BoundingBox Bounds { get; }
 
@@ -84,9 +82,6 @@ internal abstract class WidgetInstances {
 internal sealed class WidgetInstances<TState>(
     Component owner, Port port, int display, Atom<Option<PoseFrame>> frame, ViewportWidget<TState> widget)
     : WidgetInstances where TState : notnull {
-
-    // --- [STATE]
-
     private sealed record Row(Instance<TState> Solve, WidgetPreview Preview, WidgetPresence Presence, WidgetMarks Default, HashMap<Key, WidgetMarks> Marks) {
         internal bool Interactive => Preview.Wires && Presence is { Visible: true, Enabled: true };
 
@@ -101,6 +96,23 @@ internal sealed class WidgetInstances<TState>(
     }
 
     private sealed record Mount(Instance<TState> Solve, ShownWidget Widget, object Ticket);
+
+    private sealed record EditScope(WidgetInstances<TState> Widget, Option<(Instance<TState> Solve, uint Model, object Ticket)> Local = default) {
+        internal Seq<Instance<TState>> Rows => Local.Match(static mount => Seq(mount.Solve),
+            () => Widget._presented.Value.Map(view => Ordered(toSeq(view.Rows.Values).Map(static row => row.Solve))).IfNone([]));
+        internal bool Ready(Instance<TState> row) => Local.Match(mount => Widget.Interactive(row, mount.Model), () => Widget.Ready(row));
+        internal bool Owns(Instance<TState> row) => Ready(row) && Local.ForAll(mount => Widget.Owns(row.Identity, mount.Ticket))
+            && Widget._presented.Value.Exists(static view => view.Accepted.IsSome);
+
+        internal Seq<Key> Locked {
+            get {
+                Seq<Instance<TState>> current = Rows;
+                bool available = !current.IsEmpty && current.ForAll(Ready);
+                return Widget._links.Choose(link => Conversions.Present(!available
+                    || current.Exists(row => !row.Bindings.Find(link.Link.Key).Exists(Widget.Writable)), link.Link.Key)).Strict();
+            }
+        }
+    }
 
     private readonly ConditionalWeakTable<SolutionData, Lazy<Seq<Instance<TState>>>> _solved = [];
     private readonly Ref<Option<Presentation>> _presented = Ref(Option<Presentation>.None);
@@ -405,23 +417,6 @@ internal sealed class WidgetInstances<TState>(
     private KnobOrdinal Indexed(Coverage at, int position, int component) => new(display, position, at.TwigIndex, at.ItemIndex, component);
 
     // --- [EDITS]
-
-    private sealed record EditScope(WidgetInstances<TState> Widget, Option<(Instance<TState> Solve, uint Model, object Ticket)> Local = default) {
-        internal Seq<Instance<TState>> Rows => Local.Match(static mount => Seq(mount.Solve),
-            () => Widget._presented.Value.Map(view => Ordered(toSeq(view.Rows.Values).Map(static row => row.Solve))).IfNone([]));
-        internal bool Ready(Instance<TState> row) => Local.Match(mount => Widget.Interactive(row, mount.Model), () => Widget.Ready(row));
-        internal bool Owns(Instance<TState> row) => Ready(row) && Local.ForAll(mount => Widget.Owns(row.Identity, mount.Ticket))
-            && Widget._presented.Value.Exists(static view => view.Accepted.IsSome);
-
-        internal Seq<Key> Locked {
-            get {
-                Seq<Instance<TState>> current = Rows;
-                bool available = !current.IsEmpty && current.ForAll(Ready);
-                return Widget._links.Choose(link => Conversions.Present(!available
-                    || current.Exists(row => !row.Bindings.Find(link.Link.Key).Exists(Widget.Writable)), link.Link.Key)).Strict();
-            }
-        }
-    }
 
     private static StateSource<TState> Edits(Component owner, Seq<EditScope> scopes, Source<Unit> changed)
         => StateSource.Keyed(IO.lift(() => scopes.Bind(static scope => scope.Rows.Map(static row => new Target<TState>(row.Selection, row.State))).Strict()).OnMainThread,

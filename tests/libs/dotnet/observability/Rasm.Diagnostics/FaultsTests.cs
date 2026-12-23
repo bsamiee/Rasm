@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Rasm.Diagnostics.Tests;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 internal sealed record ValidationReason(string Message) : IFaultReason {
     public static readonly ValidationReason Positive = new("must be positive");
@@ -12,12 +12,9 @@ internal sealed record ValidationReason(string Message) : IFaultReason {
     public static readonly ValidationReason Missing = new("was not provided");
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class FaultsTests {
-
-    // --- [MESSAGES]
-
     [Fact]
     public void IndexedMeasurementsStayUnambiguousUnderACommaDecimalCulture() {
         CultureInfo previous = CultureInfo.CurrentCulture;
@@ -29,8 +26,6 @@ public sealed class FaultsTests {
             CultureInfo.CurrentCulture = previous;
         }
     }
-
-    // --- [VALIDATION]
 
     [Fact]
     public void MissingInputBypassesTheReaderWhileAnEmptyStringCanBeRejected() {
@@ -60,8 +55,6 @@ public sealed class FaultsTests {
         Fault<ValidationReason> failure = Assert.IsType<Fault<ValidationReason>>(Fault.Rejection(Fin.Fail<int>(errors), ValidationReason.Unreadable));
         Assert.Equal((Some(ValidationReason.Unreadable), Some(errors)), (failure.Reason, failure.Inner));
     }
-
-    // --- [COMBINATORS]
 
     [Fact]
     public void GuardEvaluatesItsSubjectOnlyWhenTheConditionFails() {

@@ -5,7 +5,7 @@ using MathNet.Numerics.Distributions;
 
 namespace Rasm.Geometry.Splines;
 
-// --- [OPERATIONS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class BernsteinBasis {
     private static void Fill(double t, Span<double> weights) {

@@ -6,13 +6,13 @@ using Rasm.Benchmarking;
 
 namespace Rasm.Geometry.Benchmarks.Splines;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public readonly record struct CageDegree(int U, int V, int W) {
     public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{U}x{V}x{W}");
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Bezier")]
 public class BezierVolumeBenchmarks {

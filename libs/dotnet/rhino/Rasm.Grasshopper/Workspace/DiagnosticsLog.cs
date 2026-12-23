@@ -8,7 +8,7 @@ using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.Grasshopper.Workspace;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class GrasshopperLogger(string categoryName) : ILogger {
     private readonly LoggerExternalScopeProvider _scopes = new();

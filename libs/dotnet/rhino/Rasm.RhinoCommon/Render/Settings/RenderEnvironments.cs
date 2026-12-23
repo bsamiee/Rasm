@@ -12,7 +12,7 @@ using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Settings;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record EnvironmentUse(RenderSettings.EnvironmentUsage Usage, Option<Guid> Content, bool Overrides) {
     public Option<BackgroundStyle> Style { get; init; }

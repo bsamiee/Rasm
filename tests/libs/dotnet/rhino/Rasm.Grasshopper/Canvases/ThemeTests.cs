@@ -20,8 +20,13 @@ using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Canvases;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class ThemeTests {
+
+    // --- [SKINS]
+
     [Fact]
     public Task TintChangesAnOrdinaryShadeWithoutRebindingStatusIconsTentativeColoursOrInheritedShades()
         => RhinoHost.RunAsync(IO.lift(static () => {
@@ -123,6 +128,21 @@ public sealed class ThemeTests {
         }).OnMainThread);
 
     [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public Task CanvasAppearanceCompositesDisabledShadeOverlayIntoGroundAndInk()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            using Shaping shaping = CanvasAppearance.Typography();
+            HostAppearance platform = new(
+                new Palette(new Unicolour(ColourSpace.Rgb, 0, 0, 0), new Unicolour(ColourSpace.Rgb, 1, 1, 1), new Unicolour(ColourSpace.Rgb, 0, 0, 1)),
+                TextFace.Empty, 12f, 20f, 0.25f, default, new QuantityFormat(CultureInfo.InvariantCulture), shaping);
+            HostAppearance normal = CanvasAppearance.Of(platform, Skin.DefaultDim, ShadeState.Normal);
+            HostAppearance disabled = CanvasAppearance.Of(platform, Skin.DefaultDim, new ShadeState(Disabled: true));
+            Assert.True(disabled.Palette.Ground.RelativeLuminance > normal.Palette.Ground.RelativeLuminance);
+        }).OnMainThread);
+
+    // --- [ICONS]
+
+    [Fact]
     public Task ComponentIconsSvgAndEmbeddedDistinguishMissingAndInvalidInputs()
         => RhinoHost.RunAsync(IO.lift(static () => {
             VectorIcon parsed = ComponentIcons.Svg("""<svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" fill="gh:Input" /></svg>""").ThrowIfFail();
@@ -171,17 +191,4 @@ public sealed class ThemeTests {
                 Assert.InRange(resolved.A, 0.49f, 0.51f);
             })
             select unit).Bracket().OnMainThread);
-
-    [Fact]
-    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public Task CanvasAppearanceCompositesDisabledShadeOverlayIntoGroundAndInk()
-        => RhinoHost.RunAsync(IO.lift(static () => {
-            using Shaping shaping = CanvasAppearance.Typography();
-            HostAppearance platform = new(
-                new Palette(new Unicolour(ColourSpace.Rgb, 0, 0, 0), new Unicolour(ColourSpace.Rgb, 1, 1, 1), new Unicolour(ColourSpace.Rgb, 0, 0, 1)),
-                TextFace.Empty, 12f, 20f, 0.25f, default, new QuantityFormat(CultureInfo.InvariantCulture), shaping);
-            HostAppearance normal = CanvasAppearance.Of(platform, Skin.DefaultDim, ShadeState.Normal);
-            HostAppearance disabled = CanvasAppearance.Of(platform, Skin.DefaultDim, new ShadeState(Disabled: true));
-            Assert.True(disabled.Palette.Ground.RelativeLuminance > normal.Palette.Ground.RelativeLuminance);
-        }).OnMainThread);
 }

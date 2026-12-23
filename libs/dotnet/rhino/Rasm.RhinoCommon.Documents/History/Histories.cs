@@ -13,7 +13,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.History;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record HistoryGraph(ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>> Graph, HashSet<Guid> Missing);
 
@@ -121,26 +121,10 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static unsafe class Histories {
-
-    // --- [STATE]
-
     private static readonly AsyncLocal<int> s_replayDepth = new();
     private static readonly Atom<(int Depth, bool Prior)> s_replayPause = Atom((Depth: 0, Prior: false));
     private static readonly Atom<(int Depth, (bool Recording, bool NextCommand) Prior)> s_recordingPause
         = Atom((Depth: 0, Prior: (Recording: false, NextCommand: false)));
-
-    public static bool IsReplaying => s_replayDepth.Value > 0;
-
-    internal static IO<T> Replaying<T>(IO<T> body)
-        => IO.liftVAsync(async environment => {
-            int prior = s_replayDepth.Value;
-            s_replayDepth.Value = prior + 1;
-            try {
-                return await body.RunAsync(environment).ConfigureAwait(false);
-            } finally {
-                s_replayDepth.Value = prior;
-            }
-        });
 
     // --- [SETTINGS]
 
@@ -214,7 +198,20 @@ public static unsafe class Histories {
             return Native.Value<byte>((action, id), _ => DocumentNative.rhino_history_breaks_report(doc.RuntimeSerialNumber, action, id));
         }).OnMainThread.Map(static _ => unit);
 
-    // --- [UPDATES]
+    // --- [REPLAY]
+
+    public static bool IsReplaying => s_replayDepth.Value > 0;
+
+    internal static IO<T> Replaying<T>(IO<T> body)
+        => IO.liftVAsync(async environment => {
+            int prior = s_replayDepth.Value;
+            s_replayDepth.Value = prior + 1;
+            try {
+                return await body.RunAsync(environment).ConfigureAwait(false);
+            } finally {
+                s_replayDepth.Value = prior;
+            }
+        });
 
     public static IO<T> PauseRecording<T>(RhinoDoc doc, IO<T> body)
         => IO.lift(static () => Native.Available).Bind(native => native

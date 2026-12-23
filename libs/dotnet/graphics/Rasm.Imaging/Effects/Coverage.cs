@@ -12,7 +12,7 @@ using Rasm.Skia.Editing.Values;
 
 namespace Rasm.Imaging.Effects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [DefaultProperty(nameof(Value))]
 public sealed record Varying<T>(T Value) where T : notnull {
@@ -32,7 +32,7 @@ public sealed record Varying<T>(T Value) where T : notnull {
 
 public sealed record Coverage(params Seq<CoverageLayer> Layers) {
 
-    // --- [NAMED]
+    // --- [CATALOG]
 
     public static Coverage Whole { get; } = new();
 

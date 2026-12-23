@@ -5,6 +5,8 @@ using Xunit.v3;
 
 namespace Rasm.Testing;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record Fixture<T>(T Value, Func<TestResult, IO<Unit>> Settle);
 
 public sealed class Fixtures : INotifyTestLifecycleAsync {

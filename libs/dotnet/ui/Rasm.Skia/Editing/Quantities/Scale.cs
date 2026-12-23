@@ -6,7 +6,7 @@ using UnitsNet.Units;
 
 namespace Rasm.Skia.Editing.Quantities;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct Limit(double At, Option<Error> Refusal = default) {
     public static Limit Of<TReason>(double at, TReason reason) where TReason : IFaultReason => new(at, Fault.Of(reason, subject: null));
@@ -288,6 +288,16 @@ public sealed record Scale(Notation Notation) {
 }
 
 public closed record ScaleCurve {
+    public sealed record Linear : ScaleCurve;
+
+    public sealed record Log(double Base = 10d) : ScaleCurve;
+
+    public sealed record SymmetricLog(double Threshold) : ScaleCurve;
+
+    public sealed record Power(double Exponent) : ScaleCurve;
+
+    public sealed record Periodic(double Period) : ScaleCurve;
+
     public double Warped(double value)
         => this switch {
             Linear or Periodic => value,
@@ -305,16 +315,6 @@ public closed record ScaleCurve {
             Power { Exponent: > 0d and < double.PositiveInfinity and var exponent } => double.CopySign(double.Pow(double.Abs(warped), 1d / exponent), warped),
             Log or SymmetricLog or Power => double.NaN,
         };
-
-    public sealed record Linear : ScaleCurve;
-
-    public sealed record Log(double Base = 10d) : ScaleCurve;
-
-    public sealed record SymmetricLog(double Threshold) : ScaleCurve;
-
-    public sealed record Power(double Exponent) : ScaleCurve;
-
-    public sealed record Periodic(double Period) : ScaleCurve;
 }
 
 [SmartEnum]

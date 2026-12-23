@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.EffectExecution;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class EarlyRunTests : CSharpRuleTest<CancellationRule> {
     [Fact]
     public Task OnlyRunsInsideEffectsNeedTheOuterEnvironment()

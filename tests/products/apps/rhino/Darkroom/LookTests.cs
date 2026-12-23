@@ -12,6 +12,8 @@ using Xunit;
 
 namespace Darkroom.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Collection<Studio>]
 public sealed class LookTests(Fixtures fixtures) {
     [Fact]

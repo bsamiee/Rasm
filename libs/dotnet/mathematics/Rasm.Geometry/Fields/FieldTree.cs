@@ -1,6 +1,6 @@
 namespace Rasm.Geometry.Fields;
 
-// --- [SERVICES] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record FieldTree(Bounds Extent, double Steepness) {
     private sealed record Leaf(ScalarField Field, Bounds Box) : FieldTree(Box, Field.Steepness);

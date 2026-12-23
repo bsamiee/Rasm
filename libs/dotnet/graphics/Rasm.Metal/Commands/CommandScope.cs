@@ -15,10 +15,9 @@ using TinyEXR;
 
 namespace Rasm.Metal.Commands;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class CommandScope {
-
     private readonly Option<FrameTextures> _frame;
     private readonly PassGraph _graph;
     private readonly string _operation;
@@ -30,6 +29,10 @@ internal sealed class CommandScope {
     private readonly Dictionary<UInt128, MPSImage> _encoded = [];
     private Seq<(MPSTemporaryImage Image, nuint Count)> _pinned;
     private List<MPSImage> _images = [];
+
+    internal PassEncoder Encoder { get; }
+
+    internal CommandStream Stream { get; }
 
     internal CommandScope(
         PassEncoder encoder, CommandStream buffer, Option<FrameTextures> frame, PassGraph graph, string operation, int stages, Activity? span, Option<IProgress<double>> progress) {
@@ -43,10 +46,6 @@ internal sealed class CommandScope {
         _span = span;
         _signal = progress.IsSome ? encoder.Device.CreateSharedEvent() : null;
     }
-
-    internal PassEncoder Encoder { get; }
-
-    internal CommandStream Stream { get; }
 
     // --- [IMAGES]
 
@@ -98,40 +97,6 @@ internal sealed class CommandScope {
         });
         return unit;
     }
-
-    internal IO<Unit> Dispatch<T>(T values, MPSImage destination, Seq<MPSImage> inputs, long workUnits = 1L) where T : unmanaged
-        => Dispatch(KernelPrograms.Kernel(values, workUnits), destination, inputs);
-
-    internal IO<Unit> Dispatch(string entry, MPSImage destination, Seq<MPSImage> inputs, long workUnits = 1L)
-        => Dispatch(new KernelDispatch(typeof(CommandScope).Assembly, entry, Parameters.NoArguments) { WorkUnits = workUnits }, destination, inputs);
-
-    internal IO<Unit> Dispatch(
-        KernelDispatch dispatch, MPSImage destination, Seq<MPSImage> inputs, Option<IMTLBuffer> inputBuffer = default, Option<PixelExtent> codedExtent = default,
-        ReadOnlyMemory<float> inlineWeights = default, Seq<MPSImage> additionalDestinations = default)
-        => Dispatched(IO.lift(() => Encoder.Pipelines.Kernel(dispatch.Library, dispatch.Function)),
-            dispatch, destination, inputs, codedExtent, inputBuffer, inlineWeights, additionalDestinations);
-
-    internal IO<Unit> Encode<T>(MPSImageEdgeMode edge, Func<IMTLDevice, T> create, MPSImage source, MPSImage destination) where T : MPSUnaryImageKernel
-        => Encode(edge, unit, (device, _) => create(device), source, destination);
-
-    internal IO<Unit> Encode<T, TParameters>(
-        MPSImageEdgeMode edge, TParameters parameters, Func<IMTLDevice, TParameters, T> create, MPSImage source, MPSImage destination, PixelExtent? window = null)
-        where T : MPSUnaryImageKernel where TParameters : notnull {
-        long taps = window is null ? 1L : (long)window.Width * window.Height;
-        return Tiled(destination, taps).Map(regions => Encoder.MpsKernels.Encode(Stream.Settled(), edge, parameters, create, source, destination, regions, taps));
-    }
-
-    internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, long taps = 1L)
-        => Tiled(destination, taps).Map(regions => MpsKernelCache.Encoded(kernel, Stream.Settled(), source, destination, regions, taps));
-
-    internal IO<Unit> Copy(MPSImage source, MPSImage destination, PixelExtent extent) => Copy(destination, [(source, new Rectangle(0, 0, extent.Width, extent.Height), Point.Empty)]);
-
-    internal IO<Unit> Copy(MPSImage destination, Seq<(MPSImage Source, Rectangle Region, Point Place)> parts)
-        => Stream.Blit(blit => parts.Iter(part => blit.CopyFromTexture(
-            part.Source.Texture, 0, 0, new MTLOrigin(part.Region.X, part.Region.Y, 0), new MTLSize(part.Region.Width, part.Region.Height, 1),
-            destination.Texture, 0, 0, new MTLOrigin(part.Place.X, part.Place.Y, 0))));
-
-    private static IO<Seq<MTLRegion>> Tiled(MPSImage destination, long taps) => IO.lift(CommandStream.Regions(destination.Width, destination.Height, taps, new MTLSize(1, 1, 1)));
 
     // --- [NODES]
 
@@ -265,6 +230,40 @@ internal sealed class CommandScope {
         };
 
     // --- [ENCODING]
+
+    internal IO<Unit> Dispatch<T>(T values, MPSImage destination, Seq<MPSImage> inputs, long workUnits = 1L) where T : unmanaged
+        => Dispatch(KernelPrograms.Kernel(values, workUnits), destination, inputs);
+
+    internal IO<Unit> Dispatch(string entry, MPSImage destination, Seq<MPSImage> inputs, long workUnits = 1L)
+        => Dispatch(new KernelDispatch(typeof(CommandScope).Assembly, entry, Parameters.NoArguments) { WorkUnits = workUnits }, destination, inputs);
+
+    internal IO<Unit> Dispatch(
+        KernelDispatch dispatch, MPSImage destination, Seq<MPSImage> inputs, Option<IMTLBuffer> inputBuffer = default, Option<PixelExtent> codedExtent = default,
+        ReadOnlyMemory<float> inlineWeights = default, Seq<MPSImage> additionalDestinations = default)
+        => Dispatched(IO.lift(() => Encoder.Pipelines.Kernel(dispatch.Library, dispatch.Function)),
+            dispatch, destination, inputs, codedExtent, inputBuffer, inlineWeights, additionalDestinations);
+
+    internal IO<Unit> Encode<T>(MPSImageEdgeMode edge, Func<IMTLDevice, T> create, MPSImage source, MPSImage destination) where T : MPSUnaryImageKernel
+        => Encode(edge, unit, (device, _) => create(device), source, destination);
+
+    internal IO<Unit> Encode<T, TParameters>(
+        MPSImageEdgeMode edge, TParameters parameters, Func<IMTLDevice, TParameters, T> create, MPSImage source, MPSImage destination, PixelExtent? window = null)
+        where T : MPSUnaryImageKernel where TParameters : notnull {
+        long taps = window is null ? 1L : (long)window.Width * window.Height;
+        return Tiled(destination, taps).Map(regions => Encoder.MpsKernels.Encode(Stream.Settled(), edge, parameters, create, source, destination, regions, taps));
+    }
+
+    internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, long taps = 1L)
+        => Tiled(destination, taps).Map(regions => MpsKernelCache.Encoded(kernel, Stream.Settled(), source, destination, regions, taps));
+
+    internal IO<Unit> Copy(MPSImage source, MPSImage destination, PixelExtent extent) => Copy(destination, [(source, new Rectangle(0, 0, extent.Width, extent.Height), Point.Empty)]);
+
+    internal IO<Unit> Copy(MPSImage destination, Seq<(MPSImage Source, Rectangle Region, Point Place)> parts)
+        => Stream.Blit(blit => parts.Iter(part => blit.CopyFromTexture(
+            part.Source.Texture, 0, 0, new MTLOrigin(part.Region.X, part.Region.Y, 0), new MTLSize(part.Region.Width, part.Region.Height, 1),
+            destination.Texture, 0, 0, new MTLOrigin(part.Place.X, part.Place.Y, 0))));
+
+    private static IO<Seq<MTLRegion>> Tiled(MPSImage destination, long taps) => IO.lift(CommandStream.Regions(destination.Width, destination.Height, taps, new MTLSize(1, 1, 1)));
 
     private IO<Unit> Stitched(Seq<KernelDispatch> steps, MPSImage source, MPSImage destination) {
         Seq<string> functions = steps.Map(static step => step.Function).Strict();

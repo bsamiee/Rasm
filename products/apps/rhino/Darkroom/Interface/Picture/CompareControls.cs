@@ -8,6 +8,8 @@ using Rhino.Render;
 
 namespace Darkroom.Interface.Picture;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class CompareControls {
     internal static Option<string> ChannelName(RenderChannel channel, CultureInfo culture)
         => channel switch {

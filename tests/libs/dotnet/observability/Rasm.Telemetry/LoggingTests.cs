@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Rasm.Telemetry.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed partial class LoggingTests(Fixtures fixtures) {
 

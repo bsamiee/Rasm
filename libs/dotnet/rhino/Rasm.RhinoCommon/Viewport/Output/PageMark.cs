@@ -10,7 +10,7 @@ using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Viewport.Output;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PageText(Seq<FieldRun> Header, Seq<FieldRun> Footer);
 

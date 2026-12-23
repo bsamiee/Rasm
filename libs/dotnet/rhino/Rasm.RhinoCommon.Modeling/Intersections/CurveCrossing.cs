@@ -7,19 +7,19 @@ using Rhino.Geometry.Intersect;
 
 namespace Rasm.RhinoCommon.Modeling.Intersections;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union CurveEventOther(Interval, (Interval U, Interval V), int);
 
 public closed record CurveEvent {
+    public sealed record Touch(Point3d OnCurve, Point3d OnOther, double Parameter, Option<CurveEventOther> Other) : CurveEvent;
+    public sealed record Overlap((Point3d Start, Point3d End) OnCurve, (Point3d Start, Point3d End) OnOther, Interval Domain, Option<CurveEventOther> Other) : CurveEvent;
+
     public Point3d Point
         => this switch {
             Touch touch => touch.OnCurve,
             Overlap overlap => overlap.OnCurve.Start,
         };
-
-    public sealed record Touch(Point3d OnCurve, Point3d OnOther, double Parameter, Option<CurveEventOther> Other) : CurveEvent;
-    public sealed record Overlap((Point3d Start, Point3d End) OnCurve, (Point3d Start, Point3d End) OnOther, Interval Domain, Option<CurveEventOther> Other) : CurveEvent;
 }
 
 public sealed record CurveEvents(Seq<CurveEvent> Events) {
@@ -84,8 +84,6 @@ public closed record CurveCrossing {
     public sealed record WithBrep(Brep Brep) : CurveCrossing;
     public sealed record WithMesh(Mesh Mesh) : CurveCrossing;
 
-    // --- [RUN]
-
     public IO<CurveEvents> Run(Conditions conditions, Curve curve) {
         double tolerance = conditions.Tolerances.Absolute;
         double overlap = this is Overlapping held ? held.OverlapTolerance.IfNone(tolerance) : tolerance;
@@ -117,8 +115,6 @@ public closed record CurveCrossing {
             WithSelf or WithLine or WithPlane => [],
         };
 
-    // --- [EVENTS]
-
     private static IO<CurveEvents> Crossed(Func<(CurveIntersections? Events, int[]? Invalid, TextLog? Log)> host, Func<IntersectionEvent, Option<CurveEventOther>> other)
         => IO.lift(() => {
             (CurveIntersections? events, int[]? invalid, TextLog? log) = host();
@@ -146,8 +142,6 @@ public closed record CurveCrossing {
         return (new Interval(u, u), new Interval(v, v));
     }
 
-    // --- [SOLIDS]
-
     private static IO<CurveEvents> Solid(Curve curve, Func<(bool Accepted, Curve[]? Overlaps, Point3d[]? Points, double[]? Parameters)> host)
         => (from answer in Scopes.Captured(host, static result => result.Overlaps ?? [])
             from accepted in IO.lift(Fault.Unless(answer.Accepted, RhinoReason.Declined, curve.ObjectType))
@@ -164,8 +158,6 @@ public closed record CurveCrossing {
                     new CurveEvent.Overlap((start, end), (start, end), new Interval(a, b), None)).As();
             }).As())
             select new CurveEvents(touches + shared)).Bracket();
-
-    // --- [MESHES]
 
     private static IO<CurveEvents> Sorted(Tolerances tolerances, Curve curve, Mesh mesh)
         => (from polyline in curve is PolylineCurve supplied

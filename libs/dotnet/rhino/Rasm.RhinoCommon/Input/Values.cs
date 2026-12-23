@@ -19,7 +19,7 @@ using Rhino.Input.Custom;
 
 namespace Rasm.RhinoCommon.Input;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Entered<T>(T Value, bool GotDefault);
 

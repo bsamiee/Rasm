@@ -4,6 +4,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Input;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class PointsTests {
     [Fact]
     public Task APreviouslySampledFaceRejectsAnUnsetPointerAndAcceptsTheToleranceBoundary()

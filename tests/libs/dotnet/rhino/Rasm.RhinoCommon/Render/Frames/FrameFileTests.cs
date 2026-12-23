@@ -12,6 +12,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Render.Frames;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class FrameFileTests(Fixtures fixtures) {
     [Fact]
     public async Task ReopeningSeparateColorPlanesPreservesTransparencyOnlyWhenAlphaWasRequested() {

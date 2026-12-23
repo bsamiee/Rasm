@@ -5,7 +5,7 @@ using Rasm.Benchmarking;
 
 namespace Rasm.Drafting.Benchmarks;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Naming")]
 public class StandardNameBenchmarks {

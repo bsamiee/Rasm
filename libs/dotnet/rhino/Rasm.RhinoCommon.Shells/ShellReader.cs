@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis.CSharp;
 
 namespace Rasm.RhinoCommon.Shells;
 
-// --- [BINDINGS] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Binding(string Name, IMethodSymbol Method, bool Exposed, Location Site) {
     internal const string Skin = "Rhino.Runtime.Skin";
@@ -315,7 +315,7 @@ internal sealed class ShellReader(Compilation compilation, ShellOptions options,
     }
 }
 
-// --- [CONSTRAINTS] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Constraints {
     internal static ImmutableArray<IMethodSymbol> MostSpecific(Compilation compilation, INamedTypeSymbol type, IEnumerable<IMethodSymbol> operations) {

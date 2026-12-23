@@ -14,6 +14,8 @@ using Rhino.Input.Custom;
 
 namespace Rasm.RhinoCommon.Widgets.Interaction;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, StateSource<TState> Source) : Request<TState> where TState : notnull {
     public WidgetRequest(WidgetDefinition<TState> definition, TState initial) : this(definition, StateSource.Held(initial)) { }
 
@@ -95,4 +97,3 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
         })).IfNone(unitIO),
             Right: static _ => unitIO);
 }
-

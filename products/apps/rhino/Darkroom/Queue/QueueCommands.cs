@@ -20,6 +20,10 @@ namespace Darkroom.Queue;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class QueueCommands {
+    private sealed record Menu(QueuedRender Draft, RenderQueue Queue, Seq<QueuedRender> Retryable) {
+        public Option<RunAct> Act { get; init; }
+    }
+
     public static CommandDefinition Queue { get; } = new("DarkroomQueue", new CommandInput.Document(static run => Queued(run.Document)));
 
     public static CommandDefinition RenderJob { get; } = new("DarkroomRenderJob", new CommandInput.Document(QueueRun.Job));
@@ -138,10 +142,4 @@ internal static class QueueCommands {
     private static IO<Unit> Shown(RenderQueue queue)
         => IO.lift(() => queue.Entries.ToIterable().Iter((entry, index) => RhinoApp.WriteLine(DarkroomWords.Write(LocalText.Culture, "Views.Listed",
             ("index", index + 1), ("view", EntryTitle(entry)))))).OnMainThread;
-
-    // --- [MODELS]
-
-    private sealed record Menu(QueuedRender Draft, RenderQueue Queue, Seq<QueuedRender> Retryable) {
-        public Option<RunAct> Act { get; init; }
-    }
 }

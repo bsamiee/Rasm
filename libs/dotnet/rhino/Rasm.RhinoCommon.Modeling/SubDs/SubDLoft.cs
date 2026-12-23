@@ -9,13 +9,9 @@ using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.SubDs;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record SubDLoft : IOperation<Seq<Curve>, Shapes<SubD>> {
-    public bool Closed { get; init; }
-
-    public bool Corners { get; init; }
-
     public sealed record Sections([property: Range(1, int.MaxValue)] int Divisions) : SubDLoft {
         public bool Creases { get; init; }
     }
@@ -26,7 +22,9 @@ public closed record SubDLoft : IOperation<Seq<Curve>, Shapes<SubD>> {
 
     public sealed record OnRails(Curve First, Curve Second) : SubDLoft;
 
-    // --- [LOFTS]
+    public bool Closed { get; init; }
+
+    public bool Corners { get; init; }
 
     public IO<Shapes<SubD>> FromChains(Conditions conditions, Seq<SubDChain> sections)
         => sections.MapM(static chain => Scopes.Acquired(chain.Curve(forLoft: true)))

@@ -12,7 +12,7 @@ using Wacton.Unicolour;
 
 namespace Darkroom.Looks;
 
-// --- [STOCK] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 internal static class StandardLooks {
     public static Seq<Look.Stack> Stacks { get; } = [

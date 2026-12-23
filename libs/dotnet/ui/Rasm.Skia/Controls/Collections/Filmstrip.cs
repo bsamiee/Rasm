@@ -17,7 +17,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Controls.Collections;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record FrameComposition {
     public sealed record Filmstrip : FrameComposition;
@@ -41,8 +41,6 @@ public closed record FrameComposition {
 
 public sealed partial record CollectionView<T> where T : notnull {
     private static readonly Key s_cancel = new Key.Named(nameof(Act.Cancel));
-
-    // --- [FRAMES]
 
     private View Frames(Projection projection, Context context, Arrangement.Frames frames) {
         SolvedTheme theme = context.Theme;

@@ -109,8 +109,6 @@ internal static class ArchParts {
     private static ReadoutRun.Field Mortar(Bound<double> joint)
         => new(joint, Scale.Length.Notation) { Accelerator = Some('J') };
 
-    // --- [MATCHES]
-
     private static Func<ArchState, Landmark, Widget> Matches(Func<Arch, Arch, Widget> drawn) => (state, mark) => state.Other(mark).Map(other => drawn(state.Arch, other)).IfNone(Widget.Empty);
 
     private static WidgetPart Caught(Point3d from, Point3d to, double width, Option<DashPattern> dash = default)
@@ -224,6 +222,15 @@ internal static class ArchParts {
         return handle with { Middle = ScalarPoint.Polar(turning, radius, (Scalar)tilt + side * 30d / radius * new Scalar.PointAt(handle.Grip)) };
     }
 
+    private static Seq<Handle> Row(Bound<int> bays, Arch arch, WidgetState<ArchState> _) {
+        (Ray3d ray, double pitch) = ArchGuides.RowGuide(arch);
+        Option<Handle> row = arch.Row.Rail.IsNone ? Some(Handles.Along(bays, ray, pitch).Arrowed(new Plane(ray.Position, ray.Direction), 20d))
+            : ArchGuides.RowTracks(arch).Bays.Map(curve => Handles.Of(new Motion.Along(bays, curve) { FollowsTangent = true })
+                .Arrowed(new Plane(Point3d.Origin, Vector3d.XAxis), 20d));
+        return row.ToSeq().Map(static handle => (handle with { Appearance = new HandlePaint.Paint(GuideDrawing.Ink) })
+            .Gripped(static grip => grip with { Rank = 3, Style = grip.Style with { PickboxRadius = 15d, Reveal = WidgetReveal.Near(95d) } }));
+    }
+
     // --- [RING]
 
     private static Seq<Handle> Ring(Bound<double> ring, Arch arch, WidgetState<ArchState> state) {
@@ -278,7 +285,7 @@ internal static class ArchParts {
         };
     }
 
-    // --- [JOINTS]
+    // --- [STONES]
 
     private static readonly WidgetStyle s_lit = new() { Opacity = Some<Scalar>(0.45) };
 
@@ -302,8 +309,6 @@ internal static class ArchParts {
         (double inside, double outside) = section.EdgeLengths(stone);
         return Readout.Of($"Inside {Readout.Length(inside * arch.Length)}   Outside {Readout.Length(outside * arch.Length)}");
     }
-
-    // --- [STONES]
 
     private static Seq<Handle> KeySides(Bound<double> width, Bound<int> count, Arch arch, RingSection section)
         => width.Domain is Domain<double>.Measured measured ? section.Middle.ToSeq()
@@ -420,18 +425,7 @@ internal static class ArchParts {
         }
     }
 
-    // --- [ROW]
-
-    private static Seq<Handle> Row(Bound<int> bays, Arch arch, WidgetState<ArchState> _) {
-        (Ray3d ray, double pitch) = ArchGuides.RowGuide(arch);
-        Option<Handle> row = arch.Row.Rail.IsNone ? Some(Handles.Along(bays, ray, pitch).Arrowed(new Plane(ray.Position, ray.Direction), 20d))
-            : ArchGuides.RowTracks(arch).Bays.Map(curve => Handles.Of(new Motion.Along(bays, curve) { FollowsTangent = true })
-                .Arrowed(new Plane(Point3d.Origin, Vector3d.XAxis), 20d));
-        return row.ToSeq().Map(static handle => (handle with { Appearance = new HandlePaint.Paint(GuideDrawing.Ink) })
-            .Gripped(static grip => grip with { Rank = 3, Style = grip.Style with { PickboxRadius = 15d, Reveal = WidgetReveal.Near(95d) } }));
-    }
-
-    // --- [WIDGET]
+    // --- [HANDLES]
 
     internal static Handle<ArchState, double> Left { get; } = Jambed(static ring => ring.LeftJamb, static ring => ring.RightJamb, -1d);
     internal static Handle<ArchState, double> Right { get; } = Jambed(static ring => ring.RightJamb, static ring => ring.LeftJamb, 1d);

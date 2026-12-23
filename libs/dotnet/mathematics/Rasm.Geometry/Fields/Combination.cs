@@ -1,6 +1,6 @@
 namespace Rasm.Geometry.Fields;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class Combination {

@@ -9,6 +9,8 @@ using Rasm.Testing;
 
 namespace Rasm.Storage.Tests.Contracts;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 public static class Wire {
     public static async ValueTask<RemoteAddress> ServeAsync(Fixtures fixtures, StoreAddress address, IO<Instant> now, RemoteCatalog catalog) {
         Store target = await fixtures.OwnAsync(address.Open(now)).ConfigureAwait(false);

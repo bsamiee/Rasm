@@ -6,19 +6,14 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Analysis;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class CurvatureSubjectTests {
-
-    // --- [STATISTICS]
-
     [Fact]
     public async Task MeshesWithoutPrincipalCurvaturesCannotSupplyStatistics() {
         using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(-6, 3), new Interval(-1, 9), 2, 2);
         _ = await Expect.FailReasonAsync(CurvatureSubject.Statistics(CurvatureStyle.GaussianCurvature, mesh), RhinoReason.Missing);
     }
-
-    // --- [SAMPLING]
 
     [Fact]
     public Task SamplingLeavesTheTrimmedStationEmptyAndKeepsTheNextStationInPlace()

@@ -24,8 +24,6 @@ public enum NodeTree {
     Preserved,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 [SmartEnum]
 public sealed partial class MacroEntry {
     public static readonly MacroEntry Cancelling = new("! ");
@@ -36,6 +34,14 @@ public sealed partial class MacroEntry {
 }
 
 public closed record ScriptValue {
+    public sealed record Named(string Value) : ScriptValue;
+
+    public sealed record Quoted(string Value) : ScriptValue;
+
+    public sealed record Number(double Value) : ScriptValue;
+
+    public sealed record Case(Type Type) : ScriptValue;
+
     public static ScriptValue Off { get; } = new Named("No");
     public static ScriptValue On { get; } = new Named("Yes");
     public static Named Absent { get; } = new("None");
@@ -107,17 +113,17 @@ public closed record ScriptValue {
                 _ => Absent,
             };
     }
-
-    public sealed record Named(string Value) : ScriptValue;
-
-    public sealed record Quoted(string Value) : ScriptValue;
-
-    public sealed record Number(double Value) : ScriptValue;
-
-    public sealed record Case(Type Type) : ScriptValue;
 }
 
 public closed record MacroStep {
+    public sealed record Assign(string Option, ScriptValue Value) : MacroStep;
+
+    public sealed record Literal(ScriptValue Value) : MacroStep;
+
+    public sealed record Pause : MacroStep;
+
+    public sealed record Enter : MacroStep;
+
     public Fin<string> Text
         => this switch {
             Assign { Option: var option, Value: var value } => (ScriptValue.Token(option), value.Text)
@@ -141,14 +147,6 @@ public closed record MacroStep {
 
     public static Assign Absent<TState, T>(Property<TState, Option<T>> property) where TState : notnull where T : notnull
         => new(ScriptValue.OptionName(property), ScriptValue.Absent);
-
-    public sealed record Assign(string Option, ScriptValue Value) : MacroStep;
-
-    public sealed record Literal(ScriptValue Value) : MacroStep;
-
-    public sealed record Pause : MacroStep;
-
-    public sealed record Enter : MacroStep;
 }
 
 public sealed record Macro(string Command, Seq<MacroStep> Steps) {

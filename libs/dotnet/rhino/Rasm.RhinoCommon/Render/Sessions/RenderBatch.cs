@@ -13,7 +13,7 @@ using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Sessions;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record RenderMoment(Option<SequenceNumber> Number, Option<NodaTime.Duration> Time) {
     public Seq<Step<RenderSettings>> Settings { get; init; }
@@ -159,11 +159,11 @@ public closed record TakeFailure {
     public sealed record Stop : TakeFailure;
     public sealed record Skip : TakeFailure;
 
-    [Range(0, int.MaxValue)] public int Retries { get; init; }
-
     public sealed record Last : TakeFailure {
         public Last() => Retries = 1;
     }
+
+    [Range(0, int.MaxValue)] public int Retries { get; init; }
 }
 
 public sealed record RenderBatch(Seq<RenderTake> Takes) {
@@ -294,8 +294,6 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
            let next = Advanced(take, held, moment.Number, Some(timing), shot.Receipt.Map(static published => published.Manifest.Receipts).IfNone([]))
            from advanced in current.Checkpoint(next, () => report(new BatchEvent.Saved(index, moment, timing, shot.Files) { Receipt = shot.Receipt }))
            select advanced;
-
-    // --- [PUBLICATION]
 
     private IO<(Seq<FilePath> Files, Option<StagedShot> Receipt)> Published(FileOutput output, OutputAddress place, RenderMoment moment, Seq<StagedFile> files, TakeJournal current)
         => from held in current.Read

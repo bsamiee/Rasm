@@ -6,14 +6,14 @@ using Rasm.Skia.Typography;
 
 namespace Rasm.Skia.Benchmarks.Typography;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public enum ParagraphMode {
     Wrap = 0,
     Elide = 1,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory(nameof(Typography))]
 public class ParagraphBenchmarks : IDisposable {

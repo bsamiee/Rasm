@@ -15,8 +15,6 @@ namespace Rasm.RhinoCommon.Documents.Files;
 
 public enum ReadMode { Import, Insert, Reference, Open, New }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed record WriteTarget {
     public sealed record Copy(FilePath Path) : WriteTarget;
 
@@ -86,14 +84,9 @@ public closed record ConversionProgress(int Index, int Count, FileConversion Ite
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Exchange {
-
-    // --- [PATHS]
-
     extension(FilePath path) {
         internal IO<FilePath> Existing => IO.lift(() => Fault.Unless(File.Exists(path), RhinoReason.Missing, path).Map(_ => path));
     }
-
-    // --- [FORMATS]
 
     public static IO<Seq<FileTypeRow>> FileTypes(PlugInType direction)
         => IO.lift(() => toSeq(PlugIn.GetInstalledPlugIns().Keys)
@@ -102,8 +95,6 @@ public static class Exchange {
                 && (info.IsLoaded || (info.PlugInLoadTime is not PlugInLoadTime.Disabled && (!info.IsLoadProtected(out bool silent) || silent))))
             .Bind(FileTypeRow.Of)
             .Strict()).OnMainThread;
-
-    // --- [READS]
 
     public static IO<Seq<Guid>> Read(
         RhinoDoc doc,
@@ -141,8 +132,6 @@ public static class Exchange {
                     => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (doc.RuntimeSerialNumber, mode, scaleGeometry, useScaleGeometry, allowHeadlessUi, format))),
             }
             select Conversions.Rows(doc.Objects.AllObjectsSince(next > 0u ? next - 1u : 0u)).Map(static found => found.Id).Strict()).OnMainThread;
-
-    // --- [WRITES]
 
     public static IO<FileWritten> Write(DocumentSource source, WriteTarget target, WriteFormat format = default, Option<ObjectTarget> scope = default)
         => IO.lift(() => format.Lowered).Bind(lowered => (source, target, lowered.Writing, scope.IsNone) switch {
@@ -252,8 +241,6 @@ public static class Exchange {
                     : DocumentSave.Observed(doc, path, IO.lift(() => doc.WriteFile(path, options)), scope, Some(options))
                 select written).Bracket(),
         };
-
-    // --- [CONVERSIONS]
 
     public static IO<Seq<Fin<Seq<FileWritten>>>> Convert(Seq<FileConversion> items, Func<ConversionProgress, IO<Unit>> report, bool continueOnFailure = true)
         => items.FoldWhileM(

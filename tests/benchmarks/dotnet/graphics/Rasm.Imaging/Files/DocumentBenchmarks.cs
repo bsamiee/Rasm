@@ -9,12 +9,9 @@ using Rasm.Imaging.Quantization;
 
 namespace Rasm.Imaging.Benchmarks.Files;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 public class DocumentBenchmarks : CodecBenchmarks<ImageFile.Document, ImageFile.Document> {
-
-    // --- [INPUT]
-
     [Params(PictureSize.Proxy480, PictureSize.FullHd)]
     public PictureSize Size { get; init; }
 
@@ -42,8 +39,6 @@ public class DocumentBenchmarks : CodecBenchmarks<ImageFile.Document, ImageFile.
 
     [Benchmark]
     public override ImageFile.Document Read() => ImageFile.Document.Read(SavedPath).Run();
-
-    // --- [VERIFICATION]
 
     private protected override void Validate(ImageFile.Document image, ImageFile.Document decoded)
         => DigestValidator.Require(nameof(Read), decoded.Depth == image.Depth && Holds(image.Merged, decoded.Merged, image.Depth)

@@ -3,7 +3,7 @@ using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum WriteDisposition {
     NotStarted,

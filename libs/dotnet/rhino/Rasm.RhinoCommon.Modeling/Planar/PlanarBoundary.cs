@@ -9,7 +9,7 @@ using Rasm.RhinoCommon.Documents.Units;
 
 namespace Rasm.RhinoCommon.Modeling.Planar;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record ConcaveCriterion {
     public sealed record EdgeLength(double Maximum) : ConcaveCriterion;
@@ -28,9 +28,6 @@ public closed record ConcaveCriterion {
 }
 
 public closed record PlanarBoundary : IOperation<PlanarSubject, Shapes<Curve>> {
-
-    // --- [CASES]
-
     public sealed record Convex : PlanarBoundary;
 
     public sealed record Concave(ConcaveCriterion Criterion) : PlanarBoundary {
@@ -38,8 +35,6 @@ public closed record PlanarBoundary : IOperation<PlanarSubject, Shapes<Curve>> {
     }
 
     public sealed record Cells(Interval Width, Interval Height) : PlanarBoundary;
-
-    // --- [RUN]
 
     public IO<Shapes<Curve>> Run(Conditions conditions, PlanarSubject subject)
         => this switch {

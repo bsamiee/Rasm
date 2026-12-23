@@ -11,7 +11,7 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Settings;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ValueObject<string>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
@@ -44,9 +44,6 @@ public sealed partial class PackageSource {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class AppSettings {
-
-    // --- [SIGNALS]
-
     public static HostEvent<Unit> Changed { get; } =
         HostEvent.Of<EventHandler, EventArgs>(
             static handler => RhinoApp.AppSettingsChanged += handler, static handler => RhinoApp.AppSettingsChanged -= handler, static react => (_, args) => react(args))
@@ -111,7 +108,7 @@ public static class AppSettings {
             IO.lift(() => Conversions.Present(read()).Traverse(static text => TPath.From(text)).As()),
             path => IO.lift(() => write(Conversions.Unset(path.Map(static held => held.To())))));
 
-    // --- [MODEL_AIDS]
+    // --- [MODELING_AIDS]
 
     public static Preference<bool> DragStartsWindowSelection { get; } =
         Setting(static () => ModelAidSettings.DragStartsWindowSelection, static drag => ModelAidSettings.DragStartsWindowSelection = drag);
@@ -142,7 +139,7 @@ public static class AppSettings {
                 s_shift.Swap(Quantities.As(steps.Shift, unitSystem))).Map(unit)));
     }
 
-    // --- [HOSTS]
+    // --- [STORES]
 
     internal static Preference<T> Setting<T>(Func<T> read, Action<T> write) where T : notnull => Of(IO.lift(read), value => IO.lift(() => write(value)));
 

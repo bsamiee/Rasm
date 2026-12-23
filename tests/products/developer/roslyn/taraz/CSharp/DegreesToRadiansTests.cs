@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class DegreesToRadiansTests : CSharpRuleTest<TemplateRule> {
     [Fact]
     public Task ConvertingAComputedAngleKeepsItsPrecisionAndEvaluatesItOnce()

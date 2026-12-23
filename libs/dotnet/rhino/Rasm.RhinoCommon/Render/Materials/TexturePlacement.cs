@@ -9,7 +9,7 @@ using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Materials;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PlacementParts(Vector3d Position, Vector3d Scale, Vector3d Rotation, Vector3d Offset, Vector3d Repeat, Vector3d Turn);
 

@@ -4,10 +4,14 @@ using UnitsNet;
 
 namespace Rasm.Drafting.Linework;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class LineWidth : IComparable<LineWidth> {
+    private static class StepIndex {
+        internal static readonly FrozenDictionary<LineWidth, int> s_map = Items.Index().ToFrozenDictionary(static row => row.Item, static row => row.Index);
+    }
+
     public static readonly LineWidth Width013 = new(UnitsNet.Length.FromMillimeters(0.13m));
     public static readonly LineWidth Width018 = new(UnitsNet.Length.FromMillimeters(0.18m));
     public static readonly LineWidth Width025 = new(UnitsNet.Length.FromMillimeters(0.25m));
@@ -25,10 +29,6 @@ public sealed partial class LineWidth : IComparable<LineWidth> {
     public Option<LineWidth> Shift(int steps) => StepIndex.s_map[this] + steps is >= 0 and var index && index < Items.Count ? Items[index] : None;
 
     internal LineWidth At(int steps) => Items[StepIndex.s_map[this] + steps];
-
-    private static class StepIndex {
-        internal static readonly FrozenDictionary<LineWidth, int> s_map = Items.Index().ToFrozenDictionary(static row => row.Item, static row => row.Index);
-    }
 
     internal static QuantityValue Ratio(UnitsNet.Length left, UnitsNet.Length right) => UnitMath.Max(left, right) / UnitMath.Min(left, right);
 

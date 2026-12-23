@@ -14,14 +14,11 @@ using SkiaSharp;
 
 namespace Rasm.Eto.Input;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
 [Register]
 internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
-
-    // --- [STATE]
-
     private static readonly HashMap<string, (ConsoleKey Key, KeyModifiers Modifiers)> s_navigation =
         toHashMap(Seq<(ConsoleKey Key, KeyModifiers Modifiers, Seq<string> Selectors)>(
             (ConsoleKey.LeftArrow, KeyModifiers.None, ["moveLeft", "moveBackward"]),

@@ -10,7 +10,7 @@ using SkiaSharp;
 
 namespace Rasm.Eto.Accessibility;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
 internal sealed class AppKitAccessibilityTree(NSView pane, Func<InputEvent, bool> send) {

@@ -14,6 +14,8 @@ using Rasm.Storage.Serialization;
 
 namespace Darkroom.Queue.Runs;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work, bool Alive, Option<QueueEstimate> Estimate, RenderFindings Findings,
     Seq<Guid> Planned) {
     public Option<HashSet<Guid>> Retrying { get; init; }
@@ -101,8 +103,6 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
                 .Exists(held => held.Take.Exists(take => take.Pending.IsNone && take.Frames.Count < held.Entry.Frames)),
             WorkStatus.Ready => false,
         });
-
-    // --- [ENTRIES]
 
     public Option<Progress> Of(Guid entry)
         => Takes.Find(entry).Map(held => held.Take.Match(

@@ -16,22 +16,15 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class MeshModifier {
-
-    // --- [KINDS]
-
     public static readonly MeshModifier Displacement = new(static modifiers => modifiers.Displacement is not null);
     public static readonly MeshModifier EdgeSoftening = new(static modifiers => modifiers.EdgeSoftening is not null);
     public static readonly MeshModifier Thickening = new(static modifiers => modifiers.Thickening is not null);
     public static readonly MeshModifier CurvePiping = new(static modifiers => modifiers.CurvePiping is not null);
     public static readonly MeshModifier ShutLining = new(static modifiers => modifiers.ShutLining is not null);
 
-    // --- [PRESENCE]
-
     [UseDelegateFromConstructor]
     public partial bool IsAttached(File3dmMeshModifiers modifiers);
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 public closed record DecalEdit {
     public sealed record Add(DecalCreateParams Value) : DecalEdit;
@@ -193,6 +186,20 @@ public static unsafe class AttributeSteps {
             Holds = Some<Func<ObjectAttributes, bool>>(row => row.CastsShadows == casts && row.ReceivesShadows == receives),
         };
 
+    public static Step<ObjectAttributes> Material(MaterialRefCreateParams material)
+        => Step.Write<ObjectAttributes>(staged => IO.lift(() => Fault.Unless(material.PlugInId != Guid.Empty, RhinoReason.Invalid, material.PlugInId))
+            >> use(Calls.Of(() => staged.MaterialRefs.Create(material)))
+            .Bind(created => IO.lift(() => staged.MaterialRefs.Add(material.PlugInId, created)))
+            .Bracket());
+
+    public static Step<ObjectAttributes> RemoveMaterial(Guid plugIn)
+        => Step.Of<ObjectAttributes>(staged => staged.MaterialRefs.Remove(plugIn)) with {
+            Holds = Some<Func<ObjectAttributes, bool>>(staged => !staged.MaterialRefs.ContainsKey(plugIn)),
+        };
+
+    public static Step<ObjectAttributes> Decals(DecalEdit edit)
+        => Step.Write<ObjectAttributes>(staged => Attributes.EditDecal(staged, edit).Map(unit));
+
     // --- [IDENTITY]
 
     public static Step<ObjectAttributes> Layer(RhinoDoc doc, ComponentRef<Layer> layer)
@@ -273,6 +280,9 @@ public static unsafe class AttributeSteps {
         };
     }
 
+    public static Step<ObjectAttributes> Text(HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
+        => UserText.Staged<ObjectAttributes>(edits, static attributes => attributes);
+
     // --- [VIEWPORT_OVERRIDES]
 
     public static Step<ObjectAttributes> DisplayMode(Option<Guid> mode, Option<Guid> viewport = default) {
@@ -322,23 +332,6 @@ public static unsafe class AttributeSteps {
 
     public static Step<ObjectAttributes> ActiveIn(Seq<Guid> viewports, bool active)
         => Step.Of<ObjectAttributes>(staged => staged.SetActiveInViewportOverrides([.. viewports.Distinct()], active));
-
-    public static Step<ObjectAttributes> Text(HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
-        => UserText.Staged<ObjectAttributes>(edits, static attributes => attributes);
-
-    public static Step<ObjectAttributes> Material(MaterialRefCreateParams material)
-        => Step.Write<ObjectAttributes>(staged => IO.lift(() => Fault.Unless(material.PlugInId != Guid.Empty, RhinoReason.Invalid, material.PlugInId))
-            >> use(Calls.Of(() => staged.MaterialRefs.Create(material)))
-            .Bind(created => IO.lift(() => staged.MaterialRefs.Add(material.PlugInId, created)))
-            .Bracket());
-
-    public static Step<ObjectAttributes> RemoveMaterial(Guid plugIn)
-        => Step.Of<ObjectAttributes>(staged => staged.MaterialRefs.Remove(plugIn)) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(staged => !staged.MaterialRefs.ContainsKey(plugIn)),
-        };
-
-    public static Step<ObjectAttributes> Decals(DecalEdit edit)
-        => Step.Write<ObjectAttributes>(staged => Attributes.EditDecal(staged, edit).Map(unit));
 
     // --- [FACTS]
 

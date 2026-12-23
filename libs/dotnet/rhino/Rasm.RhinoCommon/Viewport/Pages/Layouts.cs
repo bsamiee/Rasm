@@ -18,7 +18,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Viewport.Pages;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ValidationError<Fault<RhinoReason>>]
 [ValueObject<string>(EqualityComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads, ComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads)]

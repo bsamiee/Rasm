@@ -7,7 +7,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Storage.Files;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class StageLock(FilePath path, FileStream stream, bool unlink) : IDisposable {
     private int _disposed;

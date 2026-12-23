@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.UI.Notices;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class NoticeTests {
     [Fact]

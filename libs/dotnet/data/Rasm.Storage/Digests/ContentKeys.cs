@@ -7,6 +7,8 @@ using CommunityToolkit.HighPerformance.Buffers;
 
 namespace Rasm.Storage.Digests;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public static class ContentKeys {
     public static UInt128 Of(string scope, Func<XxHash128, XxHash128> fields) => fields(new XxHash128().Text(scope)).GetCurrentHashAsUInt128();
 

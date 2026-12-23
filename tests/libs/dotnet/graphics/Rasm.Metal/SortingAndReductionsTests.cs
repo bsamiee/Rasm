@@ -10,6 +10,8 @@ using Xunit;
 
 namespace Rasm.Metal.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class SortingAndReductionsTests {
     public static TheoryData<SortDirection, float[]> SpanOrder { get; } = new() {
         { SortDirection.Down, [0.9f, 0.3f, 0.6f, 0.1f, 0.2f, 0.5f] },

@@ -7,7 +7,7 @@ using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.Booleans;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record RegionShapes(params Seq<Curve> Values) : Shapes<Curve>(Values) {
     public Seq<(Seq<int> Boundary, Seq<int> Points)> Regions { get; init; }

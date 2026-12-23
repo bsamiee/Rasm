@@ -6,6 +6,8 @@ using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 [ValueObject<string>(SkipIComparable = true)]
 [ValidationError<Fault<StorageReason>>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]

@@ -24,7 +24,7 @@ using Rhino.Render.PostEffects;
 
 namespace Rasm.RhinoCommon.Render.Effects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public record EffectDefinition<TState>(TState Default) where TState : notnull {
     [SupportedOSPlatform("macos")]
@@ -76,6 +76,17 @@ public sealed record PipelinePosition(PostEffectType Stage) {
     public Option<Transfer> Pending { get; init; }
     public bool Forms { get; init; } = true;
 
+    public static Fin<PipelinePosition> Of(PostEffectType stage, Guid effect, Seq<Guid> order, Option<float> gamma, Option<Guid> toneMapper) {
+        int at = order.AsSpan().IndexOf(PostEffectUuids.Gamma);
+        bool applied = at >= 0 && order.AsSpan().IndexOf(effect) > at;
+        return gamma.Filter(_ => at >= 0).Traverse(static exponent => Transfer.Gamma.Of(exponent).Map<Transfer>(static value => value)).As()
+            .Map(encoding => new PipelinePosition(stage) {
+                Applied = encoding.Filter(_ => applied),
+                Pending = encoding.Filter(_ => !applied),
+                Forms = stage is not PostEffectType.Early || toneMapper.Exists(id => id == PostEffectUuids.ToneMapper_Clamp && order.AsSpan().Contains(id)),
+            });
+    }
+
     // --- [STAGES]
 
     public EffectStage From => Stage is PostEffectType.Late ? EffectStage.Display : EffectStage.SceneLight;
@@ -98,19 +109,6 @@ public sealed record PipelinePosition(PostEffectType Stage) {
             Some: applied => graph.Root.Converted(graph.Context.Encoding, graph.Context.Encoding with { Transfer = applied }),
             None: () => Pending.Filter(_ => graph.Context.Signal is not Transfer.Linear)
                 .Fold(graph.Root, static PixelPass (root, gamma) => new PixelPass.Point(root, gamma.Decode)));
-
-    // --- [READS]
-
-    public static Fin<PipelinePosition> Of(PostEffectType stage, Guid effect, Seq<Guid> order, Option<float> gamma, Option<Guid> toneMapper) {
-        int at = order.AsSpan().IndexOf(PostEffectUuids.Gamma);
-        bool applied = at >= 0 && order.AsSpan().IndexOf(effect) > at;
-        return gamma.Filter(_ => at >= 0).Traverse(static exponent => Transfer.Gamma.Of(exponent).Map<Transfer>(static value => value)).As()
-            .Map(encoding => new PipelinePosition(stage) {
-                Applied = encoding.Filter(_ => applied),
-                Pending = encoding.Filter(_ => !applied),
-                Forms = stage is not PostEffectType.Early || toneMapper.Exists(id => id == PostEffectUuids.ToneMapper_Clamp && order.AsSpan().Contains(id)),
-            });
-    }
 }
 
 public sealed record StackDefinition : EffectDefinition<EffectChain> {
@@ -136,8 +134,6 @@ public sealed record StackDefinition : EffectDefinition<EffectChain> {
         };
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
 public abstract class StackEffect<TSelf> : DefinedEffect<TSelf, EffectChain>, IDefined<EffectDefinition<EffectChain>>

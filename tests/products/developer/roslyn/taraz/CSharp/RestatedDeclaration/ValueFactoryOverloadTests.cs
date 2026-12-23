@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.RestatedDeclaration;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ValueFactoryOverloadTests : CSharpRuleTest<ValueFactoryOverloadRule> {
     [Fact]
     public Task ReportsAValueAndAFactoryOverloadOverTheSameMethodTypeParameter()

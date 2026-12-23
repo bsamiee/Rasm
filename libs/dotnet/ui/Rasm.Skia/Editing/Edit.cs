@@ -4,7 +4,7 @@ using Rasm.Skia.Editing.Quantities;
 
 namespace Rasm.Skia.Editing;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class EditPhase {

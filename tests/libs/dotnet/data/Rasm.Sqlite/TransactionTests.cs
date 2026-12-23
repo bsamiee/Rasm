@@ -12,6 +12,8 @@ using Xunit;
 
 namespace Rasm.Sqlite.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class TransactionTests(Fixtures fixtures) {
     private static readonly StoreCodec<int> s_number = new StoreCodec<int>.MsgPack();
     private static readonly DocumentSet<int> s_orders = new("orders", s_number);

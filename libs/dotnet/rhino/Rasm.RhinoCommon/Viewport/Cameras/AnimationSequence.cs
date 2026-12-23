@@ -12,7 +12,7 @@ using UnitsNet;
 
 namespace Rasm.RhinoCommon.Viewport.Cameras;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<string>]
 public sealed partial class AnimationQuality {

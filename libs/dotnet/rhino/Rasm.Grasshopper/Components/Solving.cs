@@ -26,8 +26,6 @@ internal interface IPinned {
     public object Read(Solving at);
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record Iteration<TInput>(TInput Input, Solving At) where TInput : notnull;
 
 public readonly union PortData<T>(Pear<T>, Twig<T>, Tree<T>) where T : notnull;
@@ -51,8 +49,6 @@ public sealed record Indexing(Seq<int> Values, IndexModifier Modifier) {
             .Traverse(row => Conversions.Within(row.Mapped, limit).Map(_ => row.Mapped).MapFail(_ => Fault.Of(RhinoReason.OutOfRange, (row.Value, Modifier, limit))))
             .As());
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed record IterationPreview(int Index, Action<DisplayBag, CancellationToken> Draw);
 
@@ -152,12 +148,15 @@ internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<
 }
 
 public sealed class Solving : IProgress<double> {
-
-    // --- [STATE]
-
     private readonly ComponentHost _host;
     private readonly ComponentRun _run;
     private readonly IterationWrites _writes;
+
+    public IDataAccess Access { get; }
+
+    internal EnvIO Environment { get; }
+
+    public Seq<Solving> Iterations { get; internal init; } = [];
 
     internal Solving(ComponentHost host, ComponentRun run, IDataAccess access, EnvIO environment, IterationWrites writes)
         => (_host, _run, Access, Environment, _writes) = (host, run, access, environment, writes);
@@ -172,10 +171,6 @@ public sealed class Solving : IProgress<double> {
 
     public CancellationToken Token => Environment.Token;
 
-    public IDataAccess Access { get; }
-
-    internal EnvIO Environment { get; }
-
     internal PortSet Ports => _host.Ports;
 
     internal Option<Widgets.PoseFrame> Frame => _run.Frame;
@@ -184,43 +179,9 @@ public sealed class Solving : IProgress<double> {
 
     public Option<NodaTime.Duration> Playback => Animation.Map(static frame => frame.Time);
 
-    public Seq<Solving> Iterations { get; internal init; } = [];
-
     internal HashMap<string, Widgets.WidgetInstances> Widgets => _host.Widgets;
 
     internal ParameterLayout Layout => _run.Layout;
-
-    internal Unit Write(Action write) => _writes.Add(write);
-
-    internal Unit Written(int index, ITree tree)
-        => Write(Count switch {
-            1 => () => {
-                Access.SetTree(index, tree);
-                _ = _run.Kept(index, tree.Paths);
-            },
-            _ => () => Access.SetTree(index, tree),
-        });
-
-    internal Unit Publish<T>(Widgets.WidgetInstances<T> source, Widgets.Instance<T> row) where T : notnull => Write(() => _run.Stage(source, row));
-
-    internal Unit Preview(Action<DisplayBag, CancellationToken> draw) => Write(() => _run.Preview(new IterationPreview(Index, draw)));
-
-    internal Unit Finished(Func<Fin<Unit>> solve)
-        => Try.lift(solve).Run().Match(
-            Succ: _ => _run.Stage(Index, _writes.Results(accepted: true)),
-            Fail: error => Rejected(error));
-
-    internal Unit Rejected(Error error, MessageLevel absent = MessageLevel.Error)
-        => SolveNotice.Cancels(error) ? SolveNotice.Reported(Access, error, absent)
-            : _run.Stage(Index, _writes.Results(accepted: false).Add(() => SolveNotice.Reported(Access, error, absent)));
-
-    internal Option<T> Pinned<T>(Guid id) where T : notnull => Conversions.Present(Access.GetItem(id, out T value), value) || Pinned<T>(Owner, id);
-
-    internal static Option<T> Pinned<T>(Component owner, Guid id) where T : notnull {
-        owner.Pins.GetPin(id, out IParameter pin);
-        return Optional(pin as IParameter<T>).Bind(static parameter => toSeq(parameter.PersistentData.NonNullItems).Head)
-            || Optional(pin as IDefaultPin<T>).Map(static defaults => defaults.Fallback);
-    }
 
     // --- [PORTS]
 
@@ -247,7 +208,15 @@ public sealed class Solving : IProgress<double> {
 
     public IO<Unit> Draw(Action<DisplayBag, CancellationToken> draw) => IO.lift(() => Preview(draw));
 
-    // --- [READS]
+    internal Option<T> Pinned<T>(Guid id) where T : notnull => Conversions.Present(Access.GetItem(id, out T value), value) || Pinned<T>(Owner, id);
+
+    internal static Option<T> Pinned<T>(Component owner, Guid id) where T : notnull {
+        owner.Pins.GetPin(id, out IParameter pin);
+        return Optional(pin as IParameter<T>).Bind(static parameter => toSeq(parameter.PersistentData.NonNullItems).Head)
+            || Optional(pin as IDefaultPin<T>).Map(static defaults => defaults.Fallback);
+    }
+
+    // --- [READING]
 
     public bool Changed(LambdaExpression member)
         => Ports.Select(member, Side.Input)
@@ -295,6 +264,30 @@ public sealed class Solving : IProgress<double> {
             .Iter(Iterations.IsEmpty ? Access.SetProgress : _host.Owner.SetProgressPercentage);
 
     // --- [EFFECTS]
+
+    internal Unit Write(Action write) => _writes.Add(write);
+
+    internal Unit Written(int index, ITree tree)
+        => Write(Count switch {
+            1 => () => {
+                Access.SetTree(index, tree);
+                _ = _run.Kept(index, tree.Paths);
+            },
+            _ => () => Access.SetTree(index, tree),
+        });
+
+    internal Unit Publish<T>(Widgets.WidgetInstances<T> source, Widgets.Instance<T> row) where T : notnull => Write(() => _run.Stage(source, row));
+
+    internal Unit Preview(Action<DisplayBag, CancellationToken> draw) => Write(() => _run.Preview(new IterationPreview(Index, draw)));
+
+    internal Unit Finished(Func<Fin<Unit>> solve)
+        => Try.lift(solve).Run().Match(
+            Succ: _ => _run.Stage(Index, _writes.Results(accepted: true)),
+            Fail: error => Rejected(error));
+
+    internal Unit Rejected(Error error, MessageLevel absent = MessageLevel.Error)
+        => SolveNotice.Cancels(error) ? SolveNotice.Reported(Access, error, absent)
+            : _run.Stage(Index, _writes.Results(accepted: false).Add(() => SolveNotice.Reported(Access, error, absent)));
 
     public IO<Unit> Notify(params Seq<SolveNotice> notices)
         => IO.lift(() => _writes.Notify(() => notices.Iter(notice => notice.Sent(Access)),

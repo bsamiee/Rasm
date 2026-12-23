@@ -16,7 +16,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Viewport.Pages;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, TitleSource> Sources) {
 

@@ -3,6 +3,8 @@ using System.Runtime.InteropServices;
 
 namespace Rasm.RhinoCommon.Host;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static partial class RhinoProfile {
     internal const string SourceVariable = "HOST_APPLICATION_SUPPORT";
     private static readonly string[] s_licenseDirectories = ["License Manager", "keypairs"];

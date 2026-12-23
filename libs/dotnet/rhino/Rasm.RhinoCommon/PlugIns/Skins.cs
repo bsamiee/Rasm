@@ -33,7 +33,7 @@ using static Eto.Drawing.Point;
 
 namespace Rasm.RhinoCommon.PlugIns;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record SkinLoad {
     public sealed record Starting : SkinLoad;
@@ -86,12 +86,7 @@ public sealed record SkinDefinition {
     public Option<HelpTopic> Help { get; init; }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class SkinBody {
-
-    // --- [STATE]
-
     private readonly StateSource<SkinLoad> _load = StateSource.Held<SkinLoad>(new SkinLoad.Starting());
     private readonly Ref<Option<Owned<(Form Window, InterfaceControl Content)>>> _splash = Ref(Option<Owned<(Form Window, InterfaceControl Content)>>.None);
     private readonly Assembly _assembly;
@@ -185,7 +180,7 @@ public sealed class SkinBody {
 
     private static IO<Unit> Detached(Window window) => IO.lift(() => ignore(window.Content = null)).Ensuring(IO.lift(window.Dispose)).OnMainThread;
 
-    // --- [HELP]
+    // --- [DIALOGS]
 
     public void ShowHelp()
         => ignore(Run(_definition.Help.Match(
@@ -195,8 +190,6 @@ public sealed class SkinBody {
                          from styled in IO.lift(dialog.UseRhinoStyle)
                          from shown in IO.lift(() => dialog.ShowModal(RhinoEtoApp.MainWindow))
                          select unit).Bracket()).OnMainThread));
-
-    // --- [DOCUMENTS]
 
     public void ShowChooseTemplate()
         => ignore(Run(Chosen(_definition.ChooseTemplate.IfNone(() =>

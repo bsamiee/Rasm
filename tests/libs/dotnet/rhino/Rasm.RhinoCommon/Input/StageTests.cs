@@ -6,6 +6,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Input;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class StageTests {
     private sealed record StepPrompt(int State, int Turn) : Prompt<StageStep<int, int>>(nameof(StepPrompt)) {
         public override IO<StageStep<int, int>> Ask(RhinoDoc doc)

@@ -12,7 +12,7 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets.Drawing;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record ReadoutRun {
     public Scalar When { get; init; } = 1d;

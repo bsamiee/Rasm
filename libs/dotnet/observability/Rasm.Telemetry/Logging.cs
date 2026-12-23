@@ -38,8 +38,6 @@ public static class Logging {
         }
     }
 
-    // --- [RECORDS]
-
     public static JsonLayout JsonLines(Resource resource, Layout? body = null) => JsonLines(ResourceJson(resource), body);
 
     private static string ResourceJson(Resource resource)
@@ -82,8 +80,6 @@ public static class Logging {
         => new(key, Layout<string?>.FromMethod(entry => read(entry)
             ?? (entry.HasProperties && entry.Properties.TryGetValue(key, out object? value) && value is string text ? text
                 : NLog.ScopeContext.TryGetProperty(key, out object? scoped) && scoped is string detail ? detail : null)));
-
-    // --- [RELOAD]
 
     private static ConfigureOptions<LoggerFilterOptions> Reloaded(NLog.LogFactory factory, Seq<SettingRejection> startup, Func<LogSettings> read,
         string resource, Option<LogLevel> mirror, Action<LoggingConfiguration>? configure, Func<Layout>? body) {

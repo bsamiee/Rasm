@@ -14,13 +14,10 @@ using Rasm.Traversals;
 
 namespace Rasm.S3.Transfers;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobHeaders Headers, HashMap<DigestKind, ContentDigest> Digests,
     Option<Precondition> When, Option<string> Provenance = default, Option<string> Continuation = default) {
-
-    // --- [PARTS]
-
     internal const long MinimumPartSize = 5L << 20;
     private const long MaximumPartSize = 5L << 30;
     private const int MaximumParts = 10_000;
@@ -199,7 +196,7 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
                 && Digests.Values.All(digest => held.Digests.Find(digest.Kind) == Some(digest))).Map(project)),
             None: static () => IO.pure(Option<T>.None));
 
-    // --- [CONDITIONS]
+    // --- [OUTCOMES]
 
     internal IO<Revision> Sent()
         => Body is UploadBody.Stored { Source: var source } && !Store.Has(Single ? Copy : S3Conditions.CopyPartSource | Completion)

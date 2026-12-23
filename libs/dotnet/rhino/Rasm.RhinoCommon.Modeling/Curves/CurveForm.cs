@@ -9,7 +9,7 @@ using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record RectangleCorner {
     public sealed record Sharp : RectangleCorner;
@@ -20,9 +20,6 @@ public closed record RectangleCorner {
 }
 
 public closed record CurveForm : IOperation<Plane, Shapes<Curve>> {
-
-    // --- [CASES]
-
     public sealed record Circular(double Radius) : CurveForm;
 
     public sealed record Elliptic(double First, double Second) : CurveForm {
@@ -68,8 +65,6 @@ public closed record CurveForm : IOperation<Plane, Shapes<Curve>> {
     public sealed record Function(Func<double, Point3d> Point, Interval Domain) : CurveForm {
         public Seq<double> Breaks { get; init; }
     }
-
-    // --- [RUN]
 
     public IO<Shapes<Curve>> Run(Conditions conditions, Plane frame)
         => IO.lift(Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame)).Bind(_ => this switch {
@@ -129,8 +124,6 @@ public closed record CurveForm : IOperation<Plane, Shapes<Curve>> {
                 from traced in Traced(conditions, t => placed * point(t), domain.T0.Cons(breaks).Add(domain.T1))
                 select Seq<Curve>(traced),
         }).Map(static curves => new Shapes<Curve>(curves));
-
-    // --- [TRACING]
 
     internal static IO<NurbsCurve> Traced(Conditions conditions, Func<double, Point3d> point, Seq<double> joins)
         => new Morph.Function(at => point(at.X)).Prepare(conditions).Bind(trace =>

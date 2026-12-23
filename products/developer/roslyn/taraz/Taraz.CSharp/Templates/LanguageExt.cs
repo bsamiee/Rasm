@@ -5,6 +5,8 @@ using LanguageExt.Traits;
 
 namespace Taraz.Templates;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class LanguageExtTemplates {
     [Rule("TNET0816")]
     internal static Template[] WrappedAction() => [

@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Interop;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class PrivatePointerTests : CodeFixVerifier<PrivatePointerRule, RhinoCodeFix, CSharpCodeFixTest<PrivatePointerRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task LookingUpAFieldDoesNotReadItsValue()

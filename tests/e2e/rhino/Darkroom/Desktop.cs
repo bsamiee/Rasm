@@ -15,12 +15,9 @@ using Xunit;
 
 namespace Darkroom.Installed.Tests;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 internal sealed class Desktop : IDisposable {
-
-    // --- [PROFILE]
-
     private static readonly StoreCodec<JsonElement> s_record = (JsonTypeInfo<JsonElement>)JsonSerializerOptions.Default.GetTypeInfo(typeof(JsonElement));
     private static readonly string s_application = Configured("RhinoApplication");
     private static readonly Version s_sdkBuild = Version.Parse(Configured("RhinoSdkBuild"));
@@ -56,9 +53,13 @@ internal sealed class Desktop : IDisposable {
         }
     }
 
+    public void Dispose() => _scratch.Delete(recursive: true);
+
     public string Root => _scratch.FullName;
     public static string Workspace => Configured("RepositoryRoot");
     public static string FrameArtifacts => Configured(nameof(FrameArtifacts));
+
+    // --- [INSTALLATION]
 
     private static async Task<string[]> InstallAsync(string home, string support, DirectoryInfo source, Version hostBuild, CancellationToken cancellation) {
         string yak = Path.Combine(s_application, "Contents", "Resources", "bin", "yak");
@@ -96,8 +97,6 @@ internal sealed class Desktop : IDisposable {
         using FileStream file = File.OpenRead(path);
         return Convert.ToHexString(SHA256.HashData(file));
     }
-
-    public void Dispose() => _scratch.Delete(recursive: true);
 
     // --- [RUNS]
 

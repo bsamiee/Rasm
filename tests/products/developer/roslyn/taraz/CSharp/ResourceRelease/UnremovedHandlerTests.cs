@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.ResourceRelease;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class UnremovedHandlerTests : CSharpRuleTest<UnremovedHandlerRule> {
     [Fact]
     public Task ReplacingAFieldBeforeDisposalLeavesItsOriginalDelegateSubscribed()

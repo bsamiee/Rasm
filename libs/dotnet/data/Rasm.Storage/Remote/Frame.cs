@@ -28,10 +28,33 @@ internal enum WireFeatures {
     BlobScans = 1 << 8,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 [GenerateShape(InferClosedTypePolymorphism = true)]
 internal closed partial record Frame {
+    internal sealed record Hello(int Version, WireFeatures Features = WireFeatures.None, RemoteLimits? Receiving = null) : Frame;
+
+    internal sealed record Welcome(StoreCapabilities Capabilities, Seq<string> Types, WireFeatures Features = WireFeatures.None, RemoteLimits? Receiving = null) : Frame;
+
+    internal sealed record Run(Option<Scope> Scope, Seq<Command> Commands, RemoteLimits? Receiving = null) : Frame {
+        internal Fin<Seq<Command>> Validated(RemoteLimits limits)
+            => Fault.Unless(
+                    Commands.Count is > 0 && Commands.Count <= limits.MaxBatchCommands && (Scope.IsSome || Commands.Count is 1),
+                    StorageReason.Invalid,
+                    (Limit: nameof(RemoteLimits.MaxBatchCommands), Commands.Count, limits.MaxBatchCommands, Scope))
+                .Bind(_ => Commands.Traverse(command => command.Validate(limits)).As());
+    }
+
+    internal sealed record Ran(Seq<Reply> Values) : Frame;
+
+    internal sealed record Open(StreamRequest Stream, RemoteLimits? Receiving = null) : Frame;
+
+    internal sealed record Chunk(ReadOnlyMemory<byte> Bytes) : Frame;
+
+    internal sealed record Noticed(ChangeNotice Notice) : Frame;
+
+    internal sealed record Closed(Seq<Refusal> Refusals) : Frame;
+
+    internal sealed record UploadCommitted(long ByteCount) : Frame;
+
     internal const int Protocol = 6;
     internal const WireFeatures SupportedFeatures = WireFeatures.UploadTerminator | WireFeatures.ListDocumentValues
         | WireFeatures.RecordQueries | WireFeatures.WorkControls | WireFeatures.CacheControl | WireFeatures.DocumentBatchMatching
@@ -148,34 +171,7 @@ internal closed partial record Frame {
             Hello or Welcome or Run or Ran or Open or Noticed
                 => IO.fail<Next<long, Unit>>(Fault.Of(StorageReason.Unreadable, (Expected: typeof(Chunk), Frame: frame.GetType()))),
         })).As()).Flatten();
-
-    internal sealed record Hello(int Version, WireFeatures Features = WireFeatures.None, RemoteLimits? Receiving = null) : Frame;
-
-    internal sealed record Welcome(StoreCapabilities Capabilities, Seq<string> Types, WireFeatures Features = WireFeatures.None, RemoteLimits? Receiving = null) : Frame;
-
-    internal sealed record Run(Option<Scope> Scope, Seq<Command> Commands, RemoteLimits? Receiving = null) : Frame {
-        internal Fin<Seq<Command>> Validated(RemoteLimits limits)
-            => Fault.Unless(
-                    Commands.Count is > 0 && Commands.Count <= limits.MaxBatchCommands && (Scope.IsSome || Commands.Count is 1),
-                    StorageReason.Invalid,
-                    (Limit: nameof(RemoteLimits.MaxBatchCommands), Commands.Count, limits.MaxBatchCommands, Scope))
-                .Bind(_ => Commands.Traverse(command => command.Validate(limits)).As());
-    }
-
-    internal sealed record Ran(Seq<Reply> Values) : Frame;
-
-    internal sealed record Open(StreamRequest Stream, RemoteLimits? Receiving = null) : Frame;
-
-    internal sealed record Chunk(ReadOnlyMemory<byte> Bytes) : Frame;
-
-    internal sealed record Noticed(ChangeNotice Notice) : Frame;
-
-    internal sealed record Closed(Seq<Refusal> Refusals) : Frame;
-
-    internal sealed record UploadCommitted(long ByteCount) : Frame;
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class FrameBuffer(int byteLimit) : IBufferWriter<byte>, IDisposable {
     private readonly ArrayPoolBufferWriter<byte> _bytes = new();

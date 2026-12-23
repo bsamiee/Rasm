@@ -6,6 +6,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.RestatedDeclaration;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class DuplicateBodyTests : CSharpRuleTest<DuplicateBodyRule> {
     [Fact]
     public Task MatchesRenamedBindingsAndResolvedCalls()

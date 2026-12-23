@@ -19,7 +19,7 @@ using Wacton.Unicolour;
 
 namespace Darkroom.Interface;
 
-// --- [EDITOR] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ViewportStyleEditor {
     private static readonly Seq<(StyleFaceMode Value, string Label)> s_faces = [
@@ -641,8 +641,6 @@ internal static class ViewportStyleEditor {
                 BoxSizing = new BoxSizing(width, Sizing.Fill),
             };
     }
-
-    // --- [HEADER]
 
     private static View.Flex Header(DarkroomState room, ViewportComparison comparison, StyleVariation active,
         StyleEdits shown, StyleProfile profile, bool saved, Key scopeKey, Form<DarkroomState> form) {

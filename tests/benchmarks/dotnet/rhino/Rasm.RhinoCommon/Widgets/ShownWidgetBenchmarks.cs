@@ -16,7 +16,11 @@ using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Benchmarks.Widgets;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 internal sealed record ControlBay(double Span);
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Widgets", "Interface", "macOS")]
 [SupportedOSPlatform("macos")]

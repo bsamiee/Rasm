@@ -8,7 +8,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects;
 
-// --- [PASSES] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Enhancement : ProceduralField {
     public sealed record Guided(PixelPass Picture, PixelPass Guide, int Radius, int Downsample, float Epsilon, Vector3 Luminance) : Enhancement;
@@ -19,8 +19,6 @@ public closed record Enhancement : ProceduralField {
         PixelPass Picture, Either<int, (PixelPass Distances, float Density)> Estimate, Vector3 Air, float Strength,
         float MinimumTransmission, int RefinementRadius, float Epsilon) : Enhancement;
 }
-
-// --- [EFFECTS] -------------------------------------------------------------------------
 
 public sealed record GuidedFilter : IEffect<GuidedFilter>, IDomains<GuidedFilter> {
     public static GuidedFilter Default { get; } = new();

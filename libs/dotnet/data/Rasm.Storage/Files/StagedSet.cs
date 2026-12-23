@@ -6,6 +6,8 @@ using Rasm.Traversals;
 
 namespace Rasm.Storage.Files;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record StageEntry(string RelativeName, string StagedKey, string DestinationKey);
 
 public sealed record StagedItem(string RelativeName, string DestinationKey, BlobSource Source, Option<BlobHeaders> Headers = default) {
@@ -59,6 +61,8 @@ public sealed record StageManifest(Guid StageId, string StagePrefix, Seq<StageEn
     public Operation<Option<StageManifest>> Recover(Option<Precondition> condition = default)
         => StagedSet.Recover(StagePrefix, NodaTime.Duration.Zero, condition, Some(StageId)).Map(static manifests => manifests.Head);
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class StagedSet {
     public static Operation<StageManifest> Prepare(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries, Option<StagePointer> pointer = default)

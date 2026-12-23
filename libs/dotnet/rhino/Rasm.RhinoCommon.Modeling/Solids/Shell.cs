@@ -8,7 +8,7 @@ using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.Solids;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ShellShapes(params Seq<Brep> Values) : Shapes<Brep>(Values) {
     public Seq<Brep> Blends { get; init; }

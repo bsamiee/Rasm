@@ -7,6 +7,8 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.LanguageExt;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class EffectReleaseRule() : CompilationStartAnalyzer(
     Descriptors.TriedDispose, Descriptors.DroppedRelease, Descriptors.StagedRelease, Descriptors.SynchronousRelease, Descriptors.LeaseIdentity) {
@@ -141,15 +143,11 @@ public sealed class UnjoinedRaceRule() : CompilationStartAnalyzer(Descriptors.Un
         bool CopiesValue(IOperation read, IOperation race)
             => ContainingBody(read) == ContainingBody(race) && ExplicitParent(read) is IPropertyReferenceOperation { Type: var type } && (values.IsPlainData(type) || IsSame(type, tokenType));
 
-        // --- [EFFECTS]
-
         IOperation? AcquiredRead(IInvocationOperation race, CancellationToken token)
             => package.EnclosingScope(race) is { } scope && IsSame(scope.TargetMethod, package.Bracket)
                 ? race.Arguments.SelectMany(static argument => argument.Descendants()).FirstOrDefault(read => !IsSame(read.Type, fork) && !CopiesValue(read, race)
                     && package.AcquiringCall(read, token) is { } call && package.EnclosingScope(call) == scope)
                 : null;
-
-        // --- [TASKS]
 
         IOperation? StartedTask(IOperation branch, IInvocationOperation race, CancellationToken cancellation)
             => Variable(branch) is not ILocalSymbol { IsUsing: false } local ? branch

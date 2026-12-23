@@ -7,7 +7,7 @@ using UnitsNet;
 
 namespace Rasm.Imaging.Procedural;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct HashSeed(int Seed, uint Period, uint Stream) {
     public static HashSeed Of<TStream>(TStream stream, int seed, uint period = 0u) where TStream : struct, Enum
@@ -226,6 +226,10 @@ public sealed record FieldEnvelope(ShortSideLength Width, ShortSideLength Height
 }
 
 public sealed record NoiseSource(NoiseBasis Basis, ShortSideLength ScaleX, ShortSideLength ScaleY, float DriftX, float DriftY, float Evolution) {
+    public static NoiseSource Default { get; } = new(NoiseBasis.Perlin.Default, ShortSideLength.Create(1f), ShortSideLength.Create(1f), 0f, 0f, 0f);
+
+    internal bool Animated => this is not { DriftX: 0f, DriftY: 0f, Evolution: 0f };
+
     internal Fin<NoiseSource> Validated()
         => Fault.Unless(float.IsNormal(ScaleX) && float.IsNormal(ScaleY) && TensorPrimitives.IsFiniteAll([DriftX, DriftY, Evolution]), ImagingReason.Range, this).Map(_ => this);
 
@@ -235,8 +239,4 @@ public sealed record NoiseSource(NoiseBasis Basis, ShortSideLength ScaleX, Short
            from positive in Fault.Unless(float.IsNormal(width) && float.IsNormal(height), ImagingReason.Range, (width, height))
            from vertical in ShortSideLength.Validated(height)
            select current with { ScaleX = width, ScaleY = vertical };
-
-    internal bool Animated => this is not { DriftX: 0f, DriftY: 0f, Evolution: 0f };
-
-    public static NoiseSource Default { get; } = new(NoiseBasis.Perlin.Default, ShortSideLength.Create(1f), ShortSideLength.Create(1f), 0f, 0f, 0f);
 }

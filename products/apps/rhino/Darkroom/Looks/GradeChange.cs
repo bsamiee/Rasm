@@ -6,6 +6,8 @@ using Wacton.Unicolour;
 
 namespace Darkroom.Looks;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record GradeStep(Guid Effect, Key Setting, string Name, Func<EffectChain, float, Fin<EffectChain>> Apply,
     Func<EffectChain, Fin<EffectChain>> Reset, Func<EffectChain, Option<double>> Amount);
 

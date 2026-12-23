@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Rasm.Skia.Tests.Plotting;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class TopologyTests {
 

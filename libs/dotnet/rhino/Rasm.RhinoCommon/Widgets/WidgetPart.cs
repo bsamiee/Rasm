@@ -9,7 +9,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Widgets;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record PartFrame {
     public sealed record Model(Plane Plane) : PartFrame;
@@ -133,6 +133,8 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
 
     internal IO<Unit> Moved(ScalarScope scope, Point3d to, EditPhase phase, Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> feedback = default)
         => Dragged.Map(drag => drag.Moved(scope, Anchor(scope), to, phase, feedback: feedback)).IfNone(unitIO);
+
+    // --- [TARGETS]
 
     internal Option<Key> Keyed
         => (Input is PartInput.Press press ? press.Key : None) || (Input.Held || Step).Map(static bound => bound.Key);

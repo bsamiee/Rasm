@@ -12,7 +12,7 @@ using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Fields;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnull {
     public Option<ControlForm> Form { get; init; }
@@ -22,8 +22,6 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
     public Option<Seq<double>> Trend { get; init; }
     public Option<ColorMode> Coloring { get; init; } = ColorMode.Value;
     public Fraction Sweep { get; init; } = new(0.75f);
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         QuantityFormat format = Value.Formatted(context.Format);

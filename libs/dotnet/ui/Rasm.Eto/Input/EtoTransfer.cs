@@ -11,7 +11,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.Eto.Input;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class EtoTransfer {
 
@@ -62,7 +62,7 @@ public static class EtoTransfer {
         return entries.IsEmpty ? None : new Transfer.Files(entries);
     }
 
-    // --- [DRAG]
+    // --- [DRAGGING]
 
     public static async Task DragAsync(Control source, Transfer transfer, DragEffects effects, Image? image = null, PointF? imageOffset = null) {
         using DataObject data = new();

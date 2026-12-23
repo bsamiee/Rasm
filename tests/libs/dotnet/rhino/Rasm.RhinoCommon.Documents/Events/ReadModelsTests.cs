@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Events;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ReadModelsTests {
     [Fact]

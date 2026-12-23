@@ -7,12 +7,9 @@ using Rasm.Skia.Typography;
 
 namespace Rasm.Skia.Controls.SourceCode;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class TextFlow {
-
-    // --- [STATE]
-
     private static readonly FastConcurrentLru<Seq<string>, TextFlow> s_flows = new(capacity: 32);
 
     private readonly int[] _starts;
@@ -27,8 +24,6 @@ public sealed class TextFlow {
 
     public Seq<string> Parts { get; }
     public string Content { get; }
-
-    // --- [NAVIGATION]
 
     public Option<int> PartAt(int offset)
         => Parts.IsEmpty ? None : Some(_starts.AsSpan().BinarySearch(offset) switch { < 0 and var next => int.Max(0, ~next - 1), var exact => exact });
@@ -49,8 +44,6 @@ public sealed class TextFlow {
         int start = _starts[part];
         return find.Ranges(Parts[part], culture).Map(hit => (start + hit.Start.Value)..(start + hit.End.Value));
     }
-
-    // --- [DRAWING]
 
     internal View.Text Selectable(View.Text text, int part, Bound<TextSelection> selection)
         => string.Equals(text.Content, Parts[part], StringComparison.Ordinal) ? text with {

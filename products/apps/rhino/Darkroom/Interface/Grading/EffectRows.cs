@@ -25,6 +25,8 @@ using System.Globalization;
 
 namespace Darkroom.Interface.Grading;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class EffectRows {
     internal static SKSizeI PatchSize { get; } = new(66, 36);
     private const int ProofSteps = 9;

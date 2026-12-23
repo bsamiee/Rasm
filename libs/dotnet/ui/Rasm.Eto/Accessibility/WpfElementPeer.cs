@@ -16,7 +16,7 @@ using SkiaSharp;
 
 namespace Rasm.Eto.Accessibility;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SupportedOSPlatform("windows")]
 internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
@@ -24,12 +24,11 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
     ISelectionProvider, ISelectionItemProvider, IScrollProvider, IScrollItemProvider,
     IGridProvider, IGridItemProvider, ITableProvider, ITableItemProvider,
     ITextProvider, IItemContainerProvider, IVirtualizedItemProvider {
-
-    // --- [STATE]
-
     private readonly WpfAccessibility.Surface _surface = surface;
     private Option<AccessibilityNode> Current => _surface.Current(path, this);
     internal AccessibilityNode Node => Current.ValueUnsafe() ?? throw new ElementNotAvailableException();
+
+    // --- [CHANGES]
 
     internal Unit Revised(AccessibilityNode prior, bool placementChanged) {
         AccessibilityNode next = Node;
@@ -39,8 +38,6 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
         if (childrenChanged || geometryChanged) InvalidatePeer();
         return unit;
     }
-
-    // --- [CHANGES]
 
     internal Unit Changed(AccessibilityNode prior, QuantityFormat priorFormat, AccessChangeKind details) {
         Option<TextSession> entering = _surface.Entering;
@@ -220,7 +217,13 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
     private Option<AccessRange> Range => Node.RangeFor(_surface.Entering);
 
-    // --- [INVOKE_TOGGLE_RANGE_VALUE]
+    private string? NameOf(AccessibilityNode held)
+        => (held.Spoken.Label || new AccessibilityText(held, _surface.Entering).Content.Filter(_ => held.Role == AccessRole.Text || held.Role == AccessRole.Heading
+            || held.Spoken.Grid.Exists(static grid => grid.IsHeader))).ValueUnsafe();
+
+    private static bool RequiredOf(AccessibilityNode held) => held.Spoken.Validation.Exists(static validation => validation.Required);
+
+    // --- [CONTROLS]
 
     void IInvokeProvider.Invoke() => Acted(Activation.IfNone(static () => throw new InvalidOperationException(nameof(IInvokeProvider.Invoke))));
 
@@ -264,13 +267,34 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
         ignore(Send(new InputEvent.Assign(Node.FullPath, value)));
     }
 
-    // --- [EXPAND_SELECTION_SCROLL]
-
     ExpandCollapseState IExpandCollapseProvider.ExpandCollapseState => Expansion(Node);
 
     void IExpandCollapseProvider.Expand() => Expanded(wanted: true);
 
     void IExpandCollapseProvider.Collapse() => Expanded(wanted: false);
+
+    private void Expanded(bool wanted) {
+        RequireEnabled();
+        Node.Spoken.Expanded.Filter(open => open != wanted)
+            .Iter(_ => Acted(ExpandAction(wanted).IfNone(static () => throw new InvalidOperationException(nameof(IExpandCollapseProvider)))));
+    }
+
+    private Option<Act> ExpandAction(bool wanted)
+        => Node.Role == AccessRole.MenuItem
+            ? Some(_surface.Tree.Format.Culture.TextInfo.IsRightToLeft == wanted ? Act.Left : Act.Right).Filter(Node.Offers)
+            : Node.Role == AccessRole.TreeItem ? None : Activation || Seq(Act.ShowMenu).Find(Node.Offers);
+
+    private static ToggleState Toggled(AccessibilityNode held)
+        => (held.Selected, held.Phase.Has(StyleState.Mixed)) switch {
+            (_, true) => ToggleState.Indeterminate,
+            (true, false) => ToggleState.On,
+            (false, false) => ToggleState.Off,
+        };
+
+    private static ExpandCollapseState Expansion(AccessibilityNode held)
+        => held.Spoken.Expanded.Map(static open => open ? ExpandCollapseState.Expanded : ExpandCollapseState.Collapsed).IfNone(ExpandCollapseState.LeafNode);
+
+    // --- [SELECTION]
 
     IRawElementProviderSimple[] ISelectionProvider.GetSelection() => Providers(Node.Items.Filter(static child => child.Selected));
 
@@ -303,6 +327,8 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
     private bool SelectionItem => Node.Role.Selectable && (Node.CanSelect || Node.Selected) && SelectionOwner.IsSome;
 
     private Option<AccessibilityNode> SelectionOwner => _surface.Tree.SelectionOwner(path);
+
+    // --- [SCROLLING]
 
     bool IScrollProvider.HorizontallyScrollable => Along(PhysicalAxis.Horizontal).IsSome;
 
@@ -367,7 +393,21 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
             from range in ancestor.WritableRange(_surface.Entering).ToSeq()
             select (ancestor, axis, range)).Head;
 
-    // --- [GRID_AND_TABLE]
+    private Option<AccessRange> Along(PhysicalAxis axis) => Node.Spoken.Orientation.Filter(held => held == axis).Bind(_ => Range);
+
+    private double Percent(PhysicalAxis axis)
+        => Along(axis).Map(static range => (range.Max - range.Min) switch {
+            > 0d and var span => (range.Value - range.Min) / span * 100d,
+            _ => 0d,
+        }).IfNone(ScrollPatternIdentifiers.NoScroll);
+
+    private double Viewed(PhysicalAxis axis)
+        => Along(axis).Map(range => (double)axis.Map(horizontal: Node.Frame.Width, vertical: Node.Frame.Height) switch {
+            > 0d and var view => view / (view + range.Max - range.Min) * 100d,
+            _ => 100d,
+        }).IfNone(100d);
+
+    // --- [TABLES]
 
     int IGridProvider.RowCount => Node.GridCount(PhysicalAxis.Vertical);
 
@@ -505,18 +545,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
         => ignore(Node.Spoken.Collection.Bind(static collection => collection.VirtualKey)
             .Exists(target => _surface.Send(new InputEvent.Perform(Act.ScrollToVisible, new Target.Element(target)))));
 
-    // --- [READS]
-
-    private void Expanded(bool wanted) {
-        RequireEnabled();
-        Node.Spoken.Expanded.Filter(open => open != wanted)
-            .Iter(_ => Acted(ExpandAction(wanted).IfNone(static () => throw new InvalidOperationException(nameof(IExpandCollapseProvider)))));
-    }
-
-    private Option<Act> ExpandAction(bool wanted)
-        => Node.Role == AccessRole.MenuItem
-            ? Some(_surface.Tree.Format.Culture.TextInfo.IsRightToLeft == wanted ? Act.Left : Act.Right).Filter(Node.Offers)
-            : Node.Role == AccessRole.TreeItem ? None : Activation || Seq(Act.ShowMenu).Find(Node.Offers);
+    // --- [ACTIONS]
 
     private void Acted(Act act) {
         RequireEnabled();
@@ -529,34 +558,4 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
     }
 
     private bool Send(InputEvent input) => Current.IsSome && _surface.Send(input);
-
-    private string? NameOf(AccessibilityNode held)
-        => (held.Spoken.Label || new AccessibilityText(held, _surface.Entering).Content.Filter(_ => held.Role == AccessRole.Text || held.Role == AccessRole.Heading
-            || held.Spoken.Grid.Exists(static grid => grid.IsHeader))).ValueUnsafe();
-
-    private static bool RequiredOf(AccessibilityNode held) => held.Spoken.Validation.Exists(static validation => validation.Required);
-
-    private Option<AccessRange> Along(PhysicalAxis axis) => Node.Spoken.Orientation.Filter(held => held == axis).Bind(_ => Range);
-
-    private double Percent(PhysicalAxis axis)
-        => Along(axis).Map(static range => (range.Max - range.Min) switch {
-            > 0d and var span => (range.Value - range.Min) / span * 100d,
-            _ => 0d,
-        }).IfNone(ScrollPatternIdentifiers.NoScroll);
-
-    private double Viewed(PhysicalAxis axis)
-        => Along(axis).Map(range => (double)axis.Map(horizontal: Node.Frame.Width, vertical: Node.Frame.Height) switch {
-            > 0d and var view => view / (view + range.Max - range.Min) * 100d,
-            _ => 100d,
-        }).IfNone(100d);
-
-    private static ToggleState Toggled(AccessibilityNode held)
-        => (held.Selected, held.Phase.Has(StyleState.Mixed)) switch {
-            (_, true) => ToggleState.Indeterminate,
-            (true, false) => ToggleState.On,
-            (false, false) => ToggleState.Off,
-        };
-
-    private static ExpandCollapseState Expansion(AccessibilityNode held)
-        => held.Spoken.Expanded.Map(static open => open ? ExpandCollapseState.Expanded : ExpandCollapseState.Collapsed).IfNone(ExpandCollapseState.LeafNode);
 }

@@ -8,6 +8,8 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.LanguageExt;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class OptionHandlerRule() : CompilationStartAnalyzer(Descriptors.OptionHandlerPassed, Descriptors.OptionHandlerNullable) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
@@ -148,34 +150,6 @@ public sealed class OptionHandlerRule() : CompilationStartAnalyzer(Descriptors.O
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class OptionalFailureFieldRule() : CompilationStartAnalyzer(Descriptors.OptionalFailureField) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
-        bool IsOptionalFailure(ITypeSymbol? type)
-            => type switch {
-                { IsReferenceType: true, NullableAnnotation: NullableAnnotation.Annotated } => package.IsFailure(type),
-                INamedTypeSymbol { TypeArguments: [var element] } when IsSame(type, package.Option) => package.IsFailure(element),
-                INamedTypeSymbol { TypeArguments: [var element] } when IsSame(type, package.Fin) => IsSame(element, package.Unit),
-                INamedTypeSymbol { TypeArguments: [var left, var right] } when IsSame(type, package.Either) || IsSame(type, package.Validation)
-                    => package.IsFailure(left) && IsSame(right, package.Unit),
-                _ => false,
-            };
-        return [
-            new AnalyzerAction.NamedType(owner => {
-                ImmutableArray<ISymbol> members = [
-                    .. from field in owner.GetMembers().OfType<IFieldSymbol>()
-                       where field is { IsStatic: false, IsReadOnly: true }
-                       let member = field.AssociatedSymbol ?? field
-                       where (member is IFieldSymbol || (member is IPropertySymbol { SetMethod: null, GetMethod: { } getter } && IsNonVirtual(getter)))
-                           && (IsFlag(member) || IsOptionalFailure(field.Type))
-                       select member,
-                ];
-                return members.Any(IsFlag) && members.Any(static member => !IsFlag(member)) ? new Outcomes(package, members) : null;
-            }),
-        ];
-    }
-
-    private static bool IsFlag(ISymbol member) => MemberType(member)?.SpecialType is SpecialType.System_Boolean;
-
     private sealed record Write(ISymbol Member, IMethodSymbol? Constructor, IOperation? Value, Location Site);
 
     private sealed class Outcomes(LanguageExtSymbols package, ImmutableArray<ISymbol> members) : ScopeAnalyzer<Write, SymbolAnalysisContext> {
@@ -247,4 +221,32 @@ public sealed class OptionalFailureFieldRule() : CompilationStartAnalyzer(Descri
                 _ => null,
             };
     }
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        bool IsOptionalFailure(ITypeSymbol? type)
+            => type switch {
+                { IsReferenceType: true, NullableAnnotation: NullableAnnotation.Annotated } => package.IsFailure(type),
+                INamedTypeSymbol { TypeArguments: [var element] } when IsSame(type, package.Option) => package.IsFailure(element),
+                INamedTypeSymbol { TypeArguments: [var element] } when IsSame(type, package.Fin) => IsSame(element, package.Unit),
+                INamedTypeSymbol { TypeArguments: [var left, var right] } when IsSame(type, package.Either) || IsSame(type, package.Validation)
+                    => package.IsFailure(left) && IsSame(right, package.Unit),
+                _ => false,
+            };
+        return [
+            new AnalyzerAction.NamedType(owner => {
+                ImmutableArray<ISymbol> members = [
+                    .. from field in owner.GetMembers().OfType<IFieldSymbol>()
+                       where field is { IsStatic: false, IsReadOnly: true }
+                       let member = field.AssociatedSymbol ?? field
+                       where (member is IFieldSymbol || (member is IPropertySymbol { SetMethod: null, GetMethod: { } getter } && IsNonVirtual(getter)))
+                           && (IsFlag(member) || IsOptionalFailure(field.Type))
+                       select member,
+                ];
+                return members.Any(IsFlag) && members.Any(static member => !IsFlag(member)) ? new Outcomes(package, members) : null;
+            }),
+        ];
+    }
+
+    private static bool IsFlag(ISymbol member) => MemberType(member)?.SpecialType is SpecialType.System_Boolean;
 }

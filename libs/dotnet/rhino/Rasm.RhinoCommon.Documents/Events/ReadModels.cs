@@ -7,7 +7,7 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Documents.Events;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Transition<TState>(TState Before, TState After);
 
@@ -41,14 +41,7 @@ public sealed class ReadModel<TState>(HostEvent<uint> marks, Func<RhinoDoc, IO<T
             Changed(doc).Signal().Feed);
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class LiveModel<TState> where TState : notnull {
-
-    // --- [STATE]
-
-    private const int MaxRefreshAttempts = 8;
-
     private sealed record Reading(Option<TState> Current, Option<Transition<TState>> Change, Option<Seq<Func<TState, IO<TState>>>> Patches) {
         internal bool Stale => !Patches.Exists(static patches => patches.IsEmpty);
 
@@ -60,6 +53,8 @@ public sealed class LiveModel<TState> where TState : notnull {
 
     private sealed record Watch(int Readers, Option<(EnvIO Scope, AsyncSemaphore Gate)> Active);
 
+    private const int MaxRefreshAttempts = 8;
+
     private readonly Atom<Reading> _reading = Atom(new Reading(None, None, None));
     private readonly Atom<Watch> _watch = Atom(new Watch(0, None));
 
@@ -70,8 +65,6 @@ public sealed class LiveModel<TState> where TState : notnull {
     public HostEvent<Transition<TState>> Changed => HostEvent.Of(_reading).Choose(static reading => reading.Change);
 
     internal IO<TState> ReadCurrent(IO<TState> read) => _reading.ValueIO.Bind(state => state.Read(read));
-
-    // --- [VISIBILITY]
 
     internal IO<Unit> Show(IO<TState> read, HostEvent<Unit> marks, HostEvent<Func<TState, IO<TState>>> updates, Action evict) {
         return Scopes.Attached(Scopes.Acquired(

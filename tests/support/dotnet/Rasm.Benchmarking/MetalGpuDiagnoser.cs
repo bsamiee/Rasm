@@ -8,11 +8,9 @@ using BenchmarkDotNet.Running;
 
 namespace Rasm.Benchmarking;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal readonly record struct Completion(double GpuSeconds, double ScheduleSeconds);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class MetalGpuCollector : CaseDiagnoser, IDisposable {
     private static readonly Atom<Option<MetalGpuCollector>> s_active = Atom(Option<MetalGpuCollector>.None);

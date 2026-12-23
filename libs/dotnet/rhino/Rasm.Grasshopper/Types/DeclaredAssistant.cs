@@ -19,7 +19,7 @@ using Rhino.FileIO;
 
 namespace Rasm.Grasshopper.Types;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<TextForm<T>> syntax, Seq<string> constructors,
     Func<Nomen, Access, AbstractParameter> create)

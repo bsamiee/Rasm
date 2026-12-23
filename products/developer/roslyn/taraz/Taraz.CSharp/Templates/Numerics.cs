@@ -1,6 +1,8 @@
 #nullable enable
 namespace Taraz.Templates;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class NumericsTemplates {
     [Rule("TNET0606")]
     internal static Template[] DegreesToRadians() => [

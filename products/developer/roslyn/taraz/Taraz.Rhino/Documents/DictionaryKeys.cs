@@ -6,11 +6,9 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Rhino.Documents;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 file sealed record KeyContract(IMethodSymbol Attempt, ImmutableHashSet<ISymbol> Tests, ImmutableArray<ISymbol> Removals, IPropertySymbol? Keys);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 file sealed class KeySymbols(CompilationStart host) {
     internal ImmutableArray<ISymbol> Projections { get; } = host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Select)}");
@@ -104,7 +102,7 @@ file sealed class KeyRead(
             }
             && IsSame(function, selector) && IsOneOf(projection.TargetMethod, sdk.Projections) && Receiver(projection) is { } source && IsKeyList(source));
 
-    // --- [TESTS]
+    // --- [PRESENCE_TESTS]
 
     private bool IsTest(IOperation operation)
         => SkipConversions(operation) is IInvocationOperation { TargetMethod: var method, Arguments: var arguments } test && (IsOneOf(method, sdk.Containments)
@@ -123,7 +121,7 @@ file sealed class KeyRead(
         };
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UncheckedKeyReadRule() : CompilationStartAnalyzer(Descriptors.UncheckedKeyRead) {

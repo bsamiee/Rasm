@@ -8,7 +8,7 @@ using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Collections;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record OutlineRow<T>(T Item, Key Key, int Depth, DisclosureState Disclosure) where T : notnull {
     internal int ChildCount { get; init; }
@@ -68,6 +68,32 @@ internal sealed record OutlineRow<T>(T Item, Key Key, int Depth, DisclosureState
     }
 }
 
+[SmartEnum]
+internal sealed partial class DisclosureState {
+    public static readonly DisclosureState Leaf = new(None);
+    public static readonly DisclosureState Closed = new(expanded: false);
+    public static readonly DisclosureState Open = new(expanded: true);
+
+    internal Option<bool> Expanded { get; }
+
+    internal static View Spacer { get; } = new View.Layers { Style = new(StyleRole.Chevron) { Opacity = Fraction.MinValue } };
+
+    internal static DisclosureState Of(bool open) => open ? Open : Closed;
+
+    internal static HashSet<StyleState> Marks(bool expanded, bool enabled)
+        => HashSet<StyleState>().Union(expanded ? [StyleState.Chosen] : []).Union(enabled ? [] : [StyleState.Disabled]);
+
+    internal View Drawn(Option<IO<Unit>> toggle, Option<Key> owner = default, Option<string> label = default)
+        => Expanded.Map(shown => (View)new View.Layers {
+            Key = owner.Map(static key => new Key.Named(nameof(Disclosure)).Under(key)),
+            Style = new(StyleRole.Chevron) { States = Marks(shown, toggle.IsSome) },
+            Spoken = Accessible.Derived with { Role = AccessRole.Disclosure, Label = label, Expanded = shown },
+            Behavior = Behavior.None with { Part = toggle.Map(static run => (Part)new Part.Press(_ => run)) },
+        }).IfNone(Spacer);
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class Keyed {
     internal static HashMap<TKey, TValue> Index<TKey, TValue>(System.Collections.Generic.IEnumerable<(TKey Key, TValue Value)> entries) where TKey : notnull
         => HashMap<TKey, TValue>().TryAddRange(entries);
@@ -96,28 +122,4 @@ internal static class Keyed {
                 (true, true) => (state.Remaining.Tail, state.Items.Add(state.Remaining[0])),
             }).Items;
     }
-}
-
-[SmartEnum]
-internal sealed partial class DisclosureState {
-    public static readonly DisclosureState Leaf = new(None);
-    public static readonly DisclosureState Closed = new(expanded: false);
-    public static readonly DisclosureState Open = new(expanded: true);
-
-    internal Option<bool> Expanded { get; }
-
-    internal static View Spacer { get; } = new View.Layers { Style = new(StyleRole.Chevron) { Opacity = Fraction.MinValue } };
-
-    internal static DisclosureState Of(bool open) => open ? Open : Closed;
-
-    internal static HashSet<StyleState> Marks(bool expanded, bool enabled)
-        => HashSet<StyleState>().Union(expanded ? [StyleState.Chosen] : []).Union(enabled ? [] : [StyleState.Disabled]);
-
-    internal View Drawn(Option<IO<Unit>> toggle, Option<Key> owner = default, Option<string> label = default)
-        => Expanded.Map(shown => (View)new View.Layers {
-            Key = owner.Map(static key => new Key.Named(nameof(Disclosure)).Under(key)),
-            Style = new(StyleRole.Chevron) { States = Marks(shown, toggle.IsSome) },
-            Spoken = Accessible.Derived with { Role = AccessRole.Disclosure, Label = label, Expanded = shown },
-            Behavior = Behavior.None with { Part = toggle.Map(static run => (Part)new Part.Press(_ => run)) },
-        }).IfNone(Spacer);
 }

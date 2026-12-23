@@ -4,6 +4,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.Forwarding;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class SingleReaderTests : CSharpRuleTest<SingleReaderRule> {
     [Fact]
     public Task FoldsMembersReadOnceWithTheirArgumentsInPlaceOfTheirParameters()

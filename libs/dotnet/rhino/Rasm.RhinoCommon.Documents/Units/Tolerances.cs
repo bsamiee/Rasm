@@ -4,7 +4,7 @@ using Rhino.Geometry.Intersect;
 
 namespace Rasm.RhinoCommon.Documents.Units;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ComplexValueObject]
 [ValidationError<Fault<RhinoReason>>]

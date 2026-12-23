@@ -15,7 +15,7 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.UI.Views;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class PanelClose {
@@ -203,8 +203,6 @@ public sealed record HostPanel(Guid Id) {
 
     public IO<Unit> Close(Option<RhinoDoc> doc = default) => IO.lift(() => Panels.ClosePanel(Id, IsApplication ? null : doc.ValueUnsafe())).OnMainThread;
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 public abstract class DefinedPanel<TSelf> : HostedPanel<TSelf, HostView.Panel>, IPanel where TSelf : DefinedPanel<TSelf>, IDefined<HostView.Panel> {
     private readonly uint _serial;

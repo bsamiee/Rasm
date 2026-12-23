@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Taraz.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class RegistrationTests {
     private static readonly DiagnosticDescriptor[] s_rules = [.. MetadataReferences

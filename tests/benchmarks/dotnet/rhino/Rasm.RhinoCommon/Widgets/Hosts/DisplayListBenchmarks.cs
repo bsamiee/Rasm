@@ -16,20 +16,18 @@ using Rasm.Skia.Typography;
 
 namespace Rasm.RhinoCommon.Benchmarks.Widgets.Hosts;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public enum DragFrameRegime {
     ValuesOnly = 0,
     ShapeChanged = 1,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 internal sealed record BaySlot(double Offset);
 
 internal sealed record BaySpan(Seq<BaySlot> Slots);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Widgets", "Interface", "macOS")]
 [SupportedOSPlatform("macos")]

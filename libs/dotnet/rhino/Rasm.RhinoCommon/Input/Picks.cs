@@ -13,7 +13,7 @@ using Rhino.Input.Custom;
 
 namespace Rasm.RhinoCommon.Input;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record PickRegion {
     public sealed record At(System.Drawing.Point Client) : PickRegion;
@@ -48,9 +48,9 @@ public closed record PickChoice {
 }
 
 public readonly ref struct PickCandidate {
-    internal PickCandidate(ref readonly rhino_pick_filter_event candidate) => _candidate = ref candidate;
-
     private readonly ref readonly rhino_pick_filter_event _candidate;
+
+    internal PickCandidate(ref readonly rhino_pick_filter_event candidate) => _candidate = ref candidate;
 
     public Option<RhinoObject> Object => Optional(RhinoObject.FromRuntimeSerialNumber(_candidate.@object));
 

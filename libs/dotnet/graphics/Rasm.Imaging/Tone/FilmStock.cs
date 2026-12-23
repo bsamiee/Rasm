@@ -8,7 +8,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Tone;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record FilmCharacteristic(Vector2 LogRange, Vector2 Toe, Vector2 Shoulder) {
     public static FilmCharacteristic Default { get; } = new(new(-10f, 22f), new(0.44f, 0.28f), new(0.591f, 0.779f));

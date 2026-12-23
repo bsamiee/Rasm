@@ -6,7 +6,7 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.LanguageExt;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol? prelude) {
     private static readonly ImmutableArray<string> s_maps = ["T:LanguageExt.AtomHashMap`2", "T:LanguageExt.AtomHashMap`3"];
@@ -120,7 +120,11 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
 
     internal ImmutableArray<ISymbol> TryRuns { get; } = Resolve(host, prelude, "O:LanguageExt.TryExtensions.Run");
 
-    // --- [TYPES]
+    private static INamedTypeSymbol? Type(CompilationStart host, INamedTypeSymbol? prelude, string id) => prelude is null ? null : host.Type(id);
+
+    private static ImmutableArray<ISymbol> Resolve(CompilationStart host, INamedTypeSymbol? prelude, params ImmutableArray<string> ids) => prelude is null ? [] : host.Members(ids);
+
+    // --- [CARRIERS]
 
     internal bool IsKind(ITypeSymbol? type) => Kind is not null && type is not null && (IsSame(type, Kind) || type.AllInterfaces.Any(contract => IsSame(contract, Kind)));
 
@@ -135,7 +139,7 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
         && (carriers.Contains(type.OriginalDefinition)
             || (type is INamedTypeSymbol { TypeArguments: [var carrier, _] } && IsSame(type, Kind) && carriers.Contains(carrier.OriginalDefinition)));
 
-    // --- [OPERATIONS]
+    // --- [CALLBACKS]
 
     internal bool IsTransactionCallback(IArgumentOperation argument)
         => argument is { Parameter.Type.TypeKind: TypeKind.Delegate, Parent: IInvocationOperation transaction }
@@ -150,6 +154,8 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
         || (value is IInvocationOperation call && IsOneOf(call.TargetMethod, _transactionCalls))
         || ((ExplicitParent(value) is IArgumentOperation argument ? argument.Parent : ExplicitParent(value)) is IInvocationOperation runner
             && IsOneOf(runner.TargetMethod, Runs) && Receiver(runner) is { } input && SkipConversions(input).Syntax == value.Syntax);
+
+    // --- [OUTCOMES]
 
     internal bool IsNone(IOperation operation)
         => SkipConversions(operation) switch {
@@ -244,8 +250,4 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
             && Receiver(call) is { } receiver && IsEffect(receiver.Type)
             && !(call.Type is INamedTypeSymbol { TypeArguments: [.., var inner] } && IsEffect(inner)))
         || NarrowedOperand(operation) is not null;
-
-    private static INamedTypeSymbol? Type(CompilationStart host, INamedTypeSymbol? prelude, string id) => prelude is null ? null : host.Type(id);
-
-    private static ImmutableArray<ISymbol> Resolve(CompilationStart host, INamedTypeSymbol? prelude, params ImmutableArray<string> ids) => prelude is null ? [] : host.Members(ids);
 }

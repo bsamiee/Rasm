@@ -4,6 +4,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.CallResult;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class DroppedOutcomeTests : CSharpRuleTest<DroppedOutcomeRule> {
     [Fact]
     public Task ReportsAValueReadAfterADroppedOutcome()

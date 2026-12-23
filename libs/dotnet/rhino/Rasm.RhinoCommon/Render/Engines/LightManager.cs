@@ -6,7 +6,7 @@ using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Engines;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record LightManagerDefinition(Func<RhinoDoc, IO<Seq<(LightState Light, Option<uint> ObjectSerial)>>> Read, Func<RhinoDoc, Guid, LightSpec, IO<Unit>> Modify) {
     public Option<Func<RhinoDoc, Guid, IO<Option<(LightState Light, Option<uint> ObjectSerial)>>>> Find { get; init; }
@@ -18,12 +18,7 @@ public sealed record LightManagerDefinition(Func<RhinoDoc, IO<Seq<(LightState Li
     public Option<(Func<RhinoDoc, Guid, bool, IO<Unit>> Set, Func<RhinoDoc, IO<int>> Count)> Solo { get; init; }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public abstract class DefinedLightManager<TSelf> : LightManagerSupport where TSelf : DefinedLightManager<TSelf>, IDefined<LightManagerDefinition> {
-
-    // --- [REGISTRATION]
-
     internal static readonly Atom<Option<TSelf>> s_registered = Atom(Option<TSelf>.None);
 
     protected DefinedLightManager() => ignore(s_registered.Swap(_ => Some((TSelf)this)));
@@ -99,6 +94,12 @@ public abstract class DefinedLightManager<TSelf> : LightManagerSupport where TSe
             return light.Id;
         }).Strict()).Bind(ids => apply(doc, ids))).As().Map(static applied => applied.IsSome)).IfFail(alternative: false);
 
+    public IO<Unit> Changed(RhinoDoc doc, LightMangerSupportCustomEvent change)
+        => IO.lift(() => {
+            Light? none = null;
+            OnCustomLightEvent(doc, change, ref none);
+        });
+
     // --- [SOLO]
 
     public sealed override bool SetLightSolo(RhinoDoc doc, Guid uuid_light, bool bSolo)
@@ -115,14 +116,6 @@ public abstract class DefinedLightManager<TSelf> : LightManagerSupport where TSe
 
     public sealed override int LightsInSoloStorage(RhinoDoc doc)
         => Session.Run(TSelf.Definition.Solo.Map(solo => solo.Count(doc)).IfNone(() => IO.lift(() => base.LightsInSoloStorage(doc)))).IfFail(0);
-
-    // --- [NOTICES]
-
-    public IO<Unit> Changed(RhinoDoc doc, LightMangerSupportCustomEvent change)
-        => IO.lift(() => {
-            Light? none = null;
-            OnCustomLightEvent(doc, change, ref none);
-        });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

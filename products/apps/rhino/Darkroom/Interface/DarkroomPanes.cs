@@ -117,6 +117,8 @@ internal static class DarkroomPanes {
     private static readonly Sizing s_cornerHeight = new Sizing.Fixed(new Metric.Points(102f));
     private static readonly Sizing s_lens = new Sizing.Fixed(new Metric.Points(165f));
 
+    // --- [OVERLAYS]
+
     public static Pane<DarkroomState> Tiles { get; } = Overlay(nameof(Tiles), new Place.Floating(UnitPoint.TopTrailing) { Region = Region.Active },
         static (room, state, session, theme) => Some(Rail(room, state.Format.Culture, session, theme))) with {
         Style = new(StyleRole.Flex),

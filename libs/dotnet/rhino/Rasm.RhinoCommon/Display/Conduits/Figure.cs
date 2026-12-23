@@ -8,7 +8,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Display.Conduits;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record TextSpot {
     public sealed record Screen(Point2d At, float Height) : TextSpot;

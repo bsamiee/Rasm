@@ -5,7 +5,7 @@ using Rasm.Skia.Layout;
 
 namespace Rasm.Eto.Accessibility;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record AccessibilityPeers<TPeer>(AccessibilityTree Tree, HashMap<Key, TPeer> Peers) where TPeer : class {
     internal static AccessibilityPeers<TPeer> Empty { get; } = new(AccessibilityTree.Empty, []);

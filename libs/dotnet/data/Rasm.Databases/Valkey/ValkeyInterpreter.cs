@@ -11,7 +11,7 @@ using StackExchange.Redis;
 
 namespace Rasm.Databases.Valkey;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record CommandScope(IRespKeyspaceTarget Target) {
     internal sealed record Direct(IDatabase Database) : CommandScope(Database);
@@ -34,12 +34,7 @@ internal closed record CommandScope(IRespKeyspaceTarget Target) {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connection, int pageSize, CommandScope commands) : StoreInterpreter(now) {
-
-    // --- [LIFECYCLE]
-
     private const int PruneBatchLimit = 512;
 
     internal const StoreCapabilities Supported = StoreCapabilities.WriteTransaction | StoreCapabilities.InteractiveTransaction
@@ -408,7 +403,7 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
             _ => Fault.Of(StorageReason.Corrupt, (Key: key, Fields: fields.Length)),
         };
 
-    // --- [NOTICES_STREAMS]
+    // --- [NOTICES]
 
     protected override Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix) => connection.OpenWatch(Now, channel, prefix);
 

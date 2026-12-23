@@ -21,8 +21,6 @@ public enum InferenceKinds {
     Constraint = (int)rhino_inference_flags.constraint,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record DraftingAids(ModelAidSettingsState Settings, ConstructionPlane Grid, SmartTrackSettingsState Tracking) {
     public static IO<DraftingAids> Read(RhinoViewport viewport) => IO.lift(() => Current(viewport)).OnMainThread;
 
@@ -70,8 +68,6 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
     public Option<Line> Elevator { get; init; }
     public Option<(int Point, InferenceKinds Kinds)> SmartTrack { get; init; }
     public bool ConstructionPoint { get; init; }
-
-    // --- [READS]
 
     public static unsafe IO<Option<PointSnap>> Find(RhinoView view, Point3d near)
         => IO.lift(() => Fault.Unless(near.IsValid, RhinoReason.Invalid, near).Bind(_ => Native.Available

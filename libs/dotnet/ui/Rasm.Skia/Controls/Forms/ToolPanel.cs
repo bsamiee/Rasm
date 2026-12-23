@@ -16,7 +16,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Controls.Forms;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PanelPage(Option<View> Heading, Seq<View> Sections) : View.Component {
     public PhysicalAxis Axis { get; init; } = PhysicalAxis.Vertical;
@@ -28,8 +28,6 @@ public sealed record PanelPage(Option<View> Heading, Seq<View> Sections) : View.
     public Option<View> Hint { get; init; }
     public Option<StyleRole> FooterRole { get; init; } = StyleRole.Toolbar;
     public Gap Gap { get; init; } = Gap.Group;
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         bool horizontal = Axis == PhysicalAxis.Horizontal;
@@ -65,8 +63,6 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
     public Seq<View> Footer { get; init; }
     public Seq<Row<TState>> FooterActions { get; init; }
     public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         Option<SessionLayout> layout = Layout.Bind(static bound => bound.Value);
@@ -227,9 +223,6 @@ public sealed record EdgeHandle : View.Component {
 }
 
 public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifetime)> Shown, Func<Key, IO<Unit>> Dismissed) : View.Component {
-
-    // --- [STATE]
-
     private static readonly Key s_surface = Grips.Keyed(0);
     private static readonly Grips<bool> s_swiped = new(static _ => [], static (shown, _, _) => (shown, [])) {
         Placed = static (shown, _, _, _) => Some((shown, s_surface)),
@@ -238,8 +231,6 @@ public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifeti
     };
 
     public int Limit { get; init; } = 3;
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context)
         => new Flex(PhysicalAxis.Vertical, toSeq(Shown.TakeLast(Limit)).Rev()

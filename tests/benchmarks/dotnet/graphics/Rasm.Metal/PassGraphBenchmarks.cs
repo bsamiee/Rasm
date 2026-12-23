@@ -11,7 +11,7 @@ using Rasm.Metal.Passes;
 
 namespace Rasm.Metal.Benchmarks;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Metal", "PassGraph")]
 public class PassGraphBenchmarks {

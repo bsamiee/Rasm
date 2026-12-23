@@ -11,8 +11,15 @@ namespace Rasm.RhinoCommon.Documents.Units;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class UnitText {
-
     private static readonly SearchValues<char> s_scaleSeparators = SearchValues.Create([':', '=']);
+
+    private static Fin<T> WithSettings<T>(Option<StringParserSettings> settings, Func<StringParserSettings, Fin<T>> parse)
+        => settings.Match(
+            Some: parse,
+            None: () => {
+                using StringParserSettings defaults = StringParserSettings.DefaultParseSettings;
+                return parse(defaults);
+            });
 
     // --- [LENGTHS]
 
@@ -91,12 +98,4 @@ public static class UnitText {
                 results?.Dispose();
             }
         }));
-
-    private static Fin<T> WithSettings<T>(Option<StringParserSettings> settings, Func<StringParserSettings, Fin<T>> parse)
-        => settings.Match(
-            Some: parse,
-            None: () => {
-                using StringParserSettings defaults = StringParserSettings.DefaultParseSettings;
-                return parse(defaults);
-            });
 }

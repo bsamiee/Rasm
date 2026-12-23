@@ -6,12 +6,9 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Widgets.Drawing;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Scalar {
-
-    // --- [CASES]
-
     public sealed record Constant(double Amount) : Scalar;
 
     public sealed record Read(Bound Of, int Component) : Scalar {
@@ -59,8 +56,6 @@ public closed record Scalar {
 
         internal KeyModifiers Modifiers { get; }
     }
-
-    // --- [UNIFORMS]
 
     public static Scalar PointSize { get; } = new Uniform(rhino_operation_kind.point_size, KeyModifiers.None);
 

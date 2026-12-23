@@ -14,7 +14,7 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.Resources;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class Ownership(CompilationStart host) {
     private readonly Disposal _runtime = host.Table(static start => new Disposal(start));
@@ -180,7 +180,7 @@ internal sealed class Ownership(CompilationStart host) {
             _ => [null],
         }).Concat(IsWrapper(call.Type) || _runtime.IsDisposable(call.Type) ? [call] : ContainsDisposable(call.Type) ? [null] : []);
 
-    // --- [TYPES]
+    // --- [RESULT_TYPES]
 
     private bool IsWrapper(ITypeSymbol? type) => IsOneOf(type, _wrappers) && ContainsDisposable(type);
 
@@ -199,7 +199,7 @@ internal sealed class Ownership(CompilationStart host) {
         => type is { SpecialType: SpecialType.System_Void or SpecialType.System_String } or { IsUnmanagedType: true } or { IsValueType: true, SpecialType: not SpecialType.None };
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class DisposablePropertyRule() : CompilationStartAnalyzer(Descriptors.DisposableProperty) {

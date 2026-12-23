@@ -11,20 +11,15 @@ namespace Rasm.Grasshopper.Framework;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public static class StandaloneShell {
-
-    // --- [KINDS]
+    private sealed class ShutdownGuard(TaskCompletionSource closing) : IDisposable {
+        public void Dispose() => ignore(closing.TrySetResult());
+    }
 
     public static PluginMembers Standalone<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<GrasshopperDefinition> {
         Assembly body = typeof(TDefinition).Assembly;
         Seq<Hosted.Plugin> plugins = Seq(new Hosted.Plugin(typeof(TDefinition), static () => TDefinition.Definition))
             + hosted.Choose(static item => Optional(item as Hosted.Plugin).Filter(static plugin => plugin.Marker != typeof(TDefinition)));
         return PluginShell.Members(host, body, hosted, plugins, () => Session.For(body).Map(static _ => unit).BindFail(_ => Started(host, body)));
-    }
-
-    // --- [SESSION]
-
-    private sealed class ShutdownGuard(TaskCompletionSource closing) : IDisposable {
-        public void Dispose() => ignore(closing.TrySetResult());
     }
 
     private static Fin<Unit> Started(Plugin host, Assembly body)

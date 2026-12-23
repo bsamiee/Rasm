@@ -6,7 +6,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace Taraz;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record AnalyzerAction {
     internal sealed record MemberReference(ImmutableArray<ISymbol> Members, Func<IOperation, OperationAnalysisContext, IEnumerable<Diagnostic>> Find) : AnalyzerAction;
@@ -23,8 +23,6 @@ internal closed record AnalyzerAction {
 
     internal sealed record CompilationEnd(Func<ScopeAnalyzer<CompilationAnalysisContext>> Open) : AnalyzerAction;
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal abstract class ScopeAnalyzer<TEnd> {
     internal virtual ImmutableArray<OperationKind> Kinds => [];

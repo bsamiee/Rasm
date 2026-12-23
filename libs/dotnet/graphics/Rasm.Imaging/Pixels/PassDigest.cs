@@ -13,7 +13,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Pixels;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct PassDigest(UInt128 Value) : IComparable<PassDigest> {
     public static PassDigest Empty => default;

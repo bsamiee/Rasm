@@ -24,7 +24,7 @@ using Rhino.UI.Controls;
 
 namespace Rasm.RhinoCommon.PlugIns;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SaveType(IterableNE<FileExtension> Extensions, string Description, Func<RenderWindow, FilePath, bool, IO<Unit>> Write);
 
@@ -46,12 +46,7 @@ public sealed record RendererDefinition {
     internal Seq<HostView> Views => [.. Tabs, .. Panes, .. SettingsSections, .. SunSections];
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class RenderBody {
-
-    // --- [STATE]
-
     private readonly RendererDefinition _definition;
     private readonly HostSession _owner;
     private readonly FrozenDictionary<Guid, string> _channels;

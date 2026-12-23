@@ -8,6 +8,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Commands;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class CommandTests(Fixtures fixtures) {
     [Fact]

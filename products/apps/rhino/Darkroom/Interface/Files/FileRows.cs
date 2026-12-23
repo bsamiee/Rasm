@@ -18,6 +18,8 @@ using Rasm.Storage.Files;
 
 namespace Darkroom.Interface.Files;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class FileRows {
     private static readonly Seq<(Seq<NameField> Fields, string Label)> s_naming = [
         ([NameField.View, NameField.Look], "Files.Naming.ViewLook"),
@@ -200,8 +202,6 @@ internal static class FileRows {
         };
 
     internal static string LookName(DarkroomState room) => room.Now.LookName(room.Looks, room.ActiveLook, room.Stack).IfNone(static () => DarkroomWords.Write(LocalText.Culture, "Files.Lut.Default"));
-
-    // --- [DELIVERY]
 
     public static Command<DarkroomState> Deliver { get; } = Row.Run<DarkroomState>(nameof(Deliver), static room =>
         room.Delivery.Plan.Filter(plan => room.Delivery.Active.IsNone && !plan.Files.IsEmpty && !room.Delivery.AllWritten(plan))

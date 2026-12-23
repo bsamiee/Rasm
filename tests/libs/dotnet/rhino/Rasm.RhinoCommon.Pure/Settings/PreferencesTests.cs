@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Settings;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class PreferencesTests {
     [Fact]

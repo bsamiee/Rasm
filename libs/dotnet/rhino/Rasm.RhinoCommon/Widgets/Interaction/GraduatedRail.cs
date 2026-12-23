@@ -8,6 +8,8 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Widgets.Interaction;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed class GraduatedRail(WidgetPart grip, Motion motion, ComponentRow row, Seq<Motion> outer,
     Func<Scalar, Scalar, Rail> rail, Seq<Graduation> divisions, Option<Func<Scalar, ScalarPoint>> place,
     Func<Scalar, Scalar, Primitive> span, Func<Scalar, double, Primitive> bar, Option<(Scalar From, Scalar To)> whole = default,

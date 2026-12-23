@@ -10,7 +10,7 @@ using Taraz.CSharp.State;
 
 namespace Taraz.CSharp.Resources;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class Views(CompilationStart host) {
     private static readonly string s_sequence = typeof(ReadOnlySequence<>).FullName;
@@ -48,27 +48,10 @@ internal sealed class Views(CompilationStart host) {
         => operation is IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } span } && IsOneOf(span.Type, Writable) ? span : Source(operation);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descriptors.BorrowedMemoryEscape) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => [new AnalyzerAction.Operation([OperationKind.Return, OperationKind.SimpleAssignment], host.Table(static start => new Lifetimes(start)).Escapes)];
-
-    private static bool Outlives(IOperation operation, SyntaxNode scope, DataFlow flow)
-        => operation switch {
-            IReturnOperation or ISimpleAssignmentOperation { Target: IParameterReferenceOperation { Parameter.RefKind: RefKind.Out or RefKind.Ref } } => true,
-            ISimpleAssignmentOperation { Target: ILocalReferenceOperation or IParameterReferenceOperation }
-                => flow.Reads(operation).Any(read => !scope.Span.Contains(read.Syntax.Span) && ExplicitParent(read) is not (IIsPatternOperation or IBinaryOperation)),
-            ISimpleAssignmentOperation { Target: IMemberReferenceOperation { Instance: null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } target }
-                => HasBackingField(target.Member)
-                && !Root(operation).Descendants().Any(other => other.Syntax != target.Syntax && scope.Span.Contains(other.Syntax.Span)
-                    && IsSame(ReferencedSymbol(other), target.Member) && IsWrite(other) && flow.Reaches(operation, other, static _ => false)),
-            _ => false,
-        };
-
-    // --- [TABLES]
-
     private sealed class Lifetimes(CompilationStart host) {
         private readonly Disposal _runtime = host.Table(static start => new Disposal(start));
 
@@ -134,8 +117,6 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
                 _ => [],
             } : []).Any(copy => Variable(copy) is { } variable && resources.Any(resource => IsSame(resource.Variable, variable)));
 
-        // --- [SCOPES]
-
         private IEnumerable<(IOperation Resource, ISymbol? Variable, SyntaxNode Scope)> Resources(IOperation operation)
             => Iterate(operation.Parent, static ancestor => ancestor.Parent).TakeWhile(static ancestor => ancestor is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
                 .SelectMany(ancestor => ancestor switch {
@@ -146,8 +127,6 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
                         => steps.Select(_runtime.ReleasedValue).OfType<IOperation>().Select(resource => (resource, Variable(SkipConversions(resource)), ancestor.Syntax)),
                     _ => [],
                 });
-
-        // --- [ORIGINS]
 
         private IOperation? Owner(IOperation origin)
             => origin switch {
@@ -173,6 +152,21 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
                 _ => [],
             }).Where(static node => node is IAnonymousFunctionOperation or ILocalFunctionOperation);
     }
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
+        => [new AnalyzerAction.Operation([OperationKind.Return, OperationKind.SimpleAssignment], host.Table(static start => new Lifetimes(start)).Escapes)];
+
+    private static bool Outlives(IOperation operation, SyntaxNode scope, DataFlow flow)
+        => operation switch {
+            IReturnOperation or ISimpleAssignmentOperation { Target: IParameterReferenceOperation { Parameter.RefKind: RefKind.Out or RefKind.Ref } } => true,
+            ISimpleAssignmentOperation { Target: ILocalReferenceOperation or IParameterReferenceOperation }
+                => flow.Reads(operation).Any(read => !scope.Span.Contains(read.Syntax.Span) && ExplicitParent(read) is not (IIsPatternOperation or IBinaryOperation)),
+            ISimpleAssignmentOperation { Target: IMemberReferenceOperation { Instance: null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } target }
+                => HasBackingField(target.Member)
+                && !Root(operation).Descendants().Any(other => other.Syntax != target.Syntax && scope.Span.Contains(other.Syntax.Span)
+                    && IsSame(ReferencedSymbol(other), target.Member) && IsWrite(other) && flow.Reaches(operation, other, static _ => false)),
+            _ => false,
+        };
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]

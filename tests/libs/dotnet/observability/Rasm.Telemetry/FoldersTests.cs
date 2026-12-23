@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Rasm.Telemetry.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class FoldersTests(Fixtures fixtures) {
     [Fact]

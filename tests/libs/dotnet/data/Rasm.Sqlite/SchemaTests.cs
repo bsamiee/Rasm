@@ -9,6 +9,8 @@ using Xunit;
 
 namespace Rasm.Sqlite.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class SchemaTests(Fixtures fixtures) {
     private sealed record Invoice(int Id, string Reference, decimal Amount);
     private sealed record Charge(int Id, int InvoiceId);

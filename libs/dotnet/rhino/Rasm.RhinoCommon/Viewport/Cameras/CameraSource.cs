@@ -12,7 +12,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Viewport.Cameras;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record CameraSource {
     public sealed record Port(ViewportTarget Target) : CameraSource;

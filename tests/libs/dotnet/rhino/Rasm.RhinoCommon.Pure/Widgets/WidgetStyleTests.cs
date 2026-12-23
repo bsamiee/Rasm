@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Widgets;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class WidgetStyleTests {
     [Fact]

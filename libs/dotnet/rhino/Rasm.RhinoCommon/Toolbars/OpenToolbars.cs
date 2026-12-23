@@ -13,7 +13,7 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Toolbars;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record ToolbarLocator {
     public sealed record Path(FilePath File) : ToolbarLocator;
@@ -359,8 +359,6 @@ public static class OpenToolbars {
 
     private static Fin<FilePath> OwnPath(Guid id) => FilePath.From(Path.ChangeExtension(PlugIn.PathFromId(id), ".rui"));
 }
-
-// --- [CALLBACKS] -----------------------------------------------------------------------
 
 internal static class ToolbarCallbacks {
     private static readonly NamedCallback s_activeTab = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.AtiveContainerItem");

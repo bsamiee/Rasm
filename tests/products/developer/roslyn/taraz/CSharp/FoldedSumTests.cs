@@ -4,6 +4,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class FoldedSumTests : CSharpRuleTest<FoldedSumRule> {
     [Fact]
     public Task RewritesBothNestedFoldsInOneFixAllPass()

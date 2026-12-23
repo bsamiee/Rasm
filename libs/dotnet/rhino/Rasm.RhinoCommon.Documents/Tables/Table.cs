@@ -17,13 +17,10 @@ public sealed partial class RowOrigin {
     public static readonly RowOrigin Reference = new();
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public abstract class Table<T> where T : ModelComponent {
+    public virtual IEqualityComparer<string> Names { get; } = ComponentRef.Names<T>();
 
     // --- [ROWS]
-
-    public virtual IEqualityComparer<string> Names { get; } = ComponentRef.Names<T>();
 
     protected abstract RhinoDocCommonTable<T> Host(RhinoDoc doc);
 

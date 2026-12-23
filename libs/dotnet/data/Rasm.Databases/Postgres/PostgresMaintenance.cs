@@ -8,11 +8,9 @@ using Weasel.Postgresql.Tables.Partitioning;
 
 namespace Rasm.Databases.Postgres;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 file sealed record Finding(string Subject, string Reason, string? Remedy);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class PostgresMaintenance(PostgresSources sources, PostgresSchema schema, MaintenanceMode mode, Retention retention,
     Func<SqlAccess, Func<DataConnection, IO<Either<MaintenanceStep.Finding, Seq<MaintenanceStep.Finding>>>>,

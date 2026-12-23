@@ -48,8 +48,6 @@ internal interface IStateHost {
     public Fin<StateSource<TState>> State<TState>() where TState : notnull;
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record Solved<TInput, TOutput>(TInput Input, Option<TOutput> Output) where TInput : notnull where TOutput : notnull {
     public Progress Progress { get; init; } = new Progress.Done();
     public Seq<Message> Notices { get; init; }
@@ -107,8 +105,6 @@ public static class InterfaceBody {
             Released = IO.lift(host.Dispose),
         };
     }
-
-    // --- [SOURCES]
 
     private static StateSource<T> Persisted<T>(IParameter<T> parameter) where T : notnull
         => new(
@@ -300,8 +296,6 @@ public static class InterfaceBody {
                 static (signals, stopped) => signals + stopped)
             .PerTurn().Signal().Feed;
 
-    // --- [SERVICES]
-
     private sealed class BodyPaneHost<TState>(TimeProvider clock, IDocumentObject owner, Func<Fin<StateSource<TState>>> source, Interface<TState> declaration)
         : Responses, IPaneHost, IResponsive where TState : notnull {
         private readonly Shaping _shaping = CanvasAppearance.Typography();
@@ -325,6 +319,8 @@ public static class InterfaceBody {
         public Responses Responder => this;
 
         internal static (SizeF Minimum, SizeF Maximum) Measure() => (new SizeF(StandardLayout.LargeObjectWidth, StandardLayout.LargeObjectHeight), new SizeF(float.MaxValue, float.MaxValue));
+
+        // --- [LIFECYCLE]
 
         private IO<Canvas> Canvas => IO.lift(() => Conversions.Required(_canvas, subject: nameof(Editor.Canvas)));
 

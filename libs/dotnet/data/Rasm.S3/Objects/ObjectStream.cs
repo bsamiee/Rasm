@@ -1,6 +1,6 @@
 namespace Rasm.S3.Objects;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ObjectStream(IDisposable response, Stream content, string key, long length, Action? release) : Stream {
     private IDisposable? _response = response;
@@ -36,6 +36,15 @@ internal sealed class ObjectStream(IDisposable response, Stream content, string 
 
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
+    private int Consumed(int count) {
+        _remaining = (count, _remaining) switch {
+            (0, not 0) => Fault.Of(StorageReason.Corrupt, (Key: key, Expected: Length, Actual: Position)).Throw<long>(),
+            (var read, var remaining) when read > remaining => Fault.Of(StorageReason.Corrupt, (Key: key, Expected: Length, Actual: Position + read)).Throw<long>(),
+            (var read, var remaining) => remaining - read,
+        };
+        return count;
+    }
+
     public override void Flush() => throw new NotSupportedException();
 
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
@@ -52,14 +61,5 @@ internal sealed class ObjectStream(IDisposable response, Stream content, string 
             (owned is null ? null : release)?.Invoke();
             base.Dispose(disposing);
         }
-    }
-
-    private int Consumed(int count) {
-        _remaining = (count, _remaining) switch {
-            (0, not 0) => Fault.Of(StorageReason.Corrupt, (Key: key, Expected: Length, Actual: Position)).Throw<long>(),
-            (var read, var remaining) when read > remaining => Fault.Of(StorageReason.Corrupt, (Key: key, Expected: Length, Actual: Position + read)).Throw<long>(),
-            (var read, var remaining) => remaining - read,
-        };
-        return count;
     }
 }

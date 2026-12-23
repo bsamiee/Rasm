@@ -4,6 +4,8 @@ using Rasm.Traversals;
 
 namespace Rasm.Storage.Watching;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed class NoticeBuffer<T>(int capacity, Func<T, T> overflow) : IDisposable {
     private sealed record UntilClosed : TransducerM<IO, Option<T>, T> {
         public override ReducerM<IO, Option<T>, TState> Reduce<TState>(ReducerM<IO, T, TState> reducer)

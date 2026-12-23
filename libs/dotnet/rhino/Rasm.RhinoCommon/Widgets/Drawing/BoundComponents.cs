@@ -10,7 +10,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Widgets.Drawing;
 
-// --- [CODECS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record ComponentRow(Scale Scale, ReadoutFormat Format, Option<double> Resting, bool Settable) {
     internal Interval Range => new(Scale.Signed ? double.Max(0d, Scale.Low) : Scale.Low.At, Scale.High);
@@ -76,8 +76,6 @@ internal sealed record ComponentSchema<T>(
     Func<Domain<T>, Option<T>, Seq<double>, Fin<T>> Join,
     Func<Bound<T>, Seq<(Scale Scale, ReadoutFormat Format)>> Shapes) where T : notnull {
     internal Func<Domain<T>, bool> Represents { get; init; } = static _ => true;
-
-    // --- [TABLE]
 
     private static readonly (Scale Scale, ReadoutFormat Format) s_length = Stated(Scale.Length);
     private static readonly (Scale Scale, ReadoutFormat Format) s_unit = Stated(Scale.Percent with { Step = 0d });
@@ -168,9 +166,6 @@ internal sealed record ComponentSchema<T>(
 
     private static UnitPoint Point(Seq<double> values, int first) => new(Fraction.Clamped((float)values[first]), Fraction.Clamped((float)values[first + 1]));
 
-    // --- [ROWS]
-
     internal Fin<T> Joined(Domain<T> domain, Option<T> current, Seq<double> values)
         => values.Count == Width ? Join(domain, current, values) : Fault.Of(RhinoReason.Mismatched, (typeof(T), values.Count, Width));
-
 }

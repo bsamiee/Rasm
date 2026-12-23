@@ -10,12 +10,9 @@ using Xunit;
 
 namespace Rasm.Skia.Tests.Editing;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class StoreTests {
-
-    // --- [LEVELS]
-
     internal sealed record Level(double Gain, int Channel);
 
     private static readonly Property<Level, double> s_gain = Property.Of(static (Level level) => level.Gain) with {

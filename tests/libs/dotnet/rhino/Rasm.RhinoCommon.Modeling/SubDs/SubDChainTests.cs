@@ -5,12 +5,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.SubDs;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SubDChainTests {
-
-    // --- [BOUNDARIES]
-
     [Fact]
     public Task MissingBoundaryEdgesKeepTheirUnsignedIdsInTheRefusal()
         => Gen.UInt[int.MaxValue + 1u, uint.MaxValue].SampleAsync(static async id => {
@@ -31,8 +28,6 @@ public sealed class SubDChainTests {
         Assert.Equal((ComponentIndexType.SubdEdge, id), Assert.IsType<(ComponentIndexType, uint)>(fault.Subject));
     }
 
-    // --- [GROWTH]
-
     [Theory]
     [InlineData(ChainDirection.Unset, SubDChainType.MixedTag)]
     [InlineData(ChainDirection.Both, SubDChainType.Unset)]
@@ -43,8 +38,6 @@ public sealed class SubDChainTests {
         ChainSeed.Grown seed = new(cage.Edges.First().Id, direction, rule);
         _ = await Expect.FailReasonAsync(SubDChain.Of(cage, seed), RhinoReason.Invalid);
     }
-
-    // --- [LIMIT_CURVES]
 
     [Theory]
     [InlineData(false)]

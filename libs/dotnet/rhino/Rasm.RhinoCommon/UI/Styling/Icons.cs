@@ -17,7 +17,7 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.UI.Styling;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record IconResource {
     public const string Mark = "mark";

@@ -16,7 +16,7 @@ using Rhino.UI.Controls;
 
 namespace Rasm.RhinoCommon.Render.Settings;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record RenderSettingsSource {
     public sealed record Live(RhinoDoc Document) : RenderSettingsSource;
@@ -122,6 +122,10 @@ public closed record RenderSettingsSource {
         => IO.lift(() => ignore(doc.RenderSettings = settings))
             .Bind(_ => current?.Invoke() is false ? unitIO : Opened(doc, live => EffectList.OrderedLike(live, settings))).OnMainThread;
 
+    public static DictionaryOwner Dictionary(RenderSettingsSource source)
+        => new(Read(source, static settings => IO.lift(() => settings.AttachedDictionary.Clone())),
+            edit => Edit(source, Step.Write<RenderSettings>(settings => IO.lift(() => edit(settings.UserDictionary)))));
+
     // --- [RESTORATION]
 
     private static IO<LanguageExt.Unit> Restore(RenderSettings prior, RenderSettings applied, RenderSettings current)
@@ -200,10 +204,4 @@ public closed record RenderSettingsSource {
             };
         }
     }
-
-    // --- [DICTIONARY]
-
-    public static DictionaryOwner Dictionary(RenderSettingsSource source)
-        => new(Read(source, static settings => IO.lift(() => settings.AttachedDictionary.Clone())),
-            edit => Edit(source, Step.Write<RenderSettings>(settings => IO.lift(() => edit(settings.UserDictionary)))));
 }

@@ -8,12 +8,9 @@ using Xunit;
 
 namespace Rasm.Rhino.Rui.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class RuiDocumentTests(Fixtures fixtures) {
-
-    // --- [LOCALIZATION]
-
     [Theory]
     [InlineData("Open", "Öffnen", null)]
     [InlineData("Close", "Schließen", null)]
@@ -29,8 +26,6 @@ public sealed class RuiDocumentTests(Fixtures fixtures) {
         Assert.Equal(german, Assert.Single(text.Elements("locale_1031")).Value);
         Assert.Equal(french, text.Element("locale_1036")?.Value);
     }
-
-    // --- [IDENTITY]
 
     [Fact]
     public void TwoDifferentToolbarsCannotClaimTheSameIdentity() {
@@ -49,8 +44,6 @@ public sealed class RuiDocumentTests(Fixtures fixtures) {
 
         Assert.Equal("missing.svg", Expect.FailedReason(RuiDocument.Of(typeof(RuiDocumentTests).Assembly, file, []), RuiReason.Missing).Subject);
     }
-
-    // --- [PUBLICATION]
 
     [Fact]
     public Task ARefusedOrUnloadablePlugInLeavesThePreviousToolbarIntact()

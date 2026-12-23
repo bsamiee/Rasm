@@ -19,7 +19,7 @@ using Rasm.Skia.Styling;
 
 namespace Rasm.Grasshopper.Widgets;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record ViewportWidget {
     internal abstract Seq<Port> Ports(Port owner);

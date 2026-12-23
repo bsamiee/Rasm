@@ -4,7 +4,7 @@ using UnitsNet;
 
 namespace Rasm.Drafting.Linework;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class LineCap {
@@ -52,8 +52,6 @@ public sealed partial class LineType {
     public UnitsNet.Length Period(LineWidth width, LineCap cap)
         => IsContinuous ? UnitsNet.Length.Zero : width.Width * _pattern.Fold(QuantityValue.Zero, (total, multiple) => total + QuantityValue.Abs(cap.Drawn(multiple)));
 }
-
-// --- [APPLICATIONS]
 
 public sealed record StrokeStyle(LineType Type, LineWidth Width, LineCap Cap) {
     public bool IsContinuous => Type.IsContinuous;

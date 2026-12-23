@@ -6,7 +6,7 @@ using Rasm.Storage.Files;
 
 namespace Rasm.S3.Objects;
 
-// --- [MODELS] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record ObjectMetadata(BlobMeta Blob, HashMap<DigestKind, ContentDigest> Digests, Option<string> Version, Option<string> Provenance) {
     private const string MetadataPrefix = "x-amz-meta-";

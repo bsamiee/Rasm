@@ -3,7 +3,7 @@ using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.RhinoCommon.Modeling.Placement;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Decomposition(Vector3d Translation) {
     public sealed record Rigid(Vector3d Translation, Transform Rotation) : Decomposition(Translation);

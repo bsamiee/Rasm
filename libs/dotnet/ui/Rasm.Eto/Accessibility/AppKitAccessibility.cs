@@ -15,13 +15,10 @@ using SkiaSharp;
 
 namespace Rasm.Eto.Accessibility;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
 internal sealed class AppKitAccessibility : NSAccessibilityElement {
-
-    // --- [STATE]
-
     private static readonly HashMap<string, Act> s_actions = HashMap(
         ("accessibilityPerformPress", Act.Press), ("accessibilityPerformIncrement", Act.Increment),
         ("accessibilityPerformDecrement", Act.Decrement), ("accessibilityPerformShowMenu", Act.ShowMenu),
@@ -147,7 +144,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
                 grid: (NSAccessibilityRoles.TableRole, None),
                 menu: (NSAccessibilityRoles.MenuRole, None));
 
-    // --- [GEOMETRY_AND_PATTERNS]
+    // --- [ATTRIBUTES]
 
     public override CGRect AccessibilityFrame => Current.Map(static held => held.Tree.Screened(held.Node.Frame)).IfNone(CGRect.Empty);
 

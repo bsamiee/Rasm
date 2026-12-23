@@ -10,7 +10,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Booleans;
 
 public sealed class SolidBooleanTests {
 
-    // --- [UNION]
+    // --- [UNIONS]
 
     [Theory]
     [InlineData(true)]

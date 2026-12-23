@@ -15,6 +15,7 @@ namespace Rasm.Metal.Pipelines;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class EffectKernels {
+
     // --- [DRAFTING]
 
     internal static Fin<Work> Encode(Drafting field)
@@ -225,8 +226,6 @@ internal static class EffectKernels {
                 }, [haze.Picture, refined]),
         };
 
-    // --- [GUIDED_FILTER]
-
     private static IO<Unit> Guided(CommandScope scope, Enhancement.Guided filter, PixelExtent extent, MPSImage destination) {
         int rows = (extent.Height - 1) / filter.Downsample + 1;
         int width = (extent.Width - 1) / filter.Downsample + 1;
@@ -261,8 +260,6 @@ internal static class EffectKernels {
         }
     }
 
-    // --- [DEHAZE]
-
     private static PixelPass Dark(PixelPass picture, Vector3 air, int radius, PixelExtent extent) {
         int first = int.Min(radius, 1);
         PixelPass channel = new PixelPass.Kernel(new PixelKernel<Dark_channel>(new Dark_channel { air = air, stride = first }) { Taps = first is 0 ? 1 : 9 }, [picture], extent);
@@ -274,8 +271,6 @@ internal static class EffectKernels {
             return stride > 0 ? stride.Cons(Window(covered + stride)) : [];
         }
     }
-
-    // --- [DETAIL_PYRAMID]
 
     internal static Fin<PixelPass> AreaMean(PixelPass input, PixelExtent extent)
         => toSeq(Range(0, BitOperations.Log2((uint)int.Max(extent.Width, extent.Height))))

@@ -23,16 +23,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.Grasshopper.Widgets;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-public static class WidgetLink {
-    public static Seq<WidgetLink<TState>> Derived<TState>() where TState : notnull
-        => Property.Derived<TState>().Choose(static property => property.Open(new Opened<TState>(property))).Strict();
-
-    private sealed record Opened<TState>(Property<TState> Member) : IShapeReader<Option<WidgetLink<TState>>> where TState : notnull {
-        public Option<WidgetLink<TState>> Read<T>() where T : notnull => Member is Property<TState, T> { Write.IsSome: true } typed ? Some<WidgetLink<TState>>(new WidgetLink<TState, T>(typed)) : None;
-    }
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record WidgetLink<TState> where TState : notnull {
     public abstract Key Key { get; }
@@ -252,4 +243,13 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
 
     private static Fin<Transform> Transformed(Transform start, Transform end, double progress)
         => Decomposition.Between(start, end, Rhino.RhinoMath.ZeroTolerance).Bind(sample => sample(double.Clamp(progress, 0d, 1d)));
+}
+
+public static class WidgetLink {
+    public static Seq<WidgetLink<TState>> Derived<TState>() where TState : notnull
+        => Property.Derived<TState>().Choose(static property => property.Open(new Opened<TState>(property))).Strict();
+
+    private sealed record Opened<TState>(Property<TState> Member) : IShapeReader<Option<WidgetLink<TState>>> where TState : notnull {
+        public Option<WidgetLink<TState>> Read<T>() where T : notnull => Member is Property<TState, T> { Write.IsSome: true } typed ? Some<WidgetLink<TState>>(new WidgetLink<TState, T>(typed)) : None;
+    }
 }

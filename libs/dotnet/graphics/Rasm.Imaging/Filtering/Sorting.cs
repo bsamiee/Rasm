@@ -7,7 +7,7 @@ using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Filtering;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<string>]
 public sealed partial class SortMetric {
@@ -45,10 +45,10 @@ public closed record SortOrder {
     }
 
     public sealed record Keyed : SortOrder {
-        private Keyed(int channel, bool descending) => (Channel, Descending) = (channel, descending);
-
         public int Channel { get; }
         public bool Descending { get; }
+
+        private Keyed(int channel, bool descending) => (Channel, Descending) = (channel, descending);
 
         [MethodShape]
         public static Fin<Keyed> Validated(int channel, bool descending)

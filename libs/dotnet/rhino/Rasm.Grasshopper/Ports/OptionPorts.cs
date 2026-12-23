@@ -6,18 +6,18 @@ using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.Grasshopper.Ports;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class OptionPorts(Slot slot) : IShapeReader<Inlet> {
+    private delegate void Apply<TBuffer>(ref TBuffer buffer);
+
+    private sealed record OptionPort<TBuffer>(Inlet Inlet, Func<object, Fin<Apply<TBuffer>>> Assign);
+
     public Inlet Read<T>() where T : notnull
         => !slot.Holds(typeof(T)) && StateShape.Of<T>().Source is IObjectTypeShape<T> { Constructor.IsPublic: true } shape
             && shape.Constructor.Accept(new OptionsConstructor<T>(slot.Within(typeof(T)), shape)) is Inlet inlet
             ? inlet
             : Inlet.Failed(slot.Missing(typeof(T)));
-
-    private delegate void Apply<TBuffer>(ref TBuffer buffer);
-
-    private sealed record OptionPort<TBuffer>(Inlet Inlet, Func<object, Fin<Apply<TBuffer>>> Assign);
 
     private sealed class OptionsConstructor<T>(Slot slot, IObjectTypeShape<T> shape) : TypeShapeVisitor where T : notnull {
         public override object? VisitConstructor<TDeclaringType, TArgumentState>(IConstructorShape<TDeclaringType, TArgumentState> constructorShape, object? state = null)

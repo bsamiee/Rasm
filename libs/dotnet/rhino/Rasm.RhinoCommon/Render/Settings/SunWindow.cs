@@ -6,14 +6,11 @@ using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Settings;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ComplexValueObject]
 [ValidationError<Fault<RhinoReason>>]
 public sealed partial class SunWindow {
-
-    // --- [STATE]
-
     public LocalDateTime Start { get; }
     public LocalDateTime End { get; }
     public Period Step { get; }

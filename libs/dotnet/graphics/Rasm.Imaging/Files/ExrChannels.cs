@@ -4,7 +4,7 @@ using TinyEXR;
 
 namespace Rasm.Imaging.Files;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ExrChannels(Seq<string> Names, Option<AlphaConvention> Alpha = default) {
     internal const string Opacity = "opacity";

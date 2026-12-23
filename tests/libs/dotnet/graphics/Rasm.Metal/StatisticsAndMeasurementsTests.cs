@@ -12,24 +12,17 @@ using Xunit;
 
 namespace Rasm.Metal.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class StatisticsAndMeasurementsTests {
+
+    // --- [STATISTICS]
+
     public static TheoryData<FrameStatistic, float> GrayLevels { get; } = new() {
         { FrameStatistic.White, 2f },
         { FrameStatistic.LogMean, -2f / 3f },
         { FrameStatistic.LogMinimum, -2f },
         { FrameStatistic.LogMaximum, 1f },
-    };
-
-    public static TheoryData<FrameStatistic, float[], float> OneSidedLevels { get; } = new() {
-        { FrameStatistic.LogMinimum, [2f, 4f], 1f },
-        { FrameStatistic.LogMaximum, [0.25f, 0.5f], -1f },
-    };
-
-    public static TheoryData<int, int, float[], Vector2> ThinRamps { get; } = new() {
-        { 8, 1, [0.125f, 0.25f, 0.375f, 0.5f, 0.625f, 0.75f, 0.875f, 1f], Vector2.UnitX },
-        { 8, 1, [1f, 0.875f, 0.75f, 0.625f, 0.5f, 0.375f, 0.25f, 0.125f], -Vector2.UnitX },
-        { 1, 8, [1f, 0.875f, 0.75f, 0.625f, 0.5f, 0.375f, 0.25f, 0.125f], Vector2.UnitY },
-        { 1, 8, [0.125f, 0.25f, 0.375f, 0.5f, 0.625f, 0.75f, 0.875f, 1f], -Vector2.UnitY },
     };
 
     [Theory]
@@ -44,6 +37,11 @@ public sealed class StatisticsAndMeasurementsTests {
 
         Assert.Equal(expected, measured.Value.X, 1e-5f);
     }
+
+    public static TheoryData<FrameStatistic, float[], float> OneSidedLevels { get; } = new() {
+        { FrameStatistic.LogMinimum, [2f, 4f], 1f },
+        { FrameStatistic.LogMaximum, [0.25f, 0.5f], -1f },
+    };
 
     [Theory]
     [MemberData(nameof(OneSidedLevels), DisableDiscoveryEnumeration = true)]
@@ -154,6 +152,25 @@ public sealed class StatisticsAndMeasurementsTests {
     }
 
     [Fact]
+    public void ChartReadbackAveragesEachPatchAtItsPlacedCoordinatesInRowMajorOrder() {
+        PixelExtent extent = PixelExtent.Validated(16, 14).ThrowIfFail();
+        FrameQuad quad = FrameQuad.Validated(new(2f, 4f), new(14f, 4f), new(14f, 12f), new(2f, 12f)).ThrowIfFail();
+        ChartPlacement.Flat placement = ChartPlacement.Flat.Validated(ColorChart.ColorCheckerClassic, quad, 1f).ThrowIfFail();
+        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X, p.Y, p.X * p.Y, 1f));
+        PixelPass source = TextureSamples.Pass(pixels, extent);
+
+        MeasuredValue.Patches measured = Assert.IsType<MeasuredValue.Patches>(
+            PassEncoder.Measure(source, new Measurement.Patches(placement, Gamut.StandardRgb)).Run());
+
+        Assert.Equal(24, measured.Samples.Patches.Count);
+        Expect.Close(new Vector3(2.5f, 4.5f, 11.25f), measured.Samples.Patches[0], 1e-5);
+        Expect.Close(new Vector3(12.5f, 4.5f, 56.25f), measured.Samples.Patches[5], 1e-5);
+        Expect.Close(new Vector3(2.5f, 6.5f, 16.25f), measured.Samples.Patches[6], 1e-5);
+    }
+
+    // --- [SCOPES]
+
+    [Fact]
     public void HistogramCountsStraightCoveredChannelsInStopBinsAboveUnity() {
         PixelExtent extent = PixelExtent.Validated(4, 1).ThrowIfFail();
         Vector4[] pixels = [new(0.2f, 0.55f, 2f, 1f), new(1f, 0.2f, 4f, 1f), new(3f, 2f, 5f, 0f), new(1f, 0.275f, 0.275f, 0.5f)];
@@ -244,6 +261,8 @@ public sealed class StatisticsAndMeasurementsTests {
             });
     }
 
+    // --- [LIGHTING]
+
     [Theory]
     [InlineData(1, 1)]
     [InlineData(1, 4)]
@@ -259,6 +278,13 @@ public sealed class StatisticsAndMeasurementsTests {
         Assert.Equal(0f, measured.Direction.Length(), 1e-4f);
         Assert.False(measured.Backlit);
     }
+
+    public static TheoryData<int, int, float[], Vector2> ThinRamps { get; } = new() {
+        { 8, 1, [0.125f, 0.25f, 0.375f, 0.5f, 0.625f, 0.75f, 0.875f, 1f], Vector2.UnitX },
+        { 8, 1, [1f, 0.875f, 0.75f, 0.625f, 0.5f, 0.375f, 0.25f, 0.125f], -Vector2.UnitX },
+        { 1, 8, [1f, 0.875f, 0.75f, 0.625f, 0.5f, 0.375f, 0.25f, 0.125f], Vector2.UnitY },
+        { 1, 8, [0.125f, 0.25f, 0.375f, 0.5f, 0.625f, 0.75f, 0.875f, 1f], -Vector2.UnitY },
+    };
 
     [Theory]
     [MemberData(nameof(ThinRamps), DisableDiscoveryEnumeration = true)]
@@ -284,22 +310,5 @@ public sealed class StatisticsAndMeasurementsTests {
 
         Assert.True(measured.Backlit);
         Assert.Equal(0f, measured.Direction.Length(), 1e-4f);
-    }
-
-    [Fact]
-    public void ChartReadbackAveragesEachPatchAtItsPlacedCoordinatesInRowMajorOrder() {
-        PixelExtent extent = PixelExtent.Validated(16, 14).ThrowIfFail();
-        FrameQuad quad = FrameQuad.Validated(new(2f, 4f), new(14f, 4f), new(14f, 12f), new(2f, 12f)).ThrowIfFail();
-        ChartPlacement.Flat placement = ChartPlacement.Flat.Validated(ColorChart.ColorCheckerClassic, quad, 1f).ThrowIfFail();
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X, p.Y, p.X * p.Y, 1f));
-        PixelPass source = TextureSamples.Pass(pixels, extent);
-
-        MeasuredValue.Patches measured = Assert.IsType<MeasuredValue.Patches>(
-            PassEncoder.Measure(source, new Measurement.Patches(placement, Gamut.StandardRgb)).Run());
-
-        Assert.Equal(24, measured.Samples.Patches.Count);
-        Expect.Close(new Vector3(2.5f, 4.5f, 11.25f), measured.Samples.Patches[0], 1e-5);
-        Expect.Close(new Vector3(12.5f, 4.5f, 56.25f), measured.Samples.Patches[5], 1e-5);
-        Expect.Close(new Vector3(2.5f, 6.5f, 16.25f), measured.Samples.Patches[6], 1e-5);
     }
 }

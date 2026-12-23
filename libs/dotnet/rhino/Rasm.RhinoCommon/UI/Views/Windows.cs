@@ -15,7 +15,7 @@ using static Eto.Drawing.Point;
 
 namespace Rasm.RhinoCommon.UI.Views;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class HostedWindow(HostView.Window view, RhinoDoc document) : Form(view.Handler()) {
     private readonly HostFrame _frame = new(() => HostedView.Opened(view, new RowScope(view.Identity, Some(document), new CommitMode.Immediate())));

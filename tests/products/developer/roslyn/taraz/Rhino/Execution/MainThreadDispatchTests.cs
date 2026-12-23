@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Execution;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class MainThreadDispatchTests : CodeFixVerifier<CallReachabilityRule, RhinoCodeFix, CSharpCodeFixTest<CallReachabilityRule, RhinoCodeFix>, DefaultVerifier> {
     public static TheoryData<string> WorkerConditions
         => [

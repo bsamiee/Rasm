@@ -13,6 +13,8 @@ using Xunit;
 
 namespace Rasm.Metal.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class PassGraphAndFusionTests(TestHost host) {
     [Fact]
     public void ACompositeReportsTheRangeFaultOfItsProceduralChild() {

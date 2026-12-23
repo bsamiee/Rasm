@@ -17,7 +17,12 @@ using Xunit;
 
 namespace Rasm.Metal.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class PictureTests {
+
+    // --- [GRADES]
+
     [Fact]
     public void ACompleteOrderedDitherTileConservesMeanLightAtEveryRepresentableCoverage() {
         PixelExtent extent = PixelExtent.Validated(8, 8 * 65).ThrowIfFail();
@@ -82,6 +87,22 @@ public sealed class PictureTests {
     }
 
     [Fact]
+    public void ALocallyReversedWarpMovesOneImpulseInEachDirectionWithoutGhosts() {
+        PixelExtent extent = PixelExtent.Validated(32, 3).ThrowIfFail();
+        PixelPass input = TextureSamples.Pass(PixelSamples.Create(32, 3, static p => p.X is 16 ? Vector4.One : Vector4.UnitW), extent);
+        PixelPass share = TextureSamples.Pass(PixelSamples.Create(32, 3, static p => new Vector4(new Vector3(p.Y / 2f), 1f)), extent);
+        CoordinateMap.Planar shift = new(Matrix3x2.CreateTranslation(8f, 0f), Sampling.Nearest, (WrapMode.Clamp, WrapMode.Clamp));
+        PixelPass.Warped moved = new(input, [new WarpSample(shift, Vector4.One)]) { Share = new VaryingNumber(0.5f, -1f, Some(share)) };
+        PixelFrame image = PassEncoder.Rendered(moved, extent).Run();
+
+        Vector4[] expected = PixelSamples.Create(32, 3, static p => p.X == 20 - 4 * p.Y ? Vector4.One : Vector4.UnitW);
+        Vector4[] actual = [.. image.View.Span];
+        Assert.Equal(expected, actual);
+    }
+
+    // --- [MASKS]
+
+    [Fact]
     public void AQuarterResolutionMatteFollowsTheFrameThroughAnOffCentreCrop()
         => Gen.Int[2, 6].Select(Gen.Int[2, 4]).Sample(static sample => {
             int width = sample.Item1 * 8;
@@ -104,20 +125,6 @@ public sealed class PictureTests {
             });
             Expect.Close(expected, [.. result.View.Span], 0.001f);
         }, iter: 12, threads: 1);
-
-    [Fact]
-    public void ALocallyReversedWarpMovesOneImpulseInEachDirectionWithoutGhosts() {
-        PixelExtent extent = PixelExtent.Validated(32, 3).ThrowIfFail();
-        PixelPass input = TextureSamples.Pass(PixelSamples.Create(32, 3, static p => p.X is 16 ? Vector4.One : Vector4.UnitW), extent);
-        PixelPass share = TextureSamples.Pass(PixelSamples.Create(32, 3, static p => new Vector4(new Vector3(p.Y / 2f), 1f)), extent);
-        CoordinateMap.Planar shift = new(Matrix3x2.CreateTranslation(8f, 0f), Sampling.Nearest, (WrapMode.Clamp, WrapMode.Clamp));
-        PixelPass.Warped moved = new(input, [new WarpSample(shift, Vector4.One)]) { Share = new VaryingNumber(0.5f, -1f, Some(share)) };
-        PixelFrame image = PassEncoder.Rendered(moved, extent).Run();
-
-        Vector4[] expected = PixelSamples.Create(32, 3, static p => p.X == 20 - 4 * p.Y ? Vector4.One : Vector4.UnitW);
-        Vector4[] actual = [.. image.View.Span];
-        Assert.Equal(expected, actual);
-    }
 
     [Fact]
     public void OppositeMattesPartitionTheLightAddedByAnExposure() {
@@ -201,29 +208,7 @@ public sealed class PictureTests {
         Expect.Close(expected, result.View.Span.GetRowSpan(4), 0.0002f);
     }
 
-    [Fact]
-    public void ContourLinesTakeOppositeInksAroundAWiderZeroLineOnMiddleGrayAndHatchOnlyAboveTheBurnStop() {
-        PixelExtent extent = PixelExtent.Validated(25, 5).ThrowIfFail();
-        PixelPass light = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p =>
-            new Vector4(new Vector3(0.18f * float.Exp2((p.X - 12) / 4f)), 1f)), extent);
-        PixelPass black = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.UnitW), extent);
-        Vector4 red = new(1f, 0f, 0f, 1f);
-        Vector4 blue = new(0f, 0f, 1f, 1f);
-        SignalLight warm = new(red, ColorTransform.Of([]));
-        SignalLight cold = new(blue, ColorTransform.Of([]));
-        PositionalOperation.Contours lines = new(light, Gamut.StandardRgb, warm, cold, warm, Step: 2f, Saturation: 1f, Dim: 1f,
-            LineWidth: 1f, ZeroWidth: 2f, LineOpacity: 1f, HatchPitch: 6f, BurnOpacity: 0.5f, BurnStops: Some(2.6f));
-        PixelFrame image = PassEncoder.Rendered(new PixelPass.Positional(black, lines), extent).Run();
-
-        Vector4[] expected = PixelSamples.Create(extent.Width, 1, p => p.X switch {
-            4 or 12 => blue,
-            11 or 13 => new Vector4(0f, 0f, 0.5f, 1f),
-            20 => red,
-            23 => new Vector4(0.5f, 0f, 0f, 1f),
-            _ => Vector4.UnitW,
-        });
-        Expect.Close(expected, image.View.Span.GetRowSpan(2), 1e-5f);
-    }
+    // --- [DIFFERENCES]
 
     [Fact]
     public void DifferenceMeasuresStraightColorBeforeApplyingItsOwnOpacity() {
@@ -312,6 +297,32 @@ public sealed class PictureTests {
         PixelPass source = TextureSamples.Pass([Vector4.One, Vector4.Zero], extent);
         PixelPass reference = TextureSamples.Pass([Vector4.Zero, Vector4.One], extent);
         Expect.FailedReason(PassEncoder.Measure(source, new Measurement.Reach(reference, Quantile: 0.95f)).RunSafe(), ImagingReason.NoSamples);
+    }
+
+    // --- [MEASUREMENTS]
+
+    [Fact]
+    public void ContourLinesTakeOppositeInksAroundAWiderZeroLineOnMiddleGrayAndHatchOnlyAboveTheBurnStop() {
+        PixelExtent extent = PixelExtent.Validated(25, 5).ThrowIfFail();
+        PixelPass light = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p =>
+            new Vector4(new Vector3(0.18f * float.Exp2((p.X - 12) / 4f)), 1f)), extent);
+        PixelPass black = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.UnitW), extent);
+        Vector4 red = new(1f, 0f, 0f, 1f);
+        Vector4 blue = new(0f, 0f, 1f, 1f);
+        SignalLight warm = new(red, ColorTransform.Of([]));
+        SignalLight cold = new(blue, ColorTransform.Of([]));
+        PositionalOperation.Contours lines = new(light, Gamut.StandardRgb, warm, cold, warm, Step: 2f, Saturation: 1f, Dim: 1f,
+            LineWidth: 1f, ZeroWidth: 2f, LineOpacity: 1f, HatchPitch: 6f, BurnOpacity: 0.5f, BurnStops: Some(2.6f));
+        PixelFrame image = PassEncoder.Rendered(new PixelPass.Positional(black, lines), extent).Run();
+
+        Vector4[] expected = PixelSamples.Create(extent.Width, 1, p => p.X switch {
+            4 or 12 => blue,
+            11 or 13 => new Vector4(0f, 0f, 0.5f, 1f),
+            20 => red,
+            23 => new Vector4(0.5f, 0f, 0f, 1f),
+            _ => Vector4.UnitW,
+        });
+        Expect.Close(expected, image.View.Span.GetRowSpan(2), 1e-5f);
     }
 
     [Fact]

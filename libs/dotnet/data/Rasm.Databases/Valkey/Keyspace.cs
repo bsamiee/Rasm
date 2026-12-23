@@ -4,9 +4,17 @@ using StackExchange.Redis;
 
 namespace Rasm.Databases.Valkey;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record Keyspace {
+    internal sealed record Values : Keyspace {
+        internal Values(string name) : base(name, "kv") { }
+    }
+
+    internal sealed record Documents : Keyspace {
+        internal Documents(string name) : base(name, "doc") { }
+    }
+
     internal static readonly RedisValue[] s_stamp = ["revision", "at", "bytes", "version"];
     internal static readonly RedisValue[] s_document = [.. s_stamp, "codec", "content"];
 
@@ -80,14 +88,6 @@ internal closed record Keyspace {
     internal string Stored(string key) => $"{Prefix}:{key}";
 
     internal static string StreamKey(string channel) => $"stream:{{{Uri.EscapeDataString(channel)}}}";
-
-    internal sealed record Values : Keyspace {
-        internal Values(string name) : base(name, "kv") { }
-    }
-
-    internal sealed record Documents : Keyspace {
-        internal Documents(string name) : base(name, "doc") { }
-    }
 
     internal RedisValue[] MutationArgs(
         string channel,
@@ -176,8 +176,6 @@ internal closed record Keyspace {
         return read(lease);
     }
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 [GenerateShapeFor<(EncodedBytes, Revision)>]
 internal sealed partial class ValkeyValueShapes;

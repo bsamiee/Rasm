@@ -4,7 +4,7 @@ using Rasm.RhinoCommon.Modeling.Surfaces;
 
 namespace Rasm.RhinoCommon.Modeling.Placement;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Alignment {
     public sealed record Freeform : Alignment;

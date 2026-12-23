@@ -10,11 +10,10 @@ using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage.Records;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 [TypeShape(InferClosedTypePolymorphism = true)]
 public closed record FilterValue {
-    private static readonly MethodInfo s_key = StoreCodec.Family(Key<object>);
-    private static readonly ConditionalWeakTable<Type, Func<object, FilterValue>> s_keys = [];
-
     public sealed record Flag(bool Value) : FilterValue;
 
     public sealed record Integer(long Value) : FilterValue;
@@ -41,6 +40,9 @@ public closed record FilterValue {
     public sealed record Choice(string Name, decimal Ordinal) : FilterValue;
 
     public sealed record Span(NodaTime.Duration Value) : FilterValue;
+
+    private static readonly MethodInfo s_key = StoreCodec.Family(Key<object>);
+    private static readonly ConditionalWeakTable<Type, Func<object, FilterValue>> s_keys = [];
 
     internal object Scalar(Type type)
         => this switch {

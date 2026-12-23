@@ -28,7 +28,7 @@ using Weasel.Postgresql;
 
 namespace Rasm.Databases.Postgres;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record TextTag(string Value) {
     internal const string Suffix = "text_tag";
@@ -41,16 +41,12 @@ internal sealed record TextTag(string Value) {
             .Map(_ => tags.Distinct().Map(static tag => new TextTag($"{tag.Kind}{Separator}{tag.Value}")).Strict());
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sources, Option<(DataConnection Db, Scope Scope)> ambient)
     : SqlInterpreter(now, sources.Dialect, sources, ambient) {
     private static readonly IComparer<NpgsqlTid> s_tidOrder = Comparer<NpgsqlTid>.Create(static (left, right)
         => left.BlockNumber != right.BlockNumber
             ? left.BlockNumber.CompareTo(right.BlockNumber)
             : left.OffsetNumber.CompareTo(right.OffsetNumber));
-
-    // --- [SESSIONS]
 
     internal PostgresSources Sources { get; } = sources;
 
@@ -59,6 +55,8 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             | StoreCapabilities.Watch | StoreCapabilities.ReadyWatch | StoreCapabilities.Follow | StoreCapabilities.Publish;
 
     protected override MappingSchema Mapping => Sources.Mapping;
+
+    // --- [SESSIONS]
 
     protected override StoreInterpreter Joined(IO<Instant> now, DataConnection db, Scope scope) => new PostgresInterpreter(now, Sources, Some((db, scope)));
 
@@ -170,11 +168,23 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             new DataParameter("names", changes.Map(static change => change.Name).ToArray()),
             new DataParameter("values", changes.Map(static change => change.Value).ToArray())));
 
-    // --- [POSITIONS]
-
     internal static IO<int> Run(DataConnection db, string sql) => IO.liftAsync(env => db.ExecuteAsync(sql, env.Token));
 
     internal static IO<T> Scalar<T>(DataConnection db, string sql) => IO.liftAsync(env => db.ExecuteAsync<T>(sql, env.Token));
+
+    internal static IO<Seq<TRow>> QueryUnion<TRow>(DataConnection db, Seq<string> queries) {
+        string columns = PostgresSources.Listed(toSeq(db.MappingSchema.GetEntityDescriptor(typeof(TRow)).Columns));
+        return queries switch {
+            { IsEmpty: true } => IO.pure(Seq<TRow>()),
+            _ => IO.liftAsync(env => db.QueryToArrayAsync<TRow>(
+                    $"SELECT {columns} FROM ({string.Join("\nUNION ALL\n", queries.Map((query, index) => string.Create(
+                        CultureInfo.InvariantCulture, $"SELECT {index} AS _ord, _q.* FROM ({query}) AS _q({columns})")))}) AS _u ORDER BY _ord",
+                    env.Token))
+                .Map(static rows => toSeq(rows)),
+        };
+    }
+
+    // --- [POSITIONS]
 
     internal static IO<NpgsqlLogSequenceNumber> Position(DataConnection db) => Scalar<NpgsqlLogSequenceNumber>(db, "SELECT pg_current_wal_insert_lsn()");
 
@@ -242,17 +252,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 
     internal static string Milliseconds(NodaTime.Duration span) => string.Create(CultureInfo.InvariantCulture, $"{(long)span.TotalMilliseconds}ms");
 
-    internal static IO<Seq<TRow>> QueryUnion<TRow>(DataConnection db, Seq<string> queries) {
-        string columns = PostgresSources.Listed(toSeq(db.MappingSchema.GetEntityDescriptor(typeof(TRow)).Columns));
-        return queries switch {
-            { IsEmpty: true } => IO.pure(Seq<TRow>()),
-            _ => IO.liftAsync(env => db.QueryToArrayAsync<TRow>(
-                    $"SELECT {columns} FROM ({string.Join("\nUNION ALL\n", queries.Map((query, index) => string.Create(
-                        CultureInfo.InvariantCulture, $"SELECT {index} AS _ord, _q.* FROM ({query}) AS _q({columns})")))}) AS _u ORDER BY _ord",
-                    env.Token))
-                .Map(static rows => toSeq(rows)),
-        };
-    }
+    // --- [MAINTENANCE]
 
     protected override Fin<Execution<Seq<SchemaStep>>> Reconcile(SchemaMode mode)
         => PostgresSchema.Read(Sources).Bind(schema => mode is SchemaMode.PlanOnly
@@ -604,7 +604,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             || Optional(thrown.InnerException).Bind(Classified);
 }
 
-// --- [OPERATIONS]----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 file static class SearchSql {
     [Sql.Expression("({0} <@> to_bm25query({1}, {2}))", ServerSideOnly = true)]

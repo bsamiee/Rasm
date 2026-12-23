@@ -26,6 +26,8 @@ using Xunit;
 
 namespace Darkroom.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class PictureTests(Fixtures fixtures) {
     [Fact]
     public void AFrameIsTheLargestCenteredRectangleOfItsProportionInEitherOrientation()

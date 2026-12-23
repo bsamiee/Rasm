@@ -14,6 +14,8 @@ using Xunit;
 
 namespace Rasm.Storage.Tests.Remote;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class RemoteStageTests(Fixtures fixtures) : StageTests {
     protected override async ValueTask<(StoreAddress Address, Func<string, byte[], Task> Write)> WorkspaceAsync() {
         DirectoryInfo root = await fixtures.TakeAsync(Fixtures.Folder);

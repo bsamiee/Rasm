@@ -11,6 +11,8 @@ using Xunit;
 
 namespace Rasm.Databases.Tests.Postgres;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Collection<PostgresFixture>]
 public sealed class ReplicaTests(PostgresCluster cluster) {
     private sealed record Balance(int Id, long Amount);

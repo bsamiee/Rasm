@@ -9,7 +9,7 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.Collections;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class GeneratorSteps(CompilationStart host) {
     private readonly ImmutableArray<IMethodSymbol> _withComparer = GetMethods(host.Type(typeof(IncrementalValueProviderExtensions)), nameof(IncrementalValueProviderExtensions.WithComparer));
@@ -82,7 +82,7 @@ internal sealed class ComparerContracts(CompilationStart host) {
         && SymbolEqualityComparer.Default.Equals(result, key);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ValueEqualityRule() : CompilationStartAnalyzer(Descriptors.ValueEquality) {

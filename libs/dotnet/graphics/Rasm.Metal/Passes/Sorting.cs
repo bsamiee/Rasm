@@ -11,7 +11,7 @@ using Rasm.Metal.Pipelines;
 
 namespace Rasm.Metal.Passes;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 file sealed record RowSort(PixelExtent Extent, Option<(int Index, bool Descending)> Channel)
     : GraphPass(Channel.IsSome ? [new(Extent)] : [new(Extent), new(Extent)], [new(Extent)]) {

@@ -12,14 +12,11 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union CurveReach(double, Point3d, Seq<GeometryBase>, Interval, Surface);
 
 public closed record CurveEdit : GeometryEdit<Curve> {
-
-    // --- [CASES]
-
     public sealed record Extend(CurveEnd End, CurveReach Reach) : CurveEdit {
         public CurveExtensionStyle Style { get; init; } = CurveExtensionStyle.Smooth;
     }
@@ -147,8 +144,6 @@ public closed record CurveEdit : GeometryEdit<Curve> {
     public sealed record Involute(double Start) : CurveEdit;
 
     public sealed record Evolute : CurveEdit;
-
-    // --- [STEPS]
 
     public override unsafe Step<Curve> Stepped(Conditions conditions)
         => this switch {

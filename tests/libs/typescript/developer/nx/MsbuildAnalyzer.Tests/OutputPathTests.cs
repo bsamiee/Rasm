@@ -2,7 +2,7 @@ using Xunit;
 
 namespace MsbuildAnalyzer.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public sealed class OutputPathWorkspace : Analyzed {
     public OutputPathWorkspace() : base(
@@ -40,6 +40,8 @@ public sealed class OutputPathWorkspace : Analyzed {
         await base.InitializeAsync().ConfigureAwait(false);
     }
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class OutputPathTests(OutputPathWorkspace analyzed) : IClassFixture<OutputPathWorkspace> {
 

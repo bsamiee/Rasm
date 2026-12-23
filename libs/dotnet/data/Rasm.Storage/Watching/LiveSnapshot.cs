@@ -2,6 +2,8 @@ using Rasm.Storage.Documents;
 
 namespace Rasm.Storage.Watching;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public closed record LiveState {
     public sealed record Live : LiveState;
 

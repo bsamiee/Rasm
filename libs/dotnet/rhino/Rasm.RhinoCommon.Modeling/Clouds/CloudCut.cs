@@ -4,7 +4,7 @@ using Rasm.RhinoCommon.Documents.Units;
 
 namespace Rasm.RhinoCommon.Modeling.Clouds;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record CloudHalves(Option<PointCloud> Above, Option<PointCloud> Below) : Shapes {
     public override Seq<GeometryBase> Geometry => [.. Above.ToSeq(), .. Below.ToSeq()];

@@ -5,12 +5,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Solids;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ShellTests {
-
-    // --- [HOLLOWING]
-
     [Fact]
     public async Task HollowingReportsWhichRequestedOpeningIsOutsideTheFaceTable() {
         using Brep box = new BoundingBox(0, 0, 0, 30, 20, 10).ToBrep();
@@ -18,8 +15,6 @@ public sealed class ShellTests {
         Fault<RhinoReason> failure = await Expect.FailReasonAsync(new Shell.Hollow([0, box.Faces.Count], 1d).Run(ModelGrid.Model, box), RhinoReason.OutOfRange);
         Assert.Equal(Some(1), failure.Index);
     }
-
-    // --- [OFFSETTING]
 
     [Fact]
     public Task SignedSolidOffsetOfAPlaneEnclosesTheSlabBetweenTheTwoPlanes()

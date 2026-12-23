@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.Thinktecture.FactoryValidation;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class OneSidedBoundTests : CSharpRuleTest<OneSidedBoundRule> {
     [Fact]
     public Task ReportsAFloatingValueBoundedOnlyFromBelowOrOnlyFromAbove()

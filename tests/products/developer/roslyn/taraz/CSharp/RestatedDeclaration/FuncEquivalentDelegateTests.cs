@@ -4,6 +4,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.RestatedDeclaration;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class FuncEquivalentDelegateTests : CSharpRuleTest<FuncEquivalentDelegateRule> {
     [Fact]
     public Task ReportsADelegateAnActionOrFuncRestates()

@@ -10,7 +10,7 @@ using Wacton.Unicolour;
 
 namespace Darkroom.Interface;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum StyleFaceMode {
     Assigned,

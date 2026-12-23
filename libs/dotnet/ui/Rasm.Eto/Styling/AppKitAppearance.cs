@@ -18,9 +18,6 @@ namespace Rasm.Eto.Styling;
 
 [SupportedOSPlatform("macos")]
 internal static class AppKitAppearance {
-
-    // --- [STATE]
-
     private sealed record MeasuredMetrics(NFloat FontSize, string Culture, long Version, TextFace Face, TextFace Code, float ControlHeight);
 
     private sealed record CachedAppearance(Option<string> Name, MeasuredMetrics Metrics, HostAppearance Value);

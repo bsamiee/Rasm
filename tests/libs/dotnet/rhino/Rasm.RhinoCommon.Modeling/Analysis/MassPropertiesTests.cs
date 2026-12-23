@@ -5,12 +5,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Analysis;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MassPropertiesTests {
-
-    // --- [LENGTH]
-
     [Fact]
     public async Task AnisotropicStretchWeightsEachWireLegByItsOwnLength() {
         using PolylineCurve corner = new([Point3d.Origin, new(3, 0, 0), new(3, 4, 0)]);
@@ -20,8 +17,6 @@ public sealed class MassPropertiesTests {
         Assert.Equal(18d, mass.Length, ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new Point3d(5, 4, 0), mass.Centroid, ModelGrid.Model.Absolute);
     }
-
-    // --- [AREA]
 
     [Fact]
     public async Task MeasuringATrimmedFaceExcludesItsHoleAndTheOtherFacesOfTheBrep() {
@@ -36,8 +31,6 @@ public sealed class MassPropertiesTests {
         Assert.Equal(66d, face.Area, ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new Point3d((72d * 6 - 6d * 2.5) / 66d, 3, 0), face.Centroid, ModelGrid.Model.Absolute);
     }
-
-    // --- [VOLUME]
 
     [Fact]
     public Task TheCentroidWeightsEveryInstanceByItsDensityAndScaledVolume()

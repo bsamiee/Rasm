@@ -12,7 +12,7 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.UI.Pickers;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ContentPicker(Bound<Picked<Guid>> Value, ContentBrowser Browser) : View.Component {
     public override View Drawn(Context context) => Picker.Drawn(Value, static picked => picked.Name, Chosen);

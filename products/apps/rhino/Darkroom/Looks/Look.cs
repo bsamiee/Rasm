@@ -8,7 +8,7 @@ using Rasm.RhinoCommon.Documents.Host;
 
 namespace Darkroom.Looks;
 
-// --- [LOOKS] ---------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<string>]
 internal sealed partial class LookPlace {
@@ -21,19 +21,6 @@ internal sealed partial class LookPlace {
 }
 
 internal closed record Look(Guid Id, string Name, LookPlace Place) {
-    private static readonly ConditionalWeakTable<EffectChain, Grade> s_grades = [];
-
-    private sealed record Grade(JsonElement Value);
-
-    private static Grade Encoded(EffectChain effects)
-        => s_grades.GetValue(effects, static stack => new(JsonSerializer.SerializeToElement(stack, EffectCatalog.Standard.Info)));
-
-    internal static bool SameGrade(EffectChain left, EffectChain right)
-        => left == right || (left.Effects.Count == right.Effects.Count && left.Unread.Count == right.Unread.Count
-            && left.Effects.Select(static effect => (effect.Id, effect.Kind.Id))
-                .SequenceEqual(right.Effects.Select(static effect => (effect.Id, effect.Kind.Id)))
-            && JsonElement.DeepEquals(Encoded(left).Value, Encoded(right).Value));
-
     internal sealed record Stack(Guid Id, string Name, LookPlace Place, EffectChain Effects) : Look(Id, Name, Place) {
         public Option<LookBasis> Basis { get; init; }
 
@@ -44,6 +31,19 @@ internal closed record Look(Guid Id, string Name, LookPlace Place) {
     }
 
     internal sealed record Single(Guid Id, string Name, LookPlace Place, Effect Effect) : Look(Id, Name, Place);
+
+    private sealed record Grade(JsonElement Value);
+
+    private static readonly ConditionalWeakTable<EffectChain, Grade> s_grades = [];
+
+    private static Grade Encoded(EffectChain effects)
+        => s_grades.GetValue(effects, static stack => new(JsonSerializer.SerializeToElement(stack, EffectCatalog.Standard.Info)));
+
+    internal static bool SameGrade(EffectChain left, EffectChain right)
+        => left == right || (left.Effects.Count == right.Effects.Count && left.Unread.Count == right.Unread.Count
+            && left.Effects.Select(static effect => (effect.Id, effect.Kind.Id))
+                .SequenceEqual(right.Effects.Select(static effect => (effect.Id, effect.Kind.Id)))
+            && JsonElement.DeepEquals(Encoded(left).Value, Encoded(right).Value));
 
     public string DisplayName(CultureInfo culture)
         => this is Stack && Place == LookPlace.Included ? DarkroomWords.Write(culture, $"Look.Stock.{Name}") : Name;

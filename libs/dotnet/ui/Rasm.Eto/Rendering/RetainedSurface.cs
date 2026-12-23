@@ -4,7 +4,7 @@ using SkiaSharp;
 
 namespace Rasm.Eto.Rendering;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class RetainedSurface : IDisposable {
     private Option<(long Generation, SKImageInfo Format, SKSurface Surface)> _current;

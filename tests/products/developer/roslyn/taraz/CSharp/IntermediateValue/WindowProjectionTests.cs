@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.IntermediateValue;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class WindowProjectionTests : CSharpRuleTest<IntermediateValueRule> {
     [Fact]
     public Task AWindowConsumedImmediatelyCanBeProjectedWithoutAnIntermediateArray()

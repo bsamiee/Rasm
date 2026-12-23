@@ -40,8 +40,6 @@ public enum WalPosition {
     PrimaryFlush,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public readonly union PostgresSource(string, NpgsqlDataSource);
 
 public readonly union DecisionTarget(StreamKey, EventTagQuery);
@@ -72,12 +70,6 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
     private const int MinimumServerMajor = 19;
     private static readonly Marten.Services.OpenTelemetryOptions s_events = new();
 
-    TelemetryPlan IHostedStoreAddress.Telemetry => new([s_events.ActivitySource.Name], [s_events.Meter.Name], Postgres: true);
-
-    StoreAddress IHostedStoreAddress.Hosted(IServiceProvider provider) => this with { Loggers = Optional(provider.GetService<ILoggerFactory>()) };
-
-    // --- [STORE]
-
     public Option<StoreSchema> Schema { get; init; }
     public string DatabaseSchema { get; init; } = "store";
     public Option<string> ApplicationRole { get; init; }
@@ -86,17 +78,11 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
     public Option<TimeProvider> Clock { get; init; }
     internal Option<ILoggerFactory> Loggers { get; init; }
 
-    // --- [EVENTS]
+    TelemetryPlan IHostedStoreAddress.Telemetry => new([s_events.ActivitySource.Name], [s_events.Meter.Name], Postgres: true);
 
-    public StreamIdentity StreamIdentity { get; init; }
-    public Seq<Type> EventTypes { get; init; }
-    public Seq<Func<IEventStoreOptions, ITagTypeRegistration>> EventTagTypes { get; init; }
-    public Seq<(IProjectionSource<IDocumentOperations, IQuerySession> Projection, ProjectionLifecycle Lifecycle)> Projections { get; init; }
-    public Option<DaemonMode> Daemon { get; init; }
+    StoreAddress IHostedStoreAddress.Hosted(IServiceProvider provider) => this with { Loggers = Optional(provider.GetService<ILoggerFactory>()) };
 
-    internal Option<DaemonMode> Coordinator => Daemon.Filter(static mode => mode is DaemonMode.Solo or DaemonMode.HotCold);
-
-    internal Seq<Type> AsyncProjections => Projections.Filter(static row => row.Lifecycle is ProjectionLifecycle.Async).Map(static row => row.Projection.GetType());
+    protected override IO<StoreInterpreter> Connect(IO<Instant> now) => PostgresSources.Open(this, now).Map(StoreInterpreter (sources) => new PostgresInterpreter(now, sources, None));
 
     internal NpgsqlDataSource DataSource(string connection, SqlAccess access) {
         string name = $"{DatabaseSchema} {access}";
@@ -122,6 +108,18 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
 
     public static Fin<Unit> ValidateServerVersion(Version actual)
         => Fault.Unless(actual.Major >= MinimumServerMajor, StorageReason.Unsupported, (ServerVersion: actual, MinimumMajor: MinimumServerMajor));
+
+    // --- [EVENTS]
+
+    public StreamIdentity StreamIdentity { get; init; }
+    public Seq<Type> EventTypes { get; init; }
+    public Seq<Func<IEventStoreOptions, ITagTypeRegistration>> EventTagTypes { get; init; }
+    public Seq<(IProjectionSource<IDocumentOperations, IQuerySession> Projection, ProjectionLifecycle Lifecycle)> Projections { get; init; }
+    public Option<DaemonMode> Daemon { get; init; }
+
+    internal Option<DaemonMode> Coordinator => Daemon.Filter(static mode => mode is DaemonMode.Solo or DaemonMode.HotCold);
+
+    internal Seq<Type> AsyncProjections => Projections.Filter(static row => row.Lifecycle is ProjectionLifecycle.Async).Map(static row => row.Projection.GetType());
 
     public static Operation<Option<TState>> Aggregate<TState>(StreamKey stream, Option<long> atVersion = default) where TState : class
         => Operation.For<PostgresInterpreter, Option<TState>>(Replay.Idempotent, (postgres, scope) => postgres.Evented(
@@ -281,8 +279,4 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
             from open in IO.lift(Optional(reader.Reader).ToFin(Fault.Of(StorageReason.Invalid, typeof(TRow))))
             from rows in IO.liftVAsync(env => reader.QueryToAsyncEnumerable<TRow>().Select(row => read(open, row)).ToArrayAsync(env.Token))
             select toSeq(rows).Strict());
-
-    // --- [LIFECYCLE]
-
-    protected override IO<StoreInterpreter> Connect(IO<Instant> now) => PostgresSources.Open(this, now).Map(StoreInterpreter (sources) => new PostgresInterpreter(now, sources, None));
 }

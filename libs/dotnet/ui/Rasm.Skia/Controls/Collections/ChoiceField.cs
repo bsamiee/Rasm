@@ -15,7 +15,7 @@ using Rasm.Skia.Typography;
 
 namespace Rasm.Skia.Controls.Collections;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : notnull {
     public Option<ControlForm> Form { get; init; }
@@ -27,8 +27,6 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
     public Search Find { get; init; } = Search.Everything;
     public Option<Key> Hover { get; init; }
     public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         Bound held = Value switch {
@@ -179,8 +177,6 @@ public sealed record Toggle(Bound<bool> Value) : View.Component {
     public ControlForm Form { get; init; } = ControlForm.Lever;
     public Option<Icon> Icon { get; init; }
     public Seq<View> Content { get; init; }
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         bool momentary = Form == ControlForm.Momentary;

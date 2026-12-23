@@ -4,6 +4,8 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.CSharp.ControlFlow;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class TypePatterns {
     internal static ITypeSymbol? MatchedType(IPatternOperation pattern)
         => pattern switch {

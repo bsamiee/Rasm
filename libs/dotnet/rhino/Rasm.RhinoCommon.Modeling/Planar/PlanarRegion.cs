@@ -5,14 +5,14 @@ using Rasm.RhinoCommon.Documents.Units;
 
 namespace Rasm.RhinoCommon.Modeling.Planar;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PlanarRegion {
-    private PlanarRegion(Curve boundary, Seq<Curve> holes) => (Boundary, Holes) = (boundary, holes);
-
     public Curve Boundary { get; }
 
     public Seq<Curve> Holes { get; }
+
+    private PlanarRegion(Curve boundary, Seq<Curve> holes) => (Boundary, Holes) = (boundary, holes);
 
     [MethodShape]
     public static Fin<PlanarRegion> Validated(Curve boundary, Seq<Curve> holes)

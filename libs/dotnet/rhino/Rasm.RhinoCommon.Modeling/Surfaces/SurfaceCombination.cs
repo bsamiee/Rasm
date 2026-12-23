@@ -5,14 +5,11 @@ using Rasm.RhinoCommon.Documents.Units;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union RollingBallSide((bool FlipFirst, bool FlipSecond), (Point2d First, Point2d Second));
 
 public closed record SurfaceCombination : IOperation<(Surface First, Surface Second), Shapes<Surface>> {
-
-    // --- [CASES]
-
     public sealed record Tween(int Count) : SurfaceCombination {
         public int Samples { get; init; } = 10;
     }
@@ -22,8 +19,6 @@ public closed record SurfaceCombination : IOperation<(Surface First, Surface Sec
     public sealed record RollingBall([property: Range(double.Epsilon, double.MaxValue)] double Radius) : SurfaceCombination {
         public RollingBallSide Side { get; init; } = (false, false);
     }
-
-    // --- [RUN]
 
     public IO<Shapes<Surface>> Run(Conditions conditions, (Surface First, Surface Second) subject)
         => Calls.OnGeometry([subject.First, subject.Second], this switch {

@@ -11,7 +11,7 @@ using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Display.Conduits;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record ConduitBinding {
     public sealed record Everywhere : ConduitBinding;
@@ -33,7 +33,7 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
 
     private ViewConduit Plain => this with { Lighting = None, Clipping = [], Depth = None };
 
-    // --- [LIFETIME]
+    // --- [LIFECYCLE]
 
     public IO<Unit> Enable(Redraw redraw)
         => LiveOnly && Binding is ConduitBinding.Bound { Exclusive: true }
@@ -110,6 +110,13 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
             => Calls.Each(managed.Map(static conduit => IO.lift(() => { conduit.Enabled = false; }).Ensuring(IO.lift(conduit.UnbindAll)))).Map(unit);
     }
 
+    private IO<Unit> Redrawn(Redraw redraw, IO<Unit> change)
+        => IO.lift(() => Binding switch {
+            ConduitBinding.Everywhere => Conversions.Rows(RhinoDoc.OpenDocuments()),
+            ConduitBinding.Bound { Document: var document } => Seq(document),
+        })
+            .Bind(documents => documents.Fold(change, (body, document) => Commits.Drawn(document, redraw, body)));
+
     // --- [VIEWPORTS]
 
     private sealed record Ports(Seq<ViewportRef> Views) {
@@ -137,7 +144,7 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
                 .Choose(args => Conversions.Present(doc.Objects.FindId(args.Added.Id) is DetailViewObject
                     || RhinoObject.FromRuntimeSerialNumber(args.Deleted.RuntimeSerialNumber) is DetailViewObject, unit));
 
-    // --- [NATIVE]
+    // --- [HOSTS]
 
     private IO<Seq<rhino_handle>> Hosts(Ports ports, Seq<rhino_handle> lists)
         => Attached(ports, lists.IsEmpty
@@ -196,13 +203,4 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
                 },
                 None: () => ObjectLook.Rows(looks, rows => Add(rows, nint.Zero)));
         });
-
-    // --- [REDRAWS]
-
-    private IO<Unit> Redrawn(Redraw redraw, IO<Unit> change)
-        => IO.lift(() => Binding switch {
-            ConduitBinding.Everywhere => Conversions.Rows(RhinoDoc.OpenDocuments()),
-            ConduitBinding.Bound { Document: var document } => Seq(document),
-        })
-            .Bind(documents => documents.Fold(change, (body, document) => Commits.Drawn(document, redraw, body)));
 }

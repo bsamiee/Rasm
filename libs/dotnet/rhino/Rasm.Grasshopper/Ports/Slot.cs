@@ -16,7 +16,7 @@ using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.Grasshopper.Ports;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Slot(Option<Name> Key = default, Option<string> Title = default, Option<object> Fallback = default, Option<string> Help = default) {
     internal Option<(double Low, double High)> Range { get; init; }
@@ -64,8 +64,6 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
             Help = member.Help,
             Range = range || member.Range,
         };
-
-    // --- [PARAMETERS]
 
     internal Port<T> Leaf<T>(Access access, Requirement requirement, Wire wire) where T : notnull {
         Option<T> fallback = Fallback.Bind(held => held switch {

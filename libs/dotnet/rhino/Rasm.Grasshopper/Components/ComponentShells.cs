@@ -35,8 +35,6 @@ internal interface IDeclaredHost : IAnimatableObject, IStateHost {
     IObjectState IAnimatableObject.Animate(IObjectState start, IObjectState end, long currentFrame, long totalFrames) => Host.Posed(start, end, currentFrame, totalFrames);
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class ModularHost<TDefinition> : ModularComponent, ICustomIoId, IPinCushion, IBakeAware, IDeclaredHost
     where TDefinition : IDefined<ObjectDefinition> {
     private static readonly ComponentDefinition s_definition = (ComponentDefinition)ObjectDeclaration<TDefinition>.Definition;
@@ -161,8 +159,6 @@ internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCu
     string[] IBakeAware.BakeShapes(BakeContext context, BakeUpdateMode mode) => Host.Baked(context, mode);
 
     public override void AppendToInputPanel(InputPanel panel) => _ = Host.Panelled(panel, base.AppendToInputPanel);
-
-    // --- [VARIABLE_INPUTS]
 
     private Seq<(Port Port, Placement.Repeated Repeat, Seq<int> Indices, int Start)> Groups {
         get {

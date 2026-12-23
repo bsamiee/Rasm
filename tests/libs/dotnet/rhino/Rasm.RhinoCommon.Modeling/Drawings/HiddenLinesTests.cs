@@ -7,18 +7,15 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Drawings;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 file sealed class DrawingCancellation(CancellationTokenSource source) : IProgress<double> {
     public void Report(double value) => Conversions.Present(value is < 1d, source).Iter(static token => token.Cancel());
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class HiddenLinesTests {
-
-    // --- [SUBJECTS]
-
     [Fact]
     public async Task ATranslatedOccluderSplitsOneSourceLineIntoVisibleAndHiddenLengths() {
         using ViewportInfo top = new();
@@ -60,8 +57,6 @@ public sealed class HiddenLinesTests {
         Assert.Equal(Some(1), fault.Index);
         Assert.Equal(Transform.Unset, Assert.IsType<Transform>(fault.Subject));
     }
-
-    // --- [CANCELLATION]
 
     [Fact]
     public async Task CancellingBeforeDrawingProgressCompletesInterruptsTheRun() {

@@ -6,7 +6,7 @@ using Rasm.RhinoCommon.Modeling.Solids;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record EdgeFilter {
     public sealed record All : EdgeFilter;

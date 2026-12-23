@@ -16,7 +16,7 @@ using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
 internal sealed unsafe class DisplayList {
@@ -216,7 +216,7 @@ internal sealed unsafe class DisplayList {
             PartInput.Carry { Drop: var drop, Onto: var onto } => new rhino_input { kind = rhino_input_kind.carry, edit = Edited(drop), onto = onto, candidate_style = candidate },
         };
 
-    // --- [CROSSING]
+    // --- [TRANSFER]
 
     public bool Shaped(DisplayList other)
         => _laid.Count == other._laid.Count
@@ -268,6 +268,14 @@ internal sealed unsafe class DisplayList {
         }
     }
 
+    public DisplayList Cleared() {
+        _rows.Clear();
+        _programs.Controls(default);
+        _laid.Clear();
+        (_header, _transition, Targets) = (default, default, default);
+        return this;
+    }
+
     // --- [REFUSALS]
 
     private rhino_status Reported(rhino_status status, rhino_refused_row refused)
@@ -305,12 +313,4 @@ internal sealed unsafe class DisplayList {
 
     private Option<string> Titled(int part)
         => toSeq(_laid).At(part).Bind(static row => row.Part.Tooltip | row.Part.Group.IfNone(row.Part).Input.Held.Map(static bound => bound.Name));
-
-    public DisplayList Cleared() {
-        _rows.Clear();
-        _programs.Controls(default);
-        _laid.Clear();
-        (_header, _transition, Targets) = (default, default, default);
-        return this;
-    }
 }

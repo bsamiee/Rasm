@@ -18,12 +18,9 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.UI.Panes;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Option<ViewportArea> area) : IPaneHost {
-
-    // --- [STATE]
-
     private sealed record Pane(PanePlane Plane) {
         internal Option<PaneChange.Moved> Moved { get; init; }
         internal Option<PaneChange.Placed> Placed { get; init; }
@@ -141,6 +138,8 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
             HostSignal.Received or HostSignal.Pointed or HostSignal.Ticked or HostSignal.Closed or HostSignal.Animating => Sent(signal),
         };
 
+    public IO<Unit> Run(bool frames) => docked.Hosted.Run(frames) >> Refreshed;
+
     // --- [CHANGES]
 
     internal HashMap<(Key Pane, Key Control), SKRect> Positions(Stage stage)
@@ -163,7 +162,33 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
            from passed in docked.Hosted.Apply(routed.Docked)
            select unit;
 
-    public IO<Unit> Run(bool frames) => docked.Hosted.Run(frames) >> Refreshed;
+    private static Routed Route(Routed held, PaneChange change) {
+        Routed Sent(Routed state, Key key) => state.Framed(key)
+            ? state with { Tagged = state.Tagged.Add(change), Docked = state.Entering == Some(key) ? state.Docked.Add(change) : state.Docked }
+            : state with { Docked = state.Docked.Add(change) };
+
+        Routed Kept(Key key, Func<Pane, Pane> update) => Sent(held with { Panes = held.Panes.TrySetItem(key, update) }, key);
+
+        return change switch {
+            PaneChange.Opened opened => Sent(held with { Panes = held.Panes.AddOrUpdate(opened.Pane, new Pane(opened.Plane)) }, opened.Pane),
+            PaneChange.Moved moved => Kept(moved.Pane, pane => pane with { Moved = moved }),
+            PaneChange.Touchable hit => Kept(hit.Pane, pane => pane with { Touchable = hit }),
+            PaneChange.Placed placed => Kept(placed.Pane, pane => pane with { Placed = placed }),
+            PaneChange.Painted paint when held.Framed(paint.Pane) => Kept(paint.Pane, pane => pane with { Painted = paint }),
+            PaneChange.Backed back when held.Framed(back.Pane) => Kept(back.Pane, pane => pane with { Backed = back }),
+            PaneChange.Spoken spoken when held.Framed(spoken.Pane) => Kept(spoken.Pane, pane => pane with { Spoken = spoken }),
+            PaneChange.Lifted lifted => Sent(held, lifted.Pane),
+            PaneChange.Closed { Pane: var key } => Sent(held, key) with {
+                Panes = held.Panes.Remove(key),
+                Entering = held.Entering.Filter(entering => entering != key),
+                Focused = held.Focused.Filter(focused => focused != key),
+            },
+            PaneChange.Entering entering => held.Editing(entering.Session.Map(static entered => entered.Pane).Filter(held.Framed), change),
+            PaneChange.Focused focused => held with { Focused = focused.Pane, Docked = held.Docked.Add(change) },
+            PaneChange.Painted or PaneChange.Backed or PaneChange.Spoken or PaneChange.Pointing or PaneChange.Copied or PaneChange.Pasting or PaneChange.Browsing =>
+                held with { Docked = held.Docked.Add(change) },
+        };
+    }
 
     // --- [POINTER]
 
@@ -199,37 +224,7 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
                select unit;
     }
 
-    // --- [ROUTING]
-
-    private static Routed Route(Routed held, PaneChange change) {
-        Routed Sent(Routed state, Key key) => state.Framed(key)
-            ? state with { Tagged = state.Tagged.Add(change), Docked = state.Entering == Some(key) ? state.Docked.Add(change) : state.Docked }
-            : state with { Docked = state.Docked.Add(change) };
-
-        Routed Kept(Key key, Func<Pane, Pane> update) => Sent(held with { Panes = held.Panes.TrySetItem(key, update) }, key);
-
-        return change switch {
-            PaneChange.Opened opened => Sent(held with { Panes = held.Panes.AddOrUpdate(opened.Pane, new Pane(opened.Plane)) }, opened.Pane),
-            PaneChange.Moved moved => Kept(moved.Pane, pane => pane with { Moved = moved }),
-            PaneChange.Touchable hit => Kept(hit.Pane, pane => pane with { Touchable = hit }),
-            PaneChange.Placed placed => Kept(placed.Pane, pane => pane with { Placed = placed }),
-            PaneChange.Painted paint when held.Framed(paint.Pane) => Kept(paint.Pane, pane => pane with { Painted = paint }),
-            PaneChange.Backed back when held.Framed(back.Pane) => Kept(back.Pane, pane => pane with { Backed = back }),
-            PaneChange.Spoken spoken when held.Framed(spoken.Pane) => Kept(spoken.Pane, pane => pane with { Spoken = spoken }),
-            PaneChange.Lifted lifted => Sent(held, lifted.Pane),
-            PaneChange.Closed { Pane: var key } => Sent(held, key) with {
-                Panes = held.Panes.Remove(key),
-                Entering = held.Entering.Filter(entering => entering != key),
-                Focused = held.Focused.Filter(focused => focused != key),
-            },
-            PaneChange.Entering entering => held.Editing(entering.Session.Map(static entered => entered.Pane).Filter(held.Framed), change),
-            PaneChange.Focused focused => held with { Focused = focused.Pane, Docked = held.Docked.Add(change) },
-            PaneChange.Painted or PaneChange.Backed or PaneChange.Spoken or PaneChange.Pointing or PaneChange.Copied or PaneChange.Pasting or PaneChange.Browsing =>
-                held with { Docked = held.Docked.Add(change) },
-        };
-    }
-
-    // --- [RELEASE]
+    // --- [CLEANUP]
 
     public void Dispose() {
         Refreshed = unitIO;

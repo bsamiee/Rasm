@@ -19,7 +19,7 @@ using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.Blocks;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DefinitionMetadata(string Name) {
     public Option<string> Description { get; init => field = value.Bind(Conversions.Present); }
@@ -35,17 +35,6 @@ public sealed record DefinitionMetadata(string Name) {
 public sealed record MemberReference(Guid Container, Guid Member, Guid Definition);
 
 public sealed record DefinitionGraph {
-
-    // --- [STATE]
-
-    private DefinitionGraph(
-        ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>> nesting,
-        HashMap<Guid, Seq<Guid>> placements,
-        HashMap<Guid, Seq<Guid>> arrowBlocks,
-        HashMap<Guid, string> emptyLinked,
-        Seq<MemberReference> dangling)
-        => (Nesting, Placements, ArrowBlocks, EmptyLinked, Dangling) = (nesting, placements, arrowBlocks, emptyLinked, dangling);
-
     public ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>> Nesting { get; }
 
     public HashMap<Guid, Seq<Guid>> Placements { get; }
@@ -56,7 +45,13 @@ public sealed record DefinitionGraph {
 
     public Seq<MemberReference> Dangling { get; }
 
-    // --- [ORDER]
+    private DefinitionGraph(
+        ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>> nesting,
+        HashMap<Guid, Seq<Guid>> placements,
+        HashMap<Guid, Seq<Guid>> arrowBlocks,
+        HashMap<Guid, string> emptyLinked,
+        Seq<MemberReference> dangling)
+        => (Nesting, Placements, ArrowBlocks, EmptyLinked, Dangling) = (nesting, placements, arrowBlocks, emptyLinked, dangling);
 
     public Seq<Guid> Removable(HashSet<Guid> stale, HashSet<Guid> rewritten)
         => Nesting.Components.All.Rev().Fold((Clear: HashSet<Guid>(), Removed: Seq<Guid>()), (held, component) => {
@@ -68,8 +63,6 @@ public sealed record DefinitionGraph {
                 && Nesting.OutEdges(id).All(edge => reached.Contains(edge.Target)));
             return (removed || component.ForAll(rewritten.Contains) ? reached : held.Clear, removed ? held.Removed + component : held.Removed);
         }).Removed;
-
-    // --- [SOURCES]
 
     public static IO<DefinitionGraph> Read(RhinoDoc doc)
         => Definitions.Live(doc).Map(definitions => Of(doc, definitions)).Bracket().OnMainThread;
@@ -137,9 +130,6 @@ public sealed record DefinitionGraph {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Definitions {
-
-    // --- [HOST_ACCESSORS]
-
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "IsDrawing")]
     private static extern bool IsClippingDrawing([UnsafeAccessorType("Rhino.Geometry.ClippingDrawingTags, RhinoCommon")] object? owner, InstanceDefinitionGeometry instanceDefinition);
 
@@ -181,6 +171,46 @@ public static class Definitions {
                 from image in Calls.Of(() => local.CreatePreviewBitmap(displayMode, projection, camera, decorations, pixels, applyDpiScaling))
                 select image).Bracket().OnMainThread;
     }
+
+    private static byte[] ArchiveHash(RhinoDoc doc, InstanceDefinition local) {
+        if (!local.IsLinkedType || string.IsNullOrWhiteSpace(local.SourceArchive))
+            return [];
+
+        string candidate = local.SourceArchive.Replace('\\', Path.DirectorySeparatorChar);
+        Option<string> resolved = Path.IsPathFullyQualified(candidate)
+            ? Some(candidate)
+            : Conversions.Present(doc.Path).Bind(static path => Optional(Path.GetDirectoryName(path)))
+                .Filter(static folder => Path.IsPathFullyQualified(folder))
+                .Map(folder => Path.GetFullPath(candidate, folder));
+        return resolved.Filter(File.Exists).Map(static path => ContentHash.CreateFromFile(path).Sha1ContentHash).IfNone([]);
+    }
+
+    private static Seq<(string Key, string Value)> SortedStrings(NameValueCollection? values)
+        => values is null
+            ? []
+            : toSeq(toSeq(values.AllKeys).Choose(key => Optional(key).Map(name => (Key: name, Value: Conversions.Unset(Optional(values[name])))))
+                .OrderBy(static pair => pair.Key, StringComparer.Ordinal)).Strict();
+
+    private static IO<(uint Shape, UInt128 Dress, Seq<string> References)> Member(RhinoDoc doc, RhinoObject member)
+        => (from dress in use(() => member.Attributes.Duplicate())
+            let linetype = Optional(doc.Linetypes.FindIndex(dress.LinetypeIndex)).Map(static row => row.Name)
+                || LinetypeRef.FromHost(dress.LinetypeIndex).Map(static builtIn => builtIn.GetType().Name)
+            let sectionStyle = Optional(doc.SectionStyles.FindIndex(dress.SectionStyleIndex)).Map(static row => row.Name)
+            let hatchPattern = member.Geometry is Hatch hatch ? Optional(doc.HatchPatterns.FindIndex(hatch.PatternIndex)).Map(static row => row.Name) : None
+            let material = Optional(doc.Materials.FindIndex(dress.MaterialIndex)).Map(static row => $"{row.Id}:{row.RenderMaterialInstanceId}")
+            let renderMaterial = Optional(member.RenderMaterial).Map(static row => $"{row.Id}")
+            let references = Seq(
+                Conversions.Unset(Optional(doc.Layers.FindIndex(dress.LayerIndex)).Map(static row => row.FullPath)),
+                Conversions.Unset(linetype),
+                Conversions.Unset(material),
+                Conversions.Unset(renderMaterial),
+                Conversions.Unset(sectionStyle),
+                Conversions.Unset(hatchPattern))
+            from cleared in IO.lift(() => {
+                (dress.ObjectId, dress.LayerIndex, dress.LinetypeIndex, dress.MaterialIndex, dress.SectionStyleIndex) = (Guid.Empty, 0, -1, -1, RhinoMath.UnsetIntIndex);
+                dress.RemoveFromAllGroups();
+            })
+            select (member.Geometry.DataCRC(0u), ComponentContent.Hash(dress), references)).Bracket();
 
     // --- [QUERIES]
 
@@ -378,46 +408,4 @@ public static class Definitions {
     public static IO<Unit> Compact(RhinoDoc doc, bool ignoreUndoRecords = false)
         => Commits.Commit(doc, nameof(Compact), IO.lift(() => doc.InstanceDefinitions.Compact(ignoreUndoRecords)), new Redraw.Silent())
             .Map(static _ => unit).OnMainThread;
-
-    // --- [MEMBERS]
-
-    private static byte[] ArchiveHash(RhinoDoc doc, InstanceDefinition local) {
-        if (!local.IsLinkedType || string.IsNullOrWhiteSpace(local.SourceArchive))
-            return [];
-
-        string candidate = local.SourceArchive.Replace('\\', Path.DirectorySeparatorChar);
-        Option<string> resolved = Path.IsPathFullyQualified(candidate)
-            ? Some(candidate)
-            : Conversions.Present(doc.Path).Bind(static path => Optional(Path.GetDirectoryName(path)))
-                .Filter(static folder => Path.IsPathFullyQualified(folder))
-                .Map(folder => Path.GetFullPath(candidate, folder));
-        return resolved.Filter(File.Exists).Map(static path => ContentHash.CreateFromFile(path).Sha1ContentHash).IfNone([]);
-    }
-
-    private static Seq<(string Key, string Value)> SortedStrings(NameValueCollection? values)
-        => values is null
-            ? []
-            : toSeq(toSeq(values.AllKeys).Choose(key => Optional(key).Map(name => (Key: name, Value: Conversions.Unset(Optional(values[name])))))
-                .OrderBy(static pair => pair.Key, StringComparer.Ordinal)).Strict();
-
-    private static IO<(uint Shape, UInt128 Dress, Seq<string> References)> Member(RhinoDoc doc, RhinoObject member)
-        => (from dress in use(() => member.Attributes.Duplicate())
-            let linetype = Optional(doc.Linetypes.FindIndex(dress.LinetypeIndex)).Map(static row => row.Name)
-                || LinetypeRef.FromHost(dress.LinetypeIndex).Map(static builtIn => builtIn.GetType().Name)
-            let sectionStyle = Optional(doc.SectionStyles.FindIndex(dress.SectionStyleIndex)).Map(static row => row.Name)
-            let hatchPattern = member.Geometry is Hatch hatch ? Optional(doc.HatchPatterns.FindIndex(hatch.PatternIndex)).Map(static row => row.Name) : None
-            let material = Optional(doc.Materials.FindIndex(dress.MaterialIndex)).Map(static row => $"{row.Id}:{row.RenderMaterialInstanceId}")
-            let renderMaterial = Optional(member.RenderMaterial).Map(static row => $"{row.Id}")
-            let references = Seq(
-                Conversions.Unset(Optional(doc.Layers.FindIndex(dress.LayerIndex)).Map(static row => row.FullPath)),
-                Conversions.Unset(linetype),
-                Conversions.Unset(material),
-                Conversions.Unset(renderMaterial),
-                Conversions.Unset(sectionStyle),
-                Conversions.Unset(hatchPattern))
-            from cleared in IO.lift(() => {
-                (dress.ObjectId, dress.LayerIndex, dress.LinetypeIndex, dress.MaterialIndex, dress.SectionStyleIndex) = (Guid.Empty, 0, -1, -1, RhinoMath.UnsetIntIndex);
-                dress.RemoveFromAllGroups();
-            })
-            select (member.Geometry.DataCRC(0u), ComponentContent.Hash(dress), references)).Bracket();
 }

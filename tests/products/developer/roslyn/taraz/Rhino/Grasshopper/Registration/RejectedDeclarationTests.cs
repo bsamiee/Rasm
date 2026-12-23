@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Grasshopper.Registration;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class RejectedDeclarationTests : CodeFixVerifier<RegistrationRule, RhinoCodeFix, CSharpCodeFixTest<RegistrationRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task TheDelegateClosesTheDeclaringTypeButCannotMakeAGenericMethodRegistrable()

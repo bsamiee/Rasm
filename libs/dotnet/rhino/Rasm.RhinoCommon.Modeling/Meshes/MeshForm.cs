@@ -9,7 +9,7 @@ using Rhino.ApplicationSettings;
 
 namespace Rasm.RhinoCommon.Modeling.Meshes;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record MeshForm : IOperation<Plane, Shapes<Mesh>> {
     public sealed record Grid(Interval Width, Interval Height, int X, int Y) : MeshForm;
@@ -30,8 +30,6 @@ public closed record MeshForm : IOperation<Plane, Shapes<Mesh>> {
     }
 
     public sealed record Toroidal(double Major, double Minor, int Vertical, int Around) : MeshForm;
-
-    // --- [FORMS]
 
     public IO<Shapes<Mesh>> Run(Conditions conditions, Plane frame) {
         IO<Mesh> Make<T>(T shape, Func<T, bool> valid, Func<T, Mesh?> create) => IO.lift(Fault.Unless(valid(shape), RhinoReason.OutOfRange, this)).Bind(_ => Calls.Of(() => create(shape)));
@@ -67,8 +65,6 @@ public closed record Tessellation : IOperation<GeometryBase, Shapes<Mesh>> {
     public sealed record ControlNet : Tessellation { public bool TextureCoordinates { get; init; } }
 
     public sealed record Curvature(CurvatureAnalysisSettingsState Settings) : Tessellation { public Option<MeshingParameters> Meshing { get; init; } }
-
-    // --- [TESSELLATIONS]
 
     public IO<Shapes<Mesh>> Run(Conditions conditions, GeometryBase source)
         => Calls.OnGeometry([source], ((this, source) switch {
@@ -132,8 +128,6 @@ public closed record MeshPatch : IOperation<Seq<Curve>, Shapes<Mesh>> {
         public Option<MeshingParameters> Meshing { get; init; }
         public Option<BoundingBox> Reach { get; init; }
     }
-
-    // --- [PATCHES]
 
     public IO<Shapes<Mesh>> Run(Conditions conditions, Seq<Curve> curves) {
         IO<Shapes<Mesh>> Together(Func<Mesh?> create) => Calls.Of(create).Map(made => new Shapes<Mesh>(made) { Sources = [toSeq(Range(0, curves.Count))] });

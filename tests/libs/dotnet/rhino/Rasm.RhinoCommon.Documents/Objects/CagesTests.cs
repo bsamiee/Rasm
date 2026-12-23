@@ -10,14 +10,11 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Objects;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 [SupportedOSPlatform("macos")]
 public sealed class CagesTests(Fixtures fixtures) {
-
-    // --- [REFUSALS]
-
     [Fact]
     public Task AnUnknownCaptiveChangeIsRefusedBeforeLookingUpTheControl()
         => Gen.Int.Where(static value => !Enum.IsDefined((CaptiveChange)value)).SampleAsync(static async value => {
@@ -26,8 +23,6 @@ public sealed class CagesTests(Fixtures fixtures) {
                 Cages.Edit(doc, Guid.NewGuid(), [], change)), RhinoReason.Unsupported);
             Assert.Equal(change, Assert.IsType<CaptiveChange>(fault.Subject));
         });
-
-    // --- [ROLLBACK]
 
     [Fact]
     public async Task ARefusedCaptureRemovesTheControlAndLeavesBothTargetsAndTheirUndoIntact() {

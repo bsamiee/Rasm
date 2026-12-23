@@ -19,7 +19,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.Grasshopper.Ports;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record Wire {
     private protected static readonly Guid s_genericIoId = ObjectProxies.StandardParameterIoId(typeof(object));
@@ -33,11 +33,20 @@ public abstract record Wire {
     public Type Host => Storage.Item;
     public bool CanInitialize { get; internal init; } = true;
     public bool CanWrite { get; internal init; } = true;
+
+    // --- [CODING]
+
     public abstract Fin<object> Decoded(object value, Option<Solving> context = default);
     public abstract Fin<object> Encoded(object value, Option<Solving> context = default);
+
+    // --- [PARAMETERS]
+
     internal abstract bool Fits(IParameter parameter);
     internal abstract Fin<AbstractParameter> Create(Port port);
     internal abstract Fin<Option<ITree>> Initial(Port port);
+
+    // --- [ACCESS]
+
     internal abstract Fin<object?> Unpacked(object? data);
     internal abstract Fin<ITree> Packed(Access access, object? value);
     internal abstract Fin<object?> Read(Solving at, int index, Port port, Access? access = null);
@@ -94,6 +103,8 @@ public sealed record Wire<T> : Wire where T : notnull {
     private Func<Option<Solving>, T, Fin<object>> Encode { get; init; } = static (_, value) => value;
 
     public override Type Item => typeof(T);
+
+    // --- [CODING]
 
     public override Fin<object> Decoded(object value, Option<Solving> context = default)
         => Try.lift(() => Decode(context, value)).Run().Map(static object (decoded) => decoded);
@@ -202,7 +213,7 @@ public sealed record Wire<T> : Wire where T : notnull {
             _ => Carried(access, value).ToFin(Fault.Of(RhinoReason.Mismatched, (access, value.GetType(), Item))).Bind(tree => Encoded(tree)),
         };
 
-    // --- [VALUES]
+    // --- [ACCESS]
 
     internal override Fin<object?> Read(Solving at, int index, Port port, Access? access = null)
         => (at.Access.AccessIn(index), access ?? port.Access) switch {

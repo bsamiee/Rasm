@@ -15,6 +15,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Render;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ContentTests(Fixtures fixtures) {
     [Theory]
     [InlineData(true)]

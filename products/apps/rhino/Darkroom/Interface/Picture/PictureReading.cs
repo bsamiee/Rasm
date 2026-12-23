@@ -35,7 +35,7 @@ using Wacton.Unicolour;
 
 namespace Darkroom.Interface.Picture;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class LevelsReading(
     PixelExtent proxyExtent, Seq<ReadOnlyMemory<uint>> histograms, ReadOnlyMemory<uint> formedHistogram, Option<(Fraction Shadows, Fraction Highlights)> clipping,
@@ -290,6 +290,10 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 RenderJob.Changed.Feed, RenderQueue.Marks.Choose(serial => Conversions.Present(serial == doc.RuntimeSerialNumber, unit)).Feed));
     }
 
+    private static HashMap<Key, Transform> Sheeted(RhinoDoc doc, Rectangle3d sheet)
+        => toHashMap(toSeq(doc.Views.GetViewList(ViewTypeFilter.All)).Choose(view => view.ActiveViewport.ToSheet(sheet)
+            .Map(xform => ((Key)new Key.Ordinal(view.RuntimeSerialNumber), xform))));
+
     private sealed class Exposure(Guid id, Option<KeptGeneration> kept, Option<GradedFrame> frame,
         DocumentMark mark, Option<Guid> session, bool final) {
         private sealed record Grade(long Revision, EffectChain Stack, Option<ScopeKind> Scope);
@@ -458,10 +462,4 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         return grid.Crossings(targets, area, static cell => cell.Lightest > 0f && float.IsFinite(cell.Darkest) && cell.Darkest <= cell.Lightest
             ? Some(float.Lerp(cell.Darkest, cell.Lightest, 0.5f)) : None).Map(static crossing => (crossing.At, crossing.Id)).Strict();
     }
-
-    // --- [PROJECTION]
-
-    private static HashMap<Key, Transform> Sheeted(RhinoDoc doc, Rectangle3d sheet)
-        => toHashMap(toSeq(doc.Views.GetViewList(ViewTypeFilter.All)).Choose(view => view.ActiveViewport.ToSheet(sheet)
-            .Map(xform => ((Key)new Key.Ordinal(view.RuntimeSerialNumber), xform))));
 }

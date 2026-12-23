@@ -5,11 +5,13 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Display.Styles;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record ViewportBackground(Color TopLeft, Color BottomLeft, Color TopRight, Color BottomRight) {
+    public Option<DisplayPipelineAttributes.FrameBufferFillMode> Source { get; init; }
+
     public ViewportBackground(Color color) : this(color, color, color, color) { }
     public ViewportBackground(Color top, Color bottom) : this(top, bottom, top, bottom) { }
-
-    public Option<DisplayPipelineAttributes.FrameBufferFillMode> Source { get; init; }
 
     public static ViewportBackground Read(DisplayPipelineAttributes attributes) {
         attributes.GetFill(out Color topLeft, out Color bottomLeft, out Color topRight, out Color bottomRight);
@@ -362,5 +364,4 @@ public sealed partial record ViewportStyle {
     public static StyleSlot<(float Strength, float WidthInPixels)> Hatch { get; } = new(DisplayModes.DiagonalHatch);
     public static StyleSlot<Option<IsoDrawEffect>> IsoContours { get; } = new(DisplayModes.IsoContours);
     public static StyleSlot<ParallelLineShading> ParallelLines { get; } = new(static value => value.Appearance, ParallelLineShading.Reset);
-
 }

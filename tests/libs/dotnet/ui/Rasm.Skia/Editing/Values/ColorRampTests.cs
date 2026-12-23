@@ -6,12 +6,9 @@ using Xunit;
 
 namespace Rasm.Skia.Tests.Editing.Values;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ColorRampTests {
-
-    // --- [SAMPLING]
-
     private sealed class RedToBlue : Colourmap {
         public override Unicolour Map(double x) => Css.Red.Mix(Css.Blue, ColourSpace.Rgb, x);
     }
@@ -23,8 +20,6 @@ public sealed class ColorRampTests {
 
         Assert.Equal(Some((0.5d, 0d, 0.5d)), restopped.At(Fraction.Half).Bind(static color => color.Literal).Map(static color => color.Rgb.Tuple));
     }
-
-    // --- [BANDS]
 
     public static TheoryData<float, Unicolour> BandEdges
         => new() {

@@ -16,6 +16,8 @@ using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Components;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 internal sealed class Doubled : IDefined<ObjectDefinition> {
     private enum Part { Value }
 
@@ -34,6 +36,8 @@ internal sealed class Doubled : IDefined<ObjectDefinition> {
             select unit,
     };
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class ParameterTests(Fixtures fixtures) {

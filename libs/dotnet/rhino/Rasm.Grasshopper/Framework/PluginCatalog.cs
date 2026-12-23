@@ -9,7 +9,7 @@ using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.Grasshopper.Framework;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PluginChange(string Location, Plugins State, LoadState Stage);
 
@@ -43,7 +43,11 @@ public static class PluginCatalog {
         static handler => PluginServer.PluginRemoved += handler,
         static handler => PluginServer.PluginRemoved -= handler);
 
-    // --- [STATE]
+    private static HostEvent<PluginChange> Change(Action<EventHandler<PluginEventArgs>> add, Action<EventHandler<PluginEventArgs>> remove, [CallerMemberName] string label = "")
+        => HostEvent.Of<PluginEventArgs>(add, remove, label)
+            .Choose(static args => Some(new PluginChange(args.Location, args.State, PluginServer.LoadState)));
+
+    // --- [QUERIES]
 
     public static IO<(Plugins State, LoadState Stage)> Snapshot => IO.lift(static () => (PluginServer.State, PluginServer.LoadState)).OnMainThread;
 
@@ -88,8 +92,6 @@ public static class PluginCatalog {
 
     public static IO<int> ScopeCustom() => IO.lift(PluginServer.ScopeCustomPlugins).OnMainThread;
 
-    // --- [EDITOR]
-
     public static IO<Editor> ShowEditor(bool createVisible, Option<string> layoutRules = default)
         => Readiness.Attainable(LoadState.Editor).Bind(attainable => attainable
             ? Readiness.Reached(LoadState.Plugins) >> IO.lift(() => {
@@ -97,12 +99,6 @@ public static class PluginCatalog {
                 return Conversions.Required(Editor.Instance, subject: nameof(Editor));
             }).OnMainThread
             : IO.fail<Editor>(Fault.Of(RhinoReason.Unavailable, nameof(Editor))));
-
-    // --- [CONVERSIONS]
-
-    private static HostEvent<PluginChange> Change(Action<EventHandler<PluginEventArgs>> add, Action<EventHandler<PluginEventArgs>> remove, [CallerMemberName] string label = "")
-        => HostEvent.Of<PluginEventArgs>(add, remove, label)
-            .Choose(static args => Some(new PluginChange(args.Location, args.State, PluginServer.LoadState)));
 }
 
 public static class FleetingPackages {
@@ -117,8 +113,6 @@ public static class FleetingPackages {
     public static IO<bool> IsFleeting(Guid plugin) => IO.lift(() => FleetingPlugins.IsFleeting(plugin)).OnMainThread;
 
     public static IO<bool> IsFleetingLocation(FilePath path) => IO.lift(() => FleetingPlugins.IsFleetingLocation(path.To())).OnMainThread;
-
-    // --- [MUTATIONS]
 
     public static IO<Unit> Promote(Guid plugin)
         => IO.lift(() => Fault.Unless(FleetingPlugins.Promote(plugin), RhinoReason.Missing, plugin)).OnMainThread;

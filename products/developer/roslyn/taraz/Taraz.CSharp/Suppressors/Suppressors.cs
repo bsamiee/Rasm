@@ -11,7 +11,7 @@ using Taraz.CSharp.Thinktecture;
 
 namespace Taraz.CSharp.Suppressors;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class NullResults(CompilationStart host) {
     private readonly TestSymbols _tests = host.Table(static start => new TestSymbols(start));
@@ -50,7 +50,7 @@ public abstract class RuleSuppressor(SuppressionDescriptor rule) : DiagnosticSup
             : null;
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class NestedUnionCaseSuppressor() : RuleSuppressor(Descriptors.NestedUnionCase) {

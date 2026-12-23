@@ -22,7 +22,7 @@ using TinyEXR;
 
 namespace Rasm.Imaging.Files;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<string>]
 public sealed partial class LutFormat {
@@ -159,6 +159,8 @@ public sealed partial class LutFormat {
     public Func<ColorTransform, string, FileMetadata, Fin<Func<Stream, IO<Unit>>>> Encode { get; }
 
     internal bool WritesShapedLattice { get; }
+
+    // --- [FILES]
 
     public static IO<ColorTransform> Read(string path)
         => (from bytes in IO.liftAsync(env => File.ReadAllBytesAsync(path, env.Token))

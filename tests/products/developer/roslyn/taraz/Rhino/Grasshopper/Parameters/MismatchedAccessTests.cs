@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Grasshopper.Parameters;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class MismatchedAccessTests : CodeFixVerifier<MismatchedAccessRule, RhinoCodeFix, CSharpCodeFixTest<MismatchedAccessRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task FluentConfigurationKeepsInheritedInputSlotsAtTheirDeclaredPositions()

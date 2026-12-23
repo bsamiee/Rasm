@@ -9,7 +9,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Documents.Styling;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record StyleOverride(
     HashMap<Guid, Seq<Step<Layer>>> Layers = default,
@@ -19,6 +19,20 @@ public sealed record StyleOverride(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class StyleHolds {
+    private sealed record LayerHold(Guid Id, Layer Snapshot, Seq<Step<Layer>> Steps, Seq<Guid> InheritedViewports) {
+        internal Fin<Unit> Restore(RhinoDoc doc, int index) => doc.Layers.FindId(Id) switch {
+            { IsDeleted: false } held => Applied(doc, held.Index, index),
+            _ => unit,
+        };
+
+        private Fin<Unit> Applied(RhinoDoc doc, int layer, int index) {
+            InheritedViewports.Iter(Snapshot.DeletePerViewportSettings);
+            return Fault.Unless(doc.Layers.Modify(Snapshot, layer, quiet: true), RhinoReason.Declined, Id, index);
+        }
+    }
+
+    private sealed record ObjectHold(Guid Id, ObjectAttributes Snapshot, Seq<Step<ObjectAttributes>> Steps);
+
     public static IO<DocumentHold> Acquire(RhinoDoc doc, StyleOverride overrides, Option<Seq<Guid>> viewports = default) {
         return Scopes.Owned(Capture()).Map(static held => new DocumentHold(held.Value, held.Release)).OnMainThread;
 
@@ -93,18 +107,4 @@ public static class StyleHolds {
                     return Fault.Unless(doc.Lights.Modify(id, copy), RhinoReason.Declined, id);
                 })).Bracket(),
             None: static () => unitIO)).OnMainThread;
-
-    private sealed record LayerHold(Guid Id, Layer Snapshot, Seq<Step<Layer>> Steps, Seq<Guid> InheritedViewports) {
-        internal Fin<Unit> Restore(RhinoDoc doc, int index) => doc.Layers.FindId(Id) switch {
-            { IsDeleted: false } held => Applied(doc, held.Index, index),
-            _ => unit,
-        };
-
-        private Fin<Unit> Applied(RhinoDoc doc, int layer, int index) {
-            InheritedViewports.Iter(Snapshot.DeletePerViewportSettings);
-            return Fault.Unless(doc.Layers.Modify(Snapshot, layer, quiet: true), RhinoReason.Declined, Id, index);
-        }
-    }
-
-    private sealed record ObjectHold(Guid Id, ObjectAttributes Snapshot, Seq<Step<ObjectAttributes>> Steps);
 }

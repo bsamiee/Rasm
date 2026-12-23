@@ -7,6 +7,8 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Display.Analysis;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed class AnalysisMeshCache : IDisposable {
     private sealed record Entry(AnalysisField Field, Group Group) : IDisposable {
         public void Dispose() => Group.Release(Field);
@@ -261,7 +263,7 @@ public sealed class AnalysisMeshCache : IDisposable {
             });
         });
 
-    // --- [RETIREMENT]
+    // --- [CLEANUP]
 
     public void Invalidate(Guid objectId) => Remove(key => key.Source.Exists(source => source.ObjectId == objectId));
 

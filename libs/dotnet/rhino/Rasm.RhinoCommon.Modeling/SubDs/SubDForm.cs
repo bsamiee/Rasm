@@ -6,7 +6,7 @@ using Rasm.RhinoCommon.Modeling.Surfaces;
 
 namespace Rasm.RhinoCommon.Modeling.SubDs;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record SubDForm : IOperation<Plane, Shapes<SubD>> {
     public sealed record Cuboid(Interval X, Interval Y, Interval Z, (int X, int Y, int Z) Faces) : SubDForm {
@@ -28,8 +28,6 @@ public closed record SubDForm : IOperation<Plane, Shapes<SubD>> {
 
         public SubDComponentLocation RadiusAt { get; init; } = SubDComponentLocation.Surface;
     }
-
-    // --- [FORMS]
 
     public IO<Shapes<SubD>> Run(Conditions conditions, Plane frame)
         => Shapes<SubD>.Framed(frame, () => this switch {

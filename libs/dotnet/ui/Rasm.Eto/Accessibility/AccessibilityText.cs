@@ -6,7 +6,7 @@ using SkiaSharp;
 
 namespace Rasm.Eto.Accessibility;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class AccessibilityText(AccessibilityNode node, Option<TextSession> entering) {
     internal bool Secret { get; } = node.Secret(entering);

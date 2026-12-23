@@ -7,7 +7,7 @@ using Rhino.PlugIns;
 
 namespace Rasm.RhinoCommon.Documents.Files;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Prompted;
 
@@ -16,8 +16,6 @@ public sealed record PlugInFormat(FileExtension Extension, ArchivableDictionary 
 public sealed record Backups(Option<FolderPath> Folder = default, bool OtherFormats = false);
 
 public sealed record ModelFormat {
-    private ModelFormat() { }
-
     internal static FileExtension Extension { get; } = FileExtension.Create(".3dm");
 
     public static ModelFormat Default { get; } = new() {
@@ -27,26 +25,6 @@ public sealed record ModelFormat {
         PlugInData = true,
         History = true,
     };
-
-    public static IO<ModelFormat> HostDefault(RhinoDoc doc)
-        => IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(doc.RuntimeSerialNumber), subject: doc.RuntimeSerialNumber)
-            .Map(static _ => {
-                using FileWriteOptions options = new();
-                return new ModelFormat {
-                    Compressed = options.UseCompression,
-                    GeometryOnly = options.WriteGeometryOnly,
-                    RenderMeshes = options.IncludeRenderMeshes,
-                    PreviewImage = options.IncludePreviewImage,
-                    Bitmaps = options.IncludeBitmapTable,
-                    PlugInData = options.WriteUserData,
-                    History = options.IncludeHistory,
-                    BatchMode = options.SuppressDialogBoxes ? HostSetting.Enabled : HostSetting.Disabled,
-                    AllowHeadlessUi = options.AllowUserInterfaceWithHeadlessDocument ? HostSetting.Enabled : HostSetting.Disabled,
-                    Backups = Conversions.Present(options.CreateBackupFiles, new Backups(
-                        Conversions.Present(options.BackupFileFolder).Bind(static folder => FolderPath.From(folder).ToOption()),
-                        options.CreateOtherBackupFiles)),
-                };
-            })).OnMainThread;
 
     public Option<int> Version { get; init; }
 
@@ -83,6 +61,28 @@ public sealed record ModelFormat {
     public Option<Transform> Placement { get; init; }
 
     public Option<Backups> Backups { get; init; }
+
+    private ModelFormat() { }
+
+    public static IO<ModelFormat> HostDefault(RhinoDoc doc)
+        => IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(doc.RuntimeSerialNumber), subject: doc.RuntimeSerialNumber)
+            .Map(static _ => {
+                using FileWriteOptions options = new();
+                return new ModelFormat {
+                    Compressed = options.UseCompression,
+                    GeometryOnly = options.WriteGeometryOnly,
+                    RenderMeshes = options.IncludeRenderMeshes,
+                    PreviewImage = options.IncludePreviewImage,
+                    Bitmaps = options.IncludeBitmapTable,
+                    PlugInData = options.WriteUserData,
+                    History = options.IncludeHistory,
+                    BatchMode = options.SuppressDialogBoxes ? HostSetting.Enabled : HostSetting.Disabled,
+                    AllowHeadlessUi = options.AllowUserInterfaceWithHeadlessDocument ? HostSetting.Enabled : HostSetting.Disabled,
+                    Backups = Conversions.Present(options.CreateBackupFiles, new Backups(
+                        Conversions.Present(options.BackupFileFolder).Bind(static folder => FolderPath.From(folder).ToOption()),
+                        options.CreateOtherBackupFiles)),
+                };
+            })).OnMainThread;
 
     internal Fin<(rhino_write_flags Stated, rhino_write_flags Values)> Apply(FileWriteOptions options, bool native) {
         (options.UseCompression, options.WriteGeometryOnly, options.IncludeRenderMeshes, options.IncludePreviewImage,

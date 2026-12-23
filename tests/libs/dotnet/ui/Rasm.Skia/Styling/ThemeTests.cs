@@ -15,13 +15,12 @@ using Xunit;
 
 namespace Rasm.Skia.Tests.Styling;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ThemeTests(RasterFixture raster) {
+    private static SolvedTheme Solved(HostAppearance host) => Theme.Of(host).Solved(host).ThrowIfFail();
 
     // --- [VALIDATION]
-
-    private static SolvedTheme Solved(HostAppearance host) => Theme.Of(host).Solved(host).ThrowIfFail();
 
     public static TheoryData<Func<HostAppearance, HostAppearance>, SkiaReason> InvalidThemes
         => new() {

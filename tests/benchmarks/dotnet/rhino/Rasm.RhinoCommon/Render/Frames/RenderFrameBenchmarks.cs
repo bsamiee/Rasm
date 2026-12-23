@@ -12,10 +12,14 @@ using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Benchmarks.Render.Frames;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 public enum FrameRegion {
     Tile = 0,
     Frame = 1,
 }
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Render", "Interface", "macOS")]
 [SupportedOSPlatform("macos")]

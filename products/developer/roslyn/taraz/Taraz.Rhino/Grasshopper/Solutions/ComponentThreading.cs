@@ -6,7 +6,7 @@ using Taraz.Rhino.Execution;
 
 namespace Taraz.Rhino.Grasshopper.Solutions;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ComponentThreading(CompilationStart host, GrasshopperSymbols grasshopper) {
     private readonly ImmutableDictionary<object, ExecutionThread> _modes = (grasshopper.InterfaceThread?.ContainingType.GetMembers()

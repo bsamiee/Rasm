@@ -28,8 +28,6 @@ internal interface IDefaultPin<out T> where T : notnull {
     public T Fallback { get; }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, GrasshopperIO.ICustomIoId, IDeclaredParameter, IBakeAware
     where TMarker : IDefined<ObjectDefinition> where T : notnull {
     private static readonly ParameterDefinition<T> s_definition = (ParameterDefinition<T>)ObjectDeclaration<TMarker>.Definition;
@@ -37,7 +35,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
         .Map(static modifier => modifier.Key.ToString())
         .ToFrozenSet(StringComparer.InvariantCultureIgnoreCase);
 
-    // --- [CONSTRUCTION]
+    private readonly ConditionalWeakTable<Tree<T>, StrongBox<BoundingBox>> _gripBounds = [];
 
     public ParameterHost() : base(s_definition.Label, s_definition.Access) => Initialize();
 
@@ -58,26 +56,35 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
         _ = s_definition.Bind(this);
     }
 
-    // --- [IDENTITY]
-
     public Guid CustomIoId => s_definition.Id;
+
+    // --- [DISPLAY]
 
     protected override IIcon IconInternal
         => s_definition.Iconed(typeof(TMarker), () => Optional(TypeAssistant).Map(static assistant => assistant.Icon).IfNone(() => base.IconInternal));
 
     protected override IAttributes CreateAttributes() => s_definition.Bodied(base.CreateAttributes);
 
-    // --- [VALUES]
-
     public override Control CreateValueControl() => s_definition.Editor(this).IfNone(base.CreateValueControl);
-
-    // --- [DISPLAY]
 
     public override bool DisplayCapable => s_definition.Display.IsSome || TypeAssistant is { ZupportsDraw: true };
 
     protected override void CreateDisplayFromTree(Tree<T> tree, DisplayBag bag, CancellationToken token)
         => s_definition.Display.IfNone((items, target, cancellation) => Optional(TypeAssistant).Filter(static assistant => assistant.ZupportsDraw)
             .Iter(assistant => toSeq(items.NonNullPears).TakeWhile(_ => !cancellation.IsCancellationRequested).Iter(pear => assistant.Draw(pear, target))))(tree, bag, token);
+
+    public override void AppendToInputPanel(InputPanel panel) {
+        base.AppendToInputPanel(panel);
+        Seq<BarItem> rows = s_definition.Grip.Map<BarItem>(grip => new PushButton(icon: null, new Nomen("Move Grip…", "Move a viewport grip of this parameter."), () =>
+                _ = Session.Run(
+                    from model in IO.lift(() => Conversions.Required(RhinoDoc.ActiveDoc, subject: InstanceId))
+                    from edited in GripTool.Edit(model, this)
+                    select unit).IfFail(static error => error.IsCancellation || error.Is(Errors.Cancelled) ? unit : Session.Failed(error))) {
+            CloseOnActivate = true,
+            Enabled = CanDrag,
+        }).ToSeq();
+        _ = s_definition.Panelled(this, panel, rows);
+    }
 
     // --- [PICKING]
 
@@ -104,19 +111,6 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
             from value in pick
             select value).OnMainThread)
             .IfFail(static error => (error.IsCancellation || error.Is(Errors.Cancelled) ? unit : Session.Failed(error)).Return(Option<TResult>.None)).ValueUnsafe();
-
-    public override void AppendToInputPanel(InputPanel panel) {
-        base.AppendToInputPanel(panel);
-        Seq<BarItem> rows = s_definition.Grip.Map<BarItem>(grip => new PushButton(icon: null, new Nomen("Move Grip…", "Move a viewport grip of this parameter."), () =>
-                _ = Session.Run(
-                    from model in IO.lift(() => Conversions.Required(RhinoDoc.ActiveDoc, subject: InstanceId))
-                    from edited in GripTool.Edit(model, this)
-                    select unit).IfFail(static error => error.IsCancellation || error.Is(Errors.Cancelled) ? unit : Session.Failed(error))) {
-            CloseOnActivate = true,
-            Enabled = CanDrag,
-        }).ToSeq();
-        _ = s_definition.Panelled(this, panel, rows);
-    }
 
     // --- [MODIFIERS]
 
@@ -164,8 +158,6 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
     // --- [DRAGGING]
 
-    private readonly ConditionalWeakTable<Tree<T>, StrongBox<BoundingBox>> _gripBounds = [];
-
     public bool CanDrag => s_definition.Grip.IsSome && !this.IsDriven();
 
     public BoundingBox DragBounds
@@ -201,8 +193,6 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
 
     private static readonly StoredForm<T> s_storage = TypeDefinition.Declared<T>().Map(static type => type.Storage).IfNone(ShapeArchive.Stored<T>);
 
-    // --- [CONSTRUCTION]
-
     public PinHost() : base(s_definition.Label) {
         _ = s_definition.Code.Iter(code => FallbackName = code);
         LoadNewPersistentData(s_definition.Fallback);
@@ -217,13 +207,9 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
         _ = s_definition.Bind(this);
     }
 
-    // --- [IDENTITY]
-
     public Guid CustomIoId => s_definition.Id;
 
     public override Guid PinTypeId => s_definition.Id;
-
-    // --- [VALUES]
 
     public T Fallback => s_definition.Fallback;
 

@@ -8,6 +8,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Render.Effects;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class PipelinePositionTests {
     private const float HostGamma = 2.2f;
 

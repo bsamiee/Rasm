@@ -11,7 +11,7 @@ using Rasm.Skia.Editing.Quantities;
 
 namespace Rasm.Imaging.Effects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record FilmGrain(
     [property: Description("Grain contrast in scene light")] float Intensity,

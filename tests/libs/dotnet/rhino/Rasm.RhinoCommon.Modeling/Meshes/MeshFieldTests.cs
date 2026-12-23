@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MeshFieldTests {
 

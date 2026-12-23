@@ -5,7 +5,7 @@ using NLog.Targets;
 
 namespace Rasm.Telemetry;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record LogSettings(LogDestination Destination, Seq<LoggerFilterRule> Rules = default, Seq<SettingRejection> Rejected = default) {
     private static readonly FrozenDictionary<string, FileArchivePeriod> s_periods =
@@ -63,8 +63,6 @@ public sealed record LogSettings(LogDestination Destination, Seq<LoggerFilterRul
             => choices.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(text.AsSpan().Trim(), out T value) ? value : None;
     }
 }
-
-// --- [ERRORS] --------------------------------------------------------------------------
 
 public sealed record SettingRejection(string Setting, string Value, string Accepted) {
     internal static (Option<T> Value, Option<SettingRejection> Rejected) Decode<T>(

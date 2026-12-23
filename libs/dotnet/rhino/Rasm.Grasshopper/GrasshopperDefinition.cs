@@ -12,8 +12,6 @@ namespace Rasm.Grasshopper;
 
 public enum Admission { Whole, Partial }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record GrasshopperDefinition {
     public Option<IIcon> Icon { get; init; }
     public Option<string> Licence { get; init; }

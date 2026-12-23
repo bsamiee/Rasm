@@ -15,96 +15,9 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Controls.Sequences;
 
-// --- [DOMAIN] ---------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record SequenceDomain {
-    public MidpointRounding Rounding { get; init; } = MidpointRounding.ToEven;
-
-    public Option<AxisRange> Range => Grid.Extent.Bind(static ends => AxisRange.Validated((float)ends.From, (float)ends.To).ToOption());
-
-    public Option<AxisRange> DisplayRange
-        => this switch {
-            Sampled sampled => AxisRange.Validated(sampled.Coordinate(sampled.First) - (sampled.Centered ? 0.5f : 0f),
-                sampled.Centered ? sampled.Coordinate(sampled.Last) + 0.5f
-                    : float.Max(sampled.Coordinate(sampled.First) + 1f, sampled.Coordinate(sampled.Last))).ToOption(),
-            Continuous or Timed => Range,
-        };
-
-    public double MinimumSpan => Grid.Step;
-
-    private (Option<(double From, double To)> Extent, double Origin, double Step) Grid
-        => this switch {
-            Continuous continuous => (continuous.Bounds.Map(static bounds => ((double)bounds.From, (double)bounds.To)), continuous.Origin,
-                double.IsFinite(continuous.Origin) && continuous.Step is > 0d and < double.PositiveInfinity ? continuous.Step : 0d),
-            Sampled sampled => (Some((sampled.Offset(sampled.First), sampled.Offset(sampled.Last))), sampled.Offset(sampled.First), 1d),
-            Timed timed => (Some((0d, timed.Length.TotalSeconds)), 0d, timed.Step.Map(static step => step.TotalSeconds).IfNone(0d)),
-        };
-
-    public Fin<Axis> ToAxis(Option<AxisRange> display = default)
-        => (display || DisplayRange).ToFin(Fault.Of(SkiaReason.Range, this)).Bind(shown => this switch {
-            Continuous continuous => new Axis.Linear(shown) { Notation = continuous.Notation, Unit = continuous.Unit, Name = continuous.Name },
-            Sampled => new Axis.Linear(shown) { Notation = new Notation.Number(0) },
-            Timed timed => timed.Clock.Match(
-                Some: clock => Axis.Time.Validated(shown, clock.Origin, clock.Zone).Map<Axis>(static axis => axis),
-                None: () => new Axis.Linear(shown) { Notation = new Notation.Time(timed.Step.IfNone(NodaTime.Duration.Epsilon)) }),
-        });
-
-    public Fin<PlotPlane.Track> Track(Option<PhysicalAxis> along = default, Option<AxisRange> display = default)
-        => ToAxis(display).Map(axis => new PlotPlane.Track(along.IfNone(PhysicalAxis.Horizontal), axis));
-
-    public float Quantize(double raw, AxisRange display, Option<AxisRange> bounds = default, bool snap = true)
-        => At(double.IsNaN(raw) ? display.From : raw, EditingLimits(bounds), snap || this is Sampled ? Grid.Step : 0d);
-
-    public float StepBy(float current, int steps, Gear gear, AxisRange display, Option<AxisRange> bounds = default, bool snap = true) {
-        (double Low, double High) limits = EditingLimits(bounds);
-        double quantum = snap ? Grid.Step * double.Min(gear.Factor, 1d) : 0d;
-        double stride = (Grid.Step > 0d ? Grid.Step : double.Abs((double)display.Span) * Scale.Percent.Step) * gear.Factor;
-        return (steps, float.IsFinite(current), this) switch {
-            (0, true, _) => current,
-            (_, false, _) => Quantize(current, display, bounds, snap),
-            (_, true, Sampled sampled) => At(sampled.Coordinate(sampled.Advance(sampled.IndexOf(current),
-                long.CreateSaturating(steps * double.Max(1d, gear.Factor)))), limits, 1d),
-            (_, true, Continuous or Timed) => At(double.FusedMultiplyAdd(steps, stride, Rounded(current, quantum)), limits, quantum),
-        };
-    }
-
-    public float EndOf(float current, int sign, AxisRange display, Option<AxisRange> bounds = default) {
-        (double low, double high) = EditingLimits(bounds || Some(display));
-        float end = At(sign > 0 ? display.High : display.Low, (low, high), Grid.Step);
-        return (sign > 0 ? current < end : current > end) ? end : At(sign > 0 ? high : low, (low, high), 0d);
-    }
-
-    public Option<AxisRange> Window(float from, float to, AxisRange display, Option<AxisRange> bounds = default, bool snap = true)
-        => AxisRange.Validated(Quantize(from, display, bounds, snap), Quantize(to, display, bounds, snap)).ToOption().Filter(Fits);
-
-    public Option<float> At(MotionCycle cycle, NodaTime.Duration elapsed, AxisRange span)
-        => cycle.At(elapsed).Map(progress => Quantize(double.Lerp(span.From, span.To, (float)progress), span, span));
-
-    internal bool Fits(AxisRange range) {
-        double width = (double)range.High - range.Low;
-        double slack = double.Max((double)range.High - float.BitDecrement(range.High), (double)float.BitIncrement(range.Low) - range.Low);
-        return width >= MinimumSpan || width + slack >= MinimumSpan;
-    }
-
-    internal (double Low, double High) EditingLimits(Option<AxisRange> bounds)
-        => Grid.Extent.Map(static ends => (Low: double.Min(ends.From, ends.To), High: double.Max(ends.From, ends.To))).Match(
-            Some: ends => bounds.Map(bound => (Low: double.Max(bound.Low, ends.Low), High: double.Min(bound.High, ends.High)))
-                .Map(held => this is Sampled ? (Low: double.Ceiling(held.Low), High: double.Floor(held.High)) : held)
-                .Filter(static held => held.Low <= held.High)
-                .IfNone(ends),
-            None: () => bounds.Map(static range => ((double)range.Low, (double)range.High)).IfNone((-float.MaxValue, float.MaxValue)));
-
-    private float At(double raw, (double Low, double High) bounds, double step)
-        => Samples.Canonical((float)double.Clamp(Rounded(double.Clamp(raw, bounds.Low, bounds.High), step), bounds.Low, bounds.High));
-
-    private double Rounded(double value, double step) {
-        double origin = Grid.Origin;
-        double index = (value - origin) / step;
-        return step > 0d && double.IsFinite(index) ? double.FusedMultiplyAdd(double.Round(index, Rounding), step, origin) : value;
-    }
-
-    // --- [CASES]
-
     public sealed record Continuous : SequenceDomain {
         public static Continuous Free { get; } = new();
 
@@ -211,9 +124,92 @@ public closed record SequenceDomain {
                 ? Validated(length, NodaTime.Duration.FromSeconds(seconds), clock)
                 : Fault.Of(SkiaReason.Range, rate);
     }
-}
 
-// --- [COORDINATES] ----------------------------------------------------------------------
+    public MidpointRounding Rounding { get; init; } = MidpointRounding.ToEven;
+
+    public Option<AxisRange> Range => Grid.Extent.Bind(static ends => AxisRange.Validated((float)ends.From, (float)ends.To).ToOption());
+
+    public Option<AxisRange> DisplayRange
+        => this switch {
+            Sampled sampled => AxisRange.Validated(sampled.Coordinate(sampled.First) - (sampled.Centered ? 0.5f : 0f),
+                sampled.Centered ? sampled.Coordinate(sampled.Last) + 0.5f
+                    : float.Max(sampled.Coordinate(sampled.First) + 1f, sampled.Coordinate(sampled.Last))).ToOption(),
+            Continuous or Timed => Range,
+        };
+
+    public double MinimumSpan => Grid.Step;
+
+    private (Option<(double From, double To)> Extent, double Origin, double Step) Grid
+        => this switch {
+            Continuous continuous => (continuous.Bounds.Map(static bounds => ((double)bounds.From, (double)bounds.To)), continuous.Origin,
+                double.IsFinite(continuous.Origin) && continuous.Step is > 0d and < double.PositiveInfinity ? continuous.Step : 0d),
+            Sampled sampled => (Some((sampled.Offset(sampled.First), sampled.Offset(sampled.Last))), sampled.Offset(sampled.First), 1d),
+            Timed timed => (Some((0d, timed.Length.TotalSeconds)), 0d, timed.Step.Map(static step => step.TotalSeconds).IfNone(0d)),
+        };
+
+    public Fin<Axis> ToAxis(Option<AxisRange> display = default)
+        => (display || DisplayRange).ToFin(Fault.Of(SkiaReason.Range, this)).Bind(shown => this switch {
+            Continuous continuous => new Axis.Linear(shown) { Notation = continuous.Notation, Unit = continuous.Unit, Name = continuous.Name },
+            Sampled => new Axis.Linear(shown) { Notation = new Notation.Number(0) },
+            Timed timed => timed.Clock.Match(
+                Some: clock => Axis.Time.Validated(shown, clock.Origin, clock.Zone).Map<Axis>(static axis => axis),
+                None: () => new Axis.Linear(shown) { Notation = new Notation.Time(timed.Step.IfNone(NodaTime.Duration.Epsilon)) }),
+        });
+
+    public Fin<PlotPlane.Track> Track(Option<PhysicalAxis> along = default, Option<AxisRange> display = default)
+        => ToAxis(display).Map(axis => new PlotPlane.Track(along.IfNone(PhysicalAxis.Horizontal), axis));
+
+    public float Quantize(double raw, AxisRange display, Option<AxisRange> bounds = default, bool snap = true)
+        => At(double.IsNaN(raw) ? display.From : raw, EditingLimits(bounds), snap || this is Sampled ? Grid.Step : 0d);
+
+    public float StepBy(float current, int steps, Gear gear, AxisRange display, Option<AxisRange> bounds = default, bool snap = true) {
+        (double Low, double High) limits = EditingLimits(bounds);
+        double quantum = snap ? Grid.Step * double.Min(gear.Factor, 1d) : 0d;
+        double stride = (Grid.Step > 0d ? Grid.Step : double.Abs((double)display.Span) * Scale.Percent.Step) * gear.Factor;
+        return (steps, float.IsFinite(current), this) switch {
+            (0, true, _) => current,
+            (_, false, _) => Quantize(current, display, bounds, snap),
+            (_, true, Sampled sampled) => At(sampled.Coordinate(sampled.Advance(sampled.IndexOf(current),
+                long.CreateSaturating(steps * double.Max(1d, gear.Factor)))), limits, 1d),
+            (_, true, Continuous or Timed) => At(double.FusedMultiplyAdd(steps, stride, Rounded(current, quantum)), limits, quantum),
+        };
+    }
+
+    public float EndOf(float current, int sign, AxisRange display, Option<AxisRange> bounds = default) {
+        (double low, double high) = EditingLimits(bounds || Some(display));
+        float end = At(sign > 0 ? display.High : display.Low, (low, high), Grid.Step);
+        return (sign > 0 ? current < end : current > end) ? end : At(sign > 0 ? high : low, (low, high), 0d);
+    }
+
+    public Option<AxisRange> Window(float from, float to, AxisRange display, Option<AxisRange> bounds = default, bool snap = true)
+        => AxisRange.Validated(Quantize(from, display, bounds, snap), Quantize(to, display, bounds, snap)).ToOption().Filter(Fits);
+
+    public Option<float> At(MotionCycle cycle, NodaTime.Duration elapsed, AxisRange span)
+        => cycle.At(elapsed).Map(progress => Quantize(double.Lerp(span.From, span.To, (float)progress), span, span));
+
+    internal bool Fits(AxisRange range) {
+        double width = (double)range.High - range.Low;
+        double slack = double.Max((double)range.High - float.BitDecrement(range.High), (double)float.BitIncrement(range.Low) - range.Low);
+        return width >= MinimumSpan || width + slack >= MinimumSpan;
+    }
+
+    internal (double Low, double High) EditingLimits(Option<AxisRange> bounds)
+        => Grid.Extent.Map(static ends => (Low: double.Min(ends.From, ends.To), High: double.Max(ends.From, ends.To))).Match(
+            Some: ends => bounds.Map(bound => (Low: double.Max(bound.Low, ends.Low), High: double.Min(bound.High, ends.High)))
+                .Map(held => this is Sampled ? (Low: double.Ceiling(held.Low), High: double.Floor(held.High)) : held)
+                .Filter(static held => held.Low <= held.High)
+                .IfNone(ends),
+            None: () => bounds.Map(static range => ((double)range.Low, (double)range.High)).IfNone((-float.MaxValue, float.MaxValue)));
+
+    private float At(double raw, (double Low, double High) bounds, double step)
+        => Samples.Canonical((float)double.Clamp(Rounded(double.Clamp(raw, bounds.Low, bounds.High), step), bounds.Low, bounds.High));
+
+    private double Rounded(double value, double step) {
+        double origin = Grid.Origin;
+        double index = (value - origin) / step;
+        return step > 0d && double.IsFinite(index) ? double.FusedMultiplyAdd(double.Round(index, Rounding), step, origin) : value;
+    }
+}
 
 public sealed record SequenceCoordinates<T> where T : notnull {
     private readonly Func<T, T> _bounded;
@@ -265,7 +261,45 @@ public sealed record SequenceCoordinates<T> where T : notnull {
         => new(value => to(_bounded(from(value))), value => _coordinate(from(value)), at => to(_value(at)));
 }
 
-// --- [PROJECTION] -----------------------------------------------------------------------
+internal readonly record struct SequenceEntry<T>(Key Key, T Item, int Order) where T : notnull;
+
+internal sealed class SequenceIndex<T> where T : notnull {
+    private static class Cache<TOwner, TPolicy> where TOwner : class where TPolicy : notnull {
+        internal static readonly ConditionalWeakTable<TOwner, FastConcurrentLru<TPolicy, SequenceIndex<T>>> s_indexes = [];
+    }
+
+    private readonly SpatialIndex<SequenceEntry<T>> _spatial;
+    private readonly Seq<SequenceEntry<T>> _unbounded;
+    private readonly FrozenDictionary<Key, Seq<int>> _ordinals;
+
+    internal SequenceIndex(Seq<T> items, Func<T, Key> identity, Func<T, Option<SKRect>> bounds) {
+        Seq<(SequenceEntry<T> Entry, Option<SKRect> Bounds)> built = items.Map((item, order) =>
+            (new SequenceEntry<T>(identity(item), item, order), bounds(item).Filter(SpatialIndex.Finite))).Strict();
+        Entries = built.Map(static held => held.Entry).Strict();
+        _spatial = SpatialIndex.Of(built.Choose(static held => held.Bounds.Map(box => (box, held.Entry))));
+        _unbounded = built.Filter(static held => held.Bounds.IsNone).Map(static held => held.Entry).Strict();
+        _ordinals = Entries.GroupBy(static entry => entry.Key)
+            .ToFrozenDictionary(static group => group.Key, static group => toSeq(group.Select(static entry => entry.Order)).Strict());
+    }
+
+    internal static SequenceIndex<T> Cached<TOwner, TPolicy>(TOwner owner, TPolicy policy, Func<SequenceIndex<T>> build) where TOwner : class where TPolicy : notnull
+        => Cache<TOwner, TPolicy>.s_indexes.GetValue(owner, static _ => new FastConcurrentLru<TPolicy, SequenceIndex<T>>(capacity: 4)).GetOrAdd(policy, _ => build());
+
+    internal Seq<SequenceEntry<T>> Entries { get; }
+
+    internal Seq<int> OrdersOf(Key key) => _ordinals.TryGetValue(key, out Seq<int> orders) ? orders : [];
+
+    internal Seq<SequenceEntry<T>> Query(Option<SKRect> region, HashSet<Key> kept)
+        => region.Filter(SpatialIndex.Finite).Map(rect => {
+            Seq<SequenceEntry<T>> windowed = _spatial.Query(rect);
+            return _unbounded.IsEmpty && kept.IsEmpty
+                ? windowed
+                : toSeq((windowed + _unbounded + toSeq(kept).Bind(key => OrdersOf(key).Map(order => Entries[order])))
+                    .DistinctBy(static entry => entry.Order).OrderBy(static entry => entry.Order)).Strict();
+        }).IfNone(Entries);
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class SequenceProjection {
     internal static Seq<View> Needle(Option<Bound<float>> playhead, PhysicalAxis along)
@@ -307,44 +341,4 @@ internal static class SequenceProjection {
 
     internal static Figure.Region Region(PhysicalAxis along, AxisRange span)
         => along.Switch(span, horizontal: static range => new Figure.Region { First = range }, vertical: static range => new Figure.Region { Second = range });
-}
-
-// --- [INDEX] ----------------------------------------------------------------------------
-
-internal readonly record struct SequenceEntry<T>(Key Key, T Item, int Order) where T : notnull;
-
-internal sealed class SequenceIndex<T> where T : notnull {
-    private readonly SpatialIndex<SequenceEntry<T>> _spatial;
-    private readonly Seq<SequenceEntry<T>> _unbounded;
-    private readonly FrozenDictionary<Key, Seq<int>> _ordinals;
-
-    internal SequenceIndex(Seq<T> items, Func<T, Key> identity, Func<T, Option<SKRect>> bounds) {
-        Seq<(SequenceEntry<T> Entry, Option<SKRect> Bounds)> built = items.Map((item, order) =>
-            (new SequenceEntry<T>(identity(item), item, order), bounds(item).Filter(SpatialIndex.Finite))).Strict();
-        Entries = built.Map(static held => held.Entry).Strict();
-        _spatial = SpatialIndex.Of(built.Choose(static held => held.Bounds.Map(box => (box, held.Entry))));
-        _unbounded = built.Filter(static held => held.Bounds.IsNone).Map(static held => held.Entry).Strict();
-        _ordinals = Entries.GroupBy(static entry => entry.Key)
-            .ToFrozenDictionary(static group => group.Key, static group => toSeq(group.Select(static entry => entry.Order)).Strict());
-    }
-
-    internal static SequenceIndex<T> Cached<TOwner, TPolicy>(TOwner owner, TPolicy policy, Func<SequenceIndex<T>> build) where TOwner : class where TPolicy : notnull
-        => Cache<TOwner, TPolicy>.s_indexes.GetValue(owner, static _ => new FastConcurrentLru<TPolicy, SequenceIndex<T>>(capacity: 4)).GetOrAdd(policy, _ => build());
-
-    internal Seq<SequenceEntry<T>> Entries { get; }
-
-    internal Seq<int> OrdersOf(Key key) => _ordinals.TryGetValue(key, out Seq<int> orders) ? orders : [];
-
-    internal Seq<SequenceEntry<T>> Query(Option<SKRect> region, HashSet<Key> kept)
-        => region.Filter(SpatialIndex.Finite).Map(rect => {
-            Seq<SequenceEntry<T>> windowed = _spatial.Query(rect);
-            return _unbounded.IsEmpty && kept.IsEmpty
-                ? windowed
-                : toSeq((windowed + _unbounded + toSeq(kept).Bind(key => OrdersOf(key).Map(order => Entries[order])))
-                    .DistinctBy(static entry => entry.Order).OrderBy(static entry => entry.Order)).Strict();
-        }).IfNone(Entries);
-
-    private static class Cache<TOwner, TPolicy> where TOwner : class where TPolicy : notnull {
-        internal static readonly ConditionalWeakTable<TOwner, FastConcurrentLru<TPolicy, SequenceIndex<T>>> s_indexes = [];
-    }
 }

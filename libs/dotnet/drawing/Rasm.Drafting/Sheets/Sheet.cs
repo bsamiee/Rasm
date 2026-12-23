@@ -6,7 +6,7 @@ using UnitsNet;
 
 namespace Rasm.Drafting.Sheets;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record FrameMark {
     public sealed record Stroke(LineWeight Weight, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Points) : FrameMark;
@@ -15,9 +15,6 @@ public closed record FrameMark {
 }
 
 public sealed record Sheet {
-
-    // --- [FORMAT]
-
     public Sheet(SheetSize size, SheetOrientation orientation, DraftingConvention convention) {
         (Size, Orientation, Convention) = (size, orientation, convention);
         Extent = orientation.Extent(size);
@@ -40,6 +37,8 @@ public sealed record Sheet {
         UnitsNet.Length bottom = UnitMath.Min(convention.Border, extent.Height);
         return (left, bottom, UnitMath.Max(left, extent.Width - convention.Border), UnitMath.Max(bottom, extent.Height - convention.Border));
     }
+
+    // --- [FORMAT]
 
     public static Option<Sheet> Match(Seq<SheetSize> sizes, UnitsNet.Length width, UnitsNet.Length height, UnitsNet.Length tolerance)
         => DraftingConvention.Positive(width) && DraftingConvention.Positive(height) && DraftingConvention.Measured(tolerance)

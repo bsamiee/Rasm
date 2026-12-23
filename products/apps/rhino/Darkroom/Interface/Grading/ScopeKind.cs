@@ -5,6 +5,8 @@ using Rasm.Skia.Plotting;
 
 namespace Darkroom.Interface.Grading;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 [SmartEnum]
 internal sealed partial class ScopeKind {
     private static readonly Fin<PixelExtent> s_plot = PixelExtent.Validated(256, 256);

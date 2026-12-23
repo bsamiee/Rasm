@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Rhino.Grasshopper;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class GrasshopperSymbols(CompilationStart host) {
     private static readonly ImmutableArray<(string Level, ImmutableArray<string> Reads, ImmutableArray<string> Writes)> s_accesses = [

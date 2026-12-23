@@ -22,6 +22,8 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> Of) where TState : notnull {
     private sealed record AdoptedState(
         HashMap<Key, object> Channels,
@@ -235,7 +237,22 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                         .IfNone(WidgetStyle.Empty)) with { Reveal = WidgetReveal.Always },
         })).IfNone(widget);
 
-    // --- [MOTION]
+    private static IO<Unit> Drafts(Func<Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>> drafted, Store<TState> store, Atom<bool> live) {
+        IO<Unit> Sync(Ref<(bool Closed, bool Drafting)> state)
+            => (from snapshot in store.Now
+                let draft = snapshot.Held.Bind(_ => snapshot.Targets.Head).Map(value => (snapshot.Selection, Value: value))
+                from prior in state.Exchange(held => held.Closed || !live.Value ? held : (false, draft.IsSome))
+                from sent in when(!prior.Closed && live.Value && (prior.Drafting || draft.IsSome), drafted(draft)).As()
+                select sent).OnMainThread;
+
+        return from state in IO.lift(static () => Ref((Closed: false, Drafting: false)))
+               from cleared in Scopes.Released(state.Exchange(static _ => (true, false))
+                   .Bind(prior => when(prior.Drafting, drafted(None)).As()).OnMainThread)
+               from followed in HostEvent.Of(store.Changed).Within(_ => live.ValueIO.Bind(active => when(active, Sync(state)).As()))
+               select followed;
+    }
+
+    // --- [DRAWING]
 
     private static IO<Unit> Inspect(Window control, RhinoDoc document, Keys key, WidgetSource<TState>.State source, Atom<bool> live) {
         bool InView() => live.Value && !document.IsClosing && source.Field.Value.IsNone
@@ -322,23 +339,6 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                        + Draws(document).Choose(static _ => Some(Option<Snapshot<TState>>.None)))
                    .Within(change => live.ValueIO.Bind(active => when(active, React(settled, change)).As()))
                select watched;
-    }
-
-    // --- [DRAFTS]
-
-    private static IO<Unit> Drafts(Func<Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>> drafted, Store<TState> store, Atom<bool> live) {
-        IO<Unit> Sync(Ref<(bool Closed, bool Drafting)> state)
-            => (from snapshot in store.Now
-                let draft = snapshot.Held.Bind(_ => snapshot.Targets.Head).Map(value => (snapshot.Selection, Value: value))
-                from prior in state.Exchange(held => held.Closed || !live.Value ? held : (false, draft.IsSome))
-                from sent in when(!prior.Closed && live.Value && (prior.Drafting || draft.IsSome), drafted(draft)).As()
-                select sent).OnMainThread;
-
-        return from state in IO.lift(static () => Ref((Closed: false, Drafting: false)))
-               from cleared in Scopes.Released(state.Exchange(static _ => (true, false))
-                   .Bind(prior => when(prior.Drafting, drafted(None)).As()).OnMainThread)
-               from followed in HostEvent.Of(store.Changed).Within(_ => live.ValueIO.Bind(active => when(active, Sync(state)).As()))
-               select followed;
     }
 
     // --- [COMMANDS]

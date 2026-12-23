@@ -11,34 +11,11 @@ using Xunit;
 
 namespace Rasm.Metal.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class FiltersAndConvolutionTests {
-    public static TheoryData<int, int, Point[], Point[]> BoxFootprints { get; } = new() {
-        { 3, 5, [new(4, 1), new(5, 3), new(3, 5)], [new(6, 3), new(4, 0), new(2, 1)] },
-        { 2, 4, [new(4, 2), new(5, 5), new(5, 3)], [new(3, 3), new(6, 3), new(4, 1), new(4, 6)] },
-    };
 
-    public static TheoryData<int, int, float[]> NearestScales { get; } = new() {
-        { 5, 2, [1f, 3f] },
-        { 3, 4, [0f, 1f, 1f, 2f] },
-    };
-
-    public static TheoryData<Sampling> WideScaleKernels { get; } = [
-        Sampling.Cubic, Sampling.Lanczos,
-    ];
-
-    public static TheoryData<EdgeOperator, float, float> DarkTexelResponses { get; } = new() {
-        { EdgeOperator.Sobel, 2f / 4f, float.Sqrt(2f) / 4f },
-        { EdgeOperator.Scharr, 10f / 16f, 3f * float.Sqrt(2f) / 16f },
-        { EdgeOperator.Prewitt, 1f / 3f, float.Sqrt(2f) / 3f },
-        { EdgeOperator.RobertsCross, 1f, 1f },
-        { EdgeOperator.Kirsch, 5f / 15f, 5f / 15f },
-        { EdgeOperator.Robinson, 2f / 4f, 2f / 4f },
-    };
-
-    public static TheoryData<ImageFilter> IncompleteKernels { get; } = [
-        new ImageFilter.Correlation(2, 3, [1f, 0f, 1f, 0f, 1f], WrapMode.Clamp),
-        new ImageFilter.Dilate(2, 3, [0f, 0f, 0f, 0f, 0f]),
-    ];
+    // --- [CONVOLUTION]
 
     [Fact]
     public void SeparableConvolutionAppliesRowAndColumnWeightsToTheirOwnAxes() {
@@ -79,6 +56,11 @@ public sealed class FiltersAndConvolutionTests {
         Expect.Close([.. convolved.View.Span], [.. correlated.View.Span], 1e-4f);
     }
 
+    public static TheoryData<ImageFilter> IncompleteKernels { get; } = [
+        new ImageFilter.Correlation(2, 3, [1f, 0f, 1f, 0f, 1f], WrapMode.Clamp),
+        new ImageFilter.Dilate(2, 3, [0f, 0f, 0f, 0f, 0f]),
+    ];
+
     [Theory]
     [MemberData(nameof(IncompleteKernels), DisableDiscoveryEnumeration = true)]
     public async Task AFilterRefusesAnIncompleteKernelWithItsCountReason(ImageFilter filter) {
@@ -87,6 +69,8 @@ public sealed class FiltersAndConvolutionTests {
 
         _ = await Expect.FailReasonAsync(PassEncoder.Rendered(new PixelPass.Filtered(source, filter), extent), ImagingReason.Miscounted);
     }
+
+    // --- [RESAMPLING]
 
     [Theory]
     [InlineData(false, 22f, 1176f)]
@@ -103,6 +87,11 @@ public sealed class FiltersAndConvolutionTests {
         Assert.Equal(total, result.View.Span[extent.Height - 1, extent.Width - 1].X, 1e-5f);
     }
 
+    public static TheoryData<int, int, Point[], Point[]> BoxFootprints { get; } = new() {
+        { 3, 5, [new(4, 1), new(5, 3), new(3, 5)], [new(6, 3), new(4, 0), new(2, 1)] },
+        { 2, 4, [new(4, 2), new(5, 5), new(5, 3)], [new(3, 3), new(6, 3), new(4, 1), new(4, 6)] },
+    };
+
     [Theory]
     [MemberData(nameof(BoxFootprints), DisableDiscoveryEnumeration = true)]
     public void BoxAveragingSpreadsAnImpulseOverItsFootprintWithWidthAcrossAndHeightDown(int width, int height, Point[] inside, Point[] outside) {
@@ -116,6 +105,11 @@ public sealed class FiltersAndConvolutionTests {
         Assert.All(outside, point => Assert.Equal(0f, result.View.Span[point.Y, point.X].X, 1e-5f));
     }
 
+    public static TheoryData<int, int, float[]> NearestScales { get; } = new() {
+        { 5, 2, [1f, 3f] },
+        { 3, 4, [0f, 1f, 1f, 2f] },
+    };
+
     [Theory]
     [MemberData(nameof(NearestScales), DisableDiscoveryEnumeration = true)]
     public void NearestScalingPicksTheSourceTexelUnderEachOutputPixelCenter(int width, int scaledWidth, float[] expected) {
@@ -128,6 +122,10 @@ public sealed class FiltersAndConvolutionTests {
         Vector4[] texels = [.. result.View.Span];
         Expect.Close(expected, [.. texels.Select(static texel => texel.X)], 1e-5f);
     }
+
+    public static TheoryData<Sampling> WideScaleKernels { get; } = [
+        Sampling.Cubic, Sampling.Lanczos,
+    ];
 
     [Theory]
     [MemberData(nameof(WideScaleKernels), DisableDiscoveryEnumeration = true)]
@@ -143,6 +141,8 @@ public sealed class FiltersAndConvolutionTests {
         Assert.True(result.View.Span[2, 10].X > 1f);
         Assert.Equal(1f, result.View.Span[2, 5].X + result.View.Span[2, 10].X, 1e-5f);
     }
+
+    // --- [LOCAL_FILTERS]
 
     [Fact]
     public void DepthGatherDoesNotBleedAHighEnergyBackgroundOntoTheNearSurface() {
@@ -173,6 +173,48 @@ public sealed class FiltersAndConvolutionTests {
         Assert.Equal(Vector4.One, image.View.Span[4, 5]);
         Assert.Equal(1f / 9f, image.View.Span[4, 18].X, 1e-5f);
     }
+
+    [Fact]
+    public void AnisotropicSmoothingPreservesFlatTranslucentLightThroughEveryLocalRadius() {
+        PixelExtent extent = PixelExtent.Validated(19, 17).ThrowIfFail();
+        PixelPass ramp = PixelPass.Table([Vector4.UnitW, Vector4.One]).ThrowIfFail();
+        Vector4 gray = new(0.125f, 0.25f, 0.375f, 0.5f);
+        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, _ => gray);
+        PixelPass source = TextureSamples.Pass(pixels, extent);
+        PixelPass brush = Kuwahara.Sectors(source, new VaryingNumber(4f, Coverage: Some(ramp)), 1d, 1f, 1f, 0f).ThrowIfFail();
+
+        PixelFrame image = PassEncoder.Rendered(brush, extent).Run();
+
+        Expect.Close(pixels, [.. image.View.Span], 5e-4f);
+    }
+
+    [Fact]
+    public void AnisotropicSmoothingLeavesAnUnselectedTranslucentImpulseAndSoftensItsSelectedTwin() {
+        PixelExtent extent = PixelExtent.Validated(32, 15).ThrowIfFail();
+        Vector4 pulse = new(0.25f, 0.125f, 0.375f, 0.5f);
+        Vector4 clearColor = new(0f, 0f, 0f, 0.5f);
+        PixelPass matte = PixelPass.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
+        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => p.Y is 7 && p.X is 8 or 23 ? pulse : clearColor);
+        PixelPass input = TextureSamples.Pass(pixels, extent);
+        PixelPass pass = Kuwahara.Sectors(input, new VaryingNumber(4f, Coverage: Some(matte)), 1d, 1f, 1f, 0f).ThrowIfFail();
+
+        PixelFrame result = PassEncoder.Rendered(pass, extent).Run();
+
+        Expect.Close(pulse, result.View.Span[7, 8], 1e-5);
+        Assert.InRange(result.View.Span[7, 23].X, 0f, 0.24f);
+        Assert.Equal(pulse.W, result.View.Span[7, 23].W, 1e-5f);
+    }
+
+    // --- [EDGES]
+
+    public static TheoryData<EdgeOperator, float, float> DarkTexelResponses { get; } = new() {
+        { EdgeOperator.Sobel, 2f / 4f, float.Sqrt(2f) / 4f },
+        { EdgeOperator.Scharr, 10f / 16f, 3f * float.Sqrt(2f) / 16f },
+        { EdgeOperator.Prewitt, 1f / 3f, float.Sqrt(2f) / 3f },
+        { EdgeOperator.RobertsCross, 1f, 1f },
+        { EdgeOperator.Kirsch, 5f / 15f, 5f / 15f },
+        { EdgeOperator.Robinson, 2f / 4f, 2f / 4f },
+    };
 
     [Theory]
     [MemberData(nameof(DarkTexelResponses), DisableDiscoveryEnumeration = true)]
@@ -221,36 +263,5 @@ public sealed class FiltersAndConvolutionTests {
         Assert.Equal(Vector4.One, image.View.Span[8, 9]);
         Assert.Equal(Vector4.One, image.View.Span[8, 24]);
         Assert.Equal(Vector4.UnitW, image.View.Span[8, 39]);
-    }
-
-    [Fact]
-    public void AnisotropicSmoothingPreservesFlatTranslucentLightThroughEveryLocalRadius() {
-        PixelExtent extent = PixelExtent.Validated(19, 17).ThrowIfFail();
-        PixelPass ramp = PixelPass.Table([Vector4.UnitW, Vector4.One]).ThrowIfFail();
-        Vector4 gray = new(0.125f, 0.25f, 0.375f, 0.5f);
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, _ => gray);
-        PixelPass source = TextureSamples.Pass(pixels, extent);
-        PixelPass brush = Kuwahara.Sectors(source, new VaryingNumber(4f, Coverage: Some(ramp)), 1d, 1f, 1f, 0f).ThrowIfFail();
-
-        PixelFrame image = PassEncoder.Rendered(brush, extent).Run();
-
-        Expect.Close(pixels, [.. image.View.Span], 5e-4f);
-    }
-
-    [Fact]
-    public void AnisotropicSmoothingLeavesAnUnselectedTranslucentImpulseAndSoftensItsSelectedTwin() {
-        PixelExtent extent = PixelExtent.Validated(32, 15).ThrowIfFail();
-        Vector4 pulse = new(0.25f, 0.125f, 0.375f, 0.5f);
-        Vector4 clearColor = new(0f, 0f, 0f, 0.5f);
-        PixelPass matte = PixelPass.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => p.Y is 7 && p.X is 8 or 23 ? pulse : clearColor);
-        PixelPass input = TextureSamples.Pass(pixels, extent);
-        PixelPass pass = Kuwahara.Sectors(input, new VaryingNumber(4f, Coverage: Some(matte)), 1d, 1f, 1f, 0f).ThrowIfFail();
-
-        PixelFrame result = PassEncoder.Rendered(pass, extent).Run();
-
-        Expect.Close(pulse, result.View.Span[7, 8], 1e-5);
-        Assert.InRange(result.View.Span[7, 23].X, 0f, 0.24f);
-        Assert.Equal(pulse.W, result.View.Span[7, 23].W, 1e-5f);
     }
 }

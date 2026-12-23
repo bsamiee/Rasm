@@ -7,6 +7,8 @@ using Rasm.Skia.Editing.Quantities;
 
 namespace Rasm.Imaging.Effects.Optics;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record AxialAberration : IEffect<AxialAberration>, IDomains<AxialAberration> {
     public static Seq<DomainRule<AxialAberration>> Domains { get; } = [
         DomainRule.Of(static (AxialAberration state) => state.Radius.Value, static _ => Scale.Free.Above(0d) with { Usual = Some((0d, 0.04d)) }),

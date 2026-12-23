@@ -4,7 +4,7 @@ using Rasm.Benchmarking;
 
 namespace Rasm.Geometry.Benchmarks.Curves;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Curves")]
 public class AnalyticCurveBenchmarks {

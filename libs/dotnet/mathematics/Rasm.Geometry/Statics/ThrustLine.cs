@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace Rasm.Geometry.Statics;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ValueObject<double>]
 [ValidationError<GeometryReason>]
@@ -19,12 +19,6 @@ public sealed partial class ThrustBand {
 public sealed record ThrustLine {
     private readonly double _tolerance;
 
-    internal ThrustLine(Funicular polygon, Seq<(JointThrust Joint, int Before)> crossings, int direction, double tolerance) {
-        (Polygon, Joints, Thrust, _tolerance) = (polygon, crossings.Map(static crossing => crossing.Joint).Strict(), direction * polygon.Horizontal, tolerance);
-        Paths = crossings.Zip(crossings.Tail, (start, end) =>
-            start.Joint.At.Cons(polygon.Vertices.Skip(start.Before + 1).Take(end.Before - start.Before)).Add(end.Joint.At)).Strict();
-    }
-
     public Funicular Polygon { get; }
 
     public Seq<JointThrust> Joints { get; }
@@ -32,6 +26,12 @@ public sealed record ThrustLine {
     public Seq<Seq<Complex>> Paths { get; }
 
     public double Thrust { get; }
+
+    internal ThrustLine(Funicular polygon, Seq<(JointThrust Joint, int Before)> crossings, int direction, double tolerance) {
+        (Polygon, Joints, Thrust, _tolerance) = (polygon, crossings.Map(static crossing => crossing.Joint).Strict(), direction * polygon.Horizontal, tolerance);
+        Paths = crossings.Zip(crossings.Tail, (start, end) =>
+            start.Joint.At.Cons(polygon.Vertices.Skip(start.Before + 1).Take(end.Before - start.Before)).Add(end.Joint.At)).Strict();
+    }
 
     public double RequiredFriction => Joints.Max(static joint => joint.RequiredFriction);
 

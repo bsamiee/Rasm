@@ -15,8 +15,6 @@ public enum NetworkFailure {
     Validity = 4,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 [SmartEnum<int>]
 public sealed partial class NetworkContinuity {
     public static readonly NetworkContinuity Loose = new(0);
@@ -49,9 +47,6 @@ public readonly union BlendCenter(Point3d, (Point3d Point, Vector3d Normal), Ble
 }
 
 public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
-
-    // --- [CASES]
-
     public sealed record Planar : SurfacePatch;
 
     public sealed record Edges : SurfacePatch;
@@ -94,8 +89,6 @@ public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> 
         public BlendContinuity Continuity { get; init; } = BlendContinuity.Tangency;
         public BlendCenter Center { get; init; }
     }
-
-    // --- [RUN]
 
     public unsafe IO<Shapes<Brep>> Run(Conditions conditions, Seq<GeometryBase> boundary)
         => Calls.OnGeometry([.. boundary.Filter(static item => item is not null), .. this switch {
@@ -193,8 +186,5 @@ public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> 
                  select new Shapes<Brep>(breps)).Bracket(),
         });
 
-    // --- [LOWERING]
-
     private static readonly Seq<IsoStatus> s_sides = [IsoStatus.West, IsoStatus.South, IsoStatus.East, IsoStatus.North];
-
 }

@@ -1,5 +1,7 @@
 namespace Rasm.Storage.Watching;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed class LiveView<T> : IAsyncDisposable {
     private readonly Store _store;
     private readonly Func<T, string> _keyOf;

@@ -12,7 +12,7 @@ using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Documents.States;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SnapshotObject(RhinoDoc Doc, RhinoObject Object, Transform Transform);
 
@@ -83,8 +83,6 @@ public sealed record SnapshotDefinition<TDocument, TObject>(Guid Client, string 
             .OnMainThread;
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 file sealed class SnapshotClientRegistry {
     private static readonly SnapshotClientRegistry s_shared = new();
     private readonly Lock _gate = new();
@@ -132,9 +130,6 @@ file sealed class SnapshotClientRegistry {
 
 file sealed class DefinedSnapshotClient<TDocument, TObject>(SnapshotDefinition<TDocument, TObject> definition, Guid plugIn) : SnapShotsClient
     where TDocument : notnull where TObject : notnull {
-
-    // --- [STATE]
-
     private readonly AtomHashMap<uint, SnapshotFrames<RhinoDoc>> _documentFrames = AtomHashMap<uint, SnapshotFrames<RhinoDoc>>();
     private readonly AtomHashMap<(uint Document, Guid Object), SnapshotFrames<SnapshotObject>> _objectFrames =
         AtomHashMap<(uint Document, Guid Object), SnapshotFrames<SnapshotObject>>();

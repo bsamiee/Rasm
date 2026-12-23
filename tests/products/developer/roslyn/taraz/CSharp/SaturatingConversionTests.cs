@@ -4,6 +4,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class SaturatingConversionTests : CSharpRuleTest<SaturatingConversionRule> {
     private static readonly ImmutableArray<(SyntaxKind Type, decimal Minimum, decimal Maximum)> s_ranges = [
         (SyntaxKind.SByteKeyword, sbyte.MinValue, sbyte.MaxValue),

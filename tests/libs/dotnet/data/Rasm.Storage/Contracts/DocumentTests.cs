@@ -6,6 +6,8 @@ using Xunit;
 
 namespace Rasm.Storage.Tests.Contracts;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public abstract class ListingTests(Func<string, Operation<Unit>> insert, Func<string, Operation<bool>> remove, Func<Page, Operation<Seq<string>>> list) {
     protected static StoreCodec<int> Number { get; } = new StoreCodec<int>.MsgPack();
     protected static IO<Instant> Now { get; } = IO.pure(Instant.FromUnixTimeSeconds(1));

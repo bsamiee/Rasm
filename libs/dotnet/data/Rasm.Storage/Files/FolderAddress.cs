@@ -4,7 +4,7 @@ using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage.Files;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 /// <summary>Local filesystem store scoped to an owned root folder.</summary>
 public sealed record FolderAddress(FolderPath Root, Durability Durability = Durability.ContentAndDirectory) : StoreAddress {

@@ -10,7 +10,7 @@ using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Commands;
 
-// --- [POLICIES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class LabelPresentation {
@@ -35,10 +35,7 @@ public sealed partial class GroupPresentation {
     public static readonly GroupPresentation Split = new();
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State) : View.Component where TState : notnull {
-
     public PhysicalAxis Axis { get; init; } = PhysicalAxis.Vertical;
     public Func<TState, Key, Option<string>> Badges { get; init; } = static (_, _) => None;
     public LabelPresentation Labels { get; init; } = LabelPresentation.Adaptive;
@@ -61,8 +58,6 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
 
     internal static Strip<TState> Horizontal(Seq<Command<TState>> commands, Snapshot<TState> state)
         => new(commands.Map(static Row<TState> (command) => command), state) { Axis = PhysicalAxis.Horizontal };
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         Seq<Slot> slots = Expanded(CommandEntry<TState>.Shown(Rows, State)).Map(entry => Prepared(entry.Entry, entry.Separated)).Strict();
@@ -255,6 +250,8 @@ internal readonly record struct CommandEntry<TState>(Key Key, Row<TState> Row, O
         }).Filter(entry => targets.ForAll(entry.Row.Shown));
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class CommandAppearance {
     internal static Seq<View> Caption<TState>(Row<TState> row, Func<string, View> label) where TState : notnull

@@ -9,9 +9,55 @@ using Rasm.Traversals;
 
 namespace Rasm.Storage.Remote;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class RemoteCatalog {
+    private abstract record Entry {
+        internal abstract Operation<Reply> Plan(IRegisteredCommand command);
+    }
+
+    private sealed record Entry<T>(StoreCodec<T> Codec) : Entry where T : class {
+        internal override Operation<Reply> Plan(IRegisteredCommand command)
+            => command switch {
+                Command.SelectRows select => Lift((
+                        FilterExpression.Bind<T>(select.Where),
+                        select.Order.Traverse(Order).As())
+                    .Apply((bound, ordered) => Encoded(Tables.Select(new RowQuery<T>(bound, ordered, Limit: select.Limit))))
+                    .As()),
+                Command.SelectRowsSeek select => Lift((
+                        FilterExpression.Bind<T>(select.Where),
+                        select.Order.Traverse(static item => ColumnRef<T>.Named(item.Column).Map(column => new RowSort<T>(column, item.Order, item.Nulls))).As(),
+                        select.After.Traverse(static cursor => cursor
+                            .Traverse(static item => ColumnRef<T>.Named(item.Column).Map(column => (Column: column, item.Value)))
+                            .As()
+                            .Map(static values => new RowCursor<T>(values.Strict()))).As())
+                    .Apply((bound, ordered, after) => Encoded(Tables.Select(new RowQuery<T>(bound, ordered, after, select.Limit))))
+                    .As()),
+                Command.CountRows count => Lift(FilterExpression.Bind<T>(count.Where).Map(static bound => Tables.Count(bound).Map(Count))),
+                Command.ExistsRows exists => Lift(FilterExpression.Bind<T>(exists.Where).Map(static bound => Tables.Exists(bound).Map<Reply>(static any => new Reply.Flag(any)))),
+                Command.WriteRows write => Lift(write.Rows.Traverse(Codec.Decode).As().Map(decoded => Tables.Write(write.Mode, decoded).Map(Count))),
+                Command.UpdateRows update => Lift((update.Where.Bind<T>(), update.Updates.Traverse(Field).As())
+                    .Apply(static (bound, fields) => Tables.Update(bound, fields).Map(Count)).As()),
+                Command.DeleteRows delete => Lift(delete.Where.Bind<T>().Map(static bound => Tables.Delete(bound).Map(Count))),
+                Command.AppendEvents append => Lift(append.Events.Traverse(Codec.Decode).As()
+                    .Map(decoded => Events.Append(append.Stream, decoded, append.When, append.Tags).Map<Reply>(static receipt => new Reply.Receipt(receipt)))),
+                Command.ReadEvents read => Events.Read<T>(read.Stream, read.Tags, read.FromSequence, read.Limit)
+                    .MapFin(events => events.Traverse(recorded => Reply.Convert(recorded, Codec.Encode)).As().Map<Reply>(static encoded => new Reply.Events(encoded))),
+                Command.QueryIndex query => Lift(FilterExpression.Bind<T>(query.Filter).Map(bound => SearchIndex.Query(query.Mode, query.Limit, bound)
+                    .MapFin(hits => hits.Traverse(hit => Reply.Convert(hit, Codec.Encode)).As().Map<Reply>(static encoded => new Reply.Hits(encoded))))),
+                Command.RebuildIndex => SearchIndex.Rebuild<T>().Map<Reply>(static _ => new Reply.Void()),
+                _ => Lift(Fault.Of(StorageReason.Unsupported, command.GetType())),
+            };
+
+        private Operation<Reply> Encoded(Operation<Seq<T>> rows) => rows.MapFin(items => items.Traverse(Codec.Encode).As().Map<Reply>(static payloads => new Reply.Encoded(payloads)));
+
+        private static Fin<RowSort<T>> Order((string Column, SortOrder Order) item) => ColumnRef<T>.Named(item.Column).Map(column => new RowSort<T>(column, item.Order, NullOrder.ProviderDefault));
+
+        private static Fin<FieldUpdate<T>> Field((string Column, Option<FilterValue> Value) item) => ColumnRef<T>.Named(item.Column).Map(column => new FieldUpdate<T>(column, item.Value));
+
+        private static Reply Count(long rows) => new Reply.Count(Some(rows));
+    }
+
     internal const StoreCapabilities Forwarded = StoreCapabilities.ReadTransaction | StoreCapabilities.WriteTransaction
         | StoreCapabilities.Batch | StoreCapabilities.Documents | StoreCapabilities.DeleteDocument | StoreCapabilities.Values | StoreCapabilities.Rows
         | StoreCapabilities.MutateRows | StoreCapabilities.Maintain | StoreCapabilities.Events | StoreCapabilities.Queues | StoreCapabilities.Blobs
@@ -178,50 +224,4 @@ public sealed class RemoteCatalog {
         => manifest.State is StageState.Published published
             ? manifest with { State = new StageState.Committed(published.Receipts) { Condition = published.Condition }, Pointer = None }
             : manifest;
-
-    private abstract record Entry {
-        internal abstract Operation<Reply> Plan(IRegisteredCommand command);
-    }
-
-    private sealed record Entry<T>(StoreCodec<T> Codec) : Entry where T : class {
-        internal override Operation<Reply> Plan(IRegisteredCommand command)
-            => command switch {
-                Command.SelectRows select => Lift((
-                        FilterExpression.Bind<T>(select.Where),
-                        select.Order.Traverse(Order).As())
-                    .Apply((bound, ordered) => Encoded(Tables.Select(new RowQuery<T>(bound, ordered, Limit: select.Limit))))
-                    .As()),
-                Command.SelectRowsSeek select => Lift((
-                        FilterExpression.Bind<T>(select.Where),
-                        select.Order.Traverse(static item => ColumnRef<T>.Named(item.Column).Map(column => new RowSort<T>(column, item.Order, item.Nulls))).As(),
-                        select.After.Traverse(static cursor => cursor
-                            .Traverse(static item => ColumnRef<T>.Named(item.Column).Map(column => (Column: column, item.Value)))
-                            .As()
-                            .Map(static values => new RowCursor<T>(values.Strict()))).As())
-                    .Apply((bound, ordered, after) => Encoded(Tables.Select(new RowQuery<T>(bound, ordered, after, select.Limit))))
-                    .As()),
-                Command.CountRows count => Lift(FilterExpression.Bind<T>(count.Where).Map(static bound => Tables.Count(bound).Map(Count))),
-                Command.ExistsRows exists => Lift(FilterExpression.Bind<T>(exists.Where).Map(static bound => Tables.Exists(bound).Map<Reply>(static any => new Reply.Flag(any)))),
-                Command.WriteRows write => Lift(write.Rows.Traverse(Codec.Decode).As().Map(decoded => Tables.Write(write.Mode, decoded).Map(Count))),
-                Command.UpdateRows update => Lift((update.Where.Bind<T>(), update.Updates.Traverse(Field).As())
-                    .Apply(static (bound, fields) => Tables.Update(bound, fields).Map(Count)).As()),
-                Command.DeleteRows delete => Lift(delete.Where.Bind<T>().Map(static bound => Tables.Delete(bound).Map(Count))),
-                Command.AppendEvents append => Lift(append.Events.Traverse(Codec.Decode).As()
-                    .Map(decoded => Events.Append(append.Stream, decoded, append.When, append.Tags).Map<Reply>(static receipt => new Reply.Receipt(receipt)))),
-                Command.ReadEvents read => Events.Read<T>(read.Stream, read.Tags, read.FromSequence, read.Limit)
-                    .MapFin(events => events.Traverse(recorded => Reply.Convert(recorded, Codec.Encode)).As().Map<Reply>(static encoded => new Reply.Events(encoded))),
-                Command.QueryIndex query => Lift(FilterExpression.Bind<T>(query.Filter).Map(bound => SearchIndex.Query(query.Mode, query.Limit, bound)
-                    .MapFin(hits => hits.Traverse(hit => Reply.Convert(hit, Codec.Encode)).As().Map<Reply>(static encoded => new Reply.Hits(encoded))))),
-                Command.RebuildIndex => SearchIndex.Rebuild<T>().Map<Reply>(static _ => new Reply.Void()),
-                _ => Lift(Fault.Of(StorageReason.Unsupported, command.GetType())),
-            };
-
-        private Operation<Reply> Encoded(Operation<Seq<T>> rows) => rows.MapFin(items => items.Traverse(Codec.Encode).As().Map<Reply>(static payloads => new Reply.Encoded(payloads)));
-
-        private static Fin<RowSort<T>> Order((string Column, SortOrder Order) item) => ColumnRef<T>.Named(item.Column).Map(column => new RowSort<T>(column, item.Order, NullOrder.ProviderDefault));
-
-        private static Fin<FieldUpdate<T>> Field((string Column, Option<FilterValue> Value) item) => ColumnRef<T>.Named(item.Column).Map(column => new FieldUpdate<T>(column, item.Value));
-
-        private static Reply Count(long rows) => new Reply.Count(Some(rows));
-    }
 }

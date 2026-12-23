@@ -16,7 +16,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Storage.Records;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class Upsert<TRow> where TRow : class {
     private readonly ISqlBuilder _names;
@@ -50,7 +50,85 @@ public sealed class Upsert<TRow> where TRow : class {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+internal sealed record TablePlan(
+    string TableName,
+    Seq<ColumnDescriptor> Keys,
+    Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> InsertColumns,
+    Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> KeyColumns,
+    Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> UpdateColumns,
+    string InsertColumnList,
+    string KeyColumnList,
+    Option<string> OverwritingClause,
+    int ParameterBudget,
+    int MaxBatchSize) {
+    private sealed record TablePlanKey(
+        int MappingConfigurationId,
+        Type ProviderType,
+        string ProviderName,
+        Type RowType,
+        SqlObjectName TableName,
+        Seq<string> KeyMembers,
+        int? MaxParametersForBatch,
+        int? MaxBatchSize);
+
+    private static readonly ConditionalWeakTable<MappingSchema, ConcurrentDictionary<TablePlanKey, TablePlan>> s_cache = [];
+
+    internal int BatchSize(int width)
+        => int.Min(MaxBatchSize, ParameterBudget / int.Max(1, width)) is > 0 and var capacity
+            ? capacity
+            : Fault.Of(StorageReason.Invalid, (Table: TableName, Columns: width, ParameterBudget, MaxBatchSize)).Throw<int>();
+
+    internal static TablePlan For<TRow>(DataConnection db, ISqlBuilder names, Seq<ColumnDescriptor> keys) where TRow : class {
+        EntityDescriptor entity = db.MappingSchema.GetEntityDescriptor(typeof(TRow));
+        Seq<ColumnDescriptor> resolvedKeys = keys.IsEmpty ? entity.PrimaryKey : keys;
+        BulkCopyOptions options = db.Options.BulkCopyOptions;
+        TablePlanKey key = new(
+            ((IConfigurationID)db.MappingSchema).ConfigurationID,
+            db.DataProvider.GetType(),
+            db.DataProvider.Name,
+            typeof(TRow),
+            entity.Name,
+            resolvedKeys.Map(static column => column.MemberName).Strict(),
+            options.MaxParametersForBatch,
+            options.MaxBatchSize);
+        ConcurrentDictionary<TablePlanKey, TablePlan> plans = s_cache.GetOrCreateValue(db.MappingSchema);
+        return plans.GetOrAdd(key, static (_, source) => Build(source.entity, source.names, source.resolvedKeys, source.options), (entity, names, resolvedKeys, options));
+    }
+
+    private static TablePlan Build(EntityDescriptor entity, ISqlBuilder names, Seq<ColumnDescriptor> keys, BulkCopyOptions options) {
+        Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> columns = toSeq(entity.Columns).Map(Bind).Strict();
+        Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> keyColumns = keys.Map(Bind).Strict();
+        Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> insertColumns = columns.Filter(static item => !item.Column.SkipOnInsert).Strict();
+        Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> updateColumns = columns.Filter(item => !item.Column.SkipOnUpdate && !Key(item.Column)).Strict();
+        Option<string> overwriting = insertColumns
+            .Filter(item => !item.Column.SkipOnUpdate && !Key(item.Column))
+            .Map(static column => $"{column.Quoted} = EXCLUDED.{column.Quoted}") switch {
+                { IsEmpty: true } => None,
+                var assignments => Some($"DO UPDATE SET {string.Join(", ", assignments)}"),
+            };
+        string tableName = names.BuildObjectName(new StringBuilder(), entity.Name).ToString();
+        int parameterBudget = options.MaxParametersForBatch ?? short.MaxValue - 1;
+        int maxBatchSize = options.MaxBatchSize ?? int.MaxValue;
+        return new TablePlan(
+            tableName,
+            keys,
+            insertColumns,
+            keyColumns,
+            updateColumns,
+            string.Join(", ", insertColumns.Map(static column => column.Quoted)),
+            string.Join(", ", keyColumns.Map(static column => column.Quoted)),
+            overwriting,
+            parameterBudget,
+            maxBatchSize);
+
+        bool Key(ColumnDescriptor column) => keys.Exists(key => key.MemberInfo == column.MemberInfo);
+
+        (ColumnDescriptor Column, DbDataType Type, string Quoted) Bind(ColumnDescriptor column)
+            => (column, column.GetConvertedDbDataType(), SqlDialect.Quote(names, column.ColumnName));
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class SqlTables {
     public static Fin<Func<DataConnection, IO<Seq<TRow>>>> Select<TRow>(MappingSchema mapping, RowQuery<TRow> query,
@@ -347,82 +425,4 @@ public static class SqlTables {
         }).Strict();
 
     private static bool HasDbException(Exception thrown) => thrown is DbException || (thrown.InnerException is { } inner && HasDbException(inner));
-}
-
-internal sealed record TablePlan(
-    string TableName,
-    Seq<ColumnDescriptor> Keys,
-    Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> InsertColumns,
-    Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> KeyColumns,
-    Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> UpdateColumns,
-    string InsertColumnList,
-    string KeyColumnList,
-    Option<string> OverwritingClause,
-    int ParameterBudget,
-    int MaxBatchSize) {
-    private sealed record TablePlanKey(
-        int MappingConfigurationId,
-        Type ProviderType,
-        string ProviderName,
-        Type RowType,
-        SqlObjectName TableName,
-        Seq<string> KeyMembers,
-        int? MaxParametersForBatch,
-        int? MaxBatchSize);
-
-    private static readonly ConditionalWeakTable<MappingSchema, ConcurrentDictionary<TablePlanKey, TablePlan>> s_cache = [];
-
-    internal int BatchSize(int width)
-        => int.Min(MaxBatchSize, ParameterBudget / int.Max(1, width)) is > 0 and var capacity
-            ? capacity
-            : Fault.Of(StorageReason.Invalid, (Table: TableName, Columns: width, ParameterBudget, MaxBatchSize)).Throw<int>();
-
-    internal static TablePlan For<TRow>(DataConnection db, ISqlBuilder names, Seq<ColumnDescriptor> keys) where TRow : class {
-        EntityDescriptor entity = db.MappingSchema.GetEntityDescriptor(typeof(TRow));
-        Seq<ColumnDescriptor> resolvedKeys = keys.IsEmpty ? entity.PrimaryKey : keys;
-        BulkCopyOptions options = db.Options.BulkCopyOptions;
-        TablePlanKey key = new(
-            ((IConfigurationID)db.MappingSchema).ConfigurationID,
-            db.DataProvider.GetType(),
-            db.DataProvider.Name,
-            typeof(TRow),
-            entity.Name,
-            resolvedKeys.Map(static column => column.MemberName).Strict(),
-            options.MaxParametersForBatch,
-            options.MaxBatchSize);
-        ConcurrentDictionary<TablePlanKey, TablePlan> plans = s_cache.GetOrCreateValue(db.MappingSchema);
-        return plans.GetOrAdd(key, static (_, source) => Build(source.entity, source.names, source.resolvedKeys, source.options), (entity, names, resolvedKeys, options));
-    }
-
-    private static TablePlan Build(EntityDescriptor entity, ISqlBuilder names, Seq<ColumnDescriptor> keys, BulkCopyOptions options) {
-        Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> columns = toSeq(entity.Columns).Map(Bind).Strict();
-        Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> keyColumns = keys.Map(Bind).Strict();
-        Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> insertColumns = columns.Filter(static item => !item.Column.SkipOnInsert).Strict();
-        Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> updateColumns = columns.Filter(item => !item.Column.SkipOnUpdate && !Key(item.Column)).Strict();
-        Option<string> overwriting = insertColumns
-            .Filter(item => !item.Column.SkipOnUpdate && !Key(item.Column))
-            .Map(static column => $"{column.Quoted} = EXCLUDED.{column.Quoted}") switch {
-                { IsEmpty: true } => None,
-                var assignments => Some($"DO UPDATE SET {string.Join(", ", assignments)}"),
-            };
-        string tableName = names.BuildObjectName(new StringBuilder(), entity.Name).ToString();
-        int parameterBudget = options.MaxParametersForBatch ?? short.MaxValue - 1;
-        int maxBatchSize = options.MaxBatchSize ?? int.MaxValue;
-        return new TablePlan(
-            tableName,
-            keys,
-            insertColumns,
-            keyColumns,
-            updateColumns,
-            string.Join(", ", insertColumns.Map(static column => column.Quoted)),
-            string.Join(", ", keyColumns.Map(static column => column.Quoted)),
-            overwriting,
-            parameterBudget,
-            maxBatchSize);
-
-        bool Key(ColumnDescriptor column) => keys.Exists(key => key.MemberInfo == column.MemberInfo);
-
-        (ColumnDescriptor Column, DbDataType Type, string Quoted) Bind(ColumnDescriptor column)
-            => (column, column.GetConvertedDbDataType(), SqlDialect.Quote(names, column.ColumnName));
-    }
 }

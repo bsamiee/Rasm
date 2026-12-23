@@ -11,6 +11,8 @@ using Rasm.Storage.Files;
 
 namespace Darkroom.Interface.Files;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class PrintRows {
     internal static CollectionView<Seq<PlannedFile.Print>> Listed(DarkroomState room, DeliveryPlan plan, Seq<PlannedFile.Print> prints, Form<DarkroomState> form) {
         Seq<Seq<PlannedFile.Print>> rows = Groups(prints);

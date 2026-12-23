@@ -10,6 +10,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Viewport;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class PageTests(Fixtures fixtures) {
     [Theory]

@@ -9,15 +9,13 @@ using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Fields;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Dial<T>(Bound<T> Value) : View.Component where T : notnull {
     public Fraction Sweep { get; init; } = new(0.75f);
     public Option<Factor> Fine { get; init; }
     public Option<double> Neutral { get; init; }
     public bool Snaps { get; init; }
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context)
         => Numbers<T>.Derived.Match(

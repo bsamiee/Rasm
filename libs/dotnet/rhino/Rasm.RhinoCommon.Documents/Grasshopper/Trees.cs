@@ -5,15 +5,15 @@ using System.Text.Json.Serialization;
 
 namespace Rasm.RhinoCommon.Documents.Grasshopper;
 
-// --- [MODELS] ----------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [JsonConverter(typeof(GrasshopperPathJson))]
 public sealed record GrasshopperPath : IComparable<GrasshopperPath> {
-    private GrasshopperPath(Seq<int> indices) => Indices = indices;
-
     public static GrasshopperPath Root { get; } = new([0]);
 
     public Seq<int> Indices { get; }
+
+    private GrasshopperPath(Seq<int> indices) => Indices = indices;
 
     public int Depth => Indices.Count;
 
@@ -75,20 +75,6 @@ public sealed record GrasshopperItem(string Type, string Data) {
 
 public sealed record GrasshopperCodec<T>(Func<T, string> Kind, Func<T, Fin<string>> Encode, Func<string, Fin<T>> Decode) where T : notnull;
 
-public static class GrasshopperTree {
-    public static GrasshopperTree<T> Empty<T>() where T : notnull => new([]);
-
-    public static GrasshopperTree<T> OfItem<T>(T value) where T : notnull => OfList(Seq(Some(value)));
-
-    public static GrasshopperTree<T> OfValues<T>(Seq<T> items) where T : notnull => OfList(items.Map(static value => Some(value)));
-
-    public static GrasshopperTree<T> OfList<T>(Seq<Option<T>> items) where T : notnull => new(Map((GrasshopperPath.Root, items.Strict())));
-
-    public static Fin<GrasshopperTree<T>> OfBranches<T>(Seq<(GrasshopperPath Path, Seq<Option<T>> Items)> branches) where T : notnull
-        => Conversions.Unique(branches.Strict(), static row => row.Path)
-            .Map(static rows => new GrasshopperTree<T>(toMap(rows.Map(static row => (row.Path, row.Items.Strict())))));
-}
-
 public sealed record GrasshopperTree<T>(Map<GrasshopperPath, Seq<Option<T>>> Branches) where T : notnull {
     public Seq<GrasshopperPath> Paths => toSeq(Branches.Keys);
 
@@ -126,6 +112,20 @@ public sealed record GrasshopperTree<T>(Map<GrasshopperPath, Seq<Option<T>>> Bra
             { IsEmpty: true } => Seq((pair.Key, Seq<Option<T>>())),
             var items => items.Map((item, index) => (pair.Key.Child(index), Seq(item))),
         }));
+}
+
+public static class GrasshopperTree {
+    public static GrasshopperTree<T> Empty<T>() where T : notnull => new([]);
+
+    public static GrasshopperTree<T> OfItem<T>(T value) where T : notnull => OfList(Seq(Some(value)));
+
+    public static GrasshopperTree<T> OfValues<T>(Seq<T> items) where T : notnull => OfList(items.Map(static value => Some(value)));
+
+    public static GrasshopperTree<T> OfList<T>(Seq<Option<T>> items) where T : notnull => new(Map((GrasshopperPath.Root, items.Strict())));
+
+    public static Fin<GrasshopperTree<T>> OfBranches<T>(Seq<(GrasshopperPath Path, Seq<Option<T>> Items)> branches) where T : notnull
+        => Conversions.Unique(branches.Strict(), static row => row.Path)
+            .Map(static rows => new GrasshopperTree<T>(toMap(rows.Map(static row => (row.Path, row.Items.Strict())))));
 }
 
 internal sealed class GrasshopperPathJson : JsonConverter<GrasshopperPath> {

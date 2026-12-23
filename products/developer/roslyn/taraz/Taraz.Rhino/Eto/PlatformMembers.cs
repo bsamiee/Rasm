@@ -6,7 +6,7 @@ using Taraz.Rhino.Grasshopper;
 
 namespace Taraz.Rhino.Eto;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PlatformMemberRule() : CompilationStartAnalyzer(Descriptors.PlatformTwin, Descriptors.CachedInstance) {

@@ -8,14 +8,14 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Benchmarks.Rendering;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public enum PaintRegime {
     FullPane = 0,
     OneRow = 1,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory(nameof(Rendering))]
 public class PainterBenchmarks : IDisposable {

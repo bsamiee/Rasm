@@ -10,6 +10,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Widgets;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 [SupportedOSPlatform("macos")]
 public sealed class CameraFrameTests {

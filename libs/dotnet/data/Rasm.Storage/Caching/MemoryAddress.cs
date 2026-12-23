@@ -3,7 +3,7 @@ using NodaTime;
 
 namespace Rasm.Storage.Caching;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MemoryAddress(int Capacity, Option<NodaTime.Duration> DefaultExpiry = default, Map<string, int> RegionCapacities = default) : StoreAddress {
     protected internal override IO<StoreInterpreter> Connect(IO<Instant> now)

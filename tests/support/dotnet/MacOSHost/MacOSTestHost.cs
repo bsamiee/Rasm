@@ -6,7 +6,7 @@ using Xunit.v3;
 
 namespace Rasm.Testing;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 internal static class MacOSTestHost {
     private static async Task<int> Main(string[] args) {

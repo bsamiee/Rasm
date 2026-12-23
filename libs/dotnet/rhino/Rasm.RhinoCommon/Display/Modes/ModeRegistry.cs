@@ -16,6 +16,8 @@ using UUIDNext;
 
 namespace Rasm.RhinoCommon.Display.Modes;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed class ModeRegistry(Guid owner, FolderPath package) {
     private SettingsNode Records => new(new SettingsRoot.PlugInNode(owner), [nameof(DisplayModes)]);
 

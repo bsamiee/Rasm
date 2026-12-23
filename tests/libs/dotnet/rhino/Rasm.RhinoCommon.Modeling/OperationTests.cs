@@ -8,12 +8,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class OperationTests : IProgress<double> {
-
-    // --- [PROGRESS]
-
     private readonly ConcurrentQueue<double> _reports = new();
 
     private Conditions Reporting => new(ModelGrid.Model) { Progress = Some<IProgress<double>>(this) };
@@ -34,8 +31,6 @@ public sealed class OperationTests : IProgress<double> {
             4d + (row.Source is 1 ? 3d : 7d) + 2d * double.Sqrt(2d), Assert.Single(row.Made.Values).GetLength(), ModelGrid.Model.Absolute));
         Assert.Equal(Seq(0.25d, 0.5d, 0.75d, 1d), toSeq(_reports));
     }
-
-    // --- [INTERRUPTION]
 
     [Fact]
     public async Task CancellationDuringTheSecondDeformationAbortsTheBatchWithoutChangingEitherInput() {

@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.OutcomeConversion;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ValidationRoundTripTests : CSharpRuleTest<ValidationRoundTripRule> {
     [Fact]
     public Task NestedConversionsKeepTheChosenBranchAndEvaluateItOnce()

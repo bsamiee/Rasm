@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Files;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class FileOutputTests {
     [Fact]

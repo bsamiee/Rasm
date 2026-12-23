@@ -9,7 +9,11 @@ using Rhino;
 
 namespace Rasm.Grasshopper.Documents;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public enum Installation { Permanent, Fleeting }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Readiness {
     public static HostEvent<LoadState> Changed { get; } = HostEvent

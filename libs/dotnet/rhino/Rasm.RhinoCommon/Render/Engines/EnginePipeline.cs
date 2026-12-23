@@ -16,12 +16,9 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Render.Engines;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class EnginePipeline : RenderPipeline {
-
-    // --- [WORK]
-
     private sealed class ExecutionControl(Func<Guid, IO<bool>> ready) : PostEffectExecutionControl {
         public override bool ReadyToExecutePostEffect(Guid pep_id) => Session.Run(ready(pep_id)).IfFail(alternative: false);
     }
@@ -93,8 +90,6 @@ internal sealed class EnginePipeline : RenderPipeline {
                     ? RenderWindow.RenderSuccessCode.Failed : RenderWindow.RenderSuccessCode.Completed)).Run();
     }
 
-    // --- [PIPELINE]
-
     private readonly RenderSource _source;
     private readonly RenderEngine _engine;
     private readonly bool _preview;
@@ -122,8 +117,6 @@ internal sealed class EnginePipeline : RenderPipeline {
             }).OnMainThread
             from value in finished(session)
             select value).Bracket();
-
-    // --- [CALLBACKS]
 
     protected override bool OnRenderBegin() => Begin(None);
 

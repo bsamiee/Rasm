@@ -8,11 +8,13 @@ using CommunityToolkit.HighPerformance;
 
 namespace Rasm.Imaging.Pixels;
 
-public sealed record PixelTable {
-    private PixelTable(ImmutableArray<Vector4> texels, int width) => (Texels, Width) = (texels, width);
+// --- [TYPES] ---------------------------------------------------------------------------
 
+public sealed record PixelTable {
     public ImmutableArray<Vector4> Texels { get; }
     public int Width { get; }
+
+    private PixelTable(ImmutableArray<Vector4> texels, int width) => (Texels, Width) = (texels, width);
 
     public static Fin<PixelTable> Row(ReadOnlySpan<Vector4> texels) => Validated([.. texels], texels.Length);
 
@@ -32,11 +34,6 @@ public record PixelKernel {
     private static readonly ConditionalWeakTable<Type, string> s_entries = [];
     private readonly ReadOnlyMemory<byte> _parameters;
 
-    public PixelKernel(Assembly library, string entry, ReadOnlyMemory<byte> parameters = default) : this(library, entry, parameters.ToArray()) { }
-
-    private protected PixelKernel(Assembly library, string entry, byte[] parameters)
-        => (Library, Entry, _parameters) = (library, entry, parameters);
-
     public Assembly Library { get; init; }
     public string Entry { get; init; }
     public ReadOnlyMemory<byte> Parameters { get => _parameters; init => _parameters = value.ToArray(); }
@@ -45,6 +42,11 @@ public record PixelKernel {
     public long Taps { get; init; } = 1L;
     public Option<PixelExtent> Block { get; init; }
     public bool SupportsRegions { get; init; }
+
+    public PixelKernel(Assembly library, string entry, ReadOnlyMemory<byte> parameters = default) : this(library, entry, parameters.ToArray()) { }
+
+    private protected PixelKernel(Assembly library, string entry, byte[] parameters)
+        => (Library, Entry, _parameters) = (library, entry, parameters);
 
     public static string DefaultEntry<TParameters>() where TParameters : unmanaged => DefaultEntry(typeof(TParameters));
 

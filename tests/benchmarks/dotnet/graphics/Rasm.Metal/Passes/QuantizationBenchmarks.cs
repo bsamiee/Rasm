@@ -8,7 +8,7 @@ using Rasm.Imaging.Quantization;
 
 namespace Rasm.Metal.Benchmarks.Passes;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Quantization")]
 public class QuantizationBenchmarks : FramePassBenchmarks {

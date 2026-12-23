@@ -14,8 +14,6 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 
 public enum GripTargets { Excluded, Owners, Grips }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public readonly union WindowRegion(Seq<Point3d>, ValueTuple<Point2d, Point2d>) {
     internal Seq<RhinoObject> Find(ObjectTable table, RhinoViewport viewport, bool inside, bool crossing, ObjectType filter)
         => Conversions.Rows(this switch {
@@ -29,9 +27,6 @@ public readonly union WindowRegion(Seq<Point3d>, ValueTuple<Point2d, Point2d>) {
 }
 
 public closed record ObjectTarget {
-
-    // --- [CASES]
-
     public sealed record All(params Seq<ObjectEnumeratorSettings> Settings) : ObjectTarget {
         public Option<RhinoViewport> ActiveInViewport { get; init; }
 
@@ -170,7 +165,26 @@ public closed record ObjectTarget {
             Where where => where.Source.In(doc).Map(rows => rows.Filter(where.Predicate).Strict()),
         }).OnMainThread;
 
-    // --- [QUERIES]
+    private static Seq<RhinoObject> Unique(IEnumerable<RhinoObject> rows)
+        => toSeq(rows.DistinctBy(static found => found.RuntimeSerialNumber)).Strict();
+
+    private static Fin<RhinoViewport> ViewportIn(RhinoDoc doc, Guid id)
+        => Conversions.Required(doc.Views.Find(id)?.MainViewport
+            ?? Conversions.Rows(doc.Views.GetPageViews()).SelectMany(static page => Conversions.Rows(page.GetDetailViews()))
+                .Select(static detail => detail.Viewport).FirstOrDefault(view => view.Id == id)
+            ?? RhinoViewport.FromId(id), subject: id).Bind(view => InDocument(doc, view));
+
+    private static Fin<RhinoViewport> InDocument(RhinoDoc doc, RhinoViewport viewport)
+        => viewport.ParentView?.Document is { } owner && owner.RuntimeSerialNumber != doc.RuntimeSerialNumber
+            ? Fault.Of(RhinoReason.Mismatched, (doc.RuntimeSerialNumber, viewport.Id))
+            : viewport;
+
+    private static Fin<Seq<RhinoObject>> Located<TKey>(Seq<TKey> keys, Func<TKey, RhinoObject?> find) where TKey : notnull {
+        Func<TKey, Option<RhinoObject>> located = memoUnsafe((TKey key) => Optional(find(key)));
+        return Calls.Each(keys, (key, index) => Conversions.Required(located(key), index, key));
+    }
+
+    // --- [ENUMERATION]
 
     public IO<int> Count(RhinoDoc doc)
         => Project(doc, Enumerable.Count, static (table, settings) => table.ObjectCount(settings)).OnMainThread;
@@ -194,15 +208,13 @@ public closed record ObjectTarget {
             from shaped in Conversions.Cast<TGeometry>(geometry, id)
             select (typed, shaped)).OnMainThread;
 
-    // --- [WRITES]
-
     public IO<Seq<Guid>> Each(RhinoDoc doc, Func<RhinoObject, bool> call)
         => In(doc).Bind(found => IO.lift(() => Calls.Each(
                 found.Map(static held => (held.Id, Object: held)).Strict(),
                 (target, index) => Fault.Unless(call(target.Object), RhinoReason.Declined, target.Id, index).Map(_ => target.Id))))
             .OnMainThread;
 
-    // --- [HELPERS]
+    // --- [SCANNING]
 
     private static ObjectEnumeratorSettings Matching(
         ObjectType types, Option<int> layer = default, bool definition = false, ActiveSpace space = ActiveSpace.None,
@@ -221,9 +233,6 @@ public closed record ObjectTarget {
             HiddenObjects = !definition,
             IdefObjects = definition,
         };
-
-    private static Seq<RhinoObject> Unique(IEnumerable<RhinoObject> rows)
-        => toSeq(rows.DistinctBy(static found => found.RuntimeSerialNumber)).Strict();
 
     private static IO<Seq<RhinoObject>> ScanLayers(RhinoDoc doc, Seq<int> indices)
         => indices.Distinct().Strict() switch {
@@ -260,22 +269,6 @@ public closed record ObjectTarget {
         return query.Grips is GripTargets.Owners
             ? rows.Select(static row => row is GripObject grip ? grip.Owner : row).OfType<RhinoObject>().DistinctBy(static row => row.RuntimeSerialNumber)
             : rows;
-    }
-
-    private static Fin<RhinoViewport> ViewportIn(RhinoDoc doc, Guid id)
-        => Conversions.Required(doc.Views.Find(id)?.MainViewport
-            ?? Conversions.Rows(doc.Views.GetPageViews()).SelectMany(static page => Conversions.Rows(page.GetDetailViews()))
-                .Select(static detail => detail.Viewport).FirstOrDefault(view => view.Id == id)
-            ?? RhinoViewport.FromId(id), subject: id).Bind(view => InDocument(doc, view));
-
-    private static Fin<RhinoViewport> InDocument(RhinoDoc doc, RhinoViewport viewport)
-        => viewport.ParentView?.Document is { } owner && owner.RuntimeSerialNumber != doc.RuntimeSerialNumber
-            ? Fault.Of(RhinoReason.Mismatched, (doc.RuntimeSerialNumber, viewport.Id))
-            : viewport;
-
-    private static Fin<Seq<RhinoObject>> Located<TKey>(Seq<TKey> keys, Func<TKey, RhinoObject?> find) where TKey : notnull {
-        Func<TKey, Option<RhinoObject>> located = memoUnsafe((TKey key) => Optional(find(key)));
-        return Calls.Each(keys, (key, index) => Conversions.Required(located(key), index, key));
     }
 }
 

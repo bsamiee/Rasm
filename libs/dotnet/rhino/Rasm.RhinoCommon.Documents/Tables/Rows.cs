@@ -17,8 +17,6 @@ public sealed partial class Prune {
     public static readonly Prune Purge = new();
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed record PrunePolicy {
     public sealed record SkipInUse : PrunePolicy;
 

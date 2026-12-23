@@ -18,11 +18,47 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Compute;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+file sealed record RecordedRequest(Uri Uri, Option<string> ApiKey, Option<string> Metadata);
+
+file sealed class StubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler {
+    private readonly ConcurrentQueue<RecordedRequest> _requests = new();
+
+    public IReadOnlyCollection<RecordedRequest> Requests => _requests;
+
+    internal static StubHandler Synchronous(Func<HttpRequestMessage, HttpResponseMessage> respond)
+        => new((request, _) => Task.FromResult(respond(request)));
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
+        _requests.Enqueue(new RecordedRequest(
+            request.RequestUri ?? throw new InvalidOperationException("Missing request URI"),
+            Header(request, "RhinoComputeKey"),
+            Header(request, "Rhino-Compute-Metadata")));
+        return respond(request, cancellationToken);
+    }
+
+    private static Option<string> Header(HttpRequestMessage request, string name)
+        => request.Headers.TryGetValues(name, out IEnumerable<string>? values) ? Optional(values.FirstOrDefault()) : None;
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ComputeSessionTests {
     private static readonly Uri s_endpoint = new("http://127.0.0.1:6500");
     private static readonly Tolerances s_tolerances = Tolerances.Validated(0.01d, 0.01d, double.DegreesToRadians(1.5d)).ThrowIfFail();
+
+    private static HttpResponseMessage TextResponse(HttpStatusCode status, string text) => new(status) { Content = new StringContent(text, Encoding.UTF8, "text/plain") };
+
+    private static HttpResponseMessage JsonResponse(HttpStatusCode status, [StringSyntax(StringSyntaxAttribute.Json)] string json)
+        => new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+
+    private static HttpResponseMessage AdvertiseGzip(HttpResponseMessage response) {
+        _ = response.Headers.TryAddWithoutValidation("Accept-Encoding", "gzip");
+        return response;
+    }
+
+    // --- [SESSIONS]
 
     [Fact]
     public void ComputeTimingsParsesServerTimingHeaderAndIgnoresMalformedEntries() {
@@ -36,8 +72,6 @@ public sealed class ComputeSessionTests {
         Assert.True(ComputeTimings.Parse("").IsNone);
         Assert.True(ComputeTimings.Parse("malformed-entry").IsNone);
     }
-
-    // --- [NEGOTIATION]
 
     [Fact]
     public async Task ProxyOnlyProbeNeverHitsVersionAcceptsZeroChildrenAndRecordsInvalidKey() {
@@ -104,7 +138,77 @@ public sealed class ComputeSessionTests {
         Assert.Contains(faults, static fault => fault.Reason == Some(RhinoReason.Missing));
     }
 
-    // --- [GEOMETRY]
+    [Fact]
+    public async Task CallerCancellationDeadlinesAndClosingInterruptRequestsAndPreserveTheBorrowedClient() {
+        FakeTimeProvider clock = new();
+        CancellationToken testCancellation = TestContext.Current.CancellationToken;
+        TaskCompletionSource<CancellationToken> entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        StubHandler handler = new(async (request, token) => request.RequestUri?.AbsolutePath switch {
+            "/hang" => await WaitForCancellationAsync(token),
+            "/healthcheck" => TextResponse(HttpStatusCode.OK, "healthy"),
+            var path => throw new InvalidOperationException($"Unexpected transport route: {path}"),
+        });
+        using HttpClient borrowed = new(handler);
+        ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(borrowed) };
+        GeometryCall hang = GeometryCall.Of("hang", []).ThrowIfFail();
+        await using ComputeSession session = (await Expect.RunSafeAsync(ComputeSession.Open(address, clock))).ThrowIfFail();
+
+        using (CancellationTokenSource callerCancel = CancellationTokenSource.CreateLinkedTokenSource(testCancellation)) {
+            using EnvIO scope = EnvIO.New(token: callerCancel.Token);
+            Task<OperationCanceledException> cancelled = Assert.ThrowsAnyAsync<OperationCanceledException>(() => session.Invoke(hang).RunSafeAsync(scope).AsTask());
+            CancellationToken transport = await entered.Task.WaitAsync(testCancellation);
+            await callerCancel.CancelAsync();
+            _ = await cancelled;
+            Assert.True(transport.IsCancellationRequested);
+        }
+
+        entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        RequestIdentity shortTimeout = RequestIdentity.From(Guid.CreateVersion7(clock.GetUtcNow()), timeout: Some(NodaTime.Duration.FromSeconds(2))).ThrowIfFail();
+        Task<Fin<Seq<JsonElement>>> timedCall = Expect.RunSafeAsync(session.Invoke(hang, Some(shortTimeout)));
+        CancellationToken timedTransport = await entered.Task.WaitAsync(testCancellation);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.False(timedTransport.IsCancellationRequested);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Error timeoutError = (await timedCall).RequireFailure();
+        Assert.True(Errors.TimedOut.Is(timeoutError));
+
+        entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<Fin<Seq<JsonElement>>> inFlight = Expect.RunSafeAsync(session.Invoke(hang));
+        CancellationToken closingTransport = await entered.Task.WaitAsync(testCancellation);
+        Task<Fin<Unit>> close1 = Expect.RunSafeAsync(session.Close);
+        Task<Fin<Unit>> close2 = Expect.RunSafeAsync(session.Close);
+        _ = (await close1).ThrowIfFail();
+        _ = (await close2).ThrowIfFail();
+        _ = Expect.FailedReason(await inFlight, RhinoReason.Unavailable);
+        Assert.True(closingTransport.IsCancellationRequested);
+        Assert.True(session.IsClosed);
+        _ = await Expect.FailReasonAsync(session.Health(), RhinoReason.Unavailable);
+
+        using HttpResponseMessage afterClose = await borrowed.GetAsync(new Uri(s_endpoint, "healthcheck"), testCancellation);
+        Assert.Equal(HttpStatusCode.OK, afterClose.StatusCode);
+
+        async Task<HttpResponseMessage> WaitForCancellationAsync(CancellationToken token) {
+            Task wait = Task.Delay(Timeout.InfiniteTimeSpan, clock, token);
+            entered.SetResult(token);
+            await wait;
+            return TextResponse(HttpStatusCode.OK, "never");
+        }
+    }
+
+    [Fact]
+    public async Task HeadlessHostReturnsNoneOutsideRhinoAndRegistersValidatedCustomEndpoints() {
+        Option<LocalHostInfo> local = (await Expect.RunSafeAsync(HeadlessHost.Current)).ThrowIfFail();
+        Assert.True(local.IsNone);
+
+        _ = await Expect.FailReasonAsync(HeadlessHost.RegisterEndpoint("http://bad", typeof(ComputeSessionTests)), RhinoReason.Unqualified);
+        _ = await Expect.FailReasonAsync(HeadlessHost.RegisterEndpoint("valid/prefix", typeof(IAsyncDisposable)), RhinoReason.Invalid);
+
+        _ = (await Expect.RunSafeAsync(HeadlessHost.RegisterEndpoint("/custom/test_endpoint", typeof(ComputeSessionTests)))).ThrowIfFail();
+        Seq<(string Prefix, Type Operations)> registered = (await Expect.RunSafeAsync(HeadlessHost.CustomEndpoints)).ThrowIfFail();
+        Assert.Contains(registered, static row => row.Prefix is "custom/test_endpoint" && row.Operations == typeof(ComputeSessionTests));
+    }
+
+    // --- [REQUESTS]
 
     [Fact]
     public async Task GeometryCallsSupportProjectionAvoidSingleItemBatchBugCompressAdvertisedRequestsAndRejectEmpty200() {
@@ -159,8 +263,6 @@ public sealed class ComputeSessionTests {
         Assert.Contains(queries, static query => query is "/rhino/geometry/curve/getlength");
         Assert.Contains(queries, static query => query is "/rhino/geometry/curve/getlength?multiple=true");
     }
-
-    // --- [GRASSHOPPER]
 
     [Fact]
     public async Task GrasshopperSolveValidatesContractConvertsDegreesFallsBackOnCacheMissAndPreservesNativeArchive() {
@@ -301,8 +403,6 @@ public sealed class ComputeSessionTests {
             select unit))).ThrowIfFail();
     }
 
-    // --- [SCRIPTING_AND_POOL]
-
     [Fact]
     public async Task ScriptingMapsSuccessDisabledAndScriptErrorsAndPoolReportsConflicts() {
         FakeTimeProvider clock = new();
@@ -357,112 +457,4 @@ public sealed class ComputeSessionTests {
                 return unit;
             })).Bind(static inner => inner))).ThrowIfFail();
     }
-
-    // --- [CANCELLATION_AND_LIFECYCLE]
-
-    [Fact]
-    public async Task CallerCancellationDeadlinesAndClosingInterruptRequestsAndPreserveTheBorrowedClient() {
-        FakeTimeProvider clock = new();
-        CancellationToken testCancellation = TestContext.Current.CancellationToken;
-        TaskCompletionSource<CancellationToken> entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        StubHandler handler = new(async (request, token) => request.RequestUri?.AbsolutePath switch {
-            "/hang" => await WaitForCancellationAsync(token),
-            "/healthcheck" => TextResponse(HttpStatusCode.OK, "healthy"),
-            var path => throw new InvalidOperationException($"Unexpected transport route: {path}"),
-        });
-        using HttpClient borrowed = new(handler);
-        ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(borrowed) };
-        GeometryCall hang = GeometryCall.Of("hang", []).ThrowIfFail();
-        await using ComputeSession session = (await Expect.RunSafeAsync(ComputeSession.Open(address, clock))).ThrowIfFail();
-
-        using (CancellationTokenSource callerCancel = CancellationTokenSource.CreateLinkedTokenSource(testCancellation)) {
-            using EnvIO scope = EnvIO.New(token: callerCancel.Token);
-            Task<OperationCanceledException> cancelled = Assert.ThrowsAnyAsync<OperationCanceledException>(() => session.Invoke(hang).RunSafeAsync(scope).AsTask());
-            CancellationToken transport = await entered.Task.WaitAsync(testCancellation);
-            await callerCancel.CancelAsync();
-            _ = await cancelled;
-            Assert.True(transport.IsCancellationRequested);
-        }
-
-        entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        RequestIdentity shortTimeout = RequestIdentity.From(Guid.CreateVersion7(clock.GetUtcNow()), timeout: Some(NodaTime.Duration.FromSeconds(2))).ThrowIfFail();
-        Task<Fin<Seq<JsonElement>>> timedCall = Expect.RunSafeAsync(session.Invoke(hang, Some(shortTimeout)));
-        CancellationToken timedTransport = await entered.Task.WaitAsync(testCancellation);
-        clock.Advance(TimeSpan.FromSeconds(1));
-        Assert.False(timedTransport.IsCancellationRequested);
-        clock.Advance(TimeSpan.FromSeconds(1));
-        Error timeoutError = (await timedCall).RequireFailure();
-        Assert.True(Errors.TimedOut.Is(timeoutError));
-
-        entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<Fin<Seq<JsonElement>>> inFlight = Expect.RunSafeAsync(session.Invoke(hang));
-        CancellationToken closingTransport = await entered.Task.WaitAsync(testCancellation);
-        Task<Fin<Unit>> close1 = Expect.RunSafeAsync(session.Close);
-        Task<Fin<Unit>> close2 = Expect.RunSafeAsync(session.Close);
-        _ = (await close1).ThrowIfFail();
-        _ = (await close2).ThrowIfFail();
-        _ = Expect.FailedReason(await inFlight, RhinoReason.Unavailable);
-        Assert.True(closingTransport.IsCancellationRequested);
-        Assert.True(session.IsClosed);
-        _ = await Expect.FailReasonAsync(session.Health(), RhinoReason.Unavailable);
-
-        using HttpResponseMessage afterClose = await borrowed.GetAsync(new Uri(s_endpoint, "healthcheck"), testCancellation);
-        Assert.Equal(HttpStatusCode.OK, afterClose.StatusCode);
-
-        async Task<HttpResponseMessage> WaitForCancellationAsync(CancellationToken token) {
-            Task wait = Task.Delay(Timeout.InfiniteTimeSpan, clock, token);
-            entered.SetResult(token);
-            await wait;
-            return TextResponse(HttpStatusCode.OK, "never");
-        }
-    }
-
-    // --- [LOCAL_HOST]
-
-    [Fact]
-    public async Task HeadlessHostReturnsNoneOutsideRhinoAndRegistersValidatedCustomEndpoints() {
-        Option<LocalHostInfo> local = (await Expect.RunSafeAsync(HeadlessHost.Current)).ThrowIfFail();
-        Assert.True(local.IsNone);
-
-        _ = await Expect.FailReasonAsync(HeadlessHost.RegisterEndpoint("http://bad", typeof(ComputeSessionTests)), RhinoReason.Unqualified);
-        _ = await Expect.FailReasonAsync(HeadlessHost.RegisterEndpoint("valid/prefix", typeof(IAsyncDisposable)), RhinoReason.Invalid);
-
-        _ = (await Expect.RunSafeAsync(HeadlessHost.RegisterEndpoint("/custom/test_endpoint", typeof(ComputeSessionTests)))).ThrowIfFail();
-        Seq<(string Prefix, Type Operations)> registered = (await Expect.RunSafeAsync(HeadlessHost.CustomEndpoints)).ThrowIfFail();
-        Assert.Contains(registered, static row => row.Prefix is "custom/test_endpoint" && row.Operations == typeof(ComputeSessionTests));
-    }
-
-    // --- [STUBS]
-
-    private static HttpResponseMessage TextResponse(HttpStatusCode status, string text) => new(status) { Content = new StringContent(text, Encoding.UTF8, "text/plain") };
-
-    private static HttpResponseMessage JsonResponse(HttpStatusCode status, [StringSyntax(StringSyntaxAttribute.Json)] string json)
-        => new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
-
-    private static HttpResponseMessage AdvertiseGzip(HttpResponseMessage response) {
-        _ = response.Headers.TryAddWithoutValidation("Accept-Encoding", "gzip");
-        return response;
-    }
-}
-
-file sealed record RecordedRequest(Uri Uri, Option<string> ApiKey, Option<string> Metadata);
-
-file sealed class StubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler {
-    private readonly ConcurrentQueue<RecordedRequest> _requests = new();
-
-    public IReadOnlyCollection<RecordedRequest> Requests => _requests;
-
-    internal static StubHandler Synchronous(Func<HttpRequestMessage, HttpResponseMessage> respond)
-        => new((request, _) => Task.FromResult(respond(request)));
-
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
-        _requests.Enqueue(new RecordedRequest(
-            request.RequestUri ?? throw new InvalidOperationException("Missing request URI"),
-            Header(request, "RhinoComputeKey"),
-            Header(request, "Rhino-Compute-Metadata")));
-        return respond(request, cancellationToken);
-    }
-
-    private static Option<string> Header(HttpRequestMessage request, string name)
-        => request.Headers.TryGetValues(name, out IEnumerable<string>? values) ? Optional(values.FirstOrDefault()) : None;
 }

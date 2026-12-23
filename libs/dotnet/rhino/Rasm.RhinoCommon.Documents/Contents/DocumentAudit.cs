@@ -8,7 +8,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Documents.Contents;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DocumentFileMetrics(Option<FilePath> Path, Option<long> FileLength, bool Modified);
 
@@ -20,9 +20,6 @@ public sealed record PurgeAudit(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DocumentAudit {
-
-    // --- [FILES]
-
     public static IO<DocumentFileMetrics> FileMetrics(RhinoDoc doc)
         => from metadata in IO.lift(() => (
                RawPath: Conversions.Present(doc.Path),
@@ -37,8 +34,6 @@ public static class DocumentAudit {
         FileInfo file = new(path);
         return file.Exists ? Some(file.Length) : None;
     }
-
-    // --- [PURGE]
 
     public static IO<PurgeAudit> Unused(RhinoDoc doc, PurgeFilter filter = PurgeFilter.All)
         => IO.lift(() => new PurgeAudit(
@@ -86,8 +81,6 @@ public static class DocumentAudit {
 
     private static int UnusedLayoutGroups(RhinoDoc doc)
         => Conversions.Rows(doc.PageViewGroups).Count(static group => !group.IsDeleted && !group.IsReference && group.MemberCount is 0);
-
-    // --- [FONTS]
 
     public static IO<MissingFontReading> MissingFonts(RhinoDoc doc) => Fonts.Missing(doc);
 }

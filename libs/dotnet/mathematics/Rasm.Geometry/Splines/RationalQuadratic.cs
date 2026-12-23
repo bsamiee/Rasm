@@ -4,7 +4,7 @@ using MathNet.Numerics;
 
 namespace Rasm.Geometry.Splines;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ValueObject<double>]
 [ValidationError<GeometryReason>]
@@ -16,11 +16,30 @@ public sealed partial class ConicRho {
 }
 
 public sealed record RationalQuadratic {
-    private RationalQuadratic(Vector3D<double> start, Vector3D<double> apex, Vector3D<double> end, double weight) => (Start, Apex, End, Weight) = (start, apex, end, weight);
+    private readonly record struct Net(Vector3D<double> Start, Vector3D<double> Apex, Vector3D<double> End, (double Start, double Apex, double End) Weight) {
+        internal (Net First, Net Second) Split(double t) {
+            (Vector3D<double> left, double wa) = Blend(Start, Weight.Start, Apex, Weight.Apex);
+            (Vector3D<double> right, double wb) = Blend(Apex, Weight.Apex, End, Weight.End);
+            (Vector3D<double> middle, double wm) = Blend(left, wa, right, wb);
+            return (new Net(Start, left, middle, (Weight.Start, wa, wm)), new Net(middle, right, End, (wm, wb, Weight.End)));
+
+            (Vector3D<double>, double) Blend(Vector3D<double> first, double a, Vector3D<double> last, double b) {
+                (double x, double y) = ((1d - t) * a, t * b);
+                double w = x + y;
+                return (x / w * first + y / w * last, w);
+            }
+        }
+
+        internal RationalQuadratic Normalized()
+            => new(Start, Apex, End, Weight.Apex / double.Sqrt(Weight.Start) / double.Sqrt(Weight.End));
+    }
+
     public Vector3D<double> Start { get; }
     public Vector3D<double> Apex { get; }
     public Vector3D<double> End { get; }
     public double Weight { get; }
+
+    private RationalQuadratic(Vector3D<double> start, Vector3D<double> apex, Vector3D<double> end, double weight) => (Start, Apex, End, Weight) = (start, apex, end, weight);
 
     public Bounds Bounds {
         get {
@@ -83,26 +102,6 @@ public sealed record RationalQuadratic {
             CurveSampling.Ends(new Net(Start, Apex, End, (1d, Weight, 1d)), 0d, 1d, maxDepth,
                 (panel, _) => CurveSampling.ChordDistance(panel.Apex, panel.Start, panel.End) <= chordTolerance ? None : Some(panel.Split(0.5d)),
                 static (panel, _, last) => (Parameter: last, Point: panel.End))).Strict());
-
-    private readonly record struct Net(Vector3D<double> Start, Vector3D<double> Apex, Vector3D<double> End, (double Start, double Apex, double End) Weight) {
-        internal (Net First, Net Second) Split(double t) {
-            (Vector3D<double> left, double wa) = Blend(Start, Weight.Start, Apex, Weight.Apex);
-            (Vector3D<double> right, double wb) = Blend(Apex, Weight.Apex, End, Weight.End);
-            (Vector3D<double> middle, double wm) = Blend(left, wa, right, wb);
-            return (new Net(Start, left, middle, (Weight.Start, wa, wm)), new Net(middle, right, End, (wm, wb, Weight.End)));
-
-            (Vector3D<double>, double) Blend(Vector3D<double> first, double a, Vector3D<double> last, double b) {
-                (double x, double y) = ((1d - t) * a, t * b);
-                double w = x + y;
-                return (x / w * first + y / w * last, w);
-            }
-        }
-
-        internal RationalQuadratic Normalized()
-            => new(Start, Apex, End, Weight.Apex / double.Sqrt(Weight.Start) / double.Sqrt(Weight.End));
-    }
-
-    // --- [CONSTRUCTION]
 
     public static Fin<RationalQuadratic> Validated(Vector3D<double> start, Vector3D<double> apex, Vector3D<double> end, double weight)
         => (guard<Error>(start.IsFinite && apex.IsFinite && end.IsFinite,

@@ -12,6 +12,8 @@ using Rasm.Imaging.Effects.Optics;
 using Rasm.Imaging.Effects.Warping;
 namespace Rasm.Imaging.Effects.Video;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record CrtDisplay(
     PhosphorMask Mask,
     [property: Description("Width of one phosphor triad")] ShortSideLength Pitch,
@@ -26,8 +28,6 @@ public sealed record CrtDisplay(
     public static Seq<DomainRule<CrtDisplay>> Domains { get; } = [
         DomainRule.Of(static (CrtDisplay state) => state.ScanlineDepth, static _ => Scale.Percent with { Usual = Some((0d, 1d)) }),
     ];
-
-    // --- [STATE]
 
     public static CrtDisplay Default { get; } =
         new(PhosphorMask.SlotMask, ShortSideLength.Create(PixelExtent.Reference.Share(8d)), 0.22f, ScanLines.Create(480), Interlaced: false, 0.55f, 0f, 0f, 0f);
@@ -65,8 +65,6 @@ public sealed record CrtDisplay(
     private Vector2 Scales => new(float.Clamp(2f - 2f * Collapse, 1f / Lines, 1f), float.Max(1f - 2f * Collapse, 1f / Lines));
 
     public EffectNeeds Needs => (ScanlineDepth is not 0f && Interlaced) || PhosphorFade is not 0f ? Clock.Needs : EffectNeeds.None;
-
-    // --- [PIPELINE]
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => !Lit && Misalignment == Vector3.Zero && Glow.IsNone && Curvature is 0f ? Option<EffectResult>.None

@@ -9,7 +9,7 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.PlugIns.Licenses;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record LicenseDefinition(LicenseRequest Request, Func<string, IO<LicenseData>> Validate, Func<Option<LicenseLease>, IO<Unit>> LeaseChanged);
 
@@ -48,9 +48,6 @@ public closed record LicenseOperation {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Licensing {
-
-    // --- [STATE]
-
     private static readonly AtomHashMap<HostSession, (HostMembers Members, Option<LicenseDefinition> License)> s_bound =
         AtomHashMap<HostSession, (HostMembers, Option<LicenseDefinition>)>();
 
@@ -80,7 +77,7 @@ public static class Licensing {
     public static IO<Option<(string Name, string Organization)>> Owner
         => Bound.Bind(static bound => IO.lift(() => bound.Members.GetLicenseOwner(out string owner, out string organization) ? Some((owner, organization)) : None)).OnMainThread;
 
-    // --- [OPERATIONS]
+    // --- [ACTIONS]
 
     public static IO<Unit> Run(LicenseOperation operation, Option<Guid> product = default) {
         IO<Guid> target = product.Match(

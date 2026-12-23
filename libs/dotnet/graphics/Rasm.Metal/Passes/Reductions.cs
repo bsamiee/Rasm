@@ -5,7 +5,7 @@ using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Passes;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record CellCounts(PixelExtent Extent, PixelExtent Plot, int Planes) : GraphPass([new(Extent)], [new(Plot)]) {
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {

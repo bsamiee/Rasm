@@ -13,7 +13,7 @@ using UnitsNet;
 
 namespace Rasm.Imaging.Filtering;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record ImageFilter {
     public sealed record Gaussian(double SigmaX, double SigmaY, WrapMode Border) : ImageFilter {
@@ -62,8 +62,9 @@ public closed record ImageFilter {
 }
 
 public closed record PointSpread {
-
-    // --- [CONVOLUTION]
+    public sealed record Veiling(double DegreesPerPixel) : PointSpread;
+    public sealed record Diffraction(Iris Pupil, double Airy, Gamut Working, float SpectralSpread = 1f) : PointSpread;
+    public sealed record Bokeh(Iris Iris, double Fringe, Vector4 Radii) : PointSpread;
 
     public Fin<PixelPass> Convolved(PixelPass light, PixelExtent frame, WrapMode border)
         => (this switch {
@@ -71,12 +72,37 @@ public closed record PointSpread {
             Bokeh bokeh => Gaussian.Taps(float.Abs(TensorPrimitives.MaxMagnitude([bokeh.Radii.X, bokeh.Radii.Y, bokeh.Radii.Z, bokeh.Radii.W])) * bokeh.Iris.Reach)
                 .Bind(static side => PixelExtent.Validated(side, side)),
         }).Map(PixelPass (spread) => new PixelPass.Convolved(light, new PixelPass.Generated(spread, new ProceduralField.Spread(this)), border));
+}
 
-    // --- [CASES]
+public sealed record CanvasWeave(
+    Angle Rotation = default,
+    [property: Description("Spacing of weft yarns relative to warp yarns")] float PitchRatio = 1f,
+    [property: Range(0d, 1d)] float RaisedYarn = 0.35f,
+    [property: Range(0d, 1d)] float RecessedYarn = 0.1225f,
+    [property: Description("Variation in the thickness of a yarn")][property: Range(0d, 1d)] float Slub = 0.25f,
+    [property: Description("Fine surface irregularity between yarns")][property: Range(0d, 1d)] float Tooth = 0.18f,
+    int Seed = 0) {
+    internal bool IsValid(float pitch)
+        => float.IsFinite((float)Rotation.Radians) && pitch * PitchRatio is > 0f and < float.PositiveInfinity
+            && RaisedYarn is >= 0f and <= 1f && RecessedYarn is >= 0f and <= 1f && Slub is >= 0f and <= 1f && Tooth is >= 0f and <= 1f;
+}
 
-    public sealed record Veiling(double DegreesPerPixel) : PointSpread;
-    public sealed record Diffraction(Iris Pupil, double Airy, Gamut Working, float SpectralSpread = 1f) : PointSpread;
-    public sealed record Bokeh(Iris Iris, double Fringe, Vector4 Radii) : PointSpread;
+[ComplexValueObject(SkipFactoryMethods = true)]
+public sealed partial class KuwaharaFinish {
+    public float Hold { get; }
+    public LevelRange Band { get; }
+    public float Relief { get; }
+    public float Pitch { get; }
+    public CanvasWeave Weave { get; }
+
+    [MethodShape]
+    public static Fin<KuwaharaFinish> Validated(float hold, LevelRange band, float relief, float pitch, CanvasWeave weave)
+        => Fault.Unless(
+                hold is >= 0f and <= 1f && band.Low >= 0f && band.High >= band.Low && float.IsFinite(band.High)
+                    && relief is >= 0f and < float.PositiveInfinity && pitch is >= 0f and < float.PositiveInfinity
+                    && (relief is 0f || (pitch > 0f && weave.IsValid(pitch))),
+                ImagingReason.Range, (hold, band, relief, pitch, weave))
+            .Map(_ => new KuwaharaFinish(hold, band, relief, pitch, weave));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -134,35 +160,4 @@ public static class Kuwahara {
            select span is 1 && impasto is 0f && finish.ForAll(static paper => paper.Relief is 0f)
                ? input
                : input.Recolored(new PixelPass.Filtered(input.Straight, new ImageFilter.KuwaharaSectors(radius, uniformity, sharpness, eccentricity, impasto, finish)));
-}
-
-public sealed record CanvasWeave(
-    Angle Rotation = default,
-    [property: Description("Spacing of weft yarns relative to warp yarns")] float PitchRatio = 1f,
-    [property: Range(0d, 1d)] float RaisedYarn = 0.35f,
-    [property: Range(0d, 1d)] float RecessedYarn = 0.1225f,
-    [property: Description("Variation in the thickness of a yarn")][property: Range(0d, 1d)] float Slub = 0.25f,
-    [property: Description("Fine surface irregularity between yarns")][property: Range(0d, 1d)] float Tooth = 0.18f,
-    int Seed = 0) {
-    internal bool IsValid(float pitch)
-        => float.IsFinite((float)Rotation.Radians) && pitch * PitchRatio is > 0f and < float.PositiveInfinity
-            && RaisedYarn is >= 0f and <= 1f && RecessedYarn is >= 0f and <= 1f && Slub is >= 0f and <= 1f && Tooth is >= 0f and <= 1f;
-}
-
-[ComplexValueObject(SkipFactoryMethods = true)]
-public sealed partial class KuwaharaFinish {
-    public float Hold { get; }
-    public LevelRange Band { get; }
-    public float Relief { get; }
-    public float Pitch { get; }
-    public CanvasWeave Weave { get; }
-
-    [MethodShape]
-    public static Fin<KuwaharaFinish> Validated(float hold, LevelRange band, float relief, float pitch, CanvasWeave weave)
-        => Fault.Unless(
-                hold is >= 0f and <= 1f && band.Low >= 0f && band.High >= band.Low && float.IsFinite(band.High)
-                    && relief is >= 0f and < float.PositiveInfinity && pitch is >= 0f and < float.PositiveInfinity
-                    && (relief is 0f || (pitch > 0f && weave.IsValid(pitch))),
-                ImagingReason.Range, (hold, band, relief, pitch, weave))
-            .Map(_ => new KuwaharaFinish(hold, band, relief, pitch, weave));
 }

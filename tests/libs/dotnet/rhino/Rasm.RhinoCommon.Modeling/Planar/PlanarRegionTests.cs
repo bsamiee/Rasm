@@ -7,9 +7,6 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Planar;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class PlanarRegionTests {
-
-    // --- [RINGS]
-
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -22,8 +19,6 @@ public sealed class PlanarRegionTests {
         Assert.Equal(hole ? nameof(PlanarRegion.Holes) : nameof(PlanarRegion.Boundary), fault.Subject);
         Assert.Equal(hole ? Some(1) : Option<int>.None, fault.Index);
     }
-
-    // --- [PLANAR_TOLERANCE]
 
     [Theory]
     [InlineData(-1d)]

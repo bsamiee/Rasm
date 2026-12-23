@@ -10,7 +10,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Databases.ClickHouse;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [Table("tables", Database = "system")]
 file sealed record SystemTable(
@@ -152,19 +152,17 @@ internal sealed record TableReplacement(string Catalog, string Name, Guid Origin
             ErrorCode: (int)ClickHouseErrorCode.UnknownTable or (int)ClickHouseErrorCode.UnknownDatabase or (int)ClickHouseErrorCode.AccessDenied
                 or (int)ClickHouseErrorCode.ReadOnly or (int)ClickHouseErrorCode.NotImplemented or (int)ClickHouseErrorCode.TableAlreadyExists,
         });
-
 }
 
 internal sealed record TableChange(SchemaStep Step, Option<TableReplacement> Replacement = default);
 
 file sealed class DeclaredTable(string catalog, string name, Seq<ColumnShape> columns, TableLayout layout, Option<string> renamedFrom,
     Seq<(string From, string To)> renamedColumns, HashSet<string> dropped, HashSet<string> retyped, HashSet<string> generated) {
-
-    // --- [STATEMENTS]
-
     private readonly string _listed = string.Join(", ", columns.Map(static column => $"{ClickHouseTypes.Quoted(column.Name)} {column.Definition}"));
 
     internal Seq<(string Database, string Name)> Names => name.Cons(renamedFrom.ToSeq()).Map(table => (catalog, table));
+
+    // --- [OBSERVATION]
 
     internal Option<SystemTable> LiveTarget(HashMap<(string Database, string Name), SystemTable> tables, out Option<SchemaStep> conflict) {
         Option<SystemTable> named = tables.Find((catalog, name));
@@ -210,7 +208,7 @@ file sealed class DeclaredTable(string catalog, string name, Seq<ColumnShape> co
            from created in IO.liftAsync(env => session.ExecuteAsync(create, env.Token))
            select temporary;
 
-    // --- [STEPS]
+    // --- [CHANGES]
 
     internal Seq<TableChange> Steps(Option<SystemTable> liveTarget, Option<SchemaStep> conflict, Seq<ColumnShape> current, Option<Seq<ColumnShape>> normalized,
         Option<(string Structure, string Clauses)> target, Guid rebuildToken)
@@ -273,8 +271,6 @@ file sealed class DeclaredTable(string catalog, string name, Seq<ColumnShape> co
         }
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 file sealed class ServerColumns(FluentMappingBuilder mapping) : EntityReader<Unit> {
     public override Unit Read<T>(Seq<SchemaSpec<T>> specs, Seq<Retirement<T>> retirements)

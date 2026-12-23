@@ -5,12 +5,9 @@ using Xunit;
 
 namespace Rasm.Skia.Tests.Editing.Values;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class FractionTests {
-
-    // --- [FRACTIONS]
-
     [Theory]
     [InlineData(-float.Epsilon)]
     [InlineData(1.00000012f)]
@@ -50,8 +47,6 @@ public sealed class FractionTests {
             Assert.Equal(1f, points[count - 1]);
             Assert.All(points.Zip(points.Tail), step => Assert.Equal(1f / (count - 1), step.Second - step.First, 1.5e-7f));
         });
-
-    // --- [FACTORS]
 
     [Theory]
     [InlineData(0f)]

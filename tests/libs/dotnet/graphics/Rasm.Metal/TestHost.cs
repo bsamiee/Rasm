@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Rasm.Metal.Tests;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 public sealed class TestHost : IDisposable {
     public IMTLDevice Device { get; } = Assert.IsType<IMTLDevice>(MTLDevice.SystemDefault, exactMatch: false);
 

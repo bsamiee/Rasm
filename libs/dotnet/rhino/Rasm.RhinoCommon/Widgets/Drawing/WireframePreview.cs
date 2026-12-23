@@ -8,7 +8,7 @@ using static Rhino.Geometry.Silhouette;
 
 namespace Rasm.RhinoCommon.Widgets.Drawing;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record WireframeEdges {
     public sealed record None : WireframeEdges;

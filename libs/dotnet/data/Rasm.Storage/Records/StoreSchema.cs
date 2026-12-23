@@ -66,8 +66,6 @@ public enum VectorQuantization {
     Int8,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public readonly union NoticeChannel<T>(string, ColumnRef<T>) where T : class {
     public TResult Match<TResult>(Func<string, TResult> named, Func<ColumnRef<T>, TResult> read)
         => this switch {
@@ -163,6 +161,50 @@ public abstract class EntityReader<TResult> {
 }
 
 public sealed class StoreSchema {
+    private sealed record Conversion(LambdaExpression ToProviderExpression, LambdaExpression FromProviderExpression) : IValueConverter, IStorageTransparentConverter {
+        public bool HandlesNulls => true;
+
+        internal static Option<Conversion> Of(MappingSchema mapping, Seq<Type> stages)
+            => from to in Joined(mapping, stages)
+               from back in Joined(mapping, stages.Rev())
+               select new Conversion(to, back);
+
+        private static Option<LambdaExpression> Joined(MappingSchema mapping, Seq<Type> stages)
+            => stages
+                .Zip(stages.Tail)
+                .Traverse(step => Optional(mapping.GetConvertExpression(step.First, step.Second)))
+                .As()
+                .Bind(static steps => steps.Head.Map(first => steps.Tail.Fold(first, static (joined, step) =>
+                    Expression.Lambda(step.GetBody(joined.Body), joined.Parameters))));
+    }
+
+    private abstract record Entry {
+        internal abstract Seq<PropertyInfo> Columns { get; }
+
+        internal abstract TResult Accept<TResult>(EntityReader<TResult> reader);
+
+        internal abstract FluentMappingBuilder Mapped(FluentMappingBuilder fluent);
+    }
+
+    private sealed record Entry<T>(Action<EntityMappingBuilder<T>> Map, Seq<SchemaSpec<T>> Specs, Seq<Retirement<T>> Retirements) : Entry where T : class {
+        internal override Seq<PropertyInfo> Columns { get; } = ColumnRef.Properties(typeof(T));
+
+        internal override TResult Accept<TResult>(EntityReader<TResult> reader) => reader.Read(Specs, Retirements);
+
+        internal override FluentMappingBuilder Mapped(FluentMappingBuilder fluent) {
+            Map(Specs.Choose(static spec => spec.Generated)
+                .Fold(fluent.Entity<T>(), static (entity, column) => entity.Property(column.Selector).HasSkipOnInsert().HasSkipOnUpdate().Entity<T>()));
+            NullabilityInfoContext nullability = new();
+            return Columns.Fold(fluent, (builder, column) => {
+                FluentMappingBuilder converted = Conversion.Of(builder.MappingSchema, Stages(column.PropertyType))
+                    .Fold(builder, (held, converter) => held.HasAttribute(column, new ValueConverterAttribute { ValueConverter = converter }));
+                return !column.PropertyType.IsValueType && nullability.Create(column).ReadState is NullabilityState.NotNull
+                    ? converted.HasAttribute(column, new NotNullAttribute())
+                    : converted;
+            });
+        }
+    }
+
     private static readonly MethodInfo s_keyed = StoreCodec.Family(Keyed<StorageReason, string, ValidationError>);
     private static readonly MethodInfo s_valued = StoreCodec.Family(Valued<int>);
     private static readonly MethodInfo s_referenced = StoreCodec.Family(Referenced<string>);
@@ -254,50 +296,6 @@ public sealed class StoreSchema {
         return leaf.IsEnum && leaf.GetEnumUnderlyingType() == typeof(ulong)
             ? stages.Add(column == leaf ? typeof(ulong) : typeof(ulong?))
             : stages;
-    }
-
-    private sealed record Conversion(LambdaExpression ToProviderExpression, LambdaExpression FromProviderExpression) : IValueConverter, IStorageTransparentConverter {
-        public bool HandlesNulls => true;
-
-        internal static Option<Conversion> Of(MappingSchema mapping, Seq<Type> stages)
-            => from to in Joined(mapping, stages)
-               from back in Joined(mapping, stages.Rev())
-               select new Conversion(to, back);
-
-        private static Option<LambdaExpression> Joined(MappingSchema mapping, Seq<Type> stages)
-            => stages
-                .Zip(stages.Tail)
-                .Traverse(step => Optional(mapping.GetConvertExpression(step.First, step.Second)))
-                .As()
-                .Bind(static steps => steps.Head.Map(first => steps.Tail.Fold(first, static (joined, step) =>
-                    Expression.Lambda(step.GetBody(joined.Body), joined.Parameters))));
-    }
-
-    private abstract record Entry {
-        internal abstract Seq<PropertyInfo> Columns { get; }
-
-        internal abstract TResult Accept<TResult>(EntityReader<TResult> reader);
-
-        internal abstract FluentMappingBuilder Mapped(FluentMappingBuilder fluent);
-    }
-
-    private sealed record Entry<T>(Action<EntityMappingBuilder<T>> Map, Seq<SchemaSpec<T>> Specs, Seq<Retirement<T>> Retirements) : Entry where T : class {
-        internal override Seq<PropertyInfo> Columns { get; } = ColumnRef.Properties(typeof(T));
-
-        internal override TResult Accept<TResult>(EntityReader<TResult> reader) => reader.Read(Specs, Retirements);
-
-        internal override FluentMappingBuilder Mapped(FluentMappingBuilder fluent) {
-            Map(Specs.Choose(static spec => spec.Generated)
-                .Fold(fluent.Entity<T>(), static (entity, column) => entity.Property(column.Selector).HasSkipOnInsert().HasSkipOnUpdate().Entity<T>()));
-            NullabilityInfoContext nullability = new();
-            return Columns.Fold(fluent, (builder, column) => {
-                FluentMappingBuilder converted = Conversion.Of(builder.MappingSchema, Stages(column.PropertyType))
-                    .Fold(builder, (held, converter) => held.HasAttribute(column, new ValueConverterAttribute { ValueConverter = converter }));
-                return !column.PropertyType.IsValueType && nullability.Create(column).ReadState is NullabilityState.NotNull
-                    ? converted.HasAttribute(column, new NotNullAttribute())
-                    : converted;
-            });
-        }
     }
 }
 

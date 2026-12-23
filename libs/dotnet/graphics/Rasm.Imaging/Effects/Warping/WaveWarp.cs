@@ -10,6 +10,8 @@ using UnitsNet;
 
 namespace Rasm.Imaging.Effects.Warping;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record WaveWarp([property: Range(1, int.MaxValue)] int Count = 5, float MinAmplitude = 1f / 7f, float MaxAmplitude = 1f, float Rate = 0f, int Seed = 0)
     : IEffect<WaveWarp>, IDomains<WaveWarp> {
     public static Seq<DomainRule<WaveWarp>> Domains { get; } = [

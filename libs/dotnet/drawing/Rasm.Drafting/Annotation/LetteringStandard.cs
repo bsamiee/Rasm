@@ -10,8 +10,6 @@ public enum TextOrientation {
     Unidirectional,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class LetteringForm {
     public static readonly LetteringForm TypeA = new(divisor: 14, lowercase: 10, pitch: 21);

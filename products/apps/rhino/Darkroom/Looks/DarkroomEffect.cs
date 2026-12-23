@@ -20,7 +20,7 @@ using Rhino;
 
 namespace Darkroom.Looks;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record DarkroomSnapshot(EffectChain Stack, Option<Guid> ActiveLook) {
     internal static DictionaryCodec<Option<Guid>> Active { get; } = DictionaryCodec.Json<Option<Guid>>(nameof(ActiveLook), 1);
@@ -89,7 +89,7 @@ internal static class EffectStack {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [Guid("439c2d1c-2cbb-4136-aba8-5bdb6e431ef1")]
 [SupportedOSPlatform("macos")]
@@ -103,8 +103,6 @@ internal sealed class DarkroomEffect : StackEffect<DarkroomEffect>, IDefined<Sta
             SourceDenoise = Conversions.Present(settings.DenoiseCompleted, new Denoise()),
         }),
     };
-
-    // --- [LOADS]
 
     internal static IO<Unit> Snapshots
         => IO.lift(static () => Session.PlugIn.Map(static plugIn => new SnapshotDefinition<DarkroomSnapshot, Unit>(

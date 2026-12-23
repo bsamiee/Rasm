@@ -24,10 +24,9 @@ using Rhino;
 
 namespace Darkroom.Output;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record DeliveryReceipt(Seq<FilePath> Paths, Seq<FileReceipt> Written, Option<StageManifest> Pending) {
-
-    // --- [STORAGE]
-
     internal static StoreCodec<DeliveryReceipt> Codec { get; } = DictionaryCodec.Info<DeliveryReceipt>();
 
     internal static IO<FilePath> Located(Guid key) => IO.lift(() => Session.PlugIn.Bind(plugin => FilePath.From(Path.Join(plugin.SettingsDirectory, nameof(DeliveryPlan), $"{key:N}.json"))));
@@ -61,9 +60,6 @@ internal sealed record DeliveryReceipt(Seq<FilePath> Paths, Seq<FileReceipt> Wri
 }
 
 internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Option<FolderPath> Folder, Option<Error> Failure) {
-
-    // --- [STATE]
-
     private sealed class DeliverySession {
         internal Channel<Unit> Gate { get; } = Channel.CreateBounded<Unit>(1);
         internal StateSource<DeliveryReading> Source { get; } = StateSource.Held(Idle);
@@ -102,6 +98,8 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
     public HashMap<FilePath, Error> Refused { get; init; }
     public Seq<FolderPath> Recent { get; init; }
     private long Revision { get; init; }
+
+    // --- [PLANNING]
 
     public static StateSource<DeliveryReading> Of(RhinoDoc doc) => s_sessions.GetOrCreateValue(doc).Source;
 

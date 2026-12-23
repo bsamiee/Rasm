@@ -12,7 +12,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record FieldPlacement(UnitPoint Center, Angle Rotation) {
     public static FieldPlacement Default { get; } = new(UnitPoint.Center, Angle.Zero);

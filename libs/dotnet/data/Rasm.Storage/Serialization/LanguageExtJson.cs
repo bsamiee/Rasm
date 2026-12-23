@@ -6,6 +6,8 @@ using System.Text.Json.Serialization.Metadata;
 
 namespace Rasm.Storage.Serialization;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed class LanguageExtJson : IJsonTypeInfoResolver {
     private static readonly MethodInfo s_patch = StoreCodec.Family(Patched<object>);
 

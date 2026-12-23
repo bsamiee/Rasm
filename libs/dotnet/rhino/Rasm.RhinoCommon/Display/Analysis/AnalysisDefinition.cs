@@ -7,21 +7,9 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Display.Analysis;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record AnalysisDefinition(LocalizeStringPair Name) {
-    public Option<ObjectType> SupportedTypes { get; init; }
-    public Option<Func<RhinoObject, bool>> Supports { get; init; }
-    public Option<bool> ShowIsoCurves { get; init; }
-    public Option<Func<bool, IO<Unit>>> UserInterface { get; init; }
-
-    public VisualAnalysisMode.AnalysisStyle Style
-        => this switch {
-            FalseColor => VisualAnalysisMode.AnalysisStyle.FalseColor,
-            Texture => VisualAnalysisMode.AnalysisStyle.Texture,
-            Wireframe => VisualAnalysisMode.AnalysisStyle.Wireframe,
-        };
-
     public sealed record FalseColor(
         LocalizeStringPair Name, Func<RhinoObject, int, Mesh, Fin<AnalysisSamples>> Sample, Func<AnalysisPalette> Palette) : AnalysisDefinition(Name) {
         public Option<(AnalysisMeshCache Cache, Func<RhinoObject, string> Request)> Cache { get; init; }
@@ -34,12 +22,21 @@ public closed record AnalysisDefinition(LocalizeStringPair Name) {
         public Option<Action<RhinoObject, DisplayPipeline>> DrawObject { get; init; }
         public Option<Action<RhinoObject, GeometryBase, DisplayPipeline>> DrawGeometry { get; init; }
     }
+
+    public Option<ObjectType> SupportedTypes { get; init; }
+    public Option<Func<RhinoObject, bool>> Supports { get; init; }
+    public Option<bool> ShowIsoCurves { get; init; }
+    public Option<Func<bool, IO<Unit>>> UserInterface { get; init; }
+
+    public VisualAnalysisMode.AnalysisStyle Style
+        => this switch {
+            FalseColor => VisualAnalysisMode.AnalysisStyle.FalseColor,
+            Texture => VisualAnalysisMode.AnalysisStyle.Texture,
+            Wireframe => VisualAnalysisMode.AnalysisStyle.Wireframe,
+        };
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSelf : DefinedAnalysisMode<TSelf>, IDefined<AnalysisDefinition> {
-
     private readonly AnalysisDefinition _definition = TSelf.Definition;
     private readonly Atom<Option<(AnalysisPalette Palette, LengthUnit Units, Lazy<Fin<ColorLookup>> Lookup)>> _lookup =
         Atom(Option<(AnalysisPalette Palette, LengthUnit Units, Lazy<Fin<ColorLookup>> Lookup)>.None);

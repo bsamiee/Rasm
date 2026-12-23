@@ -10,11 +10,11 @@ using Xunit;
 
 namespace Rasm.Rhino.Rui.Tests;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 internal sealed record Placement(DayOfWeek Day, [property: Description("from the middle")] bool Centered);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ToolbarLayoutTests {
 

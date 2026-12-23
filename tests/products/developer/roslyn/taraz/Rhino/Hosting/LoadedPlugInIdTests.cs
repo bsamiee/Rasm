@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Hosting;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class LoadedPlugInIdTests : CodeFixVerifier<CallResultRule, RhinoCodeFix, CSharpCodeFixTest<CallResultRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task ASecondLoadNeedsItsOwnNonemptyIdentity()

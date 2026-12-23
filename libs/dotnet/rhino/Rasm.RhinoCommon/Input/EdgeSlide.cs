@@ -14,7 +14,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Input;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record EdgeSlide : IDomains<EdgeSlide> {
     public bool Across { get; init; } = true;
@@ -71,9 +71,16 @@ public sealed record EdgeSlideRequest<TGeometry>(TGeometry Geometry, Seq<Compone
     private static IO<StageStep<EdgeSlide, T>> Done<T>(T value) => IO.pure<StageStep<EdgeSlide, T>>(new StageStep<EdgeSlide, T>.Done(value));
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed unsafe class EdgeSlider<TGeometry> where TGeometry : GeometryBase {
+    private sealed class Handle : SafeHandleZeroOrMinusOneIsInvalid {
+        public Handle(nint address) : base(ownsHandle: true) => SetHandle(address);
+
+        protected override bool ReleaseHandle() {
+            HostNative.rhino_edge_slider_destroy((rhino_edge_slider*)handle);
+            return true;
+        }
+    }
+
     private readonly Handle _handle;
 
     private EdgeSlider(Handle handle) => _handle = handle;
@@ -122,15 +129,6 @@ public sealed unsafe class EdgeSlider<TGeometry> where TGeometry : GeometryBase 
         fixed (int* edge = edges, vertex = vertices) {
             return HostNative.rhino_edge_slider_create(
                 (void*)Interop.NativeGeometryConstPointer(geometry), edge, (nuint)edges.Length, vertex, (nuint)vertices.Length, minimumEdgeLength, (rhino_edge_slider**)made);
-        }
-    }
-
-    private sealed class Handle : SafeHandleZeroOrMinusOneIsInvalid {
-        public Handle(nint address) : base(ownsHandle: true) => SetHandle(address);
-
-        protected override bool ReleaseHandle() {
-            HostNative.rhino_edge_slider_destroy((rhino_edge_slider*)handle);
-            return true;
         }
     }
 }

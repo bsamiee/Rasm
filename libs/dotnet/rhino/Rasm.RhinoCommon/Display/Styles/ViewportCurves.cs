@@ -4,6 +4,8 @@ using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Display.Styles;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record ViewportCurve {
     public Option<bool> Visible { get; init; }
     public Option<bool> UseObjectColor { get; init; }

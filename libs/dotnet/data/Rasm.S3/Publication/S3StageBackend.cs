@@ -13,7 +13,7 @@ using Rasm.Traversals;
 
 namespace Rasm.S3.Publication;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class S3StageBackend(Bucket owner, IO<Instant> now) : StageBackend {
     private sealed record Claim(Precondition When, Option<string> SourceVersion = default);
@@ -173,6 +173,8 @@ internal sealed class S3StageBackend(Bucket owner, IO<Instant> now) : StageBacke
             .Bind(held => owner.Digested(held, digest))
             .Map(held => new FileReceipt(entry.DestinationKey, held.Blob.ByteCount, held.Digests[digest], Revision: held.Blob.Revision) { Headers = Some(held.Blob.Headers) }));
 
+    // --- [PUBLICATION]
+
     private IO<StageDecision> Planned(StageManifest manifest, bool legacy = false) {
         return from claims in owner.Bounded(manifest.Entries.Zip(manifest.Receipts).Strict(), ClaimEntry)
                from pointer in manifest.Pointer.Traverse(held => Claimed(held.Key, held.Condition)).As()
@@ -280,6 +282,8 @@ internal sealed class S3StageBackend(Bucket owner, IO<Instant> now) : StageBacke
             => name.IndexOfAny('/', '.') is > 0 and var separator && Guid.TryParseExact(name[..separator], "N", out Guid id)
                 && (name[separator] == '/' || name[separator..] is PreparedSuffix or SealedSuffix or DecisionSuffix) ? Some(id) : None;
     }
+
+    // --- [MARKERS]
 
     private static string Folder(string prefix, Guid stageId) => $"{prefix.TrimEnd('/')}/{stageId:N}";
 

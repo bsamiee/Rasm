@@ -10,6 +10,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Shells.Tests;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 file sealed class Options(IReadOnlyDictionary<string, string> settings) : AnalyzerConfigOptions {
     public override bool TryGetValue(string key, [NotNullWhen(true)] out string? value) => settings.TryGetValue(key, out value);
 }
@@ -65,6 +67,8 @@ public sealed class ShellFixture {
         return (output, diagnostics);
     }
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<ShellFixture> {
     [Fact]

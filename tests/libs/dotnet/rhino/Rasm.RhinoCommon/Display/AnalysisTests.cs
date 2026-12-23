@@ -7,6 +7,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Display;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class AnalysisTests {
     [Fact]
     public void ADescendingAnalysisScaleClampsAtTheCorrectEndAndLeavesMissingSamplesTransparent() {

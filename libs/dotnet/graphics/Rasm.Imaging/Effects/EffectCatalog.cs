@@ -7,6 +7,8 @@ using Rasm.Imaging.Effects.Warping;
 
 namespace Rasm.Imaging.Effects;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed class EffectCatalog {
     private readonly FrozenDictionary<Guid, EffectKind> _byId;
     private readonly Lazy<JsonTypeInfo<EffectChain>> _info;
@@ -20,8 +22,6 @@ public sealed class EffectCatalog {
     public Seq<EffectKind> Kinds { get; }
     public EffectChain Initial { get; }
     public JsonTypeInfo<EffectChain> Info => _info.Value;
-
-    // --- [KINDS]
 
     public static EffectCatalog Standard { get; } = Validated(
         Registered<Denoise>("7465f313-020e-49ce-acd3-58ade34c750a", EffectStage.SceneLight, EffectFamily.Detail, ["clean", "smooth", "fireflies", "oidn"]) with { Mixes = false },

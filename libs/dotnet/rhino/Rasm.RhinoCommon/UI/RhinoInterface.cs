@@ -17,7 +17,7 @@ using Rhino.Display;
 
 namespace Rasm.RhinoCommon.UI;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Interface, Func<RhinoDoc, StateSource<TState>> State) where TState : notnull {
     public Func<WidgetState<TState>, Widget> Model { get; init; } = static _ => Widget.Empty;
@@ -27,8 +27,6 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
     public bool PointerDepth { get; init; }
     public DockPlacement Placement { get; init; } = new DockPlacement.Last();
     public required TimeProvider Clock { get; init; }
-
-    // --- [VIEWS]
 
     public HostView.Panel Panel
         => new() {
@@ -89,8 +87,6 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
             | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<TState>.None)))
             .Bracket();
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class DockedPane(
     RhinoDoc doc, Option<HostPanel> panel, Preference<SessionLayout> stored, Atom<(PanelState Current, Option<PanelState> Prior)> presence) {

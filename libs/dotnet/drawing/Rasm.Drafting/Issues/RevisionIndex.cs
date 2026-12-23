@@ -2,7 +2,7 @@ using System.Collections.Generic;
 
 namespace Rasm.Drafting.Issues;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class RevisionAlphabet {

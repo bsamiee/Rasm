@@ -10,6 +10,8 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Viewport;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public static class ViewportClipping {
     public static IO<Seq<(ViewportTarget Target, HashSet<Guid> Planes)>> Read(RhinoDoc doc, ViewportSet set)
         => Viewports.Resolve(doc, set).Map(rows => rows.Map(row => (row.Target, Linked(doc, row))).Strict()).Bracket().OnMainThread;

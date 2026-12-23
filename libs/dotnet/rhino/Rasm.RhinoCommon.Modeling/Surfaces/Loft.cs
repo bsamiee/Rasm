@@ -9,7 +9,7 @@ using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record LoftSection {
     public Option<BrepTrim> Along { get; init; }
@@ -53,9 +53,6 @@ public closed record DevelopableRulings {
 }
 
 public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
-
-    // --- [CASES]
-
     public sealed record Sections : Loft {
         public LoftType Type { get; init; } = LoftType.Normal;
         public bool Closed { get; init; }
@@ -76,8 +73,6 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
     public sealed record Ruled : Loft;
 
     public sealed record Developable(DevelopableRulings Rulings) : Loft;
-
-    // --- [RUN]
 
     public IO<Shapes<Brep>> Run(Conditions conditions, Seq<Curve> sections)
         => Calls.OnGeometry(this is Sections settings ? [.. sections, .. settings.Guides] : [.. sections], (this, sections) switch {
@@ -115,8 +110,6 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
                  select made).Bracket(),
             (Ruled or Developable, _) => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Mismatched, (this, sections.Count))),
         }).Map(static made => new Shapes<Brep>(made));
-
-    // --- [NATIVE]
 
     private static readonly HashMap<LoftType, rhino_loft_kind> s_kinds = HashMap(
         (LoftType.Normal, rhino_loft_kind.normal),

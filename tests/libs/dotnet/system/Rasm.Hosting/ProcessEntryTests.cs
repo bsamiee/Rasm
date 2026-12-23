@@ -13,7 +13,7 @@ using Xunit;
 
 namespace Rasm.Hosting.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ProcessEntryTests(Fixtures fixtures) {
 

@@ -6,7 +6,7 @@ using UnitsNet;
 
 namespace Rasm.Imaging.Pixels;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ComplexValueObject(SkipFactoryMethods = true)]
 public sealed partial class ViewWindow {

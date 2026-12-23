@@ -10,7 +10,7 @@ using Rasm.Testing;
 
 namespace Rasm.Metal.Benchmarks.Passes;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Statistics")]
 public class StatisticsBenchmarks : FramePassBenchmarks {

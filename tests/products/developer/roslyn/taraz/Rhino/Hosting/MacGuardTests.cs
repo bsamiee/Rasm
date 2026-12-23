@@ -6,6 +6,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Hosting;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class MacGuardTests : CodeFixVerifier<MacGuardRule, RhinoCodeFix, CSharpCodeFixTest<MacGuardRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task AnImmediateNullDoesNotProveThatAnInteractiveOpenFailed()

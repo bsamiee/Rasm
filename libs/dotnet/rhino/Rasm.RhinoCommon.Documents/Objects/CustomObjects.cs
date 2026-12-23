@@ -18,11 +18,10 @@ using Rhino.Input.Custom;
 
 namespace Rasm.RhinoCommon.Documents.Objects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class CustomObjectDefinition<T>(
     DictionaryCodec<T> codec, Func<Conditions, T, IO<GeometryBase>> build, Func<T, Transform, Fin<T>> transformed) where T : notnull {
-
     private sealed record CachedState(uint SerialNumber, uint UserDictSerial, uint StoredSerial, int GeometryStamp, T Value);
 
     private sealed record Assembly(Group Group, Seq<RhinoObject> Members);
@@ -33,19 +32,19 @@ public sealed class CustomObjectDefinition<T>(
 
     private sealed record CopyTurn(Option<CopyTransform> Transform, Set<uint> Objects);
 
+    private const string GeometryStamp = nameof(GeometryStamp);
+    private const string PartCount = nameof(PartCount);
+    private const string PartIndex = nameof(PartIndex);
+    private const string Family = nameof(Family);
+    private const string Duplication = nameof(Duplication);
+    private const string Movement = nameof(Movement);
+    private const string TransformRefusal = nameof(TransformRefusal);
+
     private readonly ConditionalWeakTable<RhinoObject, CachedState> _cache = [];
     private readonly object _copies = new();
     private readonly Atom<(uint Document, Seq<Guid> Roots)> _copiedGroups = Atom((0u, Seq<Guid>()));
 
-    // --- [DEFINITION]
-
     public DictionaryCodec<T> Codec { get; } = codec;
-
-    public IO<GeometryBase> Build(Conditions conditions, T state)
-        => Accepted(conditions, state).Bind(accepted => build(conditions, accepted));
-
-    private IO<T> Accepted(Conditions conditions, T state)
-        => IO.lift(() => Accept.Match(Some: accept => accept(conditions, state), None: () => state));
 
     public Func<T, Transform, Fin<T>> Transformed { get; } = transformed;
 
@@ -69,15 +68,7 @@ public sealed class CustomObjectDefinition<T>(
 
     public Option<Func<RhinoObject, IO<Unit>>> SelectionChanged { get; init; }
 
-    // --- [STATE]
-
-    private const string GeometryStamp = nameof(GeometryStamp);
-    private const string PartCount = nameof(PartCount);
-    private const string PartIndex = nameof(PartIndex);
-    private const string Family = nameof(Family);
-    private const string Duplication = nameof(Duplication);
-    private const string Movement = nameof(Movement);
-    private const string TransformRefusal = nameof(TransformRefusal);
+    // --- [READS]
 
     public bool HasState(RhinoObject owner) => Stored(owner.Geometry).Exists(static stored => Count(stored) > 0);
 
@@ -110,23 +101,6 @@ public sealed class CustomObjectDefinition<T>(
             .Map(found => found.Filter(owner => !owner.IsInstanceDefinitionGeometry && HasState(owner))
                 .Choose(owner => State(owner).ToOption().Map(state => (Owner: owner, State: state))).Strict())
             .OnMainThread;
-
-    public IO<Unit> Observe(RhinoDoc doc)
-        => Scopes.Attached(
-            from index in Index.In(doc)
-            let pending = Pending(doc)
-            let document = doc.RuntimeSerialNumber
-            from before in DocumentEvents.ObjectsTransforming.In(doc).Choose(args => Conversions.Present(args.ObjectsWillBeCopied, args))
-                .Subscribe(args => CopyStarted(pending, args))
-            from after in HostEvent.Of<RhinoAfterTransformObjectsEventArgs>(static handler => RhinoDoc.AfterTransformObjects += handler,
-                static handler => RhinoDoc.AfterTransformObjects -= handler).Subscribe(args =>
-                    CopyEnded(pending, document, args.TransformEventId))
-            from ended in HostEvent.Of<CommandEventArgs>(static handler => Command.EndCommand += handler, static handler => Command.EndCommand -= handler)
-                .Choose(args => Conversions.Present(args.DocumentRuntimeSerialNumber == document, unit))
-                .Subscribe(_ => pending.Value.Transform.Iter(transform => CopyEnded(pending, document, transform.Serial)))
-            from restored in DocumentEvents.ObjectUndeleted.WithHeadless().In(doc).Subscribe(args =>
-                Optional(args.TheObject).Filter(member => Copied(member).IsSome).Iter(member => QueueCopy(doc, member.RuntimeSerialNumber)))
-            select unit);
 
     public StateReading<Seq<(RhinoObject Owner, T State)>> States(RhinoDoc doc) {
         StateReading<HashMap<Guid, T>> indexed = Index.State(doc);
@@ -185,6 +159,8 @@ public sealed class CustomObjectDefinition<T>(
         return name?.StartsWith(prefix, StringComparison.Ordinal) is true && Guid.TryParseExact(name.AsSpan(prefix.Length), "N", out Guid id) ? Some(id) : None;
     }
 
+    // --- [SOURCES]
+
     public StateSource<T> Selected(RhinoDoc doc, Option<Guid> first = default) => Sourced(doc, first, static (_, state) => state, static held => held);
 
     public StateSource<(Guid Owner, T State)> Owned(RhinoDoc doc, Option<Guid> first = default)
@@ -215,6 +191,8 @@ public sealed class CustomObjectDefinition<T>(
                 new Redraw.AllViews(Deferred: true)).Map(unit),
             atomic: true);
     }
+
+    // --- [STORAGE]
 
     private Option<(ArchivableDictionary UserDict, ArchivableDictionary Stored)> StoredEntry(GeometryBase geometry) {
         if (!geometry.HasUserData) return None;
@@ -401,6 +379,14 @@ public sealed class CustomObjectDefinition<T>(
             >> when(priorGrips is not GripSet.Off && !doc.IsHeadless,
                 Grips.Show(doc, new ObjectTarget.Ids([id]), priorGrips).Map(unit) | @catch(static error => !error.Is(Errors.Cancelled), static _ => unitIO)).As();
 
+    // --- [CONSTRUCTION]
+
+    public IO<GeometryBase> Build(Conditions conditions, T state)
+        => Accepted(conditions, state).Bind(accepted => build(conditions, accepted));
+
+    private IO<T> Accepted(Conditions conditions, T state)
+        => IO.lift(() => Accept.Match(Some: accept => accept(conditions, state), None: () => state));
+
     public IO<RhinoObject> Construct(RhinoDoc doc, T state, Option<Fidelity> fidelity = default)
         => ConstructParts(doc, state, fidelity).Bind(built => IO.lift(() => Fault.Unless(built.Count is 1, RhinoReason.Mismatched, built.Count)
             .Map(_ => built[0]).MapFail(error => Calls.Disposed(built).Return(error))));
@@ -420,6 +406,23 @@ public sealed class CustomObjectDefinition<T>(
             select built).Bracket();
 
     // --- [COPIES]
+
+    public IO<Unit> Observe(RhinoDoc doc)
+        => Scopes.Attached(
+            from index in Index.In(doc)
+            let pending = Pending(doc)
+            let document = doc.RuntimeSerialNumber
+            from before in DocumentEvents.ObjectsTransforming.In(doc).Choose(args => Conversions.Present(args.ObjectsWillBeCopied, args))
+                .Subscribe(args => CopyStarted(pending, args))
+            from after in HostEvent.Of<RhinoAfterTransformObjectsEventArgs>(static handler => RhinoDoc.AfterTransformObjects += handler,
+                static handler => RhinoDoc.AfterTransformObjects -= handler).Subscribe(args =>
+                    CopyEnded(pending, document, args.TransformEventId))
+            from ended in HostEvent.Of<CommandEventArgs>(static handler => Command.EndCommand += handler, static handler => Command.EndCommand -= handler)
+                .Choose(args => Conversions.Present(args.DocumentRuntimeSerialNumber == document, unit))
+                .Subscribe(_ => pending.Value.Transform.Iter(transform => CopyEnded(pending, document, transform.Serial)))
+            from restored in DocumentEvents.ObjectUndeleted.WithHeadless().In(doc).Subscribe(args =>
+                Optional(args.TheObject).Filter(member => Copied(member).IsSome).Iter(member => QueueCopy(doc, member.RuntimeSerialNumber)))
+            select unit);
 
     private Option<Copy> Copied(RhinoObject member)
         => Stored(member.Geometry).Bind<Copy>(stored => stored.TryGetValue(Duplication, out object trace) && trace is Guid[] { Length: 3 or 6 } birth

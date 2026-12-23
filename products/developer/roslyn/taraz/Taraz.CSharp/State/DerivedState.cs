@@ -10,12 +10,10 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.State;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class StaleInitializerRule() : CompilationStartAnalyzer(Descriptors.StaleInitializer) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [new AnalyzerAction.CompilationEnd(() => new RecordMembers(host))];
-
     private closed record MemberFact {
         internal sealed record With(ImmutableHashSet<ISymbol> Members) : MemberFact;
 
@@ -143,6 +141,8 @@ public sealed class StaleInitializerRule() : CompilationStartAnalyzer(Descriptor
                     ]
                     : [];
     }
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [new AnalyzerAction.CompilationEnd(() => new RecordMembers(host))];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -245,37 +245,6 @@ public sealed class RecursiveToStringRule() : CompilationStartAnalyzer(Descripto
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class StoredCollectionViewRule() : CompilationStartAnalyzer(Descriptors.StoredCollectionView) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        Mutations collections = host.Table(static start => new Mutations(start));
-        Views views = host.Table(static start => new Views(start));
-        return [new AnalyzerAction.NamedType(type => type.TypeKind is TypeKind.Class or TypeKind.Struct ? new TypeState(collections, views, type) : null)];
-    }
-
-    private static bool IsConstruction(IOperation operation, ISymbol container)
-        => container is IMethodSymbol { MethodKind: MethodKind.Constructor } or IFieldSymbol or IPropertySymbol
-        && !IsInside<IAnonymousFunctionOperation>(operation) && !IsInside<ILocalFunctionOperation>(operation);
-
-    private static ISymbol? StateOf(IOperation value, INamedTypeSymbol type)
-        => SkipConversions(value) switch {
-            IMemberReferenceOperation {
-                Member: (IFieldSymbol or IPropertySymbol) and { IsStatic: false, OriginalDefinition: var member },
-                Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance },
-            } when IsSame(member.ContainingType, type) => member,
-            IParameterReferenceOperation { Parameter: { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var owner }, OriginalDefinition: var parameter } }
-                when IsSame(owner, type) => parameter,
-            _ => null,
-        };
-
-    private static ISymbol? Projection(IOperation read)
-        => ExplicitParent(read) switch { IArgumentOperation { Parent: var call } => call, var parent => parent } switch {
-            IInvocationOperation { TargetMethod: var method } when OverriddenMembersAndSelf(method).Last().ContainingType.SpecialType is not SpecialType.System_Object => method.OriginalDefinition,
-            IPropertyReferenceOperation { Property.OriginalDefinition: var property } => property,
-            IArrayElementReferenceOperation { ArrayReference.Type: var array } => array,
-            _ => null,
-        };
-
-    // --- [MODELS]
-
     private sealed record Source(ISymbol State, ISymbol? Projection, bool IsView);
 
     private closed record StateFact {
@@ -283,8 +252,6 @@ public sealed class StoredCollectionViewRule() : CompilationStartAnalyzer(Descri
 
         internal sealed record Read(ISymbol State, ISymbol? Projection, ISymbol? Change) : StateFact;
     }
-
-    // --- [STATE]
 
     private sealed class TypeState(Mutations collections, Views views, INamedTypeSymbol type) : ScopeAnalyzer<StateFact, SymbolAnalysisContext> {
         internal override ImmutableArray<OperationKind> Kinds
@@ -329,8 +296,6 @@ public sealed class StoredCollectionViewRule() : CompilationStartAnalyzer(Descri
             => member is IFieldSymbol { IsReadOnly: false, DeclaredAccessibility: not Accessibility.Private }
                 or IPropertySymbol { SetMethod: { IsInitOnly: false, DeclaredAccessibility: not Accessibility.Private } };
 
-        // --- [SOURCES]
-
         private IEnumerable<Source> Sources(IOperation value)
             => SkipConversions(value) switch {
                 var view when views.Source(view) is { } source => CopiedSources(source, isView: true),
@@ -361,4 +326,33 @@ public sealed class StoredCollectionViewRule() : CompilationStartAnalyzer(Descri
                 : type.AllInterfaces.CastArray<ITypeSymbol>().Add(type).OfType<INamedTypeSymbol>()
                     .FirstOrDefault(static contract => contract.OriginalDefinition.SpecialType is SpecialType.System_Collections_Generic_IEnumerable_T)?.TypeArguments[0];
     }
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        Mutations collections = host.Table(static start => new Mutations(start));
+        Views views = host.Table(static start => new Views(start));
+        return [new AnalyzerAction.NamedType(type => type.TypeKind is TypeKind.Class or TypeKind.Struct ? new TypeState(collections, views, type) : null)];
+    }
+
+    private static bool IsConstruction(IOperation operation, ISymbol container)
+        => container is IMethodSymbol { MethodKind: MethodKind.Constructor } or IFieldSymbol or IPropertySymbol
+        && !IsInside<IAnonymousFunctionOperation>(operation) && !IsInside<ILocalFunctionOperation>(operation);
+
+    private static ISymbol? StateOf(IOperation value, INamedTypeSymbol type)
+        => SkipConversions(value) switch {
+            IMemberReferenceOperation {
+                Member: (IFieldSymbol or IPropertySymbol) and { IsStatic: false, OriginalDefinition: var member },
+                Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance },
+            } when IsSame(member.ContainingType, type) => member,
+            IParameterReferenceOperation { Parameter: { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var owner }, OriginalDefinition: var parameter } }
+                when IsSame(owner, type) => parameter,
+            _ => null,
+        };
+
+    private static ISymbol? Projection(IOperation read)
+        => ExplicitParent(read) switch { IArgumentOperation { Parent: var call } => call, var parent => parent } switch {
+            IInvocationOperation { TargetMethod: var method } when OverriddenMembersAndSelf(method).Last().ContainingType.SpecialType is not SpecialType.System_Object => method.OriginalDefinition,
+            IPropertyReferenceOperation { Property.OriginalDefinition: var property } => property,
+            IArrayElementReferenceOperation { ArrayReference.Type: var array } => array,
+            _ => null,
+        };
 }

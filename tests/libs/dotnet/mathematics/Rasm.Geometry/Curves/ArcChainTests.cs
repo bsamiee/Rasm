@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Rasm.Geometry.Tests.Curves;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ArcChainTests {
 

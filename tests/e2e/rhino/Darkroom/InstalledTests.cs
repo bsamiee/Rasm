@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Darkroom.Installed.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 [Trait("Category", "E2E")]
 public sealed class InstalledTests(ITestOutputHelper output) {
@@ -60,8 +60,6 @@ public sealed class InstalledTests(ITestOutputHelper output) {
                 .Select(file => (Path.GetRelativePath(directory.FullName, file.FullName), File.ReadAllText(file.FullName)))];
     }
 
-    // --- [QUEUE_AND_REPLAY]
-
     [Fact]
     public async Task AnimatedQueueExportsReplayableFramePlanAndPreservesLinearBeauty() {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
@@ -90,8 +88,6 @@ public sealed class InstalledTests(ITestOutputHelper output) {
         output.WriteLine(await desktop.RenderAsync("frozen", job: null, cancellation));
         await VerifyFramesAsync(desktop.Root, "frozen", "frozen", [.. Enumerable.Repeat("0.125", Scene.FrameCount)], cancellation);
     }
-
-    // --- [ORACLES]
 
     private async Task<string[]> VerifyFramesAsync(string root, string scene, string mode, string[] phases, CancellationToken cancellation) {
         string[] images = [.. Directory.EnumerateFiles(root).Where(static path => Path.GetExtension(path) is ".png" or ".exr").Order(StringComparer.Ordinal)];

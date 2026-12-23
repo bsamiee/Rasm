@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Execution;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class BlockedReleaseTests : CodeFixVerifier<BlockedReleaseRule, RhinoCodeFix, CSharpCodeFixTest<BlockedReleaseRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task WaitingForPostedWorkInDisposeCanBlockTheThreadThatMustRunIt()

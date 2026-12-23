@@ -28,13 +28,15 @@ using UniformTypeIdentifiers;
 
 namespace Darkroom.Output;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal closed partial record OutputTarget {
 
     public Guid Recipe { get; init; }
 
-    // --- [FORMATS]
-
     private static readonly StoreCodec<CameraView> s_camera = DictionaryCodec.Info<CameraView>();
+
+    // --- [FORMATS]
 
     internal sealed record Png(bool Alpha = false) : OutputTarget, IDomains<Png> {
         public static Seq<DomainRule<Png>> Domains { get; } = [DomainRule.Of(static (Png target) => target.Depth, static target => target.OfferedDepths)];

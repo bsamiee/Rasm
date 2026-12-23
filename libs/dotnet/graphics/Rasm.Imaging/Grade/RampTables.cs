@@ -6,7 +6,7 @@ using Rasm.Skia.Editing.Values;
 
 namespace Rasm.Imaging.Grade;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class RampSampling {
@@ -23,10 +23,10 @@ public sealed partial class RampSampling {
 }
 
 public sealed class RampTable {
-    private RampTable(RampSampling sampling, ImmutableArray<Vector4> samples) => (Sampling, Samples) = (sampling, samples);
-
     public RampSampling Sampling { get; }
     public ImmutableArray<Vector4> Samples { get; }
+
+    private RampTable(RampSampling sampling, ImmutableArray<Vector4> samples) => (Sampling, Samples) = (sampling, samples);
 
     public static Fin<RampTable> From(RampSampling sampling, ImmutableArray<Vector4> samples)
         => Fault.Unless(!samples.IsDefaultOrEmpty, ImagingReason.NoSamples, samples.AsSpan().Length).Map(_ => new RampTable(sampling, samples));

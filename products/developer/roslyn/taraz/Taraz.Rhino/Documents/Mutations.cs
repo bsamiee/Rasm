@@ -3,7 +3,7 @@ using Microsoft.CodeAnalysis;
 
 namespace Taraz.Rhino.Documents;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class Mutations(CompilationStart host) {
     private static readonly ImmutableArray<(string Owner, ImmutableArray<string> Edits)> s_geometryEdits = [
@@ -115,6 +115,9 @@ internal sealed class Mutations(CompilationStart host) {
         ("StringTable", ["Delete", "SetString"]),
     ];
 
+    private static IEnumerable<IMethodSymbol> Methods(CompilationStart host, string space, ImmutableArray<(string Owner, ImmutableArray<string> Edits)> groups)
+        => groups.SelectMany(row => GetMethods(host.Type($"T:{space}.{row.Owner}"), row.Edits));
+
     // --- [GEOMETRY]
 
     internal ImmutableHashSet<ISymbol> Components { get; } = [
@@ -151,7 +154,4 @@ internal sealed class Mutations(CompilationStart host) {
 
     internal ImmutableHashSet<ISymbol> Document
         => field ??= [with(DeclarationComparer.s_shared), .. Objects, .. Methods(host, "Rhino.DocObjects.Tables", s_tableEdits), .. Scripts, .. MenuScripts];
-
-    private static IEnumerable<IMethodSymbol> Methods(CompilationStart host, string space, ImmutableArray<(string Owner, ImmutableArray<string> Edits)> groups)
-        => groups.SelectMany(row => GetMethods(host.Type($"T:{space}.{row.Owner}"), row.Edits));
 }

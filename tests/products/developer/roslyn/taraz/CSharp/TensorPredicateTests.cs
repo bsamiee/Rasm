@@ -4,6 +4,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class TensorPredicateTests : CSharpRuleTest<TensorPredicateRule> {
     [Fact]
     public Task AllMustStillAcceptAnEmptySpanAfterTheCopyIsRemoved()

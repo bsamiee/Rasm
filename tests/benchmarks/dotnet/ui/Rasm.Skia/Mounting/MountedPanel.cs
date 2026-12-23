@@ -17,19 +17,14 @@ using Wacton.Unicolour;
 
 namespace Rasm.Skia.Benchmarks.Mounting;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public enum TextScript {
     Latin = 0,
     MixedBidi = 1,
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class MountedPanel : IDisposable {
-
-    // --- [STATE]
-
     private const string Font = "assets/fonts/perso-arabic/naskh/Mansub/Mansub-Regular.ttf";
 
     private static readonly string[] s_latinWords = [
@@ -50,8 +45,6 @@ internal sealed class MountedPanel : IDisposable {
     internal static Key Pane { get; } = new Key.Named(nameof(Queue));
     internal static SKSize Viewport { get; } = new(960f, 640f);
     internal static SKImageInfo RasterFormat { get; } = new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, SKColorSpace.CreateSrgb());
-
-    // --- [LIFETIME]
 
     private MountedPanel(Shaping shaping, SolvedTheme theme, Mount mount) => (Shaping, SolvedTheme, Mount) = (shaping, theme, mount);
 

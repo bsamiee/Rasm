@@ -18,10 +18,33 @@ using Rhino.Display;
 
 namespace Rasm.Grasshopper.Widgets;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record WidgetPreview(
     Guises Guises, DisplayRules Rules, bool Wires, bool Meshes, bool Visible, bool Selected, bool Highlighted, ObjectDisplayStyle Style) {
+    private sealed class DisplayWatch(DocumentDisplay display) {
+        private readonly Ref<HashMap<object, Action<Unit>>> _listeners = Ref(HashMap<object, Action<Unit>>());
+        private readonly Ref<Option<(Guises Guises, DisplayRules Rules, bool Enabled, bool OnlySelected, bool Wires, bool Meshes)>> _seen =
+            Ref(Option<(Guises, DisplayRules, bool, bool, bool, bool)>.None);
+
+        internal IO<Unit> Subscribe(Action<Unit> deliver)
+            => Scopes.Acquired(
+                (from token in IO.lift(static () => new object())
+                 from prior in _listeners.Exchange(held => held.Add(token, deliver))
+                 from attached in when(prior.IsEmpty, IO.lift(() => RhinoApp.Idle += Observed)).As()
+                 select token).OnMainThread,
+                token => (from prior in _listeners.Exchange(held => held.Remove(token))
+                          from detached in when(prior.Count is 1 && prior.ContainsKey(token), IO.lift(() => RhinoApp.Idle -= Observed) >> _seen.Exchange(static _ => None).Map(unit)).As()
+                          select unit).OnMainThread).Map(unit);
+
+        private void Observed(object? sender, EventArgs args)
+            => ignore(Session.Run(
+                from current in IO.lift(() => Some((Guises: display.Guises ?? Defaults.UserDefault, Rules: display.CurrentRuleSet,
+                    display.Enabled, display.OnlySelected, Wires: display.DrawWires, Meshes: display.DrawMeshes)))
+                from prior in _seen.Exchange(_ => current)
+                from notified in when(prior != current, IO.lift(() => toSeq(_listeners.Value.Values).Iter(listener => listener(unit)))).As()
+                select unit, nameof(WidgetPreview)));
+    }
 
     private static readonly WidgetStyle s_faceOnly = Masked(new() {
         Stroke = WidgetPaint.Transparent, Halo = WidgetPaint.Transparent, HaloWidth = 0d,
@@ -231,32 +254,6 @@ internal sealed record WidgetPreview(
         (false, true) => FaceKind.CurvedTrimmed,
         (false, false) => FaceKind.CurvedNatural,
     };
-
-    // --- [WATCH]
-
-    private sealed class DisplayWatch(DocumentDisplay display) {
-        private readonly Ref<HashMap<object, Action<Unit>>> _listeners = Ref(HashMap<object, Action<Unit>>());
-        private readonly Ref<Option<(Guises Guises, DisplayRules Rules, bool Enabled, bool OnlySelected, bool Wires, bool Meshes)>> _seen =
-            Ref(Option<(Guises, DisplayRules, bool, bool, bool, bool)>.None);
-
-        internal IO<Unit> Subscribe(Action<Unit> deliver)
-            => Scopes.Acquired(
-                (from token in IO.lift(static () => new object())
-                 from prior in _listeners.Exchange(held => held.Add(token, deliver))
-                 from attached in when(prior.IsEmpty, IO.lift(() => RhinoApp.Idle += Observed)).As()
-                 select token).OnMainThread,
-                token => (from prior in _listeners.Exchange(held => held.Remove(token))
-                          from detached in when(prior.Count is 1 && prior.ContainsKey(token), IO.lift(() => RhinoApp.Idle -= Observed) >> _seen.Exchange(static _ => None).Map(unit)).As()
-                          select unit).OnMainThread).Map(unit);
-
-        private void Observed(object? sender, EventArgs args)
-            => ignore(Session.Run(
-                from current in IO.lift(() => Some((Guises: display.Guises ?? Defaults.UserDefault, Rules: display.CurrentRuleSet,
-                    display.Enabled, display.OnlySelected, Wires: display.DrawWires, Meshes: display.DrawMeshes)))
-                from prior in _seen.Exchange(_ => current)
-                from notified in when(prior != current, IO.lift(() => toSeq(_listeners.Value.Values).Iter(listener => listener(unit)))).As()
-                select unit, nameof(WidgetPreview)));
-    }
 }
 
 internal sealed record WidgetMarks(bool Hidden, HashMap<CurveKind, WidgetStyle> Wires, HashMap<FaceKind, Color> Faces, WidgetStyle Point);

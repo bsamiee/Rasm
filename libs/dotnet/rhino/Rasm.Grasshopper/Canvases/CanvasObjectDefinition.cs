@@ -16,7 +16,7 @@ using Rasm.Skia.Interfaces;
 
 namespace Rasm.Grasshopper.Canvases;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record CanvasObjectDefinition<TState>(Guid Id, TState Initial, Func<CanvasObjectScope<TState>, Body> Content) : ObjectDefinition(Id) where TState : notnull {
     public CanvasObjectDefinition(Guid id, TState initial, Interface<TState> controls, TimeProvider clock)
@@ -30,6 +30,10 @@ public sealed record CanvasObjectDefinition<TState>(Guid Id, TState Initial, Fun
 public sealed class CanvasObjectScope<TState> where TState : notnull {
     private static readonly Name s_key = new(nameof(IStateHost.State));
 
+    public IDocumentObject Owner { get; }
+    public Preference<TState> State { get; }
+    public StateSource<TState> Source { get; }
+
     internal CanvasObjectScope(IDocumentObject owner, TState initial) {
         Owner = owner;
         State = ObjectValue.Of(owner, s_key, initial, owner.Nomen);
@@ -38,10 +42,6 @@ public sealed class CanvasObjectScope<TState> where TState : notnull {
             Atomic = true,
         };
     }
-
-    public IDocumentObject Owner { get; }
-    public Preference<TState> State { get; }
-    public StateSource<TState> Source { get; }
 
     public IO<Unit> Update(VerbNoun name, Func<TState, TState> change, Option<Guid> gesture = default)
         => Updated(name, prior => change(prior), gesture);
@@ -66,12 +66,15 @@ public sealed class CanvasObjectScope<TState> where TState : notnull {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomIoId, IStateHost
     where TMarker : IDefined<ObjectDefinition> where TState : notnull {
+    private sealed class Anchor(IDocumentObject owner) : Attributes<IDocumentObject>(owner) {
+        public override void InvalidateLayout() { }
 
-    // --- [STATE]
+        public override void Layout(Shape shape) => Bounds = new RectangleF(Pivot, SizeF.Empty);
+
+        public override void Draw(Context context, Skin skin) { }
+    }
 
     private static readonly CanvasObjectDefinition<TState> s_definition =
         Conversions.Cast<CanvasObjectDefinition<TState>>(ObjectDeclaration<TMarker>.Definition, typeof(TMarker)).ThrowIfFail();
@@ -86,8 +89,6 @@ internal sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICusto
     Fin<StateSource<T>> IStateHost.State<T>() => Conversions.Cast<StateSource<T>>(Scope.Source, typeof(T));
 
     public CanvasObjectScope<TState> Scope => field ??= new(this, s_definition.Initial);
-
-    // --- [HOST]
 
     protected override IIcon IconInternal => s_definition.Iconed(typeof(TMarker), () => base.IconInternal);
 
@@ -111,15 +112,5 @@ internal sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICusto
     protected override IAttributes CreateAttributes() {
         Body content = s_definition.Content(Scope);
         return new BodyAttributes(new Anchor(this), s_definition.Body.Fold(content, static (body, extra) => body.Then(extra)));
-    }
-
-    // --- [ATTRIBUTES]
-
-    private sealed class Anchor(IDocumentObject owner) : Attributes<IDocumentObject>(owner) {
-        public override void InvalidateLayout() { }
-
-        public override void Layout(Shape shape) => Bounds = new RectangleF(Pivot, SizeF.Empty);
-
-        public override void Draw(Context context, Skin skin) { }
     }
 }

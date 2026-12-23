@@ -10,18 +10,9 @@ using SuperLinq;
 
 namespace Arches.Modeling.Profiles;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record Mark {
-    public static DashPattern Drawn { get; } = DashPattern.Of(5d, 4d);
-    public static DashPattern RunOn { get; } = DashPattern.Of(2d, 4d);
-
-    public Option<string> Caption { get; init; }
-    public Option<DashPattern> Dash { get; init; }
-    public double Width { get; init; } = 1.1d;
-    public Option<double> Opacity { get; init; }
-    public bool Whole { get; init; }
-
     public sealed record Trace(params Seq<Complex> Through) : Mark {
         public Option<double> Length { get; init; } = Through is [var from, var to] ? Some(Complex.Abs(to - from)) : None;
     }
@@ -33,13 +24,22 @@ internal closed record Mark {
     }
 
     public sealed record Angle(Complex At, double From, double To) : Mark;
+
+    public static DashPattern Drawn { get; } = DashPattern.Of(5d, 4d);
+    public static DashPattern RunOn { get; } = DashPattern.Of(2d, 4d);
+
+    public Option<string> Caption { get; init; }
+    public Option<DashPattern> Dash { get; init; }
+    public double Width { get; init; } = 1.1d;
+    public Option<double> Opacity { get; init; }
+    public bool Whole { get; init; }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class SettingOut {
 
-    // --- [TURNS]
+    // --- [GEOMETRY]
 
     public static bool Near(double radius) => radius <= 10d;
 
@@ -55,7 +55,7 @@ internal static class SettingOut {
         return new Mark.Angle(arc.Center, middle - half, middle + half) { Whole = true };
     }
 
-    // --- [HORSESHOES]
+    // --- [CONSTRUCTIONS]
 
     public static Seq<Mark> Horseshoe(PlanarCircle circle, bool pointed = false) {
         double fall = double.Asin(double.Clamp(circle.Center.Imaginary / circle.Radius, -1d, 1d));
@@ -70,8 +70,6 @@ internal static class SettingOut {
     public static Seq<Mark> Returned(PlanarCircle circle)
         => [new Mark.Measure(-Strokes.Foot, new(-Strokes.Foot.Real, circle.Center.Imaginary)) { Caption = "Returns", Away = 18d, Whole = true }];
 
-    // --- [GOTHIC]
-
     public static Seq<Mark> Offset(CircularArc arc, string caption) {
         double foot = -Strokes.Foot.Real;
         double center = arc.Center.Real;
@@ -85,8 +83,6 @@ internal static class SettingOut {
         ];
     }
 
-    // --- [OGEES]
-
     public static Seq<Mark> TurnedOver(ArchProfile profile)
         => profile.Arcs is [var haunch, var crown, ..] ? [
             new Mark.Trace(Strokes.Foot, crown.End) { Dash = Mark.Drawn },
@@ -94,8 +90,6 @@ internal static class SettingOut {
             new Mark.Angle(haunch.Center, double.Pi, (haunch.End - haunch.Center).Phase),
             new Mark.Trace(crown.Center, crown.End) { Dash = Mark.RunOn },
         ] : [];
-
-    // --- [THREE_CENTERED]
 
     public static Seq<Mark> LaidOff(ArchProfile profile) {
         Complex crown = new(0d, profile.Rise);
@@ -109,15 +103,11 @@ internal static class SettingOut {
         ];
     }
 
-    // --- [FOILS]
-
     public static Seq<Mark> Wheel(ArchProfile profile, Option<double> sweep = default)
         => profile.Wheel.Map<Mark>(wheel => new Mark.Trace(Arc(wheel, double.Pi,
             double.Pi - sweep.IfNone(() => wheel.Center.Real is 0d ? double.Pi / 2d : double.Pi / 3d))) {
             Dash = Mark.RunOn, Caption = "Centers on one circle", Whole = sweep.IsSome,
         }).ToSeq();
-
-    // --- [CURVES]
 
     public static Seq<Mark> Chain(ArchProfile profile)
         => [new Mark.Trace(profile.Line.Sampled().Map(Complex.Conjugate).Strict())

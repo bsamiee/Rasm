@@ -8,6 +8,8 @@ using Rasm.Skia.Styling;
 
 namespace Rasm.RhinoCommon.Widgets.Interaction;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 [SmartEnum]
 public sealed partial class Axes {
     public static readonly Axes X = new(1u);
@@ -28,12 +30,6 @@ public sealed partial class Axes {
 }
 
 public closed record Motion {
-    public abstract Bound By { get; init; }
-    public Seq<(Scalar From, Scalar To)> Spans { get; init; }
-    public Option<ScalarPoint> Origin { get; init; }
-    public bool GripFrame { get; init; }
-    public bool Ruled { get; init; } = true;
-
     public sealed record Translate(Bound By, Plane Plane, Axes Axes) : Motion;
 
     public sealed record Rotate(Bound By, Plane Plane) : Motion {
@@ -63,6 +59,12 @@ public closed record Motion {
                        select station;
             });
     }
+
+    public abstract Bound By { get; init; }
+    public Seq<(Scalar From, Scalar To)> Spans { get; init; }
+    public Option<ScalarPoint> Origin { get; init; }
+    public bool GripFrame { get; init; }
+    public bool Ruled { get; init; } = true;
 
     public Motion Times(Scalar factor)
         => factor is Scalar.Constant { Amount: 1d } ? this : this with {
@@ -296,6 +298,8 @@ public closed record Motion {
             },
         };
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ScaleCurves {
     extension(ScaleCurve curve) {

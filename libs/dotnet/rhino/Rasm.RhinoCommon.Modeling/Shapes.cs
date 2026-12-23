@@ -7,7 +7,7 @@ using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record Shapes : IDisposable {
     private readonly StrongBox<int> _released = new();
@@ -18,16 +18,6 @@ public abstract record Shapes : IDisposable {
     public virtual Seq<(int Source, Error Error)> Refusals => [];
 
     protected virtual IEnumerable<IDisposable> Owned => Geometry.AsEnumerable();
-
-    public void Dispose() {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
-    }
-
-    protected virtual void Dispose(bool disposing) => Claim(disposing).Iter(static owned => Calls.Disposed(owned));
-
-    private protected Option<Seq<IDisposable>> Claim(bool disposing = true)
-        => disposing && Interlocked.Exchange(ref _released.Value, 1) is 0 ? Some(toSeq(Owned)) : None;
 
     internal static Fin<Seq<Seq<int>>> Owners(IEnumerable<int[]>? map, int count, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => from groups in Conversions.Required(map, member: member, line: line)
@@ -40,6 +30,16 @@ public abstract record Shapes : IDisposable {
             let current = Ref(Option<Owned<TState>>.None)
             from result in steps.FoldM(initial, (prior, step) => Scopes.Replace(current, Scopes.Captured(apply(prior, step).Scoped(Some(scope)), replaced)))
             select result).BracketFail();
+
+    public void Dispose() {
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing) => Claim(disposing).Iter(static owned => Calls.Disposed(owned));
+
+    private protected Option<Seq<IDisposable>> Claim(bool disposing = true)
+        => disposing && Interlocked.Exchange(ref _released.Value, 1) is 0 ? Some(toSeq(Owned)) : None;
 }
 
 public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
@@ -150,9 +150,6 @@ public closed record Finding {
 
     public sealed record Located(DefectKind Kind, Seq<Point3d> At) : Finding;
 
-    internal static Seq<Finding> Locations(params Seq<(DefectKind Kind, Seq<Point3d> At)> rows)
-        => rows.Filter(static row => !row.At.IsEmpty).Map(static Finding (row) => new Located(row.Kind, row.At)).Strict();
-
     public sealed record Unused(Seq<int> Inputs) : Finding;
 
     public sealed record ToleranceRaised : Finding;
@@ -160,4 +157,7 @@ public closed record Finding {
     public sealed record Code(Enum Value) : Finding;
 
     public sealed record Log(string Text) : Finding;
+
+    internal static Seq<Finding> Locations(params Seq<(DefectKind Kind, Seq<Point3d> At)> rows)
+        => rows.Filter(static row => !row.At.IsEmpty).Map(static Finding (row) => new Located(row.Kind, row.At)).Strict();
 }

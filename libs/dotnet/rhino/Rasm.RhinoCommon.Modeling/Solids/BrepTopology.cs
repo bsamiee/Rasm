@@ -13,8 +13,6 @@ public enum EdgeTangentMode {
     Perpendicular = (int)rhino_tangent_direction.perpendicular,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed record TopologyTrim(Curve Curve) {
     public sealed record Along(int Edge, bool Rev3d, Curve Curve, Option<IsoStatus> Iso) : TopologyTrim(Curve);
 

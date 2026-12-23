@@ -14,7 +14,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Viewport.Cameras;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record FrustumWindow(double Left, double Right, double Bottom, double Top, double Near, double Far) {
     public double Width => Right - Left;

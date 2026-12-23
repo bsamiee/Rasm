@@ -2,11 +2,9 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace Rasm.Geometry.Fields;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed partial record ScalarField {
-    // --- [COMBINATORS]
-
     public sealed record Complement(ScalarField Field) : ScalarField {
         internal override double Lipschitz => Field.Lipschitz;
         public override double Distance(Vector3D<double> point) => -Field.Distance(point);
@@ -16,6 +14,11 @@ public closed partial record ScalarField {
     public sealed record Combined : ScalarField {
         private readonly Option<FieldTree> _tree;
         private readonly Seq<ScalarField> _scanned;
+
+        public Seq<ScalarField> Operands { get; }
+        public Combination Combination { get; }
+        internal override double Steepness { get; }
+        internal override double Lipschitz { get; }
 
         public Combined(Seq<ScalarField> operands, Combination combination) {
             (Operands, Combination) = (operands.Strict(), combination);
@@ -31,11 +34,6 @@ public closed partial record ScalarField {
                 : Operands.IsEmpty ? 0d : Operands.Map(static operand => operand.Steepness).Min(double.PositiveInfinity) / double.Sqrt(3d);
             Lipschitz = Operands.IsEmpty ? 0d : Operands.Map(static operand => operand.Lipschitz).Max(0d);
         }
-
-        public Seq<ScalarField> Operands { get; }
-        public Combination Combination { get; }
-        internal override double Steepness { get; }
-        internal override double Lipschitz { get; }
 
         public bool Equals([NotNullWhen(true)] Combined? other) => other is not null && Combination == other.Combination && Operands == other.Operands;
 
@@ -70,11 +68,12 @@ public closed partial record ScalarField {
     }
 
     public sealed record Blend : ScalarField {
-        private Blend(ScalarField a, ScalarField b, double radius, Combination combination) => (A, B, Radius, Combination) = (a, b, radius, combination);
         public ScalarField A { get; }
         public ScalarField B { get; }
         public double Radius { get; }
         public Combination Combination { get; }
+
+        private Blend(ScalarField a, ScalarField b, double radius, Combination combination) => (A, B, Radius, Combination) = (a, b, radius, combination);
 
         internal override double Steepness
             => Combination == Combination.Union
@@ -133,15 +132,16 @@ public closed partial record ScalarField {
         private readonly AffineMap _inverse;
         private readonly double _scale;
 
+        public ScalarField Field { get; }
+        public AffineMap Map { get; }
+        internal override double Steepness { get; }
+        internal override double Lipschitz { get; }
+
         private Moved(ScalarField field, AffineMap map, (double Minimum, double Mean, double Maximum) stretch)
             => (Field, Map, Steepness, Lipschitz, _scale, _inverse) = (
                 field, map, field.Steepness * (stretch.Mean / stretch.Maximum),
                 field.Lipschitz * (stretch.Mean / stretch.Minimum), stretch.Mean, map.Inverse());
 
-        public ScalarField Field { get; }
-        public AffineMap Map { get; }
-        internal override double Steepness { get; }
-        internal override double Lipschitz { get; }
         public override double Distance(Vector3D<double> point) => _scale * Field.Distance(_inverse.Apply(point));
 
         public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d)

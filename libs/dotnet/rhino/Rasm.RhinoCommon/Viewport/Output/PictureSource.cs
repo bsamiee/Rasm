@@ -14,7 +14,7 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Viewport.Output;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record PictureSource {
     public sealed record Printed(PageSource Source) : PictureSource;
@@ -71,69 +71,6 @@ public closed record VideoSource {
     }
 
     public sealed record Pictures(IterableNE<PictureSource> Sources) : VideoSource;
-
-    // --- [RECORDING]
-
-    internal IO<Unit> Recorded(RhinoDoc doc, FilePath staged, VideoSettings settings)
-        => IO.lift(() => Fault.Unless(
-               settings is { FramesPerSecond: >= 1 and <= 240, BitRate: >= 0, Width: >= 0, Height: >= 0 }
-                   && (this is Pictures or Drawn || settings.PlaybackSpeed is >= 0.1d and <= 1000d),
-               RhinoReason.OutOfRange, (settings.FramesPerSecond, settings.BitRate, settings.Width, settings.Height, settings.PlaybackSpeed))).Bind(_ => this switch {
-                   View { Region: var region } when region.Exists(static area => !area.IsEmpty && !Viewports.ContainsPixels(area)) =>
-                       IO.fail<Unit>(Fault.Of(RhinoReason.OutOfRange, region)),
-                   Screen { Region: var region } when !Viewports.ContainsPixels(region) => IO.fail<Unit>(Fault.Of(RhinoReason.OutOfRange, region)),
-                   View { Viewport: var viewport, During: var during, Region: var region } => Viewports.With(doc, viewport, row =>
-                       Watched(() => (ViewRecorder.Start(row.View, region.IfNone(Rectangle.Empty), staged.To(), settings, out string message), message), during)),
-                   Screen { Region: var region, During: var during } =>
-                       Watched(() => (ViewRecorder.StartScreenRegion(region, staged.To(), settings, out string message), message), during),
-                   Drawn drawn => Viewports.With(doc, drawn.Viewport, row => Framed(row, staged, settings, drawn)),
-                   Pictures { Sources: var sources } => Written(doc, staged, settings, sources),
-               });
-
-    private static IO<Unit> Watched(Func<(ViewRecorder? Product, string Message)> start, Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> during)
-        => IO.lift(() => Open(start())).OnMainThread.Using(
-            recorder => during(IO.lift(() => (recorder.FrameCount, recorder.Duration.ToDuration())).OnMainThread),
-            static recorder => IO.lift(() => recorder.Stop() ? Fin.Succ(unit) : Refused(nameof(ViewRecorder), recorder.ErrorMessage))
-                .Ensuring(IO.lift(recorder.Dispose)).OnMainThread);
-
-    private static IO<Unit> Framed(ViewportRef row, FilePath staged, VideoSettings settings, Drawn drawn)
-        => use(() => new Frames(staged, settings, drawn.Sampling)).Bind(frames =>
-            (from linked in HostEvent.Of<PostProcessFrameBufferEventArgs>(
-                       static handler => DisplayPipeline.PostProcessFrameBuffer += handler,
-                       static handler => DisplayPipeline.PostProcessFrameBuffer -= handler)
-                   .Choose(args => Conversions.Present(args.Viewport?.Id == row.Id, args)).Subscribe(frames.Append).OnMainThread
-             from redrawn in IO.lift(row.View.Redraw).OnMainThread
-             from ran in drawn.During(frames.Progress)
-             select ran).Bracket().Ensuring(frames.Finish));
-
-    private static IO<Unit> Written(RhinoDoc doc, FilePath staged, VideoSettings settings, IterableNE<PictureSource> sources)
-        => (from shots in sources.MapM(source => source.Shots(doc)).Map(static rows => rows.Flatten())
-            from first in IO.lift(Conversions.Required(shots.Head, subject: nameof(Pictures)))
-            from opening in first
-            let size = VideoSize(settings, opening.Bitmap.Size)
-            from writer in use(IO.lift(() => Open((Writer(staged, settings, size, out string message), message))).OnMainThread)
-            from recorded in (Appended(writer, opening.Bitmap).Bracket()
-                >> shots.Tail.IterM(shot => shot.Bind(picture => Appended(writer, picture.Bitmap)).Bracket())).Ensuring(IO.lift(() => Finished(writer)))
-            select recorded).Bracket();
-
-    // --- [WRITERS]
-
-    private static Fin<T> Open<T>((T? Product, string Message) opened) where T : class => opened.Product is { } product ? product : Refused(typeof(T).Name, opened.Message);
-
-    private static VideoWriter? Writer(FilePath staged, VideoSettings settings, Size size, out string message) => VideoWriter.Create(staged.To(), size.Width, size.Height, settings, out message);
-
-    private static Size VideoSize(VideoSettings settings, Size source)
-        => new(settings.Width is 0 ? source.Width : settings.Width, settings.Height is 0 ? source.Height : settings.Height);
-
-    private static IO<Unit> Appended(VideoWriter writer, Bitmap bitmap)
-        => (bitmap.Size == new Size(writer.Width, writer.Height) ? IO.pure(bitmap) : use(() => new Bitmap(bitmap, writer.Width, writer.Height)))
-            .Bind(frame => IO.lift(() => writer.AddFrame(frame) ? Fin.Succ(unit) : Refused(nameof(VideoWriter), writer.ErrorMessage)));
-
-    private static Fin<Unit> Finished(VideoWriter writer) => writer.Finish() ? unit : Refused(nameof(VideoWriter), writer.ErrorMessage);
-
-    private static Fault<RhinoReason> Refused(string subject, string message) => Fault.Of(RhinoReason.Declined, subject, inner: Error.New(message));
-
-    // --- [DRAWN_FRAMES]
 
     private sealed class Frames(FilePath staged, VideoSettings settings, SKSamplingOptions sampling) : IDisposable {
         private readonly Lock _gate = new();
@@ -204,4 +141,65 @@ public closed record VideoSource {
                 _buffer.Iter(static frame => frame.Writer.Dispose());
         }
     }
+
+    // --- [RECORDING]
+
+    internal IO<Unit> Recorded(RhinoDoc doc, FilePath staged, VideoSettings settings)
+        => IO.lift(() => Fault.Unless(
+               settings is { FramesPerSecond: >= 1 and <= 240, BitRate: >= 0, Width: >= 0, Height: >= 0 }
+                   && (this is Pictures or Drawn || settings.PlaybackSpeed is >= 0.1d and <= 1000d),
+               RhinoReason.OutOfRange, (settings.FramesPerSecond, settings.BitRate, settings.Width, settings.Height, settings.PlaybackSpeed))).Bind(_ => this switch {
+                   View { Region: var region } when region.Exists(static area => !area.IsEmpty && !Viewports.ContainsPixels(area)) =>
+                       IO.fail<Unit>(Fault.Of(RhinoReason.OutOfRange, region)),
+                   Screen { Region: var region } when !Viewports.ContainsPixels(region) => IO.fail<Unit>(Fault.Of(RhinoReason.OutOfRange, region)),
+                   View { Viewport: var viewport, During: var during, Region: var region } => Viewports.With(doc, viewport, row =>
+                       Watched(() => (ViewRecorder.Start(row.View, region.IfNone(Rectangle.Empty), staged.To(), settings, out string message), message), during)),
+                   Screen { Region: var region, During: var during } =>
+                       Watched(() => (ViewRecorder.StartScreenRegion(region, staged.To(), settings, out string message), message), during),
+                   Drawn drawn => Viewports.With(doc, drawn.Viewport, row => Framed(row, staged, settings, drawn)),
+                   Pictures { Sources: var sources } => Written(doc, staged, settings, sources),
+               });
+
+    private static IO<Unit> Watched(Func<(ViewRecorder? Product, string Message)> start, Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> during)
+        => IO.lift(() => Open(start())).OnMainThread.Using(
+            recorder => during(IO.lift(() => (recorder.FrameCount, recorder.Duration.ToDuration())).OnMainThread),
+            static recorder => IO.lift(() => recorder.Stop() ? Fin.Succ(unit) : Refused(nameof(ViewRecorder), recorder.ErrorMessage))
+                .Ensuring(IO.lift(recorder.Dispose)).OnMainThread);
+
+    private static IO<Unit> Framed(ViewportRef row, FilePath staged, VideoSettings settings, Drawn drawn)
+        => use(() => new Frames(staged, settings, drawn.Sampling)).Bind(frames =>
+            (from linked in HostEvent.Of<PostProcessFrameBufferEventArgs>(
+                       static handler => DisplayPipeline.PostProcessFrameBuffer += handler,
+                       static handler => DisplayPipeline.PostProcessFrameBuffer -= handler)
+                   .Choose(args => Conversions.Present(args.Viewport?.Id == row.Id, args)).Subscribe(frames.Append).OnMainThread
+             from redrawn in IO.lift(row.View.Redraw).OnMainThread
+             from ran in drawn.During(frames.Progress)
+             select ran).Bracket().Ensuring(frames.Finish));
+
+    private static IO<Unit> Written(RhinoDoc doc, FilePath staged, VideoSettings settings, IterableNE<PictureSource> sources)
+        => (from shots in sources.MapM(source => source.Shots(doc)).Map(static rows => rows.Flatten())
+            from first in IO.lift(Conversions.Required(shots.Head, subject: nameof(Pictures)))
+            from opening in first
+            let size = VideoSize(settings, opening.Bitmap.Size)
+            from writer in use(IO.lift(() => Open((Writer(staged, settings, size, out string message), message))).OnMainThread)
+            from recorded in (Appended(writer, opening.Bitmap).Bracket()
+                >> shots.Tail.IterM(shot => shot.Bind(picture => Appended(writer, picture.Bitmap)).Bracket())).Ensuring(IO.lift(() => Finished(writer)))
+            select recorded).Bracket();
+
+    // --- [WRITING]
+
+    private static Fin<T> Open<T>((T? Product, string Message) opened) where T : class => opened.Product is { } product ? product : Refused(typeof(T).Name, opened.Message);
+
+    private static VideoWriter? Writer(FilePath staged, VideoSettings settings, Size size, out string message) => VideoWriter.Create(staged.To(), size.Width, size.Height, settings, out message);
+
+    private static Size VideoSize(VideoSettings settings, Size source)
+        => new(settings.Width is 0 ? source.Width : settings.Width, settings.Height is 0 ? source.Height : settings.Height);
+
+    private static IO<Unit> Appended(VideoWriter writer, Bitmap bitmap)
+        => (bitmap.Size == new Size(writer.Width, writer.Height) ? IO.pure(bitmap) : use(() => new Bitmap(bitmap, writer.Width, writer.Height)))
+            .Bind(frame => IO.lift(() => writer.AddFrame(frame) ? Fin.Succ(unit) : Refused(nameof(VideoWriter), writer.ErrorMessage)));
+
+    private static Fin<Unit> Finished(VideoWriter writer) => writer.Finish() ? unit : Refused(nameof(VideoWriter), writer.ErrorMessage);
+
+    private static Fault<RhinoReason> Refused(string subject, string message) => Fault.Of(RhinoReason.Declined, subject, inner: Error.New(message));
 }

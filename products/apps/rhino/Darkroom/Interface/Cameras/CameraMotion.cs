@@ -24,11 +24,15 @@ using Rhino;
 
 namespace Darkroom.Interface.Cameras;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class CameraMotion {
     private static readonly Seq<bool> s_rails = [false, true];
     private static readonly Notation.Time s_cueTime = new(NodaTime.Duration.FromMilliseconds(1));
 
     private static QuantityFormat CueFormat => new(LocalText.Culture);
+
+    // --- [CREATION]
 
     internal static IO<Unit> Add(DarkroomState room, Option<QueuedRender> existing)
         => CameraNavigation.Start(room.Document, "Camera.AddMotion",
@@ -113,6 +117,8 @@ internal static class CameraMotion {
 
     internal static IO<T> Picking<T>(RhinoDoc doc, IO<T> pick)
         => DarkroomState.PickingCamera(doc, MainLoop.Turn >> IO.lift(() => RhinoApp.SetFocusToMainWindow(doc)).OnMainThread >> pick);
+
+    // --- [ROWS]
 
     internal static Seq<View> Rows(DarkroomState room, QueuedRender entry, AnimationSeries series)
         => series.Sequence.Kind switch {
@@ -301,6 +307,17 @@ internal static class CameraMotion {
         };
     }
 
+    private sealed record Timing([property: Range(2, int.MaxValue)] int Frames, [property: Range(1d, 240d)] double Rate);
+
+    internal static Seq<View> TimingRows(DarkroomState room, QueuedRender entry, AnimationSeries series) => [
+        CameraRows.Number(entry, "Camera.FrameCount", series.Count, Scale.Count.Within(MinimumFrames(series.Sequence.Kind), int.MaxValue),
+            count => Changed(room, entry, series with { Sequence = series.Sequence with { Frames = count } })),
+        CameraRows.Number(entry, "Camera.FrameRate", series.Rate, new Scale(new Notation.Number { Suffix = " fps" }).Within(1d, 240d),
+            rate => Changed(room, entry, series with { Rate = rate })),
+    ];
+
+    // --- [EDITS]
+
     internal static IO<Unit> ChangedKind(DarkroomState room, QueuedRender entry, AnimationKind kind)
         => IO.lift(entry.Series.ToFin(Fault.Of(DarkroomReason.NoAnimation, entry.Label)))
             .Bind(series => Changed(room, entry, series with {
@@ -329,15 +346,6 @@ internal static class CameraMotion {
                .Map(_ => held with { Series = Some(proposal) }))
            from presented in CameraNavigation.Retimed(room.Document, entry, proposal)
            select unit;
-
-    private sealed record Timing([property: Range(2, int.MaxValue)] int Frames, [property: Range(1d, 240d)] double Rate);
-
-    internal static Seq<View> TimingRows(DarkroomState room, QueuedRender entry, AnimationSeries series) => [
-        CameraRows.Number(entry, "Camera.FrameCount", series.Count, Scale.Count.Within(MinimumFrames(series.Sequence.Kind), int.MaxValue),
-            count => Changed(room, entry, series with { Sequence = series.Sequence with { Frames = count } })),
-        CameraRows.Number(entry, "Camera.FrameRate", series.Rate, new Scale(new Notation.Number { Suffix = " fps" }).Within(1d, 240d),
-            rate => Changed(room, entry, series with { Rate = rate })),
-    ];
 
     internal static IO<Unit> Timed(DarkroomState room, QueuedRender entry, AnimationSeries series)
         => CameraNavigation.Start(room.Document, "Camera.Timing",

@@ -10,12 +10,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Files;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ArchiveAddressTests(Fixtures fixtures) {
-
-    // --- [PERSISTENCE]
-
     [Fact]
     public async Task EditingAnArchiveStorePreservesItsGeometryAndOtherStringSections() {
         FilePath path = FilePath.From(await fixtures.PathAsync("drawing.3dm")).ThrowIfFail();
@@ -44,8 +41,6 @@ public sealed class ArchiveAddressTests(Fixtures fixtures) {
         Assert.Equal(revised.ToUnixTimeTicks(), envelope.RootElement.GetProperty("at").GetInt64());
         Assert.Equal(cuts, envelope.RootElement.GetProperty("content").EnumerateArray().Select(static item => item.GetInt32()));
     }
-
-    // --- [READS]
 
     [Theory]
     [InlineData("plan-0", "plan-X", "plan-a")]

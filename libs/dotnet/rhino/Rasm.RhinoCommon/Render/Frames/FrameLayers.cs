@@ -21,7 +21,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Render.Frames;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum FramePlaneKind {
     Sample,
@@ -34,6 +34,10 @@ public sealed record FramePlane<T>(FramePlaneKind Kind, ExrLayer<T> Layer) where
 public sealed record FrameChannelLayers(RenderChannel.Standard Source, Seq<FramePlane<PixelFrame>> Planes, Seq<ExrLayer<PixelFrame>> Mattes);
 
 public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
+    internal readonly union Owner(RhinoObject, RenderMaterial, Guid) {
+        internal Guid Id => this switch { RhinoObject item => item.Id, RenderMaterial material => material.Id, Guid id => id };
+    }
+
     public required ChannelNaming Naming { get; init; }
     public bool ViewSpace { get; init; }
     public bool Position { get; init; }
@@ -41,7 +45,7 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
     public Option<Rectangle> Region { get; init; }
     public Gamut Working { get; init; } = Gamut.StandardRgb;
 
-    // --- [LAYERS]
+    // --- [READING]
 
     public IO<Seq<FrameChannelLayers>> Read(IRenderedFrame frame, Option<Seq<RenderChannel>> channels = default,
         Func<RenderChannel.Standard, FramePlaneKind, bool>? includes = null)
@@ -132,30 +136,6 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
         return role.Traverse(guide => Naming.Mattes(guide, plane, owners)).As().Map(mattes => (named, mattes.IfNone([])));
     }
 
-    internal readonly union Owner(RhinoObject, RenderMaterial, Guid) {
-        internal Guid Id => this switch { RhinoObject item => item.Id, RenderMaterial material => material.Id, Guid id => id };
-    }
-
-    private (Option<string> Name, Color Color) Shown(RenderWindow.StandardChannels channel, Owner owner)
-        => owner switch {
-            RhinoObject item => (Name(item), item.Attributes.DrawColor(Document)),
-            RenderMaterial material => Simulated(material),
-            Guid id => (channel is RenderWindow.StandardChannels.ObjectIds
-                ? Optional(Document.Objects.FindId(id)).Map(item => Shown(channel, item))
-                : Optional(Document.RenderMaterials.Find(id)).Map(Simulated))
-                .IfNone(() => (Some(id.ToString("D", CultureInfo.InvariantCulture)), Color.White)),
-        };
-
-    private Seq<(ushort Id, Option<string> Name, Vector3 Color)> Identified(RenderWindow.StandardChannels channel, Seq<(ushort Id, Owner Owner)> owners, bool[] present)
-        => toSeq(owners.AsEnumerable().Where(owner => present[owner.Id])
-                .GroupBy(static owner => owner.Id, owner => Shown(channel, owner.Owner))
-                .OrderBy(static group => group.Key)
-                .Select(static group => (Id: group.Key, Names: group.SelectMany(static shown => shown.Name.ToSeq())
-                    .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal), group.First().Color))
-                .Select(owner => (owner.Id, Name: Conversions.Present(string.Join(", ", owner.Names)),
-                    Color: Working.Linear(new Unicolour(ColourSpace.Rgb255, owner.Color.R, owner.Color.G, owner.Color.B)).AsVector3())))
-            .Strict();
-
     private IO<ExrLayer<PixelFrame>> Rendered(ExrLayer<PixelPass> layer, PixelFrame registered)
         => (layer.Pixels is PixelPass.Image { Source: ImageSource.Frame held }
                 ? IO.pure(held.Data)
@@ -211,6 +191,26 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
     private static ushort Channeled(RenderMaterial material) => (ushort)(material.RenderHash & short.MaxValue);
 
     private static ushort Channeled(Guid found) => (ushort)(RhinoMath.CRC32(0u, found.ToByteArray()) & short.MaxValue);
+
+    private Seq<(ushort Id, Option<string> Name, Vector3 Color)> Identified(RenderWindow.StandardChannels channel, Seq<(ushort Id, Owner Owner)> owners, bool[] present)
+        => toSeq(owners.AsEnumerable().Where(owner => present[owner.Id])
+                .GroupBy(static owner => owner.Id, owner => Shown(channel, owner.Owner))
+                .OrderBy(static group => group.Key)
+                .Select(static group => (Id: group.Key, Names: group.SelectMany(static shown => shown.Name.ToSeq())
+                    .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal), group.First().Color))
+                .Select(owner => (owner.Id, Name: Conversions.Present(string.Join(", ", owner.Names)),
+                    Color: Working.Linear(new Unicolour(ColourSpace.Rgb255, owner.Color.R, owner.Color.G, owner.Color.B)).AsVector3())))
+            .Strict();
+
+    private (Option<string> Name, Color Color) Shown(RenderWindow.StandardChannels channel, Owner owner)
+        => owner switch {
+            RhinoObject item => (Name(item), item.Attributes.DrawColor(Document)),
+            RenderMaterial material => Simulated(material),
+            Guid id => (channel is RenderWindow.StandardChannels.ObjectIds
+                ? Optional(Document.Objects.FindId(id)).Map(item => Shown(channel, item))
+                : Optional(Document.RenderMaterials.Find(id)).Map(Simulated))
+                .IfNone(() => (Some(id.ToString("D", CultureInfo.InvariantCulture)), Color.White)),
+        };
 
     private static (Option<string> Name, Color Color) Simulated(RenderMaterial material) {
         using Material simulated = material.ToMaterial(RenderTexture.TextureGeneration.Skip);

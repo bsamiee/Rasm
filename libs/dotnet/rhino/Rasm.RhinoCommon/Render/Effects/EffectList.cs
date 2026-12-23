@@ -17,7 +17,7 @@ using Rhino.UI.Controls;
 
 namespace Rasm.RhinoCommon.Render.Effects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record EffectListSource {
     public sealed record Settings(RenderSettingsSource Source) : EffectListSource;
@@ -52,9 +52,6 @@ public closed record ListEdit {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class EffectList {
-
-    // --- [CONSTANTS]
-
     internal const string StateParameter = "state";
 
     private const PostEffectType ToneMappingStage = (PostEffectType)rhino_post_effect_stage.tone_mapping;
@@ -203,7 +200,7 @@ public static class EffectList {
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_CppPointer")]
     private static extern nint CollectionPointer(DocumentOrFreeFloatingBase collection);
 
-    // --- [CODECS]
+    // --- [TONE_MAPPING]
 
     internal static Guid ToneMapper(Option<Guid> chosen) => chosen.Bind(Conversions.Present).IfNone(static () => PostEffectUuids.ToneMapper_Clamp);
 
@@ -247,7 +244,7 @@ public static class EffectList {
             from rows in effects.ChooseM(id => Parameter<string>(collection, id, StateParameter).Map(text => text.Map(value => (id, value))))
             select toHashMap(rows)));
 
-    // --- [SCOPES]
+    // --- [LOOKUP]
 
     private static readonly Seq<PostEffectType> s_stages = toSeq(Enum.GetValues<PostEffectType>());
 

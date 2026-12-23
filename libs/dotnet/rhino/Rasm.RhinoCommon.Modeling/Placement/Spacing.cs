@@ -8,11 +8,9 @@ using Rhino.Geometry.Intersect;
 
 namespace Rasm.RhinoCommon.Modeling.Placement;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Spacing {
-    public Option<Interval> Within { get; init; }
-
     public sealed record Count([property: Range(1, int.MaxValue)] int Stations) : Spacing;
 
     public sealed record Distance([property: Range(double.Epsilon, double.MaxValue)] double Step) : Spacing {
@@ -48,6 +46,8 @@ public closed record Spacing {
 
         public Option<double> RadiusRatio { get; init; }
     }
+
+    public Option<Interval> Within { get; init; }
 
     // --- [STATIONS]
 
@@ -125,8 +125,6 @@ public closed record Spacing {
            from valid in Fault.Unless(length is > 0d and < double.PositiveInfinity, RhinoReason.Invalid, span)
            select reached.Init.Map(station => (station.Parameter, Normalized: station.Length / length)).Strict();
 
-    // --- [CHORDS]
-
     private static Fin<Seq<double>> Walked(Tolerances tolerances, Curve curve, Chords chords) {
         Interval domain = curve.Domain;
 
@@ -199,8 +197,6 @@ public closed record Spacing {
             .Map(panels => panels.Scan((Parameter: origin, Length: 0d), static (held, panel) => (panel.Parameter, held.Length + panel.Length)).Tail.Strict());
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class ArcLengths {
     private readonly Curve _curve;

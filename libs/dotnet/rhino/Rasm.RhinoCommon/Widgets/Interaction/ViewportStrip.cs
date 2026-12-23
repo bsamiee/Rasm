@@ -13,6 +13,8 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets.Interaction;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record StripRow(double Height, double Gap, Seq<StripTile> Tiles) {
     public Option<WidgetStyle> Divider { get; init; }
     public bool Uniform { get; init; }
@@ -84,9 +86,9 @@ public sealed record StripArtwork(PhysicalAxis Axis, Vector2d Size, Vector2d Ins
     }
 }
 
-public static class ViewportStrip {
-    // --- [STRIPS]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
+public static class ViewportStrip {
     public static Fin<Widget> Draw(DetailViewport viewport, SolvedTheme theme, (Point3d Anchor, Point2d Client, Seq<Point3d> Avoid) placement,
         (Readout Text, WidgetStyle Style) resting, Vector2d extent, Vector2d padding, Vector2d clearance,
         WidgetStyle style, StateEdit dismiss, Bound<int> scroll, SKRect trigger = default, params Seq<StripRow> rows) {

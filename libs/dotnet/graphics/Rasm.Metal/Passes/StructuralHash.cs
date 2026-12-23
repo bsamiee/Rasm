@@ -12,9 +12,33 @@ using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Passes;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record StructuralHash(PixelPass Self, Func<PixelPass, Fin<UInt128>> Pass, Func<ImageSource, Fin<UInt128>> Content) {
+    private sealed class Shape(Type type) {
+        internal UInt128 Key { get; } = new XxHash128().Text(type.AssemblyQualifiedName ?? type.Name).GetCurrentHashAsUInt128();
+        internal Seq<FieldInfo> Fields { get; } = Hierarchy(type).Bind(static level =>
+            toSeq(level.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly).OrderBy(static field =>
+                field.Name, StringComparer.Ordinal))).Strict();
+        internal bool Unordered { get; } = type.IsGenericType && (type.GetGenericTypeDefinition() == typeof(HashMap<,>)
+            || type.GetGenericTypeDefinition() == typeof(LanguageExt.HashSet<>));
+        internal bool Enumerated { get; } = type.IsAssignableTo(typeof(IEnumerable)) && !(type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ImmutableArray<>));
+        internal bool Referenceless { get; } = Unreferenced(type);
+        internal bool Plain { get; } = Element(type) is { } element && Unreferenced(element);
+
+        private static bool Unreferenced(Type type)
+            => type.IsPrimitive || type.IsEnum || type.IsPointer
+                || (type.IsValueType && type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).All(static field => Unreferenced(field.FieldType)));
+
+        private static Type? Element(Type type)
+            => type.IsArray
+                ? type.GetElementType()
+                : type.GetInterfaces().Prepend(type).FirstOrDefault(static face => face.IsGenericType
+                    && face.GetGenericTypeDefinition() == typeof(IEnumerable<>))?.GetGenericArguments()[0];
+
+        private static Seq<Type> Hierarchy(Type type) => Optional(type.BaseType).Map(Hierarchy).IfNone(Seq<Type>()).Add(type);
+    }
+
     private static readonly Func<Type, Shape> s_shapes = memoUnsafe<Type, Shape>(static type => new Shape(type));
     private static readonly ConditionalWeakTable<object, StrongBox<UInt128>> s_settled = [];
 
@@ -91,28 +115,4 @@ internal sealed record StructuralHash(PixelPass Self, Func<PixelPass, Fin<UInt12
             .Map(entries => entries.OrderBy(static entry => entry.Digest)
                 .Aggregate((Digest: held.Digest.Integer(entries.Count), held.Edges), static (written, entry) => (written.Digest.Integer(entry.Digest),
                     written.Edges + entry.Edges)));
-
-    private sealed class Shape(Type type) {
-        internal UInt128 Key { get; } = new XxHash128().Text(type.AssemblyQualifiedName ?? type.Name).GetCurrentHashAsUInt128();
-        internal Seq<FieldInfo> Fields { get; } = Hierarchy(type).Bind(static level =>
-            toSeq(level.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly).OrderBy(static field =>
-                field.Name, StringComparer.Ordinal))).Strict();
-        internal bool Unordered { get; } = type.IsGenericType && (type.GetGenericTypeDefinition() == typeof(HashMap<,>)
-            || type.GetGenericTypeDefinition() == typeof(LanguageExt.HashSet<>));
-        internal bool Enumerated { get; } = type.IsAssignableTo(typeof(IEnumerable)) && !(type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ImmutableArray<>));
-        internal bool Referenceless { get; } = Unreferenced(type);
-        internal bool Plain { get; } = Element(type) is { } element && Unreferenced(element);
-
-        private static bool Unreferenced(Type type)
-            => type.IsPrimitive || type.IsEnum || type.IsPointer
-                || (type.IsValueType && type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).All(static field => Unreferenced(field.FieldType)));
-
-        private static Type? Element(Type type)
-            => type.IsArray
-                ? type.GetElementType()
-                : type.GetInterfaces().Prepend(type).FirstOrDefault(static face => face.IsGenericType
-                    && face.GetGenericTypeDefinition() == typeof(IEnumerable<>))?.GetGenericArguments()[0];
-
-        private static Seq<Type> Hierarchy(Type type) => Optional(type.BaseType).Map(Hierarchy).IfNone(Seq<Type>()).Add(type);
-    }
 }

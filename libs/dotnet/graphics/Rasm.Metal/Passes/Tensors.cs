@@ -11,9 +11,6 @@ namespace Rasm.Metal.Passes;
 
 internal static class Tensors {
     extension(CommandScope scope) {
-
-        // --- [ENCODING]
-
         internal IO<Unit> Execute(GraphPass pass, Seq<MPSImage> feeds, Seq<MPSImage> targets)
             => from executable in IO.lift(() => scope.Encoder.Graphs.Cached(pass).Map(scope.Stream.Resources.Hold))
                from bound in IO.lift(() => executable.Value.Bound(feeds, targets))
@@ -42,7 +39,7 @@ internal static class Tensors {
 
     extension(MPSGraph graph) {
 
-        // --- [VALUES]
+        // --- [CONSTANTS]
 
         internal MPSGraphTensor Scalar(double value) => graph.Constant(value, MPSDataType.Float32);
 

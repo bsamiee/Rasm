@@ -17,7 +17,7 @@ using TinyEXR;
 
 namespace Rasm.Metal.Pipelines;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal readonly record struct TextureKey(Type Kind, UInt128 Digest, UInt128 Content = default) {
     internal static TextureKey Pass(UInt128 digest) => new(typeof(Node), digest);
@@ -36,14 +36,14 @@ internal readonly record struct SpareShape(
     internal IMTLResource StorageOf(IMTLResource resource) => RowBytes != 0 && resource is IMTLTexture { Buffer: { } buffer } ? buffer : resource;
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class TexturePool(IMTLDevice device, Option<long> budget = default) : IDisposable {
+    private readonly record struct IdleResource(SpareShape Shape, IMTLResource Resource, IMTLResource Storage, long Bytes, long Use);
+
     public const int MaximumExtent = 16_384;
     private const long SpareReleases = 1L << 4;
     private const MTLTextureUsage Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget;
 
-    private readonly record struct IdleResource(SpareShape Shape, IMTLResource Resource, IMTLResource Storage, long Bytes, long Use);
+    private static readonly ConditionalWeakTable<object, StrongBox<UInt128>> s_memo = [];
 
     private readonly Lock _gate = new();
     private readonly Dictionary<TextureKey, CachedTexture> _entries = [];
@@ -179,14 +179,6 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
 
     private MTLPurgeableState Purgeability(IMTLResource resource, IMTLResource storage, MTLPurgeableState state)
         => _lent.Contains(resource.Handle) ? MTLPurgeableState.KeepCurrent : storage.SetPurgeableState(state);
-
-    public void Dispose() {
-        lock (_gate) {
-            _disposed = true;
-            Evicted(_entries.Where(static entry => entry.Value.Holds is 0));
-            ShedPrefix(_spares.Count);
-        }
-    }
 
     // --- [ALLOCATION]
 
@@ -403,8 +395,16 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
         => Memoized(table, static held => new XxHash128().Integer(held.Length).Flag(held.HalfDomain)
             .Vector(held.DomainMinimum).Vector(held.DomainMaximum).Bytes(MemoryMarshal.AsBytes(held.Data)));
 
-    private static readonly ConditionalWeakTable<object, StrongBox<UInt128>> s_memo = [];
-
     private static UInt128 Memoized<T>(T value, Func<T, XxHash128> fields) where T : class
         => s_memo.GetOrAdd(value, static (held, fields) => new StrongBox<UInt128>(fields((T)held).GetCurrentHashAsUInt128()), fields).Value;
+
+    // --- [CLEANUP]
+
+    public void Dispose() {
+        lock (_gate) {
+            _disposed = true;
+            Evicted(_entries.Where(static entry => entry.Value.Holds is 0));
+            ShedPrefix(_spares.Count);
+        }
+    }
 }

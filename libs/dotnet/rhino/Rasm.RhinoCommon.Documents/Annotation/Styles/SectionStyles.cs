@@ -10,12 +10,9 @@ using Rhino.DocObjects.Tables;
 
 namespace Rasm.RhinoCommon.Documents.Annotation.Styles;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record SectionPlotWeight {
-    private const double FromObjectHost = -10d;
-    private const double NoPlotHost = -1d;
-
     public sealed record FromObject : SectionPlotWeight;
 
     public sealed record NoPlot : SectionPlotWeight;
@@ -23,6 +20,9 @@ public closed record SectionPlotWeight {
     public sealed record Default : SectionPlotWeight;
 
     public sealed record Millimeters(double Value) : SectionPlotWeight;
+
+    private const double FromObjectHost = -10d;
+    private const double NoPlotHost = -1d;
 
     public Option<UnitsNet.Length> Width
         => this is Millimeters { Value: > 0d and < double.PositiveInfinity } weight
@@ -61,15 +61,12 @@ public sealed record SectionStyleUsage(int InstanceDefinitions, int Objects, int
     public bool InUse => InstanceDefinitions > 0 || Objects > 0 || Layers > 0;
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class SectionStyles : Table<SectionStyle> {
-
-    // --- [ROWS]
-
     private SectionStyles() { }
 
     public static SectionStyles Table { get; } = new();
+
+    // --- [ROWS]
 
     protected override RhinoDocCommonTable<SectionStyle> Host(RhinoDoc doc) => doc.SectionStyles;
 
@@ -126,7 +123,7 @@ public sealed class SectionStyles : Table<SectionStyle> {
                     Calls.Disposed(bundle.Patterns);
                 })));
 
-    // --- [EDITS]
+    // --- [AUTHORING]
 
     public static Step<SectionStyle> SetHatch(RhinoDoc doc, ComponentRef<HatchPattern> pattern)
         => Step.Write<SectionStyle>(style => HatchPatterns.Table.Find(doc, pattern).Bind(row => IO.lift(() => { style.HatchIndex = row.Index; })));
@@ -166,8 +163,6 @@ public sealed class SectionStyles : Table<SectionStyle> {
             style.HatchPatternPlotWeightMillimeters = value;
             return unit;
         }))) with { Holds = Some<Func<SectionStyle, bool>>(style => weight.Matches(style.HatchPatternPlotWeightMillimeters)) };
-
-    // --- [STANDARD]
 
     public static RowSpec<SectionStyle> Standard(RhinoDoc doc, LineGroup lines) {
         LineWidth boundary = lines.Stroke(LineRole.Cut).Width;

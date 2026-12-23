@@ -18,7 +18,7 @@ using Rasm.Skia.Editing;
 
 namespace Rasm.Grasshopper.Canvases;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
     public Keys Shortcut { get; init; }
@@ -200,9 +200,6 @@ public closed record CommandPlace {
 }
 
 public closed record CanvasAction {
-
-    // --- [CASES]
-
     public sealed record Run(Func<Canvas, IO<Unit>> Body) : CanvasAction;
 
     public sealed record Picked(Func<Canvas, SelectionResult, IO<Unit>> Body) : CanvasAction;
@@ -225,8 +222,6 @@ public closed record CanvasAction {
     public sealed record Choice(Seq<(Nomen Nomen, IO<Unit> Select)> Items, StateReading<Func<int, bool>> Checked) : CanvasAction;
 
     public sealed record Group(params Seq<CanvasCommand> Commands) : CanvasAction;
-
-    // --- [CHOICES]
 
     public static CanvasAction Choose<T>(Preference<T> state, Seq<(Nomen Nomen, T Value)> choices) where T : notnull
         => new Choice(choices.Map(choice => (choice.Nomen, state.Write(choice.Value))).Strict(),

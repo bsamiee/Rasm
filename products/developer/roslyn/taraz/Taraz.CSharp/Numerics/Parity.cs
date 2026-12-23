@@ -6,6 +6,8 @@ using Taraz.CSharp.ControlFlow;
 
 namespace Taraz.CSharp.Numerics;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class IntegralParityRule() : CompilationStartAnalyzer(Descriptors.IntegralParity) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {

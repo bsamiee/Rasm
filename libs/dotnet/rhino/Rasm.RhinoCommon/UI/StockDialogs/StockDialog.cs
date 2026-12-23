@@ -9,7 +9,7 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.UI.StockDialogs;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record StockDialog<TAnswer> where TAnswer : notnull {
     public IO<TAnswer> Ask(Option<RhinoDoc> owner = default) => (StockDialog.Attended >> Shown(owner)).OnMainThread;

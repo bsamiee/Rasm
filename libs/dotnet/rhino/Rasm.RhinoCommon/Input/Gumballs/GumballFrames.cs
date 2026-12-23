@@ -12,7 +12,7 @@ using Rhino.UI.Gumball;
 
 namespace Rasm.RhinoCommon.Input.Gumballs;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union GumballShape(Line, Plane, Arc, Circle, Ellipse, Curve, Extrusion, Light, Hatch, BoundingBox, Box);
 
@@ -142,8 +142,6 @@ public static class GumballFrames {
             Y = Conversions.Present((axes & Axes.Y.Mask) is 0u, frame.ScaleGripDistance.Y),
             Z = Conversions.Present((axes & Axes.Z.Mask) is 0u, frame.ScaleGripDistance.Z),
         }, objects, ObjectBounds, None).Map(static placed => placed.Frame);
-
-    // --- [PLACEMENT]
 
     private static IO<Seq<GumballPlacedFrame>> Layout(RhinoDoc doc, Seq<GumballSubject> subjects, GumballPlacement placement, bool individual)
         => InViewport(doc, placement.Viewport, viewport => IO.lift(() =>

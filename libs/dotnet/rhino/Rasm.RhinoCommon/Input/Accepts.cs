@@ -13,7 +13,7 @@ using Rhino.Input.Custom;
 
 namespace Rasm.RhinoCommon.Input;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Accepts<T> {
     public Option<NothingEntry<T>> Nothing { get; init; }
@@ -37,11 +37,11 @@ public sealed record Accepts<T> {
 }
 
 public sealed record AcceptedValue<T> {
-    internal AcceptedValue(GetResult result, Func<GetBaseClass, RhinoDoc, IO<Unit>> enable, Func<GetBaseClass, RhinoDoc, IO<T>> read) => (Result, Enable, Read) = (result, enable, read);
-
     internal GetResult Result { get; }
     internal Func<GetBaseClass, RhinoDoc, IO<Unit>> Enable { get; }
     internal Func<GetBaseClass, RhinoDoc, IO<T>> Read { get; }
+
+    internal AcceptedValue(GetResult result, Func<GetBaseClass, RhinoDoc, IO<Unit>> enable, Func<GetBaseClass, RhinoDoc, IO<T>> read) => (Result, Enable, Read) = (result, enable, read);
 
     internal AcceptedValue<TOut> Bind<TOut>(Func<T, IO<TOut>> next) => new(Result, Enable, (getter, doc) => Read(getter, doc).Bind(next));
 }

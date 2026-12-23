@@ -6,7 +6,7 @@ using Rasm.Metal.Pipelines;
 
 namespace Rasm.Metal.Commands;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class CommandResources(TexturePool textures, Action finished) {
     private readonly Dictionary<TextureKey, IMTLTexture> _held = [];
@@ -16,8 +16,6 @@ internal sealed class CommandResources(TexturePool textures, Action finished) {
     private HashMap<UInt128, UInt128> _observed;
     private LanguageExt.HashSet<NativeHandle> _lent;
     private int _released;
-
-    // --- [TEXTURES]
 
     internal Unit Observe(HashMap<UInt128, UInt128> stamps) {
         _observed += stamps;
@@ -50,8 +48,6 @@ internal sealed class CommandResources(TexturePool textures, Action finished) {
             _transient.Add((shape, resource));
             return resource;
         });
-
-    // --- [LIFECYCLE]
 
     internal Unit Release(bool published) {
         return Interlocked.Exchange(ref _released, 1) is 0 ? Released() : unit;

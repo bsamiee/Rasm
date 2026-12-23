@@ -50,8 +50,6 @@ public enum RenderSetting {
     Sun = (int)rhino_rendering_info.sun,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record RenderSessionState(RenderStatus Status, bool Canceled, Guid Renderer, NodaTime.Duration Elapsed, bool Valuable, bool CanPause);
 
 public closed record RenderingEvent {
@@ -188,8 +186,6 @@ public sealed unsafe record RenderSession {
 
     private IO<Option<RenderSessionState>> Apply(IO<Unit> control) => control.Bind(_ => State.Map(Some));
 
-    // --- [READS]
-
     public static IO<Option<RenderSession>> Find(Guid session) => Read(new() { id = session });
 
     public static IO<Option<RenderSession>> Latest(Renderer renderer, Option<RhinoDoc> document = default, bool includeQuiescent = true, bool includeInitializing = true)
@@ -216,8 +212,6 @@ public sealed unsafe record RenderSession {
         => IO.lift(() => Native.Value<rhino_render_session>(request.id, session => Called(request, session))).OnMainThread;
 
     private static rhino_status Called(rhino_render_session_request request, rhino_render_session* session) => HostNative.rhino_render_session_read(&request, session);
-
-    // --- [PLAYBACK]
 
     private IO<Unit> Control(Func<Guid, rhino_status> call) => IO.lift(() => Native.Value<Unit>(Id, _ => call(Id))).OnMainThread;
 }

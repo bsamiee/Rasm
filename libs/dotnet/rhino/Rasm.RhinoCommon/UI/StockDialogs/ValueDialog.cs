@@ -24,7 +24,7 @@ using static Rhino.UI.Dialogs;
 
 namespace Rasm.RhinoCommon.UI.StockDialogs;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record ValueKind<T> where T : notnull {
     public sealed record File(FileRules Rules, Func<T, Option<FilePath>> Current, Func<Seq<FilePath>, Fin<T>> Made) : ValueKind<T> {
@@ -64,8 +64,6 @@ public sealed record ValueDialog<T>(Rhino.UI.LocalizeStringPair Title, ValueKind
     public Option<Func<T, IO<Unit>>> Preview { get; init; }
 
     private string Said => Conversions.Unset(Message.Map(static said => said.Local));
-
-    // --- [SHAPES]
 
     internal override IO<T> Shown(Option<RhinoDoc> owner)
         => Kind switch {
@@ -165,8 +163,6 @@ public sealed record ValueDialog<T>(Rhino.UI.LocalizeStringPair Title, ValueKind
         => Preview.Traverse(preview => HostEvent.Of(source.Changed).Within(_ => source.Read.Bind(held => held.Head.Traverse(preview).As()).Map(static _ => unit)))
             .As()
             .Map(static _ => unit);
-
-    // --- [FILES]
 
     private IO<Seq<FilePath>> Browsed(ValueKind<T>.File file, Option<RhinoDoc> owner)
         => (from kinds in IO.lift(() => file.Rules.Kinds.Traverse(static kind => kind.Extensions.Traverse(FileExtension.From).As()

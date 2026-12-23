@@ -4,11 +4,57 @@ using Rasm.Traversals;
 
 namespace Rasm.Skia.Editing;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class Store<T> : IDisposable where T : notnull {
+    private sealed record SourceState(Seq<T> Values, Option<HashSet<Key>> Selection);
 
-    // --- [STATE]
+    private sealed class Staged(Store<T> owner, SourceState source, Property<T> property, Edit<T> edit) : StagedEdit(property.Key, edit.Phase) {
+        internal Store<T> Owner { get; } = owner;
+        internal SourceState Source { get; } = source;
+        internal Property<T> Property { get; } = property;
+        internal Edit<T> Edit { get; } = edit;
+    }
+
+    private sealed record Draft(Property<T> Property, HashSet<Key> Fields, Seq<T> Shown, Seq<T> Stepped) {
+        internal Seq<Func<T, Fin<T>>> Steps { get; init; }
+        internal Option<Func<T, Fin<T>>> Preview { get; init; }
+
+        internal Fin<T> Accumulated(T value) => Steps.FoldM(value, static (held, change) => change(held)).As();
+
+        internal Draft Previewed(Edit<T> edit, Option<Seq<T>> moved)
+            => moved.Map(targets => this with { Preview = edit.Change, Shown = targets })
+                .IfNone(() => edit.Border.Bind(border => Moved(Stepped, border).ToOption()
+                    .Map(targets => this with { Preview = border, Shown = targets })).IfNone(this));
+
+        internal Fin<(Draft State, Option<Error> Refusal)> Rebased(Seq<T> targets)
+            => Moved(targets, Accumulated).Map(stepped => Preview.Map(change => Moved(stepped, change)).IfNone(() => stepped)
+                .Match(Succ: shown => (this with { Stepped = stepped, Shown = shown }, Option<Error>.None),
+                    Fail: error => (this with { Stepped = stepped, Shown = stepped, Preview = None }, Some(error))));
+    }
+
+    private sealed record Held(SourceState Source) {
+        internal bool Closed { get; init; }
+        internal Option<Draft> Draft { get; init; }
+        internal HashMap<Key, Error> Refused { get; init; }
+        internal HashSet<Key> Locked { get; init; }
+
+        internal Held Cleared(HashSet<Key> fields) => this with { Refused = Refused.RemoveRange(fields) };
+
+        internal Held WithLocks(HashSet<Key> locked) => Locked == locked ? this : this with { Locked = locked };
+
+        internal Held Rejected(HashSet<Key> fields, Error error)
+            => this with { Refused = fields.Fold(Refused, (all, key) => all.AddOrUpdate(key, error)) };
+
+        internal Held Updated(SourceState source, bool written = false)
+            => Source == source ? written ? this with { Source = source } : this
+                : Source.Selection != source.Selection ? this with { Source = source, Draft = None, Refused = [] }
+                : Draft.Match(
+                    Some: draft => draft.Rebased(source.Values).Match(
+                        Succ: next => next.Refusal.Fold(this with { Source = source, Draft = next.State }, (held, error) => held.Rejected(draft.Fields, error)),
+                        Fail: error => (this with { Source = source, Draft = None }).Rejected(draft.Fields, error)),
+                    None: () => this with { Source = source });
+    }
 
     private readonly StateSource<T> _source;
     private readonly QuantityFormat _format;
@@ -274,57 +320,6 @@ public sealed class Store<T> : IDisposable where T : notnull {
         => Fault.Unless(!Intersects(fields, locked), SkiaReason.Derived, subject);
 
     private static Fin<Seq<T>> Moved(Seq<T> targets, Func<T, Fin<T>> apply) => targets.TraverseM(apply).As().Map(static rows => rows.Strict());
-
-    // --- [MODELS]
-
-    private sealed record SourceState(Seq<T> Values, Option<HashSet<Key>> Selection);
-
-    private sealed class Staged(Store<T> owner, SourceState source, Property<T> property, Edit<T> edit) : StagedEdit(property.Key, edit.Phase) {
-        internal Store<T> Owner { get; } = owner;
-        internal SourceState Source { get; } = source;
-        internal Property<T> Property { get; } = property;
-        internal Edit<T> Edit { get; } = edit;
-    }
-
-    private sealed record Draft(Property<T> Property, HashSet<Key> Fields, Seq<T> Shown, Seq<T> Stepped) {
-        internal Seq<Func<T, Fin<T>>> Steps { get; init; }
-        internal Option<Func<T, Fin<T>>> Preview { get; init; }
-
-        internal Fin<T> Accumulated(T value) => Steps.FoldM(value, static (held, change) => change(held)).As();
-
-        internal Draft Previewed(Edit<T> edit, Option<Seq<T>> moved)
-            => moved.Map(targets => this with { Preview = edit.Change, Shown = targets })
-                .IfNone(() => edit.Border.Bind(border => Moved(Stepped, border).ToOption()
-                    .Map(targets => this with { Preview = border, Shown = targets })).IfNone(this));
-
-        internal Fin<(Draft State, Option<Error> Refusal)> Rebased(Seq<T> targets)
-            => Moved(targets, Accumulated).Map(stepped => Preview.Map(change => Moved(stepped, change)).IfNone(() => stepped)
-                .Match(Succ: shown => (this with { Stepped = stepped, Shown = shown }, Option<Error>.None),
-                    Fail: error => (this with { Stepped = stepped, Shown = stepped, Preview = None }, Some(error))));
-    }
-
-    private sealed record Held(SourceState Source) {
-        internal bool Closed { get; init; }
-        internal Option<Draft> Draft { get; init; }
-        internal HashMap<Key, Error> Refused { get; init; }
-        internal HashSet<Key> Locked { get; init; }
-
-        internal Held Cleared(HashSet<Key> fields) => this with { Refused = Refused.RemoveRange(fields) };
-
-        internal Held WithLocks(HashSet<Key> locked) => Locked == locked ? this : this with { Locked = locked };
-
-        internal Held Rejected(HashSet<Key> fields, Error error)
-            => this with { Refused = fields.Fold(Refused, (all, key) => all.AddOrUpdate(key, error)) };
-
-        internal Held Updated(SourceState source, bool written = false)
-            => Source == source ? written ? this with { Source = source } : this
-                : Source.Selection != source.Selection ? this with { Source = source, Draft = None, Refused = [] }
-                : Draft.Match(
-                    Some: draft => draft.Rebased(source.Values).Match(
-                        Succ: next => next.Refusal.Fold(this with { Source = source, Draft = next.State }, (held, error) => held.Rejected(draft.Fields, error)),
-                        Fail: error => (this with { Source = source, Draft = None }).Rejected(draft.Fields, error)),
-                    None: () => this with { Source = source });
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

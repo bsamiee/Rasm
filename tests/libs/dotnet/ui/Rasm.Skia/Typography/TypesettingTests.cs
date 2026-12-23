@@ -15,12 +15,9 @@ using Xunit;
 
 namespace Rasm.Skia.Tests.Typography;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class TypesettingTests(RasterFixture raster) {
-
-    // --- [SHAPING]
-
     [Fact]
     public async Task ConcurrentPasswordFieldsPaintOneBarForEachUserPerceivedCharacter() {
         Look mask = RasterFixture.Styled(ViewStyle.Unpainted with {
@@ -73,8 +70,6 @@ public sealed class TypesettingTests(RasterFixture raster) {
         Assert.False(expectedPixels.GetPixelSpan().SequenceEqual(undottedPixels.GetPixelSpan()));
     }
 
-    // --- [COMPOSITION]
-
     [Fact]
     public void CommittingARevisedCompositionReplacesOnlyTheMarkedTextOfABackwardSelection() {
         TextSelection original = new("🌙old!", 5, 2);
@@ -96,8 +91,6 @@ public sealed class TypesettingTests(RasterFixture raster) {
         Assert.Equal(Some(1), cleared.Caret);
         Assert.True(cleared.Marked.IsNone);
     }
-
-    // --- [SPANS]
 
     [Fact]
     public void CuttingAtUnsortedAndRepeatedOffsetsPreservesEveryCharactersStyle()

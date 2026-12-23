@@ -4,7 +4,7 @@ using MathNet.Numerics.Integration;
 
 namespace Rasm.Geometry.Sections;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct SectionSegment(Complex Start, Complex End) {
     public double HeightAt(double at) => double.Lerp(Start.Imaginary, End.Imaginary, (at - Start.Real) / (End.Real - Start.Real));

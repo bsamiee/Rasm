@@ -6,7 +6,7 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Toolbars;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MenuExtension {
     private const string Delimiter = "::";

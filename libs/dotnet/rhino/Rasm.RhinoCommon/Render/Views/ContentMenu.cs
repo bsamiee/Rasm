@@ -9,7 +9,7 @@ using Rhino.UI.Controls;
 
 namespace Rasm.RhinoCommon.Render.Views;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum EngineScope { Own, Every }
 

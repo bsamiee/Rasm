@@ -23,7 +23,7 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.UI.Styling;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record HostFont(Rhino.UI.Fonts.Style Style, Rhino.UI.Fonts.Size Size) {
     public IO<System.Drawing.Font> Read => IO.lift(() => Rhino.UI.Fonts.GetUiFont(Style, Size)).OnMainThread;

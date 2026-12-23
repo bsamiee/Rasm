@@ -11,7 +11,13 @@ using Rasm.Traversals;
 
 namespace Darkroom.Queue.Runs;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class QueueStore {
+    private sealed record StoreRevision((long Length, DateTime Created, DateTime Written) Database, (long Length, DateTime Created, DateTime Written) Journal);
+
+    private sealed record CatalogRead(StoreRevision Revision, Instant Checked, Option<Instant> Updated, Seq<WorkItem<QueueJob, QueueProgress>> Items);
+
     internal const string Name = "renders";
 
     private static readonly Ref<Option<Store>> s_store = Ref(Option<Store>.None);
@@ -19,6 +25,10 @@ internal static class QueueStore {
     private static readonly Atom<long> s_changes = Atom(0L);
 
     internal static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_changes).Signal();
+
+    private static readonly Atom<Option<CatalogRead>> s_catalog = Atom(Option<CatalogRead>.None);
+    private static readonly SemaphoreSlim s_catalogGate = new(1);
+    private static readonly Channel<Unit> s_catalogChanged = Channel.CreateBounded<Unit>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
 
     internal static IO<Unit> Signal => s_changes.SwapIO(static revision => revision + 1).Map(unit);
 
@@ -29,14 +39,6 @@ internal static class QueueStore {
             cached.Exists(static held => held.Items.Exists(static item => item.Status is WorkStatus.Leased or WorkStatus.Ready))
                 ? DarkroomSettings.Stored.Read.Bind(static settings => IO.yieldFor(settings.Queue.Heartbeat.Interval.ToTimeSpan())) >> Signal
                 : IO.liftVAsync(static env => s_catalogChanged.Reader.ReadAsync(env.Token))).Repeat()).Map(unit);
-
-    private sealed record StoreRevision((long Length, DateTime Created, DateTime Written) Database, (long Length, DateTime Created, DateTime Written) Journal);
-
-    private sealed record CatalogRead(StoreRevision Revision, Instant Checked, Option<Instant> Updated, Seq<WorkItem<QueueJob, QueueProgress>> Items);
-
-    private static readonly Atom<Option<CatalogRead>> s_catalog = Atom(Option<CatalogRead>.None);
-    private static readonly SemaphoreSlim s_catalogGate = new(1);
-    private static readonly Channel<Unit> s_catalogChanged = Channel.CreateBounded<Unit>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
 
     internal static Operation<Seq<WorkItem<QueueJob, QueueProgress>>> Items(WorkFilter? filter = null) => Work.Inspect(Name, QueueJob.Codec, QueueProgress.Codec, Optional(filter));
 

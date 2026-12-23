@@ -20,6 +20,8 @@ using System.Numerics;
 
 namespace Darkroom.Interface.Grading;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectReader<Seq<Group<Effect>>> {
     private static readonly Notation.Number s_stops = CoverageControls.Stops with { Decimals = 2 };
 

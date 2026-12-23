@@ -8,6 +8,8 @@ using Rhino;
 
 namespace Darkroom.Interface.Picture;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal closed record FrameRatio {
     internal sealed record Whole : FrameRatio;
     internal sealed record Crop : FrameRatio;

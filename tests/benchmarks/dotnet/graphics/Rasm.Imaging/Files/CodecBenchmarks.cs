@@ -8,7 +8,25 @@ using Rasm.Testing;
 
 namespace Rasm.Imaging.Benchmarks.Files;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+internal static class EncodedStreams {
+    internal static FileMetadata Metadata { get; } = new(nameof(ImageFile), DateTimeOffset.UnixEpoch, 72d, default);
+
+    internal static RecyclableMemoryStreamManager Streams { get; } = new();
+
+    extension(RecyclableMemoryStream stream) {
+        internal long Rewritten(Func<Stream, IO<Unit>> write) {
+            stream.SetLength(0L);
+            write(stream).Run();
+            return stream.Length;
+        }
+
+        internal ulong Digest(string label) => DigestValidator.RequireNonZeroDigest(label, DigestValidator.HashSequence(stream.GetReadOnlySequence()));
+    }
+}
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Files", CpuCounterDiagnoser.ProcessCounters)]
 public abstract class CodecBenchmarks<TImage, TResult> : IDisposable where TImage : ImageFile where TResult : class {
@@ -85,22 +103,4 @@ public abstract class CodecBenchmarks<TImage, TResult> : IDisposable where TImag
                         _ when depth == OutputDepth.Float16 => pair.Actual == (float)(Half)pair.Sample,
                         _ => pair.Actual == pair.Sample,
                     }));
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal static class EncodedStreams {
-    internal static FileMetadata Metadata { get; } = new(nameof(ImageFile), DateTimeOffset.UnixEpoch, 72d, default);
-
-    internal static RecyclableMemoryStreamManager Streams { get; } = new();
-
-    extension(RecyclableMemoryStream stream) {
-        internal long Rewritten(Func<Stream, IO<Unit>> write) {
-            stream.SetLength(0L);
-            write(stream).Run();
-            return stream.Length;
-        }
-
-        internal ulong Digest(string label) => DigestValidator.RequireNonZeroDigest(label, DigestValidator.HashSequence(stream.GetReadOnlySequence()));
-    }
 }

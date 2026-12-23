@@ -10,12 +10,10 @@ using Rasm.RhinoCommon.Documents;
 
 namespace Rasm.Grasshopper.Components;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefinition(Id) {
     private readonly PortSet? _declared;
-
-    public ComponentDefinition(Guid id, PortSet declaration) : this(id, declaration.Solve) => _declared = declaration;
 
     public Func<PortSet, PortSet> Ports { get; init; } = static ports => ports;
     public ThreadingState Threading { get; init; } = ThreadingState.MultiThreaded;
@@ -27,11 +25,13 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
 
     private Option<Side> Expansion { get; init; }
 
+    private static readonly ConditionalWeakTable<ComponentDefinition, Lazy<Fin<PortSet>>> s_layouts = [];
+
+    public ComponentDefinition(Guid id, PortSet declaration) : this(id, declaration.Solve) => _declared = declaration;
+
     public static ComponentDefinition Construct<T>(Guid id) where T : notnull => new(id, static (T value) => Garden.Pear(value)) { Expansion = Side.Input };
 
     public static ComponentDefinition Deconstruct<T>(Guid id) where T : notnull => new(id, static (Pear<T> value) => value.Item) { Expansion = Side.Output };
-
-    private static readonly ConditionalWeakTable<ComponentDefinition, Lazy<Fin<PortSet>>> s_layouts = [];
 
     public Fin<PortSet> Layout
         => s_layouts.GetValue(this, static definition => new(() =>

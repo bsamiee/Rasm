@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Interop;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class IgnoredArgumentTests : CodeFixVerifier<IgnoredArgumentRule, RhinoCodeFix, CSharpCodeFixTest<IgnoredArgumentRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task ConcurrentSplitsNeedSeparateStorageForTheirCutEnds()

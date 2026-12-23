@@ -9,7 +9,7 @@ using SkiaSharp;
 
 namespace Rasm.Eto.Accessibility;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SupportedOSPlatform("windows")]
 internal sealed class WpfTextRange(WpfElementPeer owner, int start, int end,

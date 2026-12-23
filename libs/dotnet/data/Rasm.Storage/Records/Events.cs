@@ -5,7 +5,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Storage.Records;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [AdHocUnion<Guid, string>(SkipCSharpUnion = true, DefaultStringComparison = StringComparison.Ordinal)]
 [ValidationError<Fault<StorageReason>>]

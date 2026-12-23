@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Deformation;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class DeformedTests(Fixtures fixtures) {
 
@@ -16,8 +16,6 @@ public sealed class DeformedTests(Fixtures fixtures) {
         using PolylineCurve corner = new([Point3d.Origin, new(3, 0, 0), new(3, 2, 0)]);
         _ = await Expect.FailReasonAsync(new Smoothing(RhinoMath.UnsetValue).Curves.Run(corner), RhinoReason.OutOfRange);
     }
-
-    // --- [CALLBACKS]
 
     [Fact]
     public async Task ConcurrentUsesOfOneMorphKeepTheCallbackFailureWithItsOwnCurve() {
@@ -41,8 +39,6 @@ public sealed class DeformedTests(Fixtures fixtures) {
             RhinoHost.PointsClose(expected, shifted.PointAt(parameter), ModelGrid.Model.Absolute);
         });
     }
-
-    // --- [DOCUMENT_OBJECTS]
 
     [Fact]
     public async Task AnInPlaceMorphCannotOverwriteANewerObjectThatKeptTheSameId() {
@@ -99,8 +95,6 @@ public sealed class DeformedTests(Fixtures fixtures) {
         RhinoHost.PointsClose(source.From, start, ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(source.To + shift, end, ModelGrid.Model.Absolute);
     }
-
-    // --- [REFLECTIONS]
 
     [Fact]
     public Task ReflectingABrepOrMeshPreservesItsOutwardBoundary()

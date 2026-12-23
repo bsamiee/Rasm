@@ -22,6 +22,8 @@ using Rhino;
 
 namespace Rasm.Grasshopper.Styling;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record GrasshopperTheme(string Name) {
     private static readonly ConditionalWeakTable<Canvas, Preference<(Skin? Lit, Skin? Dim)>> s_canvas = [];
     private static readonly ConditionalWeakTable<Document, Preference<Option<Guises>>> s_document = [];
@@ -49,7 +51,27 @@ public sealed record GrasshopperTheme(string Name) {
 
     public static Preference<string> Selection { get; } = GrasshopperPreferences.Setting(Settings.CanvasSkin);
 
+    internal static HostEvent<Unit> AppearanceChanged { get; } = new(nameof(AppearanceChanged),
+        deliver => IO.lift(static () => ignore(CurrentCanvasSkin())) >> (
+            Signal(static handler => SkinServer.CurrentChanged += handler, static handler => SkinServer.CurrentChanged -= handler)
+            + Signal(static handler => Layout.LayoutConstantsChanged += handler, static handler => Layout.LayoutConstantsChanged -= handler)
+            + Signal(static handler => Settings.CanvasDarkModeChanged += handler, static handler => Settings.CanvasDarkModeChanged -= handler)
+            + Signal(static handler => Settings.SandBoxChanged += handler, static handler => Settings.SandBoxChanged -= handler)
+            + Monoid.combine(Seq<Settings.Setting>(Settings.Animations, Settings.TypefaceSans, Settings.TypefaceSerif, Settings.TypefaceMono, Settings.TypefaceScript)
+                .Map(static setting => HostEvent.Of<EventArgs>(handler => setting.Changed += handler, handler => setting.Changed -= handler).Signal())))
+            .Subscribe(deliver));
+
+    public static HostEvent<Skin> Changed { get; } = new(nameof(CurrentSkin),
+        deliver => AppearanceChanged.Subscribe(_ => deliver(CurrentCanvasSkin())) >> IO.lift(() => deliver(CurrentCanvasSkin())));
+
     public static IO<Seq<GrasshopperTheme>> Listed => s_listed.ValueIO;
+
+    private static Skin CurrentCanvasSkin() => Settings.CanvasDarkMode ? SkinServer.Dim : SkinServer.Lit;
+
+    private static HostEvent<Unit> Signal(Action<EventHandler> add, Action<EventHandler> remove)
+        => HostEvent.Of<EventHandler, EventArgs>(add, remove, static react => (_, args) => react(args)).Signal();
+
+    // --- [DEFINITION]
 
     public static Fin<GrasshopperTheme> Parse(string name, string text)
         => SkinEdit.Parse(text).Bind(basis => Validated(new(name) { Basis = Some(basis) }));
@@ -67,6 +89,8 @@ public sealed record GrasshopperTheme(string Name) {
             from theme in Validated(new(name) { Basis = Some(loaded.Skin) })
             select theme).OnMainThread;
 
+    private static Fin<GrasshopperTheme> Validated(GrasshopperTheme theme) => theme.Skins.Map(_ => theme);
+
     public Fin<SkinDefinition> Definition
         => Named(() => Basis.IfNone(static () => SkinDefinition.Default).Duplicate())
             .Bind(basis => Layers.FoldM(basis, (skin, layer) => Named(() => layer(skin).Strict()).Bind(edits => SkinEdit.Apply(skin, edits))).As());
@@ -79,6 +103,10 @@ public sealed record GrasshopperTheme(string Name) {
 
     public Fin<Skin> Compile(PropertyId mode) => Definition.Bind(definition => Rendered(definition, mode));
 
+    private Fin<T> Named<T>(Func<T> action) => Try.lift(action).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, Name, inner: error));
+
+    private Fin<Skin> Rendered(SkinDefinition host, PropertyId mode) => Try.lift(() => host.ToSkin(mode)).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, (Name, mode), inner: error));
+
     public GrasshopperTheme Compose(GrasshopperTheme overlay)
         => new(overlay.Name) {
             Basis = overlay.Basis || Basis,
@@ -89,6 +117,8 @@ public sealed record GrasshopperTheme(string Name) {
             Tabs = Tabs + overlay.Tabs,
             Overrides = Overrides + overlay.Overrides,
         };
+
+    // --- [SCOPES]
 
     public IO<Unit> Scoped(Canvas canvas)
         => (from skins in IO.lift(() => Skins)
@@ -105,6 +135,17 @@ public sealed record GrasshopperTheme(string Name) {
 
     public IO<Unit> ScopedPreview(Document document)
         => Preview.Traverse(style => HeldPreview(document, style)).As().Map(unit).OnMainThread;
+
+    private static IO<Unit> HeldPreview(Document document, Func<Guises, Guises> style) {
+        Preference<Option<Guises>> preference = s_document.GetValue(document, static target => Preference.Of(IO.lift(() => Optional(target.Display.Guises)),
+            chosen => IO.lift(() => {
+                target.Display.Guises = chosen.ValueUnsafe();
+                target.Display.UpdateDisplay();
+            })));
+        return preference.Read.Bind(prior => preference.Held(Some(style(prior.IfNone(() => Defaults.UserDefault)))));
+    }
+
+    // --- [INSTALLATION]
 
     public IO<Unit> Install
         => (from valid in IO.lift(() => Fault.Unless(SkinServer.IsValidName(Name), RhinoReason.Invalid, Name))
@@ -129,36 +170,6 @@ public sealed record GrasshopperTheme(string Name) {
                 : Release(theme => ReferenceEquals(theme, this) || StringComparer.OrdinalIgnoreCase.Equals(theme.Name, Name))
                     >> WhileCurrent(Selection.Write(Settings.CanvasSkin.Default))).OnMainThread,
             Some(s_skinSelectionChanged));
-
-    internal static HostEvent<Unit> AppearanceChanged { get; } = new(nameof(AppearanceChanged),
-        deliver => IO.lift(static () => ignore(CurrentCanvasSkin())) >> (
-            Signal(static handler => SkinServer.CurrentChanged += handler, static handler => SkinServer.CurrentChanged -= handler)
-            + Signal(static handler => Layout.LayoutConstantsChanged += handler, static handler => Layout.LayoutConstantsChanged -= handler)
-            + Signal(static handler => Settings.CanvasDarkModeChanged += handler, static handler => Settings.CanvasDarkModeChanged -= handler)
-            + Signal(static handler => Settings.SandBoxChanged += handler, static handler => Settings.SandBoxChanged -= handler)
-            + Monoid.combine(Seq<Settings.Setting>(Settings.Animations, Settings.TypefaceSans, Settings.TypefaceSerif, Settings.TypefaceMono, Settings.TypefaceScript)
-                .Map(static setting => HostEvent.Of<EventArgs>(handler => setting.Changed += handler, handler => setting.Changed -= handler).Signal())))
-            .Subscribe(deliver));
-
-    public static HostEvent<Skin> Changed { get; } = new(nameof(CurrentSkin),
-        deliver => AppearanceChanged.Subscribe(_ => deliver(CurrentCanvasSkin())) >> IO.lift(() => deliver(CurrentCanvasSkin())));
-
-    private static Fin<GrasshopperTheme> Validated(GrasshopperTheme theme) => theme.Skins.Map(_ => theme);
-
-    private static Skin CurrentCanvasSkin() => Settings.CanvasDarkMode ? SkinServer.Dim : SkinServer.Lit;
-
-    private Fin<T> Named<T>(Func<T> action) => Try.lift(action).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, Name, inner: error));
-
-    private Fin<Skin> Rendered(SkinDefinition host, PropertyId mode) => Try.lift(() => host.ToSkin(mode)).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, (Name, mode), inner: error));
-
-    private static IO<Unit> HeldPreview(Document document, Func<Guises, Guises> style) {
-        Preference<Option<Guises>> preference = s_document.GetValue(document, static target => Preference.Of(IO.lift(() => Optional(target.Display.Guises)),
-            chosen => IO.lift(() => {
-                target.Display.Guises = chosen.ValueUnsafe();
-                target.Display.UpdateDisplay();
-            })));
-        return preference.Read.Bind(prior => preference.Held(Some(style(prior.IfNone(() => Defaults.UserDefault)))));
-    }
 
     private IO<Unit> Installed(SkinDefinition definition, Skin lit)
         => from plugIn in IO.lift(static () => Session.PlugIn)
@@ -261,7 +272,4 @@ public sealed record GrasshopperTheme(string Name) {
     private static IO<Unit> Release(Func<GrasshopperTheme, bool> match)
         => s_applied.Exchange(held => held.Exists(value => match(value.Theme)) ? None : held)
             .Bind(held => held.Filter(value => match(value.Theme)).Match(static value => value.Restore, static () => unitIO)).OnMainThread;
-
-    private static HostEvent<Unit> Signal(Action<EventHandler> add, Action<EventHandler> remove)
-        => HostEvent.Of<EventHandler, EventArgs>(add, remove, static react => (_, args) => react(args)).Signal();
 }

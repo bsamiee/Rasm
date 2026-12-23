@@ -6,15 +6,12 @@ using CommunityToolkit.HighPerformance.Buffers;
 
 namespace Rasm.Imaging.Pixels;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class ImageBuffer : IDisposable {
     private static readonly Atom<ulong> s_revision = Atom(0ul);
     private readonly Lock _gate = new();
     private MemoryOwner<byte>? _owner;
-
-    private ImageBuffer(MemoryOwner<byte> owner, Point origin, PixelExtent size, PixelExtent extent, PixelFormat format, int byteStride)
-        => (_owner, Origin, Size, Extent, Format, ByteStride) = (owner, origin, size, extent, format, byteStride);
 
     public Point Origin { get; }
     public PixelExtent Size { get; }
@@ -22,6 +19,10 @@ public sealed class ImageBuffer : IDisposable {
     public PixelFormat Format { get; }
     public int ByteStride { get; }
     public ulong Revision { get; } = NextRevision();
+
+    private ImageBuffer(MemoryOwner<byte> owner, Point origin, PixelExtent size, PixelExtent extent, PixelFormat format, int byteStride)
+        => (_owner, Origin, Size, Extent, Format, ByteStride) = (owner, origin, size, extent, format, byteStride);
+
     public Rectangle Window => new(Origin, new Size(Size.Width, Size.Height));
     public int ByteLength => checked(ByteStride * Size.Height);
     public bool IsTightlyPacked => ByteStride == RowWidth;
@@ -107,11 +108,6 @@ public sealed class ImageBuffer : IDisposable {
         }
     }
 
-    public void Dispose() {
-        lock (_gate)
-            Interlocked.Exchange(ref _owner, value: null)?.Dispose();
-    }
-
     private ImageBuffer CopyFrom(ReadOnlySpan2D<byte> rows) {
         rows.CopyTo(Rows);
         return this;
@@ -131,5 +127,10 @@ public sealed class ImageBuffer : IDisposable {
         return elementSize == Format.BytesPerPixel && ByteStride % elementSize is 0
             ? (ByteStride - RowWidth) / elementSize
             : throw new InvalidOperationException("Span2D element size must match BytesPerPixel and divide ByteStride.");
+    }
+
+    public void Dispose() {
+        lock (_gate)
+            Interlocked.Exchange(ref _owner, value: null)?.Dispose();
     }
 }

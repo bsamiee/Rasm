@@ -3,6 +3,8 @@ using Microsoft.CodeAnalysis;
 
 namespace Taraz.CSharp.Semantics;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal readonly record struct TypeComponent(ITypeSymbol Type, ISymbol? Symbol = null) {
     private INamedTypeSymbol? Owner { get; init; }
 

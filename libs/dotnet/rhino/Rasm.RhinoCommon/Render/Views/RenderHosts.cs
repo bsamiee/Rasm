@@ -14,73 +14,16 @@ using Rhino.UI.Controls.DataSource;
 
 namespace Rasm.RhinoCommon.Render.Views;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-internal sealed record ProviderId<T>(Guid Id) where T : class;
+// --- [VALUES] --------------------------------------------------------------------------
 
 internal static class Provider {
     public static readonly ProviderId<RhinoSettings> RhinoSettings = new(ProviderIds.RhinoSettings);
     public static readonly ProviderId<IDisposable> PostEffects = new(ProviderIds.RdkRenderingPostEffects);
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-public static class RenderHosts {
-
-    extension(EngineScope scope) {
-        internal bool AlwaysShow => scope is EngineScope.Every;
-
-        internal unsafe IO<Guid> EngineId => scope switch {
-            EngineScope.Own => IO.lift(static () => Session.Product),
-            EngineScope.Every => IO.lift(static () => Native.Value<Guid>(EngineScope.Every, HostNative.rhino_universal_render_engine_read)),
-        };
-    }
-
-    // --- [FINDS]
-
-    public static IO<Option<T>> Find<T>(Guid session) where T : class
-        => IO.lift(() => Session.PlugIn.Map(plugIn =>
-                Optional(RenderTabs.FromRenderSessionId(plugIn, typeof(T), session) as T)
-                || Optional(RenderPanels.FromRenderSessionId(plugIn, typeof(T), session)).Bind(static instance => Optional(PanelObject(instance) as T))))
-            .OnMainThread;
-
-    // --- [ACCESSORS]
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
-    [return: UnsafeAccessorType("Rhino.Render.RenderPanelData, RhinoCommon")]
-    internal static extern object? FindExistingPanelData(RenderPanels? owner, Guid pluginId, Guid tabId);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    internal static extern Guid SidePaneUiIdFromPanelObject([UnsafeAccessorType("Rhino.Render.RenderPanelInstances, RhinoCommon")] object instances, object panelObject);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_PanelObject")]
-    private static extern object PanelObject([UnsafeAccessorType("Rhino.UI.PanelInstance, RhinoCommon")] object instance);
-}
-
-internal static class SectionModels {
-
-    // --- [DATA]
-
-    public static IO<TResult> Read<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> read) where T : class
-        => With(section, provider, read, write: false);
-
-    public static IO<TResult> Write<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> edit) where T : class
-        => With(section, provider, edit, write: true);
-
-    private static IO<TResult> With<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> useData, bool write) where T : class
-        => (from model in Calls.Of(() => section.ViewModel)
-            from data in IO.lift(() => Conversions.Required(model.GetData(provider.Id, write, bAutoChangeBracket: true), subject: provider.Id))
-            from discard in when(write, Scopes.Released(() => model.Discard(provider.Id))).As()
-            from typed in IO.lift(() => Conversions.Cast<T>(data, provider.Id))
-            from result in useData(typed)
-            from committed in when(write, IO.lift(() => model.Commit(provider.Id))).As()
-            select result).BracketFail().OnMainThread;
-
-    public static HostEvent<Guid> DataChanged(EtoCollapsibleSection section)
-        => HostEvent.Of<Rhino.UI.Controls.DataSource.EventArgs>(h => section.DataChanged += h, h => section.DataChanged -= h).Choose(static args => Some(args.DataType));
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+internal sealed record ProviderId<T>(Guid Id) where T : class;
 
 public abstract class RenderPanel<TSelf, TView> : HostedPanel<TSelf, TView> where TSelf : RenderPanel<TSelf, TView>, IDefined<TView> where TView : HostView {
     private protected RenderPanel(RhinoDoc document, Func<object, Fin<Option<Guid>>> session) : base(document, Styled)
@@ -113,9 +56,6 @@ public abstract class DefinedPane<TSelf>(RhinoDoc document) : RenderPanel<TSelf,
     where TSelf : DefinedPane<TSelf>, IDefined<HostView.Pane>;
 
 internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsibleSection {
-
-    // --- [STATE]
-
     private readonly HostView.ContentSection _view;
     private readonly HostedSection _hosted;
 
@@ -149,10 +89,59 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
 
     private bool Excluded => base.Hidden || !Session.Run(Selected).Exists(_view.Scope.Covers);
 
-    // --- [RELEASE]
+    // --- [CLEANUP]
 
     protected override void Dispose(bool disposing) {
         Conversions.Present(disposing, _hosted).Iter(static held => held.Dispose());
         base.Dispose(disposing);
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class RenderHosts {
+    extension(EngineScope scope) {
+        internal bool AlwaysShow => scope is EngineScope.Every;
+
+        internal unsafe IO<Guid> EngineId => scope switch {
+            EngineScope.Own => IO.lift(static () => Session.Product),
+            EngineScope.Every => IO.lift(static () => Native.Value<Guid>(EngineScope.Every, HostNative.rhino_universal_render_engine_read)),
+        };
+    }
+
+    public static IO<Option<T>> Find<T>(Guid session) where T : class
+        => IO.lift(() => Session.PlugIn.Map(plugIn =>
+                Optional(RenderTabs.FromRenderSessionId(plugIn, typeof(T), session) as T)
+                || Optional(RenderPanels.FromRenderSessionId(plugIn, typeof(T), session)).Bind(static instance => Optional(PanelObject(instance) as T))))
+            .OnMainThread;
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
+    [return: UnsafeAccessorType("Rhino.Render.RenderPanelData, RhinoCommon")]
+    internal static extern object? FindExistingPanelData(RenderPanels? owner, Guid pluginId, Guid tabId);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method)]
+    internal static extern Guid SidePaneUiIdFromPanelObject([UnsafeAccessorType("Rhino.Render.RenderPanelInstances, RhinoCommon")] object instances, object panelObject);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_PanelObject")]
+    private static extern object PanelObject([UnsafeAccessorType("Rhino.UI.PanelInstance, RhinoCommon")] object instance);
+}
+
+internal static class SectionModels {
+    public static IO<TResult> Read<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> read) where T : class
+        => With(section, provider, read, write: false);
+
+    public static IO<TResult> Write<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> edit) where T : class
+        => With(section, provider, edit, write: true);
+
+    private static IO<TResult> With<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> useData, bool write) where T : class
+        => (from model in Calls.Of(() => section.ViewModel)
+            from data in IO.lift(() => Conversions.Required(model.GetData(provider.Id, write, bAutoChangeBracket: true), subject: provider.Id))
+            from discard in when(write, Scopes.Released(() => model.Discard(provider.Id))).As()
+            from typed in IO.lift(() => Conversions.Cast<T>(data, provider.Id))
+            from result in useData(typed)
+            from committed in when(write, IO.lift(() => model.Commit(provider.Id))).As()
+            select result).BracketFail().OnMainThread;
+
+    public static HostEvent<Guid> DataChanged(EtoCollapsibleSection section)
+        => HostEvent.Of<Rhino.UI.Controls.DataSource.EventArgs>(h => section.DataChanged += h, h => section.DataChanged -= h).Choose(static args => Some(args.DataType));
 }

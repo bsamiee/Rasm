@@ -18,24 +18,11 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests.Effects;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class EffectChainTests(Fixtures fixtures) {
-    [Fact]
-    public void ReplacingAGradeWithANonMixingStageCannotSilentlyDropItsMask() {
-        Effect grade = EffectSamples.Entry(new SceneExposure(2f)) with { Where = Coverage.Center };
-        EffectChain chain = EffectChain.Validated([grade]).ThrowIfFail();
-        Effect denoise = EffectSamples.Entry(Denoise.Default).Replacing(grade);
 
-        Assert.Equal(denoise.Kind.Id, Expect.FailedReason(chain.Applied(new EffectEdit.Replace(denoise)), ImagingReason.Unsupported).Subject);
-    }
-
-    [Fact]
-    public void ReplacingAScreenedGradeWithANonMixingStageCannotSilentlyDropItsBlend() {
-        Effect grade = EffectSamples.Entry(new SceneExposure(2f)) with { Blend = BlendingMode.Screen };
-        EffectChain chain = EffectChain.Validated([grade]).ThrowIfFail();
-        Effect denoise = EffectSamples.Entry(Denoise.Default).Replacing(grade);
-
-        Assert.Equal(denoise.Kind.Id, Expect.FailedReason(chain.Applied(new EffectEdit.Replace(denoise)), ImagingReason.Unsupported).Subject);
-    }
+    // --- [READING]
 
     [Fact]
     public void AStackWithNonObjectRowsCanBeRepairedWithoutLosingTheSurroundingGrades() {
@@ -122,6 +109,101 @@ public sealed class EffectChainTests(Fixtures fixtures) {
 
         Assert.True(JsonElement.DeepEquals(rows[1], saved[1]));
         Assert.Equal(-1d, reopened.Graph(new PixelPass.Frame(), EffectSamples.Context(), EffectFiles.Create()).Run().Context.Exposure, 10);
+    }
+
+    [Fact]
+    public void ACatalogWhoseInitialStackCouldNotBeReopenedIsRefused()
+        => _ = Expect.FailedReason(EffectCatalog.Validated(EffectKind.Of<SceneExposure>(Guid.Empty, EffectStage.SceneLight, EffectFamily.Grading) with { Initial = true }),
+            ImagingReason.Missing);
+
+    [Fact]
+    public void ChangingAnInstalledKindsDefaultsAffectsOnlyOmittedSettings() {
+        EffectKind<SceneExposure> kind = EffectKind.Of<SceneExposure>(Guid.NewGuid(), EffectStage.SceneLight, EffectFamily.Grading) with {
+            State = new SceneExposure(1f),
+        };
+        Effect<SceneExposure> omitted = EffectSamples.Entry(kind);
+        Effect<SceneExposure> reset = EffectSamples.Entry(kind, new SceneExposure(0f));
+        EffectCatalog updated = EffectCatalog.Validated(kind with { State = new SceneExposure(3f) }).ThrowIfFail();
+        JsonElement rows = JsonSerializer.SerializeToElement(new object[] {
+            new { omitted.Id, Kind = omitted.Kind.Id, State = new { } },
+            new { reset.Id, Kind = reset.Kind.Id, reset.State },
+        });
+
+        EffectChain loaded = Assert.IsType<EffectChain>(rows.Deserialize(updated.Info));
+
+        Assert.Empty(loaded.Unread);
+        Assert.Equal<(Guid Id, float Stops)>([(omitted.Id, 3f), (reset.Id, 0f)],
+            loaded.Effects.Select(static effect => (effect.Id, Assert.IsType<Effect<SceneExposure>>(effect).State.Stops)));
+        Assert.Equal(3d, loaded.Graph(new PixelPass.Frame(), EffectSamples.Context(), EffectFiles.Create()).Run().Context.Exposure);
+    }
+
+    [Fact]
+    public void AnUnnamedEffectAndItsNamedPresetFillOmittedSettingsFromTheirOwnDefaults() {
+        Guid noiseKind = new(0x77743df8, 0x86ad, 0x48bc, 0xb6, 0x0a, 0xa0, 0x8a, 0x5d, 0xc5, 0x18, 0x18);
+        Guid fireKind = new(0x36ac0f92, 0xc557, 0x4d37, 0xa7, 0x28, 0xcb, 0x22, 0x49, 0x51, 0x0e, 0xfe);
+        Effect<NoiseTexture> noise = EffectSamples.Entry<NoiseTexture>();
+        Effect<NoiseTexture> fire = EffectSamples.Entry<NoiseTexture>(stage: EffectStage.SceneLight, preset: nameof(NoiseTexture.Fire));
+        JsonElement rows = JsonSerializer.SerializeToElement(new object[] {
+            new { noise.Id, Kind = noiseKind, State = new { Seed = 17 } },
+            new { fire.Id, Kind = fireKind, State = new { Seed = 29, Noise = new { DriftY = 0f } } },
+        });
+
+        EffectChain loaded = Assert.IsType<EffectChain>(rows.Deserialize(EffectCatalog.Standard.Info));
+
+        Assert.Empty(loaded.Unread);
+        Assert.Equal((noiseKind, fireKind), (noise.Kind.Id, fire.Kind.Id));
+        Assert.True(fire.State.Flame.IsSome);
+        Assert.Collection(loaded.Effects,
+            entry => {
+                NoiseTexture state = Assert.IsType<Effect<NoiseTexture>>(entry).State;
+                Assert.Equal((noise.Id, 17, false), (entry.Id, state.Seed, state.Flame.IsSome));
+            },
+            entry => {
+                NoiseTexture state = Assert.IsType<Effect<NoiseTexture>>(entry).State;
+                Assert.Equal((fire.Id, 29, NoiseTexture.Fire.Flame, 0f, NoiseTexture.Fire.Noise.ScaleX),
+                    (entry.Id, state.Seed, state.Flame, state.Noise.DriftY, state.Noise.ScaleX));
+            });
+    }
+
+    [Fact]
+    public void ABloomReopensWithItsOriginalThresholdAndLight() {
+        Unicolour picked = new(new Configuration(RgbConfiguration.DisplayP3), ColourSpace.Rgb, 1d, 0d, 0d);
+        Bloom bloom = Bloom.Default with { Threshold = Some(0.75f), Tint = picked };
+        string saved = JsonSerializer.Serialize(EffectChain.Validated([EffectSamples.Entry(bloom)]).ThrowIfFail(), EffectCatalog.Standard.Info);
+        EffectChain reopened = Assert.IsType<EffectChain>(JsonSerializer.Deserialize(saved, EffectCatalog.Standard.Info));
+
+        Bloom actual = Assert.IsType<Effect<Bloom>>(Assert.Single(reopened.Effects)).State;
+        Assert.Equal(bloom.Threshold, actual.Threshold);
+        Assert.Equal(picked.Xyz.Triplet.ToArray(), actual.Tint.Xyz.Triplet.ToArray(),
+            static (expected, actual) => double.Abs(expected - actual) < 1e-9d);
+    }
+
+    // --- [EDITING]
+
+    [Fact]
+    public void ReplacingAGradeWithANonMixingStageCannotSilentlyDropItsMask() {
+        Effect grade = EffectSamples.Entry(new SceneExposure(2f)) with { Where = Coverage.Center };
+        EffectChain chain = EffectChain.Validated([grade]).ThrowIfFail();
+        Effect denoise = EffectSamples.Entry(Denoise.Default).Replacing(grade);
+
+        Assert.Equal(denoise.Kind.Id, Expect.FailedReason(chain.Applied(new EffectEdit.Replace(denoise)), ImagingReason.Unsupported).Subject);
+    }
+
+    [Fact]
+    public void ReplacingAScreenedGradeWithANonMixingStageCannotSilentlyDropItsBlend() {
+        Effect grade = EffectSamples.Entry(new SceneExposure(2f)) with { Blend = BlendingMode.Screen };
+        EffectChain chain = EffectChain.Validated([grade]).ThrowIfFail();
+        Effect denoise = EffectSamples.Entry(Denoise.Default).Replacing(grade);
+
+        Assert.Equal(denoise.Kind.Id, Expect.FailedReason(chain.Applied(new EffectEdit.Replace(denoise)), ImagingReason.Unsupported).Subject);
+    }
+
+    [Fact]
+    public void ReplacingAnEffectsKindMovesItToThatKindsStage() {
+        Effect<SceneExposure> scene = EffectSamples.Entry(new SceneExposure(1f));
+        EffectKind<SceneExposure> display = EffectKind.Of<SceneExposure>(Guid.NewGuid(), EffectStage.Display, EffectFamily.Grading);
+
+        Assert.Equal(EffectStage.Display, (scene with { Of = display }).Kind.Stage);
     }
 
     [Fact]
@@ -218,6 +300,8 @@ public sealed class EffectChainTests(Fixtures fixtures) {
             new EffectEdit.Insert(first), new EffectEdit.Insert(second)), ImagingReason.Repeated).Subject));
     }
 
+    // --- [RESOLUTION]
+
     [Fact]
     public void CuttingBeforeFormationDropsLaterInputsAndKeepsEachNestedOwnerOnce() {
         Guid objectId = Guid.NewGuid();
@@ -267,55 +351,6 @@ public sealed class EffectChainTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public void ChangingAnInstalledKindsDefaultsAffectsOnlyOmittedSettings() {
-        EffectKind<SceneExposure> kind = EffectKind.Of<SceneExposure>(Guid.NewGuid(), EffectStage.SceneLight, EffectFamily.Grading) with {
-            State = new SceneExposure(1f),
-        };
-        Effect<SceneExposure> omitted = EffectSamples.Entry(kind);
-        Effect<SceneExposure> reset = EffectSamples.Entry(kind, new SceneExposure(0f));
-        EffectCatalog updated = EffectCatalog.Validated(kind with { State = new SceneExposure(3f) }).ThrowIfFail();
-        JsonElement rows = JsonSerializer.SerializeToElement(new object[] {
-            new { omitted.Id, Kind = omitted.Kind.Id, State = new { } },
-            new { reset.Id, Kind = reset.Kind.Id, reset.State },
-        });
-
-        EffectChain loaded = Assert.IsType<EffectChain>(rows.Deserialize(updated.Info));
-
-        Assert.Empty(loaded.Unread);
-        Assert.Equal<(Guid Id, float Stops)>([(omitted.Id, 3f), (reset.Id, 0f)],
-            loaded.Effects.Select(static effect => (effect.Id, Assert.IsType<Effect<SceneExposure>>(effect).State.Stops)));
-        Assert.Equal(3d, loaded.Graph(new PixelPass.Frame(), EffectSamples.Context(), EffectFiles.Create()).Run().Context.Exposure);
-    }
-
-    [Fact]
-    public void AnUnnamedEffectAndItsNamedPresetFillOmittedSettingsFromTheirOwnDefaults() {
-        Guid noiseKind = new(0x77743df8, 0x86ad, 0x48bc, 0xb6, 0x0a, 0xa0, 0x8a, 0x5d, 0xc5, 0x18, 0x18);
-        Guid fireKind = new(0x36ac0f92, 0xc557, 0x4d37, 0xa7, 0x28, 0xcb, 0x22, 0x49, 0x51, 0x0e, 0xfe);
-        Effect<NoiseTexture> noise = EffectSamples.Entry<NoiseTexture>();
-        Effect<NoiseTexture> fire = EffectSamples.Entry<NoiseTexture>(stage: EffectStage.SceneLight, preset: nameof(NoiseTexture.Fire));
-        JsonElement rows = JsonSerializer.SerializeToElement(new object[] {
-            new { noise.Id, Kind = noiseKind, State = new { Seed = 17 } },
-            new { fire.Id, Kind = fireKind, State = new { Seed = 29, Noise = new { DriftY = 0f } } },
-        });
-
-        EffectChain loaded = Assert.IsType<EffectChain>(rows.Deserialize(EffectCatalog.Standard.Info));
-
-        Assert.Empty(loaded.Unread);
-        Assert.Equal((noiseKind, fireKind), (noise.Kind.Id, fire.Kind.Id));
-        Assert.True(fire.State.Flame.IsSome);
-        Assert.Collection(loaded.Effects,
-            entry => {
-                NoiseTexture state = Assert.IsType<Effect<NoiseTexture>>(entry).State;
-                Assert.Equal((noise.Id, 17, false), (entry.Id, state.Seed, state.Flame.IsSome));
-            },
-            entry => {
-                NoiseTexture state = Assert.IsType<Effect<NoiseTexture>>(entry).State;
-                Assert.Equal((fire.Id, 29, NoiseTexture.Fire.Flame, 0f, NoiseTexture.Fire.Noise.ScaleX),
-                    (entry.Id, state.Seed, state.Flame, state.Noise.DriftY, state.Noise.ScaleX));
-            });
-    }
-
-    [Fact]
     public void AnimatedExposureUsesSceneTimeBeforeMixingInLight()
         => Gen.Int[0, 64].Select(Gen.Int[1, 7]).Sample(static sample => {
             MotionCurve.Keys curve = new([
@@ -342,6 +377,15 @@ public sealed class EffectChainTests(Fixtures fixtures) {
 
         Assert.Equal(key.Identifier,
             Expect.FailedReason(reopened.Graph(new PixelPass.Frame(), EffectSamples.Context(), EffectFiles.Create()).RunSafe(), ImagingReason.Missing).Subject);
+    }
+
+    [Fact]
+    public void AReferenceThatAMotionTurnsOnIsNeededBeforeTheFirstFrame() {
+        Effect match = EffectSamples.Entry(new ColorMatch(Some("reference.exr"), Strength: 0f)) with {
+            Motions = [new Motion(Property.Of(static (ColorMatch state) => state.Strength).Key, new MotionCurve.Keys([new MotionKey(NodaTime.Duration.Zero, 1d, Easing.Linear)]))],
+        };
+
+        Assert.Contains("reference.exr", EffectChain.Validated([match]).ThrowIfFail().Needs.Images, StringComparer.Ordinal);
     }
 
     [Fact]
@@ -432,6 +476,8 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         Assert.Equal(-2.5d, graph.Context.Exposure);
     }
 
+    // --- [FILES]
+
     [Fact]
     public async Task RelocatedImageAliasesShareOneReadButEachGradeKeepsItsOwnReference() {
         string resolved = await fixtures.PathAsync("matte.png");
@@ -500,6 +546,8 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         File.SetLastWriteTimeUtc(path, written);
     }
 
+    // --- [SCENE_TIME]
+
     [Theory]
     [InlineData(999_999L)]
     [InlineData(8_000_000_001L)]
@@ -547,39 +595,4 @@ public sealed class EffectChainTests(Fixtures fixtures) {
     [Fact]
     public void MissingSceneTimeUsesOnlyTheClockOffset()
         => Assert.Equal(NodaTime.Duration.FromSeconds(7.5d), new EffectClock(NodaTime.Duration.FromSeconds(7.5d), 23f).At(EffectSamples.Context()).Held);
-
-    [Fact]
-    public void ReplacingAnEffectsKindMovesItToThatKindsStage() {
-        Effect<SceneExposure> scene = EffectSamples.Entry(new SceneExposure(1f));
-        EffectKind<SceneExposure> display = EffectKind.Of<SceneExposure>(Guid.NewGuid(), EffectStage.Display, EffectFamily.Grading);
-
-        Assert.Equal(EffectStage.Display, (scene with { Of = display }).Kind.Stage);
-    }
-
-    [Fact]
-    public void AReferenceThatAMotionTurnsOnIsNeededBeforeTheFirstFrame() {
-        Effect match = EffectSamples.Entry(new ColorMatch(Some("reference.exr"), Strength: 0f)) with {
-            Motions = [new Motion(Property.Of(static (ColorMatch state) => state.Strength).Key, new MotionCurve.Keys([new MotionKey(NodaTime.Duration.Zero, 1d, Easing.Linear)]))],
-        };
-
-        Assert.Contains("reference.exr", EffectChain.Validated([match]).ThrowIfFail().Needs.Images, StringComparer.Ordinal);
-    }
-
-    [Fact]
-    public void ACatalogWhoseInitialStackCouldNotBeReopenedIsRefused()
-        => _ = Expect.FailedReason(EffectCatalog.Validated(EffectKind.Of<SceneExposure>(Guid.Empty, EffectStage.SceneLight, EffectFamily.Grading) with { Initial = true }),
-            ImagingReason.Missing);
-
-    [Fact]
-    public void ABloomReopensWithItsOriginalThresholdAndLight() {
-        Unicolour picked = new(new Configuration(RgbConfiguration.DisplayP3), ColourSpace.Rgb, 1d, 0d, 0d);
-        Bloom bloom = Bloom.Default with { Threshold = Some(0.75f), Tint = picked };
-        string saved = JsonSerializer.Serialize(EffectChain.Validated([EffectSamples.Entry(bloom)]).ThrowIfFail(), EffectCatalog.Standard.Info);
-        EffectChain reopened = Assert.IsType<EffectChain>(JsonSerializer.Deserialize(saved, EffectCatalog.Standard.Info));
-
-        Bloom actual = Assert.IsType<Effect<Bloom>>(Assert.Single(reopened.Effects)).State;
-        Assert.Equal(bloom.Threshold, actual.Threshold);
-        Assert.Equal(picked.Xyz.Triplet.ToArray(), actual.Tint.Xyz.Triplet.ToArray(),
-            static (expected, actual) => double.Abs(expected - actual) < 1e-9d);
-    }
 }

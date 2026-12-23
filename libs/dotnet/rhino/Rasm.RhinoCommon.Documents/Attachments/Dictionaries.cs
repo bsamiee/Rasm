@@ -21,7 +21,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Documents.Attachments;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<ArchivableDictionary>> Encode, Func<ArchivableDictionary, Fin<T>> Decode) {
     public Fin<ArchivableDictionary> ToDictionary(T value) => Encode(value).Map(encoded => ignore((encoded.Name, encoded.Version) = (Name, Version)).Return(encoded));
@@ -109,17 +109,15 @@ public closed record AttachmentAddress : StoreAddress {
         };
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class DictionaryInterpreter(
     IO<Instant> now, CommonObject owner, string name, Option<AttachedDocuments> attachment = default, Option<Func<CommonObject, IO<Unit>>> commit = default)
     : StoreInterpreter(now) {
     private const string SchemaKey = "Schema";
     private const string AtKey = "At";
 
-    // --- [OWNERSHIP]
-
     private readonly Atom<bool> _transferred = Atom(value: false);
+
+    // --- [OWNERSHIP]
 
     protected override StoreCapabilities Capabilities => StoreCapabilities.Documents | StoreCapabilities.DeleteDocument;
 
@@ -207,182 +205,6 @@ internal sealed class DictionaryInterpreter(
            from schema in entry.Find<int>(SchemaKey)
            select content.Stored(key, at, schema);
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class DictionaryCodec {
-    public static JsonSerializerOptions Options { get; } = new(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver { Modifiers = { Cased } })) {
-        Converters = { new ColorJson(), new UnicolourJson(), new LengthUnitJson() },
-    };
-
-    public static JsonTypeInfo<T> Info<T>() => (JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T));
-
-    public static DictionaryCodec<T> Of<T>(string name, int version, StoreCodec<T> codec)
-        => new(
-            name, version,
-            value => codec.Encode(value).Bind(static encoded => encoded.Dictionary),
-            stored => stored.Encoded.Bind(codec.Decode));
-
-    public static DictionaryCodec<T> Json<T>(string name, int version) => Of<T>(name, version, Info<T>());
-
-    private static void Cased(JsonTypeInfo info) {
-        Seq<Type> cases = info is { Kind: JsonTypeInfoKind.Object, Type: { IsAbstract: true, IsValueType: false }, PolymorphismOptions: null }
-            ? toSeq(info.Type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
-                .Filter(nested => nested is { IsClass: true, IsSealed: true } && nested.GetGenericArguments().Length == info.Type.GenericTypeArguments.Length)
-                .Map(nested => nested.IsGenericTypeDefinition ? nested.MakeGenericType(info.Type.GenericTypeArguments) : nested)
-                .Filter(nested => nested.IsAssignableTo(info.Type))
-                .Strict()
-            : [];
-        _ = cases.Iter(nested => (info.PolymorphismOptions ??= new JsonPolymorphismOptions()).DerivedTypes.Add(new JsonDerivedType(nested, nested.Name)));
-    }
-
-    public static Fin<T> Decoded<T>(string name, Func<T?> read)
-        => Try.lift(read).Run()
-            .MapFail(error => error.HasException<JsonException>() || error.HasException<NotSupportedException>() ? Fault.Of(RhinoReason.Unreadable, name, inner: error) : error)
-            .Bind(value => value is { } held ? Fin.Succ(held) : Fault.Of(RhinoReason.Missing, name));
-}
-
-public static class ArchivableDictionaries {
-    private static readonly Guid s_shared = new(0x2544A64E, 0x220D, 0x4D65, 0xB8, 0xD4, 0x61, 0x1B, 0xB5, 0x7B, 0x46, 0xC7);
-
-    extension(CommonObject owner) {
-        public Option<ArchivableDictionary> TryAttachedDictionary => owner.HasUserData && owner.UserData.Contains(s_shared) ? Some(owner.UserDictionary) : None;
-
-        public ArchivableDictionary AttachedDictionary => owner.TryAttachedDictionary.IfNone(static () => new ArchivableDictionary());
-    }
-
-    // --- [STORAGE]
-
-    extension(CodecKind kind) {
-        internal string Entry => kind.Map(json: nameof(CodecKind.Json), msgPack: nameof(CodecKind.MsgPack), cbor: nameof(CodecKind.Cbor));
-    }
-
-    extension(EncodedBytes content) {
-        internal Revision Digest => Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, content.Bytes.Span));
-
-        internal Stored<EncodedBytes> Stored(string key, Instant at, Option<int> version) => new(key, content, content.Digest, at, content.Bytes.Length, version);
-
-        internal Fin<ArchivableDictionary> Dictionary
-            => new ArchivableDictionary() is var target && target.Set(content.Kind.Entry, content.Bytes.ToArray())
-                ? target
-                : Fault.Of(RhinoReason.Declined, content.Kind);
-    }
-
-    extension(Stored<EncodedBytes> stored) {
-        internal Stored<Unit> Metadata => new(stored.Key, unit, stored.Revision, stored.UpdatedAt, stored.ByteCount, stored.SchemaVersion);
-    }
-
-    extension(Option<ArchivableDictionary> parent) {
-        internal Fin<Option<ArchivableDictionary>> Nested(string key) => parent.Match(Some: held => held.Find<ArchivableDictionary>(key), None: static () => Option<ArchivableDictionary>.None);
-    }
-
-    extension(ArchivableDictionary dictionary) {
-        internal Fin<EncodedBytes> Encoded
-            => toSeq(CodecKind.Items)
-                .Choose(kind => dictionary.TryGetBytes(kind.Entry, out byte[] bytes) ? Some(new EncodedBytes(kind, bytes)) : None)
-                .ToArray() switch {
-                    [var content] => content,
-                    [] => Fault.Of(RhinoReason.Missing, (dictionary.Name, dictionary.Keys)),
-                    _ => Fault.Of(StorageReason.Unreadable, (dictionary.Name, dictionary.Keys)),
-                };
-
-        internal Fin<ArchivableDictionary> Child(string key)
-            => dictionary.Find<ArchivableDictionary>(key).Bind(found => found.Match<Fin<ArchivableDictionary>>(
-                Some: static held => held,
-                None: () => new ArchivableDictionary() is var child && dictionary.Set(key, child)
-                    ? child
-                    : Fault.Of(StorageReason.AccessDenied, (dictionary.Name, key))));
-
-        // --- [VALUES]
-
-        public Fin<Option<T>> Find<T>(string key) where T : notnull
-            => (dictionary.TryGetValue(key, out object held), held, typeof(T).IsEnum) switch {
-                (false, _, _) => Option<T>.None,
-                (true, string text, true) => Enum.TryParse(typeof(T), text, ignoreCase: true, out object? parsed)
-                    && (Enum.IsDefined(typeof(T), parsed) || typeof(T).IsDefined(typeof(FlagsAttribute), inherit: false))
-                    ? Conversions.Cast<T>(parsed, key).Map(Some)
-                    : Fault.Of(RhinoReason.Mismatched, (key, text, typeof(T))),
-                (true, byte or sbyte or short or ushort or int or uint or long or ulong, true) =>
-                    Try.lift(() => Convert.ChangeType(held, Enum.GetUnderlyingType(typeof(T)), CultureInfo.InvariantCulture))
-                        .Run()
-                        .MapFail(error => Fault.Of(RhinoReason.Mismatched, (key, held, typeof(T)), inner: error))
-                        .Bind(converted => Enum.IsDefined(typeof(T), converted) || typeof(T).IsDefined(typeof(FlagsAttribute), inherit: false)
-                            ? Conversions.Cast<T>(Enum.ToObject(typeof(T), converted), key).Map(Some)
-                            : Fault.Of(RhinoReason.Mismatched, (key, held, typeof(T)))),
-                (true, _, _) => Conversions.Cast<T>(held, key).Map(Some),
-            };
-
-        public Fin<Option<TEnum>> FindEnum<TEnum>(string key) where TEnum : struct, Enum
-            => !dictionary.ContainsKey(key)
-                ? Option<TEnum>.None
-                : dictionary.TryGetEnumValue(key, out TEnum direct)
-                    ? Some(direct)
-                    : dictionary.Find<TEnum>(key);
-
-        public Fin<Unit> PutEnum<TEnum>(string key, TEnum value) where TEnum : struct, Enum
-            => Fault.Unless(dictionary.SetEnumValue(key, value), RhinoReason.Declined, key);
-
-        public Fin<T> Required<T>(string key) where T : notnull => dictionary.Find<T>(key).Bind(found => found.ToFin(Fault.Of(RhinoReason.Missing, key)));
-
-        public Fin<Unit> Put<T>(string key, T value) where T : notnull {
-            Fin<bool> accepted = value switch {
-                bool held => dictionary.Set(key, held),
-                byte held => dictionary.Set(key, held),
-                sbyte held => dictionary.Set(key, held),
-                short held => dictionary.Set(key, held),
-                ushort held => dictionary.Set(key, held),
-                int held => dictionary.Set(key, held),
-                uint held => dictionary.Set(key, held),
-                long held => dictionary.Set(key, held),
-                float held => dictionary.Set(key, held),
-                double held => dictionary.Set(key, held),
-                Guid held => dictionary.Set(key, held),
-                string held => dictionary.Set(key, held),
-                Color held => dictionary.Set(key, held),
-                System.Drawing.Point held => dictionary.Set(key, held),
-                PointF held => dictionary.Set(key, held),
-                Rectangle held => dictionary.Set(key, held),
-                RectangleF held => dictionary.Set(key, held),
-                Size held => dictionary.Set(key, held),
-                SizeF held => dictionary.Set(key, held),
-                System.Drawing.Font held => dictionary.Set(key, held),
-                Rhino.Geometry.Interval held => dictionary.Set(key, held),
-                Point2d held => dictionary.Set(key, held),
-                Point3d held => dictionary.Set(key, held),
-                Point4d held => dictionary.Set(key, held),
-                Vector2d held => dictionary.Set(key, held),
-                Vector3d held => dictionary.Set(key, held),
-                BoundingBox held => dictionary.Set(key, held),
-                Ray3d held => dictionary.Set(key, held),
-                Transform held => dictionary.Set(key, held),
-                Plane held => dictionary.Set(key, held),
-                Line held => dictionary.Set(key, held),
-                Point3f held => dictionary.Set(key, held),
-                Vector3f held => dictionary.Set(key, held),
-                ArchivableDictionary held => dictionary.Set(key, held),
-                MeshingParameters held => dictionary.Set(key, held),
-                GeometryBase held => dictionary.Set(key, held),
-                ObjRef held => dictionary.Set(key, held),
-                IEnumerable<bool> held => dictionary.Set(key, held),
-                IEnumerable<byte> held => dictionary.Set(key, held),
-                IEnumerable<sbyte> held => dictionary.Set(key, held),
-                IEnumerable<short> held => dictionary.Set(key, held),
-                IEnumerable<int> held => dictionary.Set(key, held),
-                IEnumerable<float> held => dictionary.Set(key, held),
-                IEnumerable<double> held => dictionary.Set(key, held),
-                IEnumerable<Guid> held => dictionary.Set(key, held),
-                IEnumerable<string> held => dictionary.Set(key, held),
-                IEnumerable<ObjRef> held => dictionary.Set(key, held),
-                IEnumerable<GeometryBase> held => dictionary.Set(key, held),
-                Enum held => dictionary.Set(key, held.ToString()),
-                _ => Fault.Of(RhinoReason.Mismatched, (key, typeof(T))),
-            };
-            return accepted.Bind(set => Fault.Unless(set, RhinoReason.Declined, key));
-        }
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 file sealed class ColorJson : JsonConverter<Color> {
     public override Color Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
@@ -538,4 +360,174 @@ file sealed class LengthUnitJson : JsonConverter<LengthUnit> {
             _ when LengthUnit.IsKnownLengthUnit(system, out LengthUnit unit) => unit,
             _ => throw new JsonException($"{system} has no length unit"),
         };
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class DictionaryCodec {
+    public static JsonSerializerOptions Options { get; } = new(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver { Modifiers = { Cased } })) {
+        Converters = { new ColorJson(), new UnicolourJson(), new LengthUnitJson() },
+    };
+
+    public static JsonTypeInfo<T> Info<T>() => (JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T));
+
+    public static DictionaryCodec<T> Of<T>(string name, int version, StoreCodec<T> codec)
+        => new(
+            name, version,
+            value => codec.Encode(value).Bind(static encoded => encoded.Dictionary),
+            stored => stored.Encoded.Bind(codec.Decode));
+
+    public static DictionaryCodec<T> Json<T>(string name, int version) => Of<T>(name, version, Info<T>());
+
+    private static void Cased(JsonTypeInfo info) {
+        Seq<Type> cases = info is { Kind: JsonTypeInfoKind.Object, Type: { IsAbstract: true, IsValueType: false }, PolymorphismOptions: null }
+            ? toSeq(info.Type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
+                .Filter(nested => nested is { IsClass: true, IsSealed: true } && nested.GetGenericArguments().Length == info.Type.GenericTypeArguments.Length)
+                .Map(nested => nested.IsGenericTypeDefinition ? nested.MakeGenericType(info.Type.GenericTypeArguments) : nested)
+                .Filter(nested => nested.IsAssignableTo(info.Type))
+                .Strict()
+            : [];
+        _ = cases.Iter(nested => (info.PolymorphismOptions ??= new JsonPolymorphismOptions()).DerivedTypes.Add(new JsonDerivedType(nested, nested.Name)));
+    }
+
+    public static Fin<T> Decoded<T>(string name, Func<T?> read)
+        => Try.lift(read).Run()
+            .MapFail(error => error.HasException<JsonException>() || error.HasException<NotSupportedException>() ? Fault.Of(RhinoReason.Unreadable, name, inner: error) : error)
+            .Bind(value => value is { } held ? Fin.Succ(held) : Fault.Of(RhinoReason.Missing, name));
+}
+
+public static class ArchivableDictionaries {
+    private static readonly Guid s_shared = new(0x2544A64E, 0x220D, 0x4D65, 0xB8, 0xD4, 0x61, 0x1B, 0xB5, 0x7B, 0x46, 0xC7);
+
+    extension(CommonObject owner) {
+        public Option<ArchivableDictionary> TryAttachedDictionary => owner.HasUserData && owner.UserData.Contains(s_shared) ? Some(owner.UserDictionary) : None;
+
+        public ArchivableDictionary AttachedDictionary => owner.TryAttachedDictionary.IfNone(static () => new ArchivableDictionary());
+    }
+
+    extension(CodecKind kind) {
+        internal string Entry => kind.Map(json: nameof(CodecKind.Json), msgPack: nameof(CodecKind.MsgPack), cbor: nameof(CodecKind.Cbor));
+    }
+
+    extension(EncodedBytes content) {
+        internal Revision Digest => Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, content.Bytes.Span));
+
+        internal Stored<EncodedBytes> Stored(string key, Instant at, Option<int> version) => new(key, content, content.Digest, at, content.Bytes.Length, version);
+
+        internal Fin<ArchivableDictionary> Dictionary
+            => new ArchivableDictionary() is var target && target.Set(content.Kind.Entry, content.Bytes.ToArray())
+                ? target
+                : Fault.Of(RhinoReason.Declined, content.Kind);
+    }
+
+    extension(Stored<EncodedBytes> stored) {
+        internal Stored<Unit> Metadata => new(stored.Key, unit, stored.Revision, stored.UpdatedAt, stored.ByteCount, stored.SchemaVersion);
+    }
+
+    extension(Option<ArchivableDictionary> parent) {
+        internal Fin<Option<ArchivableDictionary>> Nested(string key) => parent.Match(Some: held => held.Find<ArchivableDictionary>(key), None: static () => Option<ArchivableDictionary>.None);
+    }
+
+    extension(ArchivableDictionary dictionary) {
+        internal Fin<EncodedBytes> Encoded
+            => toSeq(CodecKind.Items)
+                .Choose(kind => dictionary.TryGetBytes(kind.Entry, out byte[] bytes) ? Some(new EncodedBytes(kind, bytes)) : None)
+                .ToArray() switch {
+                    [var content] => content,
+                    [] => Fault.Of(RhinoReason.Missing, (dictionary.Name, dictionary.Keys)),
+                    _ => Fault.Of(StorageReason.Unreadable, (dictionary.Name, dictionary.Keys)),
+                };
+
+        internal Fin<ArchivableDictionary> Child(string key)
+            => dictionary.Find<ArchivableDictionary>(key).Bind(found => found.Match<Fin<ArchivableDictionary>>(
+                Some: static held => held,
+                None: () => new ArchivableDictionary() is var child && dictionary.Set(key, child)
+                    ? child
+                    : Fault.Of(StorageReason.AccessDenied, (dictionary.Name, key))));
+
+        public Fin<Option<T>> Find<T>(string key) where T : notnull
+            => (dictionary.TryGetValue(key, out object held), held, typeof(T).IsEnum) switch {
+                (false, _, _) => Option<T>.None,
+                (true, string text, true) => Enum.TryParse(typeof(T), text, ignoreCase: true, out object? parsed)
+                    && (Enum.IsDefined(typeof(T), parsed) || typeof(T).IsDefined(typeof(FlagsAttribute), inherit: false))
+                    ? Conversions.Cast<T>(parsed, key).Map(Some)
+                    : Fault.Of(RhinoReason.Mismatched, (key, text, typeof(T))),
+                (true, byte or sbyte or short or ushort or int or uint or long or ulong, true) =>
+                    Try.lift(() => Convert.ChangeType(held, Enum.GetUnderlyingType(typeof(T)), CultureInfo.InvariantCulture))
+                        .Run()
+                        .MapFail(error => Fault.Of(RhinoReason.Mismatched, (key, held, typeof(T)), inner: error))
+                        .Bind(converted => Enum.IsDefined(typeof(T), converted) || typeof(T).IsDefined(typeof(FlagsAttribute), inherit: false)
+                            ? Conversions.Cast<T>(Enum.ToObject(typeof(T), converted), key).Map(Some)
+                            : Fault.Of(RhinoReason.Mismatched, (key, held, typeof(T)))),
+                (true, _, _) => Conversions.Cast<T>(held, key).Map(Some),
+            };
+
+        public Fin<Option<TEnum>> FindEnum<TEnum>(string key) where TEnum : struct, Enum
+            => !dictionary.ContainsKey(key)
+                ? Option<TEnum>.None
+                : dictionary.TryGetEnumValue(key, out TEnum direct)
+                    ? Some(direct)
+                    : dictionary.Find<TEnum>(key);
+
+        public Fin<Unit> PutEnum<TEnum>(string key, TEnum value) where TEnum : struct, Enum
+            => Fault.Unless(dictionary.SetEnumValue(key, value), RhinoReason.Declined, key);
+
+        public Fin<T> Required<T>(string key) where T : notnull => dictionary.Find<T>(key).Bind(found => found.ToFin(Fault.Of(RhinoReason.Missing, key)));
+
+        public Fin<Unit> Put<T>(string key, T value) where T : notnull {
+            Fin<bool> accepted = value switch {
+                bool held => dictionary.Set(key, held),
+                byte held => dictionary.Set(key, held),
+                sbyte held => dictionary.Set(key, held),
+                short held => dictionary.Set(key, held),
+                ushort held => dictionary.Set(key, held),
+                int held => dictionary.Set(key, held),
+                uint held => dictionary.Set(key, held),
+                long held => dictionary.Set(key, held),
+                float held => dictionary.Set(key, held),
+                double held => dictionary.Set(key, held),
+                Guid held => dictionary.Set(key, held),
+                string held => dictionary.Set(key, held),
+                Color held => dictionary.Set(key, held),
+                System.Drawing.Point held => dictionary.Set(key, held),
+                PointF held => dictionary.Set(key, held),
+                Rectangle held => dictionary.Set(key, held),
+                RectangleF held => dictionary.Set(key, held),
+                Size held => dictionary.Set(key, held),
+                SizeF held => dictionary.Set(key, held),
+                System.Drawing.Font held => dictionary.Set(key, held),
+                Rhino.Geometry.Interval held => dictionary.Set(key, held),
+                Point2d held => dictionary.Set(key, held),
+                Point3d held => dictionary.Set(key, held),
+                Point4d held => dictionary.Set(key, held),
+                Vector2d held => dictionary.Set(key, held),
+                Vector3d held => dictionary.Set(key, held),
+                BoundingBox held => dictionary.Set(key, held),
+                Ray3d held => dictionary.Set(key, held),
+                Transform held => dictionary.Set(key, held),
+                Plane held => dictionary.Set(key, held),
+                Line held => dictionary.Set(key, held),
+                Point3f held => dictionary.Set(key, held),
+                Vector3f held => dictionary.Set(key, held),
+                ArchivableDictionary held => dictionary.Set(key, held),
+                MeshingParameters held => dictionary.Set(key, held),
+                GeometryBase held => dictionary.Set(key, held),
+                ObjRef held => dictionary.Set(key, held),
+                IEnumerable<bool> held => dictionary.Set(key, held),
+                IEnumerable<byte> held => dictionary.Set(key, held),
+                IEnumerable<sbyte> held => dictionary.Set(key, held),
+                IEnumerable<short> held => dictionary.Set(key, held),
+                IEnumerable<int> held => dictionary.Set(key, held),
+                IEnumerable<float> held => dictionary.Set(key, held),
+                IEnumerable<double> held => dictionary.Set(key, held),
+                IEnumerable<Guid> held => dictionary.Set(key, held),
+                IEnumerable<string> held => dictionary.Set(key, held),
+                IEnumerable<ObjRef> held => dictionary.Set(key, held),
+                IEnumerable<GeometryBase> held => dictionary.Set(key, held),
+                Enum held => dictionary.Set(key, held.ToString()),
+                _ => Fault.Of(RhinoReason.Mismatched, (key, typeof(T))),
+            };
+            return accepted.Bind(set => Fault.Unless(set, RhinoReason.Declined, key));
+        }
+    }
 }

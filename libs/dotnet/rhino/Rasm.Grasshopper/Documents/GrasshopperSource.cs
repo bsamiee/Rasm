@@ -15,6 +15,8 @@ using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Documents;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record Opening {
     public Option<DocumentBag> Bag { get; init; }
     public Option<Document> Parent { get; init; }

@@ -12,7 +12,7 @@ using Rasm.Testing;
 
 namespace Rasm.Metal.Benchmarks.Passes;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public enum FilterRegime {
     GaussianPyramid,
@@ -21,7 +21,7 @@ public enum FilterRegime {
     BokehGather,
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Filters")]
 public class FiltersBenchmarks : FramePassBenchmarks {

@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 
 namespace Rasm.Benchmarking;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal readonly record struct PerfCounts(ulong Instructions, ulong Cycles, ulong Energy) {
     public static PerfCounts operator -(PerfCounts stop, PerfCounts start)

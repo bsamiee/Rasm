@@ -26,8 +26,6 @@ namespace Rasm.RhinoCommon.Render.Sessions;
 
 public enum CheckGrade { Refusal, Caution }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record RenderPlan(RhinoDoc Document, Seq<RenderJob> Jobs, Seq<FileOutput> Outputs) {
     private Func<RhinoDoc, IO<LinkClosure>> ReadLinks { get; init; } = OpenLinks;
     private Func<RhinoDoc, IO<DefinitionGraph>> ReadDefinitions { get; init; } = DefinitionGraph.Read;
@@ -77,8 +75,6 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
         => toSeq(StandardCheck.Items).Filter(kind => !without.Exists(held => held == kind)).Map(kind => kind.Check(reserve, share));
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 [SmartEnum]
 public sealed partial class StandardCheck {
     internal const long DefaultReserve = 256L << 20;
@@ -89,7 +85,7 @@ public sealed partial class StandardCheck {
     [UseDelegateFromConstructor]
     public partial RenderCheck Check(long reserve = DefaultReserve, double share = DefaultShare, long required = 0L);
 
-    // --- [RENDERERS]
+    // --- [JOBS]
 
     public static readonly StandardCheck RendererInstalled = new(Each(static (_, job, index) => job.Renderer.Id.Map(id => Conversions.Present(
         !PlugIn.PlugInExists(id, out bool _, out bool _),
@@ -99,8 +95,6 @@ public sealed partial class StandardCheck {
                 Renderer.Installed or Renderer.Own => Option<Remedy>.None,
             },
         }).ToSeq())));
-
-    // --- [FRAMING]
 
     public static readonly StandardCheck ViewExists = new(Each(static (doc, job, index) => job.View.Match(
         Some: view => view.Exists(doc).Map(exists => Conversions.Present(!exists, Found(CheckGrade.Refusal, RhinoReason.Missing, view, index)).ToSeq()),
@@ -193,7 +187,7 @@ public sealed partial class StandardCheck {
             Remedy = Some(new Remedy(LocalText.Of("Stop Rhino saving renderings").Local, IO.lift(static () => SupportOptions.SetAutoSaveRenderings(b: false)))),
         }).ToSeq())));
 
-    // --- [DEFINITIONS]
+    // --- [FINDINGS]
 
     private static RenderFinding Linked(RhinoDoc doc, LinkClosure links, DefinitionGraph graph, DefinitionLink link, RenderFinding finding) {
         static Seq<T> Reach<T>(Seq<T> roots, Func<T, Seq<T>> parents) where T : notnull
@@ -232,8 +226,6 @@ public sealed partial class StandardCheck {
                    }])
                    select unit).Bracket().OnMainThread;
     }
-
-    // --- [CONTENT]
 
     private static Seq<RenderFinding> Missing(RhinoDoc doc, RenderSettings settings, GroundPlane ground) {
         Func<RenderContent, Seq<(string Path, Option<Guid> Texture)>> files = memo<RenderContent, Seq<(string, Option<Guid>)>>(
@@ -306,8 +298,6 @@ public sealed partial class StandardCheck {
                 >> Calls.Accepted(() => staged.SetTexture(texture, texture.TextureType)))
             from stored in Calls.Accepted(() => doc.Materials.Modify(staged, row.Original.Index, quiet: true))
             select unit).Bracket();
-
-    // --- [ROWS]
 
     private static RenderFinding Found(CheckGrade grade, RhinoReason reason, object subject, Option<int> job = default, Option<Error> inner = default)
         => new(grade, Fault.Of(reason, subject, job, inner)) { Job = job };

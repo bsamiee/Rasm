@@ -7,14 +7,14 @@ using BenchmarkDotNet.Running;
 
 namespace Rasm.Benchmarking;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 public static class CpuCounterDiagnoser {
     public const string ProcessCounters = nameof(ProcessCounters);
     internal const decimal PerformanceFloor = 0.98m;
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class CpuCounterCollector(BenchHost host) : CaseDiagnoser(nameof(CpuCounterDiagnoser)) {
     public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase)

@@ -14,7 +14,7 @@ using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Forms;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class ValidationPlacement {
@@ -32,8 +32,6 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
     public Option<Key> SharedColumns { get; init; }
     public Search Highlight { get; init; } = Search.Everything;
     public bool Quiet { get; init; }
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         Tracks columns = Columns(context, SharedColumns, None);
@@ -109,8 +107,6 @@ public sealed record Heading(Option<string> Title) : View.Component {
     public Seq<View> Actions { get; init; }
     internal Func<View, View> Titled { get; init; } = identity;
 
-    // --- [DRAWING]
-
     public override View Drawn(Context context) {
         Seq<View> text = Title.Map<View>(title => new Text(Highlight.Marked(title, context.Format.Culture)) {
             Role = Role,
@@ -135,8 +131,6 @@ public sealed record Section(Heading Header, Func<View> Body) : View.Component {
     public Option<Bound<bool>> Open { get; init; }
     public bool Changed { get; init; }
     public Gap Gap { get; init; } = Gap.Row;
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         bool open = Open.ForAll(static bound => bound.Value.IfNone(noneValue: false));

@@ -14,8 +14,12 @@ using Xunit;
 
 namespace Rasm.Storage.Tests;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 [CollectionDefinition]
 public sealed class ValkeyFixture : ICollectionFixture<ValkeyServers>;
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 [Collection<ValkeyFixture>]
 public sealed class ValkeyDocumentTests(ValkeyServers servers) : DocumentTests {

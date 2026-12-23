@@ -6,7 +6,7 @@ using Rasm.Skia.Editing.Properties;
 
 namespace Darkroom.Queue.Runs;
 
-// --- [SETTINGS] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record QueueHeartbeat(NodaTime.Duration Interval, [property: Range(1, 1000)] int Misses) {
     public NodaTime.Duration Silence => Interval * Misses;

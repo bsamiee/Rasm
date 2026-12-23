@@ -27,6 +27,8 @@ using Wacton.Unicolour;
 
 namespace Darkroom.Interface.Filmstrips;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record StripLayout(float Width, float Scale, float Height, float Rest, float Chosen, float Lean, float Side, float Bottom) {
     public const float Inset = 6f;
     public const float End = 34f;
@@ -85,10 +87,9 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class Filmstrip {
-
-    // --- [MEMBERS]
-
     private static readonly StyleRole s_margin = new();
     private static readonly StyleRole s_surface = new();
     private static readonly StyleRole s_end = new();
@@ -153,7 +154,7 @@ internal static class Filmstrip {
         Shown = static (room, session) => room.Strip(session).IsSome,
     };
 
-    // --- [FRAMES]
+    // --- [PRESENTATION]
 
     private static View.Layers Film(DarkroomState room, StripContent content, StripLayout layout, Snapshot<DarkroomState> snapshot, SessionView session, SolvedTheme theme)
         => new(content switch {
@@ -206,6 +207,8 @@ internal static class Filmstrip {
             })) { Style = new(s_end), BoxSizing = new BoxSizing(Sizing.Content, DarkroomInterface.Fixed(layout.Height)) };
     }
 
+    // --- [COMMANDS]
+
     private static Seq<Command<DarkroomState>> Modes(StripContent picture, bool views = false)
         => Seq<(StripContent Mode, string Icon)>((picture, picture is StripContent.Strengths ? "Steps" : "Looks"), (new StripContent.Views(), "Views"))
             .Map<Command<DarkroomState>>(row => Row.Change<DarkroomState>(Label(row.Mode), held => held with {
@@ -252,7 +255,7 @@ internal static class Filmstrip {
 
     private static Command<DarkroomState> Add { get; } = ViewRows.AddView with { Icon = DarkroomPanes.IconFor("Add") };
 
-    // --- [LOOKS]
+    // --- [COLLECTIONS]
 
     private static CollectionView<Option<Looks.Look.Stack>> Looks(DarkroomState room, StripLayout layout, Option<Key> hover) {
         CultureInfo culture = LocalText.Culture;
@@ -380,8 +383,6 @@ internal static class Filmstrip {
                 ViewTimeline.Of(room, timeline, layout, frames, snapshot, active.Map(DarkroomInterface.KeyOf), views.Weight.IsSome, finished)),
         };
     }
-
-    // --- [STRENGTHS]
 
     private static CollectionView<TestBand> Strengths(DarkroomState room, StripLayout layout, StripSource.Strengths source, Seq<TestBand> bands, Option<Key> hover) {
         Option<Effect> effect = room.Stack.Find(source.Effect);

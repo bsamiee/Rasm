@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Rasm.Skia.Tests.Rendering;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class DecodingTests(RasterFixture raster) {
     [Fact]

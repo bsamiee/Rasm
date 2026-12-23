@@ -17,6 +17,8 @@ using Rasm.Storage.Digests;
 
 namespace Darkroom.Interface.Grading;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class EffectGallery {
     public static Seq<Group<DarkroomState>> Groups { get; } = [
         new() {

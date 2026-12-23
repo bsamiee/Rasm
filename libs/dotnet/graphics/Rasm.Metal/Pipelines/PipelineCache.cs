@@ -8,7 +8,7 @@ using Rasm.Traversals;
 
 namespace Rasm.Metal.Pipelines;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     private const string RunFunction = "color_run";
@@ -101,7 +101,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     internal static Fin<T> Refused<T>(T? made, NSError? error, object subject) where T : class
         => Optional(made).ToFin(Fault.Of(MetalReason.Refused, subject, inner: Optional(error).Map(static failed => Error.New(new NSErrorException(failed)))));
 
-    // --- [RELEASE]
+    // --- [CLEANUP]
 
     public void Dispose() {
         _runs.Clear();

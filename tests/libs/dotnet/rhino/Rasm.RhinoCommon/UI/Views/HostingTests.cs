@@ -13,6 +13,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.UI.Views;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 [Guid("8834DD43-252B-496A-B9A2-41826959FF19")]
 public sealed class CountPanel(RhinoDoc document) : DefinedPanel<CountPanel>(document), IDefined<HostView.Panel> {
     public static HostView.Panel Definition { get; } = new() {
@@ -37,6 +39,8 @@ public sealed class CountPanel(RhinoDoc document) : DefinedPanel<CountPanel>(doc
                    select unit),
            };
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class HostingTests {

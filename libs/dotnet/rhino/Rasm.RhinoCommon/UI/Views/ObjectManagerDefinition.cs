@@ -15,7 +15,7 @@ using UUIDNext;
 
 namespace Rasm.RhinoCommon.UI.Views;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record NodeKey(Guid Type, string Id) {
     internal static NodeKey Of(ObjectManagerNode node) => new(node.TypeId, node.Id);
@@ -65,8 +65,6 @@ public sealed record ObjectManagerDefinition(CommandPresentation Presentation, F
                 static extension => IO.lift(() => ObjectManager.UnregisterExtension(extension.Id)).Ensuring(IO.lift(extension.Dispose)).OnMainThread))
             .Map(unit).Scoped().OnMainThread;
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 file sealed class Registrations<TKey, T> where TKey : notnull where T : class, IDisposable {
     private readonly Lock _gate = new();
@@ -256,7 +254,7 @@ file sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>, IO
 
     public override Bitmap? Image(Size sz, ObjectManagerImageUsage usage) => Session.Run(Presentation.Traverse(held => held.Raster(sz)).As()).ToOption().Flatten().Flatten().ValueUnsafe();
 
-    // --- [KINDS]
+    // --- [BEHAVIOR]
 
     public override bool IsSeparator => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Separator;
 

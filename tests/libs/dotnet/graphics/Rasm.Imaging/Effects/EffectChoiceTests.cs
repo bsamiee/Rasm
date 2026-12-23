@@ -13,7 +13,12 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests.Effects;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class EffectChoiceTests(Fixtures fixtures) {
+
+    // --- [SETTINGS]
+
     [Fact]
     public void ExposurePreviewsOfferEvenStopsWithoutChangingTheMaskOrMix() {
         Effect<SceneExposure> held = EffectSamples.Entry(new SceneExposure(7f)) with { Mix = 0.375f, Where = Coverage.Shadows, Blend = BlendingMode.Screen };
@@ -45,6 +50,17 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
         Assert.Equal<float>([0f, 0.5f, 1f], previews.Map(static sample => sample.Mix));
         Assert.All(previews, sample => Assert.Equal((held.Id, held.State), (sample.Id, Assert.IsType<Effect<CornerPin>>(sample).State)));
     }
+
+    [Fact]
+    public void ASettingForAnotherKindCannotEditACompatibleNumericField() {
+        Property<Effect, float> stops = Effect.Setting(static (SceneExposure effect) => effect.Stops);
+        Effect field = EffectSamples.Entry(new Levels(White: 1f));
+
+        Assert.True(stops.Read(field).IsNone);
+        Assert.Equal(field.Kind.Id, Assert.IsType<Guid>(Expect.FailedReason(stops.Written(field, 0.5f), ImagingReason.Mismatch).Subject));
+    }
+
+    // --- [COVERAGE]
 
     public static TheoryData<MaskOperation, string, string> InvertedSubjectLayers
         => new() {
@@ -82,6 +98,8 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
         Assert.Empty(chain.Needs.Guides);
     }
 
+    // --- [LATTICES]
+
     [Fact]
     public async Task ARelocatedUnreadableGradeIdentifiesBothTheSavedReferenceAndTheFileToRepair() {
         string path = await fixtures.PathAsync($"lost{LutFormat.Cube.Extension}");
@@ -115,15 +133,6 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
         Assert.Contains(LutFormat.Cube, offered.Items);
         Assert.DoesNotContain(LutFormat.Spi1d, offered.Items);
         Assert.DoesNotContain(LutFormat.SpiMatrix, offered.Items);
-    }
-
-    [Fact]
-    public void ASettingForAnotherKindCannotEditACompatibleNumericField() {
-        Property<Effect, float> stops = Effect.Setting(static (SceneExposure effect) => effect.Stops);
-        Effect field = EffectSamples.Entry(new Levels(White: 1f));
-
-        Assert.True(stops.Read(field).IsNone);
-        Assert.Equal(field.Kind.Id, Assert.IsType<Guid>(Expect.FailedReason(stops.Written(field, 0.5f), ImagingReason.Mismatch).Subject));
     }
 
     [Fact]

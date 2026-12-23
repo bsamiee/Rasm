@@ -17,8 +17,6 @@ namespace Rasm.RhinoCommon.Settings;
 
 public enum CommandPromptStyle { Links, Graphical, Buttons }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 [SmartEnum<int>]
 public sealed partial class CommandPromptLocation {
     public static readonly CommandPromptLocation SeparatePanel = new(0, nameof(SeparatePanel), CommandPromptStyle.Graphical);
@@ -46,14 +44,11 @@ public sealed record CrosshairOptions(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Appearance {
-
     internal const int IconMinimum = 16;
     internal const int IconMaximum = 64;
     internal const int PanelIconMaximum = 24;
     internal const int PaddingMinimum = 1;
     internal const int PaddingMaximum = 5;
-
-    // --- [HOST_SETTINGS]
 
     private const string IToolbarSettings = "Rhino.UI.Internal.TabPanels.IToolbarSettings, Rhino.UI";
     private const string ToolbarButtonSettings = "Rhino.UI.Internal.TabPanels.ToolbarButtonSettings, Rhino.UI";
@@ -102,8 +97,6 @@ public static class Appearance {
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "get_ResizerWidth")]
     private static extern int ResizerWidth([UnsafeAccessorType("Rhino.UI.Internal.TabPanels.Controls.DockSiteResizer, Rhino.UI")] object? owner);
 
-    // --- [SECTIONS]
-
     private static readonly SettingsNode s_general = SettingsNode.Options.Child("General");
     private static readonly SettingsNode s_mouse = SettingsNode.Options.Child("Mouse");
     private static readonly SettingsNode s_modelAid = SettingsNode.Options.Child("ModelAid");
@@ -114,13 +107,11 @@ public static class Appearance {
 
     private static Preference<Option<T>> Stored<T>(SettingsNode section, [CallerMemberName] string key = "") where T : notnull => Preference.Stored<T>(section, new Key.Named(key));
 
-    // --- [MODES]
+    // --- [CHROME]
 
     public static Preference<bool> DarkMode { get; } = AppSettings.Of(
         IO.lift(static () => HostUtils.RunningInDarkMode),
         static dark => Calls.Accepted(() => dark ? AppearanceSettings.SetToDarkMode() : AppearanceSettings.SetToLightMode()));
-
-    // --- [CHROME]
 
     public static Preference<ChromeOptions> Chrome { get; } = Preference.Of(
         IO.lift(static () => new ChromeOptions(
@@ -237,8 +228,6 @@ public static class Appearance {
     public static Preference<Option<bool>> ShowOrthoHashMarks { get; } = Stored<bool>(s_modelAid);
     public static Preference<Option<bool>> DominantOrtho { get; } = Stored<bool>(s_modelAid);
 
-    // --- [SMART_TRACK]
-
     public static Preference<Option<bool>> AutoHideGuides { get; } = Stored<bool>(SettingsNode.Options.Child("SmartTrack"));
 
     // --- [VIEWPORT_APPEARANCE]
@@ -253,6 +242,13 @@ public static class Appearance {
 
     public static Preference<bool> SurfaceIndicators { get; } =
         Preference.Of(IO.lift(static () => Indicators(None)).OnMainThread, static shown => IO.lift(() => Indicators(Some(shown))).OnMainThread.Map(static _ => unit));
+
+    private static unsafe Fin<bool> Indicators(Option<bool> shown) => Native.Value<bool>(nameof(SurfaceIndicators), prior => Shown(shown, prior));
+
+    private static unsafe rhino_status Shown(Option<bool> shown, bool* prior) {
+        fixed (bool* wanted = shown.ToSeq().AsSpan())
+            return HostNative.rhino_surface_indicators_set(wanted, prior);
+    }
 
     // --- [GRAPHICS]
 
@@ -334,15 +330,6 @@ public static class Appearance {
             let available = stack - chrome - addend
             from fits in IO.lift(Fault.Unless(addend >= 0 && available >= 0, RhinoReason.OutOfRange, (stack, chrome, addend)))
             select checked((int)(available / pitch * pitch + addend))).OnMainThread;
-
-    // --- [INDICATORS]
-
-    private static unsafe Fin<bool> Indicators(Option<bool> shown) => Native.Value<bool>(nameof(SurfaceIndicators), prior => Shown(shown, prior));
-
-    private static unsafe rhino_status Shown(Option<bool> shown, bool* prior) {
-        fixed (bool* wanted = shown.ToSeq().AsSpan())
-            return HostNative.rhino_surface_indicators_set(wanted, prior);
-    }
 
     // --- [CHOICES]
 

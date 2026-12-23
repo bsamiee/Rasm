@@ -9,7 +9,7 @@ using Rasm.Imaging.Tone;
 
 namespace Rasm.Metal.Benchmarks;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public enum LookExecution {
     FusedLook,
@@ -18,7 +18,7 @@ public enum LookExecution {
     LookWithLiveReadings,
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("PassEncoder")]
 public class PassEncoderBenchmarks : FramePassBenchmarks {

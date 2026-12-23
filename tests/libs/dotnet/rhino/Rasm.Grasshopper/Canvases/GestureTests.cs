@@ -14,6 +14,8 @@ using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Canvases;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 internal sealed class Counter : IDefined<ObjectDefinition> {
     internal static ConditionalWeakTable<IDocumentObject, CanvasObjectScope<int>> Controls { get; } = [];
 
@@ -23,6 +25,8 @@ internal sealed class Counter : IDefined<ObjectDefinition> {
             return new Body();
         });
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class GestureTests {

@@ -12,6 +12,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Viewport;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class DepthReadingTests(Fixtures fixtures) {
     public enum Source { Captured, Drawn, Cropped, Computed }

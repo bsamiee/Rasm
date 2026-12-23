@@ -4,7 +4,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ImageRules {
     public static ImageRules Default { get; } = new();
@@ -84,6 +84,23 @@ public sealed record ImageRules {
 }
 
 public closed record FootprintPolicy {
+    public sealed record Inherited : FootprintPolicy;
+
+    public sealed record Exact : FootprintPolicy;
+
+    public sealed record Bucketed(int Step = 64) : FootprintPolicy {
+        public Factor Growth { get; init; } = new(0.25f);
+
+        internal double Tier(double pixels) {
+            double step = int.Max(1, Step);
+            double growth = 1d + (float)Growth;
+            double units = double.Ceiling(double.Max(1d, (pixels - Tolerance) / step));
+            double exponent = double.Ceiling(double.Log(units, growth));
+            double lower = double.Ceiling(double.Pow(growth, exponent - 1d));
+            return step * (lower >= units ? lower : double.Max(units, double.Ceiling(double.Pow(growth, exponent))));
+        }
+    }
+
     private const double Tolerance = 1e-3;
 
     public static FootprintPolicy Default { get; } = new Inherited();
@@ -123,21 +140,4 @@ public closed record FootprintPolicy {
 
     private static SKSizeI Capped(SKSizeI size, Option<SKSizeI> limit)
         => limit.Fold(size, static (current, cap) => new SKSizeI(int.Min(current.Width, cap.Width), int.Min(current.Height, cap.Height)));
-
-    public sealed record Inherited : FootprintPolicy;
-
-    public sealed record Exact : FootprintPolicy;
-
-    public sealed record Bucketed(int Step = 64) : FootprintPolicy {
-        public Factor Growth { get; init; } = new(0.25f);
-
-        internal double Tier(double pixels) {
-            double step = int.Max(1, Step);
-            double growth = 1d + (float)Growth;
-            double units = double.Ceiling(double.Max(1d, (pixels - Tolerance) / step));
-            double exponent = double.Ceiling(double.Log(units, growth));
-            double lower = double.Ceiling(double.Pow(growth, exponent - 1d));
-            return step * (lower >= units ? lower : double.Max(units, double.Ceiling(double.Pow(growth, exponent))));
-        }
-    }
 }

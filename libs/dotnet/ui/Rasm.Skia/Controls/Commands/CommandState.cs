@@ -6,13 +6,9 @@ using SuperLinq;
 
 namespace Rasm.Skia.Controls.Commands;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record CommandState<TState> where TState : notnull {
-    private protected CommandState() { }
-
-    // --- [CASES]
-
     public sealed record Executable(IO<Unit> Run) : CommandState<TState> {
         public Option<IO<Unit>> Preview { get; init; }
     }
@@ -21,7 +17,7 @@ public closed record CommandState<TState> where TState : notnull {
 
     public sealed record Refused(Error Reason) : CommandState<TState>;
 
-    // --- [DERIVED]
+    private protected CommandState() { }
 
     public bool IsEnabled => this is not Refused;
 

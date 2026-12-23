@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.ErrorIdentity;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ErrorTypeTestTests : CSharpRuleTest<ErrorTypeTestRule> {
     [Fact]
     public Task AnErrorMayContainSeveralFailuresUntilALeafHasBeenSelected()

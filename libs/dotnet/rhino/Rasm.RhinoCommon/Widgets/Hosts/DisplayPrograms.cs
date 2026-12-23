@@ -12,7 +12,7 @@ using System.Runtime.InteropServices;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [System.Runtime.Versioning.SupportedOSPlatform("macos")]
 internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identities) {

@@ -3,7 +3,7 @@ using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Color;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ColorMetadata {
     private ColorMetadata(PixelContent content, float edrHeadroom = 1f,

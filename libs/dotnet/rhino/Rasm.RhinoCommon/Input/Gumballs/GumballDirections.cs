@@ -3,19 +3,21 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Input.Gumballs;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public enum GumballGripDirections { ControlPolygon, Tangents, Extrapolated }
 
 public enum GumballCompassDirection { East, West, North, South, Normal }
 
 public closed record GumballDirections {
-    public abstract Vector3d Normal { get; init; }
-
     public sealed record Compass(Vector3d East, Vector3d West, Vector3d North, Vector3d South, Vector3d Normal) : GumballDirections;
 
     public sealed record Edges(Vector3d Normal, Seq<Vector3d> Along) : GumballDirections {
         public Seq<uint> EdgeIds { get; init; }
         public Option<int> ActiveEdge { get; init; }
     }
+
+    public abstract Vector3d Normal { get; init; }
 
     public static Option<GumballDirections> Of(GripObject grip, GumballGripDirections policy = GumballGripDirections.ControlPolygon, bool wrap = false) {
         bool evaluated = grip.GetGripDirections(out Vector3d u, out Vector3d v, out Vector3d normal);

@@ -9,6 +9,8 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.LanguageExt;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class LiftedContinuationRule() : CompilationStartAnalyzer(Descriptors.LiftedContinuation) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
@@ -152,8 +154,6 @@ public sealed class ThrownFailureInLiftRule() : CompilationStartAnalyzer(Descrip
                 : InAssemblyOf(call.TargetMethod, package.Prelude)
                     && call.Arguments.Any(static argument => Lambda(argument.Value) is { } handler && SingleOperation(handler.Body) is IThrowOperation);
 
-        // --- [TARGETS]
-
         static bool AcceptsCarrier(IInvocationOperation call, INamedTypeSymbol carrier)
             => FirstAncestor<IAnonymousFunctionOperation>(call) is { } function
             && DeclaredOperations.DelegateArgument(function) is { Parent: IInvocationOperation { TargetMethod: var method }, Parameter.Ordinal: var ordinal }
@@ -169,8 +169,6 @@ public sealed class ThrownFailureInLiftRule() : CompilationStartAnalyzer(Descrip
                 } && !ImplementsInterfaceMember(property)
                     ? carrier.ConstructedFrom.Construct([.. carrier.TypeArguments.RemoveAt(carrier.TypeArguments.Length - 1), property.Type])
                     : null;
-
-        // --- [GUARDS]
 
         bool IsGuarded(IInvocationOperation call, IOperation receiver, DataFlow flow)
             => Variable(SkipConversions(receiver)) is { } variable && !References(call, variable).Any(IsWrite)

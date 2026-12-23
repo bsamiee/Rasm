@@ -24,6 +24,8 @@ using Rasm.Skia;
 
 namespace Darkroom.Interface.Picture;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class VariationTool {
     internal static Fin<IO<Unit>> Open(DarkroomState room, Effect effect, Key setting)
         => EffectVariation.Of(effect, setting).ToFin(Fault.Of(DarkroomReason.Missing, setting)).Bind(slots =>

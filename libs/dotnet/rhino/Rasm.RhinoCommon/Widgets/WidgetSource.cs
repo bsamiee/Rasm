@@ -15,6 +15,8 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Widgets;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record WidgetPresence(bool Visible, bool Enabled, double Scale, WidgetStyleSheet StyleSheet) {
     public static readonly WidgetPresence Shown = new(Visible: true, Enabled: true, Scale: 1d, WidgetStyleSheet.Empty);
 
@@ -54,6 +56,8 @@ public closed record WidgetSource<TState> where TState : notnull {
 
     public sealed record Each(Func<RhinoDoc, State> In) : WidgetSource<TState>;
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class WidgetSource {
     public static WidgetSource<TState>.Following Following<TState>(CustomObjectDefinition<TState> objects) where TState : notnull

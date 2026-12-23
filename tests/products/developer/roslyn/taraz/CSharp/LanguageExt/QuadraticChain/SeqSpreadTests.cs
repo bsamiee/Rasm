@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.QuadraticChain;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class SeqSpreadTests : CSharpRuleTest<SeqSpreadRule> {
     [Fact]
     public Task AppendingPreservesSourceOrderAndPrependingPlacesTheItemFirst()

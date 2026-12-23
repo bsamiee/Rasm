@@ -16,18 +16,9 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Display.Conduits;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly ref struct PixelView {
-    internal PixelView(PixelExtent extent, int stride, DisplayPixelFormat format, ReadOnlySpan<byte> bytes, bool bottomUp = false, System.Drawing.Point origin = default) {
-        Extent = extent;
-        Origin = origin;
-        Stride = stride;
-        Format = format;
-        Bytes = bytes;
-        BottomUp = bottomUp;
-    }
-
     public PixelExtent Extent { get; }
     public Size Size => new(Extent.Width, Extent.Height);
     public System.Drawing.Point Origin { get; }
@@ -36,6 +27,15 @@ public readonly ref struct PixelView {
     public bool BottomUp { get; }
     public DisplayPixelFormat Format { get; }
     public ReadOnlySpan<byte> Bytes { get; }
+
+    internal PixelView(PixelExtent extent, int stride, DisplayPixelFormat format, ReadOnlySpan<byte> bytes, bool bottomUp = false, System.Drawing.Point origin = default) {
+        Extent = extent;
+        Origin = origin;
+        Stride = stride;
+        Format = format;
+        Bytes = bytes;
+        BottomUp = bottomUp;
+    }
 
     public ReadOnlySpan<byte> Row(int index)
         => index >= 0 && index < Extent.Height
@@ -110,8 +110,36 @@ public readonly record struct FrameScreenPort(int Left, int Right, int Bottom, i
 
 [SupportedOSPlatform("macos")]
 public sealed class MetalFrameInfo {
-
     private readonly rhino_frame_flags _flags;
+
+    public Guid Viewport { get; }
+    public Option<FrameScreenPort> ScreenPort { get; }
+    public Rectangle ViewportPort { get; }
+    public System.Drawing.Point FramebufferOrigin { get; }
+    public Size FramebufferSize { get; }
+    public double DpiScale { get; }
+    public Option<Transform> WorldToClip { get; }
+    public ReadOnlyMemory<Point4d> ClippingPlanes { get; }
+    public Fin<ReadOnlyMemory<Vector4>> MetalClipping { get; }
+    public Size Pixels { get; }
+    public uint Channel { get; }
+    public int RenderPass { get; }
+    public int NestLevel { get; }
+    public Option<double> ThicknessScale { get; }
+    public bool Imprecise => _flags.HasFlag(rhino_frame_flags.display_precision_error_greater);
+    public bool RequiresCompleteDraw => _flags.HasFlag(rhino_frame_flags.requires_complete_draw);
+    public bool OverlayRedraw => _flags.HasFlag(rhino_frame_flags.overlay_redraw);
+    public bool Auxiliary => _flags.HasFlag(rhino_frame_flags.auxiliary_pass);
+    public bool Printing => _flags.HasFlag(rhino_frame_flags.printing);
+    public bool ViewCapture => _flags.HasFlag(rhino_frame_flags.view_capture);
+    public uint Serial { get; }
+    public uint StereoEye { get; }
+    public uint FramesPerSecond { get; }
+    public bool InferredAttachments { get; }
+    public (MTLPixelFormat First, MTLPixelFormat Second) ColorFormats { get; }
+    public MTLPixelFormat DepthFormat { get; }
+    public MTLPixelFormat StencilFormat { get; }
+    public nuint SampleCount { get; }
 
     internal MetalFrameInfo(rhino_frame facts, rhino_frame_pass pass) {
         _flags = facts.flags;
@@ -140,34 +168,6 @@ public sealed class MetalFrameInfo {
         SampleCount = facts.raster_sample_count;
     }
 
-    // --- [FACTS]
-
-    public Guid Viewport { get; }
-    public Option<FrameScreenPort> ScreenPort { get; }
-    public Rectangle ViewportPort { get; }
-    public System.Drawing.Point FramebufferOrigin { get; }
-    public Size FramebufferSize { get; }
-    public double DpiScale { get; }
-    public Option<Transform> WorldToClip { get; }
-    public ReadOnlyMemory<Point4d> ClippingPlanes { get; }
-    public Fin<ReadOnlyMemory<Vector4>> MetalClipping { get; }
-    public Size Pixels { get; }
-    public uint Channel { get; }
-    public int RenderPass { get; }
-    public int NestLevel { get; }
-    public Option<double> ThicknessScale { get; }
-    public bool Imprecise => _flags.HasFlag(rhino_frame_flags.display_precision_error_greater);
-    public bool RequiresCompleteDraw => _flags.HasFlag(rhino_frame_flags.requires_complete_draw);
-    public bool OverlayRedraw => _flags.HasFlag(rhino_frame_flags.overlay_redraw);
-    public bool Auxiliary => _flags.HasFlag(rhino_frame_flags.auxiliary_pass);
-    public bool Printing => _flags.HasFlag(rhino_frame_flags.printing);
-    public bool ViewCapture => _flags.HasFlag(rhino_frame_flags.view_capture);
-    public uint Serial { get; }
-    public uint StereoEye { get; }
-    public uint FramesPerSecond { get; }
-
-    // --- [PASSES]
-
     private static unsafe ReadOnlyMemory<Point4d> CopiedPlanes(rhino_frame_pass pass) {
         ReadOnlySpan<rhino_frame_plane> native = new(pass.clip_planes, checked((int)pass.clip_plane_count));
         Point4d[] planes = new Point4d[native.Length];
@@ -195,25 +195,19 @@ public sealed class MetalFrameInfo {
 
         return Fin.Succ<ReadOnlyMemory<Vector4>>(planes);
     }
-
-    public bool InferredAttachments { get; }
-    public (MTLPixelFormat First, MTLPixelFormat Second) ColorFormats { get; }
-    public MTLPixelFormat DepthFormat { get; }
-    public MTLPixelFormat StencilFormat { get; }
-    public nuint SampleCount { get; }
 }
 
 [SupportedOSPlatform("macos")]
 public readonly ref struct MetalFrame {
     private readonly nint _print;
 
-    private MetalFrame(MetalFrameInfo facts, IMTLDevice device, IMTLCommandQueue queue, IMTLRenderCommandEncoder encoder, nint print)
-        => (Facts, Device, Queue, Encoder, _print) = (facts, device, queue, encoder, print);
-
     public MetalFrameInfo Facts { get; }
     public IMTLDevice Device { get; }
     public IMTLCommandQueue Queue { get; }
     public IMTLRenderCommandEncoder Encoder { get; }
+
+    private MetalFrame(MetalFrameInfo facts, IMTLDevice device, IMTLCommandQueue queue, IMTLRenderCommandEncoder encoder, nint print)
+        => (Facts, Device, Queue, Encoder, _print) = (facts, device, queue, encoder, print);
 
     public Option<ViewCaptureSettings> CopyPrintSettings() => _print is 0 ? None : Optional(Interop.ViewCaptureFromPointer(_print));
 
@@ -225,8 +219,6 @@ public readonly ref struct MetalFrame {
         descriptor.StencilAttachmentPixelFormat = Facts.StencilFormat;
         descriptor.RasterSampleCount = Facts.SampleCount;
     }
-
-    // --- [READING]
 
     public static unsafe IO<MetalFrameInfo> Read(DisplayPipeline pipeline, double tolerance)
         => IO.lift(() => Native.Value<(rhino_frame Facts, rhino_frame_pass Pass)>(pipeline,

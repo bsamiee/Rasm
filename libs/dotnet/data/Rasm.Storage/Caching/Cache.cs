@@ -11,8 +11,6 @@ public enum CacheRemoval {
     Remove,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed record CacheLookup<TValue> {
     public sealed record Fresh(TValue Value) : CacheLookup<TValue>;
 
@@ -69,8 +67,6 @@ public sealed record CacheEntryPolicy(
             .Map(_ => this);
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed record CacheEntry<TKey, TValue>(
     string Region, TKey Key, Option<StoreCodec<TValue>> Codec = default, Option<string> WireIdentity = default)
     where TKey : notnull {
@@ -96,6 +92,8 @@ public sealed record CacheEntry<TKey, TValue>(
     private Fin<Unit> OutsideBatch(StoreInterpreter target, Option<Scope> scope)
         => Fault.Unless(!scope.Exists(static held => held is Scope.Batch), StorageReason.Unsupported, (Engine: target.GetType(), Region, Scope: scope));
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Cache {
     public static CacheEntry<TKey, TValue> Entry<TKey, TValue>(string region, TKey key) where TKey : notnull => new(region, key);

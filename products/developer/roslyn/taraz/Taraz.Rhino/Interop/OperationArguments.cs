@@ -7,7 +7,7 @@ using Taraz.Rhino.Geometry;
 
 namespace Taraz.Rhino.Interop;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 file sealed class UnusedGroups(CompilationStart host, INamedTypeSymbol owner, ISymbol removal, ISymbol newId) : ScopeAnalyzer<IFieldReferenceOperation, SymbolAnalysisContext> {
     internal override ImmutableArray<OperationKind> Kinds => [OperationKind.FieldReference];
@@ -112,8 +112,6 @@ file sealed class StorageArguments(CompilationStart start, RhinoCommonSymbols sd
         ];
     }
 
-    // --- [BLOCKS]
-
     private AnalyzerAction Blocks() {
         INamedTypeSymbol? definition = Host.Type("T:Rhino.DocObjects.InstanceDefinition");
         ImmutableArray<ISymbol> indexes = Host.Members("P:Rhino.DocObjects.InstanceDefinition.Index");
@@ -161,7 +159,7 @@ file sealed class StorageArguments(CompilationStart start, RhinoCommonSymbols sd
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class IgnoredArgumentRule() : CompilationStartAnalyzer(Descriptors.IgnoredArgument) {

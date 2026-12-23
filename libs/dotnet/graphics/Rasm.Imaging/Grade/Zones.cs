@@ -5,7 +5,7 @@ using Rasm.Imaging.Tone;
 
 namespace Rasm.Imaging.Grade;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<string>]
 public sealed partial class GradingStyle {
@@ -32,15 +32,6 @@ public sealed record GradingRgbmsw(float Red, float Green, float Blue, float Mas
 }
 
 public closed record ZoneCurve {
-    public abstract float Evaluate(float t);
-
-    private static (int Left, double Curvature) Segment(CurveKnots knots, Arr<float> axis, float t) {
-        int found = axis.AsSpan().BinarySearch(t) switch { >= 0 and var knot => knot, var after => ~after - 1 };
-        (int left, int right) = (int.Max(found, 0), int.Min(found + 1, knots.X.Length - 1));
-        double curvature = left == right ? 0d : 0.5d * (knots.Slopes[right] - knots.Slopes[left]) / (knots.X[right] - knots.X[left]);
-        return (left, curvature);
-    }
-
     public sealed record Identity : ZoneCurve {
         public override float Evaluate(float t) => t;
     }
@@ -67,6 +58,15 @@ public closed record ZoneCurve {
 
     public sealed record Tailed(Inverse Below, float Start, float Quadratic, float Linear, float Constant) : ZoneCurve {
         public override float Evaluate(float t) => t < Start ? Below.Evaluate(t) : float.FusedMultiplyAdd(t, float.FusedMultiplyAdd(t, Quadratic, Linear), Constant);
+    }
+
+    public abstract float Evaluate(float t);
+
+    private static (int Left, double Curvature) Segment(CurveKnots knots, Arr<float> axis, float t) {
+        int found = axis.AsSpan().BinarySearch(t) switch { >= 0 and var knot => knot, var after => ~after - 1 };
+        (int left, int right) = (int.Max(found, 0), int.Min(found + 1, knots.X.Length - 1));
+        double curvature = left == right ? 0d : 0.5d * (knots.Slopes[right] - knots.Slopes[left]) / (knots.X[right] - knots.X[left]);
+        return (left, curvature);
     }
 }
 

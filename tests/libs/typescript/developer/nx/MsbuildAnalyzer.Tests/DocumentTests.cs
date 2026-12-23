@@ -2,7 +2,7 @@ using Xunit;
 
 namespace MsbuildAnalyzer.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public sealed class DocumentWorkspace() : Analyzed(
         ("docs/Inside/Inside.csproj", Documents("openapi")),
@@ -23,10 +23,9 @@ public sealed class DocumentWorkspace() : Analyzed(
         => TempWorkspace.Project($"<PropertyGroup><OpenApiDocumentsDirectory>{directory}</OpenApiDocumentsDirectory><OpenApiGenerateDocumentsOptions>{string.Join(' ', options)}</OpenApiGenerateDocumentsOptions></PropertyGroup>");
 }
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class DocumentTests(DocumentWorkspace analyzed) : IClassFixture<DocumentWorkspace> {
-
-    // --- [DOCUMENTS]
-
     [Theory]
     [InlineData("Inside", "docs/Inside/openapi/Inside.json", "docs/Inside/openapi/Inside_*.json")]
     [InlineData("Above", "contracts/Above/Above.json", "contracts/Above/Above_*.json")]

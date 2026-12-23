@@ -16,7 +16,7 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Widgets.Interaction;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record Handle<TState> where TState : notnull {
     public abstract Property<TState> Value { get; }
@@ -31,6 +31,8 @@ public abstract record Handle<TState> where TState : notnull {
 
 public sealed record Handle<TState, T>(Property<TState, T> Member, Func<Bound<T>, WidgetState<TState>, Seq<Handle>> Placed)
     : Handle<TState> where TState : notnull where T : notnull {
+    private static readonly WidgetStyle s_explained = new() { InactiveOpacity = 1d, InactiveWidth = 1d };
+
     public override Property<TState> Value => Member;
 
     private Func<TState, Widget> Samples { get; init; } = static _ => Widget.Empty;
@@ -80,16 +82,14 @@ public sealed record Handle<TState, T>(Property<TState, T> Member, Func<Bound<T>
                        select Matched(state.Value, mark)).IfNone(Widget.Empty)
                     + Monoid.combine(state.Targets.Tail.Filter(Offered).Map(Alongside))).Styled(s_explained)
                 : Widget.Empty);
-
-    private static readonly WidgetStyle s_explained = new() { InactiveOpacity = 1d, InactiveWidth = 1d };
 }
 
 public closed record HandlePaint {
-    public (ColorBinding Captured, ColorBinding Refused) Feedback { get; init; } = (WidgetStyleSheet.Captured, WidgetStyleSheet.Refused);
-
     public sealed record Directed(Option<Axes> Axis = default) : HandlePaint;
     public sealed record Paint(WidgetPaint Color) : HandlePaint;
     public sealed record Ramp(Seq<GradientStop> Stops) : HandlePaint;
+
+    public (ColorBinding Captured, ColorBinding Refused) Feedback { get; init; } = (WidgetStyleSheet.Captured, WidgetStyleSheet.Refused);
 }
 
 public sealed record Handle(WidgetPart Grip) {
@@ -298,8 +298,6 @@ public static class Handles {
     internal static WidgetStyle Engaged { get; } = new() { Reveal = WidgetReveal.Engaged };
 
     internal static WidgetStyle Held { get; } = new() { Reveal = WidgetReveal.Held };
-
-    // --- [HANDLES]
 
     public static Handle Of(Drag drag)
         => new(new WidgetPart(s_origin) {

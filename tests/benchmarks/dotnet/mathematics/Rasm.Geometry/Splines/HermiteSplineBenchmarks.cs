@@ -4,7 +4,7 @@ using Rasm.Benchmarking;
 
 namespace Rasm.Geometry.Benchmarks.Splines;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Bezier")]
 public class HermiteSplineBenchmarks {

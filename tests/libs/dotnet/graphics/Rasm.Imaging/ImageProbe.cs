@@ -7,6 +7,8 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record ExrChannelReport(string Dtype, int Height, int Width, ImmutableArray<double> Values);
 
 internal sealed record ExrPartReport(
@@ -44,6 +46,8 @@ internal sealed record SampleReport(string Name, string Gamut, string Transfer, 
 internal sealed record SamplesReport(ImmutableArray<SampleReport> Samples);
 
 internal sealed record ExrWriteChannel(string Dtype, int Height, int Width, ImmutableArray<double> Values);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 [CollectionDefinition]
 public sealed class ImageProbeGroup : ICollectionFixture<ImageProbeFixture>;

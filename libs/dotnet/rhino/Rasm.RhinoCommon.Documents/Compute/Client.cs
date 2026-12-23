@@ -14,11 +14,9 @@ using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.RhinoCommon.Documents.Compute;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ComputeAddress {
-    private ComputeAddress(Uri endpoint) => Endpoint = endpoint;
-
     public Uri Endpoint { get; }
 
     public Option<string> ApiKey { get; private init; }
@@ -32,6 +30,8 @@ public sealed record ComputeAddress {
     public Option<ActivitySource> Activities { get; init; }
 
     public Option<ILoggerFactory> Logging { get; init; }
+
+    private ComputeAddress(Uri endpoint) => Endpoint = endpoint;
 
     public static Fin<ComputeAddress> From(
         Uri endpoint, Option<string> apiKey = default, Option<NodaTime.Duration> timeout = default, Option<int> compressAbove = default)
@@ -71,15 +71,7 @@ public closed record ChildPoolAction {
 
 public sealed record ChildPoolResult(Seq<int> Shutdown, Seq<int> Spawned, Option<int> Active);
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class ComputeSession : IAsyncDisposable {
-    private const string ApiKeyHeader = "RhinoComputeKey";
-    private const string MetadataHeader = "Rhino-Compute-Metadata";
-    private const string ServerTimingHeader = "Server-Timing";
-    private const string AcceptEncodingHeader = "Accept-Encoding";
-    private const string Gzip = "gzip";
-
     private sealed record Reply(string Operation, HttpStatusCode Status, bool Succeeded, byte[] Body, Option<ComputeTimings> Timings) {
         public Fin<Reply> Expected => Succeeded ? this : Rejected;
 
@@ -109,6 +101,12 @@ public sealed class ComputeSession : IAsyncDisposable {
                 ? Fin.Succ(value)
                 : Fault.Of(RhinoReason.Unreadable, (Operation, Status)));
     }
+
+    private const string ApiKeyHeader = "RhinoComputeKey";
+    private const string MetadataHeader = "Rhino-Compute-Metadata";
+    private const string ServerTimingHeader = "Server-Timing";
+    private const string AcceptEncodingHeader = "Accept-Encoding";
+    private const string Gzip = "gzip";
 
     private readonly ComputeAddress _address;
     private readonly HttpClient _client;
@@ -198,7 +196,7 @@ public sealed class ComputeSession : IAsyncDisposable {
     public IO<ComputeCapabilities> Negotiate(Seq<ComputeRequirement> requirements, Option<RequestIdentity> identity = default)
         => Probe(ComputeRequirement.Probes(requirements), identity).Bind(capabilities => IO.lift(capabilities.Supports(requirements)));
 
-    // --- [GEOMETRY]
+    // --- [EVALUATION]
 
     public IO<JsonElement> Describe(string route, Option<RequestIdentity> identity = default)
         => IO.lift(GeometryCall.Routed(route)).Bind(routed => Get(routed, ComputeWire.Default.JsonElement, identity));
@@ -210,8 +208,6 @@ public sealed class ComputeSession : IAsyncDisposable {
             var rows => Invoked(call, [("multiple", "true")], JsonSerializer.SerializeToUtf8Bytes([.. rows.Map(static row => row.ToArray())], ComputeWire.Default.JsonElementArrayArray), ComputeWire.Default.JsonElementArray, identity)
                 .Map(static results => toSeq(results)),
         };
-
-    // --- [GRASSHOPPER]
 
     public IO<DefinitionContract> InspectDefinition(DefinitionSource source, Option<RequestIdentity> identity = default)
         => IO.lift(source.Validated).Bind(valid => Sourced(valid, held => held switch {
@@ -235,8 +231,6 @@ public sealed class ComputeSession : IAsyncDisposable {
                    _ => reply.Rejected,
                })))
            select solved;
-
-    // --- [SCRIPTING]
 
     public IO<ScriptEvaluationResult> EvaluateScript(ScriptEvaluationRequest request, Option<RequestIdentity> identity = default)
         => Send(HttpMethod.Post, "script/evaluate", Some(JsonSerializer.SerializeToUtf8Bytes(ScriptWire.Of(request), ComputeWire.Default.ScriptWire)), identity)

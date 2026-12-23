@@ -7,7 +7,7 @@ using NodaTime;
 
 namespace Rasm.Databases.ClickHouse;
 
-// --- [CONNECTION] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #pragma warning disable CHTCP0001
 [Experimental(ClickHouseAddress.ExperimentalTcpDiagnosticId)]

@@ -16,7 +16,7 @@ using SuperLinq;
 
 namespace Rasm.Skia.Controls.Collections;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed partial record CollectionView<T> where T : notnull {
     private View Listed(Projection projection, Context context, Arrangement.List list) {

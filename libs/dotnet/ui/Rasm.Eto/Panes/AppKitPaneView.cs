@@ -26,14 +26,11 @@ using SkiaSharp;
 
 namespace Rasm.Eto.Panes;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
 [Register]
 internal sealed class AppKitPaneView : NSView {
-
-    // --- [MODELS]
-
     private sealed class DisplayLinkProxy(WeakReference<AppKitPaneView> owner) : CAMetalDisplayLinkDelegate {
         public override void NeedsUpdate(CAMetalDisplayLink link, CAMetalDisplayLinkUpdate update) {
             if (owner.TryGetTarget(out AppKitPaneView? pane)) {
@@ -45,8 +42,6 @@ internal sealed class AppKitPaneView : NSView {
             link.Paused = true;
         }
     }
-
-    // --- [STATE]
 
     private sealed record NativeSlot(Control Control, NSView Clip, NSView View);
 
@@ -140,7 +135,7 @@ internal sealed class AppKitPaneView : NSView {
 
     public override CALayer MakeBackingLayer() => _metal;
 
-    // --- [CLOCK_AND_BACKING]
+    // --- [BACKING]
 
     public override void ViewDidMoveToWindow() {
         base.ViewDidMoveToWindow();
@@ -354,17 +349,6 @@ internal sealed class AppKitPaneView : NSView {
     internal bool OwnsPlacedResponder(NSResponder responder)
         => responder is NSView view && toSeq(_placed.Controls.Values).Exists(slot => ReferenceEquals(view, slot.Control.View) || view.IsDescendantOf(slot.Control.Clip));
 
-    internal Unit Close() {
-        _released = true;
-        DetachMetalLink();
-        _drop = None;
-        ignore(Entered(None));
-        _pending.Iter(static held => held.Lease.Dispose());
-        _pending = None;
-        _accessibility?.Clear();
-        return unit;
-    }
-
     // --- [PRESENTATION]
 
     internal Fin<Option<GraphiteDevice.FrameWork>> PrepareGpuFrame(
@@ -516,7 +500,7 @@ internal sealed class AppKitPaneView : NSView {
     public override NSObject GetAccessibilityFocusedUIElement()
         => Accessibility.Focused.IfNone(base.GetAccessibilityFocusedUIElement);
 
-    // --- [PLACED_AND_TEXT]
+    // --- [CONTROLS]
 
     internal IO<Unit> Placed(PaneChange.Placed? change = null, Option<AccessibilityTree> speech = default)
         => IO.lift(() => _placed).Bind(prior => {
@@ -532,6 +516,37 @@ internal sealed class AppKitPaneView : NSView {
                 => IO.lift(() => Fault.Unless(!_released && ReferenceEquals(_placed, prior), SkiaReason.Refused, this)
                     .Map(_ => ignore(_placed = next)));
         });
+
+    private PlacedControls<NativeSlot> Slots()
+        => new(
+            (slot, at, node) => IO.lift(() => _held.ToFin(Fault.Of(SkiaReason.Missing, slot))).Bind(held => held.Host.Native(slot, node))
+                .Bind(control => IO.lift(() => new NSView { ClipsToBounds = true }).Transferring(clip => IO.lift(() => {
+                    return Fault.Unless(!_released, SkiaReason.Refused, slot).Bind(_ => {
+                        control.AttachNative();
+                        return Optional(Runtime.GetNSObject<NSView>(control.NativeHandle)).ToFin(Fault.Of(SkiaReason.Refused, slot));
+                    }).Map(view => {
+                        clip.AddSubview(view);
+                        AddSubview(clip);
+                        return Slotted(new NativeSlot(control, clip, view), at);
+                    });
+                }), clip => Detached(control, clip))),
+            (slot, at) => IO.lift(() => _released ? slot : Slotted(slot, at)),
+            static slot => Detached(slot.Control, slot.Clip));
+
+    private static IO<Unit> Detached(Control control, NSView clip)
+        => IO.lift(clip.RemoveFromSuperview)
+            .Ensuring(IO.lift(() => toSeq(clip.Subviews).Iter(static view => view.RemoveFromSuperview())))
+            .Ensuring(IO.lift(control.DetachNative))
+            .Ensuring(IO.lift(clip.Dispose));
+
+    private static NativeSlot Slotted(NativeSlot slot, (SKRect Frame, SKRect Clip) at) {
+        slot.Clip.Hidden = at.Clip.IsEmpty;
+        slot.Clip.Frame = new CGRect(at.Clip.Left, at.Clip.Top, at.Clip.Width, at.Clip.Height);
+        slot.View.Frame = new CGRect(at.Frame.Left - at.Clip.Left, at.Clip.Bottom - at.Frame.Bottom, at.Frame.Width, at.Frame.Height);
+        return slot;
+    }
+
+    // --- [TEXT]
 
     internal Unit Entered(Option<TextSession> session) {
         Option<(AppKitTextInput Client, NSTextInputContext Context)> previous = _entering;
@@ -574,41 +589,6 @@ internal sealed class AppKitPaneView : NSView {
             else open.Context.Deactivate();
             _contextActive = active;
         });
-    }
-
-    internal Fin<Unit> Lifted(PaneChange.Lifted lifted, AppKitTransfer transfer, Option<NSImage> preview) {
-        using NSImage? image = preview.ValueUnsafe();
-        return _dragged.ToFin(Fault.Of(SkiaReason.Missing, lifted.Pane)).Bind(dragged =>
-            transfer.Begun(this, dragged.Event, lifted, preview).Map(_ => ignore(_dragged = None)));
-    }
-
-    private PlacedControls<NativeSlot> Slots()
-        => new(
-            (slot, at, node) => IO.lift(() => _held.ToFin(Fault.Of(SkiaReason.Missing, slot))).Bind(held => held.Host.Native(slot, node))
-                .Bind(control => IO.lift(() => new NSView { ClipsToBounds = true }).Transferring(clip => IO.lift(() => {
-                    return Fault.Unless(!_released, SkiaReason.Refused, slot).Bind(_ => {
-                        control.AttachNative();
-                        return Optional(Runtime.GetNSObject<NSView>(control.NativeHandle)).ToFin(Fault.Of(SkiaReason.Refused, slot));
-                    }).Map(view => {
-                        clip.AddSubview(view);
-                        AddSubview(clip);
-                        return Slotted(new NativeSlot(control, clip, view), at);
-                    });
-                }), clip => Detached(control, clip))),
-            (slot, at) => IO.lift(() => _released ? slot : Slotted(slot, at)),
-            static slot => Detached(slot.Control, slot.Clip));
-
-    private static IO<Unit> Detached(Control control, NSView clip)
-        => IO.lift(clip.RemoveFromSuperview)
-            .Ensuring(IO.lift(() => toSeq(clip.Subviews).Iter(static view => view.RemoveFromSuperview())))
-            .Ensuring(IO.lift(control.DetachNative))
-            .Ensuring(IO.lift(clip.Dispose));
-
-    private static NativeSlot Slotted(NativeSlot slot, (SKRect Frame, SKRect Clip) at) {
-        slot.Clip.Hidden = at.Clip.IsEmpty;
-        slot.Clip.Frame = new CGRect(at.Clip.Left, at.Clip.Top, at.Clip.Width, at.Clip.Height);
-        slot.View.Frame = new CGRect(at.Frame.Left - at.Clip.Left, at.Clip.Bottom - at.Frame.Bottom, at.Frame.Width, at.Frame.Height);
-        return slot;
     }
 
     // --- [KEYS]
@@ -825,7 +805,13 @@ internal sealed class AppKitPaneView : NSView {
     private void Routed(bool taken, NSEvent theEvent, Action<NSResponder, NSEvent> passed)
         => _held.Filter(_ => !taken).Bind(held => held.Host.Covered(this, theEvent)).Iter(below => passed(below, theEvent));
 
-    // --- [DROPS]
+    // --- [DRAGGING]
+
+    internal Fin<Unit> Lifted(PaneChange.Lifted lifted, AppKitTransfer transfer, Option<NSImage> preview) {
+        using NSImage? image = preview.ValueUnsafe();
+        return _dragged.ToFin(Fault.Of(SkiaReason.Missing, lifted.Pane)).Bind(dragged =>
+            transfer.Begun(this, dragged.Event, lifted, preview).Map(_ => ignore(_dragged = None)));
+    }
 
     public override NSDragOperation DraggingEntered(INSDraggingInfo sender) => Dropped(sender, EditPhase.Begin);
 
@@ -870,7 +856,18 @@ internal sealed class AppKitPaneView : NSView {
         };
     }
 
-    // --- [RELEASE]
+    // --- [CLEANUP]
+
+    internal Unit Close() {
+        _released = true;
+        DetachMetalLink();
+        _drop = None;
+        ignore(Entered(None));
+        _pending.Iter(static held => held.Lease.Dispose());
+        _pending = None;
+        _accessibility?.Clear();
+        return unit;
+    }
 
     protected override void Dispose(bool disposing) {
         if (disposing) {

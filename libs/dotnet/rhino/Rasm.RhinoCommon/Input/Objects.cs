@@ -14,8 +14,6 @@ namespace Rasm.RhinoCommon.Input;
 [Flags]
 public enum SelectionScope { None = 0, SubObjects = 1, Groups = 1 << 1, References = 1 << 2, Locked = 1 << 3, Grips = 1 << 4, InactiveDetails = 1 << 5, BottomObject = 1 << 6 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed record SelectionEnd {
     public sealed record OnEnter : SelectionEnd;
 

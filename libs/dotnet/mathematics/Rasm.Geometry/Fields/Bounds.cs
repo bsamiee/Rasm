@@ -2,12 +2,13 @@ using Rasm.Geometry.Curves;
 
 namespace Rasm.Geometry.Fields;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Bounds {
-    private Bounds(Vector3D<double> min, Vector3D<double> max) => (Min, Max) = (min, max);
     public Vector3D<double> Min { get; }
     public Vector3D<double> Max { get; }
+
+    private Bounds(Vector3D<double> min, Vector3D<double> max) => (Min, Max) = (min, max);
 
     public Vector3D<double> Center => Min / 2d + Max / 2d;
     public Vector3D<double> HalfSize => Max / 2d - Min / 2d;

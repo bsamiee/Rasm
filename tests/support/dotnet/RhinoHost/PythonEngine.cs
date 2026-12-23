@@ -8,6 +8,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Host;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 [CollectionDefinition]
 public sealed class PythonEngine : ICollectionFixture<PythonEngine>, IAsyncLifetime {
     private static readonly Guid s_ironPython = new(0x814d908a, 0xe25c, 0x493d, 0x97, 0xe9, 0xee, 0x38, 0x61, 0x95, 0x7f, 0x49);

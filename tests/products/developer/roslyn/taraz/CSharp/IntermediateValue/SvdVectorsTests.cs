@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.IntermediateValue;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class SvdVectorsTests : CSharpRuleTest<IntermediateValueRule> {
     [Fact]
     public Task SingularValuesAloneCanDisableVectorsEvenWhenReadSeveralTimes()

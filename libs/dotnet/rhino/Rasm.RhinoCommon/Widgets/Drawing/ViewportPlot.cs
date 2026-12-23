@@ -4,6 +4,8 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets.Drawing;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public sealed record PlotPoint(ScalarPoint At, params Seq<(WidgetPart Target, Readout Caption)> Links);
 
 public closed record PlotPicking {

@@ -7,6 +7,8 @@ using Rasm.RhinoCommon.UI;
 
 namespace Darkroom.Interface.Files;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed class FileProgress<T>(DeliveryReading delivery, Seq<T> files) where T : PlannedFile {
     internal Seq<T> Written { get; } = files.Filter(static file => file.Receipt.IsSome).Strict();
     internal Option<(FilePath Path, Error Error)> Failure { get; } = files.Choose(file =>

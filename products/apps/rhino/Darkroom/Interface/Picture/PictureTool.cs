@@ -9,6 +9,8 @@ using Wacton.Unicolour;
 
 namespace Darkroom.Interface.Picture;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal closed record CompareSide {
     internal sealed record Plain : CompareSide;
     internal sealed record Prior : CompareSide;

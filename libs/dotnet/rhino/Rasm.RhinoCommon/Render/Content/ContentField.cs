@@ -13,13 +13,7 @@ namespace Rasm.RhinoCommon.Render.Content;
 
 public enum FieldTexture { None, Encoded, Linear }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record ContentField<TState> where TState : notnull {
-    internal ContentField(
-        string key, Func<ContentField<TState>, RenderContent, string, TState, Fin<Field>> bind, Func<Field, TState, Fin<TState>> read, Func<TState, object> value, bool file)
-        => (Key, Bind, Read, Value, File) = (key, bind, read, value, file);
-
     public string Key { get; }
     public Option<string> Prompt { get; init; }
     public bool Hashed { get; init; } = true;
@@ -30,14 +24,16 @@ public sealed record ContentField<TState> where TState : notnull {
     internal Func<Field, TState, Fin<TState>> Read { get; }
     internal Func<TState, object> Value { get; }
     internal bool File { get; }
+
+    internal ContentField(
+        string key, Func<ContentField<TState>, RenderContent, string, TState, Fin<Field>> bind, Func<Field, TState, Fin<TState>> read, Func<TState, object> value, bool file)
+        => (Key, Bind, Read, Value, File) = (key, bind, read, value, file);
 }
 
 public closed record ParameterOwner {
     public sealed record Content(RenderContent Value, Option<string> Requirement = default) : ParameterOwner;
     public sealed record Meshes(RhinoObject Value, Guid Provider) : ParameterOwner;
     public sealed record Effect(PostEffectData Value) : ParameterOwner;
-
-    // --- [PARAMETERS]
 
     public IO<Option<T>> Read<T>(string name) where T : notnull
         => IO.lift(() => {
@@ -72,7 +68,6 @@ public closed record ParameterOwner {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ContentField {
-
     public static ContentField<TState> Of<TState, T>(string key, Lens<TState, T> value, FieldTexture texture = FieldTexture.None) where TState : notnull where T : notnull
         => new(
             key,
@@ -91,8 +86,6 @@ public static class ContentField {
             (field, state) => Conversions.Required(field.GetValue<string>(), subject: key).Map(read => path.Set(read, state)),
             state => path.Get(state),
             file: true);
-
-    // --- [BINDING]
 
     private static Fin<Field> Bound<TState, T>(ContentField<TState> row, RenderContent content, string prompt, T value, FieldTexture texture)
         where TState : notnull where T : notnull {

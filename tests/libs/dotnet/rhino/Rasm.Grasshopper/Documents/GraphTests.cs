@@ -10,6 +10,8 @@ using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Documents;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class GraphTests {
     [Fact]

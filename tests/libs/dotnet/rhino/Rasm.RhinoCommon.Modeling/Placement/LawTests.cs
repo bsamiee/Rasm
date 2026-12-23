@@ -6,12 +6,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Placement;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class LawTests {
-
-    // --- [KEYS]
-
     [Fact]
     public void UnsortedMonotoneKeysInterpolateWithoutOvershootOrReversal()
         => Gen.Double[0.05d, 0.25d].Select(Gen.Double[0.65d, 0.95d], Gen.Int[2, 50], Gen.Int[51, 55], Gen.Bool)
@@ -48,8 +45,6 @@ public sealed class LawTests {
         Assert.Equal(Some(1), fault.Index);
         Assert.Equal(keys[1], Assert.IsType<(double, double)>(fault.Subject));
     }
-
-    // --- [PLACEMENT]
 
     [Fact]
     public void LocalTwistAndScaleLeaveTheTargetOffsetUntwisted()

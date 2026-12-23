@@ -9,7 +9,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.History;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PolyEdgeSegment(
     Guid Object, ComponentIndex Component, Interval RealCurve, Interval SubCurve, Interval Proxy, Interval SegmentEdge, Interval SegmentTrim,
@@ -48,9 +48,6 @@ internal sealed unsafe class HistoryReadContext(ReplayHistoryData data, bool com
 }
 
 public sealed class HistoryKey<T> where T : notnull {
-
-    // --- [STATE]
-
     private readonly int _slots;
     private readonly Func<int, RhinoDoc, HistoryRecord, T, IO<Unit>> _write;
     private readonly Func<int, HistoryReadContext, IO<T>> _read;
@@ -64,7 +61,7 @@ public sealed class HistoryKey<T> where T : notnull {
 
     public IO<T> Read(ReplayHistoryData data) => IO.lift(() => new HistoryReadContext(data, _slots > 1)).Bind(context => _read(0, context)).OnMainThread;
 
-    // --- [COMPOSITION]
+    // --- [COMBINATION]
 
     public HistoryKey<T> At(int slot) {
         return new(
@@ -100,6 +97,7 @@ public sealed class HistoryKey<T> where T : notnull {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static unsafe class HistoryKey {
+    private delegate bool Getter<T>(int slot, out T value);
 
     // --- [VALUES]
 
@@ -244,8 +242,6 @@ public static unsafe class HistoryKey {
                                 select (target, point));
 
     // --- [CODECS]
-
-    private delegate bool Getter<T>(int slot, out T value);
 
     private static HistoryKey<T> Plain<T>(Func<HistoryRecord, Func<int, T, bool>> write, Func<ReplayHistoryData, Getter<T>> read) where T : notnull
         => new(1, (slot, _, record, value) => IO.lift(() => Fault.Unless(write(record)(slot, value), RhinoReason.Declined, typeof(T), slot)),

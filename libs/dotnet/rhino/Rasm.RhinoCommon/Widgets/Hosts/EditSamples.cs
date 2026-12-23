@@ -5,7 +5,7 @@ using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class EditSamples(Func<EditSamples.Stage, Seq<(Key Key, Seq<double> Values)>, IO<Unit>>? sent = null) {
     internal enum Stage { Initial, Requested, Released }

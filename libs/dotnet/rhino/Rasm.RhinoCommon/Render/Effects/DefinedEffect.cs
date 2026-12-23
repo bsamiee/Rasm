@@ -33,13 +33,8 @@ public interface IEffectRegistration {
     public static abstract IO<Unit> Prepare();
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistration
     where TSelf : DefinedEffect<TSelf, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull {
-
-    // --- [STATE]
-
     private static readonly Atom<Option<EffectDefinition<TState>>> s_prepared = Atom(Option<EffectDefinition<TState>>.None);
 
     private readonly EffectDefinition<TState> _definition;
@@ -253,7 +248,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
 
     public sealed override bool DisplayHelp() => Session.Run(_definition.Help.Map(static topic => topic.Show.Map(static _ => true)).IfNone(IO.pure(value: false))).IfFail(alternative: false);
 
-    // --- [RELEASE]
+    // --- [CLEANUP]
 
     public sealed override void Dispose(bool bDisposing) {
         EffectList.Released(this);
@@ -262,9 +257,6 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
 }
 
 internal sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, ICollapsibleSection, ICollapsibleSection2, ICollapsibleSection3 where TState : notnull {
-
-    // --- [STATE]
-
     private readonly PostEffectType _stage;
     private readonly EffectDefinition<TState> _definition;
     private readonly Func<RhinoDoc, StateSource<TState>, HostView.Section> _build;
@@ -339,7 +331,7 @@ internal sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, I
 
     void ICollapsibleSection3.UpdateView(uint flags) => Built.Iter(static built => built.Hosted.Reread());
 
-    // --- [RELEASE]
+    // --- [CLEANUP]
 
     private void ReleaseHolder() {
         Option<(HostView.Section View, HostedSection Hosted)> prior = _built;

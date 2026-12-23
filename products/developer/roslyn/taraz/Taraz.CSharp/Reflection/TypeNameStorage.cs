@@ -7,11 +7,10 @@ using Taraz.CSharp.LanguageExt;
 
 namespace Taraz.CSharp.Reflection;
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TypeNameTextRule() : CompilationStartAnalyzer(Descriptors.TypeNameText) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => host.Type(typeof(Type)) is { } type ? [new AnalyzerAction.CompilationEnd(() => new TypeNames(host, type, host.Table(static start => new LanguageExtSymbols(start))))] : [];
-
     private closed record TextFlow {
         internal sealed record TypeName(SyntaxReference Site, ImmutableArray<ISymbol> Destinations) : TextFlow;
 
@@ -128,4 +127,7 @@ public sealed class TypeNameTextRule() : CompilationStartAnalyzer(Descriptors.Ty
                 TargetMethod: { Name: "ToFin" or "ToValidation" or "ToEither" or "Fail" or "fail" or "guard" or "guardnot" } method,
             } && InAssemblyOf(method, package.Prelude)) is not null;
     }
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
+        => host.Type(typeof(Type)) is { } type ? [new AnalyzerAction.CompilationEnd(() => new TypeNames(host, type, host.Table(static start => new LanguageExtSymbols(start))))] : [];
 }

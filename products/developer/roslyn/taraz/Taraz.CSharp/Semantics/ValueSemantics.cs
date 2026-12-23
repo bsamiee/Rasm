@@ -4,6 +4,8 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.CSharp.Semantics;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed class ValueSemantics(CompilationStart host) {
     private readonly INamedTypeSymbol? _taskOfResult = host.Type(typeof(Task<>));
     private readonly INamedTypeSymbol? _valueTaskOfResult = host.Type("T:System.Threading.Tasks.ValueTask`1");

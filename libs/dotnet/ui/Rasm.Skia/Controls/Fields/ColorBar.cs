@@ -17,7 +17,7 @@ using Wacton.Unicolour.Datasets;
 
 namespace Rasm.Skia.Controls.Fields;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
     public ControlForm Form { get; init; } = ControlForm.Bar;
@@ -28,8 +28,6 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
     public Option<Factor> Fine { get; init; }
     public bool Snaps { get; init; }
     public GamutMap GamutMapping { get; init; } = GamutMap.OklchChromaReduction;
-
-    // --- [DRAWING]
 
     public static View Patch(Unicolour color)
         => Patched(new Material.Solid(new ColorValue.Fixed(color))) with {
@@ -207,8 +205,6 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
         => new(Ramp(space, from, to), new GradientShape.Linear(angle));
 }
 
-// --- [SPACES] --------------------------------------------------------------------------
-
 internal sealed class ColorChannels {
     internal static double Turn { get; } = double.RadiansToDegrees(double.Tau);
     private static readonly Scale s_hue = Scale.Angle.Within(0d, double.Tau) with { Curve = new ScaleCurve.Periodic(double.Tau) };
@@ -303,7 +299,7 @@ internal sealed class ColorChannels {
     }
 }
 
-// --- [NOTATION] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 file static class ColorText {
     private static readonly Configuration s_d50 = new(xyzConfig: XyzConfiguration.D50);

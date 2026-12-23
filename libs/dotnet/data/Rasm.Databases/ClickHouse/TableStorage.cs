@@ -6,7 +6,7 @@ using Rasm.Storage.Records;
 
 namespace Rasm.Databases.ClickHouse;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record CodecStage {
     public sealed record Delta(Option<int> Bytes = default) : CodecStage;

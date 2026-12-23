@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.Thinktecture.KeyLookup;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class SpanKeyLookupTests : CSharpRuleTest<SpanKeyLookupRule> {
     [Fact]
     public Task ReportsCopiesOnlyWhenTheGeneratedLookupUsesAnAlternateComparer()

@@ -15,7 +15,7 @@ using Rhino.DocObjects;
 
 namespace Arches.Viewport;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record ProfileMenu(ArchFamily Family, Option<Guid> Viewport = default, int Row = 0);
 
@@ -33,7 +33,7 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
     public Option<(Guid Owner, ArchFamily Family)> Primary { get; init; }
     public ArchIncrements Increments { get; init; } = ArchIncrements.Current;
 
-    // --- [VALUES]
+    // --- [READINGS]
 
     public double Rise => Arch.Rise;
     public double Span => Arch.Length;

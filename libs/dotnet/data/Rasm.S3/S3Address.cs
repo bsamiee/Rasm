@@ -35,8 +35,6 @@ public enum S3Profile {
     Compatible,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record S3Address(Uri Endpoint, string Bucket, string? Region, Option<AWSCredentials> Credentials = default) : StoreAddress {
     public Option<string> Prefix { get; init; }
 

@@ -14,19 +14,40 @@ using TinyEXR.IO;
 
 namespace Rasm.Imaging.Files;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+file sealed class PositionedSource(SafeFileHandle file) : IExactDataSource {
+    public long Length { get; } = RandomAccess.GetLength(file);
+
+    public bool HasKnownLength => true;
+
+    public bool TryGetLength(out long length) {
+        length = Length;
+        return true;
+    }
+
+    public DataTransferResult ReadExactly(long offset, Span<byte> destination) {
+        int transferred = 0;
+        try {
+            while (transferred < destination.Length) {
+                int count = RandomAccess.Read(file, destination[transferred..], checked(offset + transferred));
+                if (count is 0) return DataTransferResult.EndOfSource(transferred);
+
+                transferred += count;
+            }
+
+            return DataTransferResult.Success(transferred);
+        } catch (ObjectDisposedException error) {
+            return DataTransferResult.Disposed(transferred, error);
+        } catch (IOException error) {
+            return DataTransferResult.IoError(transferred, error);
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ExrPixels {
-    internal static IO<Seq<(int Order, PixelFrame Frame)>> Read(
-        ExrReader reader, SafeFileHandle file, int part, Header header, Seq<(int Order, ExrLayout Layout)> views)
-        => from extent in IO.lift(ExrHeader.Extent(header.DisplayWindow))
-           from size in IO.lift(ExrHeader.Extent(header.DataWindow))
-           let origin = new Point(int.CreateChecked((long)header.DataWindow.MinX - header.DisplayWindow.MinX),
-               int.CreateChecked((long)header.DataWindow.MinY - header.DisplayWindow.MinY))
-           let destinations = views.Map(view => new Target(view.Order, view.Layout, origin, size, extent, ExrHeader.Content(header, view.Layout.Alpha))).Strict()
-           from painted in Paint(reader, file, part, header, destinations)
-           select destinations.Map(static target => (target.Order, target.Frame)).Strict();
-
     private sealed class Target(int order, ExrLayout layout, Point origin, PixelExtent size, PixelExtent extent, PixelContent content) {
         private readonly Vector4[] _pixels = GC.AllocateUninitializedArray<Vector4>(size.Width * size.Height);
         private readonly Memory2D<uint> _exact = layout.ExactUInt32 is not null
@@ -38,6 +59,16 @@ internal static class ExrPixels {
 
         internal Unit Paint(Header header, PartLevel level) => Painted(level, header, layout, new Memory2D<Vector4>(_pixels, size.Height, size.Width), _exact);
     }
+
+    internal static IO<Seq<(int Order, PixelFrame Frame)>> Read(
+        ExrReader reader, SafeFileHandle file, int part, Header header, Seq<(int Order, ExrLayout Layout)> views)
+        => from extent in IO.lift(ExrHeader.Extent(header.DisplayWindow))
+           from size in IO.lift(ExrHeader.Extent(header.DataWindow))
+           let origin = new Point(int.CreateChecked((long)header.DataWindow.MinX - header.DisplayWindow.MinX),
+               int.CreateChecked((long)header.DataWindow.MinY - header.DisplayWindow.MinY))
+           let destinations = views.Map(view => new Target(view.Order, view.Layout, origin, size, extent, ExrHeader.Content(header, view.Layout.Alpha))).Strict()
+           from painted in Paint(reader, file, part, header, destinations)
+           select destinations.Map(static target => (target.Order, target.Frame)).Strict();
 
     private static IO<Unit> Paint(ExrReader reader, SafeFileHandle file, int part, Header header, Seq<Target> destinations) {
         return destinations.Exists(static target => target.Subsampled)
@@ -144,33 +175,5 @@ internal static class ExrPixels {
         InterleavedFloatImage samples = layout.LuminanceChroma ? PartConversion.LuminanceChromaToRgbaFloat(selected) : PartConversion.ToInterleavedFloat(selected);
         MemoryMarshal.Cast<float, Vector4>(samples.Data).AsSpan2D(samples.Height, samples.Width).CopyTo(destination);
         return unit;
-    }
-}
-
-file sealed class PositionedSource(SafeFileHandle file) : IExactDataSource {
-    public bool HasKnownLength => true;
-    public long Length { get; } = RandomAccess.GetLength(file);
-
-    public bool TryGetLength(out long length) {
-        length = Length;
-        return true;
-    }
-
-    public DataTransferResult ReadExactly(long offset, Span<byte> destination) {
-        int transferred = 0;
-        try {
-            while (transferred < destination.Length) {
-                int count = RandomAccess.Read(file, destination[transferred..], checked(offset + transferred));
-                if (count is 0) return DataTransferResult.EndOfSource(transferred);
-
-                transferred += count;
-            }
-
-            return DataTransferResult.Success(transferred);
-        } catch (ObjectDisposedException error) {
-            return DataTransferResult.Disposed(transferred, error);
-        } catch (IOException error) {
-            return DataTransferResult.IoError(transferred, error);
-        }
     }
 }

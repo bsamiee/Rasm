@@ -8,7 +8,7 @@ using SkiaSharp;
 
 namespace Rasm.Eto.Panes;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
 internal sealed class AppKitBackdrop : IDisposable {

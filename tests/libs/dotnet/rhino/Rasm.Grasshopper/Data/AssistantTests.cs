@@ -10,6 +10,8 @@ using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Data;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 public interface ICurvePair : IDisposable {
     public LineCurve First { get; }
     public LineCurve Second { get; }
@@ -58,6 +60,8 @@ internal sealed class Brace(Line first, Line second) : IDefined<TypeDefinition>,
         Second.Dispose();
     }
 }
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class AssistantTests {

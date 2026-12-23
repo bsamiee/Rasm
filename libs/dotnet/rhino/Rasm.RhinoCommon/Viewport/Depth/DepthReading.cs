@@ -12,7 +12,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Viewport.Depth;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum DepthCoordinates { Buffer, CameraDistance }
 
@@ -47,8 +47,6 @@ public closed record DepthProjection {
 
     private static Point3d Along(Point3d ray, double depth) => ray * (-depth / ray.Z);
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class DepthReading {
     private readonly Func<Seq<System.Drawing.Point>, IO<Seq<(System.Drawing.Point Pixel, double Depth, Point3d World)>>> _samples;

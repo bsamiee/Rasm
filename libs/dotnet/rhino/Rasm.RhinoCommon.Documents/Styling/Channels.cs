@@ -7,7 +7,7 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Documents.Styling;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record DisplayColor {
     public sealed record ByLayer : DisplayColor;
@@ -100,8 +100,6 @@ public closed record PlotWeightChannel {
 }
 
 public closed record LinetypeChannel {
-    public Option<double> PatternScale { get; init; }
-
     public sealed record ByLayer : LinetypeChannel;
 
     public sealed record ByParent : LinetypeChannel;
@@ -109,6 +107,8 @@ public closed record LinetypeChannel {
     public sealed record Table(LinetypeRef Reference) : LinetypeChannel;
 
     public sealed record Custom(Linetype Pattern) : LinetypeChannel;
+
+    public Option<double> PatternScale { get; init; }
 
     public static IO<LinetypeChannel> Read(ObjectAttributes attributes)
         => Scopes.Acquired(IO.lift(() => Optional(attributes.GetCustomLinetype()))).Map(custom => {

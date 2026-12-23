@@ -16,11 +16,9 @@ using Rasm.Traversals;
 
 namespace Rasm.Databases.ClickHouse;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase database, Option<ClickHouseBatch> batch) : StoreInterpreter(now) {
-    // --- [LIFECYCLE]
-
     protected override StoreCapabilities Capabilities => StoreCapabilities.Batch | StoreCapabilities.Rows | StoreCapabilities.StreamRows
         | (database.Writable ? StoreCapabilities.MutateRows | StoreCapabilities.StreamInserts : StoreCapabilities.None);
 
@@ -152,7 +150,7 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
             .Apply((_, _, copy) => Run(typeof(TRow), copy, count => (Row: typeof(TRow), Count: count)))
             .As();
 
-    // --- [QUERY]
+    // --- [QUERIES]
 
     private Fin<Execution<TResult>> Read<TRow, TResult>(ClickHouseReadMode mode,
         Func<Func<DataConnection, IQueryable<TRow>>?, Fin<Func<DataConnection, IO<TResult>>>> plan) where TRow : class

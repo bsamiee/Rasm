@@ -17,6 +17,8 @@ using SuperLinq;
 
 namespace Rasm.Grasshopper.Documents;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public closed record ObjectQuery {
     public sealed record Everything : ObjectQuery;
 
@@ -194,6 +196,8 @@ public sealed partial class Relationship {
         return toSeq(document.Objects.Forwards).Filter(member => known(member.GetType()).Exists(shared.Contains)).Map(static member => member.InstanceId).Strict();
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Reachability {
     public static Seq<T> From<T>(Seq<T> roots, Func<Seq<T>, Seq<T>> next, int depth = int.MaxValue) where T : notnull

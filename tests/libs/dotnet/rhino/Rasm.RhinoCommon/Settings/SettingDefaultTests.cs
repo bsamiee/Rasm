@@ -7,6 +7,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Settings;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class SettingDefaultTests {
     [Fact]
     public Task EveryRegisteredDefaultReadsBackAsTheValueItWasRegisteredWith() {

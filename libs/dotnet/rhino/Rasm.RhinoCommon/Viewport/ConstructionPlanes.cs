@@ -15,7 +15,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Viewport;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ConstructionPlaneState(StateName Name, Option<ViewportTarget> Source) : NamedState(ConstructionPlanes.Table, Name) {
     public Func<ConstructionPlane, IO<Unit>> Stage { get; init; } = static _ => unitIO;
@@ -45,15 +45,12 @@ public sealed record ConstructionPlaneEdit(StateName Name, Func<ConstructionPlan
            select written;
 }
 
-// --- [TABLES] --------------------------------------------------------------------------
-
 public sealed class ConstructionPlanes : NamedTable {
-
-    // --- [ROWS]
-
     private ConstructionPlanes() : base(StringComparer.OrdinalIgnoreCase) { }
 
     public static ConstructionPlanes Table { get; } = new();
+
+    // --- [ROWS]
 
     public override IO<Seq<NamedEntry>> Entries(RhinoDoc doc) => IO.lift(() => Conversions.Rows(doc.NamedConstructionPlanes).Map(Entry).Strict());
 

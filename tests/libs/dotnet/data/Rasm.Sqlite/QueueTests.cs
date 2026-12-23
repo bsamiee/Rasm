@@ -7,6 +7,8 @@ using Xunit;
 
 namespace Rasm.Sqlite.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class RemoteQueueTests(Fixtures fixtures) : QueueTests {
     protected override async ValueTask<StoreAddress> AddressAsync() => await Wire.ServeAsync(fixtures, new SqliteAddress(), Now, RemoteCatalog.Empty);
 }

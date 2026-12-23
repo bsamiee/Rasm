@@ -6,7 +6,7 @@ using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage.Files;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ValueObject<string>]
 [ValidationError<Fault<StorageReason>>]

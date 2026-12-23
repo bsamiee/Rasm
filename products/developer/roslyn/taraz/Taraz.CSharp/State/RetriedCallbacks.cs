@@ -10,14 +10,10 @@ using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.State;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.RetriedEffect) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [new AnalyzerAction.CompilationEnd(() => new Retries(host))];
-
-    // --- [MODELS]
-
     private closed record RetryFact {
         internal sealed record Call(CallGraph.Edge Edge) : RetryFact;
 
@@ -37,8 +33,6 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
                         && !ContainingSymbols(root).Skip(1).Any(scope => IsSame(scope, owner))));
         }
     }
-
-    // --- [SERVICES]
 
     private sealed class Retries(CompilationStart host) : ScopeAnalyzer<RetryFact, CompilationAnalysisContext> {
         private static readonly ImmutableArray<OperationKind> s_kinds = [
@@ -215,4 +209,6 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
             => member is IMethodSymbol { IsAbstract: true } && IsInSource(member) && graph.Implementations([member]).ToImmutableArray() is { IsEmpty: false } implementations
                 && implementations.All(row => EffectSites(CallGraph.Node(row.Method)).Any());
     }
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [new AnalyzerAction.CompilationEnd(() => new Retries(host))];
 }

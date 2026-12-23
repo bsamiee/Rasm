@@ -6,7 +6,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct SurfaceNode(Point2d UV, double Parameter, bool Fixed = true);
 
@@ -15,9 +15,6 @@ public sealed record SurfaceSolution(Seq<SurfaceNode> Nodes, Seq<(int Input, int
 }
 
 public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
-
-    // --- [CASES]
-
     public sealed record Geodesic(Point2d From, Point2d To) : FaceCurve;
 
     public sealed record Through(Seq<Point3d> Points) : FaceCurve;
@@ -100,8 +97,6 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
     }
 
     public sealed record Pulled(Curve Space) : FaceCurve;
-
-    // --- [RUN]
 
     public IO<Shapes<Curve>> Run(Conditions conditions, Surface surface) {
         static IO<Shapes<Curve>> One(IO<Curve> made) => made.Map(static curve => new Shapes<Curve>(curve));

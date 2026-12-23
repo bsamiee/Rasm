@@ -25,6 +25,16 @@ using Wacton.Unicolour;
 
 namespace Darkroom.Interface.Lighting;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal sealed record LightPlacement(Point3d Origin, Func<Point3d, Fin<LightShape>> At) {
+    public Guide Guide { get; init; } = new();
+    public bool SnapToSurface { get; init; }
+    public Func<LightShape, Option<string>> Readout { get; init; } = static _ => None;
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class SceneLighting {
     internal static Command<DarkroomState> AimAtSample { get; } = Row.Run<DarkroomState>(Word(LocalText.Culture, "AimSample"), static room =>
         Picking(room, from sample in IO.lift(Sample(room).ToFin(Fault.Of(RhinoReason.Unavailable, nameof(AimAtSample))))
@@ -265,10 +275,4 @@ internal static class SceneLighting {
             _ => new LightShape.RectangularLight(source, along, width, Vector3d.CrossProduct(width, along) / (width.Length * along.Length)),
         });
     }
-}
-
-internal sealed record LightPlacement(Point3d Origin, Func<Point3d, Fin<LightShape>> At) {
-    public Guide Guide { get; init; } = new();
-    public bool SnapToSurface { get; init; }
-    public Func<LightShape, Option<string>> Readout { get; init; } = static _ => None;
 }

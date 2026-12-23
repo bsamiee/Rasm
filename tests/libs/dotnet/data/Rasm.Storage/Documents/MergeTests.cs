@@ -8,6 +8,8 @@ using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage.Tests.Documents;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class MergeTests {
     private sealed record Line(int Id, [property: JsonPropertyName("cost/ea~")] int Price);
     private sealed record Order(Line[] Lines);

@@ -3,7 +3,7 @@ using Rasm.Imaging.Procedural;
 
 namespace Rasm.Metal.Pipelines;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal readonly record struct DistanceProgram(Seq<metal_field_instruction_parameters> Steps, int Depth) {
     internal static Fin<(Parameters Record, int Instructions)> Encode(

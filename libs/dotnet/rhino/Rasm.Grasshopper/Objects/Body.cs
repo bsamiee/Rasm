@@ -19,7 +19,7 @@ using Rasm.Skia.Layout;
 
 namespace Rasm.Grasshopper.Objects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record BodyFace(Func<(SizeF Minimum, SizeF Maximum)> Measure, Action<IDocumentObject, Context, Skin, Shade, RectangleF> Paint) {
     public Option<IResponsive> Responder { get; init; }
@@ -40,8 +40,6 @@ public sealed record Body(params Seq<Func<IDocumentObject, BodyFace>> Parts) {
     internal static Option<Body> Compose(Option<Body> before, Option<Body> after)
         => before.Map(body => after.Fold(body, static (first, next) => first.Then(next))) || after;
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class BodyLayout {
     private sealed record Layout(SizeF Minimum, SizeF Maximum, SizeF Size, Seq<(BodyFace Face, RectangleF Box)> Slots);
@@ -264,6 +262,8 @@ internal sealed class BodyLayout {
             var release => release,
         };
     }
+
+    // --- [RESIZING]
 
     internal Option<Cursor> CursorAt(PointF point) {
         Layout layout = _layout.Value;

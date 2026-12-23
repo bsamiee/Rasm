@@ -5,12 +5,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SurfaceFitTests {
-
-    // --- [POINT_GRIDS]
-
     [Fact]
     public void AnIncompleteRowCannotBeSilentlyDroppedFromAPointGrid()
         => Gen.Int[2, 12].Select(Gen.Int[2, 12]).Sample(static (columns, rows) => {
@@ -19,8 +16,6 @@ public sealed class SurfaceFitTests {
 
             _ = Expect.FailedReason(PointGrid.Validated(points, columns), RhinoReason.OutOfRange);
         });
-
-    // --- [CORNERS]
 
     [Fact]
     public Task ACornerPatchUsesTheSecondIndexForVAndInterpolatesTheBilinearTwist()

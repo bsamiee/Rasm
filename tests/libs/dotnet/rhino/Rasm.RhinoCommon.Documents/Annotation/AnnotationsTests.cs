@@ -10,9 +10,6 @@ namespace Rasm.RhinoCommon.Documents.Tests.Annotation;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class AnnotationsTests {
-
-    // --- [PLACEMENT]
-
     [Fact]
     public async Task AnUnknownPageCannotFallBackToModelSpace() {
         Guid missing = Guid.NewGuid();
@@ -26,8 +23,6 @@ public sealed class AnnotationsTests {
     }
 
 #if !WINDOWS
-
-    // --- [DIMENSION_LAYER]
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]

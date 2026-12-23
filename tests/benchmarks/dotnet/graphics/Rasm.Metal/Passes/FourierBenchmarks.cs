@@ -7,7 +7,7 @@ using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Benchmarks.Passes;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Convolution")]
 public class FourierBenchmarks : FramePassBenchmarks {

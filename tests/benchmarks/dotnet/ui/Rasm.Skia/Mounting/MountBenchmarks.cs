@@ -6,7 +6,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Benchmarks.Mounting;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory(nameof(Mounting))]
 public class MountBenchmarks : IDisposable {

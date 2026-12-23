@@ -11,12 +11,9 @@ using Xunit;
 
 namespace Rasm.Eto.Tests.Panes;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed partial class WpfDialogTests {
-
-    // --- [WINDOWS]
-
     private delegate void WindowEvent(nint hook, uint kind, nint window, int id, int child, uint thread, uint time);
 
     [LibraryImport("user32", SetLastError = true)]
@@ -30,8 +27,6 @@ public sealed partial class WpfDialogTests {
 
     [LibraryImport("user32", SetLastError = true)]
     private static partial int PostMessageW(nint window, uint message, nuint wParam, nint lParam);
-
-    // --- [CANCELLATION]
 
     public static TheoryData<FileChoice> Choices => [FileChoice.Open, FileChoice.Save, FileChoice.Folder];
 

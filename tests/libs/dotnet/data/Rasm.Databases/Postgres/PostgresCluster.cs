@@ -13,6 +13,8 @@ using Xunit;
 
 namespace Rasm.Databases.Tests.Postgres;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 [CollectionDefinition]
 public sealed class PostgresFixture : ICollectionFixture<PostgresCluster>;
 

@@ -16,7 +16,7 @@ using Rhino;
 
 namespace Darkroom.Queue.Runs;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record QueueNotice {
     internal sealed record Started(int Entries, long Frames) : QueueNotice;
@@ -40,8 +40,6 @@ internal closed record QueueNotice {
     internal sealed record Failed(Error Reason) : QueueNotice;
 
     internal sealed record RetriesExhausted(int Retries, string Reason) : QueueNotice;
-
-    // --- [FACE]
 
     public Notification.Severity Severity => Row.Severity;
     public string Tag => Row.Tag;
@@ -83,12 +81,8 @@ internal sealed record NoticeSettings(Uri Server, Option<string> Topic) {
     public static NoticeSettings Default { get; } = new(new Uri("https://ntfy.sh"), None);
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed partial class NoticeSender(HttpClient client) {
     public static NoticeSender Default { get; } = new(new HttpClient(new SocketsHttpHandler { RequestHeaderEncodingSelector = static (_, _) => Encoding.UTF8 }));
-
-    // --- [DELIVERY]
 
     public IO<Unit> Notify(NoticeSettings settings, QueueNotice notice, Option<(string Caption, IO<Unit> Run)> action = default,
         Option<RhinoDoc> document = default)
@@ -145,8 +139,6 @@ internal sealed partial class NoticeSender(HttpClient client) {
             from accepted in IO.lift(Fault.Unless(response.IsSuccessStatusCode, DarkroomReason.Refused, (settings.Server, response.StatusCode)))
             select unit).Bracket().Timeout(settings.Wait.ToTimeSpan())
             .MapFail(error => error.Is(Errors.Cancelled) || error.IsType<Fault<DarkroomReason>>() ? error : Fault.Of(DarkroomReason.Request, settings.Server, inner: error));
-
-    // --- [LOGS]
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Title}: {Description}")]
     private static partial void Noticed(ILogger logger, string title, string description);

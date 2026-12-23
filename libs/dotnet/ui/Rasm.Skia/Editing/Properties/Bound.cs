@@ -5,7 +5,7 @@ using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Editing.Properties;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record Bound(Key Key, string Name) {
     private static readonly QuantityFormat s_invariant = new(CultureInfo.InvariantCulture);

@@ -4,6 +4,8 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Documents;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class DefinitionInUseTests : CodeFixVerifier<RhinoTemplateRule, RhinoCodeFix, CSharpCodeFixTest<RhinoTemplateRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task ExistenceTestsPreserveTheSearchLevelAndEvaluateItOnce()

@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Rasm.Skia.Tests.Hosting;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class PlacedControlsTests {
 

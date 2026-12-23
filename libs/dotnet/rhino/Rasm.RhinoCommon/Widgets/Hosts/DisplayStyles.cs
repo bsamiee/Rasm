@@ -15,7 +15,7 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
 internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) {

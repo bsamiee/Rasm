@@ -12,7 +12,11 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class PixelsWarpingProceduralTests {
+
+    // --- [PIXELS]
 
     [Fact]
     public void PixelTableRejectsDefaultAndEmptyStorage() {
@@ -106,6 +110,19 @@ public sealed class PixelsWarpingProceduralTests {
     }
 
     [Fact]
+    public void HistogramMassIncludesTheSelectedBinAndIgnoresExposureOfTheCounts()
+        => Gen.Int[1, 200].Sample(static weight => {
+            double share = Assert.Single(Scope.Histogram.Cumulative([weight, weight * 3, weight * 4], 1).ToSeq());
+
+            Assert.Equal(0.5d, share);
+        });
+
+    [Fact]
+    public void AHistogramWithoutLightHasNoPercentile() => Assert.True(Scope.Histogram.Cumulative([0f, 0f], 0).IsNone);
+
+    // --- [WARPING]
+
+    [Fact]
     public void LensDistortionFoldChoosesTheEarliestPositiveRootOfFactoredRadialPolynomials()
         => Gen.Int[1, 8].Select(Gen.Int[1, 8], Gen.Int[1, 8]).Sample(static sample => {
             (int first, int separation, int negative) = sample;
@@ -187,6 +204,8 @@ public sealed class PixelsWarpingProceduralTests {
             Assert.Equal(fraction / 256f, vortex.Turns(whole * 4d + fraction / 64d));
         });
 
+    // --- [PROCEDURAL]
+
     [Fact]
     public void ASubnormalBrickPitchCannotIndexThePicture() {
         Matrix3x2 rowless = new(1f, 0f, 0f, 0f, 0f, 0f);
@@ -196,17 +215,6 @@ public sealed class PixelsWarpingProceduralTests {
         _ = Expect.FailedReason((normal with { RowHeight = 1e-38f }).Fitted(rowless, extent), ImagingReason.Range);
         Assert.Equal(normal, normal.Fitted(rowless, extent).ThrowIfFail());
     }
-
-    [Fact]
-    public void HistogramMassIncludesTheSelectedBinAndIgnoresExposureOfTheCounts()
-        => Gen.Int[1, 200].Sample(static weight => {
-            double share = Assert.Single(Scope.Histogram.Cumulative([weight, weight * 3, weight * 4], 1).ToSeq());
-
-            Assert.Equal(0.5d, share);
-        });
-
-    [Fact]
-    public void AHistogramWithoutLightHasNoPercentile() => Assert.True(Scope.Histogram.Cumulative([0f, 0f], 0).IsNone);
 
     [Theory]
     [InlineData(0.25d, 1)]

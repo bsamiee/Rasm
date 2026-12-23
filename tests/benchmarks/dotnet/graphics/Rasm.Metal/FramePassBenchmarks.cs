@@ -10,13 +10,10 @@ using Rasm.Metal.Pipelines;
 
 namespace Rasm.Metal.Benchmarks;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Metal", CpuCounterDiagnoser.ProcessCounters)]
 public abstract class FramePassBenchmarks {
-
-    // --- [PARAMETERS]
-
     [ParamsAllValues]
     public PictureSize Size { get; init; }
 

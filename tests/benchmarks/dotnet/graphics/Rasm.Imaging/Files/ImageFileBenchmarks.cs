@@ -11,7 +11,7 @@ using Rasm.Imaging.Quantization;
 
 namespace Rasm.Imaging.Benchmarks.Files;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public enum DeliveryFormat {
     Png16,
@@ -21,12 +21,9 @@ public enum DeliveryFormat {
     ExrMultipartZip,
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 public class ImageFileBenchmarks : CodecBenchmarks<ImageFile, PixelFrame> {
-
-    // --- [INPUT]
-
     [ParamsAllValues]
     public PictureSize Size { get; init; }
 
@@ -59,8 +56,6 @@ public class ImageFileBenchmarks : CodecBenchmarks<ImageFile, PixelFrame> {
             DeliveryFormat.Png16 or DeliveryFormat.FloatTiff => None,
             DeliveryFormat.ExrBeautyZip or DeliveryFormat.ExrGuidesZip or DeliveryFormat.ExrMultipartZip => Some(Plates.Beauty),
         }).Run();
-
-    // --- [VERIFICATION]
 
     private protected override void Validate(ImageFile image, PixelFrame decoded) {
         Action validate = image switch {

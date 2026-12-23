@@ -4,6 +4,8 @@ using Microsoft.CodeAnalysis;
 
 namespace Taraz.CSharp.Numerics;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal readonly record struct IntegerRange(int Width, bool Signed) {
     private int ValueBits => Width - (Signed ? 1 : 0);
 

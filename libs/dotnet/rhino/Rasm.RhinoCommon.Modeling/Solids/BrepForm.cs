@@ -8,7 +8,7 @@ using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.Solids;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class SphereSeams {

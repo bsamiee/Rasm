@@ -4,6 +4,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.ThrowingForm;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class TrySiblingTests : CSharpRuleTest<TrySiblingRule> {
     [Fact]
     public Task AWrapperCanThrowOnAnotherTypesTryParseFailureWithoutDeclaringItsOwnTryMethod()

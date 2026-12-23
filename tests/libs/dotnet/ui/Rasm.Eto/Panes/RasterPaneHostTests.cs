@@ -19,11 +19,20 @@ using Xunit;
 
 namespace Rasm.Eto.Tests.Panes;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class RasterPaneHostTests {
+    private sealed record Frame(uint Index, int Revision = 0);
 
-    // --- [RASTERIZATION]
+    private sealed record Sequence(Seq<Frame> Frames);
+
+    private static readonly Size s_client = new(720, 480);
+
+    private static readonly Property<Sequence, Seq<Frame>> s_frames = Property.Of(static (Sequence value) => value.Frames);
+
+    private static readonly Tool<Sequence> s_details = new("Details", new Group<Sequence>(new Items<Sequence, Frame>(s_frames)));
+
+    // --- [PAINTING]
 
     [Fact]
     public Task APartialRedrawRestoresTheUndamagedRowsFromThePreviousPaint()
@@ -65,6 +74,90 @@ public sealed class RasterPaneHostTests {
             Assert.Equal(Colors.Lime.ToArgb(), pixels.GetPixel(x, y).ToArgb());
             Assert.Equal(Colors.Blue.ToArgb(), pixels.GetPixel(x, y + 16).ToArgb());
         });
+
+    [Fact(Timeout = 15000)]
+    public async Task ChangingToolsCancelsBothVisibleRendersAndDropsTheQueuedFrame() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        Channel<(Frame Frame, CancellationToken Lifetime)> started = System.Threading.Channels.Channel.CreateUnbounded<(Frame Frame, CancellationToken Lifetime)>();
+        TaskCompletionSource<SKImage> render = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Interface<Sequence> declared = Film((frame, _) => IO.liftAsync(async env => {
+            await started.Writer.WriteAsync((frame, env.Token), env.Token);
+            return await render.Task.WaitAsync(env.Token);
+        })) with { LivePictures = new() { Concurrency = 2 } };
+        await using RasterPage page = await RasterPage.ShownAsync(s_client);
+        InterfaceSession<Sequence> film = await Application.Instance.InvokeAsync(() =>
+            page.Opened(declared, StateSource.Held(new Sequence([new(1), new(2), new(3)])), StateSource.Held(new SessionLayout(declared.Tools[0].Key))));
+        try {
+            (Frame Frame, CancellationToken Lifetime) first = await started.Reader.ReadAsync(token);
+            (Frame Frame, CancellationToken Lifetime) second = await started.Reader.ReadAsync(token);
+            Assert.NotEqual(first.Frame, second.Frame);
+            Assert.False(first.Lifetime.IsCancellationRequested);
+            Assert.False(second.Lifetime.IsCancellationRequested);
+            Assert.False(started.Reader.TryRead(out _));
+
+            await Application.Instance.InvokeAsync(() => film.Show(static state => state with { Layout = state.Layout with { Tool = s_details.Key } }).Run());
+
+            Assert.True(first.Lifetime.IsCancellationRequested);
+            Assert.True(second.Lifetime.IsCancellationRequested);
+        } finally {
+            render.TrySetCanceled(token);
+        }
+
+        Assert.False(started.Reader.TryRead(out _));
+    }
+
+    [Fact(Timeout = 15000)]
+    public async Task AVisibleFrameKeepsItsPixelsUntilItsReplacementIsPainted() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        TaskCompletionSource originalPainted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource replacing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource replaced = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<SKColor> pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        static bool Shows(InterfaceSession<Sequence> session, SKColor color) {
+            using SKImage drawn = session.Picture(None, 1f).Run();
+            using SKPixmap pixels = drawn.PeekPixels();
+            return Enumerable.Range(0, drawn.Height).Any(y => Enumerable.Range(0, drawn.Width)
+                .Select(x => pixels.GetPixelColor(x, y))
+                .Any(sample => Math.Abs(sample.Red - color.Red) < 15 && Math.Abs(sample.Green - color.Green) < 15 && Math.Abs(sample.Blue - color.Blue) < 15));
+        }
+
+        Interface<Sequence> declared = Film((frame, size) => (frame.Revision is 0
+            ? IO.pure(SKColors.Magenta)
+            : IO.liftAsync(env => {
+                replacing.TrySetResult();
+                return pending.Task.WaitAsync(env.Token);
+            })).Map(color => Snapshots.Draw(new SKImageInfo(size.Width, size.Height), canvas => canvas.Clear(color))));
+        await using RasterPage page = await RasterPage.ShownAsync(s_client);
+        StateSource<Sequence> source = StateSource.Held(new Sequence([new(1)]));
+        InterfaceSession<Sequence> film = await Application.Instance.InvokeAsync(() => {
+            InterfaceSession<Sequence> session = page.Opened(declared, source, StateSource.Held(new SessionLayout(declared.Tools[0].Key)));
+            Drawable surface = page.Host.Docked;
+            surface.Paint += (_, _) => ignore(!replaced.Task.IsCompleted && (pending.Task.IsCompletedSuccessfully
+                ? Shows(session, SKColors.Lime) && replaced.TrySetResult()
+                : Shows(session, SKColors.Magenta) && originalPainted.TrySetResult()));
+            surface.Invalidate();
+            return session;
+        });
+        try {
+            await originalPainted.Task.WaitAsync(token);
+            await Application.Instance.InvokeAsync(() => source.Write(new Commit<Sequence>(nameof(Sequence.Frames), static _ => new Sequence([new(1, 1)]))).Run());
+            await replacing.Task.WaitAsync(token);
+            Assert.True(await Application.Instance.InvokeAsync(() => Shows(film, SKColors.Magenta)));
+
+            pending.SetResult(SKColors.Lime);
+            await replaced.Task.WaitAsync(token);
+            Assert.False(await Application.Instance.InvokeAsync(() => Shows(film, SKColors.Magenta)));
+        } finally {
+            pending.TrySetCanceled(token);
+        }
+    }
+
+    private static Interface<Sequence> Film(Func<Frame, SKSizeI, IO<SKImage>> render)
+        => new(new Tool<Sequence>("Pictures", new Group<Sequence>(new Items<Sequence, Frame>(s_frames) {
+            Arrangement = Some<Arrangement>(new Arrangement.Frames { Rest = new Sizing.Fixed(new Metric.Points(48f)) }),
+            Identity = Some<Func<Frame, Key>>(static frame => new Key.Ordinal(frame.Index)),
+            Face = (_, frame) => new Item<Frame>(nameof(Frame)) { Picture = Some<ItemPicture>(ItemPicture.Live.Of(frame, size => render(frame, size))) },
+        })), s_details) { Collapses = false };
 
     // --- [CAPTURE]
 
@@ -149,102 +242,4 @@ public sealed class RasterPaneHostTests {
 
             Assert.DoesNotContain(opened, Application.Instance.Windows);
         });
-
-    // --- [PLAYBACK]
-
-    [Fact(Timeout = 15000)]
-    public async Task ChangingToolsCancelsBothVisibleRendersAndDropsTheQueuedFrame() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        Channel<(Frame Frame, CancellationToken Lifetime)> started = System.Threading.Channels.Channel.CreateUnbounded<(Frame Frame, CancellationToken Lifetime)>();
-        TaskCompletionSource<SKImage> render = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Interface<Sequence> declared = Film((frame, _) => IO.liftAsync(async env => {
-            await started.Writer.WriteAsync((frame, env.Token), env.Token);
-            return await render.Task.WaitAsync(env.Token);
-        })) with { LivePictures = new() { Concurrency = 2 } };
-        await using RasterPage page = await RasterPage.ShownAsync(s_client);
-        InterfaceSession<Sequence> film = await Application.Instance.InvokeAsync(() =>
-            page.Opened(declared, StateSource.Held(new Sequence([new(1), new(2), new(3)])), StateSource.Held(new SessionLayout(declared.Tools[0].Key))));
-        try {
-            (Frame Frame, CancellationToken Lifetime) first = await started.Reader.ReadAsync(token);
-            (Frame Frame, CancellationToken Lifetime) second = await started.Reader.ReadAsync(token);
-            Assert.NotEqual(first.Frame, second.Frame);
-            Assert.False(first.Lifetime.IsCancellationRequested);
-            Assert.False(second.Lifetime.IsCancellationRequested);
-            Assert.False(started.Reader.TryRead(out _));
-
-            await Application.Instance.InvokeAsync(() => film.Show(static state => state with { Layout = state.Layout with { Tool = s_details.Key } }).Run());
-
-            Assert.True(first.Lifetime.IsCancellationRequested);
-            Assert.True(second.Lifetime.IsCancellationRequested);
-        } finally {
-            render.TrySetCanceled(token);
-        }
-
-        Assert.False(started.Reader.TryRead(out _));
-    }
-
-    [Fact(Timeout = 15000)]
-    public async Task AVisibleFrameKeepsItsPixelsUntilItsReplacementIsPainted() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        TaskCompletionSource originalPainted = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource replacing = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource replaced = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource<SKColor> pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        static bool Shows(InterfaceSession<Sequence> session, SKColor color) {
-            using SKImage drawn = session.Picture(None, 1f).Run();
-            using SKPixmap pixels = drawn.PeekPixels();
-            return Enumerable.Range(0, drawn.Height).Any(y => Enumerable.Range(0, drawn.Width)
-                .Select(x => pixels.GetPixelColor(x, y))
-                .Any(sample => Math.Abs(sample.Red - color.Red) < 15 && Math.Abs(sample.Green - color.Green) < 15 && Math.Abs(sample.Blue - color.Blue) < 15));
-        }
-
-        Interface<Sequence> declared = Film((frame, size) => (frame.Revision is 0
-            ? IO.pure(SKColors.Magenta)
-            : IO.liftAsync(env => {
-                replacing.TrySetResult();
-                return pending.Task.WaitAsync(env.Token);
-            })).Map(color => Snapshots.Draw(new SKImageInfo(size.Width, size.Height), canvas => canvas.Clear(color))));
-        await using RasterPage page = await RasterPage.ShownAsync(s_client);
-        StateSource<Sequence> source = StateSource.Held(new Sequence([new(1)]));
-        InterfaceSession<Sequence> film = await Application.Instance.InvokeAsync(() => {
-            InterfaceSession<Sequence> session = page.Opened(declared, source, StateSource.Held(new SessionLayout(declared.Tools[0].Key)));
-            Drawable surface = page.Host.Docked;
-            surface.Paint += (_, _) => ignore(!replaced.Task.IsCompleted && (pending.Task.IsCompletedSuccessfully
-                ? Shows(session, SKColors.Lime) && replaced.TrySetResult()
-                : Shows(session, SKColors.Magenta) && originalPainted.TrySetResult()));
-            surface.Invalidate();
-            return session;
-        });
-        try {
-            await originalPainted.Task.WaitAsync(token);
-            await Application.Instance.InvokeAsync(() => source.Write(new Commit<Sequence>(nameof(Sequence.Frames), static _ => new Sequence([new(1, 1)]))).Run());
-            await replacing.Task.WaitAsync(token);
-            Assert.True(await Application.Instance.InvokeAsync(() => Shows(film, SKColors.Magenta)));
-
-            pending.SetResult(SKColors.Lime);
-            await replaced.Task.WaitAsync(token);
-            Assert.False(await Application.Instance.InvokeAsync(() => Shows(film, SKColors.Magenta)));
-        } finally {
-            pending.TrySetCanceled(token);
-        }
-    }
-
-    // --- [FILM]
-
-    private sealed record Frame(uint Index, int Revision = 0);
-
-    private sealed record Sequence(Seq<Frame> Frames);
-
-    private static readonly Size s_client = new(720, 480);
-
-    private static readonly Property<Sequence, Seq<Frame>> s_frames = Property.Of(static (Sequence value) => value.Frames);
-
-    private static readonly Tool<Sequence> s_details = new("Details", new Group<Sequence>(new Items<Sequence, Frame>(s_frames)));
-
-    private static Interface<Sequence> Film(Func<Frame, SKSizeI, IO<SKImage>> render)
-        => new(new Tool<Sequence>("Pictures", new Group<Sequence>(new Items<Sequence, Frame>(s_frames) {
-            Arrangement = Some<Arrangement>(new Arrangement.Frames { Rest = new Sizing.Fixed(new Metric.Points(48f)) }),
-            Identity = Some<Func<Frame, Key>>(static frame => new Key.Ordinal(frame.Index)),
-            Face = (_, frame) => new Item<Frame>(nameof(Frame)) { Picture = Some<ItemPicture>(ItemPicture.Live.Of(frame, size => render(frame, size))) },
-        })), s_details) { Collapses = false };
 }

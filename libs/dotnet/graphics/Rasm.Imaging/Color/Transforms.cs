@@ -12,9 +12,13 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Color;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class Lut1D {
+    private readonly struct AtLeast(float target) : IComparable<float> {
+        public int CompareTo(float other) => target <= other ? -1 : 1;
+    }
+
     private readonly float[] _data;
 
     private Lut1D(float[] rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain) => (_data, DomainMinimum, DomainMaximum, HalfDomain) = (rows, domainMinimum, domainMaximum, halfDomain);
@@ -31,8 +35,6 @@ public sealed class Lut1D {
             .Apply((_, _) => new Lut1D(rows.ToArray(), domainMinimum, domainMaximum, halfDomain)).As();
 
     internal ReadOnlyRefEnumerable<float> Channel(int channel) => new ReadOnlySpan2D<float>(_data, Length, 3).GetColumn(channel);
-
-    // --- [HALF_DOMAIN]
 
     private static readonly int[] s_ascending = [
         .. Enumerable.Range(0, BitConverter.HalfToUInt16Bits(Half.PositiveInfinity)).Select(static step => BitConverter.HalfToUInt16Bits(Half.MinValue) - step),
@@ -64,10 +66,6 @@ public sealed class Lut1D {
                 };
             };
         });
-    }
-
-    private readonly struct AtLeast(float target) : IComparable<float> {
-        public int CompareTo(float other) => target <= other ? -1 : 1;
     }
 }
 
@@ -163,75 +161,14 @@ public sealed partial class FrameStatistic {
 }
 
 public closed record WhiteLevel {
-    public Seq<FrameStatistic> Statistics => this switch { Fixed => [], Measured level => [level.Statistic] };
-
     public sealed record Fixed(float Value) : WhiteLevel;
 
     public sealed record Measured(FrameStatistic Statistic, Gamut Working) : WhiteLevel;
+
+    public Seq<FrameStatistic> Statistics => this switch { Fixed => [], Measured level => [level.Statistic] };
 }
 
 public closed record ColorTransform {
-    public virtual Seq<ColorTransform> Steps => [this];
-    public Seq<FrameStatistic> Statistics
-        => this switch {
-            ToneCurve curve => curve.Shape.Statistics,
-            Photoreceptor receptor => [
-                .. receptor.Contrast.IsNone ? Seq(FrameStatistic.LogMean, FrameStatistic.LogMaximum, FrameStatistic.LogMinimum) : [],
-                .. receptor.Light is 1f ? [] : Seq(FrameStatistic.MeanColor),
-            ],
-            Sequence sequence => sequence.Steps.Bind(static step => step.Statistics).Distinct(),
-            Cube or ChannelCurve or Affine or Range or Log or Exponent or Cdl or Transfer or GamutCompression or GamutCheck or Primary or Tone
-                or RgbCurve or HueCurve or HueRange or HueWeight or Wheels or Ramp or Aces or AcesFitted or Eetf or NegativeDesaturation or PbrNeutral or Film => [],
-        };
-
-    protected virtual bool PrintMembers(StringBuilder builder) => false;
-
-    private static bool Nonzero(Vector3 factors) => Vector3.None(factors, 0f) && Vector3.AllWhereAllBitsSet(Vector3.IsFinite(factors));
-
-    public Fin<ColorTransform> Inverse()
-        => this switch {
-            ChannelCurve curve => (curve.Inversion.IsSome, curve.Table.HalfDomain) switch {
-                (true, _) => curve with { Inversion = None },
-                (false, true) => curve.Table.Reversed().Map(ColorTransform (table) => new ChannelCurve(table, curve.HueAdjust)),
-                (false, false) => CurveInversion.Of(curve.Table).Map(ColorTransform (inversion) => curve with { Inversion = inversion }),
-            },
-            Affine affine => Affine.Inverted(affine.Matrix).Map(static ColorTransform (inverse) => new Affine(inverse)),
-            Range range => Fault.Unless(
-                range.Minimum.ForAll(static bound => float.IsFinite(bound.In) && float.IsFinite(bound.Out))
-                && range.Maximum.ForAll(static bound => float.IsFinite(bound.In) && float.IsFinite(bound.Out))
-                && range.Minimum.ForAll(bottom => range.Maximum.ForAll(top => bottom.In != top.In && bottom.Out != top.Out)),
-                ImagingReason.NoInverse, (range.Minimum, range.Maximum))
-                .Map(_ => (ColorTransform)new Range(
-                    range.Minimum.Map(static bound => (bound.Out, bound.In)), range.Maximum.Map(static bound => (bound.Out, bound.In)), range.Clamps)),
-            Log { Curve: var curve } when curve.Base is not (> 0f and < float.PositiveInfinity and not 1f)
-                || !Nonzero(curve.LogSideSlope) || !Nonzero(curve.LinSideSlope)
-                || !Vector3.AllWhereAllBitsSet(Vector3.IsFinite(curve.LogSideOffset) & Vector3.IsFinite(curve.LinSideOffset))
-                || curve.Camera.Exists(static toe => !Nonzero(toe.LinearSlope) || !Vector3.AllWhereAllBitsSet(Vector3.IsFinite(toe.LinSideBreak)))
-                => Fault.Of(ImagingReason.NoInverse, curve),
-            Log log => log with { Inverted = !log.Inverted },
-            Exponent exponent when !Nonzero(exponent.Power) || !Vector3.AllWhereAllBitsSet(Vector3.IsFinite(exponent.Offset))
-                || (exponent.Style.MonCurve && Vector3.Any(exponent.Power, 1f)) => Fault.Of(ImagingReason.NoInverse, exponent),
-            Exponent exponent => exponent with { Style = exponent.Style.Inverse },
-            Cdl cdl when !Nonzero(cdl.Slope) || !Nonzero(cdl.Power) || !Vector3.AllWhereAllBitsSet(Vector3.IsFinite(cdl.Offset))
-                || cdl.Saturation is 0f || !float.IsFinite(cdl.Saturation) => Fault.Of(ImagingReason.NoInverse, cdl),
-            Cdl cdl => cdl with { Style = cdl.Style.Inverse },
-            Transfer transfer => transfer with { Inverted = !transfer.Inverted },
-            GamutCompression compression => compression with { Inverted = !compression.Inverted },
-            Aces aces => aces with { Inverted = !aces.Inverted },
-            Sequence sequence => sequence.Steps.Rev().Traverse(static step => step.Inverse()).As().Map(Of),
-            Cube or GamutCheck or Primary or Tone or RgbCurve or HueCurve or HueRange or HueWeight or Wheels or Ramp or ToneCurve or AcesFitted or Eetf or NegativeDesaturation
-                or PbrNeutral or Photoreceptor or Film => Fault.Of(ImagingReason.NoInverse, this),
-        };
-
-    private static readonly Sequence s_identity = new([]);
-
-    public static ColorTransform Of(Seq<ColorTransform> steps)
-        => steps.Bind(static step => step.Steps) switch {
-            [] => s_identity,
-            [var step] => step,
-            var flat => new Sequence(flat),
-        };
-
     public sealed record Cube(Lut3D Lattice, LutInterpolation Interpolation) : ColorTransform;
 
     public sealed record ChannelCurve(Lut1D Table, bool HueAdjust = false) : ColorTransform {
@@ -301,6 +238,67 @@ public closed record ColorTransform {
 
         public override Seq<ColorTransform> Steps { get; }
     }
+
+    public virtual Seq<ColorTransform> Steps => [this];
+    public Seq<FrameStatistic> Statistics
+        => this switch {
+            ToneCurve curve => curve.Shape.Statistics,
+            Photoreceptor receptor => [
+                .. receptor.Contrast.IsNone ? Seq(FrameStatistic.LogMean, FrameStatistic.LogMaximum, FrameStatistic.LogMinimum) : [],
+                .. receptor.Light is 1f ? [] : Seq(FrameStatistic.MeanColor),
+            ],
+            Sequence sequence => sequence.Steps.Bind(static step => step.Statistics).Distinct(),
+            Cube or ChannelCurve or Affine or Range or Log or Exponent or Cdl or Transfer or GamutCompression or GamutCheck or Primary or Tone
+                or RgbCurve or HueCurve or HueRange or HueWeight or Wheels or Ramp or Aces or AcesFitted or Eetf or NegativeDesaturation or PbrNeutral or Film => [],
+        };
+
+    protected virtual bool PrintMembers(StringBuilder builder) => false;
+
+    private static bool Nonzero(Vector3 factors) => Vector3.None(factors, 0f) && Vector3.AllWhereAllBitsSet(Vector3.IsFinite(factors));
+
+    public Fin<ColorTransform> Inverse()
+        => this switch {
+            ChannelCurve curve => (curve.Inversion.IsSome, curve.Table.HalfDomain) switch {
+                (true, _) => curve with { Inversion = None },
+                (false, true) => curve.Table.Reversed().Map(ColorTransform (table) => new ChannelCurve(table, curve.HueAdjust)),
+                (false, false) => CurveInversion.Of(curve.Table).Map(ColorTransform (inversion) => curve with { Inversion = inversion }),
+            },
+            Affine affine => Affine.Inverted(affine.Matrix).Map(static ColorTransform (inverse) => new Affine(inverse)),
+            Range range => Fault.Unless(
+                range.Minimum.ForAll(static bound => float.IsFinite(bound.In) && float.IsFinite(bound.Out))
+                && range.Maximum.ForAll(static bound => float.IsFinite(bound.In) && float.IsFinite(bound.Out))
+                && range.Minimum.ForAll(bottom => range.Maximum.ForAll(top => bottom.In != top.In && bottom.Out != top.Out)),
+                ImagingReason.NoInverse, (range.Minimum, range.Maximum))
+                .Map(_ => (ColorTransform)new Range(
+                    range.Minimum.Map(static bound => (bound.Out, bound.In)), range.Maximum.Map(static bound => (bound.Out, bound.In)), range.Clamps)),
+            Log { Curve: var curve } when curve.Base is not (> 0f and < float.PositiveInfinity and not 1f)
+                || !Nonzero(curve.LogSideSlope) || !Nonzero(curve.LinSideSlope)
+                || !Vector3.AllWhereAllBitsSet(Vector3.IsFinite(curve.LogSideOffset) & Vector3.IsFinite(curve.LinSideOffset))
+                || curve.Camera.Exists(static toe => !Nonzero(toe.LinearSlope) || !Vector3.AllWhereAllBitsSet(Vector3.IsFinite(toe.LinSideBreak)))
+                => Fault.Of(ImagingReason.NoInverse, curve),
+            Log log => log with { Inverted = !log.Inverted },
+            Exponent exponent when !Nonzero(exponent.Power) || !Vector3.AllWhereAllBitsSet(Vector3.IsFinite(exponent.Offset))
+                || (exponent.Style.MonCurve && Vector3.Any(exponent.Power, 1f)) => Fault.Of(ImagingReason.NoInverse, exponent),
+            Exponent exponent => exponent with { Style = exponent.Style.Inverse },
+            Cdl cdl when !Nonzero(cdl.Slope) || !Nonzero(cdl.Power) || !Vector3.AllWhereAllBitsSet(Vector3.IsFinite(cdl.Offset))
+                || cdl.Saturation is 0f || !float.IsFinite(cdl.Saturation) => Fault.Of(ImagingReason.NoInverse, cdl),
+            Cdl cdl => cdl with { Style = cdl.Style.Inverse },
+            Transfer transfer => transfer with { Inverted = !transfer.Inverted },
+            GamutCompression compression => compression with { Inverted = !compression.Inverted },
+            Aces aces => aces with { Inverted = !aces.Inverted },
+            Sequence sequence => sequence.Steps.Rev().Traverse(static step => step.Inverse()).As().Map(Of),
+            Cube or GamutCheck or Primary or Tone or RgbCurve or HueCurve or HueRange or HueWeight or Wheels or Ramp or ToneCurve or AcesFitted or Eetf or NegativeDesaturation
+                or PbrNeutral or Photoreceptor or Film => Fault.Of(ImagingReason.NoInverse, this),
+        };
+
+    private static readonly Sequence s_identity = new([]);
+
+    public static ColorTransform Of(Seq<ColorTransform> steps)
+        => steps.Bind(static step => step.Steps) switch {
+            [] => s_identity,
+            [var step] => step,
+            var flat => new Sequence(flat),
+        };
 }
 
 public sealed record SignalLight(Vector4 Linear, ColorTransform Encoding);

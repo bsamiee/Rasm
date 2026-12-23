@@ -8,7 +8,7 @@ using Rasm.Skia.Editing.Quantities;
 
 namespace Rasm.Imaging.Effects;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ColorMatch(
     Option<string> Reference,

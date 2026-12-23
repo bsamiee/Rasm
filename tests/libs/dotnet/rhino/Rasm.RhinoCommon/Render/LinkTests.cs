@@ -6,6 +6,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Render;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class LinkTests(Fixtures fixtures) {
     [Theory]
     [InlineData(true)]

@@ -12,12 +12,9 @@ using SuperLinq;
 
 namespace Rasm.Skia.Controls.SourceCode;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Diff(CodeView Original, CodeView Modified, Seq<(System.Range Original, System.Range Modified)> Hunks) : View.Component {
-
-    // --- [STATE]
-
     private sealed record Alignment(
         Seq<(System.Range Original, System.Range Modified)> Changes,
         Seq<(System.Range Original, System.Range Modified, int Row)> Kept,
@@ -36,8 +33,6 @@ public sealed record Diff(CodeView Original, CodeView Modified, Seq<(System.Rang
 
     private Alignment Aligned => s_alignments.GetOrAdd((Hunks, Original.Lines.Count, Modified.Lines.Count, Unified),
         static source => Align(source.Hunks, source.Originals, source.Modifieds, source.Unified));
-
-    // --- [COMPARISON]
 
     public static Diff Between(CodeView original, CodeView modified, Option<Func<string, string>> normal = default)
         => new(original, modified, Compare(original.Lines, modified.Lines, normal));
@@ -99,8 +94,6 @@ public sealed record Diff(CodeView Original, CodeView Modified, Seq<(System.Rang
             => ranges.Filter(range => range.Start.Value < range.End.Value && range.End.Value - range.Start.Value < stops.Count - 1)
                 .Map(range => stops[range.Start.Value]..stops[range.End.Value]).Strict();
     }
-
-    // --- [DRAWING]
 
     public override View Drawn(Context context) {
         Alignment aligned = Aligned;

@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Rhino.Grasshopper.Registration;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.RejectedDeclaration, Descriptors.UnstoredObject) {
@@ -65,8 +65,6 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
             ? [Diagnostic.Create(Descriptors.RejectedDeclaration, site.Syntax.GetLocation(), DisplayName(member), fault, consequence)]
             : []);
 
-    // --- [TYPES]
-
     private static AnalyzerAction.Symbol Types(CompilationStart host, GrasshopperSymbols sdk) {
         INamedTypeSymbol? plugin = host.Type("T:Grasshopper2.Framework.Plugin");
         INamedTypeSymbol? contract = host.Type("T:Grasshopper2.Types.Assistant.ITypeAssistant");
@@ -103,8 +101,6 @@ public sealed class RegistrationRule() : CompilationStartAnalyzer(Descriptors.Re
             _ => [],
         });
     }
-
-    // --- [MEMBERS]
 
     private static AnalyzerAction.MemberReference Settings(CompilationStart host, GrasshopperSymbols sdk) {
         ImmutableArray<ISymbol> titles = host.Members("P:Grasshopper2.Settings.Setting.Nomen");

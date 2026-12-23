@@ -3,6 +3,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class FillTests : CSharpRuleTest<TemplateRule> {
     [Fact]
     public Task FillCoversEveryElementInEitherDirection()

@@ -14,7 +14,19 @@ using Xunit;
 
 namespace Rasm.Metal.Tests;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+[CollectionDefinition(DisableParallelization = true)]
+public sealed class ExclusiveEncoder;
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class PassEncoderTests(TestHost host) {
+    private static Vector4[] Samples(PixelExtent extent, float scale)
+        => PixelSamples.Create(extent.Width, extent.Height, sample => new Vector4(scale * (1 << (sample.Index % 5)), sample.X * 0.25f, sample.Y * 0.5f, 0.25f));
+
+    // --- [WRITES]
+
     [Fact]
     public void DispatchWritesEveryTexelOfANonSquareCallerTarget() {
         PixelExtent extent = PixelExtent.Validated(19, 7).ThrowIfFail();
@@ -72,6 +84,8 @@ public sealed class PassEncoderTests(TestHost host) {
             (Half)(-4f), (Half)2f, (Half)0.75f, (Half)1f, (Half)0f, (Half)(-0.5f), (Half)8f, (Half)0.125f,
         ], TextureSamples.ReadRgba16(output));
     }
+
+    // --- [FRAMES]
 
     [Fact(Timeout = 15000)]
     public async Task CancellingAWaitAllowsAnotherWaitOnTheSameSubmission() {
@@ -175,6 +189,8 @@ public sealed class PassEncoderTests(TestHost host) {
         Assert.Equal(original, kept);
     }
 
+    // --- [FILTERS]
+
     public static TheoryData<ImageFilter> AbandonedFilters { get; } = [
         new ImageFilter.Gaussian(8d, WrapMode.Clamp),
         new ImageFilter.CumulativeSum(Axis: 1, Exclusive: false),
@@ -233,6 +249,8 @@ public sealed class PassEncoderTests(TestHost host) {
         Assert.Equal(sentinel, TextureSamples.Read(output));
     }
 
+    // --- [BAKING]
+
     [Theory]
     [InlineData(646)]
     [InlineData(int.MaxValue)]
@@ -275,13 +293,7 @@ public sealed class PassEncoderTests(TestHost host) {
 
         Expect.Close([new Vector4(0.0625f, 1.5f, 0.75f, 1f), new Vector4(1.25f, 0.125f, 1.75f, 1f)], result.View.Span.GetRowSpan(0), 1e-5f);
     }
-
-    private static Vector4[] Samples(PixelExtent extent, float scale)
-        => PixelSamples.Create(extent.Width, extent.Height, sample => new Vector4(scale * (1 << (sample.Index % 5)), sample.X * 0.25f, sample.Y * 0.5f, 0.25f));
 }
-
-[CollectionDefinition(DisableParallelization = true)]
-public sealed class ExclusiveEncoder;
 
 [Collection<ExclusiveEncoder>]
 public sealed class EncoderQueueTests(TestHost host) {

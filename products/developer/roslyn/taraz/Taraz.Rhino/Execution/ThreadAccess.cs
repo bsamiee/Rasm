@@ -8,9 +8,11 @@ using Taraz.Rhino.Grasshopper;
 
 namespace Taraz.Rhino.Execution;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ThreadAccess(CompilationStart host, RhinoCommonSymbols rhino, GrasshopperSymbols grasshopper) {
+    private sealed record Affinity(ExecutionThread Thread, ISymbol? Source = null, ISymbol? InterfaceRoot = null, bool InSolve = false, bool SingleIteration = false);
+
     private readonly ImmutableArray<ISymbol> _configurations = host.Members(
         $"O:{typeof(Task).FullName}.{nameof(Task.ConfigureAwait)}", $"O:{typeof(Task<>).FullName}.{nameof(Task<>.ConfigureAwait)}",
         "O:System.Threading.Tasks.ValueTask.ConfigureAwait", "O:System.Threading.Tasks.ValueTask`1.ConfigureAwait");
@@ -204,8 +206,6 @@ internal sealed class ThreadAccess(CompilationStart host, RhinoCommonSymbols rhi
                 && (rhino.IsInterfaceType(type) || InheritsFrom(type, rhino.Control)) => "a `RhinoApp` UI member",
             _ => null,
         };
-
-    private sealed record Affinity(ExecutionThread Thread, ISymbol? Source = null, ISymbol? InterfaceRoot = null, bool InSolve = false, bool SingleIteration = false);
 
     internal IEnumerable<Diagnostic> Find(
         CallGraph graph, ImmutableArray<Observation.Call> calls, ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method)> commands,

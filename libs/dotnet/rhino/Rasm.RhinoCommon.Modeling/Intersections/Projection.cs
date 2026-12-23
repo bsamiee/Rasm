@@ -9,7 +9,7 @@ using Rhino.Geometry.Intersect;
 
 namespace Rasm.RhinoCommon.Modeling.Intersections;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record RayHit(int Target, Option<ComponentIndex> Component, Point3d Point, Option<Vector3d> Normal, double SegmentLength, double PriorDistance = 0d) {
     public Seq<int> MeshFaces { get; init; }
@@ -70,8 +70,6 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
                      : Shot(ray, shootable, Reflections).FoldM(Seq<RayHit>(), (hits, shot) => SurfaceHit(shot, surfaces, hits, ray.Position).Map(hits.Add)).As()).As())
                  : IO.lift(() => TracedPaths(conditions.Tolerances.Absolute, rays, meshes, shootable, surfaces, token))
              select paths).Bracket());
-
-    // --- [REFLECTIONS]
 
     private Seq<RayShootEvent> Shot(Ray3d ray, Seq<GeometryBase> shootable, int reflections) => shootable.IsEmpty ? [] : toSeq(Intersection.RayShoot(shootable, ray, reflections, HonorTrims));
 

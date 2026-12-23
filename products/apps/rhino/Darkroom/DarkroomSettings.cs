@@ -12,7 +12,7 @@ using Rasm.Storage.Files;
 
 namespace Darkroom;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [Guid("6ee5c6bf-6d11-4e52-83e0-5f1b0d840ed5")]
 internal sealed record DarkroomSettings : IDomains<DarkroomSettings> {
@@ -24,15 +24,11 @@ internal sealed record DarkroomSettings : IDomains<DarkroomSettings> {
     [DisplayName("Denoise completed renders")] public bool DenoiseCompleted { get; init; } = true;
     [DisplayName("Studio looks folder")] public Option<FolderPath> Looks { get; init; }
 
-    // --- [STORAGE]
-
     private static IO<Preference<DarkroomSettings>> Opened
         => IO.lift(static () => Preference.Current(new Key.Named(nameof(DarkroomSettings)), new DarkroomSettings()));
 
     public static Preference<DarkroomSettings> Stored { get; } =
         Preference.Of(Opened.Bind(static preference => preference.Read), static settings => Opened.Bind(preference => preference.Write(settings)));
-
-    // --- [VIEWS]
 
     public static HostView.Page Page { get; } = new() {
         Identity = typeof(DarkroomSettings),

@@ -5,7 +5,7 @@ using Rasm.Storage.Files;
 
 namespace Rasm.Rhino.Rui;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 internal static class Program {
     public static int Main(string[] args) => Run(args, Console.Error);
@@ -47,8 +47,6 @@ internal static class Program {
                 .RunSafe()
                 .Match(Succ: static _ => [], Fail: RuiReason.Diagnostics);
     }
-
-    // --- [LOADING]
 
     private sealed class PlugInContext(string[] references) : AssemblyLoadContext(nameof(PlugInContext), isCollectible: true) {
         private static readonly FrozenSet<string> s_shared =

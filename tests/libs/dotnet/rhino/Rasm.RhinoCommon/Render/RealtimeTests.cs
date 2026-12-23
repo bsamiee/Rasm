@@ -12,7 +12,15 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Render;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class RealtimeTests(Fixtures fixtures) {
+    private sealed class Probe : RealtimeEngine<Probe>, IDefined<RealtimeDefinition> {
+        public static RealtimeDefinition Definition { get; } = new(nameof(Probe), TimeProvider.System);
+
+        protected override IO<RealtimeWork> Start(RealtimeStart start) => IO.pure(new RealtimeWork(unitIO));
+    }
+
     [Fact]
     public Task PausingTwiceAndResumingTwiceExcludesTheEntirePauseExactlyOnce()
         => RhinoHost.RunAsync(IO.lift(static () => {
@@ -108,11 +116,5 @@ public sealed class RealtimeTests(Fixtures fixtures) {
             from held in RealtimeEngine.In<Probe>(doc, new ViewportTarget.Id(port.Id))
             select held));
         Assert.Same(live, Assert.Single(found.ToSeq()));
-    }
-
-    private sealed class Probe : RealtimeEngine<Probe>, IDefined<RealtimeDefinition> {
-        public static RealtimeDefinition Definition { get; } = new(nameof(Probe), TimeProvider.System);
-
-        protected override IO<RealtimeWork> Start(RealtimeStart start) => IO.pure(new RealtimeWork(unitIO));
     }
 }

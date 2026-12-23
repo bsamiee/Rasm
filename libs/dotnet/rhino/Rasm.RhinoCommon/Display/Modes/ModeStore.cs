@@ -10,7 +10,7 @@ using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Display.Modes;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ModeStore {
 

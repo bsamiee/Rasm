@@ -13,6 +13,8 @@ using Rasm.Skia.Styling;
 
 namespace Darkroom.Interface.Grading;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class GradeTrack {
     private const int ProofSteps = 9;
     private static readonly StyleRole s_bed = new();

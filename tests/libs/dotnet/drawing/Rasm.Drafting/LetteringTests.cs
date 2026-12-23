@@ -7,12 +7,9 @@ using Xunit;
 
 namespace Rasm.Drafting.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class LetteringTests {
-
-    // --- [TYPOGRAPHY]
-
     [Fact]
     public void EachLetteringFormSpacesItsStrokesAndLinesInTheIso3098ProportionsOfItsCapitalHeight()
         => Assert.All(Seq<(LetteringForm Form, int Parts, int Lowercase, int Baseline)>((LetteringForm.TypeA, 14, 10, 21), (LetteringForm.TypeB, 10, 7, 15)), static row => {
@@ -26,8 +23,6 @@ public sealed class LetteringTests {
             Assert.Equal(style.Height * QuantityValue.FromTerms(row.Baseline, row.Parts), style.BaselineSpacing);
             Assert.Equal(style.Height * 2, DraftingConvention.Iso.Lettering.TitleHeight(SheetSize.Standard.A3));
         });
-
-    // --- [PRECISION_AND_PLACEMENT]
 
     [Fact]
     public void UnitAppropriatePrecisionDerivesFromPlottedStrokeResolutionAtScale() {

@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Rasm.Testing.Tests;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class ContainerImagesTests {
     private const string Digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 

@@ -12,9 +12,9 @@ using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.Grasshopper.Styling;
 
-public closed record IconTreatment : Monoid<IconTreatment> {
-    public static IconTreatment Empty { get; } = new Identity();
+// --- [TYPES] ---------------------------------------------------------------------------
 
+public closed record IconTreatment : Monoid<IconTreatment> {
     public sealed record Identity : IconTreatment;
 
     public sealed record Disabled : IconTreatment;
@@ -30,6 +30,8 @@ public closed record IconTreatment : Monoid<IconTreatment> {
     public sealed record Modifiers(Seq<Modifier> Stack) : IconTreatment;
 
     public sealed record Sequence(Seq<IconTreatment> Steps) : IconTreatment;
+
+    public static IconTreatment Empty { get; } = new Identity();
 
     public static IconTreatment For(ShadeKind kind)
         => kind switch {
@@ -73,6 +75,8 @@ public closed record IconTreatment : Monoid<IconTreatment> {
             (var prior, var step) => context.WithFilter(color => step(prior(color))),
         };
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ComponentIcons {
     public static Fin<IIcon> Embedded(Assembly assembly, string resource)

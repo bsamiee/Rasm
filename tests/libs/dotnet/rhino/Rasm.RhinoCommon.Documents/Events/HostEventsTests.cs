@@ -9,7 +9,7 @@ using System.Collections.Generic;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Events;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class HostEventsTests {
 

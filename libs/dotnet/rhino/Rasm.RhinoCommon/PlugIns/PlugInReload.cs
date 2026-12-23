@@ -6,16 +6,13 @@ using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.PlugIns;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SoftReloadStep(string Name, IO<Unit> Refresh);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class PlugInReload {
-
-    // --- [STATE]
-
     private static readonly AtomHashMap<string, SoftReloadStep> s_steps = AtomHashMap<string, SoftReloadStep>();
     private static readonly Seq<string> s_complianceFiles = ["RhinoPluginExclude.txt", "RhinoPluginInclude.txt"];
     private static readonly FileExtension s_plugInExtension = FileExtension.Create(".rhp");

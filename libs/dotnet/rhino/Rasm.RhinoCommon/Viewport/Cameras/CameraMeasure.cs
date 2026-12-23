@@ -3,6 +3,8 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Viewport.Cameras;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public enum CameraMeasureAxis {
     Horizontal,
     Vertical,

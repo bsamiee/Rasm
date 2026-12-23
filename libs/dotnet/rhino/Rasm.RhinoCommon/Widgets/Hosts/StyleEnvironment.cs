@@ -16,11 +16,9 @@ using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record BoxShadow(double Blur, double Alpha, Option<System.Drawing.Color> Color, Corners Corners);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
 internal sealed class StyleEnvironment(
@@ -49,8 +47,6 @@ internal sealed class StyleEnvironment(
             from color in RhinoTheme.Resolved(key.Binding, palette, key.On, key.Floor)
             let shown = key.Opaque ? key.On.Mix(new Unicolour(ColourSpace.Rgb, color.Rgb.R, color.Rgb.G, color.Rgb.B), ColourSpace.Rgb, color.Alpha.A) : color
             select Native.Argb(RhinoTheme.ToColor(shown)));
-
-    // --- [READING]
 
     private static readonly Func<bool, Unicolour> s_grounds =
         memoUnsafe<bool, Unicolour>(static dark => RhinoTheme.ToUnicolour(AppearanceSettings.GetDefaultState(dark).ViewportBackgroundColor));

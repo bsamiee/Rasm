@@ -13,7 +13,7 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Viewport.Depth;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DepthObject(uint Id, GeometryBase Geometry, Option<MeshingParameters> Mesh = default);
 

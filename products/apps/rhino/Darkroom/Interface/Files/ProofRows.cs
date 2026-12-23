@@ -24,6 +24,8 @@ using SkiaSharp;
 
 namespace Darkroom.Interface.Files;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class ProofRows {
     internal static bool HasProof(DarkroomState room, SessionView session)
         => room.View.OutputProof.IsSome || Preview(room, session.Hover.Map(static held => held.Key)).IsSome;

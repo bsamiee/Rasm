@@ -16,7 +16,7 @@ using Rhino;
 
 namespace Darkroom.Queue.Frames;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<string>]
 internal sealed partial class KeptSize {
@@ -28,7 +28,7 @@ internal sealed partial class KeptSize {
 
 internal sealed record KeptGeneration(Guid Entry, SequenceNumber Moment, long Generation, DateTime Written);
 
-// --- [STORAGE] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class KeptFrames {
     private static readonly FileExtension s_attempt = FileExtension.Create(".receipt");
@@ -39,6 +39,8 @@ internal static class KeptFrames {
     private static readonly Atom<Option<KeptGeneration>> s_published = Atom(Option<KeptGeneration>.None);
 
     internal static HostEvent<KeptGeneration> Changed { get; } = HostEvent.Of(s_published).Choose(identity);
+
+    // --- [STORAGE]
 
     internal static Option<long> Revision(Guid entry) => s_latest.Value.Find(entry).Map(static frame => frame.Generation);
 

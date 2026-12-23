@@ -5,6 +5,8 @@ using Microsoft.CodeAnalysis;
 
 namespace Taraz;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class MetadataNames {
     extension(CompilationStart host) {
         internal INamedTypeSymbol? Type(Type type) => host.Resolve(type) as INamedTypeSymbol;

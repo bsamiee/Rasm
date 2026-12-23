@@ -21,6 +21,9 @@ internal static class ColorPixels {
     internal static HeldResource<NSString> HdrImage { get; } = Key("kCIImageRepresentationHDRImage");
     internal static HeldResource<NSString> ColorSpace { get; } = Key("kCIImageColorSpace");
 
+    internal static CGBitmapFlags Bitmap { get; } = CGBitmapFlags.FloatComponents | CGBitmapFlags.PremultipliedLast
+        | (BitConverter.IsLittleEndian ? CGBitmapFlags.ByteOrder32Little : CGBitmapFlags.ByteOrder32Big);
+
     private static HeldResource<NSString> Key(string symbol) => new(() => {
         nint library = Dlfcn.dlopen(Constants.CoreImageLibrary, Dlfcn.Mode.Lazy | Dlfcn.Mode.Local);
         try {
@@ -29,9 +32,6 @@ internal static class ColorPixels {
             ignore(library is not 0 ? Dlfcn.dlclose(library) : 0);
         }
     });
-
-    internal static CGBitmapFlags Bitmap { get; } = CGBitmapFlags.FloatComponents | CGBitmapFlags.PremultipliedLast
-        | (BitConverter.IsLittleEndian ? CGBitmapFlags.ByteOrder32Little : CGBitmapFlags.ByteOrder32Big);
 
     internal static int RowBytes(PixelExtent extent) => checked(extent.Width * Unsafe.SizeOf<Vector4>());
 

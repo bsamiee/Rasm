@@ -4,6 +4,8 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class RefusedArgumentTests {
     private static readonly (string Path, string Content) s_arguments = MetadataReferences.Table(typeof(RefusedArgumentRule).Assembly, "Arguments.txt");
 

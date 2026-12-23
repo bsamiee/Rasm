@@ -9,7 +9,7 @@ using Rhino.Geometry.Collections;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record KnotChange {
     public sealed record Degree([property: Range(1, MaximumDegree)] int Value) : KnotChange;

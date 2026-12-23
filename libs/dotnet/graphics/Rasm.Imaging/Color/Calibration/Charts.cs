@@ -6,7 +6,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Color.Calibration;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ComplexValueObject(SkipFactoryMethods = true)]
 public sealed partial class ColorChart {
@@ -71,6 +71,31 @@ public sealed partial class ChartSamples {
 }
 
 public closed record ChartPlacement {
+    public sealed record Flat : ChartPlacement {
+        private Flat(ColorChart chart, FrameQuad quad, float footprint) : base(chart, quad, footprint) { }
+
+        [MethodShape]
+        public static Fin<Flat> Validated(ColorChart chart, FrameQuad quad, float footprint)
+            => Fault.Unless(footprint is > 0f and <= 1f, ImagingReason.Range, footprint).Map(_ => new Flat(chart, quad, footprint));
+
+        public static Fin<Flat> Centered(ColorChart chart, RectangleF bounds, float share, float footprint)
+            => Fault.Unless(share is > 0f and < float.PositiveInfinity && !bounds.IsEmpty, ImagingReason.Range, (bounds, share))
+                .Bind(_ => {
+                    float aspect = (float)chart.Columns / chart.Rows;
+                    float width = float.Min(float.Min(bounds.Width, bounds.Height * aspect), float.Sqrt(share * bounds.Width * bounds.Height * aspect));
+                    RectangleF area = RectangleF.Inflate(bounds, (width - bounds.Width) / 2f, (width / aspect - bounds.Height) / 2f);
+                    return FrameQuad.Validated(new(area.Left, area.Top), new(area.Right, area.Top), new(area.Right, area.Bottom), new(area.Left, area.Bottom))
+                        .Bind(quad => Validated(chart, quad, footprint));
+                });
+    }
+
+    public sealed record LatLong : ChartPlacement {
+        public LatLong(Flat placed, PanoramaView view, Projection.Rectilinear lens) : base(placed.Chart, placed.Quad, placed.Footprint) => (View, Lens) = (view, lens);
+
+        public PanoramaView View { get; }
+        public Projection.Rectilinear Lens { get; }
+    }
+
     private static readonly Seq<Vector2> s_corners = [Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY];
 
     private ChartPlacement(ColorChart chart, FrameQuad quad, float footprint) => (Chart, Quad, Footprint) = (chart, quad, footprint);
@@ -109,31 +134,6 @@ public closed record ChartPlacement {
             Quad.Mirrored ? new ChartFinding.Reversed() : None,
             smallest < right - skew || largest > right + skew ? new ChartFinding.Distorted(smallest, largest) : None,
             outside.IsEmpty ? None : new ChartFinding.PatchesOutside(outside)).Somes();
-    }
-
-    public sealed record Flat : ChartPlacement {
-        private Flat(ColorChart chart, FrameQuad quad, float footprint) : base(chart, quad, footprint) { }
-
-        [MethodShape]
-        public static Fin<Flat> Validated(ColorChart chart, FrameQuad quad, float footprint)
-            => Fault.Unless(footprint is > 0f and <= 1f, ImagingReason.Range, footprint).Map(_ => new Flat(chart, quad, footprint));
-
-        public static Fin<Flat> Centered(ColorChart chart, RectangleF bounds, float share, float footprint)
-            => Fault.Unless(share is > 0f and < float.PositiveInfinity && !bounds.IsEmpty, ImagingReason.Range, (bounds, share))
-                .Bind(_ => {
-                    float aspect = (float)chart.Columns / chart.Rows;
-                    float width = float.Min(float.Min(bounds.Width, bounds.Height * aspect), float.Sqrt(share * bounds.Width * bounds.Height * aspect));
-                    RectangleF area = RectangleF.Inflate(bounds, (width - bounds.Width) / 2f, (width / aspect - bounds.Height) / 2f);
-                    return FrameQuad.Validated(new(area.Left, area.Top), new(area.Right, area.Top), new(area.Right, area.Bottom), new(area.Left, area.Bottom))
-                        .Bind(quad => Validated(chart, quad, footprint));
-                });
-    }
-
-    public sealed record LatLong : ChartPlacement {
-        public LatLong(Flat placed, PanoramaView view, Projection.Rectilinear lens) : base(placed.Chart, placed.Quad, placed.Footprint) => (View, Lens) = (view, lens);
-
-        public PanoramaView View { get; }
-        public Projection.Rectilinear Lens { get; }
     }
 }
 

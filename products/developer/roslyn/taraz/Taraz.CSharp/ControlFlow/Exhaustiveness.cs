@@ -7,7 +7,7 @@ using Taraz.CSharp.Thinktecture;
 
 namespace Taraz.CSharp.ControlFlow;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.CoveredCatchAll, Descriptors.FallbackCatchAll) {
@@ -90,6 +90,8 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
         return [new AnalyzerAction.Operation([OperationKind.SwitchExpression, OperationKind.Switch, OperationKind.Conditional, OperationKind.Coalesce], Find)];
     }
 
+    // --- [PATTERNS]
+
     private static bool TestsSubject(IOperation? guard, IOperation? pattern, IOperation subject, Func<IOperation, bool> isCaseTest)
         => guard?.DescendantsAndSelf().Any(isCaseTest) is true
         && guard.DescendantsAndSelf().Any(part => IsSameValue(part, subject)
@@ -97,8 +99,6 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
 
     private static ITypeSymbol? UnderlyingType(ITypeSymbol? type)
         => type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments: [var underlying] } ? underlying : type;
-
-    // --- [PATTERNS]
 
     private static IEnumerable<object?> Constants(IPatternOperation pattern)
         => TypePatterns.Alternatives(pattern).OfType<IConstantPatternOperation>().Select(static alternative => alternative.Value.ConstantValue).Where(static constant => constant.HasValue)

@@ -25,8 +25,6 @@ public sealed record SubDEditResult(SubD Value, Seq<ComponentIndex> Added, Optio
     public void Dispose() => Value.Dispose();
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public closed record SubDEdit : GeometryEdit<SubD> {
 
     // --- [FACES]
@@ -150,7 +148,7 @@ public closed record SubDEdit : GeometryEdit<SubD> {
         public bool PermitTopologyChange { get; init; }
     }
 
-    // --- [STEPS]
+    // --- [APPLICATION]
 
     public override Step<SubD> Stepped(Conditions conditions) => Step.Then<SubD>(staged => Staged(conditions, staged).Map(static result => result.Value));
 
@@ -352,8 +350,6 @@ public closed record SubDEdit : GeometryEdit<SubD> {
         };
     }
 
-    // --- [COMPONENTS]
-
     private static Fin<(Seq<SubDEdge> First, Seq<SubDEdge> Second)> Paired(SubD staged, SubDChain first, SubDChain second)
         => from a in first.On(staged)
            from b in second.On(staged)
@@ -408,15 +404,13 @@ public closed record SubDEdit : GeometryEdit<SubD> {
 }
 
 public closed record SubDSymmetry {
-    public bool World { get; init; }
-
     public sealed record Reflection(Plane Mirror) : SubDSymmetry;
 
     public sealed record Rotation(Line Axis, uint Count) : SubDSymmetry;
 
     public sealed record ReflectionAndRotation(Plane Mirror, Line Axis, uint Count) : SubDSymmetry;
 
-    // --- [READS]
+    public bool World { get; init; }
 
     public static unsafe IO<Option<(SubDSymmetry Symmetry, bool Holds)>> Of(SubD subd)
         => Calls.OnGeometry([subd], IO.lift(() => Native.Value<rhino_subd_symmetry_state>(subd.ObjectType, state =>
@@ -436,8 +430,6 @@ public closed record SubDSymmetry {
             rhino_subd_symmetry_kind.rotate => new Rotation(lowered.axis, lowered.rotations) { World = lowered.world },
             rhino_subd_symmetry_kind.reflect_and_rotate => new ReflectionAndRotation(lowered.mirror, lowered.axis, lowered.rotations) { World = lowered.world },
         });
-
-    // --- [LOWERING]
 
     internal rhino_subd_symmetry Lowered
         => (this switch {
