@@ -334,7 +334,7 @@ dotnet test --solution Product.slnx --no-build --report-trx
 |  [05]   | `-p:UseSharedCompilation=false` | `csc` runs as a child process, the Roslyn server otherwise idles 10 minutes past a build     |
 |  [06]   | `-check`                        | BuildCheck reports as build diagnostics, set with `-mt:false` as checks share unlocked state |
 |  [07]   | `-mt`                           | Projects build on threads of the MSBuild server, tasks without the opt-in run in a TaskHost  |
-|  [08]   | `-bl:<file>.binlog`             | Binary log, a task runner keeps a failed run's log under `<ArtifactsPath>/logs/`             |
+|  [08]   | `-bl:<file>.binlog`             | Binary log             |
 
 | [INDEX] | [VARIABLE]                             | [EFFECT]                                                                  |
 | :-----: | :------------------------------------- | :------------------------------------------------------------------------ |
