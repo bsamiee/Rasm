@@ -43,9 +43,9 @@
             },
             "docker": {
                 "images": {
-                    "traefik": "traefik:v3.8.2@sha256:2726607832a1f9475c4b011547ccc27bba3d29bca70841696e46fd3f3cdaf267",
+                    "traefik": "traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09",
                     "authelia": "authelia/authelia:4.39.28@sha256:bd97cff4fcbf715b5ff1f9ae286afbe6033afce385302520b0368122d43a6f54",
-                    "gotenberg": "gotenberg/gotenberg:9.14.0-libreoffice@sha256:47e3d92917b6a9916709ce9cf1512a56739f849c87d79e9fc81795e74422a6b9"
+                    "gotenberg": "gotenberg/gotenberg:9.16.0-libreoffice@sha256:688e1574bc4506aef9d4b9dafbbbbdee33f5e6e8b8684e212559675f67a38467"
                 }
             }
         },

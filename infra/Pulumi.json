@@ -3,5 +3,5 @@
     "runtime": "nodejs",
     "backend": { "url": "https://api.pulumi.com" },
     "stackConfigDir": "../.cache/.build/pulumi/stacks",
-    "packages": { "doppler": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["DopplerHQ/doppler", "1.24.0"] }, "onepassword": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["1Password/onepassword", "3.5.0"] } }
+    "packages": { "doppler": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["DopplerHQ/doppler", "1.25.0"] }, "onepassword": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["1Password/onepassword", "3.5.0"] } }
 }
