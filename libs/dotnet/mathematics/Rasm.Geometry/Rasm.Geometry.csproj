@@ -15,8 +15,8 @@
         <PackageReference Include="HyperJet" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="MathNet.Numerics" />
+        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="NetTopologySuite" />
-        <PackageReference Include="PolySharp" />
         <PackageReference Include="PolyType" />
         <PackageReference Include="System.Numerics.Tensors" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />

@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
-import { isAbsolute, posix, relative, resolve, sep } from 'node:path';
+import { posix, resolve } from 'node:path';
 import process from 'node:process';
-import { Array, Cause, Effect, Function, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Function, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -12,7 +12,11 @@ const IGNORED_ENV =
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Server = Schema.Struct({ command: Schema.optional(Schema.String), reuseExistingServer: Schema.optional(Schema.Boolean), env: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)), wait: Schema.optional(Schema.Struct(Struct.Record(['stdout', 'stderr'], Schema.optional(Schema.Unknown)))) });
-const Project = Schema.Struct({ default: Schema.Boolean, project: Schema.Struct({ ...Struct.Record(['name', 'outputDir', 'testDir'], Schema.String), testMatch: Schema.optionalKey(Schema.Unknown), webServer: Schema.Array(Server) }) }).pipe(Schema.is, Schema.declare);
+const Project = Schema.Struct({
+    default: Schema.Boolean,
+    fullyParallel: Schema.optional(Schema.Boolean),
+    project: Schema.Struct({ ...Struct.Record(['name', 'outputDir', 'testDir'], Schema.String), workers: Schema.optional(Schema.Int), testMatch: Schema.optionalKey(Schema.Unknown), webServer: Schema.Array(Server) }),
+}).pipe(Schema.is, Schema.declare);
 const decodeLoader = Schema.decodeUnknownEffect(
     Schema.Struct({
         config: Schema.Struct({ defaultReporter: Schema.String }),
@@ -37,7 +41,7 @@ const decodeReporter = Schema.decodeUnknownOption(Schema.Struct(Struct.Record(['
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const handle = Effect.fnUntraced(function* ({ workspaceRoot, entry, outputPath, variables = {} }: { readonly workspaceRoot: string; readonly entry: string; readonly outputPath?: string; readonly variables?: Record.ReadonlyRecord<string, string> }) {
+const handle = Effect.fnUntraced(function* ({ entry, outputPath, variables = {} }: { readonly entry: string; readonly outputPath?: string; readonly variables?: Record.ReadonlyRecord<string, string> }) {
     const pwEntry = yield* Effect.try({ try: () => createRequire(entry).resolve('@playwright/test'), catch: (cause) => new Cause.UnknownError(cause, 'resolves no @playwright/test package') });
     const pwRequire: (specifier: string) => unknown = createRequire(pwEntry);
     const modules = yield* Effect.try({ try: (): readonly unknown[] => ['playwright/lib/common', 'playwright/lib/util', 'playwright/lib/runner'].map((specifier) => pwRequire(specifier)), catch: (cause) => new Cause.UnknownError(cause, 'could not load Playwright internal modules') });
@@ -78,17 +82,8 @@ const handle = Effect.fnUntraced(function* ({ workspaceRoot, entry, outputPath, 
         ).pipe(Effect.andThen(Effect.tryPromise({ try: () => configLoader.loadConfigFromFile(entry), catch: (cause) => new Cause.UnknownError(cause, 'could not be loaded as a Playwright config') }))),
     );
     const { configDir, globalSetups, globalTeardowns, webServers, config, projects } = yield* decodeFull(full);
-    const outputRoot = UndefinedOr.map(outputPath, (at) => resolve(workspaceRoot, at));
-    const needsFiles =
-        outputRoot !== undefined &&
-        projects.some(({ project }) => {
-            const rel = relative(outputRoot, project.outputDir);
-            return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`));
-        });
     const walked = new Map<string, unknown>();
-    const found = needsFiles
-        ? yield* Effect.forEach(projects, (project) => Effect.tryPromise({ try: () => projectUtils.collectFilesForProject(project, walked), catch: (cause) => new Cause.UnknownError(cause, `failed to collect test files for project ${project.project.name}`) }))
-        : Array.replicate(Array.empty<string>(), projects.length);
+    const found = yield* Effect.forEach(projects, (project) => Effect.tryPromise({ try: () => projectUtils.collectFilesForProject(project, walked), catch: (cause) => new Cause.UnknownError(cause, `failed to collect test files for project ${project.project.name}`) }));
     const reports = config.reporter.map(([name, options]) => {
         const decoded = Option.getOrUndefined(decodeReporter(options));
         const outputDir = decoded?.outputDir ?? decoded?.outputFolder;
@@ -111,6 +106,7 @@ const handle = Effect.fnUntraced(function* ({ workspaceRoot, entry, outputPath, 
         suites: Iterator.zip([projects, found])
             .map(([project, files]) => {
                 const matchers = project.project.testMatch === undefined ? [] : Array.ensure(project.project.testMatch);
+                const { workers = config.workers } = project.project;
                 return {
                     ...Struct.pick(project.project, ['name', 'outputDir', 'testDir']),
                     default: project.default,
@@ -120,6 +116,7 @@ const handle = Effect.fnUntraced(function* ({ workspaceRoot, entry, outputPath, 
                         .map(({ project: { name } }) => name)
                         .toArray(),
                     files: [...files],
+                    workers: project.fullyParallel === true ? workers : Number.min(workers, files.length),
                     patterns: matchers.length > 0 && matchers.every(Predicate.isString) ? matchers.map((pattern) => (pattern.startsWith('**/') ? pattern : posix.join('**', pattern))) : ['**/*'],
                 };
             })

@@ -1,7 +1,7 @@
 import { Array, Context, Effect, Function, Match, Option, Predicate, Record, Result, UndefinedOr } from 'effect';
 import { Ffi } from '#/ffi';
 import { CoreFoundation } from '#/frameworks/core-foundation';
-import { sdk } from '#/sdk';
+import { sdk } from '#/sdk/bindings';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

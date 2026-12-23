@@ -30,7 +30,7 @@ describe('task hashes', () => {
         expect(rest.map((value) => value === first)).toStrictEqual([false, true, true]);
     });
 
-    test.for(['build', 'check'])('hashes in %s the version of the SDK dotnet resolves', async (target, { workspace, analyzer, report }) => {
+    test.for(['build', 'check--dotnet'])('hashes in %s the version of the SDK dotnet resolves', async (target, { workspace, analyzer, report }) => {
         const graph = await workspace.write(report({ 'libs/Lib/Lib.csproj': {} })).graph(plugin);
         const resolving = (version: string) => {
             writeFileSync(join(analyzer.folder, 'version'), version);
@@ -82,7 +82,7 @@ describe('task hashes', () => {
         const file = 'libs/App/App.csproj';
         const bases = ['libs/App/bin', 'libs/App/obj'];
         const before = await workspace.write({ ...report({ [file]: { bases } }), [edited]: 'class Written;\n' }).graph(plugin);
-        const hashes = (graph: typeof before) => Promise.all(['build', 'check'].map((target) => hashed(workspace, { graph, project: 'App', target })));
+        const hashes = (graph: typeof before) => Promise.all(['build', 'check--dotnet'].map((target) => hashed(workspace, { graph, project: 'App', target })));
         const prior = await hashes(before);
 
         const current = await hashes(await workspace.write({ [edited]: 'class Rewritten;\n' }).graph(plugin));

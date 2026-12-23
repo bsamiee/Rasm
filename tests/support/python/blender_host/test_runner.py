@@ -53,7 +53,7 @@ def test_collect_profile_faults_catches_crashes_and_severe_logs_only(tmp_path: P
     faults = collect_profile_faults(profile, artifacts)
     copied = artifacts / "profile-logs" / nested.name
     assert len(faults) == 3
-    assert str(copied / crash.name) in faults
+    assert f"{copied / crash.name}:\nSIGSEGV\n" in faults
     assert any('"severity_number": 17' in entry and f"{copied / error_log.name}:2:" in entry for entry in faults)
     assert any('"severity_number": 24' in entry and f"{copied / error_log.name}:3:" in entry for entry in faults)
     assert (copied / error_log.name).read_bytes() == error_log.read_bytes()

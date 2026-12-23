@@ -20,6 +20,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./command": "./command.ts",
         "./delivery/install": "./delivery/install.ts",
         "./delivery/zip-archive": "./delivery/zip-archive.ts",
         "./errors": "./errors.ts",
@@ -27,12 +28,15 @@
         "./executor": "./executor.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
+        "./executors/remote/record": "./executors/remote/record.ts",
         "./generators.json": "./generators.json",
         "./generators/*/generator": "./generators/*/generator.ts",
+        "./launch": "./launch.ts",
         "./msbuild": "./msbuild.ts",
         "./plugin": "./plugin.ts",
         "./reach": "./reach.ts",
         "./release": "./release.ts",
+        "./restore": "./restore.ts",
         "./runtime": "./runtime.ts",
         "./version-actions": "./version-actions.ts",
         "./workspace": "./workspace.ts",
@@ -72,13 +76,6 @@
     "executors": "./executors.json",
     "generators": "./generators.json",
     "nx": {
-        "namedInputs": {
-            "codegen": [
-                "{projectRoot}/delivery/install.ts",
-                "{projectRoot}/executors/codegen/*",
-                "{projectRoot}/{errors,executor,launch,runtime,workspace}.ts"
-            ]
-        },
         "targets": {
             "pack": {
                 "dependsOn": [

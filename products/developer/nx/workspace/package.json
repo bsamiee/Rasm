@@ -19,6 +19,7 @@
         "@rasm/metrics": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
+        "@rasm/telemetry": "workspace:*",
         "effect": "catalog:"
     },
     "devDependencies": {

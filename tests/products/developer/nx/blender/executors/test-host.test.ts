@@ -66,18 +66,18 @@ exec node --input-type=module -e '
     const { values: { artifacts } } = parseArgs({ args: words.slice(0, split), options: { artifacts: { type: "string" } }, strict: false });
     const { values } = parseArgs({ args: words.slice(split + 1), options: { junitxml: { type: "string" }, "benchmark-json": { type: "string" } }, strict: false });
     const paths = { "session-exit.json": join(artifacts, "session-exit.json"), "metrics.json": join(artifacts, "metrics.json"), "pytest.xml": values.junitxml, "benchmark.json": values["benchmark-json"] };
-    writeFileSync("received.json", JSON.stringify(words));
+    writeFileSync("received.json", JSON.stringify([process.env.UV_PROJECT_ENVIRONMENT, ...words]));
     Object.entries(paths).filter(([file, destination]) => destination !== undefined && existsSync(join("session", file))).forEach(([file, destination]) => copyFileSync(join("session", file), destination));
 ' -- "$@"`,
     });
     return {
         run: (target: string, configuration?: string, overrides?: object) => workspace.execute(testHost, { graph, project: 'marker-suite', target, configuration }, overrides),
         received: () => {
-            const words = decodeArguments(readFileSync(join(workspace.root, 'received.json'), 'utf-8'));
+            const [environment, ...words] = decodeArguments(readFileSync(join(workspace.root, 'received.json'), 'utf-8'));
             const separator = words.indexOf('--');
             const script = words.indexOf(SCRIPT);
             const session = words.slice(script + 1, separator);
-            return { uv: words.slice(0, script + 1), option: (name: string) => session[session.indexOf(name) + 1], session, pytest: words.slice(separator + 1) };
+            return { environment, uv: words.slice(0, script + 1), option: (name: string) => session[session.indexOf(name) + 1], session, pytest: words.slice(separator + 1) };
         },
     };
 });
@@ -90,9 +90,10 @@ describe('session', () => {
 
         await suites.run('test-host', undefined, { blenderBin: '/opt/blender/blender', gpuBackend: 'auto', timeout: 600, __unparsed__: ['-k', 'panel'] });
 
-        const { uv, option, session, pytest } = suites.received();
+        const { environment, uv, option, session, pytest } = suites.received();
 
-        expect(uv).toStrictEqual(['run', '--locked', '--no-active', '--isolated', '--project', join(workspace.root, 'environment'), '--package', 'marker-suite', '--no-default-groups', '--group', 'test', SCRIPT]);
+        expect(uv).toStrictEqual(['run', '--locked', '--no-active', '--exact', '--project', join(workspace.root, 'environment'), '--package', 'marker-suite', '--no-default-groups', '--group', 'test', SCRIPT]);
+        expect(environment).toBe(join(workspace.root, '.cache/blender/environments/marker-suite/test'));
         expect(Record.fromIterableWith(['--archive', '--blender-bin', '--gpu-backend', '--mode', '--timeout'], (name) => [name, option(name)])).toStrictEqual({ '--archive': join(workspace.root, ARCHIVE), '--blender-bin': '/opt/blender/blender', '--gpu-backend': 'metal', '--mode': 'headless', '--timeout': '600' });
         expect(session).not.toContain('-k');
         expect([pytest[0], pytest.slice(-2)]).toStrictEqual([join(workspace.root, 'tests/apps/marker'), ['-k', 'panel']]);

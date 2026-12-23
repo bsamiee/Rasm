@@ -52,7 +52,7 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
                 : compilation.RemoveAllSyntaxTrees().WithOptions(compilation.Options.WithMetadataImportOptions(MetadataImportOptions.All)));
     }
 
-    private static readonly ConditionalWeakTable<Compilation, ConditionalWeakTable<AnalyzerOptions, CompilationFacts>> s_facts = new();
+    private static readonly ConditionalWeakTable<Compilation, ConcurrentDictionary<AnalyzerOptions, CompilationFacts>> s_facts = new();
 
     private readonly CompilationFacts _facts = FactsOf(compilation, options);
 
@@ -70,7 +70,7 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
     internal static CompilationStart For(Compilation compilation, AnalyzerOptions options) => FactsOf(compilation, options).Host.Value;
 
     private static CompilationFacts FactsOf(Compilation compilation, AnalyzerOptions options)
-        => s_facts.GetValue(compilation, static _ => new()).GetValue(options, settings => new(compilation, settings));
+        => s_facts.GetValue(compilation, static _ => new()).GetOrAdd(options, settings => new(compilation, settings));
 
     // --- [SYMBOLS]
 

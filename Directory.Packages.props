@@ -250,7 +250,7 @@
 
     <ItemGroup Label="Compiler">
         <PackageVersion Include="Krafs.Publicizer"                                        Version="2.3.2" />                             <!-- Compiles calls to internal and private members of a referenced assembly -->
-        <PackageVersion Include="PolySharp"                                               Version="1.17.1" />                            <!-- Compiler types for closed hierarchies, unions, and Roslyn components targeting older frameworks -->
+        <PackageVersion Include="Meziantou.Polyfill"                                      Version="1.0.177" />                           <!-- Compiler types for closed hierarchies, unions, and Roslyn components targeting older frameworks -->
         <PackageVersion Include="UltimateOrb.Private.IgnoresAccessChecksTo"               Version="1.0.1" />                             <!-- Compiled CoreCLR assembly attribute for the Object Manager callbacks -->
     </ItemGroup>
 

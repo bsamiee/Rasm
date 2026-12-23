@@ -80,7 +80,7 @@ Sources of each tool and variable:
 |  [09]   | Shell `default` `editorTools`   | Every executable of the default shell, `clangd` included, run with its environment  |
 
 Shells and setup steps:
-- Shell `default` composes every C++ slice except `unreal`, which shell `ci-unreal` composes, and `derang`, which shell `debug` adds
+- Shell `default` composes every C++ slice except `unreal`, which shell `ci-unreal` composes, and `derang`, which `derang` enters itself
 - Shell `ci-cpp` composes `native-build`, `cpp-llvm`, and `cpp`, adding `cpp-format` on Linux
 - Setup step `vcpkg` creates the vcpkg cache folders under `$CACHE_DIR/vcpkg`, since vcpkg refuses a missing one
 - Shell `default` links its `editorTools`, `clangd` included, at `.cache/editor-tools` on activation, where editors outside any shell run them
@@ -243,7 +243,7 @@ Clang tooling:
 - `nx check <project>` runs `custom-*` on the translation units of the lint preset, and `clangd` reads the standard checks
 - `.clangd` reads `.cache/.build/cmake/xcode-lint` for `graphics`, `rhino`, test support, and benchmarks, and `.cache/.build/cmake/lint` for `data`
 - `.clangd` uses `/usr/bin/clang` for standalone Apple sources and headers. `QueryDriver` and `-nobuiltininc` select its built-in headers once
-- `nx check @rasm/darwin` runs clang-tidy on the C++ SDK generator after `codegen`, through the `.artifacts/darwin` database clangd reads
+- `libs/typescript/macos/darwin/compile_flags.txt` holds the arguments its generator, `nx check @rasm/darwin`, and `clangd` compile `sdk.cpp` with
 - `.clangd` selects C++2d for fixtures and C2y with ARC for Objective-C templates. It skips background indexing of `.hpp` files
 - It reads the shared declarations in `tests/libs/cpp/graphics/shading/math.metal` as C2y
 - `.clangd` and `.clang-tidy` leave Rhino SDK headers out of include analysis, as SDK names arrive through its precompile headers
@@ -275,19 +275,19 @@ Executables are classified once from the link graph:
 - Hosted executables reach a `.metal` source, a Metal, MetalFX, AppKit, or UIKit link, app frameworks, a GPU API, or a `hostPackages` entry
 - Benchmark executables reach `benchmark::benchmark` or `benchmark::benchmark_main`
 
-| [INDEX] | [TARGET]    | [PROJECT]                     | [RUNS]                                                                           |
-| :-----: | :---------- | :---------------------------- | :------------------------------------------------------------------------------- |
-|  [01]   | `configure` | `rasm`                        | Every configure preset, `-c <preset>` one                                        |
-|  [02]   | `build`     | Member, port                  | `cmake --build --preset <preset> --target <own targets>`                         |
-|  [03]   | `check`     | Member                        | Build in each lint preset holding it, `-c <preset>` one                          |
-|  [04]   | `fix`       | Member                        | Build in `fix` or `xcode-fix`, then `clang-apply-replacements --format`          |
-|  [05]   | `test`      | Member with CTest tests       | `ctest --preset <preset> --test-dir <member folder>` after builds                |
-|  [06]   | `test-host` | Member with hosted tests      | `test` uncached, with `metadata.host` `metal`                                    |
-|  [07]   | `bench`     | Member with benchmarks        | `Release` Google Benchmark executables after `build`, against the merge base     |
-|  [08]   | `install`   | Executable with install rules | `cmake --install` of it and the members it links into a prefix                   |
-|  [09]   | `pack`      | Packaged member               | `cpack --preset xcode` to `cpack/` as `TXZ`                                      |
-|  [10]   | `upgrade`   | `rasm`                        | `vcpkg x-update-baseline` preserves shared package and registry caches           |
-|  [11]   | `clean`     | `rasm`                        | Target outputs, `-c cache` adding build trees, installed ports, and vcpkg caches |
+| [INDEX] | [TARGET]    | [PROJECT]                     | [RUNS]                                                                       |
+| :-----: | :---------- | :---------------------------- | :--------------------------------------------------------------------------- |
+|  [01]   | `configure` | `rasm`                        | Every configure preset, `-c <preset>` one                                    |
+|  [02]   | `build`     | Member, port                  | `cmake --build --preset <preset> --target <own targets>`                     |
+|  [03]   | `check`     | Member                        | Build in each lint preset holding it, `-c <preset>` one                      |
+|  [04]   | `fix`       | Member                        | Build in `fix` or `xcode-fix`, then `clang-apply-replacements --format`      |
+|  [05]   | `test`      | Member with CTest tests       | `ctest --preset <preset> --test-dir <member folder>` after builds            |
+|  [06]   | `test-host` | Member with hosted tests      | `test` uncached, with `metadata.host` `metal`                                |
+|  [07]   | `bench`     | Member with benchmarks        | `Release` Google Benchmark executables after `build`, against the merge base |
+|  [08]   | `install`   | Executable with install rules | `cmake --install` of it and the members it links into a prefix               |
+|  [09]   | `pack`      | Packaged member               | `cpack --preset xcode` to `cpack/` as `TXZ`                                  |
+|  [10]   | `upgrade`   | `rasm`                        | `vcpkg x-update-baseline` preserves shared package and registry caches       |
+|  [11]   | `clean`     | `rasm`                        | Target outputs, `-c cache` adding build trees and installed ports            |
 
 - `test` skips the cache where a CTest file or link names a macOS application's frameworks, since the application is no task input
 - `install` takes `--prefix` and `--component`, and removes files an earlier install of the same prefix wrote and this one leaves out

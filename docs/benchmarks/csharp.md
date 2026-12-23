@@ -85,7 +85,7 @@ Runs on macOS hold the machine awake through `caffeinate`, and each report repla
 
 Linux energy samples sum package counters from one powercap driver and include all work on those packages during each iteration.
 
-Hosted sessions too long for a case (Rhino load, document open) take `dotnet-counters` and `dotnet-trace` of shell `debug`, attached by process id.
+Hosted sessions too long for a case (Rhino load, document open) take `dotnet-counters` and `dotnet-trace` attached by process id.
 
 ## [05]-[SUITES]
 

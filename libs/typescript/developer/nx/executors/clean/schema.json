@@ -26,14 +26,8 @@
             }
         },
         "cwd": { "type": "string", "description": "Default folder commands run in, relative to the workspace root", "default": "." },
-        "folders": {
-            "type": "array",
-            "description": "Folders emptied while preserving Nx workspace data and other project roots, each directory relative to its variable or, when unset, the fallback under the user home directory",
-            "default": [],
-            "items": { "type": "object", "properties": { "variable": { "type": "string" }, "directory": { "type": "string" }, "home": { "type": "string" } }, "required": ["variable"], "additionalProperties": true }
-        },
         "patterns": { "type": "array", "description": "Globs removed beside declared target outputs, relative to the workspace root, each led by ! keeping its matches from every other glob", "default": [], "items": { "type": "string" } },
-        "cache": { "type": "boolean", "description": "Includes cacheCommands, cacheFolders, and cachePatterns when true", "default": false },
+        "cache": { "type": "boolean", "description": "Includes cacheCommands and cachePatterns when true", "default": false },
         "cacheCommands": {
             "type": "array",
             "description": "Additional commands run when cache is true",
@@ -56,16 +50,10 @@
                 ]
             }
         },
-        "cacheFolders": {
-            "type": "array",
-            "description": "Additional folders emptied when cache is true",
-            "default": [],
-            "items": { "type": "object", "properties": { "variable": { "type": "string" }, "directory": { "type": "string" }, "home": { "type": "string" } }, "required": ["variable"], "additionalProperties": true }
-        },
         "cachePatterns": { "type": "array", "description": "Additional globs removed when cache is true, joining patterns and its ! exclusions", "default": [], "items": { "type": "string" } },
-        "dryRun": { "type": "boolean", "description": "Prints planned commands and removals without modifying files, default from NX_DRY_RUN" },
+        "dryRun": { "type": "boolean", "description": "Default from NX_DRY_RUN" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "additionalProperties": true,
-    "description": "Runs clean commands up to the first failure, then removes declared outputs of every target of the project and glob matches except tracked files, and empties configured folders"
+    "description": "Runs clean commands up to the first failure, then removes declared outputs of every target of the project and glob matches except tracked files"
 }
