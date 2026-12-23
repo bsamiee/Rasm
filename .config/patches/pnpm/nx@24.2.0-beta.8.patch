@@ -376,15 +376,16 @@ diff --git a/dist/src/tasks-runner/task-orchestrator.js b/dist/src/tasks-runner/
 index 2dcb50e..b6efd56 100644
 --- a/dist/src/tasks-runner/task-orchestrator.js
 +++ b/dist/src/tasks-runner/task-orchestrator.js
-@@ -166,6 +166,7 @@ class TaskOrchestrator {
+@@ -166,6 +166,8 @@ class TaskOrchestrator {
          this.completedTasks = new Map();
          this.waitingForTasks = [];
          this.pendingDiscreteWorkers = new Set();
 +        this.discreteWorkerWeight = 0;
++        this.batchCacheWrites = new Map();
          this.groups = [];
          this.overflowGroupStart = 0;
          this.continuousTasksStarted = 0;
-@@ -346,12 +347,13 @@ class TaskOrchestrator {
+@@ -346,12 +348,13 @@ class TaskOrchestrator {
              if (this.bailed)
                  continue;
              // 5. Dispatch cache misses as individual workers
@@ -401,7 +402,34 @@ index 2dcb50e..b6efd56 100644
              }
              // 6. Nothing left to dispatch and nothing in flight — done.
              if (!this.tasksSchedule.hasTasks() &&
-@@ -1119,12 +1121,14 @@ class TaskOrchestrator {
+@@ -784,7 +787,7 @@ class TaskOrchestrator {
+                 id: batch.id,
+                 executorName: batch.executorName,
+                 taskGraph: runGraph,
+-            }, this.batchEnv, groupId);
++            }, this.batchEnv, groupId, (task) => doNotSkipCache && !rehashAfterRun.has(task.id) && this.shouldCacheTaskResult(task, 0));
+             // Re-hash tasks that read dep outputs — those outputs are now on disk
+             const tasksToRehash = batchResults
+                 .filter((r) => rehashAfterRun.has(r.task.id) &&
+@@ -805,7 +808,7 @@ class TaskOrchestrator {
+         }
+         return [...cachedResults, ...batchResults];
+     }
+-    async runBatch(batch, env, groupId) {
++    async runBatch(batch, env, groupId, cachesOnArrival) {
+         const runBatchStart = perf_hooks_1.performance.mark('TaskOrchestrator-run-batch:start');
+         let batchProcess;
+         let workerLogAnnounced = false;
+@@ -843,6 +846,8 @@ class TaskOrchestrator {
+                     this.options.lifeCycle.setTaskTiming?.(taskId, result.startTime, result.endTime);
+                 }
+                 this.options.lifeCycle.setTaskStatus?.(taskId, (0, native_1.parseTaskStatus)(status));
++                if (status === 'success' && cachesOnArrival(task))
++                    this.batchCacheWrites.set(taskId, this.cache.put(task, result.terminalOutput ?? '', task.outputs, 0).catch(() => undefined));
+             });
+             const results = await batchProcess.getResults();
+             const batchResultEntries = Object.entries(results);
+@@ -1119,12 +1124,14 @@ class TaskOrchestrator {
       * another lookup would re-query the DB and (for Nx Cloud users) repeat
       * the remote HTTP retrieval.
       */
@@ -417,7 +445,16 @@ index 2dcb50e..b6efd56 100644
              // Wake coordinator — the delete above may satisfy the exit condition
              // (pendingDiscreteWorkers.size === 0) that was missed when
              // scheduleNextTasksAndReleaseThreads fired earlier.
-@@ -2436,6 +2440,10 @@ class TaskOrchestrator {
+@@ -1894,7 +1901,7 @@ class TaskOrchestrator {
+                 if (terminalOutput === undefined) {
+                     throw new Error(`Task ${task.id} has no terminal output to cache.`);
+                 }
+-                const files = await this.cache.put(task, terminalOutput, outputs, code);
++                const files = (await this.batchCacheWrites.get(task.id)) ?? (await this.cache.put(task, terminalOutput, outputs, code));
+                 if (files)
+                     this.copiedOutputFiles.set(task.id, files);
+             }));
+@@ -2436,6 +2443,10 @@ class TaskOrchestrator {
      }
  }
  exports.TaskOrchestrator = TaskOrchestrator;
