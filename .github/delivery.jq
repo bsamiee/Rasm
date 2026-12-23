@@ -38,7 +38,10 @@ def table($right; rows):
 
 def disable_for($nx_plugins): [$nx::nx[0].plugins[] | (strings // .plugin) | scan("^(?:@[^/]+/)?nx-(.+)$")[]] | unique - ["workspace"] - $nx_plugins | join(",");
 
-def stacks($program):
+def runs_since_deploy: (map(.conclusion == "success" and .event != "workflow_dispatch") | index(true) | values) as $deployed | .[:$deployed + 1][].headSha;
+
+def stacks($program; $requested):
+    (select(. == [] and $requested != "") | error("No stack matches \($requested)")),
     "projects=\(join(","))", (.[] | select(. == $program) | "infra=\(.)"), "apps=\(. - [$program] | join(","))", "title=Preview \(length | count("stack"))";
 
 def stack_summary($projects):
