@@ -396,7 +396,6 @@ Cases that cost sessions time:
 - `MTL_ENABLE_DEBUG_INFO` outside `[config=Debug]` -> keep line tables Debug-scoped, as Release metallibs stay small and validate
 - `ALWAYS_SEARCH_USER_PATHS`, `MTL_MATH_MODE`, or `MTL_MATH_FP32_FUNCTIONS` row deleted as a default -> keep each, as xcspec defaults differ
 - `SILProfiler` assertion while emitting a module -> keep `codeCoverage` off in each plan
-- Coverage wanted from one run -> pass `-enableCodeCoverage YES SWIFT_COMPILATION_MODE=wholemodule` to `nx test Rasm-Package --`
 - `-testProductsPath` naming a bundle that exists -> delete it ahead of `build-for-testing`, as Xcode nests the new bundle and tests the old one
 - `COMPILATION_CACHE_CAS_PATH` deleted as a default -> keep it, as `-derivedDataPath` moves Xcode's default cache into that folder
 - Sanitizer test plan copying the default plan -> run `test -c asan` or `-c tsan`
