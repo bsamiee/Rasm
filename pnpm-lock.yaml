@@ -969,6 +969,9 @@ catalogs:
     woff-lib:
       specifier: 0.2.0
       version: 0.2.0
+    woff2-codec:
+      specifier: 0.3.2
+      version: 0.3.2
     yaml:
       specifier: 3.0.0-2
       version: 3.0.0-2
@@ -1007,8 +1010,6 @@ catalogs:
 
 overrides:
   '@adobe/eslint-plugin-premierepro@27.1.0-beta.68>eslint:peer': ^9.0.0 || ^10.0.0
-  '@effect/opentelemetry>@opentelemetry/resources': 3.2.0
-  '@effect/opentelemetry>@opentelemetry/sdk-logs': 3.2.0
   '@effect/sql-pglite>@electric-sql/pglite': 0.6.4
   '@effect/sql-sqlite-wasm@4.2.1>@effect/wa-sqlite:peer': '>=0.1.2 <0.2.0 || ^0.2.1'
   '@google/model-viewer@4.4.0>three:peer': ^0.183.0 || ^0.188.0
@@ -1017,11 +1018,7 @@ overrides:
   '@types/node': 26.6.12
   bun-ffi-structs@0.3.1>typescript:peer: ^5 || ^6
   colorjs.io: 0.7.1
-  html-validate@11.30.0>vitest:peer: ^3.2.0 || ^4.0.1 || ^5.0.0 || ^5.2.0-0
-  ppu-paddle-ocr@6.12.0>onnxruntime-node:peer: ^1.23.2 || ^1.33.0-0
-  ppu-paddle-ocr@6.12.0>onnxruntime-web:peer: ^1.23.2 || ^1.33.0-0
   rimraf@5: 6.1.6
-  vite>yaml: 3.0.0-2
   vitest@~5.1.2>@vitest/browser-playwright:peer: '-'
   vitest@~5.1.2>@vitest/ui:peer: '-'
 
@@ -1032,8 +1029,6 @@ patchedDependencies:
   '@effect/platform-node-shared@4.2.1': 130d0f3ab22280a9f20109e97961101fcc2ac5e06ef8749cc150a30125c11c91
   '@google/model-viewer@4.4.0': 2331fb541ffa0d5bf09f803aa0d20e7831e68612fd63879bf7c07eb3b48e46ae
   '@libpdf/core@0.5.4': bda0ac7012bde814325fb0980f14559f7342c913e4cae027aa116b7def6d00f1
-  '@neslinesli93/qpdf-wasm@0.3.1': 7161e712850d7fde6bd3b7feeb046de72530a7c288878754dcb2d59f03a7263d
-  '@peculiar/ssh@3.0.0': ad3493c0e300e5fb81e3e62555eee91ac5014e90d39b2c49350b26bf915fe734
   '@projectwallace/stylelint-plugin@1.1.1': 907f43fa302b3f8d450ecc3433ecae7c30302cf698ed7aea19d6326486a53a44
   '@types/node@26.6.12': e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854
   '@types/opentype.js@1.3.10': 0783f4d2d32c8aad9b2613867e8406c5258f11b82568021209091ced0f78fb2b
@@ -1043,15 +1038,13 @@ patchedDependencies:
   effect@4.2.1: 74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907
   jscolorengine@1.7.3: 1531d7a13cfcd8e625b5b153c09cea1ba36ac955c1d7b36148cecd20ab8f0b54
   kura-pdf-wasm@1.4.1: 5feea3475166eb00bbdf98beb184edb2a0e3dc706cbf27a28b06f6a46712a5b5
-  mupdf@1.28.6: 5dae658db69b1203c67aede5a3366745d7e50f820c7c3a0ab87bfd71088669dc
   nx@24.2.0-beta.8: 87f8383ce64b29747f9a17b8c0b6345bf346c782d6352a9c83a0a0d207630135
-  opentype.js@2.0.2: 531ec8060fe4d03be2f6eb899138308b15b825575699dae708fac2059d5467ef
   paper@1.0.0-rc.6: 13e648a18118d288910a6a82d4d6bc9d1bf4fb6967d5c135a677096b71966269
   playwright-core@1.67.0-alpha-2026-12-22: 74e8f85bbb6325ff5c657c553478917b788a3dd22aafd2ed8864e9dfdaaea1c7
   ppu-paddle-ocr@6.12.0: 27e07ee1282954ca459980e2e013fc8276c80dc3ac8eaf34cda58bd1c156b26d
   spectral.js@3.0.0: bab6db74aec727b9445b1f156020fc6f776243e5ab4e836695b2ef4652256141
   stylelint-order@9.0.0: c657d5597ada597d7379bfc32505d3454bae3da93f3170f130ad854c2baa2769
-  woff-lib@0.2.0: 42b946c6970ef1a799defe756a23a037f2f0593ec03270a4d3742f535bacac03
+  woff-lib@0.2.0: 9699ec3262f81717140a818999809ffc50535bc2cf79752903246b0e9e3ba89f
 
 importers:
 
@@ -2069,7 +2062,7 @@ importers:
         version: 0.5.4(patch_hash=bda0ac7012bde814325fb0980f14559f7342c913e4cae027aa116b7def6d00f1)(@google-cloud/kms@5.7.0(supports-color@10.2.2))
       '@neslinesli93/qpdf-wasm':
         specifier: 'catalog:'
-        version: 0.3.1(patch_hash=7161e712850d7fde6bd3b7feeb046de72530a7c288878754dcb2d59f03a7263d)
+        version: 0.3.1
       '@rasm/errors':
         specifier: workspace:*
         version: link:../../data/errors
@@ -2093,7 +2086,7 @@ importers:
         version: 1.4.1(patch_hash=5feea3475166eb00bbdf98beb184edb2a0e3dc706cbf27a28b06f6a46712a5b5)
       mupdf:
         specifier: 'catalog:'
-        version: 1.28.6(patch_hash=5dae658db69b1203c67aede5a3366745d7e50f820c7c3a0ab87bfd71088669dc)
+        version: 1.28.6
       papersizes-guide:
         specifier: 'catalog:'
         version: 1.1.1
@@ -2230,7 +2223,7 @@ importers:
         version: 8.0.0
       opentype.js:
         specifier: 'catalog:'
-        version: 2.0.2(patch_hash=531ec8060fe4d03be2f6eb899138308b15b825575699dae708fac2059d5467ef)
+        version: 2.0.2
       resvg-napi:
         specifier: 'catalog:'
         version: 0.15.2
@@ -2549,7 +2542,7 @@ importers:
         version: 1.45.0
       '@peculiar/ssh':
         specifier: 'catalog:'
-        version: 3.0.0(patch_hash=ad3493c0e300e5fb81e3e62555eee91ac5014e90d39b2c49350b26bf915fe734)
+        version: 3.0.0
       '@rasm/errors':
         specifier: workspace:*
         version: link:../../data/errors
@@ -2755,7 +2748,10 @@ importers:
         version: 1.6.0
       woff-lib:
         specifier: 'catalog:'
-        version: 0.2.0(patch_hash=42b946c6970ef1a799defe756a23a037f2f0593ec03270a4d3742f535bacac03)
+        version: 0.2.0(patch_hash=9699ec3262f81717140a818999809ffc50535bc2cf79752903246b0e9e3ba89f)
+      woff2-codec:
+        specifier: 'catalog:'
+        version: 0.3.2
     devDependencies:
       '@effect/platform-node':
         specifier: 'catalog:'
@@ -4471,7 +4467,7 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@peculiar/ssh':
         specifier: 'catalog:'
-        version: 3.0.0(patch_hash=ad3493c0e300e5fb81e3e62555eee91ac5014e90d39b2c49350b26bf915fe734)
+        version: 3.0.0
       '@rasm/bench':
         specifier: workspace:*
         version: link:../../../../support/typescript/bench
@@ -5516,9 +5512,6 @@ importers:
       '@myriaddreamin/typst-ts-node-compiler':
         specifier: 'catalog:'
         version: 0.8.0-rc4
-      '@neslinesli93/qpdf-wasm':
-        specifier: 'catalog:'
-        version: 0.3.1(patch_hash=7161e712850d7fde6bd3b7feeb046de72530a7c288878754dcb2d59f03a7263d)
       '@rasm/pdf':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/documents/pdf
@@ -5536,7 +5529,7 @@ importers:
         version: 4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907)
       mupdf:
         specifier: 'catalog:'
-        version: 1.28.6(patch_hash=5dae658db69b1203c67aede5a3366745d7e50f820c7c3a0ab87bfd71088669dc)
+        version: 1.28.6
       pkijs:
         specifier: 'catalog:'
         version: 4.0.1(asn1js@4.1.0)
@@ -5608,7 +5601,7 @@ importers:
         version: 8.0.0
       opentype.js:
         specifier: 'catalog:'
-        version: 2.0.2(patch_hash=531ec8060fe4d03be2f6eb899138308b15b825575699dae708fac2059d5467ef)
+        version: 2.0.2
       postcss:
         specifier: 'catalog:'
         version: 8.5.35
@@ -6106,7 +6099,7 @@ importers:
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.4.5)
       woff-lib:
         specifier: 'catalog:'
-        version: 0.2.0(patch_hash=42b946c6970ef1a799defe756a23a037f2f0593ec03270a4d3742f535bacac03)
+        version: 0.2.0(patch_hash=9699ec3262f81717140a818999809ffc50535bc2cf79752903246b0e9e3ba89f)
 
   tests/libs/typescript/web/extension:
     devDependencies:
@@ -7062,7 +7055,7 @@ importers:
         version: 8.19.2
       opentype.js:
         specifier: 'catalog:'
-        version: 2.0.2(patch_hash=531ec8060fe4d03be2f6eb899138308b15b825575699dae708fac2059d5467ef)
+        version: 2.0.2
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
@@ -15849,6 +15842,10 @@ packages:
   wcwidth@1.0.1:
     resolution: {integrity: sha512-XHPEwS0q6TaxcvG85+8EYkbiCux2XtWG2mkc47Ng2A77BQu9+DqIOJldST4HgPkuea7dvKSj5VgX3P1d4rW8Tg==}
 
+  web-font-codecs-core@0.3.2:
+    resolution: {integrity: sha512-3wE9qh4GXdbBj0h5HUbIkipLDF6x2qKaDwpKP2O7NchUkUcFZFAZup06zC4XevGLlQlsnOmrDH2RuU3DcRFCPA==}
+    engines: {node: '>=24'}
+
   web-streams-polyfill@3.3.3:
     resolution: {integrity: sha512-d2JWLCivmZYTSIoge9MsgFCZrt571BikcWGYkjC1khllbTeDlGqZ2D8vD8E/lJa8WGWbb7Plm8/XJYV7IJHZZw==}
     engines: {node: '>= 8'}
@@ -15894,6 +15891,10 @@ packages:
   woff-lib@0.2.0:
     resolution: {integrity: sha512-cZBEh8/skVZiuniM/6KoasSFxVeKp5Sz8eTbJttMdz5/c9ZH0N+vuascTwYnO5LYgTVL6RPIFdt+B0p9O92YLA==}
     engines: {node: '>=16'}
+
+  woff2-codec@0.3.2:
+    resolution: {integrity: sha512-2+sJrLzxOtfF4l55imlBVXKu7T06hA9EbFqCs9A6Pi1Px3S/352N4E9sj7kZQG3LU572mt8NrtvaJtAJLE2ZIg==}
+    engines: {node: '>=24'}
 
   word-wrap@1.2.5:
     resolution: {integrity: sha512-BN22B5eaMMI9UMtjrGd5g5eCYPpCPDUy0FJXbYsaT5zYxjFOckS53SQDE3pWkVoWpHXVb3BrYcEN4Twa55B5cA==}
@@ -18509,7 +18510,7 @@ snapshots:
 
   '@neon-rs/load@0.0.4': {}
 
-  '@neslinesli93/qpdf-wasm@0.3.1(patch_hash=7161e712850d7fde6bd3b7feeb046de72530a7c288878754dcb2d59f03a7263d)': {}
+  '@neslinesli93/qpdf-wasm@0.3.1': {}
 
   '@noble/ciphers@2.4.0': {}
 
@@ -19462,7 +19463,7 @@ snapshots:
 
   '@oxlint/plugins@1.98.0': {}
 
-  '@peculiar/ssh@3.0.0(patch_hash=ad3493c0e300e5fb81e3e62555eee91ac5014e90d39b2c49350b26bf915fe734)':
+  '@peculiar/ssh@3.0.0':
     dependencies:
       '@peculiar/utils': 4.1.1
 
@@ -23275,7 +23276,7 @@ snapshots:
 
   ms@2.1.3: {}
 
-  mupdf@1.28.6(patch_hash=5dae658db69b1203c67aede5a3366745d7e50f820c7c3a0ab87bfd71088669dc): {}
+  mupdf@1.28.6: {}
 
   mustache@4.2.0: {}
 
@@ -23484,7 +23485,7 @@ snapshots:
       powershell-utils: 0.2.1
       wsl-utils: 1.0.1
 
-  opentype.js@2.0.2(patch_hash=531ec8060fe4d03be2f6eb899138308b15b825575699dae708fac2059d5467ef): {}
+  opentype.js@2.0.2: {}
 
   optionator@0.9.4:
     dependencies:
@@ -24827,6 +24828,8 @@ snapshots:
     dependencies:
       defaults: 1.0.4
 
+  web-font-codecs-core@0.3.2: {}
+
   web-streams-polyfill@3.3.3: {}
 
   web-tree-sitter@0.25.10(@types/emscripten@1.41.6):
@@ -24853,9 +24856,13 @@ snapshots:
 
   why-is-node-running@3.2.1: {}
 
-  woff-lib@0.2.0(patch_hash=42b946c6970ef1a799defe756a23a037f2f0593ec03270a4d3742f535bacac03):
+  woff-lib@0.2.0(patch_hash=9699ec3262f81717140a818999809ffc50535bc2cf79752903246b0e9e3ba89f):
     dependencies:
       brotli-lib: 0.2.0
+
+  woff2-codec@0.3.2:
+    dependencies:
+      web-font-codecs-core: 0.3.2
 
   word-wrap@1.2.5: {}
 

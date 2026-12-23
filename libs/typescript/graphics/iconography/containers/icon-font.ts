@@ -12,6 +12,7 @@ import { Font, Glyph, Path } from '#opentype';
 
 const GLYPHS = 0xff_ff;
 const COMPONENTS = 64;
+const HEAD = 0x68_65_61_64;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -107,7 +108,15 @@ class IconFont extends Schema.Class<IconFont, { readonly brand: unique symbol }>
                 ligatures.forEach((ligature) => {
                     font.substitution.add('liga', ligature);
                 });
-                return new Uint8Array(font.toArrayBuffer());
+                const written = font.toArrayBuffer();
+                const view = new DataView(written);
+                const record = Array.makeBy(view.getUint16(4), (index) => 12 + 16 * index).find((at) => view.getUint32(at) === HEAD) ?? 0;
+                const head = view.getUint32(record + 8);
+                const modified = view.getUint32(head + 28) + view.getUint32(head + 32);
+                view.setBigUint64(head + 28, 0n);
+                view.setUint32(record + 4, view.getUint32(record + 4) - modified);
+                view.setUint32(head + 8, view.getUint32(head + 8) + 2 * modified);
+                return new Uint8Array(written);
             },
             catch: IconographyError.from({ _tag: 'Malformed', format: 'otf' }, family),
         });

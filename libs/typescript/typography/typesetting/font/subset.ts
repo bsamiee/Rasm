@@ -3,7 +3,7 @@ import { Buffer, shape } from 'harfbuzzjs';
 import source subsetModule from 'harfbuzzjs/engine/harfbuzz-subset.wasm';
 import { Subsetter } from 'harfbuzzjs/subset';
 import { GeneralCategory, GeneralCategoryGroup, Script, ScriptWithExtensions } from 'icu';
-import { woff2Encode } from 'woff-lib/woff2/encode';
+import { type Woff2Codec, createWoff2Codec } from 'woff2-codec';
 import { TypographyError } from '#/errors';
 import type { Face } from '#/font/face';
 import { Tag } from '#/font/tag';
@@ -13,7 +13,7 @@ import { initial } from '#/style/initial';
 
 const GLYPH_IDS = { renumber: Subsetter.Flag.DEFAULT, retain: Subsetter.Flag.RETAIN_GIDS } as const;
 const SHAPED = { substitution: ['morx', 'mort'], positioning: ['kerx', 'kern'] } as const;
-const CONTAINERS = { sfnt: (sfnt: Uint8Array) => Effect.succeed(sfnt), woff2: (sfnt: Uint8Array, subject: string) => Effect.try({ try: () => woff2Encode(sfnt), catch: TypographyError.from({ _tag: 'Unsupported' }, `WOFF2 encoding of ${subject}`) }) } as const;
+const CONTAINERS = { sfnt: (sfnt: Uint8Array) => sfnt, woff2: (sfnt: Uint8Array, codec: Woff2Codec): Uint8Array => codec.encode(sfnt).data } as const;
 const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 const LETTERS = GeneralCategoryGroup.letter();
 const SHARED = new Set([Script.Common, Script.Inherited]);
@@ -25,7 +25,9 @@ const Unicodes = Schema.TaggedUnion({ All: {}, Text: { text: Schema.String }, Se
 const Axis = Schema.TaggedUnion({ Pinned: { value: Schema.Finite }, Range: Struct.Record(['min', 'default', 'max'], Schema.OptionFromOptionalKey(Schema.Finite)) });
 const Features = Schema.TaggedUnion({ Default: { added: Schema.Array(Tag).pipe(initial(Effect.succeed([]))) }, Retain: {}, Only: { tags: Schema.Array(Tag) } });
 
-class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', { make: Effect.tryPromise({ try: () => Subsetter.instantiate(subsetModule), catch: TypographyError.from({ _tag: 'Unsupported' }, 'HarfBuzz subsetter') }) }) {
+class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', {
+    make: Effect.all({ subsetter: Effect.tryPromise({ try: () => Subsetter.instantiate(subsetModule), catch: TypographyError.from({ _tag: 'Unsupported' }, 'HarfBuzz subsetter') }), codec: Effect.tryPromise({ try: () => createWoff2Codec(), catch: TypographyError.from({ _tag: 'Unsupported' }, 'WOFF2 encoder') }) }),
+}) {
     static readonly Plan = Schema.Struct({
         unicodes: Unicodes,
         glyphs: Codepoints,
@@ -35,13 +37,13 @@ class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', {
         container: Schema.Literals(Record.keys(CONTAINERS)),
     });
     static readonly file = Effect.fn('Subset.file')(function* (face: Face, plan: typeof Subset.Plan.Type) {
-        const hb = yield* Subset;
+        const { subsetter, codec } = yield* Subset;
         const subject = face.name();
         const tables = new Set(face.font.face.tableTags());
         const sfnt = yield* Effect.scoped(
             Effect.gen(function* () {
-                const source = yield* owned(Effect.sync(() => hb.createFace(face.sfnt.data, face.sfnt.index)));
-                const input = yield* owned(Effect.fromOption(Option.fromUndefinedOr(hb.createInput()), () => TypographyError.of({ _tag: 'Unsupported' }, subject)));
+                const source = yield* owned(Effect.sync(() => subsetter.createFace(face.sfnt.data, face.sfnt.index)));
+                const input = yield* owned(Effect.fromOption(Option.fromUndefinedOr(subsetter.createInput()), () => TypographyError.of({ _tag: 'Unsupported' }, subject)));
                 const unicodes = input.set(Subsetter.Sets.UNICODE);
                 const glyphs = input.set(Subsetter.Sets.GLYPH_INDEX);
                 const features = input.set(Subsetter.Sets.LAYOUT_FEATURE_TAG);
@@ -92,10 +94,10 @@ class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', {
                         ),
                     { discard: true },
                 );
-                return yield* Effect.fromOption(Option.fromUndefinedOr(hb.subset(source, input)), () => TypographyError.of({ _tag: 'Unsupported' }, subject));
+                return yield* Effect.fromOption(Option.fromUndefinedOr(subsetter.subset(source, input)), () => TypographyError.of({ _tag: 'Unsupported' }, subject));
             }),
         );
-        return yield* CONTAINERS[plan.container](sfnt, subject);
+        return yield* Effect.try({ try: () => CONTAINERS[plan.container](sfnt, codec), catch: TypographyError.from({ _tag: 'Unsupported' }, `${plan.container} encoding of ${subject}`) });
     });
     static readonly slices = (face: Face) => {
         const codePoints = Array.fromIterable(face.codePoints);
