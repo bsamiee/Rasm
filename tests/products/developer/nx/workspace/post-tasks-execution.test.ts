@@ -7,7 +7,7 @@ import { createTaskId, nxVersion } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-workspace';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Array, Bytes, MutableList, Option, Order, Record, Result, Schema } from 'effect';
+import { Array, Bytes, Formatter, MutableList, Option, Order, Record, Result, Schema } from 'effect';
 import { ProtobufDescriptor, ProtobufDescriptorProto, ProtobufMessage } from 'effect/protobuf';
 import { nxProjectGraph } from 'nx/src/project-graph/nx-deps-cache';
 import { describe, expect, vi } from 'vitest';
@@ -52,9 +52,13 @@ const { TYPE_BOOL, TYPE_DOUBLE, TYPE_FIXED64, TYPE_INT32, TYPE_MESSAGE, TYPE_SFI
 const { LABEL_OPTIONAL, LABEL_REPEATED } = ProtobufDescriptorProto.FieldDescriptorProto_Label;
 const OTEL_ENV_KEYS: readonly string[] = [
     'OTEL_SDK_DISABLED',
+    'OTEL_LOGS_EXPORTER',
     'OTEL_METRICS_EXPORTER',
+    'OTEL_TRACES_EXPORTER',
     'OTEL_EXPORTER_OTLP_ENDPOINT',
+    'OTEL_EXPORTER_OTLP_LOGS_ENDPOINT',
     'OTEL_EXPORTER_OTLP_METRICS_ENDPOINT',
+    'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT',
     'OTEL_EXPORTER_OTLP_PROTOCOL',
     'OTEL_EXPORTER_OTLP_METRICS_PROTOCOL',
     'OTEL_EXPORTER_OTLP_COMPRESSION',
@@ -67,6 +71,8 @@ const OTEL_ENV_KEYS: readonly string[] = [
     'OTEL_SERVICE_NAME',
     'OTEL_SERVICE_VERSION',
     'GITHUB_STEP_SUMMARY',
+    'NX_RUN_DIRECTORY',
+    'TRACEPARENT',
 ];
 
 const metricsRegistry = ProtobufDescriptor.make([
@@ -239,7 +245,7 @@ describe('postTasksExecution', () => {
         const expectedVersion = typeof nxVersion === 'string' ? nxVersion : '';
         const tasks = [
             [makeTask({ project: 'a', target: 'build' }, 'local-cache', { cache: true, startTime: 1000, endTime: 1500 }), 'local_hit', 0.5],
-            [makeTask({ project: 'b', target: 'build' }, 'local-cache-kept-existing', { cache: true, startTime: 1000, endTime: 1200 }), 'local_hit', 0.2],
+            [makeTask({ project: 'b', target: 'build' }, 'local-cache-kept-existing', { cache: true, startTime: 1000, endTime: 1200 }), 'local_kept', 0.2],
             [makeTask({ project: 'c', target: 'build' }, 'remote-cache', { cache: true, startTime: 1000, endTime: 2000 }), 'remote_hit', 1],
             [makeTask({ project: 'd', target: 'build' }, 'success', { cache: true, startTime: 1000, endTime: 4000 }), 'miss', 3],
             [makeTask({ project: 'e', target: 'serve' }, 'success', { cache: false, startTime: 1000, endTime: 2500 }), 'uncacheable', 1.5],
@@ -273,7 +279,12 @@ describe('postTasksExecution', () => {
         expect(firstMetrics['nx.tasks']).toMatchObject({ unit: '{task}', sum: { aggregationTemporality: 1, isMonotonic: true } });
         expect(firstMetrics['nx.task.duration']).toMatchObject({ unit: 's', histogram: { aggregationTemporality: 1 } });
         expect(taskPoints.map(({ attributes }) => [attributesOf(attributes)['nx.task.project'], attributesOf(attributes)['nx.task.outcome']] as const).toSorted(byProject)).toStrictEqual(tasks.map(([{ task }, outcome]) => [task.target.project, outcome]));
-        expect(durationPoints.map(({ attributes, count, min, max, sum }) => [attributesOf(attributes)['nx.task.project'], count, min, max, sum] as const).toSorted(byProject)).toStrictEqual(tasks.flatMap(([{ task }, , seconds]) => (seconds === undefined ? [] : [[task.target.project, 1n, seconds, seconds, seconds]])));
+        expect(Record.fromIterableWith(durationPoints, ({ attributes, count, sum }) => [Formatter.formatJson(attributesOf(attributes)), [count, sum]])).toStrictEqual(
+            Record.fromIterableWith(
+                tasks.flatMap(([{ task }, outcome, seconds]) => (seconds === undefined ? [] : [[task.target.target, outcome, seconds] as const])),
+                ([target, outcome, seconds]) => [Formatter.formatJson({ unit: 's', 'nx.task.target': target, 'nx.task.outcome': outcome }), [1n, seconds]],
+            ),
+        );
         expect(runPoints).toHaveLength(1);
         expect({ temporality: firstMetrics['nx.run.duration']?.histogram?.aggregationTemporality, outcome: attributesOf(runPoints[0]?.attributes ?? [])['nx.run.outcome'], count: runPoints[0]?.count, sum: runPoints[0]?.sum }).toStrictEqual({ temporality: 1, outcome: 'failure', count: 1n, sum: 60 });
 

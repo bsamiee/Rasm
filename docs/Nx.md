@@ -80,3 +80,18 @@ Workspace configuration and operations for Nx plugins.
 - Vitest, Playwright, Cargo and Python targets hash platform. Browser runs also hash Playwright’s package, patch and native runtime
 - Swift targets hash compiler version, SDK build, and platform rather than `swift --version` macOS build strings
 - Xcode targets add `xcodebuild -version`, `XCODE_XCCONFIG_FILE`, and only linked SwiftPM package targets
+
+## [06]-[RUN_RECORDS]
+
+`@rasm/nx-workspace` turns each run into one `TaskRecord` (`@rasm/nx/executors/remote/record`). Metrics, logs, spans and the GitHub step summary read that value.
+
+- `nx.tasks` counts tasks by project, target and outcome, and `nx.run.duration` times runs by outcome
+- `nx.task.duration` holds one interval per batch and per task outside a batch, by target and outcome
+- Batches spanning targets join target names with commas in `nx.task.target`
+- Task, batch and attempt IDs, hashes, commits and process exits go on spans and logs, never on metric labels
+- Runs export logs and traces by default. Set `OTEL_LOGS_EXPORTER=none` or `OTEL_TRACES_EXPORTER=none` to stop one
+- Executors write batch and process intervals to the folder `NX_RUN_DIRECTORY` names
+- Batches of executors outside `executor.batch` (`@nx/oxlint:lint`) write no interval, so each of their tasks counts alone
+- Callers on another machine pass a private folder to `TaskRecord.prepare`, run Nx with the environment it returns, then use `TaskRecord.read`
+- Nx claims an attempt once, so nested and repeated runs never replace its record. `TaskRecord.missing` lists selected tasks without a result
+- Suites receive neither `NX_RUN_DIRECTORY` nor trace context
