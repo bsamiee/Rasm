@@ -5,7 +5,7 @@ import { executor } from '@rasm/nx/executor';
 import { restore } from '@rasm/nx/restore';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Config, Console, Effect, Exit, FileSystem, Option, Path, Predicate, Record, Schema, Stream, UndefinedOr } from 'effect';
+import { Array, Config, Effect, FileSystem, Option, Path, Predicate, Record, Schema, Stream, UndefinedOr } from 'effect';
 import { Toml, Xml } from 'effect/encoding';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { decodeBlenderBenchmark } from '#/executors/test-host/decode';
@@ -38,7 +38,7 @@ const testHost = executor(
         environmentPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path of the locked environment the pytest harness installs once and later launches reuse' }),
         suitePackage: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Owning uv workspace package of a host suite, whose dependencies include the support package' })),
         blenderBin: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Path or executable name for Blender, defaulting to BLENDER_BIN or blender on PATH' })),
-        artifactsPath: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Directory for test artifacts, defaulting to BLENDER_TEST_ARTIFACTS or the workspace artifacts directory' })),
+        artifactsPath: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Directory keeping the logs and evidence of the last test run, defaulting to BLENDER_TEST_ARTIFACTS, else removed as the run ends' })),
         gpuBackend: Schema.optionalKey(Schema.Literals(['auto', 'metal', 'vulkan', 'opengl']).annotate({ description: 'Explicit GPU backend passed to Blender via --gpu-backend (auto resolves metal on macOS and vulkan on Linux)' })),
         timeout: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0)).annotate({ description: 'Session timeout in seconds passed to the script of the support package' })),
         debugCycles: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Capture Blender Cycles timing and render progress logs' })),
@@ -64,7 +64,6 @@ const testHost = executor(
         const requestedArtifacts = artifactsPath ?? Option.getOrUndefined(environment);
         const directory = path.resolve(root, requestedArtifacts ?? path.join(workspaceArtifacts, group, 'blender'), project.name, mode);
         const read = (file: string) => fs.readFileString(file).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: file }, subject, cause))));
-        const artifactsDirectory = (keep: boolean) => Effect.acquireRelease(fs.makeTempDirectory({ directory, prefix: 'run-' }), (folder, exit) => (Exit.isSuccess(exit) && !keep ? fs.remove(folder, { recursive: true, force: true }).pipe(Effect.orDie) : Console.log(`Blender test artifacts: ${folder}`)));
         const launcher = Effect.fnUntraced(function* (tree: string, extension: string) {
             const runner = yield* NxWorkspace.decodeFile(Pyproject, support, { root: tree, parse: Toml.parse }).pipe(
                 Effect.map((table) => table.project),
@@ -125,7 +124,7 @@ const testHost = executor(
                 return { verdict, timings, metrics };
             });
             const measure = Effect.fnUntraced(function* () {
-                const artifacts = yield* artifactsDirectory(false);
+                const artifacts = yield* fs.makeTempDirectoryScoped();
                 const { verdict, timings, metrics } = yield* session(artifacts);
                 const texts = yield* Effect.all(Record.map({ benchmarkText: timings, verdictText: verdict, metricsText: metrics }, read));
                 return yield* decodeBlenderBenchmark({ ...texts, suiteName, subject: artifacts, gpu }).pipe(
@@ -135,10 +134,10 @@ const testHost = executor(
                     ),
                 );
             }, Effect.scoped);
-            return { measure, test: () => Effect.flatMap(artifactsDirectory(requestedArtifacts !== undefined), session).pipe(Effect.scoped) };
+            const kept = fs.remove(directory, { recursive: true, force: true }).pipe(Effect.andThen(fs.makeDirectory(directory, { recursive: true })), Effect.as(directory));
+            return { measure, test: () => Effect.flatMap(requestedArtifacts === undefined ? fs.makeTempDirectoryScoped() : kept, session).pipe(Effect.scoped) };
         });
         const head = yield* launcher(root, archive);
-        yield* fs.makeDirectory(directory, { recursive: true });
         yield* benchmark
             ? Effect.gen(function* () {
                   const gate = yield* BenchGate.open({ ecosystem: 'blender', suite: suiteName, gpu, artifact: path.join(directory, 'suite.json'), ...floors, ...thresholds });
