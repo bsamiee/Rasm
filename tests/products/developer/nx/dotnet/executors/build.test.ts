@@ -152,10 +152,11 @@ describe('one MSBuild run per batch', () => {
             .write({
                 'lib/lib.csproj': project(''),
                 'lib/Shapes.cs': 'namespace Lib;\n\npublic static class Shapes;\n',
-                'app/app.csproj': project('    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>\n    <RestoreLockedMode>true</RestoreLockedMode>\n').replace('</ItemGroup>', '<PackageReference Include="CliWrap" Version="3.10.1" /></ItemGroup>'),
+                'app/app.csproj': project('    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>\n    <RestoreLockedMode>true</RestoreLockedMode>\n', ['../core/core.csproj']),
+                'core/core.csproj': project(''),
                 'app/packages.lock.json': Formatter.formatJson({ version: 2, dependencies: { 'net10.0': {} } }),
                 'app/Views.cs': 'namespace App;\n\npublic static class Views;\n',
-                ...declared({ lib: [], app: [] }),
+                ...declared({ lib: [], app: [], core: [] }),
             })
             .graph({});
 

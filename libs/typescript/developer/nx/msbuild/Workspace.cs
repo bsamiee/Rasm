@@ -42,6 +42,7 @@ internal sealed record Node(
     ImmutableArray<Benchmark> Benchmarks,
     bool Packable,
     bool Publishable,
+    bool Portable,
     string? Version,
     Mode Evaluated,
     ImmutableArray<Mode> Declared,
@@ -138,6 +139,9 @@ internal static partial class Workspace {
 
     [GeneratedRegex("""--file-name[=:\s]\s*"?(?<name>[^\s"]+)"?""", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex FileName { get; }
+
+    [GeneratedRegex("""\bIsOS\w+\(|\$\(OS\)|\$\(NETCoreSdk\w*RuntimeIdentifier\)|\bRuntimeInformation\b""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex HostTest { get; }
 
     [GeneratedRegex("""\$\(\s*MSBuildThisFile\w*\s*\)""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex ThisFile { get; }
@@ -305,6 +309,7 @@ internal static partial class Workspace {
         Seq<string> locks = instances.Map(LockFile).Distinct().Filter(probing.FileExists);
         Seq<string> hosted = instances.Bind(static instance => Seq(instance.GetPropertyValue("NuGetPackageRoot"), instance.GetPropertyValue("NetCoreRoot"))).Filter(static at => at.Length > 0).Distinct();
         ProjectInstance primary = evaluated.Head.IfNone(outer);
+        ProjectRootElement stated = ProjectRootElement.Open(path, collection);
         string outputType = primary.GetPropertyValue("OutputType");
         string projectType = outputType.Equals("Exe", StringComparison.OrdinalIgnoreCase) || outputType.Equals("WinExe", StringComparison.OrdinalIgnoreCase) ? "application" : "library";
         string? testHost = instances.Map(static instance => instance.GetPropertyValue("TestHost").Trim()).Find(static value => value.Length > 0).ValueUnsafe();
@@ -344,7 +349,8 @@ internal static partial class Workspace {
                     .DistinctBy(static benchmark => (benchmark.Configuration, benchmark.Framework))],
                 Flag(outer, "IsPackable"),
                 Flag(outer, "IsPublishable"),
-                ProjectRootElement.Open(path, collection).Properties.Any(static property => property.Name.Equals("Version", StringComparison.Ordinal)) ? outer.GetPropertyValue("Version") : null,
+                evaluated.ForAll(static instance => Flag(instance, "IsRidAgnostic")) && !HostTest.IsMatch(stated.RawXml),
+                stated.Properties.Any(static property => property.Name.Equals("Version", StringComparison.Ordinal)) ? outer.GetPropertyValue("Version") : null,
                 Described(defaultConfiguration, evaluated),
                 [.. declared.Map(mode => Described(mode.Configuration, mode.Instances))],
                 [.. projectReferences

@@ -20,7 +20,7 @@ const Report = Schema.fromJsonString(
         nodes: Schema.Array(
             Schema.Struct({
                 ...Struct.Record(['file', 'name', 'language', 'platform', 'targetExt', 'testResults', 'artifacts', 'artifactsName'], Schema.String),
-                ...Struct.Record(['test', 'packable', 'publishable'], Schema.Boolean),
+                ...Struct.Record(['test', 'packable', 'publishable', 'portable'], Schema.Boolean),
                 ...Struct.Record(['version', 'testHost', 'benchHost'], Schema.NullOr(Schema.String)),
                 ...Struct.Record(['inputs', 'testInputs', 'supplied', 'assemblies', 'imports', 'bases', 'locks', 'restored', 'nativeAssets', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
                 ...Struct.Record(
@@ -66,7 +66,7 @@ const analyze = Effect.fnUntraced(function* (workspaceRoot: string, { dotnet, bi
 
 const makeStamp =
     (identity: { readonly sources: readonly string[]; readonly installed: readonly string[] }, unseen: readonly string[] = [], variables: readonly string[] = []) =>
-    (root: string, { files, installed = [], environment = [] }: { readonly files: readonly string[]; readonly installed?: readonly string[]; readonly environment?: readonly string[] }) => {
+    (root: string, { files, installed = [] }: { readonly files: readonly string[]; readonly installed?: readonly string[] }) => {
         const ancestors = NxWorkspace.ancestorsOrSelf(root);
         const ancestorSet = new Set(ancestors);
         return {
@@ -77,7 +77,7 @@ const makeStamp =
             ]),
             installed: Array.dedupe([...identity.installed, ...installed]),
             executables: ['dotnet'],
-            environment: [...Array.dedupe(['DOTNET_ROOT', ...MsbuildAnalyzer.variables, ...environment]), ...Array.dedupe(variables.map(String.toUpperCase)).map((ignoreCase) => ({ ignoreCase }))],
+            environment: ['DOTNET_ROOT', ...MsbuildAnalyzer.variables, ...Array.dedupe(variables.map(String.toUpperCase)).map((ignoreCase) => ({ ignoreCase }))],
         };
     };
 

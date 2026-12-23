@@ -329,7 +329,6 @@
                   MonoWindowsForms = "${config.packages.mono-windows-forms}/System.Windows.Forms.dll";
                   NUGET_FALLBACK_PACKAGES = NUGET_LOCAL_SOURCE;
                   NUGET_LOCAL_SOURCE = "${config.packages.nuget-local}";
-                  NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
                   RhinoMacAssemblies = "${pkgs.local.rhino-sdk-dotnet.macAssemblies}";
                 };
                 setup = lib.optionalAttrs isDarwin {

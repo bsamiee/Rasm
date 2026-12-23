@@ -196,15 +196,6 @@ describe('locked packages', () => {
 });
 
 describe('analysis cache', () => {
-    it('refuses an absent dotnet instead of selecting no .NET work when the graph is required', async ({ workspace, projectFile, scratch }) => {
-        vi.stubEnv('NX_DOTNET_REQUIRE_PROJECT_GRAPH', 'true');
-        workspace.commands({}, { folder: scratch('dotnet-required-'), path: '' });
-
-        const graph = workspace.write({ 'apps/App/App.csproj': projectFile() }).graph(plugin);
-
-        await expect(graph).rejects.toSatisfy(matchError(/MSBuild: missing \(dotnet\)/v));
-    });
-
     it('honors missed files by evaluating only the modified project instead of unrelated cached projects', async ({ workspace, projectFile, counted }) => {
         workspace.write({ 'apps/App/App.csproj': projectFile(), 'libs/Other/Other.csproj': projectFile() });
         const before = await workspace.graph(plugin);
@@ -287,7 +278,6 @@ describe('analysis cache', () => {
 
 describe('analyzer process', () => {
     it('infers every project of another ecosystem and no MSBuild project where no folder of PATH holds dotnet, warning once', async ({ workspace, projectFile, scratch }) => {
-        vi.stubEnv('NX_DOTNET_REQUIRE_PROJECT_GRAPH', undefined);
         workspace.commands({}, { folder: scratch('dotnet-absent-'), path: '' });
         const logged = vi.spyOn(console, 'warn').mockReturnValue(undefined);
 
@@ -313,7 +303,6 @@ describe('analyzer process', () => {
     });
 
     it('infers no MSBuild project where the package ships no analyzer, launching nothing and warning once', async ({ workspace, analyzer, report, onTestFinished }) => {
-        vi.stubEnv('NX_DOTNET_REQUIRE_PROJECT_GRAPH', undefined);
         vi.resetModules();
         vi.doMock(import('node:url'), async (actual) => {
             const url = await actual();

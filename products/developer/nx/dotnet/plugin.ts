@@ -4,7 +4,7 @@ import { DependencyType, escapeGlob, type ProjectGraphExternalNode, type RawProj
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cause, Config, Effect, Option, Order, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Option, Order, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -12,9 +12,6 @@ const PROJECTS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
 const WORKLOADS = { variable: 'DOTNET_CLI_HOME', links: ['.dotnet/{*packs,sdk-manifests}'], copies: ['.dotnet/metadata/workloads/*/*/InstallState/default.json'] } as const;
 const TEST_ENVIRONMENT = ['FONTCONFIG_FILE', 'TESTINGPLATFORM_EXITCODE_IGNORE', 'TESTINGPLATFORM_EXIT_PROCESS_ON_UNHANDLED_EXCEPTION', 'TESTINGPLATFORM_DEADLINE', 'TESTINGPLATFORM_DEADLINE_STOP_MARGIN', 'TESTINGPLATFORM_DEADLINE_DUMP_MARGIN'];
 const SAMPLE_ENVIRONMENT = ['CsCheck_Iter', 'CsCheck_Time', 'CsCheck_Replay', 'CsCheck_Threads', 'CsCheck_Seed', 'CsCheck_Sigma', 'CsCheck_Timeout', 'CsCheck_Ulps', 'CsCheck_WhereLimit', 'CsCheck_SingleLimit', 'CsCheck_AllocAll', 'CsCheck_WarmUp'];
-
-const projectGraphEnvironment = { NX_DOTNET_REQUIRE_PROJECT_GRAPH: Config.Boolean };
-const projectGraphRequired = Config.all(Record.map(projectGraphEnvironment, (read, key) => Config.option(read(key)))).pipe(Config.map(({ NX_DOTNET_REQUIRE_PROJECT_GRAPH }) => NX_DOTNET_REQUIRE_PROJECT_GRAPH));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -40,15 +37,9 @@ const plugin = Plugin({
         const [{ MSBuild }, { MsbuildAnalyzer }] = yield* Effect.promise(() => Promise.all([import('@rasm/nx/msbuild'), import('@rasm/nx/msbuild-analyzer')]));
         const solutions = context.configFiles.filter((file) => !isProject(file));
         const analysis = yield* MSBuild.evaluate(context, Array.dedupe(Array.appendAll(missed, solutions)));
-        const track = Result.merge(analysis).stamp;
-        const environment = Struct.keys(projectGraphEnvironment);
-        const stamp = (root: string, paths: Parameters<typeof track>[1]) => track(root, { ...paths, environment });
+        const { stamp } = Result.merge(analysis);
         return yield* Result.match(analysis, {
-            onFailure: Effect.fnUntraced(function* ({ error }) {
-                const required = yield* projectGraphRequired;
-                yield* missed.some(isProject) ? Option.match(required, { onNone: () => Effect.logWarning(error.message), onSome: (refuses) => (refuses ? error : Effect.void) }) : Effect.void;
-                return (file: string) => stamp(posix.dirname(file), { files: [file] });
-            }),
+            onFailure: ({ error }) => Effect.as(missed.some(isProject) ? Effect.logWarning(error.message) : Effect.void, (file: string) => stamp(posix.dirname(file), { files: [file] })),
             onSuccess: Effect.fnUntraced(function* ({ report, upgrade: upgradeSolution }) {
                 const buildWeight = Option.getOrElse(yield* MsbuildAnalyzer.maxCpuCount, () => context.cores);
                 const nodes = report.nodes.map((node) => {
@@ -204,6 +195,7 @@ const plugin = Plugin({
                                 const listings = Array.dedupe([...[...inputs, ...closure.flatMap(Struct.get('testInputs'))].filter((at) => !known.has(at)), ...releases.flatMap(({ shipped, unshipped }) => [shipped, unshipped])].map(escapeGlob));
                                 const locked = new Map(node.packages.map((reference) => [reference.id.toLowerCase(), formatExternalName(reference)] as const));
                                 const releaseNotes = Array.fromNullishOr(node.releases).flatMap(({ shipped, unshipped }) => [shipped, unshipped]);
+                                const hostInputs = node.portable && node.implicit.length === 0 && NxWorkspace.Platform.literals.every((system) => node.platforms.length === 0 || node.platforms.includes(system)) ? [] : [context.platformInput];
                                 const formatInputs = readInputs(compileFiles, 'default', ...compileInputs);
                                 const assembleInputs = (...owned: readonly string[]) => readInputs([...inputs, ...releaseNotes], ...owned, '^default', context.platformInput, ...nativeInputs);
                                 return {
@@ -225,7 +217,7 @@ const plugin = Plugin({
                                                 {
                                                     verb: 'build',
                                                     target: {
-                                                        ...compile(assembles ? assembleInputs('default') : readInputs([...compileFiles, ...releaseNotes], 'default', context.platformInput, ...compileInputs), ({ configuration, outputs, published, documents }) => {
+                                                        ...compile(assembles ? assembleInputs('default') : readInputs([...compileFiles, ...releaseNotes], 'default', ...hostInputs, ...compileInputs), ({ configuration, outputs, published, documents }) => {
                                                             const modes = closure.map((each) => ({ file: each.file, platform: each.platform, configuration: (each.declared.find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase()) ?? each.evaluated).configuration }));
                                                             return {
                                                                 command: ['msbuild', ...build, `-p:Configuration=${configuration}`],
@@ -246,7 +238,7 @@ const plugin = Plugin({
                                                                   executor: context.executor('format'),
                                                                   cache: true,
                                                                   dependsOn: [buildName],
-                                                                  inputs: [...formatInputs, context.platformInput],
+                                                                  inputs: [...formatInputs, ...hostInputs],
                                                                   ...configure(({ configuration }) => ({ ...format('format', 'style', '--verify-no-changes'), ...(configuration !== node.evaluated.configuration && { env: { Configuration: configuration } }) })),
                                                                   metadata: { description: `Reports ${node.name} build diagnostics and checks IDE style` },
                                                               },

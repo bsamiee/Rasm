@@ -251,7 +251,8 @@ Facts the files cannot show:
 - `.globalconfig` keeps that exact name, which gives it global level 100 over package configs (`Rasm.RhinoCommon.globalconfig`)
 - Debug and Release .NET load one optimized native library with its dSYM, and `xcode-asan` is the only other native preset
 - `tests/benchmarks/dotnet` sets `DebugType` `portable` in place of embedded PDBs
-- Nx commands set `DOTNET_CLI_USE_MSBUILD_SERVER=0`, as runs that reached the server exited 1 without an error
+- Nx commands set `DOTNET_CLI_USE_MSBUILD_SERVER=0`, as a server keeps the first copy of each task assembly it loads and a rebuilt one never runs
+- Suites set it too, as MSBuild locks its server per home but opens one pipe per SDK, so a suite's server takes the pipe of the account's
 - Nx builds pass `-check` and `-mt:false`, as BuildCheck keeps unlocked state in each process
 - `Directory.Build.props` sets `RhinoEnableWindowsFormsTargeting` to `false`, as the Rhino SDK otherwise disables platform analysis (CA1416)
 
@@ -290,6 +291,8 @@ Inference rules:
 - Nx looks a dependent up once the references it hashes are built, so an edit inside a method body builds its own project alone
 - Builds that copy references or native libraries, and packs, hash the sources of the projects below them
 - Bindings hash the headers they read, so an edit in a native source leaves library builds cached
+- Libraries the SDK calls RID-agnostic leave the platform out of `build` and `check` keys, so Linux and macOS share them
+- Projects with a native dependency, a platform limit or an OS test in their own file keep it. Set `IsRidAgnostic` to `false` for any other library that differs by OS
 - Analyzer, generator and plug-in references hash their whole output, and `buildTransitive/` files hash in each consumer
 - Environment variables evaluation reads across the reference closure join task hashes
 - Nx runs one uncached restore for each selected solution configuration. A project outside every solution's graph restores with `--no-dependencies`
@@ -474,4 +477,3 @@ Cases that cost sessions time:
 - `CA` Security rule reported -> keep `AnalysisLevelSecurity` `latest-none`, as a whole-level `all` enables the rules its `none` file omits
 - File-based C# app -> pin `#:package` versions, `TargetFramework`, and `LangVersion`, and turn off central packages and root targets in plugins
 - Rhino ScriptEditor script -> name it `.csx`, as editors build a loose `.cs` file as a file-based app and reject `#r`
-- Graph holds no .NET project and no error -> set `NX_DOTNET_REQUIRE_PROJECT_GRAPH=true` to fail when `dotnet` is off `PATH`

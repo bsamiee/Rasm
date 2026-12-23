@@ -32,16 +32,16 @@ Ownership holds in every checker:
 
 Rows turn off for one reason each, in every language:
 
-| [INDEX] | [REASON]                                         | [ROWS]                                                                    |
-| :-----: | :----------------------------------------------- | :------------------------------------------------------------------------ |
-|  [01]   | Holds code to a number, with no defect behind it | `max-*`, Ruff `too-many-*`, Clippy `too_many_arguments`, `CA1502`         |
-|  [02]   | Another tool owns the defect                     | `no-undef` (tsc), Ruff `undefined-name` (ty), `*-no-vendor-prefix`        |
-|  [03]   | Refuses expression forms code is written in      | `no-ternary`, `unicorn/no-array-reduce`, Clippy `option_if_let_else`      |
-|  [04]   | Moves code away from its one caller              | `unicorn/consistent-function-scoping`, Ruff `f-string-in-exception`       |
-|  [05]   | Demands a declaration or comment no reader uses  | `CS1591`, Clippy `missing_errors_doc`, `explicit-function-return-type`    |
-|  [06]   | Asks for a form another owner refuses            | Clippy `type_complexity` (Dylint `TYPE_ALIAS`), `redundant_pub_crate`     |
-|  [07]   | Replaces native members with longer equals       | `effecttsgo/prefer-effect-array`, `effecttsgo/prefer-effect-string`       |
-|  [08]   | Reports correct code                             | `typescript/unbound-method`, `selector-class-pattern`, `CA2213`, `CA1517` |
+| [INDEX] | [REASON]                                         | [ROWS]                                                                 |
+| :-----: | :----------------------------------------------- | :--------------------------------------------------------------------- |
+|  [01]   | Holds code to a number, with no defect behind it | `max-*`, Ruff `too-many-*`, Clippy `too_many_arguments`, `CA1502`      |
+|  [02]   | Another tool owns the defect                     | `no-undef` (tsc), Ruff `undefined-name` (ty), `*-no-vendor-prefix`     |
+|  [03]   | Refuses expression forms code is written in      | `no-ternary`, `unicorn/no-array-reduce`, Clippy `option_if_let_else`   |
+|  [04]   | Moves code away from its one caller              | `unicorn/consistent-function-scoping`, Ruff `f-string-in-exception`    |
+|  [05]   | Demands a declaration or comment no reader uses  | `CS1591`, Clippy `missing_errors_doc`, `explicit-function-return-type` |
+|  [06]   | Asks for a form another owner refuses            | Clippy `type_complexity` (Dylint `TYPE_ALIAS`), `redundant_pub_crate`  |
+|  [07]   | Replaces native members with longer equals       | `effecttsgo/prefer-effect-array`, `effecttsgo/prefer-effect-string`    |
+|  [08]   | Reports correct code                             | `typescript/unbound-method`, `selector-class-pattern`, `CA2213`        |
 
 ## [02]-[PRECISION]
 
@@ -201,15 +201,15 @@ Checkers reading every language own facts no one file shows:
 
 File tools share responsibility for structured data and text.
 
-| [INDEX] | [KIND]          | [CHECKER]                          | [SETTINGS]                     |
-| :-----: | :-------------- | :--------------------------------- | :----------------------------- |
-|  [01]   | TOML            | `tombi` with `--error-on-warnings` | `[tool.tombi]`                 |
-|  [02]   | JSON            | `oxfmt`, `ast-grep` duplicate keys | `.oxfmtrc.json`                |
-|  [03]   | HTML            | `dprint` markup plugin             | `.config/dprint.json` `markup` |
-|  [04]   | Markdown        | `writing:prose` on edited files    | Prose skill                    |
-|  [05]   | Pkl             | `pkl-format`                       | None                           |
-|  [06]   | Workflows       | `arbitre`                          | `.github/arbitre.yaml`         |
-|  [07]   | Nix             | `nixfmt`                           | None                           |
+| [INDEX] | [KIND]    | [CHECKER]                          | [SETTINGS]                     |
+| :-----: | :-------- | :--------------------------------- | :----------------------------- |
+|  [01]   | TOML      | `tombi` with `--error-on-warnings` | `[tool.tombi]`                 |
+|  [02]   | JSON      | `oxfmt`, `ast-grep` duplicate keys | `.oxfmtrc.json`                |
+|  [03]   | HTML      | `dprint` markup plugin             | `.config/dprint.json` `markup` |
+|  [04]   | Markdown  | `writing:prose` on edited files    | Prose skill                    |
+|  [05]   | Pkl       | `pkl-format`                       | None                           |
+|  [06]   | Workflows | `arbitre`                          | `.github/arbitre.yaml`         |
+|  [07]   | Nix       | `nixfmt`                           | None                           |
 
 Clangd reads its own configuration. The editor uses `.config/clangd.schema.json` to accept compilation database directories and the keywords `None` and `Ancestors`. Arbitre reads GitHub workflows, actions and Dependabot settings.
 
