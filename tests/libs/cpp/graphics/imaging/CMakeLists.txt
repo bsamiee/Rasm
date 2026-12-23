@@ -1,7 +1,3 @@
-if(NOT TARGET rasm-test-metal OR NOT TARGET rasm-imaging-shaders)
-    return()
-endif()
-
 project(rasm-imaging-shader-tests LANGUAGES CXX OBJCXX)
 
 # --- [TESTS] ----------------------------------------------------------------------------

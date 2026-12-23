@@ -12,7 +12,7 @@
             "additionalItems": { "anyOf": [{ "type": "string" }, { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } }] }
         },
         "preview": { "type": "array", "description": "Shell strings or argv arrays run serially in dry-run mode", "items": { "anyOf": [{ "type": "string" }, { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } }] } },
-        "credentials": { "type": "array", "description": "Environment variables that must all be set and non-empty to publish, unset or empty skipping the publish", "default": [], "items": { "type": "string" } },
+        "credentials": { "type": "array", "description": "Environment variables the commands read, a tagged project failing without them", "default": [], "items": { "type": "string" } },
         "cwd": { "type": "string", "description": "Working directory relative to the workspace root", "default": "." },
         "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Environment variables supplied to the commands" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }

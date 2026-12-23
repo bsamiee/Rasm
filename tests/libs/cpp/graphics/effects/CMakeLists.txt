@@ -1,7 +1,3 @@
-if(NOT TARGET rasm-test-metal OR NOT TARGET rasm-effects-layouts)
-    return()
-endif()
-
 project(rasm-effects-layouts-tests LANGUAGES CXX OBJCXX)
 
 # --- [TESTS] ----------------------------------------------------------------------------

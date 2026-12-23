@@ -456,9 +456,9 @@ ttf-parser                 = "0.25.1"                                           
 
 # --- [VISUALIZATION]
 
-merman        = { version = "0.13.1", default-features = false, features = ["all-diagrams", "layout-cytoscape", "layout-dagre", "native-fonts", "svg"] } # Defaults add the ELK layout
-merman-export = "0.13.1"                                                                                                                                 # Defines merman types
-merman-model  = "0.13.1"                                                                                                                                 # Defines merman types
+merman        = { version = "0.13.1", features = ["layout-cytoscape", "layout-dagre", "native-fonts", "parity-svg"] } # Compact output, and Mermaid's own markup where a diagram asks for HTML labels or `themeCSS`
+merman-export = "0.13.1"                                                                                              # Defines merman types
+merman-model  = "0.13.1"                                                                                              # Defines merman types
 
 # --- [WORKBOOKS]
 

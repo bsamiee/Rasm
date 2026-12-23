@@ -8,7 +8,7 @@ file(GLOB_RECURSE kernels CONFIGURE_DEPENDS "*.metal")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+if(APPLE)
     add_library(rasm-imaging-shaders STATIC pixel_format.m)
     target_frameworks(rasm-imaging-shaders PRIVATE Metal Foundation)
 else()

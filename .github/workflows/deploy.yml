@@ -46,8 +46,10 @@ jobs:
             id-token: write # Google workload identity federation
         env:
             DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
+            NX_ENABLED_PLUGINS: docker,pulumi,typescript,vite # Tools of shell deploy
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: ${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN }}
             NX_SELF_HOSTED_REMOTE_CACHE_SERVER: ${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
+            OPERATION: ${{ case(inputs.preview == true, 'dry-run', 'deploy') }}
         steps:
 
             # --- [SETUP]
@@ -64,72 +66,40 @@ jobs:
               uses: bsamiee/Parametric_Forge/.github/actions/nix-env@22ff3808165370efb7e859cab0612d474c10969e # main
               with:
                   dev-shell: deploy
-            - name: Set up the deployment graph
-              run: |-
-                  dev-setup pnpm
-                  jq -er -L .github 'include "delivery";
-                      "NX_DISABLE_PLUGINS=\(disable_for(["docker", "pulumi", "typescript", "vite"]))",
-                      "PROGRAM=\(.name)"
-                  ' infra/package.json >> "${GITHUB_ENV}"
+            - name: Install workspace dependencies
+              run: dev-setup pnpm
 
-            # --- [STACK_SELECTION]
+            # --- [STACKS]
 
-            - id: cloud
+            - id: stacks
               name: ${{ case(github.event_name == 'push', 'Select changed stacks', 'Select requested stacks') }}
               env:
                   GH_TOKEN: ${{ github.token }}
-                  PROJECTS: ${{ inputs.projects }}
+                  REQUESTED: ${{ inputs.projects }}
               run: |-
-                  selection=(--projects="${PROJECTS:-*}") reverted=
+                  selection=(--projects="${REQUESTED:-*}")
                   if [[ "${GITHUB_EVENT_NAME}" == push ]] &&
-                      runs="$(gh run list --workflow "${GITHUB_WORKFLOW}" --branch "${GITHUB_REF_NAME}" --limit 100 --json conclusion,event,headSha | jq -er -L .github 'include "delivery"; runs_since_deploy')" &&
-                      dropped="$(git rev-list --max-count=1 --stdin <<< "${runs}"$'\n^HEAD')" && [[ -z "${dropped}" ]]; then
-                      base="${runs##*$'\n'}"
-                      touched="$(git -c core.quotePath=false log --first-parent --no-renames --format= --name-only "${base}..HEAD" | sort -u)"
-                      changed="$(git -c core.quotePath=false diff --no-renames --name-only "${base}" HEAD | sort)"
-                      reverted="$(comm -23 - /dev/fd/3 <<< "${touched}" 3<<< "${changed}")"
+                      base="$(gh run list --workflow deploy.yml --branch main --limit 100 --json conclusion,event,headSha --jq 'map(select(.event != "workflow_dispatch" and (.conclusion | IN("success", "failure"))))[0] | select(.conclusion == "success").headSha')" &&
+                      git merge-base --is-ancestor "${base}" HEAD; then
                       selection=(--affected --base="${base}" --head=HEAD)
                   fi
-                  {
-                      nx show projects -t deploy --json "${selection[@]}"
-                      [[ -z "${reverted}" ]] || nx show projects -t deploy --json --affected --stdin <<< "${reverted}"
-                  } | jq -ers -L .github 'include "delivery"; add | unique | stacks($ENV.PROGRAM; $ENV.PROJECTS)' >> "${GITHUB_OUTPUT}"
-
-            # --- [DEPLOYMENT]
-
+                  projects="$(nx show projects -t deploy --json "${selection[@]}" | jq -r 'join(",")')"
+                  [[ -n "${projects}" || -z "${REQUESTED}" ]] || { printf '::error::No stack matches %s\n' "${REQUESTED}"; exit 1; }
+                  printf 'projects=%s\n' "${projects}" | tee -a "${GITHUB_OUTPUT}"
             - name: Authenticate to Google Cloud
-              if: ${{ steps.cloud.outputs.infra != '' }}
+              if: ${{ contains(steps.stacks.outputs.projects, '@rasm/infra') }}
               uses: google-github-actions/auth@v3.1.0
               with:
                   service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
                   workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
-            - id: infrastructure
-              name: Apply infrastructure
-              if: ${{ inputs.preview != true && steps.cloud.outputs.infra != '' }}
+            - name: ${{ case(inputs.preview == true, 'Preview infrastructure', 'Apply infrastructure') }}
+              if: ${{ contains(steps.stacks.outputs.projects, '@rasm/infra') }}
+              run: nx run "@rasm/infra:${OPERATION}"
+            - name: ${{ case(inputs.preview == true, 'Preview apps', 'Deploy apps') }}
+              if: ${{ steps.stacks.outputs.projects != '' && steps.stacks.outputs.projects != '@rasm/infra' }}
               env:
-                  INFRA: ${{ steps.cloud.outputs.infra }}
-              run: |-
-                  DEFER_WEBHOOK_ENDPOINT=true nx run "${INFRA}:deploy"
-                  jq -r --arg project "${INFRA}" 'select(.project == $project) | .outputs.pendingReceiver.value | select(. // "" | length > 0) | "receiver=\(.)"' "${RUNNER_TEMP}"/stacks/*.ndjson >> "${GITHUB_OUTPUT}"
-            - name: ${{ steps.cloud.outputs.title }}
-              if: ${{ inputs.preview == true && steps.cloud.outputs.projects != '' }}
-              env:
-                  PROJECTS: ${{ steps.cloud.outputs.projects }}
-              run: nx run-many --targets=dry-run --projects="${PROJECTS}"
-            - name: Deploy the new receiver path and switch the endpoint
-              if: ${{ steps.infrastructure.outputs.receiver != '' }}
-              env:
-                  RECEIVER: ${{ steps.infrastructure.outputs.receiver }}
-                  INFRA: ${{ steps.cloud.outputs.infra }}
-              run: |-
-                  nx run "${RECEIVER}:deploy"
-                  nx run "${INFRA}:deploy"
-            - name: Deploy apps
-              if: ${{ inputs.preview != true && (steps.cloud.outputs.apps != '' || steps.infrastructure.outputs.receiver != '') }}
-              env:
-                  PROJECTS: ${{ steps.cloud.outputs.apps }}
-                  RECEIVER: ${{ steps.infrastructure.outputs.receiver }}
-              run: nx run-many --targets=deploy --projects="${PROJECTS}${PROJECTS:+${RECEIVER:+,}}${RECEIVER}"
+                  PROJECTS: ${{ steps.stacks.outputs.projects }}
+              run: nx run-many -t "${OPERATION}" -p "${PROJECTS}" --exclude=@rasm/infra
 
             # --- [CACHE]
 
@@ -155,16 +125,3 @@ jobs:
                           "${NIKS3}" push --auth-token-script "${TOKEN}" "${path}"
                           "${NIKS3}" pins create --auth-token-script "${TOKEN}" "${GITHUB_REPOSITORY#*/}-${package##*.}" "${path}"
                       done
-
-            # --- [REPORTS]
-
-            - name: Write stack summary
-              if: ${{ !cancelled() && steps.cloud.outcome == 'success' }}
-              env:
-                  PROJECTS: ${{ steps.cloud.outputs.projects }}
-              run: |-
-                  shopt -s nullglob
-                  checkout="$(git rev-parse HEAD)"
-                  platform="$(jq -r .nodes.platform.locked.rev flake.lock)"
-                  jq -sr -L .github --arg checkout "${checkout}" --arg platform "${platform}" \
-                      'include "delivery"; stack_summary($ENV.PROJECTS | split(",") - [""]; $checkout; $platform)' "${RUNNER_TEMP}/stacks/"*.ndjson < /dev/null >> "${GITHUB_STEP_SUMMARY}"

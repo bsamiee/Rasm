@@ -16,9 +16,8 @@ const publish = executor(
     }),
     function* ({ dryRun, credential, publisher, deployTarget }, context) {
         const [released, store] = yield* Effect.all([Release.tag(context), WebStore.connect({ credential, publisher })], { concurrency: 'unbounded' });
-        const stop = (reason: string) => (dryRun ? Console.log(`dry-run ${context.project.name}: ${reason}`) : Cause.done(`skipped ${context.project.name}: ${reason}`));
-        yield* Option.isNone(released) ? stop('no tag at HEAD') : Effect.void;
-        yield* Option.isNone(store) ? stop(`${credential} or ${publisher} not set`) : Effect.void;
+        yield* !dryRun && Option.isNone(released) ? Cause.done(`skipped ${context.project.name}: no tag at HEAD`) : Effect.void;
+        yield* !dryRun && Option.isNone(store) ? new Cause.NoSuchElementError(`${context.project.name}: ${credential} or ${publisher} not set`) : Effect.void;
         const storeFile = join(context.root, context.project.data.root, Listing.file);
         const stated = yield* NxWorkspace.decodeOptionalFile(Listing.Json, storeFile, Listing.decoding);
         yield* Effect.forEach(

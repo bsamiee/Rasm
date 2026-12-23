@@ -28,50 +28,7 @@ if(rhino_sdk_cpp_VERSION_HEADER)
     string(REGEX REPLACE "^#define VERSION_WITH_PERIODS +" "" rhino_sdk_cpp_VERSION "${rhino_sdk_cpp_VERSION}")
 endif()
 
-# --- [RUNTIME_DISCOVERY] ----------------------------------------------------------------
-
-# --- [COMPATIBILITY]
-
-function(rhino_sdk_cpp_validate_runtime valid contents)
-    foreach(framework IN ITEMS RhCore OpenNURBS RhMaterialEditor RhCommon)
-        if(NOT EXISTS "${contents}/Frameworks/${framework}.framework/${framework}")
-            set(${valid} FALSE PARENT_SCOPE)
-            return()
-        endif()
-    endforeach()
-    if(NOT EXISTS "${contents}/Frameworks/libOpenImageIORH.dylib")
-        set(${valid} FALSE PARENT_SCOPE)
-    endif()
-endfunction()
-
-# --- [DISCOVERY]
-
-set(rhino_sdk_cpp_Runtime_FOUND FALSE)
-if(CMAKE_HOST_APPLE AND rhino_sdk_cpp_VERSION AND "Runtime" IN_LIST rhino_sdk_cpp_FIND_COMPONENTS)
-    string(REGEX MATCH "^[0-9]+" major "${rhino_sdk_cpp_VERSION}")
-    set(rhino_sdk_cpp_Runtime_ROOT "" CACHE PATH "Path to the Rhino application bundle for native runtime tests")
-    if(rhino_sdk_cpp_Runtime_ROOT)
-        set(apps "${rhino_sdk_cpp_Runtime_ROOT}")
-    else()
-        set(apps "$ENV{HOME}/Applications/Rhino ${major}.app" "/Applications/Rhino ${major}.app")
-    endif()
-    find_path(
-        rhino_sdk_cpp_Runtime_CONTENTS
-        NAMES MacOS/Rhinoceros
-        PATHS ${apps}
-        PATH_SUFFIXES Contents
-        VALIDATOR rhino_sdk_cpp_validate_runtime
-        NO_DEFAULT_PATH
-        NO_CMAKE_FIND_ROOT_PATH
-        NO_CACHE
-        OPTIONAL
-    )
-    if(rhino_sdk_cpp_Runtime_CONTENTS)
-        set(rhino_sdk_cpp_Runtime_FOUND TRUE)
-    endif()
-endif()
-
-# --- [COMPONENTS] -----------------------------------------------------------------------
+# --- [RESULT] ---------------------------------------------------------------------------
 
 include(FindPackageHandleStandardArgs)
 find_package_handle_standard_args(
@@ -89,23 +46,9 @@ find_package_handle_standard_args(
         rhino_sdk_cpp_Release_XCCONFIG
     VERSION_VAR rhino_sdk_cpp_VERSION
     HANDLE_VERSION_RANGE
-    HANDLE_COMPONENTS
 )
 
 # --- [TARGETS] --------------------------------------------------------------------------
-
-# --- [RUNTIME]
-
-if(rhino_sdk_cpp_FOUND AND rhino_sdk_cpp_Runtime_FOUND AND NOT TARGET rhino_sdk_cpp::Runtime)
-    set(frameworks "${rhino_sdk_cpp_Runtime_CONTENTS}/Frameworks")
-    set(image_io "${frameworks}/libOpenImageIORH.dylib")
-    add_library(rhino_sdk_cpp::Runtime INTERFACE IMPORTED)
-    target_link_options(rhino_sdk_cpp::Runtime INTERFACE "LINKER:-rpath,${frameworks}" "LINKER:-rpath,${rhino_sdk_cpp_Runtime_CONTENTS}/MacOS")
-    add_library(rhino_sdk_cpp::OpenImageIO INTERFACE IMPORTED)
-    target_link_libraries(rhino_sdk_cpp::OpenImageIO INTERFACE rhino_sdk_cpp::Runtime)
-    target_link_options(rhino_sdk_cpp::OpenImageIO INTERFACE "LINKER:-needed_library,${image_io}")
-    set_property(TARGET rhino_sdk_cpp::OpenImageIO PROPERTY INTERFACE_LINK_DEPENDS "${image_io}")
-endif()
 
 # --- [SDK]
 
@@ -153,4 +96,36 @@ block(SCOPE_FOR VARIABLES)
     )
     target_link_libraries(rhino_sdk_cpp::RhCore INTERFACE rhino_sdk_cpp::OpenNURBS)
     target_link_libraries(rhino_sdk_cpp::RhMaterialEditor INTERFACE rhino_sdk_cpp::RhCore)
+endblock()
+
+# --- [RUNTIME]
+
+set(rhino_sdk_cpp_Runtime_ROOT "" CACHE PATH "Rhino application bundle suites and benchmarks load at run time")
+block(SCOPE_FOR VARIABLES)
+    set(apps "${rhino_sdk_cpp_Runtime_ROOT}")
+    if(NOT apps)
+        string(REGEX MATCH "^[0-9]+" major "${rhino_sdk_cpp_VERSION}")
+        set(apps "$ENV{HOME}/Applications/Rhino ${major}.app" "/Applications/Rhino ${major}.app")
+    endif()
+    add_library(rhino_sdk_cpp::Runtime INTERFACE IMPORTED)
+    foreach(app IN LISTS apps)
+        target_link_options(rhino_sdk_cpp::Runtime INTERFACE "LINKER:-rpath,${app}/Contents/Frameworks" "LINKER:-rpath,${app}/Contents/MacOS")
+    endforeach()
+    set(image_io "${CMAKE_CURRENT_BINARY_DIR}/libOpenImageIORH.tbd")
+    file(
+        CONFIGURE
+        OUTPUT "${image_io}"
+        CONTENT
+            [=[
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '@rpath/libOpenImageIORH.dylib'
+...
+]=]
+        @ONLY
+    )
+    add_library(rhino_sdk_cpp::OpenImageIO INTERFACE IMPORTED)
+    target_link_libraries(rhino_sdk_cpp::OpenImageIO INTERFACE rhino_sdk_cpp::Runtime)
+    target_link_options(rhino_sdk_cpp::OpenImageIO INTERFACE "LINKER:-needed_library,${image_io}")
 endblock()

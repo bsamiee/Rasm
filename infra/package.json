@@ -57,9 +57,8 @@
                         "repository"
                     ]
                 },
-                "{workspaceRoot}/flake.nix",
                 "{workspaceRoot}/flake.lock",
-                "{workspaceRoot}/.config/xcode/*.xcconfig"
+                "{workspaceRoot}/.config/xcode/app.xcconfig"
             ]
         },
         "targets": {

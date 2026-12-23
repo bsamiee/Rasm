@@ -5,7 +5,7 @@ import { install } from '@rasm/nx/delivery/install';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Option, Schema } from 'effect';
+import { Array, Effect, FileSystem, Schema } from 'effect';
 import { CMakeTree } from '#/cmake-tree';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -20,8 +20,7 @@ const runInstall = executor(
         const fs = yield* FileSystem.FileSystem;
         const cwd = join(root, tree);
         const configured = yield* new CMakeTree({ workspaceRoot: root, tree }).configure(configure);
-        const { leftOut, targets } = yield* configured.member(project);
-        yield* Option.match(leftOut, { onNone: () => Effect.void, onSome: (detail) => Effect.fail(NxError.of({ _tag: 'Refused', detail }, project.name)) });
+        const { targets } = yield* configured.member(project);
         yield* build === undefined || !Array.isReadonlyArrayNonEmpty(targets) ? Effect.void : configured.build(build, targets, []);
         const { values } = parseArgs({ args: [...flags], strict: false, options: { prefix: { type: 'string' } } });
         const prefix = resolve(cwd, typeof values.prefix === 'string' ? values.prefix : yield* Effect.fromOption(configured.installPrefix, () => NxError.of({ _tag: 'Missing', expected: 'CMAKE_INSTALL_PREFIX or --prefix' }, directory)));

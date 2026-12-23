@@ -1,7 +1,3 @@
-if(NOT TARGET rasm-bench-metal OR NOT TARGET rasm-denoising)
-    return()
-endif()
-
 project(rasm-denoising-bench LANGUAGES CXX OBJCXX)
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------

@@ -15,11 +15,8 @@ Index: { StandardLibrary: false }
 # --- [COMPILATION_DATABASES] ------------------------------------------------------------
 
 ---
-If: { PathMatch: '(tests/)?libs/cpp/data/.*' }
+If: { PathMatch: ['(tests/)?libs/cpp/.*', 'tests/(support|benchmarks)/cpp/.*'] }
 CompileFlags: { CompilationDatabase: .cache/.build/cmake/lint }
----
-If: { PathMatch: ['(tests/)?libs/cpp/(graphics|rhino)/.*', 'tests/(support|benchmarks)/cpp/.*'] }
-CompileFlags: { CompilationDatabase: .cache/.build/cmake/xcode-lint }
 
 # --- [STANDALONE_COMPILER] --------------------------------------------------------------
 
