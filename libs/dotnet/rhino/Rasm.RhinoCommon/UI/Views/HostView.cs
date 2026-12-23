@@ -45,27 +45,6 @@ public sealed partial class HelpTopic {
 }
 
 public closed record HostView {
-    public required Type Identity { get; init; }
-    public required CommandPresentation Presentation { get; init; }
-    public Option<HelpTopic> Help { get; init; }
-    public Option<Condition<RowScope>> Enabled { get; init; }
-    public Option<Condition<RowScope>> Visible { get; init; }
-    public Seq<Func<RowScope, IO<Mounted>>> Children { get; init; }
-
-    internal LocalizeStringPair Title => LocalText.Of(Presentation.Caption);
-
-    public IO<Unit> Show(RhinoDoc doc)
-        => (this switch {
-            Panel panel => panel.Show(doc, Panels.FloatPanelMode.Show),
-            Window window => HostedWindow.Present(window, doc),
-            Dialog dialog => dialog.Ask(doc),
-            Popover popover => Calls.Of(() => RhinoEtoApp.MainWindowForDocument(doc)).Bind(owner =>
-                Windows.Popped(popover, owner, Some(new RectangleF(owner.PointFromScreen(Mouse.Position), SizeF.Empty)), Some(doc))),
-            Page page => page.Kind.Open(doc, page.Presentation.Name),
-            PropertiesPage => new HostPanel(PanelIds.ObjectProperties).Show(doc),
-            Section or Tab or Pane or ContentSection => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, Identity)),
-        }).OnMainThread;
-
     public sealed record Panel : HostView {
         public PanelType Kind { get; init; } = PanelType.PerDoc;
         public DockPlacement Placement { get; init; } = new DockPlacement.Last();
@@ -149,6 +128,27 @@ public closed record HostView {
         public required ContentScope Scope { get; init; }
         public Seq<CommandItem<IO<Unit>>.Run> Actions { get; init; }
     }
+
+    public required Type Identity { get; init; }
+    public required CommandPresentation Presentation { get; init; }
+    public Option<HelpTopic> Help { get; init; }
+    public Option<Condition<RowScope>> Enabled { get; init; }
+    public Option<Condition<RowScope>> Visible { get; init; }
+    public Seq<Func<RowScope, IO<Mounted>>> Children { get; init; }
+
+    internal LocalizeStringPair Title => LocalText.Of(Presentation.Caption);
+
+    public IO<Unit> Show(RhinoDoc doc)
+        => (this switch {
+            Panel panel => panel.Show(doc, Panels.FloatPanelMode.Show),
+            Window window => HostedWindow.Present(window, doc),
+            Dialog dialog => dialog.Ask(doc),
+            Popover popover => Calls.Of(() => RhinoEtoApp.MainWindowForDocument(doc)).Bind(owner =>
+                Windows.Popped(popover, owner, Some(new RectangleF(owner.PointFromScreen(Mouse.Position), SizeF.Empty)), Some(doc))),
+            Page page => page.Kind.Open(doc, page.Presentation.Name),
+            PropertiesPage => new HostPanel(PanelIds.ObjectProperties).Show(doc),
+            Section or Tab or Pane or ContentSection => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, Identity)),
+        }).OnMainThread;
 }
 
 public sealed record Mounted(Control Content) {

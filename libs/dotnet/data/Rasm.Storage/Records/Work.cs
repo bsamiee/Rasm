@@ -227,6 +227,9 @@ public sealed class LeaseScope<TData, TCheckpoint> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Work {
+
+    // --- [QUEUES]
+
     public static Operation<WriteOutcome<WorkId>> Enqueue<TData>(string queue, string partition, TData data, StoreCodec<TData> codec, int maxAttempts, int priority = 0,
         Option<NodaTime.Duration> delay = default, Option<Dedupe> dedupe = default)
         => Enqueue(queue, partition, codec.Encode(data), maxAttempts, priority, delay, dedupe);
@@ -309,6 +312,19 @@ public static class Work {
 
     internal static Operation<TResult> Inspect<TResult>(string queue, WorkFilter where, Func<Seq<WorkItem<EncodedBytes, EncodedBytes>>, Fin<TResult>> read)
         => ValidFilter(queue, where).Reading((target, valid) => target.Inspect(queue, valid).Then(items => IO.lift(read(items))));
+
+    private static Fin<WorkFilter> ValidFilter(string queue, WorkFilter where)
+        => Fault
+            .Unless(
+                where.Limit.ForAll(static limit => limit >= 1)
+                    && where.StaleAfter.ForAll(static span => span >= NodaTime.Duration.Zero)
+                    && where.Status.ForAll(Enum.IsDefined)
+                    && where.Statuses.ForAll(Enum.IsDefined),
+                StorageReason.Invalid,
+                (Queue: queue, Where: where))
+            .Map(_ => where);
+
+    // --- [WORKERS]
 
     public static IO<LeaseRunOutcome> ExecuteLease<TData, TCheckpoint>(
         Store store,
@@ -508,15 +524,4 @@ public static class Work {
                         _ => Backoff(state)))
             .As();
     }
-
-    private static Fin<WorkFilter> ValidFilter(string queue, WorkFilter where)
-        => Fault
-            .Unless(
-                where.Limit.ForAll(static limit => limit >= 1)
-                    && where.StaleAfter.ForAll(static span => span >= NodaTime.Duration.Zero)
-                    && where.Status.ForAll(Enum.IsDefined)
-                    && where.Statuses.ForAll(Enum.IsDefined),
-                StorageReason.Invalid,
-                (Queue: queue, Where: where))
-            .Map(_ => where);
 }

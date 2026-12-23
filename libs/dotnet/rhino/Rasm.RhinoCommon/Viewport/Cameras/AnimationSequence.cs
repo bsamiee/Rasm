@@ -166,6 +166,8 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, string Vi
             }).Strict(),
             Fail: _ => keys.Cues.Map(static (cue, index) => cue.Indexed(index)).Strict());
 
+    // --- [RESOLUTION]
+
     public IO<CameraTrack> Resolve(RhinoDoc doc, Option<CameraView> opening = default)
         => Kind switch {
             AnimationKind.Keyframes keyframes =>
@@ -212,6 +214,8 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, string Vi
             AnimationKind.Keyframes or AnimationKind.Orbit or AnimationKind.Sun => Fault.Of(RhinoReason.Unsupported, Kind),
         };
     }
+
+    // --- [PERSISTENCE]
 
     public static IO<Option<AnimationSequence>> Read(RhinoDoc doc, Option<AnimationProperties.CaptureTypes> asKind = default)
         => (from held in use(Calls.Of(() => doc.AnimationProperties))

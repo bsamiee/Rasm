@@ -9,6 +9,8 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Mounting;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal readonly record struct Tween(SKRect Frame, Fraction Alpha) : IInterpolated<Tween> {
     private Vector4 Edges => new(Frame.Left, Frame.Top, Frame.Right, Frame.Bottom);
 
@@ -117,8 +119,6 @@ internal sealed record Exit(LayoutNode Last, NodePlace Place, Morph<Fraction> Op
 internal readonly record struct LiveState(Seq<Key> Path, StyleState Tone);
 
 internal sealed record Tweens {
-
-    // --- [STATE]
 
     internal static Tweens Idle { get; } = new();
 

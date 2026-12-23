@@ -13,10 +13,6 @@ namespace Rasm.RhinoCommon.Widgets.Details;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record DetailMark {
-    internal const double PixelTolerance = 0.25d;
-
-    private static readonly TerminatorShape.Path s_tick = new([(0d, -0.5d), (0d, 0.5d)], Filled: false);
-
     public sealed record Path(Seq<Point2d> Through, ColorBinding Stroke, double Width) : DetailMark {
         public Option<ColorBinding> Fill { get; init; }
         public Option<DashPattern> Dash { get; init; }
@@ -185,6 +181,10 @@ public closed record DetailMark {
             }
         }
     }
+
+    internal const double PixelTolerance = 0.25d;
+
+    private static readonly TerminatorShape.Path s_tick = new([(0d, -0.5d), (0d, 0.5d)], Filled: false);
 
     private static Vector2d Normal(Vector2d direction) => new(-direction.Y, direction.X);
 

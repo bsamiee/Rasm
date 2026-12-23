@@ -39,13 +39,13 @@ public closed record ViewportTarget {
 }
 
 public closed record ViewportFocus {
-    public abstract Guid View { get; init; }
-
     public sealed record Model(Guid View) : ViewportFocus;
 
     public sealed record Sheet(Guid View) : ViewportFocus;
 
     public sealed record Detail(Guid View, Guid Object) : ViewportFocus;
+
+    public abstract Guid View { get; init; }
 
     internal static ViewportFocus Of(RhinoView view, Option<Guid> detail)
         => view is RhinoPageView page
@@ -435,6 +435,9 @@ public static class Viewports {
     [SupportedOSPlatform("macos")]
     internal static Option<NSView> Viewed(nint content) => Optional(Runtime.GetNSObject<NSView>(content, owns: false));
 
+    internal static bool ContainsPixels(System.Drawing.Rectangle area)
+        => area is { Width: > 0, Height: > 0 } && (long)area.X + area.Width <= int.MaxValue && (long)area.Y + area.Height <= int.MaxValue;
+
     public static unsafe IO<uint> FrameRate(RhinoDoc doc, ViewportTarget target)
         => With(doc, target, row => IO.lift(() => Native.Value<uint>(target, rate => HostNative.rhino_viewport_frame_rate_read(row.Id, rate))));
 
@@ -455,8 +458,17 @@ public static class Viewports {
         => IO.lift(() => Native.Rows<Guid, Guid>(view.RuntimeSerialNumber, static id => id, ids =>
             Native.Sent(region, area => HostNative.rhino_visible_objects_read(view.RuntimeSerialNumber, area, *ids)))).OnMainThread;
 
-    internal static bool ContainsPixels(System.Drawing.Rectangle area)
-        => area is { Width: > 0, Height: > 0 } && (long)area.X + area.Width <= int.MaxValue && (long)area.Y + area.Height <= int.MaxValue;
+    public static unsafe IO<Seq<Option<(Guid Object, Option<ComponentIndex> Component)>>> Under(RhinoView view, Seq<System.Drawing.Point> points)
+        => IO.lift(() => new rhino_object_component[points.Count])
+            .Bind(hits => IO.lift(() => Native.Value<Unit>(view.RuntimeSerialNumber, _ => {
+                fixed (System.Drawing.Point* at = points.AsSpan())
+                fixed (rhino_object_component* output = hits)
+                    return HostNative.rhino_screen_hits_read(view.RuntimeSerialNumber, at, output, (nuint)hits.Length);
+            }))
+                .Map(_ => toSeq(hits).Map(static hit => Conversions.Present(hit.@object.id).Map(id => (Object: id, Component: Conversions.Present(hit.component)))).Strict()))
+            .OnMainThread;
+
+    // --- [PROJECTION]
 
     internal static Option<Transform> ScreenTransform(RhinoViewport viewport)
         => viewport.IsValidCamera && viewport.IsValidFrustum
@@ -495,16 +507,6 @@ public static class Viewports {
            from client in ClientPoint(screen, point)
            from scale in viewport.GetWorldToScreenScale(point, out double pixels) && pixels is > 0d and < double.PositiveInfinity ? Some(pixels) : None
            select (client, scale);
-
-    public static unsafe IO<Seq<Option<(Guid Object, Option<ComponentIndex> Component)>>> Under(RhinoView view, Seq<System.Drawing.Point> points)
-        => IO.lift(() => new rhino_object_component[points.Count])
-            .Bind(hits => IO.lift(() => Native.Value<Unit>(view.RuntimeSerialNumber, _ => {
-                fixed (System.Drawing.Point* at = points.AsSpan())
-                fixed (rhino_object_component* output = hits)
-                    return HostNative.rhino_screen_hits_read(view.RuntimeSerialNumber, at, output, (nuint)hits.Length);
-            }))
-                .Map(_ => toSeq(hits).Map(static hit => Conversions.Present(hit.@object.id).Map(id => (Object: id, Component: Conversions.Present(hit.component)))).Strict()))
-            .OnMainThread;
 
     // --- [SPACES]
 

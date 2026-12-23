@@ -15,12 +15,6 @@ namespace Rasm.RhinoCommon.Widgets.Drawing;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record ReadoutRun {
-    public Scalar When { get; init; } = 1d;
-    public Option<Scalar> Size { get; init; }
-    public Scalar Accent { get; init; } = 0d;
-    public Scalar Refused { get; init; } = 0d;
-    public Option<Font.FontWeight> Weight { get; init; }
-
     public sealed record Text(string Content) : ReadoutRun;
 
     public sealed record Value(Scalar Of, ReadoutFormat Format) : ReadoutRun;
@@ -30,6 +24,16 @@ public closed record ReadoutRun {
     }
 
     public sealed record Displacement : ReadoutRun;
+
+    public Scalar When { get; init; } = 1d;
+
+    public Option<Scalar> Size { get; init; }
+
+    public Scalar Accent { get; init; } = 0d;
+
+    public Scalar Refused { get; init; } = 0d;
+
+    public Option<Font.FontWeight> Weight { get; init; }
 }
 
 public sealed record Readout(params Seq<ReadoutRun> Runs) {

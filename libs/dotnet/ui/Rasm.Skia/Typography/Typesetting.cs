@@ -51,8 +51,6 @@ internal sealed record TextStyle {
 
 internal static class Typesetting {
 
-    // --- [RESOLUTION]
-
     private const float DefaultFontSize = 16f;
     private const float DefaultLineHeight = 1f;
 

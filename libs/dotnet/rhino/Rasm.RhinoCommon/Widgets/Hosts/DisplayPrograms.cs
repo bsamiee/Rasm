@@ -16,6 +16,13 @@ namespace Rasm.RhinoCommon.Widgets.Hosts;
 
 [System.Runtime.Versioning.SupportedOSPlatform("macos")]
 internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identities) {
+    internal readonly record struct Location(DisplayIdentity.Site Site, Option<uint> Self);
+
+    internal readonly record struct Located<T>(T Value, Location Location) where T : class {
+        public bool Equals(Located<T> other) => ReferenceEquals(Value, other.Value) && Location == other.Location;
+        public override int GetHashCode() => HashCode.Combine(RuntimeHelpers.GetHashCode(Value), Location);
+    }
+
     private readonly Pool<rhino_component> _components = rows.Pool<rhino_component>(rhino_display_pool.components);
     private readonly Pool<rhino_landmark> _landmarks = rows.Pool<rhino_landmark>(rhino_display_pool.landmarks);
     private readonly Pool<double> _values = rows.Pool<double>(rhino_display_pool.values);
@@ -28,13 +35,6 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
         = rows.Cache<object, List<(DisplayIdentity.Site, uint)>>(ReferenceEqualityComparer.Instance);
     private HashMap<(Key Pane, Key Control), SKRect> _controls;
     internal Location LocationOf { get; private set; }
-
-    internal readonly record struct Location(DisplayIdentity.Site Site, Option<uint> Self);
-
-    internal readonly record struct Located<T>(T Value, Location Location) where T : class {
-        public bool Equals(Located<T> other) => ReferenceEquals(Value, other.Value) && Location == other.Location;
-        public override int GetHashCode() => HashCode.Combine(RuntimeHelpers.GetHashCode(Value), Location);
-    }
 
     internal static rhino_scalar Whole { get; } = new() { constant = 1d };
 

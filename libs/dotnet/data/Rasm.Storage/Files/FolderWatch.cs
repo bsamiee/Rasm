@@ -27,11 +27,6 @@ file sealed class FileWatcher(FolderPath folder, Option<string> prefix) : IDispo
 
     internal Source<(string Key, ChangeKind Kind, Option<string> Data)> Notices => _buffer.Notices;
 
-    public void Dispose() {
-        using NoticeBuffer<(string Key, ChangeKind Kind, Option<string> Data)> owned = _buffer;
-        _watcher.Dispose();
-    }
-
     internal FileWatcher Started() {
         _watcher.Created += (_, change) => ignore(Directory.Exists(change.FullPath)
             ? Posted(Key(change.FullPath), ChangeKind.Invalidated, None)
@@ -67,4 +62,9 @@ file sealed class FileWatcher(FolderPath folder, Option<string> prefix) : IDispo
             : Posted(Scoped(key), ChangeKind.Deleted, None);
 
     private Unit Posted(Option<string> key, ChangeKind kind, Option<string> data) => key.Iter(held => ignore(_buffer.Publish((held, kind, data))));
+
+    public void Dispose() {
+        using NoticeBuffer<(string Key, ChangeKind Kind, Option<string> Data)> owned = _buffer;
+        _watcher.Dispose();
+    }
 }

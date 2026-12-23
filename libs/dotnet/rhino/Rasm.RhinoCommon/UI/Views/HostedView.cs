@@ -22,6 +22,8 @@ internal sealed class HostedView(Panel frame, Func<IO<Mounted>> mount) : IDispos
 
     internal Option<Mounted> Current => _mounted.Value.Map(static held => held.Value);
 
+    internal static string HelpUrl(HostView view) => Conversions.Unset(HelpTopic.Of(view.Help).Map(static string (topic) => topic));
+
     // --- [MOUNTING]
 
     internal IO<Mounted> Mounting
@@ -61,6 +63,15 @@ internal sealed class HostedView(Panel frame, Func<IO<Mounted>> mount) : IDispos
                  select mounted,
         });
 
+    internal static Result Scripted(HostView view, IO<RhinoDoc> document, CommitMode mode)
+        => Session.Run((
+                from doc in document
+                from mounted in Opened(view, new RowScope(view.Identity, Some(doc), mode))
+                from asked in mounted.Scripted(doc)
+                select unit).OnMainThread.Bracket())
+            .ToResult()
+            .IfFail(Result.Failure);
+
     internal static IO<Mounted> Styled(IO<Mounted> opened) => opened.Bind(static mounted => IO.lift(mounted.Content.UseRhinoStyle).Map(_ => mounted).OnMainThread);
 
     // --- [VISIBILITY]
@@ -91,17 +102,6 @@ internal sealed class HostedView(Panel frame, Func<IO<Mounted>> mount) : IDispos
            from loaded in IO.lift(() => control.Loaded)
            from current in Toggled(held, loaded, listen)
            select unit;
-
-    internal static string HelpUrl(HostView view) => Conversions.Unset(HelpTopic.Of(view.Help).Map(static string (topic) => topic));
-
-    internal static Result Scripted(HostView view, IO<RhinoDoc> document, CommitMode mode)
-        => Session.Run((
-                from doc in document
-                from mounted in Opened(view, new RowScope(view.Identity, Some(doc), mode))
-                from asked in mounted.Scripted(doc)
-                select unit).OnMainThread.Bracket())
-            .ToResult()
-            .IfFail(Result.Failure);
 
     // --- [CLEANUP]
 

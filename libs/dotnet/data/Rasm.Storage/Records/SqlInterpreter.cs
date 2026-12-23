@@ -40,7 +40,7 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
         GC.SuppressFinalize(this);
     }
 
-    // --- [ENGINE]
+    // --- [SESSIONS]
 
     protected abstract IO<T> Opened<T>(SqlAccess access, Option<IsolationLevel> isolation, Func<DataConnection, IO<T>> body);
 
@@ -56,8 +56,6 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
             _ when Dialect.MapFault(error) is var mapped && !ReferenceEquals(mapped, error) => mapped,
             _ => error.Exception.Bind(SqlTables.LinqFault).Map<Error>(found => Fault.Of(found.Reason, found.Subject, inner: error)).IfNone(error),
         };
-
-    // --- [SESSIONS]
 
     public Fin<Execution<T>> Session<T>(SqlAccess access, Func<DataConnection, Instant, IO<T>> body, Option<IsolationLevel> isolation = default, Option<Scope> scope = default)
         => Session(access, db => Now.Bind(at => body(db, at)), isolation, scope);

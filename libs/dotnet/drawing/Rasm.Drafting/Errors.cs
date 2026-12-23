@@ -34,6 +34,8 @@ public closed record DraftingReason(string Message, Option<Error> Inner = defaul
     public sealed record ScaleLengths(UnitsNet.Length Paper, UnitsNet.Length Model)
         : DraftingReason("Paper and model lengths must be finite and positive");
 
+    // --- [ANNOTATION]
+
     public sealed record LetteringHeight(UnitsNet.Length Height) : DraftingReason("Lettering height must be finite and positive");
 
     public sealed record DimensionLengths(DimensionMetrics Dimensions) : DraftingReason("Dimension style lengths must be finite and nonnegative");

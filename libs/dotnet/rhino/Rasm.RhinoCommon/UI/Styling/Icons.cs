@@ -20,6 +20,14 @@ namespace Rasm.RhinoCommon.UI.Styling;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record IconResource {
+    public sealed record Embedded(Assembly Assembly, string Id) : IconResource;
+
+    public sealed record Host(Guid Id) : IconResource;
+
+    public sealed record Inline(string Svg, Option<string> Dark = default) : IconResource {
+        public Guid Id => ContentKeys.Of(nameof(Inline), stream => stream.Text(Svg).Rows(Dark.ToSeq(), static (held, svg) => held.Text(svg))).Id;
+    }
+
     public const string Mark = "mark";
 
     internal static IconResource Presets { get; } = new Embedded(typeof(IconResource).Assembly, "presets.svg");
@@ -44,14 +52,6 @@ public closed record IconResource {
         };
 
     private static SKData Encoded(string svg) => SKData.CreateCopy(Encoding.UTF8.GetBytes(svg));
-
-    public sealed record Embedded(Assembly Assembly, string Id) : IconResource;
-
-    public sealed record Host(Guid Id) : IconResource;
-
-    public sealed record Inline(string Svg, Option<string> Dark = default) : IconResource {
-        public Guid Id => ContentKeys.Of(nameof(Inline), stream => stream.Text(Svg).Rows(Dark.ToSeq(), static (held, svg) => held.Text(svg))).Id;
-    }
 }
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]

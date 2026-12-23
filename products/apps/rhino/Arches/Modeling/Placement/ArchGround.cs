@@ -38,8 +38,6 @@ internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d
 
     internal static bool Surface(FaceHit hit) => (hit.Object.ObjectType & Surfaces) is not ObjectType.None;
 
-    // --- [PLANES]
-
     private Vector3d Right => Vector3d.CrossProduct(View.Direction, Vector3d.ZAxis);
 
     public bool FromAbove => double.Abs(View.Direction.Z) > Right.Length;

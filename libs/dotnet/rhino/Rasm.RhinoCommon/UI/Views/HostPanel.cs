@@ -121,6 +121,8 @@ public sealed record HostPanel(Guid Id) {
                 : None);
     }
 
+    // --- [SIGNALS]
+
     public DocumentEvent<PanelEventArgs> Changed
         => (HostEvent.Of<ShowPanelEventArgs>(static h => Panels.Show += h, static h => Panels.Show -= h).Choose(static args => Some<PanelEventArgs>(args))
                 + HostEvent.Of<PanelEventArgs>(static h => Panels.Closed += h, static h => Panels.Closed -= h))
@@ -237,11 +239,6 @@ public abstract class DefinedPanel<TSelf> : HostedPanel<TSelf, HostView.Panel>, 
     public void PanelClosing(uint documentSerialNumber, bool onCloseDocument)
         => ignore(Session.Run(when(Matches(documentSerialNumber), Closing(documentSerialNumber, onCloseDocument ? PanelClose.Document : PanelClose.Panel)).As()));
 
-    protected override void Dispose(bool disposing) {
-        ignore(when(disposing && !_closed, Closing(_serial, PanelClose.Panel)).As().RunSafe().IfFail(static error => Session.Failed(error)));
-        base.Dispose(disposing);
-    }
-
     private bool Matches(uint serial) => !IsDisposed && (_host.IsApplication || serial is 0 || serial == _serial);
 
     private IO<Unit> Closing(uint serial, PanelClose reason)
@@ -249,4 +246,9 @@ public abstract class DefinedPanel<TSelf> : HostedPanel<TSelf, HostView.Panel>, 
             IO.lift(() => { _closed = true; }) >> Hosted.Cleared.Ensuring(
                 IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial is 0 ? _serial : serial)))
                     .Bind(doc => doc.Traverse(open => TSelf.Definition.Closing(open, reason)).As().Map(unit)))).As()).OnMainThread;
+
+    protected override void Dispose(bool disposing) {
+        ignore(when(disposing && !_closed, Closing(_serial, PanelClose.Panel)).As().RunSafe().IfFail(static error => Session.Failed(error)));
+        base.Dispose(disposing);
+    }
 }

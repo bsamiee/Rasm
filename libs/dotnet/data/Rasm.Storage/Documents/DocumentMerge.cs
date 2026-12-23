@@ -76,6 +76,10 @@ public static class KeyRule {
 
 public static partial class Document {
     private closed record Side {
+        internal sealed record Held(JsonNode? Value) : Side;
+
+        internal sealed record Absent : Side;
+
         internal JsonNode? Node
             => this switch {
                 Held { Value: var value } => value,
@@ -100,10 +104,6 @@ public static partial class Document {
                 (Absent, Absent) => true,
                 (Held, Absent) or (Absent, Held) => false,
             };
-
-        internal sealed record Held(JsonNode? Value) : Side;
-
-        internal sealed record Absent : Side;
     }
 
     private sealed record Draft(Side Value, Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)> Conflicts);

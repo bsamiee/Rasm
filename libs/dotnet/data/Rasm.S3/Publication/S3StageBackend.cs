@@ -29,6 +29,8 @@ internal sealed class S3StageBackend(Bucket owner, IO<Instant> now) : StageBacke
     private static readonly StoreCodec<StageDecision> s_decision = StoreCodec.Json<StageDecision>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
     private readonly ConcurrentDictionary<string, StageLease> _leases = new(StringComparer.Ordinal);
 
+    protected override StringComparer EntryComparer => StringComparer.Ordinal;
+
     // --- [LEASES]
 
     internal IO<Unit> Close()
@@ -89,8 +91,6 @@ internal sealed class S3StageBackend(Bucket owner, IO<Instant> now) : StageBacke
             .Bind(removed => removed ? lease.Release() : IO.pure(unit)).Uninterrupted;
 
     // --- [MANIFESTS]
-
-    protected override StringComparer EntryComparer => StringComparer.Ordinal;
 
     protected override Fin<Seq<StageEntry>> Validate(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries) {
         string folder = Folder(prefix, stageId);

@@ -55,11 +55,6 @@ internal sealed class UploadStream(PipeWriter writer, RemoteLimits limits, Cance
         _ = await Written(buffer).RunAsync(linked?.Token ?? transfer).ConfigureAwait(false);
     }
 
-    protected override void Dispose(bool disposing) {
-        _disposed |= disposing;
-        base.Dispose(disposing);
-    }
-
     private IO<Unit> Written(ReadOnlyMemory<byte> buffer)
         => IO.lift(() => ObjectDisposedException.ThrowIf(_disposed, this))
             .Bind(_ => Frame.WriteChunks(buffer, writer, limits)
@@ -74,6 +69,11 @@ internal sealed class UploadStream(PipeWriter writer, RemoteLimits limits, Cance
 
                 _position = open ? checked(_position + buffer.Length) : Fault.Of(StorageReason.Unavailable, typeof(UploadStream)).Throw<long>();
             }));
+
+    protected override void Dispose(bool disposing) {
+        _disposed |= disposing;
+        base.Dispose(disposing);
+    }
 }
 
 internal sealed class DownloadStream(Connection connection, Response response, string key, long length) : Stream {
@@ -128,6 +128,13 @@ internal sealed class DownloadStream(Connection connection, Response response, s
             }).MapFail(connection.Refused),
         });
 
+    private int Copy(Memory<byte> destination) {
+        int count = int.Min(_pending.Length, destination.Length);
+        _pending[..count].CopyTo(destination);
+        _pending = _pending[count..];
+        return count;
+    }
+
     protected override void Dispose(bool disposing) {
         try {
             if (disposing && Interlocked.Exchange(ref _disposed, 1) is 0)
@@ -135,12 +142,5 @@ internal sealed class DownloadStream(Connection connection, Response response, s
         } finally {
             base.Dispose(disposing);
         }
-    }
-
-    private int Copy(Memory<byte> destination) {
-        int count = int.Min(_pending.Length, destination.Length);
-        _pending[..count].CopyTo(destination);
-        _pending = _pending[count..];
-        return count;
     }
 }

@@ -122,6 +122,8 @@ file sealed class HostedExtension(ObjectManagerDefinition definition, Guid plugI
     private Option<HostedNode> Hosted(NodeDefinition node, Option<HostedNode> owner, bool restoring = false)
         => _nodes.Open(node.Key, () => new HostedNode(this, node, owner), live => live.Update(node, owner, restoring));
 
+    // --- [CLEANUP]
+
     protected override void Dispose(bool disposing)
         => ignore(when(disposing, _nodes.Close).As().Ensuring(IO.lift(() => base.Dispose(disposing))).RunSafe().IfFail(static error => Session.Failed(error)));
 }
@@ -219,6 +221,8 @@ file sealed class HostedNode(HostedExtension extension, NodeDefinition definitio
 
     public override void HighlightInView(DisplayPipeline displayPipeline, uint channel, DisplayPen pen)
         => ignore(Definition.Highlight.Filter(_ => !_commands.Closed).Map(draw => Session.Run(draw(displayPipeline, channel, pen))));
+
+    // --- [CLEANUP]
 
     protected override void Dispose(bool disposing)
         => ignore(when(disposing, _commands.Close.Ensuring(_parameters.Close)).As().Ensuring(IO.lift(() => base.Dispose(disposing))).RunSafe().IfFail(static error => Session.Failed(error)));

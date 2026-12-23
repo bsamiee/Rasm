@@ -18,7 +18,6 @@ namespace Rasm.Storage.Records;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFault) {
-    private bool Postgres => Provider is PostgreSQLDataProvider;
 
     public string TablePrefix { get; init; } = "";
 
@@ -27,6 +26,8 @@ public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFa
     public bool EmitNotices { get; init; }
 
     public Func<DataConnection, string, Option<string>, IO<Unit>>? AdmitLease { get; init; }
+
+    private bool Postgres => Provider is PostgreSQLDataProvider;
 
     public string RowIdColumn => Postgres ? "ctid" : "rowid";
 

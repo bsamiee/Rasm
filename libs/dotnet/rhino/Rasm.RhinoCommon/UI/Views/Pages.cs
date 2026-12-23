@@ -70,8 +70,6 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
 
     public override Result RunScript(RhinoDoc doc, RunMode mode) => HostedView.Scripted(_page, IO.pure(doc), new CommitMode.Immediate());
 
-    public void Dispose() => _frame.Dispose();
-
     // --- [MOUNTING]
 
     private IO<Unit> Settled(IO<Unit> settle) => settle >> IO.lift(() => { Modified = false; });
@@ -94,4 +92,8 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
             .Bind(window => window.Traverse(held =>
                 HostEvent.Of<EventArgs>(h => held.Closed += h, h => held.Closed -= h).Within(_ => Settled(_held.Discard))).As())
             .Map(static _ => unit);
+
+    // --- [CLEANUP]
+
+    public void Dispose() => _frame.Dispose();
 }

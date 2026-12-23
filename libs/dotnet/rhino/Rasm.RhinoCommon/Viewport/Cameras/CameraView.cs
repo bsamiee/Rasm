@@ -184,6 +184,8 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
             ? Viewports.Sight(camera.GetFrustumLine(normalized.X * Pixels.Width, normalized.Y * Pixels.Height), camera.CameraZ).ToFin(Fault.Of(RhinoReason.Declined, normalized))
             : Fault.Of(RhinoReason.Invalid, normalized));
 
+    // --- [FRAMING]
+
     public double TargetDepth => -Pose.Frame.DistanceTo(Pose.Target);
 
     public Rectangle3d Sheet => SheetAt(TargetDepth);
@@ -234,6 +236,8 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
            from valid in lens.Valid
            select this with { Window = window, Pose = Pose with { Lens = lens } };
 
+    // --- [POSES]
+
     public Fin<CameraView> Aimed(Point3d location, Point3d target)
         => Pose.Aimed(location, target, Pose.Lens is CameraLens.TwoPoint two && !two.Up.IsZero ? two.Up : Pose.Frame.YAxis)
             .Bind(pose => pose.Lens is CameraLens.TwoPoint ? Leveled(pose) : this with { Pose = pose });
@@ -281,6 +285,8 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
                from framed in Fault.Unless(window.IsValid, RhinoReason.Invalid, window)
                select this with { Pose = aimed, Window = window };
     }
+
+    // --- [FRUSTUM]
 
     public Option<UnitRect> VisibleWindow(CameraView viewer, Tolerances tolerances) {
         CameraView current = viewer.In(Unit);

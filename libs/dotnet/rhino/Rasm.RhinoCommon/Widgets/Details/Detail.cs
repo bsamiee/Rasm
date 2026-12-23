@@ -39,6 +39,13 @@ public enum DetailCaption {
 }
 
 public sealed record Detail(Point3d Source, double Radius, Readout Title, params Seq<DetailMark> Marks) {
+    private sealed record Recall(Func<Key, Option<Vector2d>> Prior, Func<Key, Vector2d, TimingCurve, Func<Vector2d, bool>, Vector2d> Glide) {
+        internal static Recall Still { get; } = new(static _ => None, static (_, site, _, _) => site);
+    }
+
+    private sealed record Arrangement(RhinoViewport Viewport, DetailViewport Screen, SolvedTheme Theme, WidgetPresence Presence, ScalarScope Scope,
+        QuantityFormat Format, Lazy<Fin<DocumentUnits>> Units, Lazy<Fin<Func<ColorBinding, Fin<Unicolour>>>> Palette);
+
     private static readonly WidgetStyle s_frame = new() { Reveal = WidgetReveal.Always, HaloWidth = 1d, OccludedOpacity = 1d };
     private static readonly DetailSiting s_siting = new() { Toward = Some(new Vector2d(0d, 1d)) };
     private static readonly ICache<(View Drawing, SolvedTheme Theme, float Side, float Dpi), DisplayImage.Pixels> s_pictures =
@@ -62,13 +69,6 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
     public Func<DetailPlacement, Widget> Controls { get; init; } = static _ => Widget.Empty;
 
     private Option<Curve> Mask => Clip || Model.Bind(static model => model.Clip);
-
-    private sealed record Recall(Func<Key, Option<Vector2d>> Prior, Func<Key, Vector2d, TimingCurve, Func<Vector2d, bool>, Vector2d> Glide) {
-        internal static Recall Still { get; } = new(static _ => None, static (_, site, _, _) => site);
-    }
-
-    private sealed record Arrangement(RhinoViewport Viewport, DetailViewport Screen, SolvedTheme Theme, WidgetPresence Presence, ScalarScope Scope,
-        QuantityFormat Format, Lazy<Fin<DocumentUnits>> Units, Lazy<Fin<Func<ColorBinding, Fin<Unicolour>>>> Palette);
 
     public Fin<Widget> In(RhinoViewport? viewport, SolvedTheme theme, ScalarScope? scope = null)
         => Place(viewport, theme, scope).Map(static placed => placed.Map(static held => held.Widget).IfNone(Widget.Empty));

@@ -324,15 +324,15 @@ internal sealed record DetailFootprint(double Radius, Option<LensOutline> Outlin
 }
 
 internal sealed record DetailField(DetailFootprint Footprint, Box2d Room, double Margin, Seq<(Vector2d From, Vector2d To)> Obstacles = default) {
+    internal readonly record struct Fit(Vector2d At, Seq<Vector2d> Route,
+        (bool Encroaches, bool Overlaps, bool Crosses, bool Unlinked, bool Crowded, double Direction) Tier, double Cost, double Travel);
+
     private readonly SpatialIndex<(Vector2d From, Vector2d To)> _obstacles = Index(Obstacles);
 
     public Seq<(Vector2d From, Vector2d To)> Obstacles { get; init => (field, _obstacles) = (value, Index(value)); } = Obstacles;
 
     private static SpatialIndex<(Vector2d From, Vector2d To)> Index(Seq<(Vector2d From, Vector2d To)> segments)
         => SpatialIndex.Of(segments.Map(static segment => (Box2d.Spanning([segment.From, segment.To]).Enclosure, segment)));
-
-    internal readonly record struct Fit(Vector2d At, Seq<Vector2d> Route,
-        (bool Encroaches, bool Overlaps, bool Crosses, bool Unlinked, bool Crowded, double Direction) Tier, double Cost, double Travel);
 
     internal Seq<(Vector2d From, Vector2d To)> ProtectedLines { get; init; }
     internal Seq<Vector2d> Protected { get; init; }

@@ -44,8 +44,6 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
         => Scopes.Acquired(_followers.SwapIO(static count => count + 1), _ =>
             _followers.SwapIO(static count => count - 1).Bind(left => when(left is 0, IO.lift(Dispose)).As()).OnMainThread).Map(static _ => unit);
 
-    public void Dispose() => Interlocked.Exchange(ref _scope, value: null)?.Dispose();
-
     private static IO<ShownInterface<TState>> Acquired(RhinoInterface<TState> declared, RhinoDoc doc, StateSource<TState> state, Option<HostPanel> panel)
         => from control in use(() => new InterfaceControl(declared.Clock, ViewportPaneHost.InterceptsKey(doc)))
            from hover in atomIO(Option<Key>.None)
@@ -110,4 +108,6 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
             from behind in use(Icons.Pixels(captured))
             from picture in Session.Picture(Some(seat.Key), captured.Width / seat.Frame.Width, Some(behind))
             select picture).Bracket().OnMainThread;
+
+    public void Dispose() => Interlocked.Exchange(ref _scope, value: null)?.Dispose();
 }

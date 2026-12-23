@@ -20,6 +20,8 @@ using Rhino.Input.Custom;
 
 namespace Arches.Modeling.Masonry;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class WallOpening {
     private const ObjectType Walls = ObjectType.Brep | ObjectType.Extrusion;
 

@@ -39,8 +39,6 @@ public sealed class LiveSnapshot<T> : IAsyncDisposable {
     internal IO<LiveSnapshot<T>> Start(WatchSubscription initial, IO<WatchSubscription> subscribe, Option<Schedule> reconnect)
         => _feed.Start(this, initial, Some(subscribe), reconnect);
 
-    public ValueTask DisposeAsync() => _feed.DisposeAsync();
-
     private static KeyedSnapshot<T> Project(((Seq<DocumentEntry<T>> Entries, HashMap<string, DocumentEntry<T>> ByKey) Value, LiveState State) held)
         => new(held.Value.Entries, held.Value.ByKey, held.State);
 
@@ -48,4 +46,6 @@ public sealed class LiveSnapshot<T> : IAsyncDisposable {
         Seq<DocumentEntry<T>> strict = entries.Strict();
         return (strict, HashMap<string, DocumentEntry<T>>().AddOrUpdateRange(strict.Map(static entry => (entry.Key, entry))));
     }
+
+    public ValueTask DisposeAsync() => _feed.DisposeAsync();
 }

@@ -173,6 +173,15 @@ public closed partial record Transfer : IConvertible<string> {
 
     private static (double White, double Peak, double Black, double HlgWhite) Levels(DynamicRange range) => (range.WhiteLuminance, range.MaxLuminance, range.MinLuminance, range.HlgWhiteLevel);
 
+    private static Fin<DynamicRange> Displayed(DynamicRange range)
+        => Fault.Unless(
+                double.IsNormal(range.WhiteLuminance) && double.IsNormal(range.MaxLuminance) && range.WhiteLuminance > 0d && range.MaxLuminance > 0d
+                    && range.MinLuminance >= 0d && range.MinLuminance < range.MaxLuminance && range.HlgWhiteLevel is > 0d and <= 1d,
+                ImagingReason.Range, (range.WhiteLuminance, range.MaxLuminance, range.MinLuminance, range.HlgWhiteLevel))
+            .Map(_ => range);
+
+    // --- [SIGNAL]
+
     public ColorTransform Encode => Transform(decode: false, Gamut.Rec2020);
 
     public ColorTransform Decode => Transform(decode: true, Gamut.Rec2020);
@@ -215,6 +224,8 @@ public closed partial record Transfer : IConvertible<string> {
         return (curve.Light, curve.Signal);
     }
 
+    // --- [TEXT]
+
     private const string GammaForm = "gamma";
     private const string PqForm = "pq";
     private const string HlgForm = "hlg";
@@ -254,13 +265,6 @@ public closed partial record Transfer : IConvertible<string> {
     }
 
     protected virtual bool PrintMembers(StringBuilder builder) => builder.Append(ToValue()).Length > 0;
-
-    private static Fin<DynamicRange> Displayed(DynamicRange range)
-        => Fault.Unless(
-                double.IsNormal(range.WhiteLuminance) && double.IsNormal(range.MaxLuminance) && range.WhiteLuminance > 0d && range.MaxLuminance > 0d
-                    && range.MinLuminance >= 0d && range.MinLuminance < range.MaxLuminance && range.HlgWhiteLevel is > 0d and <= 1d,
-                ImagingReason.Range, (range.WhiteLuminance, range.MaxLuminance, range.MinLuminance, range.HlgWhiteLevel))
-            .Map(_ => range);
 
     private static Fin<T> Number<T>(string text) where T : INumberBase<T>
         => T.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out T? number) ? number : Fault.Of(ImagingReason.Malformed, text);

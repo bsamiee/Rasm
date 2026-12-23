@@ -22,13 +22,13 @@ public closed record PlotPicking {
 }
 
 public sealed record ViewportPlot(PartFrame Frame, params Seq<PlotPoint> Points) {
+    private readonly record struct Engagement(Scalar Active, Scalar Strength);
+
     public PlotPicking Picking { get; init; } = new PlotPicking.Nearby();
     public Func<Scalar, Scalar> Emphasis { get; init; } = static distance => 1d - 0.5d * distance;
     public Option<WidgetStyle> Trace { get; init; }
     public Option<Func<WidgetPart, Scalar, WidgetPart>> Marker { get; init; }
     public Option<(Readout Idle, Func<Readout, WidgetPart> Draw)> Caption { get; init; }
-
-    private readonly record struct Engagement(Scalar Active, Scalar Strength);
 
     public static (Vector2d Size, SKRect Body, Seq<Vector2d> Labels) Layout(SolvedTheme theme, Vector2d body, Vector2d padding, int after, double plotGap,
         params Seq<(Seq<Readout> Variants, WidgetStyle Style, double Gap)> rows) {

@@ -130,6 +130,11 @@ internal sealed class RangeStream(Stream content, long length) : Stream {
 
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
+    private int Consumed(int read) {
+        _remaining -= read;
+        return read;
+    }
+
     public override void Flush() => throw new NotSupportedException();
 
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
@@ -146,11 +151,6 @@ internal sealed class RangeStream(Stream content, long length) : Stream {
     protected override void Dispose(bool disposing) {
         using Stream owned = disposing && Interlocked.Exchange(ref _disposed, 1) is 0 ? content : Null;
         base.Dispose(disposing);
-    }
-
-    private int Consumed(int read) {
-        _remaining -= read;
-        return read;
     }
 }
 

@@ -93,11 +93,6 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
 
     public override Result RunScript(ObjectPropertiesPageEventArgs e) => HostedView.Scripted(_page, Calls.Of(() => e.Document), Targets(IO.pure(Some(Capture(e)))));
 
-    public void Dispose() {
-        _context = None;
-        _frame.Dispose();
-    }
-
     // --- [TARGETS]
 
     private PageContext Capture(ObjectPropertiesPageEventArgs e) {
@@ -134,4 +129,11 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
                     .Filter(next => changed || current.Targets != next.Targets || current.Selection != next.Selection)
                     .Iter(Refresh);
             })).OnMainThread, Delivery.Posted);
+
+    // --- [CLEANUP]
+
+    public void Dispose() {
+        _context = None;
+        _frame.Dispose();
+    }
 }

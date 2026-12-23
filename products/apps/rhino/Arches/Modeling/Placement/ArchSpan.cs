@@ -30,8 +30,6 @@ internal sealed partial class ArchSpan {
         => Turning.ToFin(Fault.Of(ArchReason.Degenerate, angle))
             .Bind(turning => Validated(Start, End, Vector3d.CrossProduct(Frame.XAxis, turning.XAxis * double.Cos(angle) + turning.YAxis * double.Sin(angle))));
 
-    // --- [PLAN]
-
     public Point3d At(double share) => new Line(Start, End).PointAt(share);
 
     public Plane Plan(double still) => new(At(still), Level(Frame.XAxis).IsTiny() ? Normal : Vector3d.ZAxis);

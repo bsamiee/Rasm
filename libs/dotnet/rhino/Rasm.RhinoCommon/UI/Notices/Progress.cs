@@ -46,30 +46,6 @@ public sealed class WorkProgress<T>(long total) : IProgress<int>, IProgress<(int
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Progresses {
-    private static readonly ConditionalWeakTable<RhinoDoc, Meter> s_meters = [];
-    private static readonly Preference<IO<Unit>> s_taskbars = Notice.Display(IO.lift(static () => Taskbar.SetProgress(TaskbarProgressState.None)));
-
-    public static IO<T> Metered<T>(ProgressScope scope, string label, long total, Func<WorkProgress<T>, IO<T>> work, Option<HostEvent<Unit>> cancel = default) where T : notnull
-        => (from progress in IO.lift(() => new WorkProgress<T>(total))
-            let show = fun((RhinoDoc doc) => s_meters.GetValue(doc, static open => new Meter(open.RuntimeSerialNumber)).Show(label, progress))
-            from metered in (scope switch {
-                ProgressScope.Document { Target: var doc } => show(doc),
-                ProgressScope.AllDocuments => DocumentEvents.Each(show, HeadlessSources.None),
-            }).OnMainThread
-            from taskbar in Follow(s_taskbars, progress.Changed, unitIO, progress.Reading.Bind(static reading => IO.lift(() =>
-                reading.Running.Bind(static running => running.Share).Match(
-                    Some: static share => Taskbar.SetProgress(TaskbarProgressState.Progress, (float)share),
-                    None: static () => Taskbar.SetProgress(TaskbarProgressState.Indeterminate))))).OnMainThread
-            from forked in Scopes.Forked(IO.lift(() => work(progress)).Flatten())
-            from cancelled in cancel.Traverse(trigger => trigger.Within(_ => forked.Cancel, Delivery.Started).OnMainThread).As()
-            from answer in forked.Await
-            select answer).Bracket();
-
-    private static IO<Unit> Follow(Preference<IO<Unit>> display, HostEvent<Unit> changed, IO<Unit> start, IO<Unit> draw) {
-        IO<Unit> show = start >> draw;
-        return display.Held(show) >> changed.PerTurn().Within(_ => display.Read.Bind(current => when(ReferenceEquals(current, show), draw).As()));
-    }
-
     private sealed class Meter {
         private readonly uint _serial;
         private readonly Preference<IO<Unit>> _display;
@@ -101,5 +77,29 @@ public static class Progresses {
             Optional(RhinoDoc.FromRuntimeSerialNumber(_serial)).Filter(_ => _owned).Iter(_ => StatusBar.HideProgressMeter(_serial));
             _owned = false;
         }
+    }
+
+    private static readonly ConditionalWeakTable<RhinoDoc, Meter> s_meters = [];
+    private static readonly Preference<IO<Unit>> s_taskbars = Notice.Display(IO.lift(static () => Taskbar.SetProgress(TaskbarProgressState.None)));
+
+    public static IO<T> Metered<T>(ProgressScope scope, string label, long total, Func<WorkProgress<T>, IO<T>> work, Option<HostEvent<Unit>> cancel = default) where T : notnull
+        => (from progress in IO.lift(() => new WorkProgress<T>(total))
+            let show = fun((RhinoDoc doc) => s_meters.GetValue(doc, static open => new Meter(open.RuntimeSerialNumber)).Show(label, progress))
+            from metered in (scope switch {
+                ProgressScope.Document { Target: var doc } => show(doc),
+                ProgressScope.AllDocuments => DocumentEvents.Each(show, HeadlessSources.None),
+            }).OnMainThread
+            from taskbar in Follow(s_taskbars, progress.Changed, unitIO, progress.Reading.Bind(static reading => IO.lift(() =>
+                reading.Running.Bind(static running => running.Share).Match(
+                    Some: static share => Taskbar.SetProgress(TaskbarProgressState.Progress, (float)share),
+                    None: static () => Taskbar.SetProgress(TaskbarProgressState.Indeterminate))))).OnMainThread
+            from forked in Scopes.Forked(IO.lift(() => work(progress)).Flatten())
+            from cancelled in cancel.Traverse(trigger => trigger.Within(_ => forked.Cancel, Delivery.Started).OnMainThread).As()
+            from answer in forked.Await
+            select answer).Bracket();
+
+    private static IO<Unit> Follow(Preference<IO<Unit>> display, HostEvent<Unit> changed, IO<Unit> start, IO<Unit> draw) {
+        IO<Unit> show = start >> draw;
+        return display.Held(show) >> changed.PerTurn().Within(_ => display.Read.Bind(current => when(ReferenceEquals(current, show), draw).As()));
     }
 }

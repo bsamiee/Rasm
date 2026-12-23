@@ -189,12 +189,12 @@ internal sealed class FrameBuffer(int byteLimit) : IBufferWriter<byte>, IDisposa
 
     public Span<byte> GetSpan(int sizeHint = 0) => _bytes.GetSpan(Reserve(sizeHint));
 
-    public void Dispose() => _bytes.Dispose();
-
     private int Reserve(int requested)
         => requested <= Encoding.UTF8.GetMaxByteCount(int.Min(Remaining, int.MaxValue / 4)) + sizeof(uint) + sizeof(byte) ? requested : LimitExceeded();
 
     private int LimitExceeded() => Fault.Of(StorageReason.Invalid, (Limit: nameof(RemoteLimits.MaxFrameBytes), MaxFrameBytes: byteLimit)).Throw<int>();
+
+    public void Dispose() => _bytes.Dispose();
 }
 
 file sealed class FrameReader(PipeReader inner, int maxFrameBytes) : PipeReader, IDisposable {
@@ -225,11 +225,6 @@ file sealed class FrameReader(PipeReader inner, int maxFrameBytes) : PipeReader,
         return available;
     }
 
-    public void Dispose() {
-        if (_borrowed is { } buffer)
-            AdvanceTo(buffer.End);
-    }
-
     private ReadResult Borrow(ReadResult read) {
         _borrowed = read.Buffer.Slice(0, long.Min(read.Buffer.Length, _remaining));
         return (read.IsCanceled, read.IsCompleted, read.Buffer.IsEmpty) switch {
@@ -241,4 +236,9 @@ file sealed class FrameReader(PipeReader inner, int maxFrameBytes) : PipeReader,
 
     private ReadResult LimitExceeded()
         => Fault.Of(StorageReason.Invalid, (Limit: nameof(RemoteLimits.MaxFrameBytes), MaxFrameBytes: maxFrameBytes)).Throw<ReadResult>();
+
+    public void Dispose() {
+        if (_borrowed is { } buffer)
+            AdvanceTo(buffer.End);
+    }
 }

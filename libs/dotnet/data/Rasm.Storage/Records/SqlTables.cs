@@ -131,6 +131,9 @@ internal sealed record TablePlan(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class SqlTables {
+
+    // --- [QUERIES]
+
     public static Fin<Func<DataConnection, IO<Seq<TRow>>>> Select<TRow>(MappingSchema mapping, RowQuery<TRow> query,
         Func<DataConnection, IQueryable<TRow>>? source = null, Func<EntityDescriptor, Seq<ColumnDescriptor>>? uniqueKey = null) where TRow : class {
         EntityDescriptor entity = mapping.GetEntityDescriptor(typeof(TRow));
@@ -199,6 +202,56 @@ public static class SqlTables {
     public static Func<DataConnection, IO<TResult>> Query<TRow, TResult>(Func<IDataContext, IQueryable<TRow>> build,
         Func<IAsyncEnumerable<TRow>, CancellationToken, ValueTask<TResult>> consume)
         => db => IO.liftVAsync(env => consume(build(db).AsAsyncEnumerable(), env.Token));
+
+    private static Fin<Expression<Func<TRow, bool>>> SeekPredicate<TRow>(MappingSchema mapping, Seq<ColumnDescriptor> uniqueKey, Seq<RowSort<TRow>> order,
+        Seq<ColumnDescriptor> descriptors, RowCursor<TRow> cursor) where TRow : class {
+        bool stable = !order.IsEmpty
+            && !uniqueKey.IsEmpty
+            && uniqueKey.ForAll(key => descriptors.Exists(column => column.MemberInfo.HasSameMetadataDefinitionAs(key.MemberInfo)));
+        ParameterExpression row = Expression.Parameter(typeof(TRow), "row");
+        return Fault
+            .Unless(
+                stable && cursor.Values.Count == order.Count,
+                StorageReason.Invalid,
+                (Row: typeof(TRow), Order: order.Map(static sort => sort.Column.MemberName), Cursor: cursor.Values.Map(static entry => entry.Column.MemberName)))
+            .Bind(_ => order
+                .Zip(descriptors, static (sort, descriptor) => (Sort: sort, Descriptor: descriptor))
+                .Zip(cursor.Values, static (left, right) => (left.Sort, left.Descriptor, CursorColumn: right.Column, right.Value))
+                .Traverse(entry => Term(entry.Sort, entry.Descriptor, entry.CursorColumn, entry.Value))
+                .As())
+            .Map(terms => Expression.Lambda<Func<TRow, bool>>(
+                terms.Rev().Fold(Option<Expression>.None, static (remaining, term) => {
+                    Option<Expression> tied = remaining.Map<Expression>(next => Expression.AndAlso(term.Equal, next));
+                    return term.After.Fold(tied, static (same, later) => Some(same.Map<Expression>(tail => Expression.OrElse(later, tail)).IfNone(later)));
+                }).IfNone(static () => Expression.Constant(false)),
+                row));
+
+        Fin<(Expression Equal, Option<Expression> After)> Term(RowSort<TRow> sort, ColumnDescriptor descriptor, ColumnRef<TRow> column, Option<FilterValue> value) {
+            MemberExpression access = sort.Column.Access(row);
+            bool nullable = sort.Column.IsNullable(descriptor);
+            return column != sort.Column
+                ? Fault.Of(StorageReason.Invalid, (Row: typeof(TRow), Expected: sort.Column.MemberName, Actual: column.MemberName))
+                : sort.Column.IsTextualExact(descriptor, mapping) || (nullable && sort.Nulls is NullOrder.ProviderDefault)
+                    ? Fault.Of(StorageReason.Unsupported, (Row: typeof(TRow), Column: sort.Column.MemberName, sort.Nulls))
+                    : value.Match(
+                        Some: held => sort.Column.Seek(row, descriptor, sort.Order, held, mapping)
+                            .Map(term => (term.Equal, After: Some(sort.Nulls is NullOrder.Last && nullable
+                                ? Expression.OrElse(term.After, StoreMapping.IsNull(access))
+                                : term.After))),
+                        None: () => nullable
+                            ? (Equal: StoreMapping.IsNull(access), After: sort.Nulls is NullOrder.First ? Some(StoreMapping.IsNotNull(access)) : None)
+                            : Fault.Of(StorageReason.Invalid, (Row: typeof(TRow), Column: sort.Column.MemberName, Value: value)));
+        }
+    }
+
+    private static Sql.NullsPosition Nulls(NullOrder policy, bool nullable)
+        => (nullable, policy) switch {
+            (false, _) or (_, NullOrder.ProviderDefault) => Sql.NullsPosition.None,
+            (true, NullOrder.First) => Sql.NullsPosition.First,
+            (true, NullOrder.Last) => Sql.NullsPosition.Last,
+        };
+
+    // --- [WRITES]
 
     public static IO<long> Copy<TRow>(DataConnection db, IAsyncEnumerable<TRow> rows) where TRow : class
         => Statement(typeof(TRow), token => db.BulkCopyAsync(db.Options.BulkCopyOptions with { BulkCopyType = BulkCopyType.ProviderSpecific }, rows, token))
@@ -333,53 +386,7 @@ public static class SqlTables {
     private static IO<long> Sum<T>(IEnumerable<T> batches, Func<T, IO<int>> write)
         => batches.FoldM(0L, (total, batch) => write(batch).Map(affected => total + affected));
 
-    private static Fin<Expression<Func<TRow, bool>>> SeekPredicate<TRow>(MappingSchema mapping, Seq<ColumnDescriptor> uniqueKey, Seq<RowSort<TRow>> order,
-        Seq<ColumnDescriptor> descriptors, RowCursor<TRow> cursor) where TRow : class {
-        bool stable = !order.IsEmpty
-            && !uniqueKey.IsEmpty
-            && uniqueKey.ForAll(key => descriptors.Exists(column => column.MemberInfo.HasSameMetadataDefinitionAs(key.MemberInfo)));
-        ParameterExpression row = Expression.Parameter(typeof(TRow), "row");
-        return Fault
-            .Unless(
-                stable && cursor.Values.Count == order.Count,
-                StorageReason.Invalid,
-                (Row: typeof(TRow), Order: order.Map(static sort => sort.Column.MemberName), Cursor: cursor.Values.Map(static entry => entry.Column.MemberName)))
-            .Bind(_ => order
-                .Zip(descriptors, static (sort, descriptor) => (Sort: sort, Descriptor: descriptor))
-                .Zip(cursor.Values, static (left, right) => (left.Sort, left.Descriptor, CursorColumn: right.Column, right.Value))
-                .Traverse(entry => Term(entry.Sort, entry.Descriptor, entry.CursorColumn, entry.Value))
-                .As())
-            .Map(terms => Expression.Lambda<Func<TRow, bool>>(
-                terms.Rev().Fold(Option<Expression>.None, static (remaining, term) => {
-                    Option<Expression> tied = remaining.Map<Expression>(next => Expression.AndAlso(term.Equal, next));
-                    return term.After.Fold(tied, static (same, later) => Some(same.Map<Expression>(tail => Expression.OrElse(later, tail)).IfNone(later)));
-                }).IfNone(static () => Expression.Constant(false)),
-                row));
-
-        Fin<(Expression Equal, Option<Expression> After)> Term(RowSort<TRow> sort, ColumnDescriptor descriptor, ColumnRef<TRow> column, Option<FilterValue> value) {
-            MemberExpression access = sort.Column.Access(row);
-            bool nullable = sort.Column.IsNullable(descriptor);
-            return column != sort.Column
-                ? Fault.Of(StorageReason.Invalid, (Row: typeof(TRow), Expected: sort.Column.MemberName, Actual: column.MemberName))
-                : sort.Column.IsTextualExact(descriptor, mapping) || (nullable && sort.Nulls is NullOrder.ProviderDefault)
-                    ? Fault.Of(StorageReason.Unsupported, (Row: typeof(TRow), Column: sort.Column.MemberName, sort.Nulls))
-                    : value.Match(
-                        Some: held => sort.Column.Seek(row, descriptor, sort.Order, held, mapping)
-                            .Map(term => (term.Equal, After: Some(sort.Nulls is NullOrder.Last && nullable
-                                ? Expression.OrElse(term.After, StoreMapping.IsNull(access))
-                                : term.After))),
-                        None: () => nullable
-                            ? (Equal: StoreMapping.IsNull(access), After: sort.Nulls is NullOrder.First ? Some(StoreMapping.IsNotNull(access)) : None)
-                            : Fault.Of(StorageReason.Invalid, (Row: typeof(TRow), Column: sort.Column.MemberName, Value: value)));
-        }
-    }
-
-    private static Sql.NullsPosition Nulls(NullOrder policy, bool nullable)
-        => (nullable, policy) switch {
-            (false, _) or (_, NullOrder.ProviderDefault) => Sql.NullsPosition.None,
-            (true, NullOrder.First) => Sql.NullsPosition.First,
-            (true, NullOrder.Last) => Sql.NullsPosition.Last,
-        };
+    // --- [STATEMENTS]
 
     internal static string ValueRows(ISqlBuilder names, int count, int width)
         => string.Join(", ", Enumerable.Range(0, count).Select(row =>
@@ -408,6 +415,10 @@ public static class SqlTables {
             _ => Optional(thrown.InnerException).Bind(LinqFault),
         };
 
+    private static bool HasDbException(Exception thrown) => thrown is DbException || (thrown.InnerException is { } inner && HasDbException(inner));
+
+    // --- [KEYS]
+
     internal static Seq<TRow> Keyed<TRow>(Seq<ColumnDescriptor> keys, Seq<TRow> rows) where TRow : class
         => toSeq(rows
             .Rev()
@@ -423,6 +434,4 @@ public static class SqlTables {
             Memory<byte> memory => toSeq(memory.ToArray()),
             var value => value,
         }).Strict();
-
-    private static bool HasDbException(Exception thrown) => thrown is DbException || (thrown.InnerException is { } inner && HasDbException(inner));
 }

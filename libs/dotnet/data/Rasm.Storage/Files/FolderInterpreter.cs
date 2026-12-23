@@ -9,6 +9,10 @@ namespace Rasm.Storage.Files;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed partial class FolderInterpreter : StoreInterpreter {
+    private readonly record struct BlobDestination(string Key, FolderPath Folder, Option<FilePath> Named, DigestKind Digest);
+
+    private sealed record PinnedFile(FileStream Stream, SidecarEntry Entry, Option<(ulong VolumeId, ulong FileId)> FileId);
+
     private static readonly Atom<HashMap<string, (Lazy<SemaphoreSlim> Gate, int Users)>> s_gates = Atom(HashMap<string, (Lazy<SemaphoreSlim> Gate, int Users)>());
 
     private readonly FolderAddress _address;
@@ -53,6 +57,19 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
         => scope is Scope.Batch
             ? Batched(scoped => IO.lift(() => plan(scoped)).Bind(static execution => execution.Submit())).Flatten()
             : IO.fail<TResult>(Fault.Of(StorageReason.Unsupported, scope));
+
+    private IO<T> Batched<T>(Func<FolderInterpreter, IO<T>> staged)
+        => IO.lift(static () => Atom((Folders: HashSet<FolderPath>(), Receipts: Seq<object>())))
+            .Bind(touched => staged(new FolderInterpreter(Now, _address, _stages, Some(touched)))
+                .MapFail(error => StorageFailure.Interrupted(touched.Value.Receipts, error))
+                .Ensuring(touched.ValueIO.Bind(held => FilePublication.Flushed(toSeq(held.Folders), _address.Durability)
+                    .MapFail(error => StorageFailure.After(held.Receipts, error)))));
+
+    private IO<Unit> Touched(FolderPath folder, object? receipt = null)
+        => _batch.Traverse(held => held.SwapIO(state => (state.Folders.TryAdd(folder), receipt is null ? state.Receipts : state.Receipts.Add(receipt))))
+            .As().Map(static _ => unit);
+
+    // --- [DOCUMENTS]
 
     protected internal override Fin<Execution<Option<Stored<EncodedBytes>>>> GetDocument(string collection, string key)
         => _address.Documents(collection, key).Map(rows => Execution.Direct(FilePublication.Answered(key,
@@ -125,8 +142,6 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
                ? length.Fold<Stream>(content, static (opened, count) => new RangeStream(opened, count))
                : content);
 
-    private readonly record struct BlobDestination(string Key, FolderPath Folder, Option<FilePath> Named, DigestKind Digest);
-
     protected internal override Fin<Execution<WriteOutcome<FileReceipt>>> WriteBlob(BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when)
         => from destination in target switch {
             BlobTarget.Named named => _address.ResolvedFile(named.Key).Map(path => new BlobDestination(named.Key, path.Folder, Some(path), DigestKind.Xxh128)),
@@ -176,8 +191,6 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
            let length = stream.Position
            from rewound in IO.lift(() => stream.Position = 0)
            select (Digest: hash, ByteCount: length);
-
-    private sealed record PinnedFile(FileStream Stream, SidecarEntry Entry, Option<(ulong VolumeId, ulong FileId)> FileId);
 
     private IO<Option<PinnedFile>> OpenPinned(FilePath path)
         => (from confined in IO.lift(() => _address.Confined(path))
@@ -241,34 +254,6 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
                 .Bind(_ => IO.liftAsync(env => verified.CopyToAsync(destination, env.Token).ToUnit()))
                 .Bind(_ => IO.lift(verified.Complete()))
                 .Map(static _ => unit));
-
-    internal static IO<T> Locked<T>(FolderPath folder, IO<T> body)
-        => Serialized(folder.To(),
-            from created in FilePublication.OffUi(IO.lift(() => Directory.CreateDirectory(folder)))
-            from lockPath in IO.lift(FilePath.From(Path.Join(folder.To(), FolderAddress.Lock)))
-            from value in StageLock.WaitAcquire(lockPath, unlinkOnDispose: false).Using(_ => body, static (lease, result) => Released(IO.lift(lease.Dispose), result))
-            select value);
-
-    private static IO<T> Serialized<T>(string key, IO<T> body)
-        => IO.lift(() => s_gates.Swap(held => held.AddOrUpdate(key, static lease => (lease.Gate, Users: lease.Users + 1),
-                (Gate: new Lazy<SemaphoreSlim>(static () => new SemaphoreSlim(1, 1)), Users: 1)))[key].Gate.Value)
-            .Using(
-                gate => IO.liftAsync(env => gate.WaitAsync(env.Token).ToUnit())
-                    .Using(_ => body, (_, result) => Released(IO.lift(() => ignore(gate.Release())), result)),
-                (gate, result) => Released(Left(key, gate), result));
-
-    private static IO<Unit> Released<T>(IO<Unit> release, Fin<T> result)
-        => result switch {
-            Fin<T>.Succ(StageManifest { State: StageState.Published } manifest) => FilePublication.AfterClaim(release, manifest),
-            Fin<T>.Succ(SidecarEntry entry) => FilePublication.AfterClaim(release, entry),
-            _ => release,
-        };
-
-    private static IO<Unit> Left(string key, SemaphoreSlim gate)
-        => s_gates.SwapIO(held => held[key] switch {
-            { Users: 1 } => held.Remove(key),
-            var lease => held.SetItem(key, (lease.Gate, Users: lease.Users - 1)),
-        }).Bind(remaining => when(!remaining.ContainsKey(key), IO.lift(gate.Dispose)).As());
 
     private static IO<Unit> Deleted(FilePath path)
         => FilePublication.OffUi(IO.lift(() => File.Delete(path)).Bind(_ => FilePublication.AfterClaim(
@@ -338,14 +323,33 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
             => Deleted(held.Path).Bind(_ => FilePublication.AfterClaim(Touched(folder, held.Path).Bind(_ => FilePublication.Flushed(folder, Flushing)), held.Path));
     }
 
-    private IO<Unit> Touched(FolderPath folder, object? receipt = null)
-        => _batch.Traverse(held => held.SwapIO(state => (state.Folders.TryAdd(folder), receipt is null ? state.Receipts : state.Receipts.Add(receipt))))
-            .As().Map(static _ => unit);
+    // --- [LOCKS]
 
-    private IO<T> Batched<T>(Func<FolderInterpreter, IO<T>> staged)
-        => IO.lift(static () => Atom((Folders: HashSet<FolderPath>(), Receipts: Seq<object>())))
-            .Bind(touched => staged(new FolderInterpreter(Now, _address, _stages, Some(touched)))
-                .MapFail(error => StorageFailure.Interrupted(touched.Value.Receipts, error))
-                .Ensuring(touched.ValueIO.Bind(held => FilePublication.Flushed(toSeq(held.Folders), _address.Durability)
-                    .MapFail(error => StorageFailure.After(held.Receipts, error)))));
+    internal static IO<T> Locked<T>(FolderPath folder, IO<T> body)
+        => Serialized(folder.To(),
+            from created in FilePublication.OffUi(IO.lift(() => Directory.CreateDirectory(folder)))
+            from lockPath in IO.lift(FilePath.From(Path.Join(folder.To(), FolderAddress.Lock)))
+            from value in StageLock.WaitAcquire(lockPath, unlinkOnDispose: false).Using(_ => body, static (lease, result) => Released(IO.lift(lease.Dispose), result))
+            select value);
+
+    private static IO<T> Serialized<T>(string key, IO<T> body)
+        => IO.lift(() => s_gates.Swap(held => held.AddOrUpdate(key, static lease => (lease.Gate, Users: lease.Users + 1),
+                (Gate: new Lazy<SemaphoreSlim>(static () => new SemaphoreSlim(1, 1)), Users: 1)))[key].Gate.Value)
+            .Using(
+                gate => IO.liftAsync(env => gate.WaitAsync(env.Token).ToUnit())
+                    .Using(_ => body, (_, result) => Released(IO.lift(() => ignore(gate.Release())), result)),
+                (gate, result) => Released(Left(key, gate), result));
+
+    private static IO<Unit> Released<T>(IO<Unit> release, Fin<T> result)
+        => result switch {
+            Fin<T>.Succ(StageManifest { State: StageState.Published } manifest) => FilePublication.AfterClaim(release, manifest),
+            Fin<T>.Succ(SidecarEntry entry) => FilePublication.AfterClaim(release, entry),
+            _ => release,
+        };
+
+    private static IO<Unit> Left(string key, SemaphoreSlim gate)
+        => s_gates.SwapIO(held => held[key] switch {
+            { Users: 1 } => held.Remove(key),
+            var lease => held.SetItem(key, (lease.Gate, Users: lease.Users - 1)),
+        }).Bind(remaining => when(!remaining.ContainsKey(key), IO.lift(gate.Dispose)).As());
 }

@@ -81,6 +81,9 @@ public sealed class ConstructionPlanes : NamedTable {
 
     public override Option<Func<RhinoDoc, Guid, IO<Option<NamedEntry>>>> Current => Some(Shown);
 
+    public static IO<ConstructionPlane> Read(RhinoDoc doc, string name)
+        => Stored(doc, name).Bind(found => IO.lift(found.ToFin(Table.Missing(name)))).OnMainThread;
+
     private IO<ConstructionPlane> Row(File3dm file, string name) => IO.lift(() => Optional(file.AllNamedConstructionPlanes.FindName(name)).ToFin(Missing(name)));
 
     private static NamedEntry Entry(ConstructionPlane plane) => new(Table, plane.Name, None);
@@ -93,9 +96,6 @@ public sealed class ConstructionPlanes : NamedTable {
             select entry);
 
     // --- [WRITES]
-
-    public static IO<ConstructionPlane> Read(RhinoDoc doc, string name)
-        => Stored(doc, name).Bind(found => IO.lift(found.ToFin(Table.Missing(name)))).OnMainThread;
 
     internal static IO<NamedWrite> Written(RhinoDoc doc, string name, Option<ConstructionPlane> next, [CallerMemberName] string action = "")
         => from prior in Stored(doc, name)

@@ -14,6 +14,38 @@ namespace Rasm.RhinoCommon.UI.Views;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class HostedSection : IDisposable {
+    private sealed class Buttons(Control section, Seq<CommandItem<IO<Unit>>.Run> actions) : IHeaderButtonHandler {
+        public bool ButtonDetails(int index, ref Bitmap iconOut, ref string sToolTipOut) {
+            Bitmap prior = iconOut;
+            (bool shown, iconOut, sToolTipOut) = actions.At(index)
+                .Map(action => (true,
+                    Session.Run(action.Presentation.Drawn.Traverse(icon => Icons.Raster(icon, IconSlot.PanelButton, Some(section))).As()).ToOption().Flatten().IfNone(prior),
+                    action.Presentation.Text))
+                .IfNone((false, prior, sToolTipOut));
+            return shown;
+        }
+
+        public bool OnButtonClicked(int index) => Session.Run(actions.At(index).Traverse(Execute).As()).Exists(static outcome => outcome.Exists(static ran => ran));
+
+        private static IO<bool> Execute(CommandItem<IO<Unit>>.Run action)
+            => from doc in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
+               from enabled in Condition.Applies(action.Enabled, doc)
+               from run in when(enabled, action.Action).As()
+               select enabled;
+
+        public Rectangle ButtonRect(int index, Rectangle rectHeader)
+            => actions.At(index).Map(_ => Session.Run(IconSlot.PanelButton.Device(Some(section))).Match(
+                Succ: size =>
+                    (Math.Min(size.Width, rectHeader.Height), index + 1L) switch {
+                        (int side, long count) when side > 0 && count * side <= rectHeader.Width =>
+                            new Rectangle(rectHeader.Right - (int)(count * side), rectHeader.Top + (rectHeader.Height - side) / 2, side, side),
+                        _ => Rectangle.Empty,
+                    },
+                Fail: static _ => Rectangle.Empty)).IfNone(Rectangle.Empty);
+
+        public void DeleteThis() { }
+    }
+
     private readonly EtoCollapsibleSection _section;
     private readonly Option<Guid> _data;
     private readonly Func<bool> _excluded;
@@ -57,38 +89,6 @@ internal sealed class HostedSection : IDisposable {
            select unit;
 
     public void Dispose() => _hosted.Dispose();
-
-    private sealed class Buttons(Control section, Seq<CommandItem<IO<Unit>>.Run> actions) : IHeaderButtonHandler {
-        public bool ButtonDetails(int index, ref Bitmap iconOut, ref string sToolTipOut) {
-            Bitmap prior = iconOut;
-            (bool shown, iconOut, sToolTipOut) = actions.At(index)
-                .Map(action => (true,
-                    Session.Run(action.Presentation.Drawn.Traverse(icon => Icons.Raster(icon, IconSlot.PanelButton, Some(section))).As()).ToOption().Flatten().IfNone(prior),
-                    action.Presentation.Text))
-                .IfNone((false, prior, sToolTipOut));
-            return shown;
-        }
-
-        public bool OnButtonClicked(int index) => Session.Run(actions.At(index).Traverse(Execute).As()).Exists(static outcome => outcome.Exists(static ran => ran));
-
-        private static IO<bool> Execute(CommandItem<IO<Unit>>.Run action)
-            => from doc in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
-               from enabled in Condition.Applies(action.Enabled, doc)
-               from run in when(enabled, action.Action).As()
-               select enabled;
-
-        public Rectangle ButtonRect(int index, Rectangle rectHeader)
-            => actions.At(index).Map(_ => Session.Run(IconSlot.PanelButton.Device(Some(section))).Match(
-                Succ: size =>
-                    (Math.Min(size.Width, rectHeader.Height), index + 1L) switch {
-                        (int side, long count) when side > 0 && count * side <= rectHeader.Width =>
-                            new Rectangle(rectHeader.Right - (int)(count * side), rectHeader.Top + (rectHeader.Height - side) / 2, side, side),
-                        _ => Rectangle.Empty,
-                    },
-                Fail: static _ => Rectangle.Empty)).IfNone(Rectangle.Empty);
-
-        public void DeleteThis() { }
-    }
 }
 
 internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSection {
@@ -121,6 +121,8 @@ internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSecti
     public override void HolderVisible(bool visible) => _hosted.Visible(visible);
 
     public override void UpdateView(uint flags) => _hosted.Reread();
+
+    // --- [CLEANUP]
 
     protected override void Dispose(bool disposing) {
         Conversions.Present(disposing, _hosted).Iter(static held => held.Dispose());

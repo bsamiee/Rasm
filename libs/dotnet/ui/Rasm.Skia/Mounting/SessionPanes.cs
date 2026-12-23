@@ -23,8 +23,6 @@ internal sealed class SessionPanes<TState>(
     Func<Edit<string>, IO<Unit>> editSearch,
     IO<Unit> unsearched) where TState : notnull {
 
-    // --- [PANES]
-
     internal static Seq<Pane<TState>> Visible(Interface<TState> declared, SessionState state, SessionView view, Snapshot<TState> snapshot)
         => declared.Panes.Filter(pane => (!state.Hidden || pane.WhileHidden) && snapshot.Targets.Head.Exists(head => pane.Shown(head, view))
             && declared.Shows(pane, snapshot, state.Layout.Tool)).Strict();

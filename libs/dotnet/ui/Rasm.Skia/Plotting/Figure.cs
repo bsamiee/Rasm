@@ -529,8 +529,6 @@ public closed partial record Figure : IInterpolated<Figure> {
         internal override Reach Reached(PhysicalAxis along) => Along.Reached(along);
     }
 
-    // --- [INDEXES]
-
     private static Option<int> ClosestDisplayed(Seq<Vector2> values, PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, Func<Vector2, bool> admitted) {
         (PointIndex points, SKPoint at) = Displayed(values, frame, local);
         return points.Closest(at, along, SKRect.Inflate(SKRect.Create(frame.Box.Location + (at - local), frame.Box.Size), 1f, 1f), index => admitted(values[index]));

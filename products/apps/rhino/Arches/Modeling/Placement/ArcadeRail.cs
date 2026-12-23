@@ -27,8 +27,6 @@ internal sealed partial class ArcadeRail {
         => Fault.Unless(curve.IsValid, RhinoReason.Invalid, curve.ObjectType).Bind(_ =>
             Conversions.Present(curve.ToJSON(new SerializationOptions())).Map(Create).ToFin(Fault.Of(RhinoReason.Unwritable, curve.ObjectType)));
 
-    // --- [ARCADE]
-
     private readonly union Shape(Arc, Line, Curve);
 
     internal static int Capacity(double pier) => 1 + (System.Array.MaxLength - 2) / (pier > 0d ? 2 : 1);

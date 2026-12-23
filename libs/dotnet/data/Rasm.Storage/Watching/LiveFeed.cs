@@ -129,6 +129,8 @@ internal sealed class LiveFeed<T> : IAsyncDisposable {
             return _snapshot.Connection is LiveState.Live && Recoverable(error);
     }
 
+    private static bool Recoverable(Error error) => !StorageReason.ContainsCancellation(error) && !StorageReason.IsPermanentError(error);
+
     private IO<Unit> Drain(WatchSubscription subscription)
         => subscription.Notices.ReduceIO(unit, (_, _) => IO.lift(() => {
             _ = _signals.Writer.TryWrite(unit);
@@ -186,6 +188,4 @@ internal sealed class LiveFeed<T> : IAsyncDisposable {
         using (_changes)
             await Task.WhenAll(_closing.CancelAsync(), _pump ?? Task.CompletedTask, drained).ConfigureAwait(false);
     }
-
-    private static bool Recoverable(Error error) => !StorageReason.ContainsCancellation(error) && !StorageReason.IsPermanentError(error);
 }

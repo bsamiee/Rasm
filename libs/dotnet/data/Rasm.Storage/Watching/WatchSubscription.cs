@@ -79,11 +79,11 @@ public sealed class WatchSink : IDisposable {
 
     public void Fail(Error error) => ignore(_buffer.Complete(error.ToException()));
 
-    public void Dispose() => _buffer.Dispose();
-
     internal Source<ChangeNotice> Notices => _buffer.Notices;
 
     private ChangeNotice Invalidated(Instant at) => new(ChannelName, "", ChangeKind.Invalidated, None, at);
+
+    public void Dispose() => _buffer.Dispose();
 }
 
 public sealed class WatchSubscription : IAsyncDisposable {

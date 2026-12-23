@@ -238,7 +238,7 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
     public Option<TimingCurve> Leave { get; init; }
     public HashMap<WidgetStyleState, WidgetStyle> States { get; init; }
 
-    // --- [COMPOSITION]
+    // --- [RESOLUTION]
 
     public static WidgetStyle Empty { get; } = new();
 

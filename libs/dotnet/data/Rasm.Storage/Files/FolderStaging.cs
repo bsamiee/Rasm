@@ -63,27 +63,6 @@ internal sealed partial class FolderInterpreter {
         internal FilePath Ledger(string relative) => FilePath.From(Path.Join(Folder.To(), FilePublication.Temporary.To(), relative)).ThrowIfFail();
     }
 
-    private Fin<StageFiles> Stage(Guid stageId, string prefix)
-        => from path in _address.Staged<FilePath>($"{prefix}/{stageId:N}")
-           from folder in FolderPath.From(path.To())
-           from manifest in Beside(path, FolderAddress.Manifest)
-           from complete in Beside(path, FolderAddress.Complete)
-           from gate in Beside(path, FolderAddress.Lock)
-           select new StageFiles(Path.GetRelativePath(_address.Root, path).Replace(Path.DirectorySeparatorChar, '/'), folder, manifest, complete, gate);
-
-    private IO<T> Held<T>(StageFiles stage, IO<T> body)
-        => iff(IO.lift(() => _stages.ContainsKey(stage.Lock)),
-            body,
-            FilePublication.OffUi(IO.lift(() => Directory.CreateDirectory(stage.Lock.Folder))).Bind(_ => stage.Acquire)
-                .Using(_ => body, static (held, result) => Released(IO.lift(held.Dispose), result))).As();
-
-    private IO<Unit> Unlocked(StageFiles stage)
-        => FilePublication.OffUi(
-            from held in IO.lift(() => _stages.Find(stage.Lock))
-            from removed in IO.lift(() => _stages.Remove(stage.Lock))
-            from disposed in held.Traverse(gate => IO.lift(gate.Dispose)).As()
-            select unit);
-
     private sealed class FolderStaging(FolderInterpreter owner) : StageBackend {
         private static readonly StoreCodec<Map<string, Precondition>> s_claims
             = StoreCodec.Json<Map<string, Precondition>>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
@@ -91,6 +70,35 @@ internal sealed partial class FolderInterpreter {
         private static readonly StoreCodec<FileReceipt> s_receipts = StoreCodec.Json<FileReceipt>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
 
         protected override StringComparer EntryComparer => StringComparer.OrdinalIgnoreCase;
+
+        // --- [LOCKS]
+
+        protected override IO<T> Gate<T>(Guid stageId, string prefix, StageGate mode, IO<T> body)
+            => from stage in IO.lift(owner.Stage(stageId, prefix))
+               from confined in IO.lift(() => Confined(stage))
+               from result in FilePublication.Answered(stage.Folder, Serialized(stage.Lock.To(), mode switch {
+                   StageGate.Acquire => iff(IO.lift(() => owner._stages.ContainsKey(stage.Lock)), body, Acquire(stage, body)).As(),
+                   StageGate.Hold => owner.Held(stage, body),
+                   StageGate.Release => owner.Held(stage, body).Ensuring(result => Released(owner.Unlocked(stage), result)),
+               }))
+               select result;
+
+        private Fin<Unit> Confined(StageFiles stage)
+            => (owner._address.Confined(stage.Folder), owner._address.Confined(stage.Manifest), owner._address.Confined(stage.Complete), owner._address.Confined(stage.Lock))
+                .Apply(static (_, _, _, _) => unit).As();
+
+        private IO<T> Acquire<T>(StageFiles stage, IO<T> body)
+            => from scope in IO.env
+               from created in FilePublication.OffUi(IO.lift(() => Directory.CreateDirectory(stage.Folder)))
+               from result in (
+                   from gate in stage.Acquire
+                   from tracked in IO.lift(() => owner._stages.AddOrUpdate(stage.Lock, gate))
+                   from value in IO.liftVAsync(() => body.RunAsync(scope))
+                       .IfFail(error => owner.Unlocked(stage).MapFail(cleanup => error + cleanup).Bind(_ => IO.fail<T>(error)))
+                   select value).Uninterrupted
+               select result;
+
+        // --- [MANIFESTS]
 
         protected override Fin<Seq<StageEntry>> Validate(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries)
             => from stage in owner.Stage(stageId, prefix)
@@ -117,31 +125,6 @@ internal sealed partial class FolderInterpreter {
                from allowed in ValidateCondition(pointer.Condition)
                from distinct in NoAncestorCollision(entries.Map(static entry => entry.DestinationKey).Add(pointer.Key), EntryComparer)
                select unit;
-
-        protected override IO<T> Gate<T>(Guid stageId, string prefix, StageGate mode, IO<T> body)
-            => from stage in IO.lift(owner.Stage(stageId, prefix))
-               from confined in IO.lift(() => Confined(stage))
-               from result in FilePublication.Answered(stage.Folder, Serialized(stage.Lock.To(), mode switch {
-                   StageGate.Acquire => iff(IO.lift(() => owner._stages.ContainsKey(stage.Lock)), body, Acquire(stage, body)).As(),
-                   StageGate.Hold => owner.Held(stage, body),
-                   StageGate.Release => owner.Held(stage, body).Ensuring(result => Released(owner.Unlocked(stage), result)),
-               }))
-               select result;
-
-        private Fin<Unit> Confined(StageFiles stage)
-            => (owner._address.Confined(stage.Folder), owner._address.Confined(stage.Manifest), owner._address.Confined(stage.Complete), owner._address.Confined(stage.Lock))
-                .Apply(static (_, _, _, _) => unit).As();
-
-        private IO<T> Acquire<T>(StageFiles stage, IO<T> body)
-            => from scope in IO.env
-               from created in FilePublication.OffUi(IO.lift(() => Directory.CreateDirectory(stage.Folder)))
-               from result in (
-                   from gate in stage.Acquire
-                   from tracked in IO.lift(() => owner._stages.AddOrUpdate(stage.Lock, gate))
-                   from value in IO.liftVAsync(() => body.RunAsync(scope))
-                       .IfFail(error => owner.Unlocked(stage).MapFail(cleanup => error + cleanup).Bind(_ => IO.fail<T>(error)))
-                   select value).Uninterrupted
-               select result;
 
         protected override IO<Option<StageRecord>> Read(Guid stageId, string prefix)
             => from stage in IO.lift(owner.Stage(stageId, prefix))
@@ -203,8 +186,6 @@ internal sealed partial class FolderInterpreter {
                    Some: held => new Precondition.Matching(held.Revision),
                    None: static () => new Precondition.Absent()));
 
-        // --- [SEALS]
-
         protected override IO<Seq<FileReceipt>> SealEntries(Guid stageId, string prefix, Seq<StageEntry> entries, DigestKind digest)
             => from stage in IO.lift(owner.Stage(stageId, prefix))
                from staged in IO.lift(entries.Traverse(entry => stage.PathOf(entry).Map(path => (Entry: entry, Path: path))).As())
@@ -231,6 +212,8 @@ internal sealed partial class FolderInterpreter {
             select new FileReceipt(entry.DestinationKey, hashed.ByteCount, hashed.Digest, identity, Revision.Next(stamp)) {
                 Headers = metadata.Bind(static matched => matched.Map(static held => held.Headers)),
             }).Bracket();
+
+        // --- [PUBLICATION]
 
         private IO<(Seq<FileReceipt> Receipts, Option<Revision> PointerRevision)> Publish(StageFiles stage, StageManifest manifest, StageState.Committed decision)
             => from conditions in FilePublication.Read(stage.Ledger("conditions"), s_claims).Map(static found => found.IfNone(default(Map<string, Precondition>)))
@@ -295,7 +278,7 @@ internal sealed partial class FolderInterpreter {
                     select verified).Bracket())
                 | @catch(FilePublication.Missing, static _ => IO.pure(value: false));
 
-        // --- [RECOVERY]
+        // --- [CLEANUP]
 
         protected override IO<Unit> Cleanup(Guid stageId, string prefix)
             => from stage in IO.lift(owner.Stage(stageId, prefix))
@@ -332,4 +315,25 @@ internal sealed partial class FolderInterpreter {
 
         private static bool Stale(StageFiles stage, Option<Instant> cutoff) => cutoff.ForAll(limit => stage.Modified <= limit);
     }
+
+    private Fin<StageFiles> Stage(Guid stageId, string prefix)
+        => from path in _address.Staged<FilePath>($"{prefix}/{stageId:N}")
+           from folder in FolderPath.From(path.To())
+           from manifest in Beside(path, FolderAddress.Manifest)
+           from complete in Beside(path, FolderAddress.Complete)
+           from gate in Beside(path, FolderAddress.Lock)
+           select new StageFiles(Path.GetRelativePath(_address.Root, path).Replace(Path.DirectorySeparatorChar, '/'), folder, manifest, complete, gate);
+
+    private IO<T> Held<T>(StageFiles stage, IO<T> body)
+        => iff(IO.lift(() => _stages.ContainsKey(stage.Lock)),
+            body,
+            FilePublication.OffUi(IO.lift(() => Directory.CreateDirectory(stage.Lock.Folder))).Bind(_ => stage.Acquire)
+                .Using(_ => body, static (held, result) => Released(IO.lift(held.Dispose), result))).As();
+
+    private IO<Unit> Unlocked(StageFiles stage)
+        => FilePublication.OffUi(
+            from held in IO.lift(() => _stages.Find(stage.Lock))
+            from removed in IO.lift(() => _stages.Remove(stage.Lock))
+            from disposed in held.Traverse(gate => IO.lift(gate.Dispose)).As()
+            select unit);
 }

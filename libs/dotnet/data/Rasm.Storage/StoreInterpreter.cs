@@ -131,6 +131,8 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     protected internal virtual Fin<Execution<long>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope) where TRow : class => Refused();
 
+    // --- [MAINTENANCE]
+
     protected internal virtual Fin<Execution<Seq<SchemaStep>>> Reconcile(SchemaMode mode) => Refused();
 
     protected internal virtual Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention) => Refused();

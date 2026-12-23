@@ -361,6 +361,13 @@ public static class OpenToolbars {
 }
 
 internal static class ToolbarCallbacks {
+    private sealed record Listed(Guid Id, string English, string Local) {
+        public bool Names(string name) => StringComparer.OrdinalIgnoreCase.Equals(English, name) || StringComparer.OrdinalIgnoreCase.Equals(Local, name);
+
+        public bool Ends(string name)
+            => Seq(English, Local).Exists(text => StringComparer.OrdinalIgnoreCase.Equals(text[(text.LastIndexOf('.') + 1)..], name)) || Names(name);
+    }
+
     private static readonly NamedCallback s_activeTab = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.AtiveContainerItem");
     private static readonly NamedCallback s_selectTab = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.SetAtiveContainerItem");
     private static readonly NamedCallback s_layoutItems = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.GetWindowLayoutMenuItems");
@@ -371,13 +378,6 @@ internal static class ToolbarCallbacks {
     private static readonly NamedCallback s_deleteLayout = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.DeleteWindowLayout");
     private static readonly NamedCallback s_listed = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.CNamedCallbacks::GetToolBarOrContainerList");
     private static readonly NamedCallback s_popUp = new("Rhino.UI.Internal.NamedCallbacks.PopUpToolBar");
-
-    private sealed record Listed(Guid Id, string English, string Local) {
-        public bool Names(string name) => StringComparer.OrdinalIgnoreCase.Equals(English, name) || StringComparer.OrdinalIgnoreCase.Equals(Local, name);
-
-        public bool Ends(string name)
-            => Seq(English, Local).Exists(text => StringComparer.OrdinalIgnoreCase.Equals(text[(text.LastIndexOf('.') + 1)..], name)) || Names(name);
-    }
 
     internal static IO<Guid> ActiveTab(Guid dockBar, Option<RhinoDoc> doc)
         => s_activeTab.Call(Docked(dockBar, doc, static _ => { }),

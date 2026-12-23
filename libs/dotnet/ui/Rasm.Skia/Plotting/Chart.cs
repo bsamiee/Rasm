@@ -69,8 +69,6 @@ public sealed record ColorAxis(Axis Axis, ColorRamp Ramp) {
 public closed record Legend : View.Component {
     internal static Option<Legend> Of(Option<ColorAxis> color, Option<Swatches> swatches) => color.Map(static axis => (Legend)new Ramp(axis)) | swatches.Map(static held => (Legend)held);
 
-    // --- [CASES]
-
     public sealed record Swatches(Seq<Series> Series) : Legend {
         private static readonly Figure s_line = new Figure.Path([new Vector2(0f, 0.5f), new Vector2(1f, 0.5f)]);
         private static readonly Figure s_area = new Figure.Region();

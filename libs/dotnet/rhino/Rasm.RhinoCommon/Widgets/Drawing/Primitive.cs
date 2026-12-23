@@ -285,13 +285,6 @@ public closed record Primitive {
     }
 
     public closed record Inset(ScalarPoint Center, Scalar Zoom, Scalar Radius) : Primitive {
-        public Option<ScalarPoint> Anchor { get; init; }
-        public Seq<LabelPlace> Places { get; init; }
-
-        public Option<SKFilterMode> Filter { get; init; }
-
-        public Option<Curve> Clip { get; init; }
-
         public sealed record Model(ScalarPoint Center, Scalar Zoom, Scalar Radius) : Inset(Center, Zoom, Radius) {
             private static readonly InsetCamera s_live = new InsetCamera.Live();
 
@@ -311,6 +304,13 @@ public closed record Primitive {
         public sealed record Texture(ScalarPoint Center, Scalar Zoom, Scalar Radius, IMTLTexture Surface, UnitPoint Sample) : Inset(Center, Zoom, Radius) {
             public AlphaConvention Alpha { get; init; } = AlphaConvention.Straight;
         }
+
+        public Option<ScalarPoint> Anchor { get; init; }
+        public Seq<LabelPlace> Places { get; init; }
+
+        public Option<SKFilterMode> Filter { get; init; }
+
+        public Option<Curve> Clip { get; init; }
     }
 
     public sealed record Painting(Rasm.Skia.View View, ScalarPoint At, Scalar Width) : Primitive {

@@ -98,6 +98,55 @@ internal sealed partial class ViewportArea : IDisposable {
                 None: () => new ToneField.Uniform(shades.Darkest, shades.Lightest));
     }
 
+    private static unsafe Option<float> AxesSide
+        => Native.Value<rhino_world_axes_icon>(nameof(AxesSide), static icon => HostNative.rhino_world_axes_icon_read(icon)).ToOption()
+            .Map(static icon => 2f * icon.axis_length + 4f * icon.label_radius);
+
+    private static Seq<SKRect> Occupied(Held held, StageRegion region, Option<float> axes)
+        => held.Views.Find(region.Key).ToSeq().Bind(seat => OperatingSystem.IsMacOS() switch {
+            true => seat.Content.Bind(Viewports.Viewed).ToSeq().Bind(view => Subviews(view, region.Frame)),
+            false => [],
+        }
+            + axes.Filter(_ => seat.View.ActiveViewport.WorldAxesVisible).Map(side => LowerLeft(seat.View, region, side)).ToSeq());
+
+    private static SKRect LowerLeft(RhinoView view, StageRegion region, float side) {
+        int bottom = view.ClientRectangle.Height;
+        SKPoint near = At(view, region, new Point2d(0d, bottom - side));
+        SKPoint far = At(view, region, new Point2d(side, bottom));
+        return new SKRect(near.X, near.Y, far.X, far.Y);
+    }
+
+    [SupportedOSPlatform("macos")]
+    private static Seq<SKRect> Subviews(NSView view, SKRect frame)
+        => toSeq(view.Subviews).Filter(static subview => !subview.Hidden)
+            .Map(subview => view.ConvertRectFromView(subview.Bounds, subview))
+            .Map(rect => SKRect.Create(
+                frame.Left + (float)rect.X,
+                frame.Top + (float)(view.IsFlipped switch {
+                    true => rect.Y,
+                    false => view.Bounds.Height - rect.Bottom,
+                }),
+                (float)rect.Width,
+                (float)rect.Height));
+
+    private static (float Darkest, float Lightest) Shades(RhinoView view) {
+        using DisplayModeDescription? display = view.ActiveViewport.DisplayMode;
+        Seq<System.Drawing.Color> colors = Optional(display).Map(static held => {
+            DisplayPipelineAttributes mode = held.DisplayAttributes;
+            mode.GetFill(out System.Drawing.Color topLeft, out System.Drawing.Color bottomLeft, out System.Drawing.Color topRight, out System.Drawing.Color bottomRight);
+            Seq<System.Drawing.Color> fill = mode.FillMode switch {
+                DisplayPipelineAttributes.FrameBufferFillMode.SolidColor => [topLeft],
+                DisplayPipelineAttributes.FrameBufferFillMode.Gradient2Color => [topLeft, bottomLeft],
+                DisplayPipelineAttributes.FrameBufferFillMode.Gradient4Color => [topLeft, bottomLeft, topRight, bottomRight],
+                _ => [AppearanceSettings.ViewportBackgroundColor],
+            };
+            return fill.Add(mode.ObjectColor);
+        }).IfNone(static () => Seq(AppearanceSettings.ViewportBackgroundColor));
+        return colors.Distinct()
+            .Map(static color => (float)RhinoTheme.ToUnicolour(color).RelativeLuminance)
+            .Fold((Darkest: 1f, Lightest: 0f), static (range, tone) => (float.Min(range.Darkest, tone), float.Max(range.Lightest, tone)));
+    }
+
     [SupportedOSPlatform("macos")]
     private Option<(SKImage Image, SKRect Frame)> Backdrop(Key region, SKRect pane, GraphiteDevice device)
         => from seat in _held.Value.Views.Find(region)
@@ -192,6 +241,29 @@ internal sealed partial class ViewportArea : IDisposable {
            from covered in host.Cover(main, regions)
            select unit;
 
+    [SupportedOSPlatform("macos")]
+    private static IO<Unit> Covering(AppKitPaneHost host, HashMap<Key, Seat> views)
+        => host.Cover(
+            toSeq(views.Values).Filter(static seat => !seat.View.Floating).Choose(static seat => seat.Content.Bind(Viewports.Viewed))
+                .Choose(static view => Optional(view.Window)).Head,
+            toHashMap(views.AsIterable().Choose(static seat => seat.Value.Content.Bind(Viewports.Viewed).Map(content => (seat.Key, content)))));
+
+    [SupportedOSPlatform("windows")]
+    private static Window Root(Window main, RhinoView view)
+        => GetAncestor(view.Handle, GET_ANCESTOR_FLAGS.GA_ROOT) switch {
+            var root when root == main.NativeHandle => main,
+            var root => Optional(Rhino.UI.Runtime.PlatformServiceProvider.Service).Bind(service => Optional(service.GetEtoWindow(root))).IfNone(main),
+        };
+
+    [LibraryImport("user32")]
+    [SupportedOSPlatform("windows")]
+    private static partial nint GetAncestor(nint hwnd, GET_ANCESTOR_FLAGS gaFlags);
+
+    internal static RectangleF Logical(System.Drawing.Rectangle device) {
+        RectangleF screened = new(device.X, device.Y, device.Width, device.Height);
+        return screened / Screen.FromRectangle(screened).LogicalPixelSize;
+    }
+
     private IO<Unit> Windowed(Seq<Window> owners) {
         Seq<Window> windows = toSeq(owners.DistinctBy(static owner => owner.NativeHandle)).Strict();
         return _windows.Value.Exists(current => current.Value == windows) ? unitIO
@@ -228,78 +300,4 @@ internal sealed partial class ViewportArea : IDisposable {
 
     private HostEvent<RhinoView> Viewed(Action<EventHandler<ViewEventArgs>> add, Action<EventHandler<ViewEventArgs>> remove)
         => HostEvent.Of(add, remove).Choose(args => Optional(args.View).Filter(view => view.Document?.RuntimeSerialNumber == _doc.RuntimeSerialNumber));
-
-    // --- [READS]
-
-    private static unsafe Option<float> AxesSide
-        => Native.Value<rhino_world_axes_icon>(nameof(AxesSide), static icon => HostNative.rhino_world_axes_icon_read(icon)).ToOption()
-            .Map(static icon => 2f * icon.axis_length + 4f * icon.label_radius);
-
-    [SupportedOSPlatform("macos")]
-    private static IO<Unit> Covering(AppKitPaneHost host, HashMap<Key, Seat> views)
-        => host.Cover(
-            toSeq(views.Values).Filter(static seat => !seat.View.Floating).Choose(static seat => seat.Content.Bind(Viewports.Viewed))
-                .Choose(static view => Optional(view.Window)).Head,
-            toHashMap(views.AsIterable().Choose(static seat => seat.Value.Content.Bind(Viewports.Viewed).Map(content => (seat.Key, content)))));
-
-    [SupportedOSPlatform("windows")]
-    private static Window Root(Window main, RhinoView view)
-        => GetAncestor(view.Handle, GET_ANCESTOR_FLAGS.GA_ROOT) switch {
-            var root when root == main.NativeHandle => main,
-            var root => Optional(Rhino.UI.Runtime.PlatformServiceProvider.Service).Bind(service => Optional(service.GetEtoWindow(root))).IfNone(main),
-        };
-
-    [LibraryImport("user32")]
-    [SupportedOSPlatform("windows")]
-    private static partial nint GetAncestor(nint hwnd, GET_ANCESTOR_FLAGS gaFlags);
-
-    private static Seq<SKRect> Occupied(Held held, StageRegion region, Option<float> axes)
-        => held.Views.Find(region.Key).ToSeq().Bind(seat => OperatingSystem.IsMacOS() switch {
-            true => seat.Content.Bind(Viewports.Viewed).ToSeq().Bind(view => Subviews(view, region.Frame)),
-            false => [],
-        }
-            + axes.Filter(_ => seat.View.ActiveViewport.WorldAxesVisible).Map(side => LowerLeft(seat.View, region, side)).ToSeq());
-
-    private static SKRect LowerLeft(RhinoView view, StageRegion region, float side) {
-        int bottom = view.ClientRectangle.Height;
-        SKPoint near = At(view, region, new Point2d(0d, bottom - side));
-        SKPoint far = At(view, region, new Point2d(side, bottom));
-        return new SKRect(near.X, near.Y, far.X, far.Y);
-    }
-
-    [SupportedOSPlatform("macos")]
-    private static Seq<SKRect> Subviews(NSView view, SKRect frame)
-        => toSeq(view.Subviews).Filter(static subview => !subview.Hidden)
-            .Map(subview => view.ConvertRectFromView(subview.Bounds, subview))
-            .Map(rect => SKRect.Create(
-                frame.Left + (float)rect.X,
-                frame.Top + (float)(view.IsFlipped switch {
-                    true => rect.Y,
-                    false => view.Bounds.Height - rect.Bottom,
-                }),
-                (float)rect.Width,
-                (float)rect.Height));
-
-    private static (float Darkest, float Lightest) Shades(RhinoView view) {
-        using DisplayModeDescription? display = view.ActiveViewport.DisplayMode;
-        Seq<System.Drawing.Color> colors = Optional(display).Map(static held => {
-            DisplayPipelineAttributes mode = held.DisplayAttributes;
-            mode.GetFill(out System.Drawing.Color topLeft, out System.Drawing.Color bottomLeft, out System.Drawing.Color topRight, out System.Drawing.Color bottomRight);
-            Seq<System.Drawing.Color> fill = mode.FillMode switch {
-                DisplayPipelineAttributes.FrameBufferFillMode.SolidColor => [topLeft],
-                DisplayPipelineAttributes.FrameBufferFillMode.Gradient2Color => [topLeft, bottomLeft],
-                DisplayPipelineAttributes.FrameBufferFillMode.Gradient4Color => [topLeft, bottomLeft, topRight, bottomRight],
-                _ => [AppearanceSettings.ViewportBackgroundColor],
-            };
-            return fill.Add(mode.ObjectColor);
-        }).IfNone(static () => Seq(AppearanceSettings.ViewportBackgroundColor));
-        return colors.Distinct()
-            .Map(static color => (float)RhinoTheme.ToUnicolour(color).RelativeLuminance)
-            .Fold((Darkest: 1f, Lightest: 0f), static (range, tone) => (float.Min(range.Darkest, tone), float.Max(range.Lightest, tone)));
-    }
-
-    internal static RectangleF Logical(System.Drawing.Rectangle device) {
-        RectangleF screened = new(device.X, device.Y, device.Width, device.Height);
-        return screened / Screen.FromRectangle(screened).LogicalPixelSize;
-    }
 }

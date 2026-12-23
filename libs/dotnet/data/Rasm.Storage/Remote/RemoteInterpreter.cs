@@ -116,6 +116,8 @@ internal sealed class RemoteInterpreter(
 
     private Fin<Execution<long>> Counted(ICommand<Reply.Count> command) => Parsed(command, count => One(count.Value));
 
+    // --- [MAINTENANCE]
+
     protected internal override Fin<Execution<Seq<SchemaStep>>> Reconcile(SchemaMode mode) => Value(new Command.Reconcile(mode));
 
     protected internal override Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention)
