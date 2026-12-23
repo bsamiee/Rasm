@@ -35,26 +35,16 @@ const resolveUnits = executor(
             const { stdout } = yield* run(['cargo', 'build', '--unit-graph', '-Zunstable-options', '--workspace', ...targets, '--all-features', '--locked'], { cwd: directory, stderr: 'inherit' });
             const { roots, units } = yield* NxWorkspace.decode(UnitGraph, 'cargo build --unit-graph')(stdout.replaceAll(pathToFileURL(root).href, ''));
             const digests = units.map((unit) => hashObject({ ...Struct.omit(unit, ['dependencies']), checksum: checksums.get(unit.pkg_id) }));
-            const graph = Reach(
-                [...units.keys()],
-                units.flatMap(({ dependencies }, source) => dependencies.map(({ index }) => [source, index] as const)),
-            );
+            const edges = units.flatMap(({ dependencies }, source) => dependencies.map(({ index }) => [source, index] as const));
+            const graph = Reach([...units.keys()], edges);
             const crates = Array.groupBy(roots, (index) => Array.headNonEmpty(String.split(Array.getUnsafe(units, index).pkg_id, '#')).slice('path+'.length));
             yield* Effect.forEach(
                 Record.toEntries(crates),
                 Effect.fnUntraced(function* ([crate, own]) {
                     const folder = resolve(root, join(outputDir, crate));
                     yield* fs.makeDirectory(folder, { recursive: true });
-                    yield* fs.writeFileString(
-                        join(folder, features),
-                        hashArray([
-                            shared,
-                            ...graph
-                                .reach(own)
-                                .map((index) => Array.getUnsafe(digests, index))
-                                .toSorted(),
-                        ]),
-                    );
+                    const compiled = graph.reach(own).map((index) => Array.getUnsafe(digests, index));
+                    yield* fs.writeFileString(join(folder, features), hashArray([shared, ...compiled.toSorted()]));
                 }),
                 { concurrency: 'unbounded', discard: true },
             );
