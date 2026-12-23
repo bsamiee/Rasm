@@ -399,6 +399,12 @@ required-environments = [
     "sys_platform == 'win32' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython'",
 ]                                                                                                               # Each needs a wheel or source distribution of every package its markers select, else `uv lock` fails
 
+# --- [METADATA]
+
+dependency-metadata = [
+    { name = "honeybee-radiance-postprocess", requires-dist = ["cupy-cuda12x; platform_system != 'Darwin'", "honeybee-radiance", "numpy"] },
+] # Releases pin `numpy==2.1.0` and `cupy-cuda12x==13.6.0`, which hold every Ladybug Tools package at the last release before those pins
+
 # --- [BUILDS]
 
 extra-build-dependencies = { pyroscope-io = ["cmake"] }                                                                                                                     # `pyroscope-io` build.rs runs cmake its sdist leaves undeclared

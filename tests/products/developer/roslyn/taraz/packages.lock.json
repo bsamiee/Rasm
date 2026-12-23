@@ -43,15 +43,15 @@
       },
       "Meziantou.Analyzer": {
         "type": "Direct",
-        "requested": "[3.0.357, )",
-        "resolved": "3.0.357",
-        "contentHash": "nzWNUgf4ajISwua79dVBrv0fFCXwHWIFGUONrKsmdysiuRrkok8UIvmmETY5ZRmRGhcdrCBBBTyj2ce34Dny9w=="
+        "requested": "[3.0.362, )",
+        "resolved": "3.0.362",
+        "contentHash": "/HeB5mHXr5oL0TjU/96jCDMh7KDNrmxJQbSSeActdpv+4wK6NfB+HPwEXPAr5fG44V/3BYm3VdjTJXYPwvyORQ=="
       },
       "Microsoft.CodeAnalysis.Analyzer.Testing": {
         "type": "Direct",
-        "requested": "[5.15.0-1.26614.118, )",
-        "resolved": "5.15.0-1.26614.118",
-        "contentHash": "Jv6q94ahWkkAFYFPt7C2u5H1Zgb+LvA6V1B0oMWiUYLWC+DfFG+/ozpswy9Dtr9iHc/qJ3OHbk1H2i13ecz6Qg==",
+        "requested": "[5.16.0-1.26622.104, )",
+        "resolved": "5.16.0-1.26622.104",
+        "contentHash": "xp3i3lnR9wsJB3clxil/dW5qjZZe0M46NcQZf61BbPRfcPqnl+vYRBLaXHMHfowJF/l4Jr/Rh5XnJ/8bnhdS3A==",
         "dependencies": {
           "DiffPlex": "1.7.2",
           "Microsoft.CodeAnalysis.Workspaces.Common": "4.12.0",
@@ -64,11 +64,11 @@
       },
       "Microsoft.CodeAnalysis.CodeFix.Testing": {
         "type": "Direct",
-        "requested": "[5.15.0-1.26614.118, )",
-        "resolved": "5.15.0-1.26614.118",
-        "contentHash": "dvfiU28lFAknqb1dx+X2a/Gf3BkLCKpXQdBPZ2fwgTaD4mOt91bQaYlanKt2EAhO3arikWtCxudKKlSPTRrxxg==",
+        "requested": "[5.16.0-1.26622.104, )",
+        "resolved": "5.16.0-1.26622.104",
+        "contentHash": "vW24/toQ6rn3qXCm2Oc2MbDrfcWrkUgqTW3NgKE+YwCGmKq+a0JPJpt4GXGV59ZnwWJy4HBP3puukcP9m2d9Dw==",
         "dependencies": {
-          "Microsoft.CodeAnalysis.Analyzer.Testing": "[5.15.0-1.26614.118]",
+          "Microsoft.CodeAnalysis.Analyzer.Testing": "[5.16.0-1.26622.104]",
           "Microsoft.CodeAnalysis.Workspaces.Common": "4.12.0"
         }
       },
@@ -93,12 +93,12 @@
       },
       "Microsoft.CodeAnalysis.CSharp.CodeFix.Testing": {
         "type": "Direct",
-        "requested": "[5.15.0-1.26614.118, )",
-        "resolved": "5.15.0-1.26614.118",
-        "contentHash": "IJoME0l4JgzW7xejY4fR14cEQWDH0Harp9JI9rZNidm3w1XChPG24jS3Y+tAhyug+1tMXHMYKtUxmpROq87EBQ==",
+        "requested": "[5.16.0-1.26622.104, )",
+        "resolved": "5.16.0-1.26622.104",
+        "contentHash": "iBBt1NhxpzSi6Q04Bmx4OP8aA/B0sdCwAymu1hlXr8cr7H2OmAT5iUgfA02Nxr+X3EelZy9jK2ABGdiKA4LRcw==",
         "dependencies": {
           "Microsoft.CodeAnalysis.CSharp.Workspaces": "4.12.0",
-          "Microsoft.CodeAnalysis.CodeFix.Testing": "[5.15.0-1.26614.118]"
+          "Microsoft.CodeAnalysis.CodeFix.Testing": "[5.16.0-1.26622.104]"
         }
       },
       "Microsoft.CodeAnalysis.Workspaces.Common": {
@@ -447,9 +447,9 @@
       },
       "Microsoft.Diagnostics.NETCore.Client": {
         "type": "CentralTransitive",
-        "requested": "[0.2.750501, )",
-        "resolved": "0.2.750501",
-        "contentHash": "XVOWyjoikpjTecPv8fYWspgNGhXtOeMX3K3wq9kXftU9U04V6IwCY4NQuVrY/BIBwmui6lF8z7pNP64cwFvUNQ==",
+        "requested": "[0.2.756701, )",
+        "resolved": "0.2.756701",
+        "contentHash": "CqdB8UBdwu/asClMCDGLlyGYV6oDF364tcbjFhYPTm9JObzInkWg+0JpOGxMwXxdbpWgQXWMLbmJWcM1lXX7yQ==",
         "dependencies": {
           "Microsoft.Extensions.Logging.Abstractions": "8.0.3"
         }

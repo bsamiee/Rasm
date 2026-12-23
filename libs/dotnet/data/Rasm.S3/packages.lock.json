@@ -4,9 +4,9 @@
     "net10.0": {
       "AWSSDK.Core": {
         "type": "Direct",
-        "requested": "[4.1.100.2, )",
-        "resolved": "4.1.100.2",
-        "contentHash": "RFr59X/zFZuhAVDdUOY3O/WKTobh0DYDGwm4XTQojYEMbXKkkdAfIWBXYC60TIRsFJp7GS1cLKErPpRwB/86SQ==",
+        "requested": "[4.1.100.3, )",
+        "resolved": "4.1.100.3",
+        "contentHash": "tt2X1DJ07KJYHZJLZX8hRBYBDubYq9rm41SZco+yZT5IeLHL3ucAT6CG24TG80nyMb/Y/G1Mti6DxgK2hgVxqg==",
         "dependencies": {
           "AWSSDK.Extensions.Numerics": "[4.1.100, 5.0.0)",
           "System.IO.Hashing": "11.0.0"
@@ -29,11 +29,11 @@
       },
       "DotNext.IO": {
         "type": "Direct",
-        "requested": "[6.18.0, )",
-        "resolved": "6.18.0",
-        "contentHash": "TWPe8c3KVyQhQ7GwioH+/LWYEJPZGVLigWwJSERrV0KYQ+wrAJrgIy7BvJhzgVQa4YpoNZTgqZDDBljPHx3Vqg==",
+        "requested": "[6.18.1, )",
+        "resolved": "6.18.1",
+        "contentHash": "yZU3dw10Gd78z2HiRswxsL5GsZ9UC3DjlIeuPzQi3NquDZ3hDVEhC5FaZm9N7oaPZ8NO5eHOPYHXgPk0yBsaaA==",
         "dependencies": {
-          "DotNext": "6.18.0"
+          "DotNext": "6.18.1"
         }
       },
       "ErrorProne.NET.CoreAnalyzers": {
@@ -50,9 +50,9 @@
       },
       "Meziantou.Analyzer": {
         "type": "Direct",
-        "requested": "[3.0.357, )",
-        "resolved": "3.0.357",
-        "contentHash": "nzWNUgf4ajISwua79dVBrv0fFCXwHWIFGUONrKsmdysiuRrkok8UIvmmETY5ZRmRGhcdrCBBBTyj2ce34Dny9w=="
+        "requested": "[3.0.362, )",
+        "resolved": "3.0.362",
+        "contentHash": "/HeB5mHXr5oL0TjU/96jCDMh7KDNrmxJQbSSeActdpv+4wK6NfB+HPwEXPAr5fG44V/3BYm3VdjTJXYPwvyORQ=="
       },
       "Microsoft.CodeAnalysis.BannedApiAnalyzers": {
         "type": "Direct",
@@ -151,9 +151,9 @@
       },
       "DotNext": {
         "type": "CentralTransitive",
-        "requested": "[6.18.0, )",
-        "resolved": "6.18.0",
-        "contentHash": "QPxA3OzQZyMRK6Vdb4ffw8k95HTN9K/lbC/mcKw1gxHf1qRyJTdfEK9N7nG4AS9HSY5v4UzW/Iw2tjl6vJWQxQ==",
+        "requested": "[6.18.1, )",
+        "resolved": "6.18.1",
+        "contentHash": "bB8kfRKBXtoIISSD6mp+Dq7vNGm2sLOtBLET5qfv9fpxAjv6seh9lDde0/7Gw68iU/OXHpYFWG5iDwMEFq3nRw==",
         "dependencies": {
           "System.IO.Hashing": "10.0.16"
         }
@@ -345,9 +345,9 @@
     "net11.0": {
       "AWSSDK.Core": {
         "type": "Direct",
-        "requested": "[4.1.100.2, )",
-        "resolved": "4.1.100.2",
-        "contentHash": "RFr59X/zFZuhAVDdUOY3O/WKTobh0DYDGwm4XTQojYEMbXKkkdAfIWBXYC60TIRsFJp7GS1cLKErPpRwB/86SQ==",
+        "requested": "[4.1.100.3, )",
+        "resolved": "4.1.100.3",
+        "contentHash": "tt2X1DJ07KJYHZJLZX8hRBYBDubYq9rm41SZco+yZT5IeLHL3ucAT6CG24TG80nyMb/Y/G1Mti6DxgK2hgVxqg==",
         "dependencies": {
           "AWSSDK.Extensions.Numerics": "[4.1.100, 5.0.0)",
           "System.IO.Hashing": "11.0.0"
@@ -370,11 +370,11 @@
       },
       "DotNext.IO": {
         "type": "Direct",
-        "requested": "[6.18.0, )",
-        "resolved": "6.18.0",
-        "contentHash": "TWPe8c3KVyQhQ7GwioH+/LWYEJPZGVLigWwJSERrV0KYQ+wrAJrgIy7BvJhzgVQa4YpoNZTgqZDDBljPHx3Vqg==",
+        "requested": "[6.18.1, )",
+        "resolved": "6.18.1",
+        "contentHash": "yZU3dw10Gd78z2HiRswxsL5GsZ9UC3DjlIeuPzQi3NquDZ3hDVEhC5FaZm9N7oaPZ8NO5eHOPYHXgPk0yBsaaA==",
         "dependencies": {
-          "DotNext": "6.18.0"
+          "DotNext": "6.18.1"
         }
       },
       "ErrorProne.NET.CoreAnalyzers": {
@@ -391,9 +391,9 @@
       },
       "Meziantou.Analyzer": {
         "type": "Direct",
-        "requested": "[3.0.357, )",
-        "resolved": "3.0.357",
-        "contentHash": "nzWNUgf4ajISwua79dVBrv0fFCXwHWIFGUONrKsmdysiuRrkok8UIvmmETY5ZRmRGhcdrCBBBTyj2ce34Dny9w=="
+        "requested": "[3.0.362, )",
+        "resolved": "3.0.362",
+        "contentHash": "/HeB5mHXr5oL0TjU/96jCDMh7KDNrmxJQbSSeActdpv+4wK6NfB+HPwEXPAr5fG44V/3BYm3VdjTJXYPwvyORQ=="
       },
       "Microsoft.CodeAnalysis.BannedApiAnalyzers": {
         "type": "Direct",
@@ -491,9 +491,9 @@
       },
       "DotNext": {
         "type": "CentralTransitive",
-        "requested": "[6.18.0, )",
-        "resolved": "6.18.0",
-        "contentHash": "QPxA3OzQZyMRK6Vdb4ffw8k95HTN9K/lbC/mcKw1gxHf1qRyJTdfEK9N7nG4AS9HSY5v4UzW/Iw2tjl6vJWQxQ==",
+        "requested": "[6.18.1, )",
+        "resolved": "6.18.1",
+        "contentHash": "bB8kfRKBXtoIISSD6mp+Dq7vNGm2sLOtBLET5qfv9fpxAjv6seh9lDde0/7Gw68iU/OXHpYFWG5iDwMEFq3nRw==",
         "dependencies": {
           "System.IO.Hashing": "10.0.16"
         }

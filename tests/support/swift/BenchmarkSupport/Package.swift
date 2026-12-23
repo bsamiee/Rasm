@@ -14,4 +14,4 @@ let package = Package(
         .enableUpcomingFeature("InternalImportsByDefault"), .enableUpcomingFeature("MemberImportVisibility"), .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
         .enableExperimentalFeature("Lifetimes"), .enableExperimentalFeature("LiteralExpressions"), .strictMemorySafety(), .treatAllWarnings(as: .error), .treatWarning("ExplicitSendable", as: .error),
         .treatWarning("NoUseUnstructuredThrowingTask", as: .error), .treatWarning("StrictLanguageFeatures", as: .error), .treatWarning("UntypedThrows", as: .error)
-    ], products: [.library(name: support.name, targets: [support.name])], dependencies: [.package(url: "https://github.com/ordo-one/benchmark", from: "1.44.0", traits: [])], targets: [support])
+    ], products: [.library(name: support.name, targets: [support.name])], dependencies: [.package(url: "https://github.com/ordo-one/benchmark", from: "1.44.1", traits: [])], targets: [support])

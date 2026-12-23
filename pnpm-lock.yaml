@@ -1976,6 +1976,9 @@ importers:
       jsonc-parser:
         specifier: 'catalog:'
         version: 4.0.0-next.2
+      npm-run-path:
+        specifier: 'catalog:'
+        version: 6.0.0
       which:
         specifier: 'catalog:'
         version: 7.0.0

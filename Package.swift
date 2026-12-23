@@ -29,8 +29,8 @@ let catalog: [(dependency: Package.Dependency, products: [String])] = [
     // --- [LANGUAGE]
 
     (.package(url: "https://github.com/apple/swift-algorithms", from: "1.2.1"), ["Algorithms"]), (.package(url: "https://github.com/apple/swift-async-algorithms", from: "1.1.7"), ["AsyncAlgorithms"]),
-    (.package(url: "https://github.com/pointfreeco/swift-case-paths", revision: "62b28ae0c444549f8a9ea398fbe3d809937737e8"), ["CasePaths", "CasePathsCore"]),
-    (.package(url: "https://github.com/apple/swift-collections", from: "1.7.7"), ["DequeModule", "HashTreeCollections", "HeapModule", "OrderedCollections", "_RopeModule"]),
+    (.package(url: "https://github.com/pointfreeco/swift-case-paths", from: "1.11.1"), ["CasePaths", "CasePathsCore"]),
+    (.package(url: "https://github.com/apple/swift-collections", from: "1.7.8"), ["DequeModule", "HashTreeCollections", "HeapModule", "OrderedCollections", "_RopeModule"]),
     (.package(url: "https://github.com/pointfreeco/swift-concurrency-extras", from: "1.4.3"), ["ConcurrencyExtras"]),
     (.package(url: "https://github.com/pointfreeco/swift-identified-collections", from: "1.1.1"), ["IdentifiedCollections"]),
     (
@@ -58,7 +58,7 @@ let catalog: [(dependency: Package.Dependency, products: [String])] = [
 
     // --- [TESTING]
 
-    (.package(url: "https://github.com/pointfreeco/swift-clocks", from: "1.1.1"), ["Clocks"]), (.package(url: "https://github.com/pointfreeco/swift-custom-dump", from: "1.7.3"), ["CustomDump"]),
+    (.package(url: "https://github.com/pointfreeco/swift-clocks", from: "1.1.2"), ["Clocks"]), (.package(url: "https://github.com/pointfreeco/swift-custom-dump", from: "1.7.3"), ["CustomDump"]),
     (.package(url: "https://github.com/pointfreeco/swift-issue-reporting", from: "2.1.2"), ["IssueReportingTestSupport"]),
     (.package(url: "https://github.com/x-sheep/swift-property-based", from: "2.1.0"), ["PropertyBased"])
 ]

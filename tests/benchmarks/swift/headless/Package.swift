@@ -25,7 +25,7 @@ let package = Package(
     ], traits: [.trait(name: "AllocationCounting")],
     dependencies: [
         .package(path: workspace.path(percentEncoded: false)), .package(path: "../../../support/swift/BenchmarkSupport"),
-        .package(url: "https://github.com/ordo-one/benchmark", from: "1.44.0", traits: [.trait(name: "MallocInterposer", condition: .when(traits: ["AllocationCounting"]))]),
+        .package(url: "https://github.com/ordo-one/benchmark", from: "1.44.1", traits: [.trait(name: "MallocInterposer", condition: .when(traits: ["AllocationCounting"]))]),
         .package(url: "https://github.com/pointfreeco/swift-tagged", from: "0.10.0")
     ],
     targets: suites.map { suite, packages in

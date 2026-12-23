@@ -16,9 +16,9 @@
       },
       "Meziantou.Analyzer": {
         "type": "Direct",
-        "requested": "[3.0.357, )",
-        "resolved": "3.0.357",
-        "contentHash": "nzWNUgf4ajISwua79dVBrv0fFCXwHWIFGUONrKsmdysiuRrkok8UIvmmETY5ZRmRGhcdrCBBBTyj2ce34Dny9w=="
+        "requested": "[3.0.362, )",
+        "resolved": "3.0.362",
+        "contentHash": "/HeB5mHXr5oL0TjU/96jCDMh7KDNrmxJQbSSeActdpv+4wK6NfB+HPwEXPAr5fG44V/3BYm3VdjTJXYPwvyORQ=="
       },
       "Microsoft.CodeAnalysis.BannedApiAnalyzers": {
         "type": "Direct",
@@ -141,7 +141,7 @@
       },
       "OpenTelemetry": {
         "type": "Direct",
-        "requested": "[1.20.1, 1.21.0)",
+        "requested": "[1.20.1, 1.21.0-0)",
         "resolved": "1.20.1",
         "contentHash": "+XDw3fYbiv1a40aFnDJSQleeuUJciXuhoIA19XmcGhT47Hy/xZRqk8NCjHUDKrg72Ixjthicecp8ygBDNeH/Jw==",
         "dependencies": {
@@ -153,13 +153,13 @@
       },
       "OpenTelemetry.Api": {
         "type": "Direct",
-        "requested": "[1.20.1, 1.21.0)",
+        "requested": "[1.20.1, 1.21.0-0)",
         "resolved": "1.20.1",
         "contentHash": "QO9hlwadOdJGR4vDpJyDnl9B62v7epIBSTIHUA4C+bCtrRaB4TWmYSnu3QVOIe7caH8dt7NaHRei6zebESJJyw=="
       },
       "OpenTelemetry.Api.ProviderBuilderExtensions": {
         "type": "Direct",
-        "requested": "[1.20.1, 1.21.0)",
+        "requested": "[1.20.1, 1.21.0-0)",
         "resolved": "1.20.1",
         "contentHash": "eDzDY/jTBqRytkYECmVKF7ZP5sKmCIqv1SSnA5BSWltIIvc3931TOMRyCW1qCGNIgmtldtJhISnsmFNxOCfauQ==",
         "dependencies": {
@@ -169,7 +169,7 @@
       },
       "OpenTelemetry.Exporter.OpenTelemetryProtocol": {
         "type": "Direct",
-        "requested": "[1.20.1, 1.21.0)",
+        "requested": "[1.20.1, 1.21.0-0)",
         "resolved": "1.20.1",
         "contentHash": "IlO8F0Y01ki0N5hJaeFJ5j3MVYJdbyNpDF9g7goU8wA3o8r/+ir9WJNnmte7QlUzM3iSV/aIuev1fqwF1CZOqg==",
         "dependencies": {
@@ -178,7 +178,7 @@
       },
       "OpenTelemetry.Resources.Process": {
         "type": "Direct",
-        "requested": "[1.20.1-rc.1, 1.21.0)",
+        "requested": "[1.20.1-rc.1, 1.21.0-0)",
         "resolved": "1.20.1-rc.1",
         "contentHash": "JZ8jzXrwa001FEKFovRs9V2/97sXbd00/FuenoJBFbPyATj8RluUSAKb7OsZ2JummF1hLL09blZj8ebG4N78Wg==",
         "dependencies": {

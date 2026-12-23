@@ -1,6 +1,6 @@
 {
   "name": "benchmark",
-  "version-date": "2026-12-14",
+  "version-date": "2026-12-22",
   "description": "A library to benchmark code snippets, similar to unit tests.",
   "homepage": "https://github.com/google/benchmark",
   "license": "Apache-2.0",
