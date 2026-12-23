@@ -355,7 +355,6 @@ const executors = ({ executor, options }: { readonly executor?: unknown; readonl
     ...(Predicate.hasProperty(options, 'commands') && Array.isArray(options.commands) ? options.commands.filter(Predicate.isObject).flatMap(executors) : []),
 ];
 
-// Everything an executor (`package:name`) or a module a launch policy names (`package/module`) loads
 const implementation = ({ workspaceRoot, specifier, isProject }: { readonly workspaceRoot: string; readonly specifier: string; readonly isProject: (root: string) => boolean }): { readonly folders: readonly string[]; readonly files: readonly string[]; readonly packages: readonly string[] } => {
     const [provider, name] = specifier.includes(':') ? parseExecutor(specifier) : [specifier, undefined];
     const manifest = UndefinedOr.map(NxWorkspace.findManifest(provider, join(workspaceRoot, 'package.json')), realpathMemo);
@@ -470,7 +469,7 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
             return {
                 verb: 'pack',
                 release: true,
-                target: { executor: `${NxWorkspace.library.name}:package`, cache: true, dependsOn: [...a.dependsOn], inputs: [inp, `^${inp}`, { dependentTasksOutputFiles: '**/*' }], outputs: [NxWorkspace.fileset(posix.join(folder, a.name))], options: { outputPath: folder, name: a.name }, metadata: a.metadata },
+                target: { executor: `${NxWorkspace.library.name}:package`, cache: true, dependsOn: [...a.dependsOn], inputs: [inp, { dependentTasksOutputFiles: '**/*' }], outputs: [NxWorkspace.fileset(posix.join(folder, a.name))], options: { outputPath: folder, name: a.name }, metadata: a.metadata },
             };
         },
         install: ({ dependsOn, ...row }: { readonly dependsOn: readonly string[]; readonly options?: object; readonly metadata: NonNullable<TargetConfiguration['metadata']> }): TargetRow => ({
@@ -718,12 +717,10 @@ const Plugin = Object.assign(
                             Struct.get('joined'),
                         ),
                         (members, joined): TargetConfiguration => {
-                            // A row on the joined name itself adds prerequisites, whose inputs select the join as well
                             const required = (finalized[joined]?.dependsOn ?? []).filter(Predicate.isString);
                             const held = [...members.map(Struct.get('name')), ...required].flatMap((name) => Option.toArray(Record.get(finalized, name)));
                             const selectable = Record.fromIterableWith(Array.dedupe(held.flatMap(({ configurations = {} }) => Record.keys(configurations))), (configuration) => [configuration, {}] as const);
                             const technologies = Array.dedupe(held.flatMap((target) => target.metadata?.technologies ?? []));
-                            // Exclusions stay with the row stating them, as one here would drop a file another row reads
                             const { selfInputs, depsInputs, projectInputs, depsFilesets, depsOutputs } = splitInputsIntoSelfAndDependencies(
                                 held.flatMap(({ inputs = ['default', '^default'] }) => inputs),
                                 { default: ['{projectRoot}/**/*'], ...getNamedInputs(join(workspaceRoot, root), context), ...project.namedInputs },

@@ -6,6 +6,7 @@ import { hashArray } from '@nx/devkit';
 import { hashFile, hashObject } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { Reach } from '@rasm/nx/reach';
+import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Cause, Data, Effect, FileSystem, Function, identity, Match, Option, Order, type PlatformError, Predicate, Record, Result, Schema, SchemaTransformation, String, Struct } from 'effect';
@@ -214,7 +215,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 cwd,
                 Option.getOrElse(cliBuildDir, () => configuration.binaryDir(preset)),
             );
-            yield* NxWorkspace.hold(join(binaryDir, '.cmake', CLIENT, 'build.lock'));
+            yield* Runtime.hold(join(binaryDir, '.cmake', CLIENT, 'build.lock'));
             yield* Effect.forEach(VCPKG_CACHES.flatMap((name) => Array.fromNullishOr(configuration.environmentValue(preset, name))).filter(String.isNonEmpty), (directory) => fs.makeDirectory(resolve(cwd, directory), { recursive: true }), { ...UNBOUNDED, discard: true });
             const stampOf = ({ graphInputs }: Effect.Success<ReturnType<typeof loadReply>>) => hashArray([configuration.basis(preset), ...graphInputs.flatMap((at) => [at, hashFile(resolve(workspaceRoot, at)) ?? ''])]);
             const current = yield* Effect.all([NxWorkspace.decodeFile(RecordFile, record), this.reply(binaryDir)]).pipe(

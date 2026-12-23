@@ -1,4 +1,3 @@
-
 import { dirname, join, relative, resolve } from 'node:path';
 import { normalizePath } from '@nx/devkit';
 import { hashFile } from '@nx/devkit/internal';
@@ -68,7 +67,7 @@ const build = executor(
                     return yield* Effect.as(write(next), next);
                 }),
             );
-            const current = new Set((yield* Fiber.join(listed)).flat().map((file) => NxWorkspace.relativize(root, file)));
+            const current = new Set((yield* Fiber.join(listed)).flat().map((file) => normalizePath(relative(root, file))));
             const retired = Record.values(compiled).flatMap((files) => Record.toEntries(files).filter(([path]) => !current.has(path)));
             yield* Array.match(retired, {
                 onEmpty: () => Effect.void,

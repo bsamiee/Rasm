@@ -5,7 +5,7 @@ import { getSystemErrorMessage, getSystemErrorName } from 'node:util';
 import { FileLock } from '@nx/devkit/internal';
 import { systemError } from '@rasm/process/posix/errno';
 import { Array, Effect, Exit, FileSystem, Option, Path, PathFilter, PlatformError, Predicate, Ref, UndefinedOr } from 'effect';
-import { NxWorkspace } from '#/workspace';
+import { Runtime } from '#/runtime';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -84,7 +84,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         targets,
         Effect.fnUntraced(function* ({ from, to, directory, destination }) {
             const retain = yield* Ref.make(false);
-            const temporary = yield* Effect.acquireRelease(fs.makeTempDirectory({ directory, prefix: STAGING }).pipe(Effect.tap((folder) => (operations === undefined ? Effect.void : NxWorkspace.hold(join(folder, LOCK))))), (folder) =>
+            const temporary = yield* Effect.acquireRelease(fs.makeTempDirectory({ directory, prefix: STAGING }).pipe(Effect.tap((folder) => (operations === undefined ? Effect.void : Runtime.hold(join(folder, LOCK))))), (folder) =>
                 retain.pipe(
                     Ref.get,
                     Effect.flatMap((kept) => (kept ? fs.remove(join(folder, '.gitignore')) : Effect.andThen(own(folder), fs.remove(folder, { recursive: true, force: true })))),
@@ -143,7 +143,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         { concurrency: 'unbounded' },
     );
     const directories = Array.dedupe(targets.map(({ directory }) => directory)).toSorted();
-    yield* Effect.forEach(directories, (directory) => NxWorkspace.hold(join(tmpdir(), `nx-install-${hash('sha256', directory)}.lock`)), { discard: true });
+    yield* Effect.forEach(directories, (directory) => Runtime.hold(join(tmpdir(), `nx-install-${hash('sha256', directory)}.lock`)), { discard: true });
     yield* Effect.all(commits, { discard: true });
     const staged = yield* Effect.forEach(operations === undefined ? [] : directories, (directory) =>
         Effect.map(

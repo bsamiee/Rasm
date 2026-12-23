@@ -56,7 +56,6 @@ const plugin = Plugin({
                                     verb: 'build',
                                     target: {
                                         executor: context.nxExecutor('run'),
-                                        weight: context.cores,
                                         options: { cwd: root, commands: [['vite', 'build', '--configLoader', 'native', ...outDirArgs, ...(outDir === undefined ? [] : ['--emptyOutDir'])]] },
                                         dependsOn: [...loaded.dependsOn, ...reads.dependsOn, `^${build}`],
                                         cache: true,
