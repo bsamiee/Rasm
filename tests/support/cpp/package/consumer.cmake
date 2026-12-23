@@ -3,7 +3,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/../../../../.config/cmake/package.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/inventory.cmake")
 enable_testing()
 
-# --- [ASSERTIONS] -----------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 function(require_relocated_path prefix path kind subject)
     if(NOT IS_ABSOLUTE "${path}" OR NOT IS_READABLE "${path}" OR (kind STREQUAL "directory" AND NOT IS_DIRECTORY "${path}") OR (kind STREQUAL "file" AND IS_DIRECTORY "${path}"))
@@ -51,10 +51,15 @@ function(test_consumer package)
     if(consumer_UNPARSED_ARGUMENTS OR consumer_KEYWORDS_MISSING_VALUES OR NOT consumer_SYMBOLS)
         message(FATAL_ERROR "Use test_consumer(package SYMBOLS prefix [HOST_DEPENDENCIES install_names...])")
     endif()
+
+    # --- [HOST_DEPENDENCIES]
+
     set(host_dependencies "")
     if(DEFINED consumer_HOST_DEPENDENCIES)
         set(host_dependencies "${consumer_HOST_DEPENDENCIES}")
     endif()
+
+    # --- [IMPORTS]
 
     file(REAL_PATH "${CMAKE_PREFIX_PATH}" prefix)
     set(CMAKE_PREFIX_PATH "${prefix}")
@@ -75,6 +80,8 @@ function(test_consumer package)
             require_relocated_target("${prefix}" "${target}")
         endif()
     endforeach()
+
+    # --- [HEADERS]
 
     set(include_root "${prefix}/include")
     require_relocated_path("${prefix}" "${include_root}" directory "${package} include directory")
@@ -136,6 +143,8 @@ function(test_consumer package)
     endif()
     require_inventory("${package} installed include files" "${expected}" "${installed}")
 
+    # --- [INTERFACE_DIGEST]
+
     list(SORT headers)
     set(manifest "")
     foreach(header IN LISTS headers)
@@ -146,6 +155,8 @@ function(test_consumer package)
     string(REGEX REPLACE "^[^-]+-" "" name "${package}")
     string(MAKE_C_IDENTIFIER "${name}_INTERFACE_DIGEST" macro)
     string(TOUPPER "${macro}" macro)
+
+    # --- [COMPILATION]
 
     set(includes ${headers})
     list(TRANSFORM includes REPLACE "^(.+)$" "#include <\\1>")
@@ -180,6 +191,8 @@ function(test_consumer package)
         endforeach()
     endforeach()
     target_sources(public_headers PRIVATE ${sources})
+
+    # --- [EXPORTS]
 
     set(sdk "${CMAKE_OSX_SYSROOT}")
     if(NOT IS_ABSOLUTE "${sdk}")

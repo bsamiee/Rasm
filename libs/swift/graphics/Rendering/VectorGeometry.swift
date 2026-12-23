@@ -84,8 +84,8 @@ public enum VectorGeometry: Sendable {
     ) -> VectorScene {
         let viewport = SIMD2(max(viewportWidth, 1), max(viewportHeight, 1))
         let prepared =
-            paths.count < max(configuration.parallelPathThreshold, 1) ? paths.compactMap { preparePath($0, configuration: configuration) }
-            : preparePathsConcurrently(paths, configuration: configuration)
+            paths.count < max(configuration.parallelPathThreshold, 1)
+            ? paths.compactMap { preparePath($0, configuration: configuration) } : preparePathsConcurrently(paths, configuration: configuration)
         let built = prepared.reduce(into: (primitives: [VectorPrimitive](), points: [Point16](), spans: [VectorClipSpan](), clips: [VectorClipRecord](), offsets: [Shape: UInt32]())) { scene, item in
             func intern(_ geometry: PreparedGeometry) -> UInt32 {
                 switch scene.offsets[geometry.shape] {
@@ -103,8 +103,7 @@ public enum VectorGeometry: Sendable {
             scene.primitives.append(
                 VectorPrimitive(
                     bounds: item.geometry.bounds, fillColor: path.fillColor, strokeColor: path.strokeColor, pointOffset: offset, quadCount: item.geometry.quadCount,
-                    strokeWidth: width.isFinite ? max(width, 0) : 0, fillRule: path.fillRule, blendMode: UInt16(path.blendMode.rawValue), fillImage: .init(), strokeImage: .init()
-                ))
+                    strokeWidth: width.isFinite ? max(width, 0) : 0, fillRule: path.fillRule, blendMode: UInt16(path.blendMode.rawValue), fillImage: .init(), strokeImage: .init()))
             scene.spans.append(VectorClipSpan(offset: UInt32(scene.clips.count), count: UInt32(item.clips.count)))
             let clips = zip(path.clips, item.clips).map { clip, geometry in
                 VectorClipRecord(bounds: geometry?.bounds ?? .zero, pointOffset: geometry.map(intern) ?? 0, quadCount: geometry?.quadCount ?? 0, opacity: clip.opacity, fillRule: clip.fillRule)

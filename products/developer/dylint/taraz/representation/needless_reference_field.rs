@@ -57,7 +57,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         }
     }
 
-    fn check_pat(&mut self, cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) { self.fields.extend(cx.typeck_results.into_iter().flat_map(|typeck| pattern_fields(typeck, pat)).filter_map(|(field, _)| Some((field.as_local()?, None)))); }
+    fn check_pat(&mut self, cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) {
+        self.fields.extend(cx.typeck_results.into_iter().flat_map(|typeck| pattern_fields(typeck, pat)).filter_map(|(field, _)| Some((field.as_local()?, None))));
+    }
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
         let mut lifetimes = FxHashMap::<LocalDefId, FxHashMap<LocalDefId, Option<HirId>>>::default();

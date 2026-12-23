@@ -2,9 +2,13 @@ cmake_minimum_required(VERSION 4.5)
 
 include("${CMAKE_CURRENT_LIST_DIR}/inventory.cmake")
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [DECLARATIONS]
+
 function(declaration_command command directory)
     if(NOT compile_commands)
-        set(${command} "${compiler};-x;c;-std=c23;-ffreestanding;-isysroot;${sdk};-I;${prefix}/include;${api}" PARENT_SCOPE)
+        set(${command} "${compiler};-x;c;-std=c2y;-ffreestanding;-isysroot;${sdk};-I;${prefix}/include;${api}" PARENT_SCOPE)
         set(${directory} "${CMAKE_CURRENT_BINARY_DIR}" PARENT_SCOPE)
         return()
     endif()
@@ -85,6 +89,8 @@ function(require_declarations architecture expected)
     require_inventory("Installed C declarations (${architecture})" "${expected}" "${declared}")
 endfunction()
 
+# --- [MACH_O]
+
 function(read_dylib image architecture install_name)
     if(NOT IS_READABLE "${image}" OR IS_DIRECTORY "${image}")
         message(FATAL_ERROR "${install_name} (${architecture}) requires a readable library at ${image}")
@@ -119,6 +125,8 @@ function(read_dylib image architecture install_name)
         set(${ARGV3} "${paths}" PARENT_SCOPE)
     endif()
 endfunction()
+
+# --- [RELOCATION]
 
 function(require_inside path subject)
     if(NOT IS_ABSOLUTE "${path}")
@@ -243,11 +251,17 @@ function(
     endforeach()
 endfunction()
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [LIBRARY]
+
 file(REAL_PATH "${prefix}" prefix)
 require_inside("${library}" "Imported library")
 if(NOT IS_READABLE "${library}" OR IS_DIRECTORY "${library}")
     message(FATAL_ERROR "Imported library is not a readable Mach-O artifact: ${library}")
 endif()
+
+# --- [SYMBOLS]
 
 string(REGEX QUOTE symbol_prefix "${symbols}")
 set(public_symbol "^_${symbol_prefix}")
@@ -260,6 +274,8 @@ list(FILTER private EXCLUDE REGEX "${public_symbol}")
 if(private)
     message(FATAL_ERROR "Non-public symbols in ${expected_exports}: ${private}")
 endif()
+
+# --- [ARCHITECTURES]
 
 declaration_command(declaration_args declaration_directory)
 if(sanitizers)

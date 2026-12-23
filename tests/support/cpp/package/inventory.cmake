@@ -1,3 +1,5 @@
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
 function(require_inventory subject expected actual)
     list(SORT expected)
     list(SORT actual)

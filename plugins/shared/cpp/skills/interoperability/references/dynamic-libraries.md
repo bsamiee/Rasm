@@ -7,7 +7,7 @@ Covers Mach-O dynamic libraries loaded by an application or plug-in.
 For a C-only export surface, generate exact symbol names from the public header and check what the linker actually exports. `image.o` is compiled with default visibility for its public definitions.
 
 ```bash
-xcrun -sdk macosx clang -extract-api -x c-header -std=c23 --product-name=Image \
+xcrun -sdk macosx clang -extract-api -x c-header -std=c2y --product-name=Image \
     -isysroot "${ xcrun --sdk macosx --show-sdk-path;}" "${PWD}/image.h" -o image-api.json
 jq -r '.symbols[] | select(.kind.identifier == "c.func" and (.identifier.precise | startswith("c:@F@"))) | "_" + .names.title' image-api.json | sort -u > image.exports
 xcrun -sdk macosx clang++ -dynamiclib image.o -Wl,-install_name,@rpath/libimage.dylib \

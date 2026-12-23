@@ -1,7 +1,12 @@
 include_guard(GLOBAL)
 
+# --- [INSTALLATION] ---------------------------------------------------------------------
+
 if(CMAKE_SCRIPT_MODE_FILE)
     file(REMOVE_RECURSE "${root}")
+
+    # --- [ARTIFACTS]
+
     list(FILTER generated_artifacts INCLUDE REGEX "\\.exports$")
     list(LENGTH generated_artifacts export_count)
     if(NOT export_count EQUAL 1)
@@ -14,6 +19,8 @@ if(CMAKE_SCRIPT_MODE_FILE)
             message(FATAL_ERROR "Cannot read package build artifact '${artifact}'\nBuild ${target} (${configuration}) before running its consumer.")
         endif()
     endforeach()
+
+    # --- [HEADER_INVENTORY]
 
     set(inventory "")
     foreach(set IN LISTS header_sets)
@@ -41,6 +48,9 @@ if(CMAKE_SCRIPT_MODE_FILE)
     list(SORT inventory)
     list(JOIN inventory "\n" inventory)
     file(WRITE "${expected_includes}" "${inventory}\n")
+
+    # --- [RELOCATION]
+
     file(COPY_FILE "${export_list}" "${expected_exports}")
     execute_process(
         COMMAND "${CMAKE_COMMAND}" -E env --unset=DESTDIR --unset=CMAKE_INSTALL_MODE "${CMAKE_COMMAND}" --install "${binary}" --prefix "${stage}" --config "${configuration}"
@@ -52,11 +62,15 @@ if(CMAKE_SCRIPT_MODE_FILE)
     return()
 endif()
 
+# --- [TESTS] ----------------------------------------------------------------------------
+
 function(test_package target)
     cmake_parse_arguments(PARSE_ARGN consumer "" "" "BUILD_OPTIONS")
     if(consumer_UNPARSED_ARGUMENTS OR consumer_KEYWORDS_MISSING_VALUES)
         message(FATAL_ERROR "Use test_package(target [BUILD_OPTIONS options...])")
     endif()
+
+    # --- [INPUTS]
 
     get_property(source TARGET ${target} PROPERTY SOURCE_DIR)
     get_property(binary TARGET ${target} PROPERTY BINARY_DIR)
@@ -80,6 +94,8 @@ function(test_package target)
     endif()
     set(expected_includes "${root}/expected.includes")
     set(expected_exports "${root}/expected.exports")
+
+    # --- [CONFIGURATION]
 
     get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
     if(multi_config)
@@ -122,6 +138,8 @@ function(test_package target)
         endif()
     endforeach()
 
+    # --- [INITIAL_CACHE]
+
     string(
         CONFIGURE
             [=[
@@ -163,6 +181,8 @@ set(CACHE{expected_includes} VALUE [==[@expected_includes@]==])
         PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/consumer.cmake" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/exports.cmake" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/inventory.cmake"
     )
 
+    # --- [GENERATOR]
+
     set(generator_options --build-generator "${CMAKE_GENERATOR}")
     if(CMAKE_GENERATOR_PLATFORM)
         list(APPEND generator_options --build-generator-platform "${CMAKE_GENERATOR_PLATFORM}")
@@ -173,6 +193,8 @@ set(CACHE{expected_includes} VALUE [==[@expected_includes@]==])
     if(CMAKE_MAKE_PROGRAM)
         list(APPEND generator_options --build-makeprogram "${CMAKE_MAKE_PROGRAM}")
     endif()
+
+    # --- [REGISTRATION]
 
     add_custom_target(${name}-package ALL)
     add_dependencies(${name}-package ${target})

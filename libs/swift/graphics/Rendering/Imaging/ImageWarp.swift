@@ -200,12 +200,9 @@ extension LensDistortionParameters {
             let mapped = mapping(guess, squared: squared)
             let determinant = (-mapped.mixed * mapped.mixed).addingProduct(mapped.diagonal.x, mapped.diagonal.y)
             let residual = mapped.point - point
-            switch squared <= fold && mapped.diagonal.x > 0 && determinant > 0 {
-            case true:
-                let step = (SIMD2(mapped.diagonal.y, mapped.diagonal.x) * residual - mapped.mixed * SIMD2(residual.y, residual.x)) / determinant
-                return (guess, step, simd_length(residual))
-            case false: return nil
-            }
+            let valid = squared <= fold && mapped.diagonal.x > 0 && determinant > 0
+            let step = { (SIMD2(mapped.diagonal.y, mapped.diagonal.x) * residual - mapped.mixed * SIMD2(residual.y, residual.x)) / determinant }
+            return valid ? (guess, step(), simd_length(residual)) : nil
         }
 
         let squared = simd_length_squared(point)

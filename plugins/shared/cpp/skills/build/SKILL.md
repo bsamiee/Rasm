@@ -79,7 +79,7 @@ set_target_properties(core_cxx PROPERTIES CXX_EXTENSIONS OFF)
 
 add_library(swift_bridge STATIC bridge.swift)
 target_compile_options(swift_bridge PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:-cxx-interoperability-mode=default>")
-target_compile_options(swift_bridge PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-Xcc -std=c++26>")
+target_compile_options(swift_bridge PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-Xcc -std=c++2d>")
 target_link_libraries(swift_bridge PRIVATE core_cxx)
 ```
 
@@ -88,15 +88,15 @@ Place `module.modulemap` beside `engine.hpp` with module `core_cxx` exporting th
 In SwiftPM, use the manifest's language standard settings where available. Otherwise, set the Clang and Swift importer flags together.
 
 ```swift
-.target(name: "Core", cxxSettings: [.unsafeFlags(["-std=c++26"])]),
+.target(name: "Core", cxxSettings: [.unsafeFlags(["-std=c++2d"])]),
 .target(
     name: "Bridge",
     dependencies: ["Core"],
-    swiftSettings: [.interoperabilityMode(.Cxx), .unsafeFlags(["-Xcc", "-std=c++26"])]
+    swiftSettings: [.interoperabilityMode(.Cxx), .unsafeFlags(["-Xcc", "-std=c++2d"])]
 ),
 ```
 
-- When C headers require `cLanguageStandard: .c2x`, pass `-Xcc -std=c23` to their Swift importer
+- Use the same C dialect in `cSettings` and the Swift importer, passing `-Xcc -std=c2y` to Swift
 - Importer flags can stay local to the target, while unsafe linker flags can affect the client’s final link
 - For CMake targets requiring ARC, set `"$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>"`
 - Declare frameworks through `.linkedFramework` in the package manifest

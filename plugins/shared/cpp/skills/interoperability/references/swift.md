@@ -36,7 +36,7 @@ Functions:
 Keep an explicit module map in SwiftPM so the importer discovers adjacent API notes; CMake packages list `module.modulemap` and `<Module>.apinotes` in a non-compiled `clang_module` file set so header verification skips them. `swift-synthesize-interface` with a fresh cache and the client's target, SDK, and importer flags prints the imported Swift interface, and API notes matching no declaration pass silently.
 
 ```bash
-xcrun swift-synthesize-interface -module-name Image -I . -Xcc -std=c23 \
+xcrun swift-synthesize-interface -module-name Image -I . -Xcc -std=c2y \
     -module-cache-path "${module_cache}" -sdk "${ xcrun --sdk macosx --show-sdk-path;}" -target "${swift_target}"
 ```
 

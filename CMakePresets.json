@@ -24,17 +24,7 @@
                 "VCPKG_INSTALL_OPTIONS": "--no-print-usage;--clean-buildtrees-after-build;--clean-packages-after-build;--x-buildtrees-root=${sourceDir}/.cache/.build/vcpkg/$env{PRESET_DIRECTORY}/buildtrees;--x-packages-root=${sourceDir}/.cache/.build/vcpkg/$env{PRESET_DIRECTORY}/packages"
             }
         },
-        {
-            "name": "llvm",
-            "hidden": true,
-            "inherits": "tree",
-            "cacheVariables": {
-                "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/llvm.cmake",
-                "VCPKG_HOST_TRIPLET": "llvm",
-                "VCPKG_MANIFEST_FEATURES": "benchmark;boost-scope;catch2;magic-enum;sqlite-vec",
-                "VCPKG_TARGET_TRIPLET": "llvm"
-            }
-        },
+        { "name": "llvm", "hidden": true, "inherits": "tree", "cacheVariables": { "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/llvm.cmake", "VCPKG_HOST_TRIPLET": "llvm", "VCPKG_MANIFEST_FEATURES": "benchmark;boost-scope;catch2;magic-enum;sqlite-vec", "VCPKG_TARGET_TRIPLET": "llvm" } },
         { "name": "sanitizers", "hidden": true, "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "TOOLCHAIN_LTO": false } },
         {
             "name": "tidy",

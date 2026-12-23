@@ -184,7 +184,7 @@ fingerprint = "content"
 incremental = false
 warnings    = "deny"
 
-[target."cfg(all())"]
+[target."cfg(true)"]
 rustflags = ["-Zunstable-options", "--jobs-frontend=0"]
 
 [env]
@@ -197,23 +197,22 @@ incompatible-rust-versions = "allow"
 
 [unstable]
 bindeps                    = true
+checksum-freshness         = true
 feature-unification        = true
 git                        = "shallow-deps"
 gitoxide                   = true
-public-dependency          = true
-checksum-freshness         = true
 hint-min-opt-level         = true
 profile-hint-mostly-unused = true
+public-dependency          = true
 rustc-unicode              = true
 rustdoc-depinfo            = true
 rustdoc-mergeable-info     = true
-mem-stats                  = true
 section-timings            = true
 ```
 
 | [INDEX] | [SETTING]                                       | [EFFECT]                                                               |
 | :-----: | :---------------------------------------------- | :--------------------------------------------------------------------- |
-|  [01]   | `build.warnings = "deny"`                       | Cargo fails the command once units finish, replaying cached warnings   |
+|  [01]   | `build.warnings = "deny"`                       | Warnings fail the build, including warnings from cached units          |
 |  [02]   | `build-dir`                                     | Intermediate units apart from final artifacts in `target-dir`          |
 |  [03]   | `--jobs-frontend=0`                             | Parallel rustc frontend on every core, tokens from Cargo's jobserver   |
 |  [04]   | `checksum-freshness`, `fingerprint = "content"` | Freshness by file content, a restored build folder staying fresh       |
@@ -224,14 +223,14 @@ section-timings            = true
 |  [09]   | `profile-hint-mostly-unused`                    | Dependencies' `[hints] mostly-unused` defer codegen to use sites       |
 |  [10]   | `hint-min-opt-level`                            | Dependencies' `[hints] min-opt-level` raise their optimization level   |
 |  [11]   | `rustdoc-depinfo`, `rustdoc-mergeable-info`     | Incremental `cargo doc`, parallel runs merging shared indexes          |
-|  [12]   | `mem-stats`, `section-timings`                  | `cargo build --timings` adds peak memory and rustc sections per unit   |
+|  [12]   | `section-timings`                               | `cargo build --timings` adds rustc sections to per-unit memory data    |
 |  [13]   | `CLIPPY_CONF_DIR`                               | Clippy reads `clippy.toml` from a folder relative to the config file   |
 |  [14]   | `DYLINT_RUSTFLAGS`                              | Unflattened format arguments Clippy's driver sets and Dylint's lacks   |
 |  [15]   | `incremental = false`                           | No `incremental` sets, which Cargo adds per build hash and never drops |
 
 - `[workspace.lints.*]` levels are `warn`, `deny` groups lowered, as a `deny` or `forbid` level drops rmeta and hides dependents under `--keep-going`
 - `build.warnings = "deny"` alone fails the command, with no `warnings` lint row or `-D` flag beside it
-- Flags for every target sit under `[target."cfg(all())"]`, as Cargo joins matching target tables and drops `build.rustflags` beside them
+- Flags for every target sit under `[target."cfg(true)"]`, as Cargo joins matching target tables and drops `build.rustflags` beside them
 - `RUSTFLAGS` replaces every configured `rustflags` list, so a flag set there repeats the configured ones
 - `{workspace-root}` in `build-dir` gives each nested workspace under the root its own build folder
 - Shell `RUSTC_WRAPPER` routes rustc through sccache outside CI without a remote backend, caching `rlib`, `staticlib`, proc-macro, and metadata units
@@ -262,7 +261,7 @@ components = ["clippy", "rustfmt", "rust-src", "rust-docs-json", "llvm-tools", "
 ```
 
 - Dylint lint libraries link compiler crates through a `clippy_utils` git `rev` building on one nightly, `dylint_linting` tracking `cargo-dylint`
-- `cargo dylint upgrade` moves channel and `clippy_utils` rev together to a version-bump commit, as a hand move of either breaks lint library builds
+- Match the nightly to `rust-toolchain.toml` at the `clippy_utils` revision. Change both together when compiler APIs move
 - Lint code matches `Ty::kind()` (`ty::Param(_)`, `ty::Adt(..)`), as rustc drops convenience methods and renames queries between nightlies
 - Channel moves fail lint library builds at each removed or renamed compiler API, each call taking the form the new nightly's compiler source declares
 - `rustc-dev` and `llvm-tools` build lint libraries, and `rust-src` serves `-Zbuild-std` and debugger std sources

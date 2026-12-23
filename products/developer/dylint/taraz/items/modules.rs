@@ -143,7 +143,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         }
     }
 
-    fn check_pat(&mut self, cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) { _ = pat.opt_qpath().filter(|_| self.readers).map(|(path, id)| self.reference(cx, cx.qpath_res(path, id).opt_def_id(), pat.hir_id)); }
+    fn check_pat(&mut self, cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) {
+        _ = pat.opt_qpath().filter(|_| self.readers).map(|(path, id)| self.reference(cx, cx.qpath_res(path, id).opt_def_id(), pat.hir_id));
+    }
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
         let tcx = cx.tcx;

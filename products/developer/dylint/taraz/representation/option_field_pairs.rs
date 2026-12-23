@@ -114,9 +114,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     }
 
     fn check_pat(&mut self, cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) {
-        self.written.extend(cx.typeck_results.into_iter().flat_map(|typeck| {
-            pattern_fields(typeck, pat).filter(|(_, bound)| matches!(typeck.pat_ty(bound).kind(), ty::Ref(_, _, Mutability::Mut))).filter_map(|(field, _)| field.as_local())
-        }));
+        self.written.extend(
+            cx.typeck_results
+                .into_iter()
+                .flat_map(|typeck| pattern_fields(typeck, pat).filter(|(_, bound)| matches!(typeck.pat_ty(bound).kind(), ty::Ref(_, _, Mutability::Mut))).filter_map(|(field, _)| field.as_local())),
+        );
     }
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {

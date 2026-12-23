@@ -62,10 +62,8 @@ let package = Package(
         .enableUpcomingFeature("ExistentialAny"), .enableUpcomingFeature("ImmutableWeakCaptures"), .enableUpcomingFeature("InferIsolatedConformances"),
         .enableUpcomingFeature("InternalImportsByDefault"), .enableUpcomingFeature("MemberImportVisibility"), .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
         .enableExperimentalFeature("Lifetimes"), .strictMemorySafety(),
-        .unsafeFlags(["-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"]),
         .treatAllWarnings(as: .error), .treatWarning("ExplicitSendable", as: .error), .treatWarning("StrictLanguageFeatures", as: .error)
     ],
-    defaultLinkerSettings: [.unsafeFlags(["-Xlinker", "-fatal_warnings"])],
     products: modules.map { module in .library(name: module.target.name, targets: [module.target.name]) }, dependencies: catalog.map(\.dependency),
     targets: modules.map(\.target) + modules.compactMap { module in module.suite.map { suite(of: module.target, $0) } })
 ```
@@ -76,7 +74,7 @@ let package = Package(
 - C, macro, and build-tool executable targets publish no `.library` product; clients reach them through Swift library products depending on them
 - Traits enabled by another trait's `enabledTraits` stay out of `traits:`, which names `.defaults` and the traits nothing else turns on
 - SwiftPM processes `.xcstrings` and `.xcassets` with no `resources:` row and skips `.xcodeproj` folders, so neither appears in a target row
-- `unsafeFlags` refuses a package as a versioned dependency of another, so a published library keeps them out of the targets its products name
+- SwiftPM rejects `unsafeFlags` in package defaults. Keep them on individual targets outside published library products
 - `.anyAppleOS(.v27)` states one minimum for every Apple platform in place of a row per platform
 - Mixed Swift and C targets compile both, and `.bridgingHeader("<header>.h", visibility: .internal)` hands C declarations to their Swift files
 - Library targets take `.internal` bridging headers alone, so a C interface clients import stays a C target with its module map
@@ -110,8 +108,8 @@ Experimental accessor features (`CoroutineAccessors`) change protocol witness la
 - Target defaults put whole modules on the main actor, and a file of another module takes `default @MainActor` in place of a split target
 - `-warn-long-expression-type-checking=<ms>` counts milliseconds that move with machine load, where the scope count stays equal everywhere
 - `.enableWarning("all")` and `.enableWarning("extra")` give C targets `-Wall -Wextra` beside their warnings-as-errors setting
-- `CLanguageStandard` tops at `.c2x` and `CXXLanguageStandard` at `.cxx2b`, so a C++26 target sets `cxxSettings: [.unsafeFlags(["-std=c++26"])]`
-- Swift's Clang importer reads no `cLanguageStandard`, so Swift settings add `-Xcc -std=c2x` beside it, or headers parse as `gnu11`
+- SwiftPM names modes up to `.c2x` and `.cxx2b`. For C++2d, set `cxxSettings: [.unsafeFlags(["-std=c++2d"])]`
+- Pass `-std=c2y` through `cSettings` for C targets and `-Xcc -std=c2y` through `swiftSettings` for Swift’s Clang importer
 
 ## [04]-[XCCONFIG]
 

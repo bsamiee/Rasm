@@ -517,9 +517,7 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
 
     private static func lensWindow(extent: SIMD2<Float>, lens: LensDistortionParameters, direction: LensDirection, zoom: Float, fit: Float) -> (center: SIMD2<Float>, scale: SIMD2<Float>) {
         let baseScale = SIMD2<Float>(repeating: 1 / zoom)
-        switch fit > 0 && extent.x.isFinite && extent.y.isFinite && extent.x > 0 && extent.y > 0 {
-        case false: return (.zero, baseScale)
-        case true:
+        func fitted() -> (center: SIMD2<Float>, scale: SIMD2<Float>) {
             let aspect = extent / simd_length(extent)
             let steps = 32
             let offsets = (0...steps).map { 2 * Float($0) / Float(steps) - 1 }
@@ -530,7 +528,7 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
                 return samples.count == offsets.count ? samples.min() : nil
             }
             switch (edge(SIMD2(-1, 0)), edge(SIMD2(1, 0)), edge(SIMD2(0, -1)), edge(SIMD2(0, 1))) {
-            case let (left?, right?, top?, bottom?) where left + right > 0 && top + bottom > 0:
+            case (let left?, let right?, let top?, let bottom?) where left + right > 0 && top + bottom > 0:
                 let center = 0.5 * SIMD2(right - left, bottom - top)
                 let scale = min((left + right) / (2 * aspect.x), (top + bottom) / (2 * aspect.y))
                 let corners = [SIMD2(-aspect.x, -aspect.y), SIMD2(aspect.x, -aspect.y), SIMD2(aspect.x, aspect.y), SIMD2(-aspect.x, aspect.y)]
@@ -539,6 +537,7 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
             default: return (.zero, baseScale)
             }
         }
+        return fit > 0 && extent.x.isFinite && extent.y.isFinite && extent.x > 0 && extent.y > 0 ? fitted() : (.zero, baseScale)
     }
 
     // --- [ENCODING]

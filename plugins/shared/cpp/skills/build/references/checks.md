@@ -13,7 +13,7 @@ Select warning groups by language, standard, and compiler.
 
 ## [02]-[CLANG_TIDY_AND_CUSTOM_CHECKS]
 
-Set `CMAKE_<LANG>_CLANG_TIDY` to a semicolon-separated command in a Ninja or Make lint preset. For a standalone run, use `clang-tidy -p <tree> <file>`.
+Set `CMAKE_<LANG>_CLANG_TIDY` to a semicolon-separated command in a Ninja or Make lint preset. When `CMAKE_EXPORT_COMPILE_COMMANDS` is on, include `-p;<build-dir>` so clang-tidy reads the original compiler command, including the driver path.
 
 - Without a compilation database, pass compiler flags after `--`, including language, standard, sysroot, and deployment target
 - Set `-stdlib++-isystem <dir>` when libc++ lives outside the linter's search path. Use the selected compiler's libc++ headers
