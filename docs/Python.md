@@ -403,7 +403,7 @@ Cases that cost sessions time:
 - `[tool.ruff]` table in a member one root alone installs -> delete it, as root `requires-python` and `per-file-target-version` decide its minor
 - `ty` reports `missing-direct-dependency` -> name the package in the importing member's own `dependencies`
 - Editor and terminal `ty` disagree -> move the lock and the Forge revision together, as the editor runs Forge's `ty` and shells the lock's
-- `debugpy` wanted in root `dev` -> keep it in Blender `dev` alone, whose ty checks the skill template, as derang runs `uvx --from debugpy`
+- `debugpy` missing from a `dev` group -> keep it in both, as the root checks derang's injected script and Blender its skill template
 - `PYTHONPYCACHEPREFIX` set -> unset it, as bytecode of deleted temporary environments piles up unpruned
 - Linux arm64 wanted in `environments` -> keep it out, as no machine or runner uses it and its wheel rows bloat the lock
 - Dependency from another member -> inspect `UV_PROJECT_ENVIRONMENT` and the package and group passed to `uv run`

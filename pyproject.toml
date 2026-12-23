@@ -22,6 +22,10 @@ dev   = [
     "ty",                                                   # Type checker of every project
     "vulture",                                              # Private functions, classes, methods, and attributes nothing reads
 
+    # --- [DEBUGGING]
+
+    "debugpy",                                              # `import debugpy` in the script derang injects into a running interpreter
+
     # --- [STUBS]
 
     "brotli-stubs",
