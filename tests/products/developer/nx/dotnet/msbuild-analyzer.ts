@@ -21,11 +21,12 @@ const test = Workspace.it
         const folder = join(workspace.root, files);
         const report = posix.join(files, 'report.json');
         const dotnet = execFileSync(...workspace.spawned('sh', ['-c', 'command -v dotnet'], { encoding: 'utf-8' })).trim();
-        const command = (body = `exec /bin/cat "${join(workspace.root, report)}"`) =>
+        const print = (file: string) => `IFS= read -r line < "${file}"; printf '%s\\n' "$line"`;
+        const command = (body = print(join(workspace.root, report))) =>
             workspace.commands(
                 {
                     dotnet: `case "$*" in
-  --version) exec /bin/cat "${join(folder, 'version')}" ;;
+  --version) ${print(join(folder, 'version'))}; exit ;;
   *MsbuildAnalyzer.csproj*) exec "${dotnet}" "$@" ;;
 esac
 ${body}`,
