@@ -20,7 +20,7 @@
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(test::Headless_document, "An exhausted undo budget culls down to the requested floor and never below it", "[isolated][rhino][document]") {
+TEST_CASE_METHOD(test::Headless_document, "An exhausted undo budget culls down to the requested floor and never below it", test::Headless_document::tags) {
     REQUIRE(ready());
     auto& doc = *document();
     doc.EnableUndoRecording(true);

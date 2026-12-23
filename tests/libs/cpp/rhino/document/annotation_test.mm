@@ -8,7 +8,7 @@
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(test::Headless_document, "An unusable dimension layer leaves the previous assignment intact", "[isolated][rhino][document]") {
+TEST_CASE_METHOD(test::Headless_document, "An unusable dimension layer leaves the previous assignment intact", test::Headless_document::tags) {
     REQUIRE(ready());
     auto& doc = *document();
     auto& table = doc.m_layer_table;
@@ -35,7 +35,7 @@ TEST_CASE_METHOD(test::Headless_document, "An unusable dimension layer leaves th
     CHECK(properties.DimensionLayerId() == id);
 }
 
-TEST_CASE_METHOD(test::Headless_document, "An assigned dimension layer reads back until a nil id turns its use off and keeps the id", "[isolated][rhino][document]") {
+TEST_CASE_METHOD(test::Headless_document, "An assigned dimension layer reads back until a nil id turns its use off and keeps the id", test::Headless_document::tags) {
     REQUIRE(ready());
     auto& doc = *document();
     auto& table = doc.m_layer_table;

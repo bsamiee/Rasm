@@ -44,6 +44,8 @@ class Headless_document {
     };
 
 public:
+    static constexpr auto tags = "[isolated][rhino]";
+
     Headless_document() = default;
     Headless_document(Headless_document&&) = delete;
     auto operator=(Headless_document&&) -> Headless_document& = delete;

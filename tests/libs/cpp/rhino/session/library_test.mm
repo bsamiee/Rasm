@@ -40,7 +40,7 @@ TEST_CASE("Refusing a session clears the incoming pointer without consuming the 
     CHECK(rhino_release(library.ownership.get(), {}) == rhino_status_mismatched);
 }
 
-TEST_CASE_METHOD(test::Headless_document, "Overlapping history pauses restore the pending command only when the last owner leaves", "[isolated][rhino][session]") {
+TEST_CASE_METHOD(test::Headless_document, "Overlapping history pauses restore the pending command only when the last owner leaves", test::Headless_document::tags) {
     REQUIRE(ready());
     auto* const history = RhinoHistoryManager(&*document());
     REQUIRE(history != nullptr);
