@@ -107,20 +107,14 @@ impl Environment {
         let inherited = Self { folder, variables: env::vars_os().filter(|(key, _)| key != "MallocSpaceEfficient").collect(), root };
         match inherited.program("flakenv").await {
             Ok(program) => {
-                let flakenv = Invocation::new(program.clone(), ["export", "json"]);
-                let overlay = flakenv.decode::<BTreeMap<String, Option<String>>>(&inherited.folder, &flakenv.run(&inherited).await?)?;
-                let mut variables = inherited.variables;
-                overlay.into_iter().for_each(|(name, value)| match value {
-                    Some(value) => drop(variables.insert(name.into(), value.into())),
-                    None => drop(variables.remove(OsStr::new(&name))),
-                });
-                let project = Self { variables, ..inherited };
-                match project.variables.get(OsStr::new("DERANG_DEV_SHELL")).and_then(|shell| shell.to_str()) {
-                    Some(shell) => {
-                        let entered = Invocation::new(program, ["exec", "--dev-shell", shell, "--", "env", "-0"]).run(&project).await?;
-                        let rows = entered.split_terminator('\0').filter_map(|row| row.split_once('='));
-                        Ok(Self { variables: rows.map(|(name, value)| (name.into(), value.into())).collect(), ..project })
-                    }
+                let entered = async |environment: Self, shell: &[&str]| {
+                    let exported = Invocation::new(program.clone(), iter::chain(["exec"], shell.iter().copied()).chain(["--", "env", "-0"])).run(&environment).await?;
+                    let variables = exported.split('\0').filter_map(|row| row.split_once('=')).map(|(name, value)| (name.into(), value.into())).collect();
+                    Ok::<_, DerangError>(Self { variables, ..environment })
+                };
+                let project = entered(inherited, &[]).await?;
+                match project.variables.get(OsStr::new("DERANG_DEV_SHELL")).and_then(|shell| shell.to_str()).map(str::to_owned) {
+                    Some(shell) => entered(project, &["--dev-shell", &shell]).await,
                     None => Ok(project),
                 }
             }
