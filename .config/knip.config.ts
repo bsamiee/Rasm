@@ -129,7 +129,7 @@ const configuration = Effect.gen(function* () {
                     const read = named
                         .union(consumed)
                         .intersection(new Set([...published, ...tools]))
-                        .union(generating.intersection(new Set(tools)));
+                        .union(generating.intersection(new Set(tools.filter((name) => !name.startsWith('@types/')))));
                     return Result.liftPredicate([...read.difference(imported).difference(new Set([...peers, ...BUILTIN_IGNORED]))], Array.isArrayNonEmpty, Function.constVoid).pipe(Result.map((ignoreDependencies) => [workspace, { ignoreDependencies }] as const));
                 }),
             );
