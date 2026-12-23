@@ -57,6 +57,7 @@ typedef struct rhino_gumball_placement {
     uint32_t scale_axes;
     bool center_on_bounds;
     bool individual;
+    uint8_t reserved[2];
 } rhino_gumball_placement;
 
 typedef struct rhino_gumball_placed_frame {
@@ -73,6 +74,7 @@ typedef struct rhino_gumball_directions {
     const rhino_vector* _Nullable edges;
     size_t edge_count;
     int32_t active_edge;
+    uint32_t reserved;
 } rhino_gumball_directions;
 
 // --- [APPEARANCE]
@@ -207,6 +209,7 @@ typedef struct rhino_gumball_drag_scope {
     uint32_t scale_axes;
     bool measure_scale;
     bool geometry_actions;
+    uint8_t reserved[2];
 } rhino_gumball_drag_scope;
 
 typedef struct rhino_gumball {

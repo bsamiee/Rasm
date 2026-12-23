@@ -232,6 +232,8 @@ auto load_library(id<MTLDevice> _Nonnull device, const std::filesystem::path& li
 
 }
 
+auto companion_library() -> std::filesystem::path { return std::filesystem::path{NSBundle.mainBundle.executablePath.fileSystemRepresentation} += ".metallib"; }
+
 auto Compute_harness::open(const std::filesystem::path& library_path, id<MTLDevice> _Nullable owner) -> std::expected<Compute_harness, Compute_error> {
     @autoreleasepool {
         return (owner == nil ? default_device() : std::expected<id<MTLDevice>, Compute_error>{owner})

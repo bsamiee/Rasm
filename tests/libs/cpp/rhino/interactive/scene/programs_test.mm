@@ -16,7 +16,7 @@ namespace rhino::interactive::scene {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("List decoding agrees with the text and postfix corpus", "[rhino][lists]") {
-    const auto path = GENERATE(from_range(test::seeds_of(DISPLAY_LIST_CORPUS)));
+    const auto path = GENERATE(from_range(test::seeds_of("scene/lists_fuzzer_seed_corpus")));
     const auto outcome = replay_list(test::bytes_of(path));
     CAPTURE(path, outcome);
     CHECK(outcome.has_value());

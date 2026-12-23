@@ -33,7 +33,6 @@ type Options<ReadinessErr = never> = {
     readonly renderer?: Parameters<typeof Renderer.make>[1];
     readonly assetsRoot?: string;
     readonly trustedProxies?: Parameters<typeof HttpMiddleware.xForwardedHeaders>[0]['trustedProxies'];
-    readonly gracefulShutdownTimeout?: Duration.Input;
     readonly worker?: { readonly disableLogger?: boolean; readonly passThroughOnException?: boolean; readonly flushTimeout?: Duration.Input };
 };
 

@@ -1,8 +1,9 @@
 import { assert, it } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Array, Option, Record } from 'effect';
-import { Blob, Buffer, Face, Font, shape } from 'harfbuzzjs';
-import { MathConstant } from 'harfbuzzjs/constants';
+import { Blob, Buffer, shape } from 'harfbuzzjs';
+import { Face } from 'harfbuzzjs/face';
+import { Font, MathConstant } from 'harfbuzzjs/font';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

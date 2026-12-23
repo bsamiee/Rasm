@@ -1,11 +1,7 @@
 {
   carapace,
   jq,
-  lib,
-  linkFarm,
   runCommand,
-  specs,
-  writeText,
 }:
 runCommand "carapace-exports-${carapace.version}.json"
   {
@@ -13,17 +9,7 @@ runCommand "carapace-exports-${carapace.version}.json"
       carapace
       jq
     ];
-    env = {
-      CARAPACE_BRIDGES = "";
-      XDG_CONFIG_HOME = linkFarm "carapace-config" (
-        lib.mapAttrs' (
-          name: spec:
-          lib.nameValuePair "carapace/specs/${name}.yaml" (
-            writeText "${name}.yaml" (builtins.toJSON (spec // { inherit name; }))
-          )
-        ) specs
-      );
-    };
+    env.CARAPACE_BRIDGES = "";
   }
   ''
     export HOME=$PWD/home

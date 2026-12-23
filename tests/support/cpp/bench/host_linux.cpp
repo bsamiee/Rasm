@@ -1,4 +1,5 @@
 #include <benchmark/benchmark_api.h>
+#include <fcntl.h>
 #include <linux/perf_event.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -25,6 +26,8 @@
 #include <vector>
 
 #include "bench/host.hpp"
+
+extern "C" auto open_file(const char* path, int flags) noexcept -> int __asm__("open");
 
 namespace bench {
 
@@ -53,16 +56,14 @@ struct Group_counts {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto open_file(const std::filesystem::path& path, bool write) noexcept {
-    return std::unique_ptr<std::FILE, decltype([](std::FILE* held) static noexcept { static_cast<void>(std::fclose(held)); })>{std::fopen(path.c_str(), write ? "we" : "re")};
-}
-
 auto read_file(const std::filesystem::path& path, std::span<char> buffer) noexcept -> std::optional<std::string_view> {
     constexpr std::string_view space{" \t\r\n"};
-    const auto file = open_file(path, false);
-    const std::string_view text{buffer.data(), file ? std::fread(buffer.data(), 1U, buffer.size(), file.get()) : 0U};
+    const int descriptor = open_file(path.c_str(), O_RDONLY | O_CLOEXEC);
+    const auto count = ::read(descriptor, buffer.data(), buffer.size());
+    static_cast<void>(::close(descriptor));
+    const std::string_view text{buffer.data(), count > 0 ? static_cast<std::size_t>(count) : 0U};
     const auto first = text.find_first_not_of(space);
-    return file && std::ferror(file.get()) == 0 ? std::optional{first == std::string_view::npos ? std::string_view{} : text.substr(first, text.find_last_not_of(space) - first + 1U)} : std::nullopt;
+    return count >= 0 ? std::optional{first == std::string_view::npos ? std::string_view{} : text.substr(first, text.find_last_not_of(space) - first + 1U)} : std::nullopt;
 }
 
 auto parse_uint64(std::string_view text) noexcept -> std::optional<std::uint64_t> {
@@ -162,9 +163,11 @@ auto thread_meter() -> std::function<Reading()> {
 }
 
 auto reset_footprint() noexcept -> bool {
-    const auto file = open_file("/proc/self/clear_refs", true);
     constexpr std::string_view command{"5\n"};
-    return file && std::fwrite(command.data(), 1U, command.size(), file.get()) == command.size() && std::fflush(file.get()) == 0;
+    const int descriptor = open_file("/proc/self/clear_refs", O_WRONLY | O_CLOEXEC);
+    const auto written = ::write(descriptor, command.data(), command.size());
+    static_cast<void>(::close(descriptor));
+    return written == std::ssize(command);
 }
 
 auto footprint() noexcept -> Reading {

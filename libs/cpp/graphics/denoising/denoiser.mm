@@ -30,6 +30,7 @@
 #include <utility>
 
 #include "graphics/denoising/errors.hpp"
+#include "graphics/denoising/interface_digest.h"
 
 namespace {
 

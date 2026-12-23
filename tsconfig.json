@@ -185,6 +185,7 @@
         { "path": "./tests/products/developer/nx/metal" },
         { "path": "./tests/products/developer/nx/rhino" },
         { "path": "./tests/tools/clang-tidy" },
-        { "path": "./tests/libs/typescript/developer/benchmark" }
+        { "path": "./tests/libs/typescript/developer/benchmark" },
+        { "path": "./libs/typescript/typography/harfbuzz" }
     ]
 }

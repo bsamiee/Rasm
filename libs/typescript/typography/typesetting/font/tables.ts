@@ -1,6 +1,7 @@
 import { Array, Data, Effect, Number, Option, Order, Record, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
-import { Blob, Face } from 'harfbuzzjs';
-import { tagToString } from 'harfbuzzjs/constants';
+import { Blob } from 'harfbuzzjs';
+import { hb_untag } from 'harfbuzzjs/engine/helpers';
+import { Face } from 'harfbuzzjs/face';
 import { TypographyError } from '#/errors';
 import { Names } from '#/font/names';
 
@@ -172,7 +173,7 @@ const StatTable = Bytes.pipe(
                     Option.map((located) => located(view, value).map(([axis, location]) => [Array.getUnsafe(axes, axis), location] as const)),
                     Option.filter(Array.isArrayNonEmpty),
                     Option.map((located) => ({
-                        values: Record.fromEntries(located.map(([{ axisTag }, location]) => [tagToString(axisTag), location] as const)),
+                        values: Record.fromEntries(located.map(([{ axisTag }, location]) => [hb_untag(axisTag), location] as const)),
                         nameId: valueNameID,
                         ordering: Array.min(
                             Array.map(located, ([{ axisOrdering }]) => axisOrdering),

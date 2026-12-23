@@ -257,8 +257,8 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({
     const signing = Array.match(Record.values(r2), {
         onEmpty: () => ({}),
         onNonEmpty: (stores) => {
-            const { endpoint, accessKeyId, secretAccessKey } = createR2Credentials(resourceName, { buckets: stores, access: ['Write'] }, opts);
-            return { AWS_ENDPOINT_URL_S3: { type: 'plain_text', text: endpoint.origin }, AWS_REGION: { type: 'plain_text', text: 'auto' }, AWS_ACCESS_KEY_ID: { type: 'secret_text', text: secret(accessKeyId) }, AWS_SECRET_ACCESS_KEY: { type: 'secret_text', text: secret(secretAccessKey) } };
+            const { variables, secrets: keys } = createR2Credentials(resourceName, { buckets: stores, access: ['Write'] }, opts);
+            return { ...Record.map(variables, (text) => ({ type: 'plain_text', text })), ...Record.map(keys, (text) => ({ type: 'secret_text', text })) };
         },
     });
     const internal = new Set(configs.map(Struct.get('name')));

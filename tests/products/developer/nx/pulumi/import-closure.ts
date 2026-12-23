@@ -8,18 +8,18 @@ import { Formatter, Record } from 'effect';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const BUILT = { targets: { build: { command: 'true' } } };
-const MANIFESTS: Record.ReadonlyRecord<string, { readonly bin?: string; readonly exports?: object; readonly dependencies?: Record.ReadonlyRecord<string, string>; readonly metadata?: object }> = {
+const MANIFESTS: Record.ReadonlyRecord<string, { readonly main?: string; readonly exports?: object; readonly dependencies?: Record.ReadonlyRecord<string, string>; readonly metadata?: object }> = {
     shared: {},
     source: { exports: { '.': './index.ts', './*': './*.ts' } },
-    sourced: { bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', source: 'workspace:*' } },
-    layered: { bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', wrapper: 'workspace:*' } },
+    sourced: { main: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', source: 'workspace:*' } },
+    layered: { main: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', wrapper: 'workspace:*' } },
     wrapper: { exports: { '.': './index.ts' }, dependencies: { shared: 'workspace:*' } },
     typed: { exports: { '.': { types: './dist/index.d.ts', default: './index.ts' } } },
-    conditioned: { bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', typed: 'workspace:*' } },
-    infra: { bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', '@pulumi/cloudflare': '*', shared: 'workspace:*' }, metadata: { pulumi: { appConfig: 'hosting.config.ts' } } },
+    conditioned: { main: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', typed: 'workspace:*' } },
+    infra: { main: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', '@pulumi/cloudflare': '*', shared: 'workspace:*' }, metadata: { pulumi: { appConfig: 'hosting.config.ts' } } },
     site: {},
-    chained: { bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', infra: 'workspace:*' } },
-    compiled: { bin: 'dist/stacks.js', dependencies: { '@pulumi/pulumi': '*' } },
+    chained: { main: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', infra: 'workspace:*' } },
+    compiled: { main: 'dist/stacks.js', dependencies: { '@pulumi/pulumi': '*' } },
     app: { dependencies: { react: '*' } },
 };
 const STACKS = {
@@ -39,7 +39,7 @@ const STACKS = {
     'packages/chained/stacks.mjs': 'export {};\n',
     ...Record.mapEntries(MANIFESTS, ({ metadata, ...manifest }, name) => [`packages/${name}/package.json`, Formatter.formatJson({ name, ...manifest, nx: { ...BUILT, metadata, implicitDependencies: Record.keys(Record.filter(manifest.dependencies ?? {}, (version) => version === 'workspace:*')) } })]),
     ...Record.mapEntries(
-        Record.filter(MANIFESTS, ({ bin }) => bin !== undefined),
+        Record.filter(MANIFESTS, ({ main }) => main !== undefined),
         (_, name) => [`packages/${name}/Pulumi.json`, Formatter.formatJson({ name, runtime: 'nodejs' })],
     ),
 };
