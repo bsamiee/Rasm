@@ -1,7 +1,7 @@
 import { existsSync, globSync, realpathSync } from 'node:fs';
 import { basename, dirname, extname, join, posix, relative, resolve } from 'node:path';
 import { escapeGlob, normalizePath, type TargetConfiguration } from '@nx/devkit';
-import { createTsModuleResolver, findProjectForPath, isRelativePath, readFileIfExisting, readTsConfigWithoutFiles, tsEnums } from '@nx/devkit/internal';
+import { createTsModuleResolver, findProjectForPath, readFileIfExisting, readTsConfigWithoutFiles, tsEnums } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -119,7 +119,6 @@ const Tsconfig = {
                                               return Reach.from(files.filter(existsSync), (current) =>
                                                   findImports({ tsconfig: [current] })
                                                       .flatMap(({ staticImportExpressions, dynamicImportExpressions }) => [...staticImportExpressions, ...dynamicImportExpressions])
-                                                      .filter(isRelativePath)
                                                       .flatMap((spec) => Array.fromNullishOr(resolveModule(spec, current)))
                                                       .filter((at) => NxWorkspace.isWorkspacePath(relativize(at)) && !isUnderAny(at, externalDirs)),
                                               );
@@ -175,7 +174,9 @@ const Tsconfig = {
                                 const named = normalizePath(relative(home, file));
                                 return ['tsc', ...(named === Tsconfig.file ? [] : ['-p', named]), ...(state === undefined ? [] : ['--tsBuildInfoFile', normalizePath(relative(home, state))])];
                             });
+                            const reached = [...externalPaths.map(relativize), ...trackedFiles.flatMap(Struct.get('tracedSources'))].flatMap((at) => Array.fromNullishOr(findProjectForPath(at, owners)));
                             return {
+                                reached: Array.difference(Array.dedupe(reached), [owner, '.']),
                                 sources: Array.dedupe([...workspaceConfigs, ...missing.values().map(relativize).filter(NxWorkspace.isWorkspacePath), ...trackedFiles.flatMap(Struct.get('tracedSources')), posix.join(owner, NxWorkspace.MANIFESTS[0])]).map(escapeGlob),
                                 commands,
                                 outputs: Array.dedupe(placed.flatMap(Struct.get('emitted'))),
