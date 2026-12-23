@@ -39,6 +39,7 @@
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/metrics": "workspace:*",
+        "@rasm/nx": "workspace:*",
         "@rasm/pdf": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "@types/node": "catalog:",
@@ -114,7 +115,7 @@
                 }
             },
             "codegen": {
-                "executor": "@rasm/nx:codegen",
+                "executor": "@rasm/nx:run",
                 "options": {
                     "commands": [
                         [
@@ -122,7 +123,8 @@
                             "codegen.ts",
                             "{args.file}"
                         ]
-                    ]
+                    ],
+                    "cwd": "{projectRoot}"
                 },
                 "dependsOn": [
                     {
@@ -141,6 +143,7 @@
                     {
                         "dependentTasksOutputFiles": "**/libDarwinExports.dylib"
                     },
+                    "{workspaceRoot}/libs/typescript/developer/nx/delivery/install.ts",
                     {
                         "input": "production",
                         "projects": [
@@ -175,7 +178,7 @@
                     "{projectRoot}/sdk"
                 ],
                 "metadata": {
-                    "description": "Compiles sdk.cpp against the macOS SDK and the release DarwinExports library, writes the layouts, constants, names, node:ffi signatures, and image install names it prints to sdk/bindings.ts, and copies the stripped library beside them"
+                    "description": "Compiles sdk.cpp against the macOS SDK and the release DarwinExports library, then replaces the sdk folder with the layouts, constants, names, node:ffi signatures, and image install names it prints and the stripped, ad hoc signed library"
                 }
             },
             "pack": {
