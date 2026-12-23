@@ -16,7 +16,7 @@ dev   = [
 
     # --- [CHECKERS]
 
-    "mypy",                                                 # Type checker owning `exhaustive-match`, the `disallow_any_*` flags, `no-any-return`, unreachable code, and unused `type: ignore` comments
+    "mypy",                                                 # Type checker owning the `disallow_any_*` flags, `no-any-return`, unreachable code, and unused `type: ignore` comments
     "refurb",                                               # FURB checks Ruff lacks, over a mypy build
     "refurb-taraz",                                         # Typed functional and expression-oriented Python checks
     "ty",                                                   # Type checker of every project
@@ -469,19 +469,19 @@ disable_error_code = [
     "import-not-found",
     "index",
     "list-item",
-    "metaclass",                                                                               # mypy also refuses dynamic metaclasses
+    "metaclass",                                                           # mypy also refuses dynamic metaclasses
     "name-defined",
     "name-match",
-    "narrowed-type-not-subtype",                                                               # ty owns `disjoint-type-is-narrowing` and `suspicious-type-is-narrowing`
+    "narrowed-type-not-subtype",                                           # ty owns `disjoint-type-is-narrowing` and `suspicious-type-is-narrowing`
     "no-overload-impl",
     "no-redef",
-    "no-untyped-def",                                                                          # Ruff ANN owns missing annotations
+    "no-untyped-def",                                                      # Ruff ANN owns missing annotations
     "operator",
     "override",
     "redundant-cast",
     "return",
     "return-value",
-    "str-format",                                                                              # Ruff UP031 and UP032 cover `%` and `format` calls
+    "str-format",                                                          # Ruff UP031 and UP032 cover `%` and `format` calls
     "truthy-function",
     "type-arg",
     "typeddict-item",
@@ -491,9 +491,9 @@ disable_error_code = [
     "unused-coroutine",
     "used-before-def",
     "valid-type",
-    "var-annotated",                                                                           # mypy reports comprehension variables in lambdas inferred by generic calls
-]                                                                                              # ty owns the remaining diagnostics
-enable_error_code  = ["exhaustive-match", "redundant-self", "truthy-bool", "unused-awaitable"] # ty owns `deprecated`, `missing-override-decorator`, `truthiness-test-of-iterable`, and `unused-coroutine`, which reads coroutines alone, and Ruff PGH003 owns `ignore-without-code`
+    "var-annotated",                                                       # mypy reports comprehension variables in lambdas inferred by generic calls
+]                                                                          # ty owns the remaining diagnostics
+enable_error_code  = ["redundant-self", "truthy-bool", "unused-awaitable"] # ty owns `deprecated`, `missing-override-decorator`, `non-exhaustive-match`, `truthiness-test-of-iterable`, and `unused-coroutine`, which reads coroutines alone, and Ruff PGH003 owns `ignore-without-code`
 
 # --- [MODULES]
 
@@ -531,7 +531,7 @@ disable    = [
     "FURB121",    # Ruff SIM101 reports the form
     "FURB124",    # Chained `x is y is z` compares outer operands mypy comparison-overlap rejects when types differ
     "FURB125",    # Ruff PLR1711 reports the form
-    "FURB126",    # Dropping a trailing `case _` arm fails mypy exhaustive-match
+    "FURB126",    # Dropping a trailing `case _` arm fails ty `non-exhaustive-match`
     "FURB128",    # Ruff PLR1712 reports the form
     "FURB130",    # Ruff SIM118 reports the form
     "FURB132",    # Named receiver types do not prove exact builtin mutation, hashing, or equality

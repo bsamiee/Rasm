@@ -11,7 +11,7 @@ requires-python = "==3.13.*"               # Python minor Blender bundles, the o
 dev   = [
     # --- [CHECKERS]
 
-    "mypy",                                                 # Type checker owning `exhaustive-match`, the `disallow_any_*` flags, `no-any-return`, unreachable code, and unused `type: ignore` comments
+    "mypy",                                                 # Type checker owning the `disallow_any_*` flags, `no-any-return`, unreachable code, and unused `type: ignore` comments
     "refurb",                                               # FURB checks Ruff lacks, over a mypy build
     "refurb-taraz",                                         # Typed functional and expression-oriented Python checks
     "ty",                                                   # Type checker of every member
