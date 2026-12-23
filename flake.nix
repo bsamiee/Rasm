@@ -266,11 +266,12 @@
                     pkgs.sqlite
                   ];
                 };
+                packages = [ pkgs.local.ctcache ];
               };
 
               cpp = {
                 requires = [ "cpp-llvm" ] ++ lib.optional isDarwin "swift" ++ lib.optional isLinux "cpp-format";
-                cpp.environmentIdentity = lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
+                cpp.environmentIdentity = [ pkgs.local.ctcache ] ++ lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
                 variables = lib.optionalAttrs isDarwin { RHINO_SDK_CPP_ROOT = "${pkgs.local.rhino-sdk-cpp}"; };
               };
 

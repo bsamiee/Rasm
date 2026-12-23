@@ -49,9 +49,10 @@ Generated paths, which Git ignores:
 |  [08]   | `.cache/.build/cmake/llvm/vcpkg_installed/`              | Ports shared by `default` and `release`          |
 |  [09]   | `$XDG_CACHE_HOME/vcpkg/{archives,downloads,registries}/` | Binary cache, sources, and registries of vcpkg   |
 |  [10]   | `$XDG_CACHE_HOME/sccache/`                               | Compiler cache (64 GiB cap), one server per user |
-|  [11]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`    | Port staging of one preset                       |
-|  [12]   | `$XDG_CACHE_HOME/llvm/lto/`                              | ThinLTO cache of `release` and `xcode` links     |
-|  [13]   | `CMakeUserPresets.json`                                  | Local presets one machine adds                   |
+|  [11]   | `$XDG_CACHE_HOME/ctcache/<environment>/`                 | Results of clang-tidy per source file            |
+|  [12]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`    | Port staging of one preset                       |
+|  [13]   | `$XDG_CACHE_HOME/llvm/lto/`                              | ThinLTO cache of `release` and `xcode` links     |
+|  [14]   | `CMakeUserPresets.json`                                  | Local presets one machine adds                   |
 
 Layout rules:
 - Preset `unreal` appends the engine root to its preset name in the build tree and output paths
@@ -213,7 +214,9 @@ Presets:
 - macOS sanitizer presets build with `-O0`, so `xcode-asan` is the build to debug native code in there, and `default` elsewhere
 - `lint` and `xcode-lint` inherit `tidy`, which builds `Debug` without precompiled headers, and `fix` and `xcode-fix` inherit `tidy-fix`
 - Both lint presets build in `.cache/.build/cmake/lint`, and both fix presets in `.cache/.build/cmake/fix`, as one host runs one family
-- `tidy-fix` turns findings into warnings. CMake resolves `fixes` relative to each target’s binary directory
+- `tidy` runs clang-tidy through ctcache, which skips a unit it passed with the same preprocessed source, configuration and arguments, in any checkout
+- `CTCACHE_DIR` names `CMAKE_SYSTEM_ENVIRONMENT_ID`, as the key of ctcache leaves out the clang-tidy version
+- `tidy-fix` disables ctcache, as a skipped unit exports no fixes, and turns findings into warnings. CMake resolves `fixes` relative to each target’s binary directory
 
 Toolchain flags:
 - `clang.cmake` sets every flag through `_INIT` variables, which reach try-compiles, ports, and package consumers, and seed a tree's cache once
