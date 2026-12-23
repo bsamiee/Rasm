@@ -3,7 +3,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "rhino/events/events.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/identities.h"
 
