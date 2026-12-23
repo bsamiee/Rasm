@@ -157,7 +157,11 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
                 const [r = 0, g = 0, b = 0] = layer.to(spaces.sRGB).coords.map((channel) => Color.clampUnit(channel ?? 0));
                 return { mode: 'rgb', r, g, b, alpha: layer.alpha ?? 1 };
             }),
-            mode,
+            Match.value(mode).pipe(
+                Match.when('hard-light', () => hardLight),
+                Match.when('overlay', () => (backdrop: number, source: number) => hardLight(source, backdrop)),
+                Match.orElse(() => mode),
+            ),
         );
         return Color.of(spaces.sRGB, [composite.r, composite.g, composite.b], composite.alpha ?? 1);
     };
@@ -403,6 +407,8 @@ const foldContrast = (
         },
     });
 };
+
+const hardLight = (backdrop: number, source: number) => (source <= 0.5 ? 2 * backdrop * source : 1 - 2 * (1 - backdrop) * (1 - source));
 
 const contrastMetrics = Function.memoize((color: Color) => {
     const xyzCoords = color.space.to(spaces.XYZ_D65, [...color.coords]);

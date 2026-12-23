@@ -72,7 +72,7 @@ describe('projects', () => {
 
         const { nodes } = await workspace.graph(cpp);
 
-        expect(Record.keys(nodes)).toStrictEqual(['examples', 'kit']);
+        expect(Record.keys(nodes)).toStrictEqual(['kit']);
     });
 
     test('refuses presets files that include each other', async ({ workspace }) => {

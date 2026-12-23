@@ -81,7 +81,7 @@ auto reported_mode(auto mode, auto first, auto start) {
 }
 
 auto answered(CRhinoCommand::result result, decltype(rhino_shape_answer::data) data = {}) -> rhino_shape_answer {
-    return {.data = data, .result = static_cast<std::int32_t>(result), .degree = 0, .point_count = 0, .deformable = false, .reserved = {}, .mode = {}};
+    return {.data = data, .result = static_cast<std::int32_t>(result), .degree = 0, .point_count = 0, .mode = {}, .deformable = false, .reserved = {}};
 }
 
 auto answered(const auto& args, decltype(rhino_shape_answer::data) data, decltype(rhino_shape_answer::mode) mode) -> rhino_shape_answer {
@@ -90,9 +90,9 @@ auto answered(const auto& args, decltype(rhino_shape_answer::data) data, decltyp
         .result = static_cast<std::int32_t>(CRhinoCommand::success),
         .degree = args.Degree(),
         .point_count = args.PointCount(),
+        .mode = mode,
         .deformable = args.Deformable() != 0,
-        .reserved = {},
-        .mode = mode
+        .reserved = {}
     };
 }
 

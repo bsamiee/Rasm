@@ -34,7 +34,7 @@ TEST_CASE("Offset bindings write the multiplication table across partial groups 
         const auto [width, group] = GENERATE(table<NSUInteger, std::optional<MTLSize>>({{31U, std::nullopt}, {32U, MTLSizeMake(8U, 2U, 1U)}, {33U, MTLSizeMake(8U, 2U, 1U)}}));
         CAPTURE(width);
         constexpr int bias = -97;
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open());
         const auto grid = MTLSizeMake(width, 3U, 1U);
         const auto columns = std::views::indices(width) | std::views::transform([](NSUInteger x) { return static_cast<int>(x + 1U) - bias; });
         constexpr int sentinel = std::numeric_limits<int>::min() / 2;
@@ -59,7 +59,7 @@ TEST_CASE("Each active slot requires exactly one aligned binding with room for i
         const auto slot = GENERATE(2U, 5U, 7U);
         const auto [copies, offset] = GENERATE(table<unsigned, NSUInteger>({{0U, 0U}, {2U, 0U}, {1U, 1U}, {1U, sizeof(int)}, {1U, sizeof(halves)}}));
         CAPTURE(slot, copies, offset);
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open());
         const auto payload = checked(harness.upload(halves));
         const std::array slots{2U, 5U, 7U};
         const auto compile_with = [&](unsigned count, NSUInteger shift) {
@@ -77,7 +77,7 @@ TEST_CASE("Each active slot requires exactly one aligned binding with room for i
 
 TEST_CASE("Two sparse threadgroup allocations serve full and partial groups within the padded device budget", "[gpu]") {
     @autoreleasepool {
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open());
         constexpr NSUInteger lanes = 5U;
         constexpr std::array source{2, 3, 5, 7, 11, 13, 17, 19, 23, 29};
         constexpr int sentinel = std::numeric_limits<int>::min();
@@ -143,7 +143,7 @@ TEST_CASE("A texture bound to the wrong direction is refused before encoding", "
     @autoreleasepool {
         const auto slot = GENERATE(0UZ, 1UZ);
         CAPTURE(slot);
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open());
         const auto grid = MTLSizeMake(1U, 1U, 1U);
         constexpr std::array usages{MTLTextureUsageShaderWrite, MTLTextureUsageShaderRead};
         Dispatch pass{
@@ -165,7 +165,7 @@ TEST_CASE("A texture bound to the wrong direction is refused before encoding", "
 
 TEST_CASE("A second draw cannot borrow the first draw's fragment color", "[gpu]") {
     @autoreleasepool {
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open());
         const auto output = checked(harness.texture(MTLSizeMake(1, 1, 1), MTLPixelFormatRGBA8Unorm, MTLTextureUsageRenderTarget));
         const Render_draw unbound{.vertex_entry = "covering_vertex", .fragment_entry = "solid_fragment"};
         auto bound = unbound;
@@ -183,7 +183,7 @@ TEST_CASE("A second draw cannot borrow the first draw's fragment color", "[gpu]"
 
 TEST_CASE("A draw blends its color into the cleared target through separate color and alpha equations behind its write mask", "[gpu]") {
     @autoreleasepool {
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open());
         const auto target = checked(harness.texture(MTLSizeMake(2, 2, 1), MTLPixelFormatRGBA16Float, MTLTextureUsageRenderTarget));
         const Blending blending{
             .rgb = {.destination = MTLBlendFactorOneMinusSourceAlpha}, .alpha = {.source = MTLBlendFactorSourceAlpha, .destination = MTLBlendFactorOne, .operation = MTLBlendOperationReverseSubtract}
@@ -205,7 +205,7 @@ TEST_CASE("A draw blends its color into the cleared target through separate colo
 
 TEST_CASE("Function constant order leaves output unchanged while values and presence select output and bindings", "[gpu]") {
     @autoreleasepool {
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open());
         constexpr NSUInteger addend_slot = 0U;
         constexpr NSUInteger stride_slot = 3U;
         constexpr NSUInteger shifts_enabled_slot = 4U;
@@ -249,7 +249,7 @@ TEST_CASE("Function constant order leaves output unchanged while values and pres
 
 TEST_CASE("An unstitched pipeline cannot stand in for an empty stitching graph", "[gpu]") {
     @autoreleasepool {
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open());
         const auto word = checked(harness.upload(std::array{1}));
         const Dispatch plain{.entry = "compute_probe", .grid = MTLSizeMake(1, 1, 1), .buffers = {{.index = 2, .buffer = word}, {.index = 5, .buffer = word}, {.index = 7, .buffer = word}}};
         auto stitched = plain;
@@ -264,7 +264,7 @@ TEST_CASE("An unstitched pipeline cannot stand in for an empty stitching graph",
 
 TEST_CASE("Texture passes read rows without padding and report the first unwritten output", "[gpu]") {
     @autoreleasepool {
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open());
         const auto padding = GENERATE(1UZ, 5UZ);
         CAPTURE(padding);
         constexpr std::array first{std::array{1.0F, -2.0F, 3.0F, 0.125F}, std::array{-5.0F, 4.0F, 0.5F, 0.5F}, std::array{7.0F, 6.0F, -4.0F, 0.625F}};
@@ -301,7 +301,7 @@ TEST_CASE("An array upload refuses data holding fewer slices than it requests, h
     @autoreleasepool {
         const auto slices = GENERATE(2UZ, std::numeric_limits<NSUInteger>::max() / sizeof(float) + 1U);
         CAPTURE(slices);
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open());
         constexpr std::array texels{1.0F, -2.0F};
         const auto bytes = std::as_bytes(std::span{texels});
         const auto extent = MTLSizeMake(1, 1, 1);
@@ -314,7 +314,7 @@ TEST_CASE("An array upload refuses data holding fewer slices than it requests, h
 
 TEST_CASE("Pitched array uploads preserve each slice for typed and byte readback", "[gpu]") {
     @autoreleasepool {
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open());
         constexpr NSUInteger width = 3U;
         constexpr NSUInteger height = 2U;
         constexpr NSUInteger padding = 2U;
@@ -357,7 +357,7 @@ TEST_CASE("Pitched array uploads preserve each slice for typed and byte readback
 
 TEST_CASE("Native 2D texture readback preserves its texel layout and refuses a slice", "[gpu]") {
     @autoreleasepool {
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open());
         constexpr std::array texels{std::array{1.0F, -2.0F, 3.0F, 0.25F}, std::array{-4.0F, 0.0F, 0.5F, 0.75F}};
         MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:texels.size() height:1U mipmapped:NO];
         descriptor.storageMode = MTLStorageModeShared;
@@ -383,7 +383,7 @@ TEST_CASE("Readback requires shared storage containing a whole number of element
         const auto [storage, size] =
             GENERATE(table<MTLResourceOptions, NSUInteger>({{MTLResourceStorageModePrivate, sizeof(std::uint32_t)}, {MTLResourceStorageModeShared, sizeof(std::uint32_t) + 1U}}));
         CAPTURE(storage, size);
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open());
         const id<MTLBuffer> buffer = [harness.device() newBufferWithLength:size options:storage];
         REQUIRE(buffer != nil);
         const auto refused = harness.read<std::uint32_t>(buffer);
@@ -396,7 +396,7 @@ TEST_CASE("Readback requires shared storage containing a whole number of element
 
 TEST_CASE("A short copy destination refuses the whole batch before a preceding fill can destroy data", "[gpu]") {
     @autoreleasepool {
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open());
         constexpr std::array original{13, 31};
         const auto image = checked(harness.upload(original));
         const auto short_buffer = checked(harness.upload(std::array{47}));
@@ -410,7 +410,7 @@ TEST_CASE("A short copy destination refuses the whole batch before a preceding f
 
 TEST_CASE("A copy cannot write through a residency set that only covers the source", "[gpu]") {
     @autoreleasepool {
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open());
         const auto source = checked(harness.upload(std::array{37U}));
         const auto target = checked(harness.upload(std::array{19U}));
         const auto covered = checked(harness.compile(std::array<Step, 1>{Fill{.buffer = source}}));
@@ -425,7 +425,7 @@ TEST_CASE("A copy cannot write through a residency set that only covers the sour
 
 TEST_CASE("A dependent copy sees the preceding commit before a later fill reuses its source", "[gpu]") {
     @autoreleasepool {
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open());
         const auto source = checked(harness.upload(std::array{0U, 0U}));
         const auto target = checked(harness.upload(std::array{1U, 2U, 3U}));
         const auto first = checked(harness.compile(std::array<Step, 1>{Fill{.buffer = source, .value = 0xFFU}}));
@@ -444,7 +444,7 @@ TEST_CASE("A long batch reports a complete interval inside its commit for every 
     @autoreleasepool {
         const auto mode = GENERATE(Commit_mode::pass_timestamps, Commit_mode::stage_timestamps_precise);
         CAPTURE(mode);
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open());
         const auto buffer = checked(harness.buffer(4096U));
         const std::vector<Step> commands(257U, Fill{.buffer = buffer});
         const auto timing = checked(harness.run(commands, mode));
@@ -459,7 +459,7 @@ TEST_CASE("A long batch reports a complete interval inside its commit for every 
 
 TEST_CASE("Outstanding commits keep their own outputs and timing labels across later submissions", "[gpu]") {
     @autoreleasepool {
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open());
         constexpr std::array addends{41, 17, -5, 199, 27, 10, -33, 77};
         constexpr std::array modes{
             Commit_mode::stage_timestamps_precise,
@@ -502,7 +502,7 @@ TEST_CASE("Depth-tested rendering feeds compute and releases temporary resources
     @autoreleasepool {
         const auto clear_depth = GENERATE(0.0, 0.75);
         CAPTURE(clear_depth);
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open());
         const auto extent = MTLSizeMake(3U, 2U, 1U);
         const auto count = extent.width * extent.height;
         const std::vector untouched(4U * count, std::numeric_limits<float>::quiet_NaN());

@@ -136,6 +136,8 @@
     </Folder>
     <Folder Name="/tests/support/dotnet/">
         <Project Path="tests/support/dotnet/Rasm.Benchmarking/Rasm.Benchmarking.csproj" />
+        <Project Path="tests/support/dotnet/Rasm.Testing.Containers.Tests/Rasm.Testing.Containers.Tests.csproj" />
+        <Project Path="tests/support/dotnet/Rasm.Testing.Containers/Rasm.Testing.Containers.csproj" />
         <Project Path="tests/support/dotnet/Rasm.Testing.Tests/Rasm.Testing.Tests.csproj" />
         <Project Path="tests/support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </Folder>

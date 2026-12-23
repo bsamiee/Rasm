@@ -1,5 +1,8 @@
 import { Array, Function, Number, Option, Record, Result, Schema, SchemaGetter, Struct } from 'effect';
-import { Direction, Face, Feature, type FeatureNameIds, type Font, otTagsFromScriptAndLanguage } from 'harfbuzzjs';
+import { Feature, type FeatureNameIds, otTagsFromScriptAndLanguage } from 'harfbuzzjs';
+import { Direction } from 'harfbuzzjs/engine/buffer';
+import { Face } from 'harfbuzzjs/face';
+import type { Font } from 'harfbuzzjs/font';
 import type { Names } from '#/font/names';
 import type { Tables } from '#/font/tables';
 import type { ShapedText } from '#/shaping/shaped-text';

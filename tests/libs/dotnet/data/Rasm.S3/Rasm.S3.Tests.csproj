@@ -17,7 +17,6 @@
         <PackageReference Include="AWSSDK.S3" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="NodaTime" />
-        <PackageReference Include="Testcontainers" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
@@ -25,5 +24,6 @@
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.S3/Rasm.S3.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
+        <ProjectReference Include="../../../../support/dotnet/Rasm.Testing.Containers/Rasm.Testing.Containers.csproj" />
     </ItemGroup>
 </Project>

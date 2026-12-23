@@ -611,7 +611,7 @@ auto read_captive_links(rhino_object object, std::optional<rhino_uuid&> control,
                 return values::present(captive_ids_of(owner), values::Rhino_error::declined).transform([&](const ON_UuidList& held) {
                     const auto address = values::identity_of(owner);
                     const auto links = std::views::counted(held.Array(), held.Count()) | std::views::transform([document = address.document](ON_UUID id) {
-                        return rhino_captive_link{.id = std::bit_cast<rhino_uuid>(id), .live = live_object(document, id).has_value()};
+                        return rhino_captive_link{.id = std::bit_cast<rhino_uuid>(id), .live = live_object(document, id).has_value(), .reserved = {}};
                     });
                     values::deliver(receiver, std::invoke(project, links) | std::ranges::to<std::vector>());
                     return address.id;

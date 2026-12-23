@@ -2,15 +2,14 @@
     "name": "@rasm/infra",
     "private": true,
     "description": "Pulumi programs for cloud resources, local containers, and app hosting",
-    "bin": "./stacks.ts",
     "type": "module",
+    "main": "./stacks.ts",
     "imports": {
         "#/*": "./*.ts",
         "#/*.json": "./*.json"
     },
     "dependencies": {
         "@cloudflare/build-output-utils": "catalog:",
-        "@effect/platform-node": "catalog:",
         "@nx/devkit": "catalog:",
         "@pulumi/cloudflare": "catalog:",
         "@pulumi/docker": "catalog:",
@@ -22,7 +21,6 @@
         "@pulumi/pulumi": "catalog:",
         "@pulumi/tailscale": "catalog:",
         "@pulumi/tls": "catalog:",
-        "@rasm/errors": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
@@ -30,6 +28,7 @@
         "nx": "catalog:"
     },
     "devDependencies": {
+        "@rasm/nx-pulumi": "workspace:*",
         "@types/node": "catalog:"
     },
     "engines": {

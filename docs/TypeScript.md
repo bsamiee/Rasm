@@ -133,7 +133,6 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 - Browser and Worker projects select `*.browser.test.ts` and `*.workers.test.ts`. Nx loads Vitest beside each config
 - Shared settings restrict snapshot writes and restore mocks, stubs, and randomness. Integration suites own exceptions to the default timeout
 - Direct Vitest runs write attachments under `.artifacts/vitest/<config owner>/`. Nx assigns attachments per project
-- `tsc --noEmit` checks `*.test-d.ts` files
 - Hybrid Vitest and Playwright projects run both under `test`, each in its own task
 - `playwrightConfig` of `@rasm/testing/playwright/config` retries no test and fails a run where a retried test passes
 - `@rasm/nx-vitest` infers `bench` where `*.bench.ts` files match and runs benchmarks serially without task caching

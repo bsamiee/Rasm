@@ -23,7 +23,7 @@ const PulumiProject = {
     sdks: 'sdks',
     language: 'nodejs',
     Packages,
-    Document: Schema.fromJsonString(Schema.Struct({ packages: Packages.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) })),
+    Document: Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString, packages: Packages.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) })),
     Package: Schema.Struct({
         nx: Schema.Struct({
             metadata: Schema.Struct({ pulumi: Schema.Struct({ appConfig: Schema.optionalKey(Schema.NonEmptyString), assets: Schema.Record(Schema.String, ReleaseAsset).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }).pipe(

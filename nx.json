@@ -112,7 +112,7 @@
                         "tools": { "dependsOn": ["libs"] },
                         "products": { "dependsOn": ["libs", "products"] },
                         "plugins": { "dependsOn": ["libs"], "scoped": true },
-                        "infra": { "dependsOn": ["libs"] },
+                        "infra": { "dependsOn": ["libs", "products"] },
                         "tests/support": { "dependsOn": [".config/cmake/ports", "libs", "tests/support"] },
                         "tests/benchmarks": { "dependsOn": [".config/cmake/ports", ".config/xcode", "libs", "products", "tools", "tests/support"], "scoped": true, "allowApps": true },
                         "tests/libs": { "dependsOn": [".config/cmake/ports", ".config/xcode", "libs", "tests/support"], "allowApps": true },

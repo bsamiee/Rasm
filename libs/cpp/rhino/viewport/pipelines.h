@@ -124,6 +124,7 @@ typedef struct rhino_mode_rendering {
     bool custom_render_meshes;
     bool post_gamma;
     bool surface_color;
+    uint8_t reserved;
 } rhino_mode_rendering;
 
 typedef enum rhino_mode_iso_capacity : int32_t { rhino_mode_iso_capacity_bands = 10 } rhino_mode_iso_capacity;
@@ -139,6 +140,7 @@ typedef struct rhino_mode_iso {
     int32_t frequency;
     int32_t used_band_count;
     bool discard_gap;
+    uint8_t reserved[7];
 } rhino_mode_iso;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

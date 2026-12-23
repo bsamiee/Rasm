@@ -1,7 +1,8 @@
 import { Path } from '@rasm/vector/path';
 import { Point } from '@rasm/vector/primitives/point';
 import { Array, Function, MutableHashMap, Option, Record } from 'effect';
-import type { Font, SvgPathCommand } from 'harfbuzzjs';
+import type { SvgPathCommand } from 'harfbuzzjs';
+import type { Font } from 'harfbuzzjs/font';
 import type { Face } from '#/font/face';
 import type { ShapedText } from '#/shaping/shaped-text';
 
