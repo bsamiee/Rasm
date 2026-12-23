@@ -47,6 +47,7 @@
         <_RhinoFrameworks>$([MSBuild]::NormalizeDirectory('$(_RhinoApplicationPath)', 'Contents', 'Frameworks'))</_RhinoFrameworks>
         <_RhinoResources>$([MSBuild]::NormalizeDirectory('$(_RhinoFrameworks)', 'RhCore.framework', 'Resources'))</_RhinoResources>
         <_RhinoPropertyList>$([MSBuild]::NormalizePath('$(_RhinoApplicationPath)', 'Contents', 'Info.plist'))</_RhinoPropertyList>
+        <_RhinoApplicationBuild Condition="Exists('$(_RhinoPropertyList)')">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(_RhinoPropertyList)')), `CFBundleVersion&lt;/key&gt;\s*&lt;string&gt;([^&lt;]+)`).Groups[1].Value)</_RhinoApplicationBuild>
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino for Windows" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(_RhinoPlatform)' == 'windows' and '$(_RhinoApplicationPath)' != ''">
@@ -118,7 +119,14 @@
         </AssemblyAttribute>
     </ItemGroup>
 
-    <ItemGroup Label="Rhino SDK Metadata" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and $([MSBuild]::IsOSUnixLike())">
+    <ItemGroup Label="Rhino for Mac" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and '$(_RhinoApplicationBuild)' != '' and $([MSBuild]::VersionGreaterThanOrEquals('$(_RhinoApplicationBuild)', '$(RhinoSdkBuild)'))">
+        <_RhinoMetadataName Include="RhinoCommon;Rhino.UI;Eto;System.Windows.Forms;System.Windows.Forms.Primitives" />
+        <_RhinoMetadataCandidate Include="@(_RhinoMetadataName->'$(_RhinoResources)%(Identity).dll')" />
+        <_RhinoRuntimeAssembly Include="@(_RhinoMetadataCandidate)" Condition="'@(_RhinoMetadataCandidate->Exists()->Count())' == '@(_RhinoMetadataCandidate->Count())'" />
+        <Reference Include="@(_RhinoRuntimeAssembly)" Private="true" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino SDK Metadata" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and $([MSBuild]::IsOSUnixLike()) and '@(_RhinoRuntimeAssembly)' == ''">
         <_RhinoSdkMetadata Include="$(PkgRhinoCommon)/lib/net48/*.dll" Condition="'$(PkgRhinoCommon)' != ''" />
         <_RhinoMonoMetadata Include="$(MonoGac)/System.Windows.Forms/*/System.Windows.Forms.dll" Condition="'$(MonoGac)' != ''" />
         <Reference Include="@(_RhinoSdkMetadata);@(_RhinoMonoMetadata)" Private="true" />
@@ -132,7 +140,7 @@
     <ItemGroup Label="Rhino Fingerprint">
         <_RhinoCacheFile Include="$(_RhinoPropertyList)" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoPropertyList)' != '' and $([MSBuild]::IsOSPlatform(`OSX`))" />
         <_RhinoCacheFile Include="$(_RhinoResources);$(_RhinoResources)RhinoCommon.dll" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(_RhinoResources)' != ''" />
-        <_RhinoCacheFile Include="$(_RhinoRuntimeConfiguration);@(_RhinoMonoMetadata);@(_RhinoMacAssembly)" />
+        <_RhinoCacheFile Include="$(_RhinoRuntimeConfiguration);@(_RhinoMetadataCandidate);@(_RhinoMonoMetadata);@(_RhinoMacAssembly)" />
         <_RhinoCacheFile Update="@(_RhinoCacheFile)" EncodedPath="$([MSBuild]::ConvertToBase64('%(FullPath)'))" />
         <_RhinoCacheArguments Include="Rhino" Paths="@(_RhinoCacheFile->Distinct()->'%(EncodedPath)', ' ')" Condition="'@(_RhinoCacheFile)' != ''" />
         <NxRuntimeInput Include="@(_RhinoCacheArguments->'$(_RhinoFingerprintCommand) %(Paths)')" />
