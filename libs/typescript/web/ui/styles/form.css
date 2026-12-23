@@ -1,3 +1,5 @@
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
+
 @layer components {
     :is([data-field], [data-error-summary], [data-error-summary-list]) { display: grid; gap: var(--space-3xs); }
 

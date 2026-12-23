@@ -1,11 +1,11 @@
 @import '@rasm/web-ui/styles/index.css';
 @import '@rasm/web-media/view/picture.css';
 
+/* --- [TOKENS] ----------------------------------------------------------------------- */
+
 @custom-media --compact-index (width < 850px);
 @custom-media --phone (width < 37.5rem);
 @custom-media --short-landscape (height <= 500px) and (orientation: landscape);
-
-/* --- [TOKENS] ----------------------------------------------------------------------- */
 
 @layer tokens {
     :root {
@@ -136,6 +136,18 @@
     :is(.plain-link, .quiet-link, .overview-trigger, .work-index > a) { display: inline-flex; flex-shrink: 0; gap: var(--space-3xs); align-items: center; min-block-size: var(--target); }
 
     :is(.quiet-link, .overview-tile[data-selected] .overview-label) { text-decoration: underline; text-underline-offset: var(--space-3xs); }
+
+    @media (hover: hover) {
+        .button:hover:not(:disabled, [data-disabled], [aria-disabled='true']) { background: var(--color-foreground-hover); }
+
+        :is(.button-ghost, .button-outline):hover:not(:disabled, [data-disabled], [aria-disabled='true']), [data-overlay-anchor] > button:hover:not(:disabled, [data-disabled], [aria-disabled='true']) { background: var(--color-hover); }
+
+        :is(.icon-button, .plain-link, .quiet-link, .overview-trigger):hover, :is(.work-index > a, .carousel-toolbar > .button:not(:disabled, [aria-disabled='true'])):hover { color: var(--color-accent); }
+
+        .work-index [data-section-nav-link]:hover { text-decoration-line: underline; }
+
+        .overview-tile:hover { background: var(--color-panel); }
+    }
 
     /* --- [SITE] */
 
@@ -525,18 +537,6 @@
     }
 
     .viewer-stage :where(img) { max-inline-size: none; }
-
-    @media (hover: hover) {
-        .button:hover:not(:disabled, [data-disabled], [aria-disabled='true']) { background: var(--color-foreground-hover); }
-
-        :is(.button-ghost, .button-outline):hover:not(:disabled, [data-disabled], [aria-disabled='true']), [data-overlay-anchor] > button:hover:not(:disabled, [data-disabled], [aria-disabled='true']) { background: var(--color-hover); }
-
-        :is(.icon-button, .plain-link, .quiet-link, .overview-trigger):hover, :is(.work-index > a, .carousel-toolbar > .button:not(:disabled, [aria-disabled='true'])):hover { color: var(--color-accent); }
-
-        .work-index [data-section-nav-link]:hover { text-decoration-line: underline; }
-
-        .overview-tile:hover { background: var(--color-panel); }
-    }
 }
 
 /* --- [MOTION] ----------------------------------------------------------------------- */

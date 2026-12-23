@@ -1,3 +1,5 @@
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
+
 @layer components {
     [data-icon] {
         display: inline-block;

@@ -1,3 +1,5 @@
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
+
 @layer components {
     [data-skip-link] { display: block; padding-block: var(--space-2xs); padding-inline: var(--space-s); color: var(--color-inverse); background: var(--color-foreground); }
 

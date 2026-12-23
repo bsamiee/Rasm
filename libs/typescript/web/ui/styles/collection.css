@@ -1,3 +1,5 @@
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
+
 @layer components {
     :is([role='menu'], [role='listbox']) { padding: var(--space-3xs); }
 
@@ -18,8 +20,6 @@
 
     [role='option'] > [id] + [id] { display: block; color: var(--color-muted); }
 
-    [data-focus-strip-item] { border-radius: var(--radius); }
-
     [data-focus-strip] {
         position: relative;
         display: grid;
@@ -38,6 +38,8 @@
 
         &[data-orientation='vertical'] { display: flex; flex-direction: column; gap: var(--space-3xs); align-items: stretch; overflow-block: auto; overscroll-behavior-block: contain; }
     }
+
+    [data-focus-strip-item] { border-radius: var(--radius); }
 
     [data-focus-strip-overflow] {
         display: inline-grid;

@@ -1,4 +1,4 @@
-/* --- [EDITOR] ----------------------------------------------------------------------- */
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
     /* --- [LAYOUT] */
@@ -24,6 +24,14 @@
 
     .editor-failure { padding-block: var(--space-m); }
 
+    .request-alert[data-surface] {
+        padding: var(--space-s);
+        border: 0;
+        border-inline-start: 3px solid var(--accent-active);
+
+        .alert-link { display: block; min-block-size: var(--target); color: var(--color-accent); text-align: start; text-decoration: underline; text-underline-offset: var(--space-3xs); }
+    }
+
     .draft-bar {
         padding-block-end: var(--space-s);
         border-block-end: var(--line);
@@ -44,8 +52,6 @@
     .field-pair { display: grid; grid-template-columns: if(media(width < 37.5rem): minmax(0, 1fr); else: repeat(2, minmax(0, 1fr))); gap: var(--space-s); }
 
     .meta-line { display: block; margin-block-start: var(--space-3xs); }
-
-    .file-name { margin-block-end: var(--space-2xs); }
 
     /* --- [ENTRIES] */
 
@@ -173,6 +179,8 @@
 
     .asset-name { display: block; margin-block-start: var(--space-xs); }
 
+    .file-name { margin-block-end: var(--space-2xs); }
+
     .library-detail { padding-inline-start: if(media(width >= 850px): var(--space-m); else: 0); border-inline-start: if(media(width >= 850px): var(--line); else: 0); }
 
     .library-preview { padding: var(--space-xs); }
@@ -206,16 +214,6 @@
     .upload-row { gap: var(--space-2xs) var(--space-s); padding-block: var(--space-xs); border-block-end: var(--line); }
 
     :is(.upload-meta, .upload-progress) { flex: 1 1 11rem; min-inline-size: 0; }
-
-    /* --- [ALERTS] */
-
-    .request-alert[data-surface] {
-        padding: var(--space-s);
-        border: 0;
-        border-inline-start: 3px solid var(--accent-active);
-
-        .alert-link { display: block; min-block-size: var(--target); color: var(--color-accent); text-align: start; text-decoration: underline; text-underline-offset: var(--space-3xs); }
-    }
 
     /* --- [CONTROLS] */
 

@@ -1,7 +1,7 @@
 @import 'pdfjs-dist/web/pdf_viewer.css' layer(vendor);
 @import '@rasm/pdf/viewer/reader.css';
 
-/* --- [SHEETS] ----------------------------------------------------------------------- */
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
     .pdf-sheet {

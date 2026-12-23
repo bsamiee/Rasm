@@ -1,4 +1,4 @@
-/* --- [LIGHTBOX] --------------------------------------------------------------------- */
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
     [data-media-lightbox] { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: var(--space-2xs); min-block-size: 0; }

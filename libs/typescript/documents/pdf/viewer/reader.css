@@ -1,4 +1,4 @@
-/* --- [READER] ----------------------------------------------------------------------- */
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
     [data-pdf-reader] { display: flex; flex: 1; flex-direction: column; gap: var(--space-3xs); min-block-size: 0; }
@@ -22,8 +22,6 @@
 
         [data-pdf-reader][data-mode='preview'] & { overflow: clip; }
     }
-
-    /* --- [CONTROLS] */
 
     [data-pdf-reader-header] { display: flex; flex-wrap: wrap; gap: var(--space-2xs); align-items: center; justify-content: center; }
 
