@@ -2,7 +2,6 @@
     "mcpServers": {
         "awwwards": { "type": "http", "url": "http://127.0.0.1:7492/awwwards-mcp", "timeout": 600000, "default_tools_approval_mode": "approve", "tool_timeout_sec": 600, "timeoutSeconds": 600 },
         "claudeCodeDocs": { "type": "http", "url": "https://code.claude.com/docs/mcp", "default_tools_approval_mode": "approve" },
-        "colab": { "type": "http", "url": "http://127.0.0.1:7493/mcp/colab", "default_tools_approval_mode": "approve", "timeout": 660000, "tool_timeout_sec": 660 },
         "geminiApiDocs": { "type": "http", "url": "https://gemini-api-docs-mcp.dev", "default_tools_approval_mode": "approve" },
         "github": {
             "type": "http",
