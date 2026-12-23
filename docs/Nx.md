@@ -23,8 +23,7 @@ Workspace configuration and operations for Nx plugins.
 - Deleting a project marker can affect every task. Keep plugin globs scoped to the markers they read
 - `@rasm/nx-dotnet` reads paths, configurations, and project kinds from MSBuild evaluation, and settings every build needs stay in MSBuild files
 - .NET builds use SDK scheduling and keep failed batch logs in `<ArtifactsPath>/logs/<task>.binlog`
-- CMake configuration writes File API replies. Nx uses those replies to find projects and infer their `check` targets
-- Changes to CMake configuration inputs and project membership require `nx configure rasm` to refresh the File API graph
+- `@rasm/nx-cpp` reads projects, targets and edges from CMake list files and presets. Its tasks configure the preset they need
 - Plugin `include` and `exclude` rows in `nx.json` filter graph creation, and root `.gitignore` filters `nx affected`
 - `targetDefaults` rows accept `filter.projects` (`tag:release`) and merge into inferred targets without creating missing ones
 - Configuration options merge over target defaults, and outputs vary per configuration only through `{options.<name>}`

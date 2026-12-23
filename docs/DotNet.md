@@ -169,7 +169,7 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 |  [02]   | `PlugInId`                                            | Rhino plug-in GUID of a `.rhp` project                                   |
 |  [03]   | `EmbedMetalLibrary` with `MetalSource`, `MetalHeader` | Metal library compiled, embedded, checked by `AnalyzeMetal`              |
 |  [04]   | `NeedsMacOSDeploymentTarget`                          | Deployment target, and a `SupportedOSPlatform` per `SupportedPlatform`   |
-|  [05]   | `NativeLibrary` (`Port`)                              | Library name and optional vcpkg port that supplies it                    |
+|  [05]   | `NativeLibrary` (`NxImplicitDependency`)              | Library name, and the C++ project holding it where another builds it     |
 |  [06]   | `NativeAsset`                                         | File to copy or pack for a runtime identifier and native preset          |
 |  [07]   | `BindingHeader`, `BindingRemap`                       | ClangSharp binding sets keyed by `MethodClassName`, visible by `Access`  |
 |  [08]   | `FetchedResource` (`Sha256`)                          | URL downloaded once into fetched store, verified, and embedded           |
@@ -401,7 +401,7 @@ Add a Rhino plug-in:
 2. Add `icons/mark.svg`, then add the project to `Workspace.slnx` and write its lock as for a library
 
 Add a native library:
-1. Name the library in a `NativeLibrary` row. Set `Port` only for a library that vcpkg supplies
+1. Name the library in a `NativeLibrary` row. Set `NxImplicitDependency` where another C++ project holds the library in its folder
 2. Add `BindingHeader` rows for headers ClangSharp binds, and `BindingRemap` rows for renamed declarations
 3. For records clients fill, bind their headers under a separate `MethodClassName` with `Access="Public"` and no `LibraryPath`
 4. Run `nx build <project>`, which builds the native project first through `NxImplicitDependency`

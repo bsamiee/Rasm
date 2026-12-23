@@ -243,9 +243,6 @@ jobs:
                       true) dev-setup vcpkg pnpm ;;
                       *) dev-setup pnpm ;;
                   esac
-            - name: Configure Xcode CMake presets
-              if: ${{ matrix.cmake }}
-              run: nx run-many --targets=configure --configuration=xcode
 
             # --- [ARTIFACT_RECOVERY]
 

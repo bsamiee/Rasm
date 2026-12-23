@@ -52,6 +52,14 @@ foreach(language IN ITEMS C OBJC)
     endif()
 endforeach()
 
+# --- [OUTPUTS] --------------------------------------------------------------------------
+
+foreach(kind IN ITEMS ARCHIVE LIBRARY RUNTIME)
+    if(DEFINED CACHE{CMAKE_${kind}_OUTPUT_DIRECTORY})
+        set(CMAKE_${kind}_OUTPUT_DIRECTORY "$CACHE{CMAKE_${kind}_OUTPUT_DIRECTORY}/${PROJECT_NAME}")
+    endif()
+endforeach()
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [FRAMEWORKS]
