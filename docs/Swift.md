@@ -51,8 +51,8 @@ Sources of each tool and variable:
 |  [02]   | Forge `swift` row of `swift`    | Swift toolchain bundle `TOOLCHAINS` and `EXTERNAL_TOOLCHAINS_DIR` select, host libraries patched |
 |  [03]   | Flake slices `base` and `swift` | `CACHE_DIR`, `ARTIFACTS_DIR`, `SWIFT_BACKTRACE`, `NX_SWIFT_REQUIRE_PROJECT_GRAPH`                |
 |  [04]   | Slice `native-build` on macOS   | `XCODE_XCCONFIG_FILE`; Forge `cpp` row: `SDKROOT`, `Package.swift`'s `MACOSX_DEPLOYMENT_TARGET`  |
-|  [05]   | Flake slice `apple`             | Forge's patched `swiftlint`, `app-store-connect`, Sparkle tools (`generate_appcast`)             |
-|  [06]   | Flake slice `release`           | `rclone` and Sparkle tools for `nx-release-publish`                                              |
+|  [05]   | Flake slice `apple`             | Forge's patched `swiftlint`, `app-store-connect`                                                 |
+|  [06]   | Shell `ci-release`              | `rclone` and Sparkle tools (`generate_appcast`) for `nx-release-publish`                         |
 |  [07]   | Shell `default` `editorTools`   | `clangd`, Forge's patched `metal-analyzer` and `swiftlint`, run with the shell environment       |
 
 On macOS the default shell includes `apple`. The same slice supplies `ci-apple` with Swift, C++, TypeScript and the WebAssembly tools the embedded servers need.

@@ -132,6 +132,8 @@
                   pkgs.fd
                   pkgs.ast-grep
                   pkgs.gh
+                  pkgs.openssh
+                  pkgs.rsync
                 ];
                 variables = {
                   ARTIFACTS_DIR = "@root@/.artifacts";
@@ -162,6 +164,7 @@
 
               interactive = {
                 packages = [
+                  pkgs.local.flakenv
                   pkgs.yq-go
                   pkgs.sd
                   pkgs.git-lfs
@@ -181,7 +184,6 @@
                   pkgs.editorconfig-checker
                   (pkgs.callPackage inputs.arbitre-recipe.outPath { })
                   pkgs.gh-actions-lock
-                  pkgs.rsync
                   pkgs.nixfmt
                   pkgs.shellcheck
                   pkgs.shfmt
@@ -306,12 +308,15 @@
                   pkgs.local.svg_to_ico
                   pkgs.local.clangsharp
                   pkgs.resvg
-                  pkgs.local.dotnet-dump
-                  pkgs.local.dotnet-counters
-                  pkgs.local.dotnet-stack
-                  pkgs.local.dotnet-trace
-                  pkgs.local.ilspycmd
-                ];
+                ]
+                ++ lib.optional isLinux (
+                  lib.hiPrio (
+                    pkgs.runCommandLocal "dotnet-fontconfig" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
+                      makeWrapper ${pkgs.local.dotnet-sdk}/bin/dotnet "$out/bin/dotnet" \
+                        --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ pkgs.fontconfig ]}
+                    ''
+                  )
+                );
                 path = lib.optional isDarwin applications.rhino;
                 variables = rec {
                   MonoGac = "${pkgs.mono}/lib/mono/gac";
@@ -319,9 +324,6 @@
                   NUGET_LOCAL_SOURCE = "${config.packages.nuget-local}";
                   NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
                   RhinoMacAssemblies = "${config.packages.rhino-mac-assemblies}";
-                }
-                // lib.optionalAttrs isLinux {
-                  LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.fontconfig ];
                 };
                 setup = lib.optionalAttrs isDarwin {
                   workloads = ''
@@ -383,25 +385,17 @@
                 packages = lib.optionals isDarwin [
                   pkgs.local.swiftlint
                   pkgs.local.app-store-connect
-                  pkgs.local.sparkle-tools
                 ];
               };
 
               # --- [PYTHON]
-
-              python-min.python = {
-                sync = false;
-                nativeLibs = lib.optional isLinux pkgs.stdenv.cc.cc;
-              };
 
               python-tools = {
                 requires = [ "native-build" ];
                 packages = [
                   pkgs.local.ruff
                   pkgs.local.ty
-                  pkgs.local.blender-ext
-                ]
-                ++ lib.optional linuxX64 pkgs.local.blender-daily-linux;
+                ];
               };
 
               python = {
@@ -424,14 +418,36 @@
                     ];
                 };
                 packages = lib.optional (isDarwin || linuxX64) pkgs.local.fontspector;
-                variables.FONTCONFIG_FILE = "${pkgs.fontconfig.out}/etc/fonts/fonts.conf";
+                variables.FONTCONFIG_FILE =
+                  let
+                    rules = pkgs.runCommandLocal "font-rules" { } ''
+                      mkdir "$out"
+                      ln -s ${pkgs.fontconfig.out}/etc/fonts/conf.d/*.conf "$out"
+                      rm "$out"/{50-user,51-local}.conf
+                    '';
+                  in
+                  "${pkgs.writeText "fonts.conf" ''
+                    <?xml version="1.0"?>
+                    <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+                    <fontconfig>
+                      <dir>${pkgs.dejavu_fonts}</dir>
+                      <cachedir prefix="xdg">fontconfig</cachedir>
+                      <include>${rules}</include>
+                    </fontconfig>
+                  ''}";
               };
 
+              blender-ext.packages = [ pkgs.local.blender-ext ];
+
               blender = {
-                requires = [ "python-tools" ];
+                requires = [
+                  "python-tools"
+                  "blender-ext"
+                ];
                 python = pythonBuild // {
                   project = blenderProject;
                 };
+                packages = lib.optional linuxX64 pkgs.local.blender-daily-linux;
                 variables.BLENDER_BUILD_HASH =
                   if isDarwin then
                     {
@@ -487,14 +503,12 @@
                 requires = [
                   "base"
                   "codegen"
-                  "pulumi"
                 ];
                 packages = [
                   pkgs.local.mq
                   pkgs.local.docker-client
                   pkgs.regctl
                   pkgs.dash
-                  pkgs.openssh
                   pkgs.zsh
                 ];
               };
@@ -517,6 +531,7 @@
               release = {
                 requires = [
                   "python"
+                  "blender-ext"
                   "dotnet"
                   "cpp"
                   "codegen"
@@ -528,21 +543,25 @@
 
               # --- [DEBUGGING]
 
+              debugging.variables.DERANG_DEV_SHELL = "debug";
+
               derang = {
-                requires = [
-                  "rust"
-                  "dotnet"
-                  "python-min"
-                ];
                 packages = [
-                  pkgs.local.flakenv
                   pkgs.local.lldb
                   pkgs.local.codelldb
                   pkgs.local.dncdbg
                   pkgs.local.extendscript-debug
                   pkgs.vscode-js-debug
+                  pkgs.local.dotnet-dump
+                  pkgs.local.dotnet-counters
+                  pkgs.local.dotnet-stack
+                  pkgs.local.dotnet-trace
+                  pkgs.local.ilspycmd
                 ];
-                variables.EXTENDSCRIPT_DEBUG = "${pkgs.local.extendscript-debug}/share/extendscript-debug";
+                variables = {
+                  DERANG_DEV_SHELL = null;
+                  EXTENDSCRIPT_DEBUG = "${pkgs.local.extendscript-debug}/share/extendscript-debug";
+                };
               };
             };
 
@@ -553,14 +572,20 @@
                 "interactive"
                 "lint"
                 "java"
+                "rust"
+                "dotnet"
                 "dotnet-crash"
+                "python"
+                "blender-ext"
+                "cpp"
                 "cpp-format"
-                "derang"
                 "ts"
+                "pulumi"
                 "browser"
-                "release"
+                "debugging"
               ]
               ++ lib.optional isDarwin "apple";
+              debug = config.devEnvs.shells.default ++ [ "derang" ];
               blender = [
                 "interactive"
                 "blender"
