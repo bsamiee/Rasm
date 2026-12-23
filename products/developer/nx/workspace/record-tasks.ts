@@ -1,9 +1,10 @@
 import type { PostTasksExecution, TaskResult } from '@nx/devkit';
 import { isCacheableTask, nxVersion } from '@nx/devkit/internal';
+import { ATTR_PROCESS_COMMAND_ARGS, ATTR_PROCESS_WORKING_DIRECTORY } from '@opentelemetry/semantic-conventions/incubating';
 import { Operation } from '@rasm/metrics/operation';
 import { TaskRecord } from '@rasm/nx/executors/remote/record';
 import { OtlpTelemetry } from '@rasm/telemetry/otlp';
-import { Array, Config, ConfigProvider, Duration, Effect, FileSystem, Layer, Logger, Metric, Option, Order, Predicate, Record, Schema, String, Struct } from 'effect';
+import { Array, Config, ConfigProvider, Context, Duration, Effect, Exit, FileSystem, Layer, Logger, Metric, Option, Order, Predicate, Record, Schema, String, Struct, type Tracer } from 'effect';
 import { Otlp } from 'effect/observability';
 import { getInvocationAncestorPids } from 'nx/src/tasks-runner/task-env';
 
@@ -22,6 +23,7 @@ const runDuration = Operation.duration('nx.run.duration', range);
 const encodeRecord = Schema.encodeEffect(TaskRecord.Json);
 
 const elapsed = (start: number, end: number) => Duration.millis(Math.max(0, end - start));
+const nanos = (millis: number) => BigInt(Math.round(millis)) * 1_000_000n;
 const classify = ({ status, code, task }: TaskResult) => ({
     ...task.target,
     ...Struct.pick(task, ['id', 'hash']),
@@ -33,7 +35,7 @@ const classify = ({ status, code, task }: TaskResult) => ({
 const severity = Order.mapInput(Order.Number, (outcome: (typeof outcomes)[number]) => outcomes.indexOf(outcome));
 const order = Order.combineAll<ReturnType<typeof classify>>([Order.mapInput(severity, ({ outcome }) => outcome), Order.mapInput(Order.flip(Order.Number), ({ interval: [start, end] = [1, 0] }) => end - start), Order.mapInput(Order.String, ({ project }) => project), Order.mapInput(Order.String, ({ target }) => target)]);
 
-const measure = Effect.fnUntraced(function* (rows: readonly ReturnType<typeof classify>[], run: { readonly id: string; readonly outcome: string; readonly wallTime: Duration.Duration }) {
+const measure = Effect.fnUntraced(function* (rows: readonly ReturnType<typeof classify>[], verdict: string, { id, argv, workspaceRoot, startTime, endTime }: Parameters<PostTasksExecution>[1]) {
     const groups = Array.groupBy(rows, Struct.get('outcome'));
     const ran = executed.flatMap((outcome) => (groups[outcome] ?? []).flatMap(({ target, interval }) => (interval === undefined ? [] : [{ target, outcome, interval }])));
     yield* Effect.forEach(rows, ({ project, target, outcome }) => tasks.pipe(Metric.withAttributes({ 'nx.task.project': project, 'nx.task.target': target, 'nx.task.outcome': outcome }), Metric.update(1)), { discard: true });
@@ -46,11 +48,26 @@ const measure = Effect.fnUntraced(function* (rows: readonly ReturnType<typeof cl
         },
         { discard: true },
     );
-    yield* runDuration.pipe(Metric.withAttributes({ 'nx.run.outcome': run.outcome }), Metric.update(run.wallTime));
+    yield* runDuration.pipe(Metric.withAttributes({ 'nx.run.outcome': verdict }), Metric.update(elapsed(startTime, endTime)));
+    const tracer = yield* Effect.tracer;
+    const record = (name: string, [start, end]: readonly [number, number], failure: string | undefined, attributes: Record.ReadonlyRecord<string, unknown>, parent?: Tracer.Span) => {
+        const span = tracer.span({ name, parent: Option.fromUndefinedOr(parent), annotations: Context.empty(), links: [], startTime: nanos(start), kind: 'internal', root: parent === undefined, sampled: true });
+        Record.toEntries(attributes).forEach(([key, value]) => span.attribute(key, value));
+        span.end(nanos(end), failure === undefined ? Exit.void : Exit.fail(failure));
+        return span;
+    };
+    const targets = new Set(rows.map(Struct.get('target')));
+    const command = argv.slice(2);
+    const asked = Array.dedupe(command.flatMap((word) => word.split(/[,:=]/v)).filter((word) => targets.has(word)));
+    const run = record(['nx', ...asked].join(' '), [startTime, endTime], verdict === 'failure' ? verdict : undefined, { 'nx.run.id': id, 'nx.run.outcome': verdict, [ATTR_PROCESS_COMMAND_ARGS]: command, [ATTR_PROCESS_WORKING_DIRECTORY]: workspaceRoot });
     yield* Effect.forEach(
-        groups.failure ?? [],
-        ({ id, project, target, configuration, hash, code }) =>
-            Effect.logError(`${id} failed`).pipe(Effect.annotateLogs(Record.filter({ 'nx.run.id': run.id, 'nx.task.project': project, 'nx.task.target': target, 'nx.task.configuration': configuration, 'nx.task.hash': hash, 'nx.task.code': code }, Predicate.isNotUndefined))),
+        rows,
+        ({ interval, ...row }) => {
+            const failure = row.outcome === 'failure' ? `${row.id} failed` : undefined;
+            const attributes = Record.filter({ 'nx.run.id': id, 'nx.task.project': row.project, 'nx.task.target': row.target, 'nx.task.configuration': row.configuration, 'nx.task.outcome': row.outcome, 'nx.task.hash': row.hash, 'nx.task.code': row.code }, Predicate.isNotUndefined);
+            const span = interval === undefined ? run : record(row.target, interval, failure, attributes, run);
+            return failure === undefined ? Effect.void : Effect.logError(failure).pipe(Effect.annotateLogs(attributes), Effect.withParentSpan(span));
+        },
         { discard: true },
     );
 });
@@ -77,9 +94,9 @@ const recordTasks = Effect.fnUntraced(function* (context: Parameters<PostTasksEx
         onEmpty: Array.empty,
         onNonEmpty: (rows) => {
             const reached = Array.min(Array.map(rows, Struct.get('outcome')), severity);
-            const run = { id, outcome: reached === 'failure' || reached === 'stopped' ? reached : 'success', wallTime: elapsed(startTime, endTime) };
+            const verdict = reached === 'failure' || reached === 'stopped' ? reached : 'success';
             return [
-                measure(rows, run).pipe(
+                measure(rows, verdict, context).pipe(
                     Effect.updateService(Logger.CurrentLoggers, (all) => all.difference(terminal)),
                     Effect.provide(exporter, { local: true }),
                     Effect.provideService(Metric.MetricRegistry, new Map()),
@@ -94,9 +111,9 @@ const recordTasks = Effect.fnUntraced(function* (context: Parameters<PostTasksEx
                     return files.writeFileString(
                         path,
                         [
-                            `### Nx · ${rows.length} ${rows.length === 1 ? 'task' : 'tasks'} · ${formatDuration(run.wallTime)}${cacheable === 0 ? '' : ` · ${Math.round((100 * hits) / cacheable)}% cache hit`}`,
+                            `### Nx · ${rows.length} ${rows.length === 1 ? 'task' : 'tasks'} · ${formatDuration(elapsed(startTime, endTime))}${cacheable === 0 ? '' : ` · ${Math.round((100 * hits) / cacheable)}% cache hit`}`,
                             '',
-                            `<details${rows.length <= 10 || run.outcome === 'failure' ? ' open' : ''}>`,
+                            `<details${rows.length <= 10 || verdict === 'failure' ? ' open' : ''}>`,
                             `<summary><b>Tasks</b> &nbsp; ${outcomes.flatMap((outcome) => (count(outcome) === 0 ? [] : [`${count(outcome)} ${label(outcome)}`])).join(' · ')}</summary>`,
                             '',
                             '| Project | Target | Outcome | Duration |',

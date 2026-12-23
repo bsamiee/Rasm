@@ -101,6 +101,7 @@ Workspace configuration and operations for Nx plugins.
 - `nx.tasks` counts tasks by project, target and outcome, `local_kept` naming a hit with outputs already in place
 - `nx.run.duration` times runs by outcome
 - `nx.task.duration` times each target a run executed, counting overlapping tasks and batch members once. Restored tasks add no time
-- Failed tasks write one log each. `nx.task.hash` names their output in `terminalOutputs` of the Nx cache on `host.name`
-- Metrics and failure logs export where `OTEL_EXPORTER_OTLP_ENDPOINT` states a collector, within 500 ms at the end of a run. Metrics are deltas, which `sum_over_time` totals
+- Each run is one trace, named after the targets asked for, with its command, its checkout and a span per task. The spans show what ran while a task waited, which Nx's own report gives as a total
+- Failed tasks write one log each inside their span. `nx.task.hash` names their output in `terminalOutputs` of the Nx cache on `host.name`
+- All three export where `OTEL_EXPORTER_OTLP_ENDPOINT` states a collector, within 500 ms at the end of a run. Metrics are deltas, which `sum_over_time` totals
 - `NX_TASK_RECORD` names a file that receives the run's `TaskRecord` by rename. Runs nested in a task write none
