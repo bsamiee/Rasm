@@ -46,6 +46,8 @@
     <PropertyGroup Label="Rhino for Mac" Condition="'$(_RhinoApplicationPath)' != '' and $([MSBuild]::IsOSPlatform(`OSX`))">
         <_RhinoFrameworks>$([MSBuild]::NormalizeDirectory('$(_RhinoApplicationPath)', 'Contents', 'Frameworks'))</_RhinoFrameworks>
         <_RhinoResources>$([MSBuild]::NormalizeDirectory('$(_RhinoFrameworks)', 'RhCore.framework', 'Resources'))</_RhinoResources>
+        <_RhinoPropertyList>$([MSBuild]::NormalizePath('$(_RhinoApplicationPath)', 'Contents', 'Info.plist'))</_RhinoPropertyList>
+        <_RhinoApplicationBuild Condition="Exists('$(_RhinoPropertyList)')">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(_RhinoPropertyList)')), `CFBundleVersion&lt;/key&gt;\s*&lt;string&gt;([^&lt;]+)`).Groups[1].Value)</_RhinoApplicationBuild>
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino for Windows" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(_RhinoPlatform)' == 'windows' and '$(_RhinoApplicationPath)' != ''">
@@ -111,7 +113,7 @@
         </PackageReference>
     </ItemGroup>
 
-    <ItemGroup Label="Rhino for Mac" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and '$(_RhinoResources)' != '' and $([MSBuild]::IsOSPlatform(`OSX`))">
+    <ItemGroup Label="Rhino for Mac" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and '$(_RhinoApplicationBuild)' != '' and $([MSBuild]::VersionGreaterThanOrEquals('$(_RhinoApplicationBuild)', '$(RhinoSdkBuild)'))">
         <_RhinoMetadataName Include="RhinoCommon;Rhino.UI;Eto;System.Windows.Forms;System.Windows.Forms.Primitives" />
         <_RhinoMetadataCandidate Include="@(_RhinoMetadataName->'$(_RhinoResources)%(Identity).dll')" />
         <_RhinoRuntimeAssembly Include="@(_RhinoMetadataCandidate)" Condition="'@(_RhinoMetadataCandidate->Exists()->Count())' == '@(_RhinoMetadataCandidate->Count())'" />
@@ -125,7 +127,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino Fingerprint">
-        <_RhinoCacheFile Include="$(_RhinoApplicationPath)/Contents/Info.plist" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoApplicationPath)' != '' and $([MSBuild]::IsOSPlatform(`OSX`))" />
+        <_RhinoCacheFile Include="$(_RhinoPropertyList)" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoPropertyList)' != '' and $([MSBuild]::IsOSPlatform(`OSX`))" />
         <_RhinoCacheFile Include="$(_RhinoResources);$(_RhinoResources)RhinoCommon.dll" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(_RhinoResources)' != ''" />
         <_RhinoCacheFile Include="$(_RhinoRuntimeConfiguration);@(_RhinoMetadataCandidate);@(_RhinoMonoMetadata)" />
         <_RhinoCacheFile Update="@(_RhinoCacheFile)" EncodedPath="$([MSBuild]::ConvertToBase64('%(FullPath)'))" />
