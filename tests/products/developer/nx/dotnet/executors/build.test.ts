@@ -190,7 +190,7 @@ describe('batch order', () => {
     test.for([
         { label: 'topological', order: ['c', 'b', 'a', 'd'] as const },
         { label: 'reverse', order: ['a', 'b', 'c', 'd'] as const },
-    ])('runs a batch only after the batches holding the tasks it depends on, in as many runs as the order needs ($label input)', async ({ order }, { workspace, analyzer }) => {
+    ])('runs every project ready to build and leaves each one behind another configuration for the next run ($label input)', async ({ order }, { workspace, analyzer }) => {
         const log = join(analyzer.folder, 'runs.log');
         const graph = await workspace.write(declared({ a: ['b'], b: ['c'], c: [], d: [] }, { b: 'Release' })).graph({});
         analyzer.command(`exec "${execPath}" --input-type=module -e '
@@ -204,7 +204,7 @@ subject === "results"
 
         const built = await workspace.batch(build, { graph, projects: order, target: 'build' });
 
-        expect(Record.map(built, ({ success }) => success)).toStrictEqual({ 'a:build': true, 'b:build': true, 'c:build': true, 'd:build': true });
-        expect([...String.linesIterator(readFileSync(log, 'utf-8'))]).toStrictEqual(['c.csproj d.csproj', 'b.csproj', 'a.csproj']);
+        expect(Record.map(built, ({ success }) => success)).toStrictEqual({ 'c:build': true, 'd:build': true });
+        expect([...String.linesIterator(readFileSync(log, 'utf-8'))]).toStrictEqual(['c.csproj d.csproj']);
     });
 });

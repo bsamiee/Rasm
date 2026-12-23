@@ -12,7 +12,8 @@ import { NxWorkspace } from '#/workspace';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ENVIRONMENT = { DOTNET_CLI_USE_MSBUILD_SERVER: '0', DOTNET_EnableDiagnostics_IPC: '0' } as const;
+const SERVERLESS = { DOTNET_CLI_USE_MSBUILD_SERVER: '0' } as const;
+const ENVIRONMENT = { ...SERVERLESS, DOTNET_EnableDiagnostics_IPC: '0' } as const;
 const OPTIONS = ['-property:RunAnalyzers=false', '-property:MSBuildEnableWorkloadResolver=false'];
 const PACKAGED = fileURLToPath(import.meta.resolve('#/msbuild/dist/MsbuildAnalyzer.dll'));
 const PROJECT = format({ dir: dirname(dirname(PACKAGED)), name: parse(PACKAGED).name, ext: '.csproj' });
@@ -82,7 +83,7 @@ const launch = Effect.fnUntraced(function* (workspaceRoot: string, { dotnet, edi
             (file) =>
                 Effect.map(
                     NxWorkspace.read(file),
-                    Option.map((text) => [relative(checkout, file), text]),
+                    Option.map((text) => [NxWorkspace.relativize(checkout, file), text]),
                 ),
             { concurrency: 'unbounded' },
         );
@@ -202,6 +203,7 @@ const decodeVersion = ({ text, file }: { readonly text: string; readonly file: s
     );
 
 const MSBuild = {
+    environment: SERVERLESS,
     maxCpuCount: Config.schema(Limits).pipe(Config.option, Config.map(Option.flatMap(Struct.get('NX_DOTNET_MAX_CPU_COUNT')))),
     evaluate: Effect.fnUntraced(function* ({ workspaceRoot, evaluations }: { readonly workspaceRoot: string; readonly evaluations: Map<string, ReturnType<typeof analyze>> }, matched: Array.NonEmptyReadonlyArray<string>) {
         return yield* Result.match(yield* locate(workspaceRoot), {

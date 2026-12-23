@@ -249,6 +249,7 @@ Facts the files cannot show:
 - `.globalconfig` keeps that exact name, which gives it global level 100 over package configs (`Rasm.RhinoCommon.globalconfig`)
 - Debug and Release .NET load one optimized native library with its dSYM, and `xcode-asan` is the only other native preset
 - `tests/benchmarks/dotnet` sets `DebugType` `portable` in place of embedded PDBs
+- Nx commands set `DOTNET_CLI_USE_MSBUILD_SERVER=0`, as runs that reached the server exited 1 without an error
 - Nx builds pass `-check` and `-mt:false`, as BuildCheck keeps unlocked state in each process
 - `Directory.Build.props` sets `RhinoEnableWindowsFormsTargeting` to `false`, as the Rhino SDK otherwise disables platform analysis (CA1416)
 

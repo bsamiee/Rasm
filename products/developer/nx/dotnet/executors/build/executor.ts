@@ -107,7 +107,7 @@ const build = executor.batch(
                 ...(log === undefined ? [] : [`-bl:${log}`]),
                 ...__unparsed__,
             ] as const;
-            const built = yield* run(args, { cwd: root, env: { DOTNET_EnableDiagnostics: '0', ...contents } }).pipe(
+            const built = yield* run(args, { cwd: root, env: { ...MSBuild.environment, DOTNET_EnableDiagnostics: '0', ...contents } }).pipe(
                 Effect.map(({ stdout, stderr }) => Result.succeed(joinLines(stdout, stderr))),
                 Effect.catchTag('ExitError', (error) => {
                     const combined = joinLines(error.stdout, error.stderr) || error.message;

@@ -99,7 +99,7 @@ const plugin = Plugin({
                         target: {
                             executor: context.nxExecutor('run'),
                             weight: context.cores,
-                            options: { commands: [command], cwd },
+                            options: { commands: [command], cwd, env: MSBuild.environment },
                             configurations: Record.fromIterableWith(modes, (configuration) => [configuration.toLowerCase(), { commands: [[...command, `-p:Configuration=${configuration}`]] }] as const),
                             cache: false,
                             parallelism: false,
@@ -243,7 +243,10 @@ const plugin = Plugin({
                                                         dependsOn: [buildName],
                                                         inputs: [...formatInputs, context.platformInput],
                                                         ...configure((mode) => ({
-                                                            commands: [...(supportsFormatting ? format(mode, 'style', '--verify-no-changes') : []), ...node.checks.map((target): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'msbuild', node.file, `-t:${target}`, `-p:Configuration=${mode.configuration}`])],
+                                                            commands: [
+                                                                ...(supportsFormatting ? format(mode, 'style', '--verify-no-changes') : []),
+                                                                ...node.checks.map((target) => ({ command: ['dotnet', 'msbuild', node.file, `-t:${target}`, `-p:Configuration=${mode.configuration}`] as const, env: MSBuild.environment })),
+                                                            ],
                                                             ...formatDirectory,
                                                         })),
                                                         metadata: { description: `Reports ${node.name} build diagnostics${supportsFormatting ? ', checks IDE style' : ''}${node.checks.length > 0 ? `, runs ${node.checks.join(', ')}` : ''}` },
