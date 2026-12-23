@@ -17,7 +17,8 @@ local isMacOS = platform.current.operatingSystem.name == "macOS"
 
 local configured: Mapping<String, Step> = new {
   local clangFormatConfig = "**/{.clang-format,_clang-format}"
-  local clangConfigs = List(clangFormatConfig, "**/.clang-tidy", "**/.clangd")
+  local yamlFiles =
+    List("**/*.{yaml,yml,apinotes}", clangFormatConfig, "**/.clang-tidy", "**/.clangd")
   local cmakeFiles = "{CMakeLists.txt,*.cmake}{,.in}"
 
   local function inputs(pattern: String | List<String>): List<String> =
@@ -123,7 +124,7 @@ local configured: Mapping<String, Step> = new {
 
   ["ryl"] = (Builtins.ryl) {
     local ryl = List("ryl", "check", "--no-progress")
-    glob = List("**/*.{yaml,yml,apinotes}") + clangConfigs
+    glob = yamlFiles
     types = null
     cache = true
     cache_inputs = inputs(glob) + List(".config/ryl.toml")
@@ -135,14 +136,20 @@ local configured: Mapping<String, Step> = new {
     diagnostic_format = "stylish"
   }
 
+  ["ryl-format"] = (Builtins.ryl_format) {
+    glob = yamlFiles
+    types = null
+    cache = true
+    cache_inputs = inputs(glob) + List(".config/ryl.toml")
+    depends = List("ryl", "ast-grep")
+  }
+
   ["oxfmt"] = (Builtins.oxfmt) {
-    glob =
-      (super.glob as List<String>).filter((pattern) -> pattern != Builtins.tombi_format.glob)
-        + clangConfigs
-        + List("**/*.apinotes")
+    exclude =
+      (super.exclude as List<String>) + yamlFiles + List(Builtins.tombi_format.glob as String)
     cache = true
     cache_inputs = inputs(glob) + List("**/.editorconfig", "**/.gitignore")
-    depends = List("ryl", "ast-grep", "oxlint")
+    depends = List("ast-grep", "oxlint")
     check_diff = null
   }
 

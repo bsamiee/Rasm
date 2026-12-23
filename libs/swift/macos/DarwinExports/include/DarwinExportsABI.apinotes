@@ -17,6 +17,7 @@ Tags:
 # --- [ENUMERATORS] ----------------------------------------------------------------------
 
 Enumerators:
+
     # --- [VISION]
 
     - Name: darwin_vision_status_pending
@@ -45,6 +46,7 @@ Enumerators:
 # --- [FUNCTIONS] ------------------------------------------------------------------------
 
 Functions:
+
     # --- [VISION]
 
     - Name: darwin_vision_document_recognize

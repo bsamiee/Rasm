@@ -4,6 +4,7 @@ Name: OverlayLayout
 # --- [TAGS] -----------------------------------------------------------------------------
 
 Tags:
+
     # --- [ENUMERATIONS]
 
     - Name: overlay_radial_menu_flags
@@ -235,6 +236,7 @@ Tags:
 # --- [ENUMERATORS] ----------------------------------------------------------------------
 
 Enumerators:
+
     # --- [RADIAL_MENU]
 
     - Name: overlay_radial_menu_flags_none

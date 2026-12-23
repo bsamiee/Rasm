@@ -793,10 +793,7 @@ def _grammars() -> frozendict[str, _Grammar]:
         ),
         ".nix": _Grammar("nix", nested=True),
         ".toml": _Grammar("toml", prose=True, gaps=(beside(r"^\[.*\][ \t]*(?:#.*)?$|\[[ \t]*(?:#.*)?$"),)),
-        **dict.fromkeys(
-            (".yml", ".yaml", ".ocio", ".apinotes", ".clang-format", ".clang-tidy", ".clangd"),
-            _Grammar("yaml", '(comment) @comment ":" @colon (block_scalar) @scalar', prose=True, gaps=(beside(r"^---$"),)),
-        ),
+        **dict.fromkeys((".yml", ".yaml", ".ocio", ".apinotes", ".clang-format", ".clang-tidy", ".clangd"), _Grammar("yaml", "(comment) @comment (block_scalar) @scalar", prose=True)),
         ".cs": code("c_sharp", statement=cs, mask=cs_mask, strict=True),
         **dict.fromkeys((".c", ".cc", ".cpp", ".cppm", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".ixx", ".tpp", ".mm", ".metal", ".def"), c_family("cpp")),
         ".m": c_family("objc"),

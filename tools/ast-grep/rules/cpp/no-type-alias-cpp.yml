@@ -7,13 +7,13 @@ rule:
           not:
               any:
                   - {
-                        has:
-                            {
-                                field: name,
-                                regex: '^(?:allocator_type|char_type|completion_signatures|(?:const_)?iterator|(?:const_|void_|const_void_)?pointer|(?:const_)?reference|difference_type|element_type|int_type|is_always_equal|is_avalanching|is_transparent|iterator_category|iterator_concept|key_type|mapped_type|promise_type|propagate_on_container_(?:copy_assignment|move_assignment|swap)|result_type|(?:operation_state|receiver|scheduler|sender)_concept|size_type|traits_type|value_type)$',
-                            },
-                        inside: { kind: field_declaration_list },
-                    }
+                      has:
+                          {
+                              field: name,
+                              regex: '^(?:allocator_type|char_type|completion_signatures|(?:const_)?iterator|(?:const_|void_|const_void_)?pointer|(?:const_)?reference|difference_type|element_type|int_type|is_always_equal|is_avalanching|is_transparent|iterator_category|iterator_concept|key_type|mapped_type|promise_type|propagate_on_container_(?:copy_assignment|move_assignment|swap)|result_type|(?:operation_state|receiver|scheduler|sender)_concept|size_type|traits_type|value_type)$'
+                          },
+                      inside: { kind: field_declaration_list }
+                   }
                   - { has: { field: name, regex: '^type$' }, inside: { kind: field_declaration_list, inside: { kind: 'struct_specifier, class_specifier', has: { field: name, any: [{ kind: template_type }, { kind: qualified_identifier, has: { stopBy: end, kind: template_type } }] } } } }
         - kind: namespace_alias_definition
         - kind: declaration

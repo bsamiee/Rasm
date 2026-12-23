@@ -4,6 +4,7 @@ Name: ImagingLayout
 # --- [TAGS] -----------------------------------------------------------------------------
 
 Tags:
+
     # --- [ANALYSIS]
 
     - { Name: Level_channel_code, SwiftName: LevelChannel, EnumKind: CFClosedEnum }
@@ -560,6 +561,7 @@ Tags:
 # --- [ENUMERATORS] ----------------------------------------------------------------------
 
 Enumerators:
+
     # --- [ANALYSIS]
 
     - { Name: level_channel_code_luma, SwiftName: luma }

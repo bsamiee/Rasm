@@ -1,6 +1,8 @@
-# --- [CACHE] ----------------------------------------------------------------------------
+# --- [SETTINGS] -------------------------------------------------------------------------
 
-cache-dir = ".cache/.build/ryl"
+cache-dir    = ".cache/.build/ryl"
+indent-width = 4
+line-length  = 320
 
 # --- [FILES] ----------------------------------------------------------------------------
 
@@ -8,6 +10,14 @@ exclude = ["pnpm-lock.yaml"] # pnpm generates the lockfile
 
 [files]
 yaml = ["*.apinotes", "*.yaml", "*.yml", ".clang-format", ".clang-tidy", ".clangd", "_clang-format"]
+
+# --- [FORMAT] ---------------------------------------------------------------------------
+
+[format]
+brace-spacing   = true
+comment-spacing = 1
+keep-quotes     = true
+max-blank-lines = 1
 
 # --- [LINT] -----------------------------------------------------------------------------
 
@@ -30,11 +40,10 @@ yaml-directive = { present = false } # YAML 1.1 and 1.2 readers share directive-
 
 # --- [FORMATTING]
 
-braces         = "disable"                       # Oxfmt owns flow mapping spacing
-comments       = { min-spaces-from-content = 1 } # Oxfmt puts one space before inline comments
-indentation    = "disable"                       # Oxfmt owns indentation
-line-length    = "disable"                       # Oxfmt owns wrapping
-quoted-strings = "disable"                       # Oxfmt owns quote style
+braces         = { min-spaces-inside = 1, max-spaces-inside = 1, min-spaces-inside-empty = 0, max-spaces-inside-empty = 0 }
+comments       = { min-spaces-from-content = 1 }
+line-length    = "disable"
+quoted-strings = "disable"
 
 # --- [PORTABILITY]
 

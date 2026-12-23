@@ -9,6 +9,7 @@ Typedefs:
 # --- [TAGS] -----------------------------------------------------------------------------
 
 Tags:
+
     # --- [PRIMITIVES]
 
     - { Name: packed_float3, SwiftName: PackedFloat3 }
@@ -117,6 +118,7 @@ Tags:
 # --- [ENUMERATORS] ----------------------------------------------------------------------
 
 Enumerators:
+
     # --- [SAMPLING]
 
     - { Name: metal_seed_stream_film_grain, SwiftName: filmGrain }

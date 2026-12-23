@@ -4,6 +4,7 @@ Name: VectorLayout
 # --- [TAGS] -----------------------------------------------------------------------------
 
 Tags:
+
     # --- [ENUMERATIONS]
 
     - { Name: vector_fill_rule, SwiftName: VectorFillRule, EnumKind: CFClosedEnum }
@@ -44,6 +45,7 @@ Tags:
 # --- [ENUMERATORS] ----------------------------------------------------------------------
 
 Enumerators:
+
     # --- [FILL_RULES]
 
     - { Name: vector_fill_rule_non_zero, SwiftName: nonZero }

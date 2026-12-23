@@ -4,6 +4,7 @@ Name: EffectsLayout
 # --- [TAGS] -----------------------------------------------------------------------------
 
 Tags:
+
     # --- [COVERAGE]
 
     - { Name: shader_texture_channel, SwiftName: TextureChannel, EnumKind: CFClosedEnum }
@@ -646,6 +647,7 @@ Tags:
 # --- [ENUMERATORS] ----------------------------------------------------------------------
 
 Enumerators:
+
     # --- [LIGHTING]
 
     - { Name: shader_layer_effect_flags_none, SwiftName: none }

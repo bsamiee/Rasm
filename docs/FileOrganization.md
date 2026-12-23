@@ -98,16 +98,18 @@ Start with the preamble. Keep shebangs, file metadata, module documentation, fil
 |  [06]   | `[TESTS]`        | Suites and cases grouped by behavior                                       |
 |  [07]   | `[BENCHMARKS]`   | Workloads and measurements grouped by operation                            |
 |  [08]   | `[COMPOSITION]`  | Dependency assembly, registrations and application configuration           |
-|  [09]   | `[ENTRY_POINTS]` | Program execution, host entry functions and shader stages                  |
+|  [09]   | `[ENTRY_POINTS]` | Program execution, host entry types and functions, shader stages           |
 |  [10]   | `[EXPORTS]`      | Separate lists of public names                                             |
 
-Classify a declaration by its role. A function bound with `const` is an operation. A class containing test cases belongs to tests. A schema and its inferred type describe one type. Keep values and helpers in the narrowest scope their callers share. Put registration in `[COMPOSITION]` and the function a host invokes in `[ENTRY_POINTS]`.
+Classify a declaration by its role. A function bound with `const` is an operation. A class containing test cases belongs to tests. A class grouping static functions belongs to operations. A schema and its inferred type describe one type. Keep values and helpers in the narrowest scope their callers share. Put registration in `[COMPOSITION]` and the function a host invokes in `[ENTRY_POINTS]`.
 
-- Place prerequisites before their first required use, including base classes, decorators, default arguments and macro expansions
-- Open `[TYPES]` with independent type aliases. Label their group `[ALIASES]` when the section has subdivisions
+- Place prerequisites before their first required use, including base classes, decorators, default arguments and macro definitions
+- Open `[TYPES]` with independent type aliases. Use `[ALIASES]` when grouping by declaration kind
 - Follow with constraints and contracts (interfaces, protocols or traits), then concrete types and their implementations
 - Keep inferred types beside their schemas, cases with their enums, variants with their unions and types with their factories and conformances
+- Classify a macro by what it declares or computes. Keep its parameters, arms, expansions and scoped imports in dependency order
 - Within a type, order nested declarations and cases, stored state, construction, derived properties, operations and cleanup
+- Place fields first when the language or analyzer requires it
 - Order related operations by lifecycle or domain sequence. Lead with the public operation and follow with its private steps where lookup permits
 - Keep setup, exercise and cleanup in execution order. Group cases by the behavior they exercise and benchmarks by the operation they measure
 - Match companion declarations and annotations to the groups and order of the interface they describe
@@ -115,15 +117,16 @@ Classify a declaration by its role. A function bound with `const` is an operatio
 
 ## [09]-[SUBSECTIONS]
 
-Divide a section, type or collection when its members serve distinct purposes. Name the distinction a reader uses to find a member. Start with the first group and cover every peer at that level.
+Use a subsection to distinguish groups a reader would look for separately. Let a named type, method, table or job identify its own contents. Use blank lines for short runs of related declarations and steps.
 
-- Choose one basis per scope. Group a codec's operations by direction (`[ENCODING]`, `[DECODING]`) or by format when each format has both
-- Use declaration kinds where they explain the division (`[PROTOCOLS]`, `[STRUCTURES]`). Prefer subjects when different kinds implement one feature
-- Keep fields with the members that initialize or derive them. Keep a private helper beside its only caller
-- Use parallel nouns from the language or domain. Omit words supplied by the enclosing type, section or setting
-- Merge groups with the same purpose where dependencies allow. Subdivide only when sibling groups differ. A group can have a single member
-- Divide a body between complete stages or a collection between groups of entries. Keep signatures, expressions and continuations intact
-- Use sections at file or module scope and subsections within types and collections. Independent types and jobs can reuse labels
+- Choose one level of subdivision. Group a section's declarations or the members inside a declaration. Leave finer distinctions to names and spacing
+- Group a codec by direction (`[ENCODING]`, `[DECODING]`) or by format when each format has both directions
+- Use declaration kinds when they explain the groups (`[PROTOCOLS]`, `[STRUCTURES]`). Prefer subjects when different kinds implement one feature
+- Use parallel nouns from the language or domain. Omit words supplied by the enclosing scope. A label that restates the next name adds no information
+- Keep common state and construction together at the start of a type. Label the distinct families of operations that follow
+- Start with the first peer group and cover its siblings. Merge groups with the same purpose where dependencies allow
+- Place dividers between complete declarations, stages or groups of entries. Keep signatures, expressions and continuations intact
+- Give independent types and jobs their own groups. Use the same label for the same purpose across scopes
 
 ## [10]-[DIVIDERS]
 
@@ -143,7 +146,8 @@ Open every populated section with a full divider. Use the language's comment mar
 
 - Write labels in uppercase with underscores between words. Use the same term for the same role across files
 - Leave one blank line above and below each divider, including between a section and its first subsection. Omit gaps at file edges
-- Preserve literal whitespace. Where a formatter requires adjacency, label the whole declaration or table before its opening when that fits the group
+- Preserve literal whitespace. Place a divider for a whole declaration or table before its opening
+- Place a divider for a whole document before its opening marker. Where a formatter removes a gap, prefer a boundary that preserves it
 - Include closing delimiters in the width. CSS uses `/* --- [LABEL] … */`. XML uses `<!-- [LABEL] ─── -->` and `<!-- [GROUP] -->`
 - Use native structure in formats without comments. Keep generated files, patches, snapshots and literal inputs in their producer's format
 
@@ -167,11 +171,12 @@ Bash `export` sets the environment for child processes. Place it before the comm
 
 ## [12]-[CONFIGURATION]
 
-Keep settings in the file their tool reads. Group related tables and items under their shared purpose. Use native names for sections and existing group labels for subdivisions.
+Keep settings in the file their tool reads. Group related tables and items under their shared purpose. Use native names for sections. Let table names and group labels identify subdivisions. Omit labels that repeat the only group's element name.
 
 - Put identity and defaults first, then inputs and dependencies, then work and outputs. Preserve match priority, fallbacks and overrides
 - Keep repeated records in the same field order. Preserve command arguments, search paths and ordered inclusion and exclusion patterns
-- Group a catalog by capability. Alphabetize independent groups by label and rows by package identifier, ignoring case and version
+- Group a catalog by capability and a consumer's references by kind and condition
+- Alphabetize independent groups by label and rows by package identifier, ignoring case and version
 - Keep version constraints, features, platform markers and trailing explanations with their rows. Sort independent feature names together
 - Group editor settings by tool or key prefix and order each group by the complete key. Keep overrides after their defaults
 - Keep TOML keys under their table header and array entries under their key. Put a divider for a whole table before its header

@@ -4,6 +4,7 @@ Name: Denoising
 # --- [TAGS] -----------------------------------------------------------------------------
 
 Tags:
+
     # --- [ENUMERATIONS]
 
     - { Name: metal_pixel_format, SwiftName: DenoisePixelFormat, EnumKind: CFClosedEnum }
@@ -28,6 +29,7 @@ Tags:
 # --- [ENUMERATORS] ----------------------------------------------------------------------
 
 Enumerators:
+
     # --- [PIXEL_FORMATS]
 
     - { Name: metal_pixel_format_float4, SwiftName: float4 }

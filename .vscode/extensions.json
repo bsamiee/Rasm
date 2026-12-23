@@ -10,6 +10,7 @@
 
         // --- [DATA_FORMATS]
 
+        "owenlamont.ryl",
         "redhat.vscode-yaml",
         "tombi-toml.tombi",
 

@@ -4,6 +4,7 @@ Name: MacOSSPI
 # --- [TYPEDEFS] -------------------------------------------------------------------------
 
 Typedefs:
+
     # --- [MULTITOUCH]
 
     - Name: mt_device_ref
@@ -37,6 +38,7 @@ Typedefs:
 # --- [TAGS] -----------------------------------------------------------------------------
 
 Tags:
+
     # --- [LAYERS]
 
     - Name: CACornerRadii
@@ -85,6 +87,7 @@ Tags:
 # --- [ENUMERATORS] ----------------------------------------------------------------------
 
 Enumerators:
+
     # --- [LAUNCH_SERVICES]
 
     - Name: ls_default_session_id
@@ -143,6 +146,7 @@ Enumerators:
 # --- [FUNCTIONS] ------------------------------------------------------------------------
 
 Functions:
+
     # --- [ACCESSIBILITY]
 
     - Name: ax_ui_element_get_window

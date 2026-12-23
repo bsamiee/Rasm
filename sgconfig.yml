@@ -86,7 +86,7 @@ languageInjections:
                   {
                       kind: *pair,
                       has: { field: key, has: { regex: '^["'']?runs-on["'']?$' } },
-                      all: [{ has: { field: value, has: { stopBy: end, kind: &scalar 'plain_scalar, single_quote_scalar, double_quote_scalar' } } }, { not: { has: { field: value, has: { stopBy: end, any: [{ kind: 'alias, block_mapping, flow_mapping' }, { kind: *scalar, regex: '(?i-u:windows)|\$\{\{' }] } } } }],
+                      all: [{ has: { field: value, has: { stopBy: end, kind: &scalar 'plain_scalar, single_quote_scalar, double_quote_scalar' } } }, { not: { has: { field: value, has: { stopBy: end, any: [{ kind: 'alias, block_mapping, flow_mapping' }, { kind: *scalar, regex: '(?i-u:windows)|\$\{\{' }] } } } }]
                   }
               not: { has: { kind: *pair, has: { field: key, has: { regex: '^["'']?container["'']?$' } } } }
           step-map:

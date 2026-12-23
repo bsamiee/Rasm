@@ -20,6 +20,7 @@ saveExact: true
 # --- [CATALOGS] -------------------------------------------------------------------------
 
 catalog:
+
     # --- [ADOBE_HOSTS]
 
     '@adobe-uxp-types/uxp': 0.1.4
@@ -401,6 +402,7 @@ catalog:
     npm-package-arg: 14.0.0 # npm dependency specifier parser, `npm:` aliases included
 
 catalogs:
+
     # --- [PEERS]
 
     peers:

@@ -11,9 +11,10 @@ Diagnostics:
             - '/System/Library/Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Headers/[^/]+\.h'
             - rhino-sdk-cpp-[^/]+/.+\.h
 Index: { StandardLibrary: false }
----
+
 # --- [COMPILATION_DATABASES] ------------------------------------------------------------
 
+---
 If: { PathMatch: '(tests/)?libs/cpp/data/.*' }
 CompileFlags: { CompilationDatabase: .cache/.build/cmake/lint }
 ---
@@ -22,18 +23,20 @@ CompileFlags: { CompilationDatabase: .cache/.build/cmake/xcode-lint }
 ---
 If: { PathMatch: libs/typescript/macos/darwin/sdk\.cpp }
 CompileFlags: { CompilationDatabase: .artifacts/darwin }
----
+
 # --- [STANDALONE_COMPILER] --------------------------------------------------------------
 
+---
 If: { PathMatch: ['libs/swift/[^/]+/[^/]+/(include/.*\.h|[^/]+\.(c|h|mm?))', 'plugins/.*/templates/.*\.m'] }
 CompileFlags:
     CompilationDatabase: None
     Compiler: /usr/bin/clang
     BuiltinHeaders: QueryDriver
     Add: [-nobuiltininc, -Wall, -Werror, -ferror-limit=0]
----
+
 # --- [LANGUAGE_MODES] -------------------------------------------------------------------
 
+---
 If:
     PathMatch: ['(tests/)?libs/cpp/.*\.h', 'tests/(support|benchmarks)/cpp/.*\.h', 'libs/swift/[^/]+/[^/]+/(include/.*|[^/]+)\.h']
 CompileFlags:
@@ -56,9 +59,10 @@ If: { PathMatch: 'tests/.*/fixtures/cpp/.*\.cpp' }
 CompileFlags:
     CompilationDatabase: None
     Add: [-std=c++2d]
----
+
 # --- [EXCLUSIONS] -----------------------------------------------------------------------
 
+---
 If:
     PathMatch: [.*\.metal, .*/Metal/.*\.h]
     PathExclude: tests/libs/cpp/graphics/shading/math\.metal

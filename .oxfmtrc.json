@@ -6,6 +6,5 @@
     "singleQuote": true,
     "sortImports": { "newlinesBetween": false, "partitionByComment": true, "partitionByNewline": true },
 
-    "associations": [{ "files": ["*.apinotes", "_clang-format"], "language": "yaml" }],
-    "ignorePatterns": ["*.css", "*.html", "*.md", "*.toml", "vcpkg.json", "packages*.lock.json", "*.icon/", "*.xcassets/", "/plugins/*/*/skills/*/assets/"]
+    "ignorePatterns": ["*.css", "*.html", "*.md", "*.toml", "*.{yaml,yml}", ".clang-format", ".clang-tidy", ".clangd", "vcpkg.json", "packages*.lock.json", "*.icon/", "*.xcassets/", "/plugins/*/*/skills/*/assets/"]
 }

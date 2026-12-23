@@ -106,7 +106,8 @@
     // --- [FORMATTING] ------------------------------------------------------------------
 
     "[css][html]": { "editor.defaultFormatter": "dprint.dprint" },
-    "[javascript][javascriptreact][json][jsonc][typescript][typescriptreact][yaml]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
+    "[javascript][javascriptreact][json][jsonc][typescript][typescriptreact]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
+    "[yaml]": { "editor.defaultFormatter": "owenlamont.ryl" },
 
     // --- [GIT] -------------------------------------------------------------------------
 
