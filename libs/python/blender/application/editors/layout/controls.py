@@ -164,7 +164,12 @@ def draw_panel(draws: tuple[RowDraw | str, RowDraw], layouts: tuple[bpy.types.UI
 
 
 def icon_keywords(
-    function: bpy.types.Function, source: Option[Icon], icon: Option[IconValue], layout: bpy.types.UILayout, context: bpy.types.Context, button: Callable[[], tuple[Option[Widget], bool]] | None = None
+    function: bpy.types.Function,
+    source: Option[str | Path | bpy.types.ID],
+    icon: Option[IconValue],
+    layout: bpy.types.UILayout,
+    context: bpy.types.Context,
+    button: Callable[[], tuple[Option[Widget], bool]] | None = None,
 ) -> Keywords:
     """Returns the function's supported icon argument, tinting previews only where they draw."""
     parameters = function.parameters

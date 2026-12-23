@@ -26,9 +26,9 @@ class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
         );
         const described = join(root, 'package.json');
         const {
-            default: { name, homepage },
+            default: { homepage },
         } = yield* Effect.tryPromise({ try: () => import(pathToFileURL(described).href, { with: { type: 'json' } }), catch: (cause) => new Cause.UnknownError(cause, `${described} does not load`) }).pipe(Effect.flatMap(decodeManifest));
-        return { name, variable, url: new URL(path, homepage).href };
+        return { variable, url: new URL(path, homepage).href };
     });
 
     cloudflareStack(environment: keyof typeof App.environments, infrastructure: string) {
@@ -66,7 +66,7 @@ class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeConfig = Schema.decodeUnknownEffect(Schema.Struct({ default: Schema.declare((declared): declared is App => declared instanceof App, { expected: 'App' }) }));
-const decodeManifest = Schema.decodeUnknownEffect(Schema.Struct({ default: Schema.Struct({ name: Schema.NonEmptyString, homepage: Schema.URLFromString }) }));
+const decodeManifest = Schema.decodeUnknownEffect(Schema.Struct({ default: Schema.Struct({ homepage: Schema.URLFromString }) }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

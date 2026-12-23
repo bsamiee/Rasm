@@ -1,7 +1,3 @@
-if(NOT TARGET rasm-rhino-suite OR NOT TARGET rhino_sdk_cpp::OpenImageIO)
-    return()
-endif()
-
 project(rasm-rhino-session-tests LANGUAGES CXX OBJCXX)
 
 # --- [TESTS] ----------------------------------------------------------------------------

@@ -2,13 +2,12 @@ import { relative } from 'node:path';
 import { workspaceRoot } from '@nx/devkit';
 import { interpolate, jsonStringify } from '@pulumi/pulumi';
 import { Acl, DeviceKey, DnsConfiguration, getDevices, getUsers, Service, TailnetSettings, Webhook } from '@pulumi/tailscale';
-import { Cause, Config, Effect, Record, Struct } from 'effect';
+import { Cause, Effect, Record, Struct } from 'effect';
 import type { Inventory } from '#/inventory';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const configureTailnet = Effect.fnUntraced(function* ({ serverTags, tailscaleServices, repository, webhookUrl }: Pick<Inventory, 'serverTags' | 'tailscaleServices'> & Readonly<Record<'repository' | 'webhookUrl', string>>) {
-    const deferEndpoint = yield* Config.Boolean('DEFER_WEBHOOK_ENDPOINT').pipe(Config.withDefault(false));
     const reachers = ['autogroup:member', ...serverTags];
     const [{ devices = [] }, { users = [] }] = yield* Effect.all(
         [Effect.tryPromise({ try: () => getDevices(), catch: (cause) => new Cause.UnknownError(cause, 'Tailnet devices are unreadable') }), Effect.tryPromise({ try: () => getUsers({ role: 'owner' }), catch: (cause) => new Cause.UnknownError(cause, 'Tailnet owners are unreadable') })],
@@ -48,7 +47,7 @@ const configureTailnet = Effect.fnUntraced(function* ({ serverTags, tailscaleSer
         }),
         dns: new DnsConfiguration('tailnet', {}, { retainOnDelete: true }),
         deviceKeys: devices.filter(({ isExternal, user, tags }) => !isExternal && (tags.length > 0 || logins.has(user))).map(({ nodeId }) => new DeviceKey(nodeId, { deviceId: nodeId, keyExpiryDisabled: true })),
-        webhook: new Webhook('tailnet', { endpointUrl: webhookUrl, subscriptions: ['categoryTailnetManagement', 'categoryDeviceMisconfigurations'] }, { ignoreChanges: deferEndpoint ? ['endpointUrl'] : [] }),
+        webhook: new Webhook('tailnet', { endpointUrl: webhookUrl, subscriptions: ['categoryTailnetManagement', 'categoryDeviceMisconfigurations'] }),
     };
 });
 

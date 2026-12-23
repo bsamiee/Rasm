@@ -8,16 +8,13 @@ import { Effect, FileSystem, Path, Record } from 'effect';
 
 it.layer(layer)('AppleIcons', (suite) => {
     suite.effect(
-        'writes the document IconComposer builds from the master of a folder',
+        'returns the files of the document IconComposer builds from the master of a folder',
         Effect.fnUntraced(function* () {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const iconsDir = yield* fs.makeTempDirectoryScoped();
-            const document = path.join(iconsDir, 'products', 'App.icon');
             yield* fs.writeFileString(path.join(iconsDir, 'mark-24.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16"/></svg>');
 
-            yield* AppleIcons.write({ iconsDir, stem: 'mark', document, extent: 512, stroke: 0.08 });
-
-            const { assets } = yield* Effect.all({ 'icon.json': fs.readFile(path.join(document, 'icon.json')), 'Assets/mark.svg': fs.readFile(path.join(document, 'Assets', 'mark.svg')) }).pipe(Effect.flatMap(IconComposer.decode));
+            const { assets } = yield* AppleIcons.files({ iconsDir, stem: 'mark', extent: 512, stroke: 0.08 }).pipe(Effect.flatMap(IconComposer.decode));
             assert.deepStrictEqual(Record.keys(assets), ['mark.svg']);
         }),
     );

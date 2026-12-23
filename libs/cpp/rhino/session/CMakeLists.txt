@@ -1,7 +1,3 @@
-if(NOT TARGET rasm-rhino-interactive)
-    return()
-endif()
-
 project(rasm-rhino VERSION 0.1.0 DESCRIPTION "Rhino SDK capabilities RhinoCommon lacks, through a C interface" LANGUAGES C CXX OBJCXX)
 
 # --- [TARGETS] --------------------------------------------------------------------------

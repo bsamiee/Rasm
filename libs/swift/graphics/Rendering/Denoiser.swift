@@ -96,7 +96,7 @@ public struct Denoiser: Sendable {
         }
 
         @unsafe fileprivate var native: DenoisePlane {
-            unsafe .init(buffer: Unmanaged.passUnretained(buffer as AnyObject).toOpaque(), byteOffset: byteOffset, rowBytes: rowBytes ?? 0, format: format.native)
+            unsafe .init(buffer: Unmanaged.passUnretained(buffer as AnyObject).toOpaque(), byteOffset: byteOffset, rowBytes: rowBytes ?? 0, format: format.native, reserved: 0)
         }
     }
 

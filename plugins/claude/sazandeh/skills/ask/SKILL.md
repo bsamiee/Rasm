@@ -1,7 +1,7 @@
 ---
 name: ask
 description: "Use before asking the owner anything: a choice, permission for an action, review of content, a diff or commits, or file changes in a git tree, covering specs, host layouts, previews, answers, and the commands approving answers run"
-allowed-tools: Bash(uv run --locked --script ${CLAUDE_SKILL_DIR}/scripts/ask.py *)
+allowed-tools: Bash(uv run --no-config --locked --script ${CLAUDE_SKILL_DIR}/scripts/ask.py *)
 ---
 
 # [SAZANDEH_ASK]
@@ -149,7 +149,7 @@ Linked groups offer `<approve> all`, `Let me pick`, and `<decline> all`, and `Le
 ## [06]-[RUN]
 
 ```bash
-uv run --locked --script ${CLAUDE_SKILL_DIR}/scripts/ask.py - <<'YAML'
+uv run --no-config --locked --script ${CLAUDE_SKILL_DIR}/scripts/ask.py - <<'YAML'
 <spec>
 YAML
 ```

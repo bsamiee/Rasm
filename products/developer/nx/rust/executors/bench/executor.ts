@@ -5,7 +5,6 @@ import { BenchGate } from '@rasm/benchmark/gate';
 import { Suite } from '@rasm/benchmark/suite';
 import { checkouts } from '@rasm/nx/checkouts';
 import { executor } from '@rasm/nx/executor';
-import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Match, Number, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 
@@ -93,7 +92,7 @@ const bench = Object.assign(
             );
             const { build_directory } = yield* run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: directory }).pipe(Effect.flatMap(({ stdout }) => BenchmarkError.decode(CargoMetadata, directory)(stdout)));
             const { base: prior, head } = yield* checkouts(context, { base });
-            const sides = { base: { ...prior, environment: { ...prior.environment, CARGO_BUILD_BUILD_DIR: build_directory, ...NxWorkspace.sccacheBasedirs(prior.root) } }, head };
+            const sides = { base: { ...prior, environment: { ...prior.environment, CARGO_BUILD_BUILD_DIR: build_directory } }, head };
             yield* fs.remove(reports, { recursive: true, force: true });
 
             const runSuite = Effect.fnUntraced(function* ({ name, targetProfile, suite, folder, gate }: (typeof suites)[number]) {
@@ -140,13 +139,17 @@ const bench = Object.assign(
                 });
 
                 const runInstructions = Effect.fnUntraced(function* () {
+                    const { name: timing } = yield* Effect.fromOption(
+                        Array.findFirst(targets, (target) => target.profile === 'timing'),
+                        () => BenchmarkError.of({ _tag: 'Missing', expected: 'timing benchmark target listing the cases' }, project.name),
+                    );
                     const measure = Effect.fnUntraced(function* ({ root: tree, environment }: (typeof sides)['head'], label: string) {
                         const at = resolve(tree, cwd);
                         const home = join(folder, label);
                         const runner = join(build_directory, 'gungraun');
                         const { stdout: locked } = yield* run(['cargo', 'pkgid', '--locked', 'gungraun-runner'], { cwd: at });
                         yield* run(['cargo', 'install', '--locked', '--root', runner, locked.trim().replace(/^[^#]*#/v, '')], { cwd: at, stderr: 'inherit' });
-                        const ids = yield* run(['cargo', 'bench', '--locked', '--package', pkg, '--bench', 'timing', '--', '--list'], { cwd: at, stderr: 'inherit', env: environment }).pipe(
+                        const ids = yield* run(['cargo', 'bench', '--locked', '--package', pkg, '--bench', timing, '--', '--list'], { cwd: at, stderr: 'inherit', env: environment }).pipe(
                             Effect.map(({ stdout }) => Array.filterMap(stdout.split(/\r?\n/v), (line) => Result.fromNullishOr(/^(?<id>.+): benchmark$/v.exec(line)?.groups?.['id'], () => undefined))),
                         );
                         yield* run([...command, '--', ...__unparsed__], { cwd: at, stdout: 'inherit', stderr: 'inherit', env: { ...environment, GUNGRAUN_RUNNER: join(runner, 'bin', 'gungraun-runner'), GUNGRAUN_HOME: home, GUNGRAUN_SAVE_SUMMARY: 'json' } });

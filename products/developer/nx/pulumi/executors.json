@@ -1,6 +1,5 @@
 {
     "executors": {
-        "codegen": { "implementation": "./dist/executors/codegen/executor#codegen", "schema": "./executors/codegen/schema.json", "description": "Generates and compiles local Pulumi Node SDKs before publishing them to the project" },
         "stack": { "implementation": "./dist/executors/stack/executor#stack", "schema": "./executors/stack/schema.json", "description": "Applies, destroys, or previews the stack a Pulumi Automation API program returns" },
         "upgrade": {
             "implementation": "./dist/executors/upgrade/executor#upgrade",

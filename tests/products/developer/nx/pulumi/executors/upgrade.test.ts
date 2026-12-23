@@ -53,6 +53,7 @@ const test = it
                 const documents = serializeServed(served);
                 const graph = await workspace
                     .write({ ...documents, 'package.json': '{"name":"root","workspaces":["packages/*"]}', 'packages/infra/Pulumi.json': pinned.project ?? project('{}'), 'packages/infra/package.json': pinned.manifest ?? manifest('{}'), 'packages/infra/stacks.mjs': 'export {};\n' })
+                    .install(import.meta.resolve('@rasm/nx-pulumi/package.json'))
                     .graph(pulumi);
                 workspace.commands({ gh: `${meanwhile}\nexec jq --compact-output "$4" '${workspace.root}'/"\${5%\\?per_page=100}"` });
                 vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {

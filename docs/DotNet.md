@@ -73,24 +73,23 @@ Sources of each tool and variable:
 | [INDEX] | [SOURCE]                         | [SUPPLIES]                                                                                                          |
 | :-----: | :------------------------------- | :------------------------------------------------------------------------------------------------------------------ |
 |  [01]   | Forge `pkgs.local.dotnet-sdk`    | Daily SDK of newest major with release SDKs of earlier majors under one `DOTNET_ROOT`                               |
-|  [02]   | Flake slice `dotnet`             | SDK, `yak`, Forge's patched ClangSharp, `resvg`, `svg_to_ico`                                                       |
-|  [03]   | Flake slice `dotnet-diagnostics` | Crash dumps under `.artifacts/dotnet`, `dotnet-dump`, `dotnet-counters`, `dotnet-stack`, `dotnet-trace`, `ilspycmd` |
-|  [04]   | Forge `dotnet` row               | `DOTNET_ROOT`, `DOTNET_NOLOGO`, `DOTNET_CLI_HOME`, and MSBuild node reuse and threading on Darwin                   |
-|  [05]   | Flake slice `cpp-llvm`           | `clang++` binding targets probe                                                                                     |
-|  [06]   | Flake slice `base`               | `CACHE_DIR`, `ARTIFACTS_DIR`                                                                                        |
-|  [07]   | Flake slice `dotnet` on macOS    | `Rhino <major>.app` `bin` on `PATH`, major read from Forge's Rhino for Mac release                                  |
-|  [08]   | Forge Home Manager               | `DOTNET_CLI_HOME`, NuGet HTTP, plugin, and scratch caches                                                           |
-|  [09]   | Forge system environment         | `DOTNET_ROOT` and `install_location` naming one SDK to editors and apps outside a shell                             |
-|  [10]   | Flake slice `dotnet` folders     | `NUGET_LOCAL_SOURCE` package feed and `RhinoMacAssemblies` from Rhino for Mac                                       |
-|  [11]   | Flake slice `fonts`              | `FONTCONFIG_FILE`, which Skia text reads on Linux                                                                   |
+|  [02]   | Environment `dotnet`             | SDK, `yak`, Forge's patched ClangSharp, `resvg`, `svg_to_ico`                                                       |
+|  [03]   | Environment `dotnet-diagnostics` | Crash dumps under `.artifacts/dotnet`, `dotnet-dump`, `dotnet-counters`, `dotnet-stack`, `dotnet-trace`, `ilspycmd` |
+|  [04]   | Forge `dotnet` row               | `DOTNET_ROOT`, `DOTNET_NOLOGO`, and MSBuild node reuse on Darwin                                                    |
+|  [05]   | Environment `cpp-llvm`           | `clang++` binding targets probe                                                                                     |
+|  [06]   | Environment `base`               | `CACHE_DIR`, `ARTIFACTS_DIR`                                                                                        |
+|  [07]   | Forge Home Manager               | `DOTNET_CLI_HOME`, NuGet HTTP, plugin, and scratch caches                                                           |
+|  [08]   | Forge system environment         | `DOTNET_ROOT` and `install_location` naming one SDK to editors and apps outside a shell                             |
+|  [09]   | Environment `dotnet` folders     | `NUGET_LOCAL_SOURCE` package feed and `RhinoMacAssemblies` from Rhino for Mac                                       |
+|  [10]   | Environment `fonts`              | `FONTCONFIG_FILE`, which Skia text reads on Linux                                                                   |
 
 Shells and workloads:
 - Forge reads `legacyPackages.<system>.windows-toolchain` for the guest’s .NET SDKs, ClangSharp, CMake, Node, pnpm, resvg, svg_to_ico and uv
 - Forge copies each entry of `windows-toolchain.folders` to the guest and sets the environment variable of that name to its path
 - CMake and LLVM follow the guest architecture’s Scoop channels. Projects sharing a guest need compatible tool requests
-- Shell `default` composes every slice above, and shell `ci-release` composes `dotnet`
+- Shell `default` requires every environment above, and shell `release` requires `dotnet`
 - `libSkiaSharp.so` links fontconfig, which the Linux `dotnet` host finds on its library path and app hosts on the path of the NixOS loader
-- Shell `ci-dotnet` composes `dotnet` alone, and shell `rhino` adds `dotnet-diagnostics`, `cpp-llvm`, and `cpp` on macOS
+- Shell `rhino` adds to `dotnet` `dotnet-diagnostics`, `cpp-llvm`, and `cpp` on macOS
 - `nx upgrade rasm` updates each manifest in `.config/dotnet/workloads.json` to the newest release in its feature band
 - `dev-setup workloads` installs the selected macOS workload, and Forge maintenance removes older packs
 - Hosted Metal projects derive their target platform version from that workload and their minimum runtime version from `xcode.xcconfig`
@@ -471,7 +470,6 @@ Cases that cost sessions time:
 - `NUGET_PACKAGES` in the shell -> activate a Forge generation without it, as it overrides `globalPackagesFolder` and splits the package folder
 - `dev-setup workloads` fails writing into `/nix/store` -> update `flake.lock` to a Forge SDK holding a `userlocal` marker
 - `NETSDK1147` or `XCODE_27_0_PREVIEW` on a macOS app project -> run `dev-setup workloads`, which installs the pinned macOS workload
-- `yak` differs between shells -> read `which -a yak`, as `dotnet` puts the `Rhino <major>.app` copy ahead of Forge's on macOS
 - Package needing assemblies of the next .NET major on `RepoTargetFramework` -> add a `Runtime Line` row at `DotNetRuntimeLineMinimum`
 - `AnalysisLevel` `preview-all` -> keep `latest`, as the SDK holds no `all` configuration for the preview level
 - `CA` Security rule reported -> keep `AnalysisLevelSecurity` `latest-none`, as a whole-level `all` enables the rules its `none` file omits

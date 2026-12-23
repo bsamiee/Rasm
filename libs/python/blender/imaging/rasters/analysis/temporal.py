@@ -104,9 +104,12 @@ def reconstruct(settings: TemporalDenoise, center: TemporalFrame, previous: Temp
                 return _warped(mapping, neighbor.motion[..., reverse : reverse + 2], "box", 1.0).map(partial(blended, inside, vectors, color))
 
     alpha = center.color[..., 3:4]
-    return accumulated(starmap(contribution, neighbors)).map(
-        lambda deltas: numpy.ascontiguousarray(numpy.concatenate((sum((alpha * delta for delta in deltas), start=center.color[..., :3]), alpha), axis=-1), dtype=numpy.float32)
-    )
+
+    def composited(deltas: tuple[NDArray[numpy.float32], ...]) -> NDArray[numpy.float32]:
+        rgb = sum((alpha * delta for delta in deltas), start=center.color[..., :3])
+        return numpy.ascontiguousarray(numpy.concatenate((rgb, alpha), axis=-1), dtype=numpy.float32)
+
+    return accumulated(starmap(contribution, neighbors)).map(composited)
 
 
 def _warped(mapping: OpenImageIO.ImageBuf, plane: NDArray[numpy.float32], filtername: str, width: float) -> Outcome[NDArray[numpy.float32]]:

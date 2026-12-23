@@ -1,11 +1,10 @@
 import { createRequire, findPackageJSON } from 'node:module';
-import { basename, delimiter, dirname, isAbsolute, join, posix, relative, win32 } from 'node:path';
-import process from 'node:process';
+import { basename, dirname, isAbsolute, join, posix, relative, win32 } from 'node:path';
 import { escapeGlob, normalizePath } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, hashObject, type PackageJsonDependencySection, PluginCache } from '@nx/devkit/internal';
 import detectIndent from 'detect-indent';
 import { detectNewlineGraceful } from 'detect-newline';
-import { Array, Effect, FileSystem, Function, flow, Option, Record, Result, Schema, type SchemaAST, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, FileSystem, Function, flow, Option, Record, Result, Schema, type SchemaAST, SchemaTransformation, Struct, UndefinedOr } from 'effect';
 import { applyEdits, type JSONPath, type ModificationOptions, modify } from 'jsonc-parser';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { isContainedRelativePath } from 'nx/src/utils/path';
@@ -93,8 +92,6 @@ const NxWorkspace = {
     isMachineVariable: (variable: string): boolean => MACHINE_VARIABLES.has(variable.toUpperCase()),
     isMachineCommand: (command: string): boolean => MACHINE_COMMAND.test(command),
     isStorePath: (path: string): boolean => STORE_PATH.test(path),
-    sccacheBasedirs: (...directories: readonly string[]): Record.ReadonlyRecord<string, string> =>
-        Option.fromUndefinedOr(process.env['SCCACHE_BASEDIRS']).pipe(Option.filter(String.isNonEmpty), Option.match({ onNone: () => ({}), onSome: (basedirs) => ({ SCCACHE_BASEDIRS: Array.dedupe([basedirs, ...directories]).join(delimiter) }) })),
     normalizeRoot,
     ancestors,
     relativize: (workspaceRoot: string, absolutePath: string): string => normalizePath(relative(workspaceRoot, absolutePath)) || '.',
@@ -110,6 +107,7 @@ const NxWorkspace = {
     Platform: Schema.Literals(Struct.keys(PLATFORMS) satisfies readonly NodeJS.Platform[]),
     platform: spelled(PLATFORMS),
     architecture: spelled({ arm64: /a(?:arch|rm)64/iv, x64: /(?:amd|x|x86[\-_])64/iv }),
+    platforms: (os: readonly string[]) => NxWorkspace.Platform.literals.filter((system) => !os.includes(`!${system}`) && (os.includes(system) || os.every((entry) => entry.startsWith('!')))),
     read: (at: string) =>
         FileSystem.FileSystem.use((fs) => fs.readFileString(at)).pipe(
             Effect.asSome,

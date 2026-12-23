@@ -3,32 +3,16 @@
     "version": 2,
     "type": "object",
     "properties": {
-        "package": { "type": "string", "minLength": 1, "description": "Flake attribute built before the commands, each taking its store path as last argument; published itself when no command is stated" },
-        "commands": {
+        "generators": {
             "type": "array",
-            "description": "Commands run in order in the project root, one holding {args.file} once per dependency output the task hashes, each taking a private folder that stands for the project root and writing the declared outputs there",
-            "default": [],
-            "items": {
-                "anyOf": [
-                    { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
-                    {
-                        "type": "object",
-                        "properties": {
-                            "command": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
-                            "cwd": { "type": "string" },
-                            "env": { "type": "object", "additionalProperties": { "type": "string" } },
-                            "forwardAllArgs": { "type": "boolean" },
-                            "when": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } }
-                        },
-                        "required": ["command"],
-                        "additionalProperties": true
-                    }
-                ]
-            }
+            "minItems": 1,
+            "description": "Modules whose default export maps each output to its producer, or takes the options beside it and returns that map",
+            "items": [{ "type": "object", "properties": { "module": { "type": "string", "minLength": 1 }, "options": { "type": "object" } }, "required": ["module"], "additionalProperties": true }],
+            "additionalItems": { "type": "object", "properties": { "module": { "type": "string", "minLength": 1 }, "options": { "type": "object" } }, "required": ["module"], "additionalProperties": true }
         },
-        "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Environment variables supplied to the commands" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
+    "required": ["generators"],
     "additionalProperties": true,
-    "description": "Builds a flake package, runs generators into a private folder, and publishes every declared output of the target together"
+    "description": "Produces every output of the generator modules in private folders, building the flake packages of a batch in one evaluation, and publishes the outputs of a task together"
 }

@@ -1,7 +1,3 @@
-if(NOT TARGET rasm-rhino-abi OR NOT TARGET rasm-test-catch2)
-    return()
-endif()
-
 project(rasm-rhino-status-tests LANGUAGES CXX)
 
 # --- [TESTS] ----------------------------------------------------------------------------

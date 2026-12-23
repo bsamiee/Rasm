@@ -3,9 +3,11 @@
     "version": 2,
     "type": "object",
     "properties": {
-        "cwd": { "type": "string", "description": "Working directory relative to the workspace root", "default": "." },
-        "uvArgs": { "type": "array", "minItems": 1, "description": "Locked uv run prefix arguments up to pytest", "items": [{ "type": "string", "minLength": 1 }], "additionalItems": { "type": "string", "minLength": 1 } },
-        "targets": { "type": "array", "minItems": 1, "description": "Target directories relative to cwd holding benchmark suites", "items": [{ "type": "string", "minLength": 1 }], "additionalItems": { "type": "string", "minLength": 1 } },
+        "project": { "type": "string", "minLength": 1, "description": "Folder of the uv workspace, relative to the Nx workspace root" },
+        "selection": { "type": "array", "description": "uv run options naming the packages and groups to install", "items": { "type": "string" } },
+        "environment": { "type": "string", "minLength": 1, "description": "Folder keeping this selection installed for each toolchain, relative to the Nx workspace root. Without it each run installs its own" },
+        "locked": { "type": "boolean", "description": "Fails the run where uv.lock no longer matches the manifests", "default": false },
+        "targets": { "type": "array", "minItems": 1, "description": "Folders holding benchmark suites, relative to the uv workspace", "items": [{ "type": "string", "minLength": 1 }], "additionalItems": { "type": "string", "minLength": 1 } },
         "cacheDir": { "type": "string", "minLength": 1, "description": "Pytest cache directory relative to the workspace root" },
         "timeoutPlugin": { "type": "boolean", "description": "Keep registered pytest-timeout ini options and set the native timeout to zero when the project config declares a deadline", "default": false },
         "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Environment variables supplied to the commands" },
@@ -21,7 +23,7 @@
         "allocTolerance": { "type": "number", "minimum": 0, "description": "Relative tolerance for sampled counts", "default": 0.05 },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
-    "required": ["uvArgs", "targets", "outputDir"],
+    "required": ["project", "selection", "targets", "outputDir"],
     "additionalProperties": true,
     "description": "Runs pytest-benchmark suites of the workspace and of its merge base in interleaved rounds under deterministic thread pinning and judges every metric statistically"
 }

@@ -41,6 +41,8 @@ Each target is a separate crate. Name its root in the manifest and give it only 
 Member manifests hold only what differs from the workspace.
 
 ```toml
+cargo-features = ["public-dependency"]
+
 [package]
 name                 = "<crate>"
 version              = "0.1.0"
@@ -69,7 +71,7 @@ tokio        = { workspace = true, features = ["rt", "time"] }
 workspace = true
 ```
 
-`<dependency>` is a crate whose types reach `<crate>`'s public API, and `<core>` the crate defining types `<facade>` re-exports into it. Suite packages declare an integration target and any peers the cases launch. Add a library only for code more than one target shares.
+`<dependency>` is a crate whose types reach `<crate>`'s public API, and `<core>` a crate sources name beside the `<facade>` re-exporting it. Suite packages declare an integration target and any peers the cases launch. Add a library only for code more than one target shares.
 
 ```toml
 [package]
@@ -105,8 +107,9 @@ workspace = true
 - `[lib]` and `[[bin]]` targets read `[dependencies]` alone, the crates fixtures and shared types name, and tests add `[dev-dependencies]`
 - `{ workspace = true }` rows add `features`, `optional`, and `public` alone, the version staying in the catalog
 - Rows no member source names (artifact reads of `CARGO_BIN_FILE_<DEP>`, a peer's feature) sit in `[package.metadata.cargo-shear] ignored`
-- `public = true` marks each crate defining a type the API exposes, as `exported_private_dependencies` traces re-exports and registry crates mark none
-- Each `exported_private_dependencies` finding names the defining crate, its `public = true` row beside the facade's, optional under the same feature
+- `cargo-features = ["public-dependency"]` opens each manifest stating `public` rows, and `public = true` marks each dependency whose types the API exposes
+- The gate stays out of `.cargo/config.toml`, where Cargo marks every dependency of every registry crate private and splits their compiler cache keys
+- `exported_private_dependencies` names each exposed crate without the mark. Types a public facade re-exports need no row of their own
 - Rows sit in their table's divider block, as TOML files a row under the last table header above it whatever divider comment stands between
 - Members state every feature their sources read, as workspace feature unification supplies a missing one to every build inside the workspace
 - Cargo refuses member `[lints]` rows beside `workspace = true`, so a lint wrong for a whole target class changes once in its checker's configuration
@@ -136,7 +139,7 @@ Root `[workspace.dependencies]` holds every version once:
 
 - Rows exist only while a member inherits them, and Cargo lint `unused_workspace_dependencies` reports dead ones
 - Rows carry only features every consumer needs, and each consumer adds the rest
-- Rows of crates defining types a facade re-exports carry `# Defines <facade> types`, as no member source names them
+- Rows of crates defining types a facade re-exports carry `# Defines <facade> types`
 - Path and git rows state `version` beside their source; Cargo builds from the source locally, and published manifests keep `version` alone
 - Cargo refuses a commit with a version outside `version`, so commits ahead of their release take a range covering both (`">=0.8.0, <0.10"`)
 - Git rows needing API no release holds state no `version`, and Cargo packages no crate reading them
@@ -151,7 +154,7 @@ Profiles state each departure from Cargo's defaults once:
 
 ```toml
 [profile.dev.package."*"]
-debug = "line-tables-only"
+debug = false
 
 [profile.release]
 debug = "line-tables-only"
@@ -169,7 +172,7 @@ panic           = "abort"
 overflow-checks = true
 ```
 
-- `dev` and `test` keep Cargo's `debug = true` for workspace crates, and the `"*"` row gives dependencies files and lines alone
+- `dev` and `test` state `debug = "full"` for workspace crates. Dependencies take none, as line tables cost 9% more instructions and panics name their file and line without them
 - Thin LTO inlines and optimizes across crates in parallel, near fat LTO's code at a fraction of its link time
 - `bench` holds LTO and one codegen unit, as `cargo dylint` compiles lint libraries under `release` with parallel codegen units
 - `release` sets `line-tables-only` and no `strip` key, so installed panic backtraces name files and lines
@@ -189,9 +192,6 @@ fingerprint = "content"
 incremental = false
 warnings    = "deny"
 
-[target."cfg(true)"]
-rustflags = ["-Zunstable-options", "--jobs-frontend=0"]
-
 [env]
 CLIPPY_CONF_DIR  = { value = "<config>", relative = true }
 DYLINT_RUSTFLAGS = "-Zflatten-format-args=no"
@@ -206,10 +206,7 @@ checksum-freshness         = true
 feature-unification        = true
 git                        = "shallow-deps"
 gitoxide                   = true
-hint-min-opt-level         = true
 profile-hint-mostly-unused = true
-public-dependency          = true
-rustc-unicode              = true
 rustdoc-depinfo            = true
 rustdoc-mergeable-info     = true
 section-timings            = true
@@ -219,28 +216,27 @@ section-timings            = true
 | :-----: | :---------------------------------------------- | :--------------------------------------------------------------------- |
 |  [01]   | `build.warnings = "deny"`                       | Warnings fail the build, including warnings from cached units          |
 |  [02]   | `build-dir`                                     | Intermediate units apart from final artifacts in `target-dir`          |
-|  [03]   | `--jobs-frontend=0`                             | Parallel rustc frontend on every core, tokens from Cargo's jobserver   |
-|  [04]   | `checksum-freshness`, `fingerprint = "content"` | Freshness by file content, a restored build folder staying fresh       |
-|  [05]   | `feature-unification = "workspace"`             | One feature set per crate whatever packages a command selects          |
-|  [06]   | `incompatible-rust-versions = "allow"`          | Newest releases whatever a member's `rust-version`, the nightly pinned |
-|  [07]   | `public-dependency`                             | `public = true` rows and `exported_private_dependencies`               |
-|  [08]   | `git = "shallow-deps"`, `gitoxide`              | Shallow fetches of git rows                                            |
-|  [09]   | `profile-hint-mostly-unused`                    | Dependencies' `[hints] mostly-unused` defer codegen to use sites       |
-|  [10]   | `hint-min-opt-level`                            | Dependencies' `[hints] min-opt-level` raise their optimization level   |
-|  [11]   | `rustdoc-depinfo`, `rustdoc-mergeable-info`     | Incremental `cargo doc`, parallel runs merging shared indexes          |
-|  [12]   | `section-timings`                               | `cargo build --timings` adds rustc sections to per-unit memory data    |
-|  [13]   | `CLIPPY_CONF_DIR`                               | Clippy reads `clippy.toml` from a folder relative to the config file   |
-|  [14]   | `DYLINT_RUSTFLAGS`                              | Unflattened format arguments Clippy's driver sets and Dylint's lacks   |
-|  [15]   | `incremental = false`                           | No `incremental` sets, which Cargo adds per build hash and never drops |
+|  [03]   | `checksum-freshness`, `fingerprint = "content"` | Freshness by file content, a restored build folder staying fresh       |
+|  [04]   | `feature-unification = "workspace"`             | One feature set per crate whatever packages a command selects          |
+|  [05]   | `incompatible-rust-versions = "allow"`          | Newest releases whatever a member's `rust-version`, the nightly pinned |
+|  [06]   | `git = "shallow-deps"`, `gitoxide`              | Shallow fetches of git rows                                            |
+|  [07]   | `profile-hint-mostly-unused`                    | Dependencies' `[hints] mostly-unused` defer codegen to use sites       |
+|  [08]   | `rustdoc-depinfo`, `rustdoc-mergeable-info`     | Incremental `cargo doc`, parallel runs merging shared indexes          |
+|  [09]   | `section-timings`                               | `cargo build --timings` adds rustc sections to per-unit memory data    |
+|  [10]   | `CLIPPY_CONF_DIR`                               | Clippy reads `clippy.toml` from a folder relative to the config file   |
+|  [11]   | `DYLINT_RUSTFLAGS`                              | Unflattened format arguments Clippy's driver sets and Dylint's lacks   |
+|  [12]   | `incremental = false`                           | No `incremental` sets, which Cargo adds per build hash and never drops |
 
 - `[workspace.lints.*]` levels are `warn`, `deny` groups lowered, as a `deny` or `forbid` level drops rmeta and hides dependents under `--keep-going`
 - `build.warnings = "deny"` alone fails the command, with no `warnings` lint row or `-D` flag beside it
-- Flags for every target sit under `[target."cfg(true)"]`, as Cargo joins matching target tables and drops `build.rustflags` beside them
+- Leave `rustflags` unset, as each flag enters the compiler cache key of every registry crate and splits it from other workspaces
+- Cargo joins matching target tables and drops `build.rustflags` beside them
 - `RUSTFLAGS` replaces every configured `rustflags` list, so a flag set there repeats the configured ones
 - `{workspace-root}` in `build-dir` gives each nested workspace under the root its own build folder
-- Shell `RUSTC_WRAPPER` routes rustc through sccache outside CI without a remote backend, caching `rlib`, `staticlib`, proc-macro, and metadata units
+- Machine `RUSTC_WRAPPER` routes rustc through sccache, caching `rlib`, `staticlib`, proc-macro, and metadata units
 - `CARGO_INCREMENTAL=1` turns incremental compilation on for one command, `SCCACHE_ALLOW_INCREMENTAL=1` passing its crates through uncached
 - Linux objects keep their DWARF (`split-debuginfo = "off"`), as `unpacked` writes `.dwo` files sccache leaves out of a hit
+- Workspaces on one nightly with equal dependency profiles and flags share every registry crate of equal features through sccache
 - `cargo -Zunstable-options config get --show-origin` prints merged configuration with the file setting each key
 
 Settings held off take the form beside each, by its cause:
@@ -252,7 +248,9 @@ Settings held off take the form beside each, by its cause:
 |  [03]   | Wild linker                     | Platform linker, Wild lacking Mach-O and needing a `[target]` rustflags row on Linux              |
 |  [04]   | Cranelift `codegen-backend`     | LLVM, Cranelift forcing `-Cpanic=abort` on macOS and Windows against `catch_unwind` and shrinking |
 |  [05]   | `build-std` in config           | Per-command `-Zbuild-std` with `--target`, config rebuilding std on every build                   |
-|  [06]   | `[unstable] gc`                 | No key, automatic cache GC being stable and `cargo -Zgc clean gc` taking it per command           |
+|  [06]   | `--jobs-frontend`               | Serial frontend, the parallel one doubling build time on a loaded machine at 27% more CPU         |
+|  [07]   | `[unstable] rustc-unicode`      | ASCII diagnostics, the gate entering every compiler cache key                                     |
+|  [08]   | `[unstable] gc`                 | No key, automatic cache GC being stable and `cargo -Zgc clean gc` taking it per command           |
 
 ## [06]-[TOOLCHAIN]
 
@@ -279,14 +277,13 @@ Each workspace task runs one Cargo command line, compiling ones under `--locked`
 | [INDEX] | [TASK]  | [COMMAND]                                                                                  |
 | :-----: | :------ | :----------------------------------------------------------------------------------------- |
 |  [01]   | Check   | `cargo clippy --all-targets --all-features`, `cargo dylint --all`, `cargo doc --no-deps`   |
-|  [02]   | Panic   | `cargo clippy --profile dist` over crates installable binaries reach                       |
-|  [03]   | Fix     | `cargo clippy --fix --allow-dirty`, `cargo dylint --all --fix`                             |
-|  [04]   | Build   | `cargo build --profile <profile>`                                                          |
-|  [05]   | Test    | `cargo nextest run --message-format libtest-json-plus`, `cargo test --doc` beside doctests |
-|  [06]   | Bench   | `cargo bench --bench <kind>`                                                               |
-|  [07]   | Install | `cargo install --path <product> --profile dist`                                            |
-|  [08]   | Upgrade | `cargo dylint upgrade`, `cargo upgrade --incompatible allow`, `cargo update`               |
-|  [09]   | Unused  | `cargo shear --deny-warnings`                                                              |
+|  [02]   | Fix     | `cargo clippy --fix --allow-dirty`, `cargo dylint --all --fix`                             |
+|  [03]   | Build   | `cargo build --profile <profile>`                                                          |
+|  [04]   | Test    | `cargo nextest run --message-format libtest-json-plus`, `cargo test --doc` beside doctests |
+|  [05]   | Bench   | `cargo bench --bench <kind>`                                                               |
+|  [06]   | Install | `cargo install --path <product> --profile dist`                                            |
+|  [07]   | Upgrade | `cargo dylint upgrade`, `cargo upgrade --incompatible allow`, `cargo update`               |
+|  [08]   | Unused  | `cargo shear --deny-warnings`                                                              |
 
 - `cargo doc --lib --bins --examples` shares dependencies with `--all-targets` checks, as plain `cargo doc` leaves development features out
 - `libtest-json-plus` needs `NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1`

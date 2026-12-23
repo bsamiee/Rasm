@@ -147,9 +147,9 @@ local configured: Mapping<String, Step> = new {
         #"""
         classes=$(mktemp -d)
         trap 'rm -rf -- "$classes"' EXIT
-        classpath=$(fd --type f --full-path --glob '**/lib/*.jar' --absolute-path "${GHIDRA_INSTALL_DIR:?Ghidra missing, enter nix devShell (flakenv sync)}/Ghidra" | paste -sd: -)
+        classpath=$(fd --type f --full-path --glob '**/lib/*.jar' --absolute-path "${GHIDRA_INSTALL_DIR:?Ghidra missing, enter nix devShell (nix develop)}/Ghidra" | paste -sd: -)
         javac \#((exports + opens).join(" ")) -XDcompilePolicy=simple --should-stop=ifError=FLOW \
-          -processorpath "${JAVAC_PLUGINS:?javac plugin classpath missing, enter nix devShell (flakenv sync)}" \
+          -processorpath "${JAVAC_PLUGINS:?javac plugin classpath missing, enter nix devShell (nix develop)}" \
           "-Xplugin:ErrorProne -XepAllDisabledChecksAsWarnings -XepAllSuggestionsAsWarnings \#(off.map((check) -> "-Xep:\(check):OFF").join(" ")) -XepOpt:NullAway:AnnotatedPackages=[^.]+$,headless" \
           -Xlint:all,-path -d "$classes" -cp "$classpath:$JAVAC_PLUGINS" \
           -sourcepath plugins/shared/tool/skills/ghidra/scripts {{files}} |& tee "$classes/output"
@@ -208,7 +208,7 @@ local configured: Mapping<String, Step> = new {
       command(
         #"""
         \#(selectScripts)
-        [[ -z ${scripts[*]} ]] || printf '%s\0' "${scripts[@]}" | xargs -0 -n 1 -P 0 uv lock --check --quiet --script
+        [[ -z ${scripts[*]} ]] || printf '%s\0' "${scripts[@]}" | xargs -0 -n 1 -P 0 uv lock --check --quiet --no-config --script
         """#,
         "write",
       )
@@ -281,8 +281,7 @@ local configured: Mapping<String, Step> = new {
           "--checks=custom-*",
           "--quiet",
           "{{files}}",
-          "--",
-        ) + flags,
+        ) + (if (flags.isEmpty) flags else List("--") + flags),
         "read",
       )
     diagnostic_format = "gcc"
@@ -332,6 +331,8 @@ local configured: Mapping<String, Step> = new {
   // --- [APPLE]
 
   when (platform.current.operatingSystem.name == "macOS") {
+    ["clang-tidy-sdk"] = standaloneClang("libs/typescript/macos/darwin/sdk.cpp", List())
+
     ["clang-tidy-templates"] =
       standaloneClang(
         "plugins/**/templates/**/*.m",

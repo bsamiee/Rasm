@@ -8,7 +8,13 @@
         "@rasm/nx-workspace",
         {
             "plugin": "@rasm/nx-python",
-            "options": { "typeCheckFiles": { "libs/python/blender": ["tests/support/python/testing/ocio.py"] }, "hostedManifests": ["blender_manifest.toml"], "outputPath": ".artifacts/uv/{projectName}", "environmentPath": ".cache/.build/uv/envs", "benchmarkPath": ".artifacts/pytest-benchmark/{projectName}" }
+            "options": {
+                "typeCheckFiles": { "libs/python/blender": ["plugins/shared/blender/skills/debugging/templates/debug_endpoint.py", "plugins/shared/blender/skills/debugging/templates/gpu_capture.py", "tests/support/python/testing/ocio.py"] },
+                "hostedManifests": ["blender_manifest.toml"],
+                "outputPath": ".artifacts/uv/{projectName}",
+                "environmentPath": ".cache/.build/uv/envs",
+                "benchmarkPath": ".artifacts/pytest-benchmark/{projectName}"
+            }
         },
         {
             "plugin": "@rasm/nx-blender",
@@ -22,14 +28,7 @@
                 }
             }
         },
-        {
-            "plugin": "@rasm/nx-swift",
-            "options": {
-                "outputPath": ".artifacts/swift/{projectName}",
-                "swiftlint": ".config/swiftlint.yml",
-                "targetInputs": { "libs/swift/graphics/MetalShaderPlugin": [".config/metal.cfg", ".config/xcode/xcode.xcconfig", { "runtime": "xcrun --sdk macosx metal --version | head -n 1" }], "libs/swift/system/InterfaceDigestPlugin": [".config/cmake/digest.cmake", { "runtime": "cmake --version | head -n 1" }] }
-            }
-        },
+        { "plugin": "@rasm/nx-swift", "options": { "outputPath": ".artifacts/swift/{projectName}", "swiftlint": ".config/swiftlint.yml" } },
         "@rasm/nx-rust",
         { "plugin": "@rasm/nx-cpp", "options": { "outputPath": ".artifacts/cmake/projects/{projectName}", "hostPackages": { "rhino_sdk_cpp": "rhino" } } },
         { "plugin": "@rasm/nx-dotnet", "options": { "workloads": ".config/dotnet/workloads.json" } },
@@ -72,7 +71,6 @@
     "targetDefaults": {
         "@rasm/nx-blender:pack": { "options": { "hostDistributions": "constraints" } },
         "@nx/js:release-publish": { "executor": "@rasm/nx:release-publish", "dependsOn": ["..."] },
-        "test": [{ "filter": { "plugin": "@rasm/nx-python", "projects": ["rasm-blender-host"] }, "cache": false, "parallelism": false }],
         "upgrade": [{ "filter": { "projects": ["rasm"] }, "dependsOn": ["...", { "projects": "*", "target": "upgrade", "params": "forward" }] }]
     },
     "sync": {
@@ -81,7 +79,7 @@
         "globalGenerators": ["@rasm/nx:executor-schemas", "@rasm/nx-claude-code:marketplaces"]
     },
     "release": {
-        "groups": { "rhino": { "projects": ["Rasm.RhinoCommon", "Rasm.Rhino.Rui"], "projectsRelationship": "fixed" }, "packages": { "projects": ["tag:release", "!Rasm.RhinoCommon", "!Rasm.Rhino.Rui"] } },
+        "projects": ["tag:release"],
         "projectsRelationship": "independent",
         "releaseTag": { "pattern": "{projectName}@{version}", "strictPreid": false },
         "conventionalCommits": { "useCommitScope": false },

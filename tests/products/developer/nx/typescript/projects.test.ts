@@ -70,8 +70,7 @@ it.for([
     { manifests: { 'libs/lib/package.json': '{ "name": "lib", "os": ["darwin"] }' }, constraint: 'names one system', platforms: ['darwin'] },
     { manifests: { 'libs/lib/package.json': '{ "name": "lib", "os": ["!win32"] }' }, constraint: 'excludes one system', platforms: ['darwin', 'linux'] },
     { manifests: { 'libs/lib/package.json': '{ "name": "lib" }' }, constraint: 'is absent', platforms: undefined },
-    { manifests: { 'libs/lib/package.json': '{ "name": "lib", "dependencies": { "mac": "*" } }', 'libs/mac/package.json': '{ "name": "mac", "os": ["darwin"] }' }, constraint: 'is absent while a workspace dependency names one system', platforms: ['darwin'] },
-    { manifests: { 'libs/lib/package.json': '{ "name": "lib", "os": ["linux"], "devDependencies": { "mac": "*" } }', 'libs/mac/package.json': '{ "name": "mac", "os": ["darwin"] }' }, constraint: 'names a system a dependency excludes', platforms: [] },
+    { manifests: { 'libs/lib/package.json': '{ "name": "lib", "dependencies": { "mac": "*" } }', 'libs/mac/package.json': '{ "name": "mac", "os": ["darwin"] }' }, constraint: 'is absent while a workspace dependency names one system', platforms: undefined },
 ])('runs a package on $platforms where its os field $constraint', async ({ manifests, platforms }, { workspace }) => {
     const graph = await workspace.write({ ...ROOT, ...manifests }).graph(plugin);
 
@@ -114,10 +113,4 @@ it('refuses the graph naming a compiler package that does not resolve', async ({
     workspace.install(Workspace.typescript).write({ ...ROOT, 'libs/lib/package.json': '{ "name": "lib" }', 'libs/lib/tsconfig.json': '{ "files": ["index.ts"] }', 'libs/lib/index.ts': 'export {};' });
 
     await expect(workspace.graph(plugin, { compiler: '@absent/compiler' })).rejects.toSatisfy(matchError(/@absent\/compiler does not resolve/v));
-});
-
-it('refuses the graph naming a cloudflare.config.ts that fails to load', async ({ workspace }) => {
-    workspace.write({ 'package.json': '{ "name": "root", "type": "module", "workspaces": ["apps/*"] }', 'package-lock.json': '', 'apps/broken/package.json': '{ "name": "broken", "type": "module" }', 'apps/broken/cloudflare.config.ts': "throw new Error('broken on load');\n" });
-
-    await expect(workspace.graph(plugin)).rejects.toSatisfy(matchError(/^apps\/broken\/cloudflare\.config\.ts does not load as a Cloudflare config$/v));
 });

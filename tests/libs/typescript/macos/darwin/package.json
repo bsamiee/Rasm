@@ -2,6 +2,9 @@
     "name": "@rasm/test-macos-darwin",
     "private": true,
     "description": "@rasm/darwin suites for FFI, Core Foundation, keychain, launchd, notifications, processes, host state, Vision, kernel statistics, and unified logging",
+    "os": [
+        "darwin"
+    ],
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",
@@ -12,5 +15,15 @@
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"
+    },
+    "nx": {
+        "targets": {
+            "test": {
+                "inputs": [
+                    "...",
+                    "xcode"
+                ]
+            }
+        }
     }
 }

@@ -13,9 +13,10 @@ const UNIFIED = { '.cargo/config.toml': '[unstable]\nfeature-unification = true\
 const NEXTEST = { '.config/nextest.toml': '[profile.default]\nfail-fast = false\n' };
 const TWO = 'pub fn two() -> u32 {\n    2\n}\n';
 const FAILING = '#[test]\nfn two_is_three() {\n    assert_eq!(two(), 3);\n}\n';
-const BROKEN = { files: { 'src/lib.rs': 'pub fn two() -> u32 {\n    absent_function()\n}\n' } };
+const COPIED = '\n[lib]\ncrate-type = ["lib", "staticlib"]\n';
+const BROKEN = { manifest: COPIED, files: { 'src/lib.rs': 'pub fn two() -> u32 {\n    absent_function()\n}\n' } };
 const PACKAGES = {
-    two: { files: { 'src/lib.rs': `${TWO}\n#[test]\nfn two_is_two() {\n    assert_eq!(two(), 2);\n}\n` } },
+    two: { manifest: COPIED, files: { 'src/lib.rs': `${TWO}\n#[test]\nfn two_is_two() {\n    assert_eq!(two(), 2);\n}\n` } },
     app: { manifest: '\n[dependencies]\ntwo = { path = "../two", version = "0.1.0" }\n', files: { 'src/main.rs': 'fn main() {\n    println!("{}", two::two());\n}\n\n#[test]\nfn reads_two() {\n    assert_eq!(two::two(), 2);\n}\n' } },
 };
 
@@ -53,7 +54,7 @@ describe('build batch', () => {
     });
 
     test('compiles a crate once over a batch of its dependent and a batch of both, in a workspace it lints through Dylint', async ({ workspace, crates, cargo }) => {
-        const graph = await crates({ ...PACKAGES, two: { files: { 'src/lib.rs': `pub const MODULES: Option<&str> = option_env!("LINTS_MODULE_FILES_two");\n\n${TWO}` } }, lints: { files: { 'src/lib.rs': '' } } })
+        const graph = await crates({ ...PACKAGES, two: { manifest: COPIED, files: { 'src/lib.rs': `pub const MODULES: Option<&str> = option_env!("LINTS_MODULE_FILES_two");\n\n${TWO}` } }, lints: { files: { 'src/lib.rs': '' } } })
             .write({ ...UNIFIED, 'Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n\n[workspace.metadata.dylint]\nlibraries = [{ path = "crates/lints" }]\n' })
             .graph(rust);
         cargo('generate-lockfile');
@@ -71,7 +72,7 @@ describe('build batch', () => {
         { case: 'selected unification, the default of cargo', files: {}, built: { plain: true, featured: false } },
         { case: 'workspace unification', files: UNIFIED, built: { plain: false, featured: false } },
     ])('decides each crate of a batch as cargo builds it alone under $case, where another crate turns on a feature of their shared dependency', async ({ files, built }, { workspace, crates, cargo }) => {
-        const reading = (features: string) => ({ manifest: `\n[dependencies]\ncommon = { path = "../common", version = "0.1.0"${features} }\n`, files: { 'src/lib.rs': '' } });
+        const reading = (features: string) => ({ manifest: `${COPIED}\n[dependencies]\ncommon = { path = "../common", version = "0.1.0"${features} }\n`, files: { 'src/lib.rs': '' } });
         const graph = await crates({ common: { manifest: '\n[features]\nextra = []\n', files: { 'src/lib.rs': '#[cfg(feature = "extra")]\ncompile_error!("extra is on");\n' } }, plain: reading(''), featured: reading(', features = ["extra"]') })
             .write(files)
             .graph(rust);
@@ -111,7 +112,7 @@ describe('task times', () => {
         { target: 'build', runsTests: false },
         { target: 'test', runsTests: true },
     ])('spans each crate of a $target batch from the start of its command to the last event of its own package', async ({ target, runsTests }, { workspace, crates, cargo }) => {
-        const graph = await crates({ two: { manifest: '\n[lib]\ndoctest = false\n', files: { 'src/lib.rs': `${TWO}\n${marking}` } }, app: { ...PACKAGES.app, files: { 'src/main.rs': `fn main() {\n    println!("{}", two::two());\n}\n\n${marking}` } } })
+        const graph = await crates({ two: { manifest: `${COPIED}doctest = false\n`, files: { 'src/lib.rs': `${TWO}\n${marking}` } }, app: { ...PACKAGES.app, files: { 'src/main.rs': `fn main() {\n    println!("{}", two::two());\n}\n\n${marking}` } } })
             .write({ ...UNIFIED, ...NEXTEST })
             .graph(rust);
         cargo('generate-lockfile');

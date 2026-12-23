@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --locked --script
+#!/usr/bin/env -S uv run --no-config --locked --script
 # /// script
 # requires-python = ">=3.15"
 # dependencies = ["anyio", "cyclopts", "duckdb", "expression", "httpx2", "more-itertools", "msgspec"]

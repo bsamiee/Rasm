@@ -1,4 +1,4 @@
-"""Package-internal module constants and forwarding functions, private class members, and members of private classes whose readers, counted across every file of the run, number one, and private-module exports no other file reads."""
+"""Package-internal module constants and forwarding functions, private class members, and members of private classes whose readers, counted across every file of the project, number one, and private-module exports no other file reads."""
 
 from collections import Counter
 from collections.abc import Container, Iterable
@@ -103,7 +103,7 @@ def _assigned(statement: Statement, /) -> tuple[tuple[NameExpr, Expression], ...
 
 
 def _hosted(info: TypeInfo, modules: Container[str], /) -> bool:
-    """Whether a class derives from a host type: a class outside the run declaring members its host calls back, which builtins and record bases declare none of."""
+    """Whether a class derives from a host type: a class outside the project declaring members its host calls back, which builtins and record bases declare none of."""
     return any(
         _hosted(base, modules)
         if base.module_name in modules

@@ -2324,6 +2324,7 @@ dependencies = [
  "crossterm_winapi",
  "derive_more",
  "document-features",
+ "filedescriptor",
  "futures-core",
  "mio",
  "parking_lot 0.12.5",
@@ -3903,6 +3904,17 @@ checksum = "e1fc6a637b6dc58414714eddd9170ff187ecb0933d4c7024d1abbd23a3cc26e9"
 dependencies = [
  "serde",
  "windows-sys 0.60.2",
+]
+
+[[package]]
+name = "filedescriptor"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e40758ed24c9b2eeb76c35fb0aebc66c626084edd827e07e1552279814c6682d"
+dependencies = [
+ "libc 0.2.192",
+ "thiserror 1.0.69",
+ "winapi",
 ]
 
 [[package]]
@@ -7561,6 +7573,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "merman-layout-shoal"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8ac50e3c4e65dac9c5cbb88f2eab4fa02ef250bb24fe38e52f7826197c460f23"
+
+[[package]]
 name = "merman-markup"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7598,7 +7616,9 @@ checksum = "241b4697bacf7faf909fc426451b3abbcce0ea02200ed8dfd08f1d27c885725c"
 dependencies = [
  "dugong",
  "indexmap 2.15.0",
+ "kurbo",
  "manatee",
+ "merman-layout-shoal",
  "merman-model",
  "merman-render-charts",
  "merman-render-core",
@@ -7650,6 +7670,7 @@ dependencies = [
  "kurbo",
  "manatee",
  "memchr",
+ "merman-layout-shoal",
  "merman-markup",
  "merman-model",
  "merman-theme-contract",
@@ -7678,6 +7699,7 @@ dependencies = [
  "indexmap 2.15.0",
  "kurbo",
  "memchr",
+ "merman-layout-shoal",
  "merman-markup",
  "merman-model",
  "merman-render-core",
@@ -11142,7 +11164,6 @@ dependencies = [
  "strict-num 0.2.0",
  "thiserror 2.0.21",
  "typed_floats",
- "typenum",
  "uom",
  "validated",
 ]
@@ -11193,7 +11214,6 @@ dependencies = [
  "strum 0.28.0",
  "thiserror 2.0.21",
  "typed_floats",
- "typenum",
  "uom",
  "validated",
 ]
@@ -11241,7 +11261,6 @@ dependencies = [
  "rasm-graphs",
  "rayon",
  "thiserror 2.0.21",
- "typenum",
  "uom",
  "validated",
 ]
@@ -11330,7 +11349,6 @@ dependencies = [
  "strict-num 0.2.0",
  "thiserror 2.0.21",
  "typed_floats",
- "typenum",
  "uom",
  "validated",
 ]
@@ -11552,7 +11570,6 @@ dependencies = [
  "strict-num 0.2.0",
  "thiserror 2.0.21",
  "typed_floats",
- "typenum",
  "uom",
 ]
 
@@ -11770,7 +11787,6 @@ dependencies = [
  "itertools 0.16.0",
  "nalgebra",
  "nonempty-collections",
- "num-complex 0.4.6",
  "spade",
  "static_aabb2d_index",
  "thiserror 2.0.21",
@@ -11851,7 +11867,6 @@ dependencies = [
  "rustdct",
  "rustfft",
  "thiserror 2.0.21",
- "typenum",
  "uom",
 ]
 
@@ -11898,7 +11913,6 @@ dependencies = [
  "strict-num 0.2.0",
  "thiserror 2.0.21",
  "typed_floats",
- "typenum",
  "uom",
  "validated",
 ]

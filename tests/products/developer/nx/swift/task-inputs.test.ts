@@ -206,14 +206,14 @@ describe('inputs of packages', () => {
         expect({ compiled: compiled.length, unhashed: compiled.filter((file) => !hashed(file)), foreign: hashed('packages/other/Sources/Other/main.swift') }).toStrictEqual({ compiled: 2, unhashed: [], foreign: false });
     });
 
-    it('hashes a shader folder a target excludes from compilation, the notes beside it excepted, and the files targetInputs names for a library into the package using it alone', async ({ workspace, swiftpm }) => {
+    it('hashes a shader folder a target excludes from compilation, the notes beside it excepted, and the files a build tool plugin names into the package using it alone', async ({ workspace, swiftpm }) => {
         const graph = await workspace
             .write({
                 ...swiftpm({
                     'Package.swift':
                         'let package = Package(name: "MetalSuite", platforms: [.macOS(.v27)], targets: [.systemLibrary(name: "VectorLayout", path: "libs/cpp/graphics/vector"), .target(name: "Effects", dependencies: ["VectorLayout"], path: "libs/swift/ui/Effects", exclude: ["Metal"], plugins: ["MetalCompiler"]), .target(name: "Plain", path: "libs/swift/ui/Plain"), .plugin(name: "MetalCompiler", capability: .buildTool())])\n',
                 }),
-                'Plugins/MetalCompiler/Plugin.swift': 'import PackagePlugin\n@main struct MetalCompiler: BuildToolPlugin { func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] { [] } }\n',
+                'Plugins/MetalCompiler/Plugin.swift': 'import PackagePlugin\n@main struct MetalCompiler: BuildToolPlugin { func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] { _ = context.package.directoryURL.appending(path: "tools/interface.cmake"); return [] } }\n',
                 'tools/interface.cmake': 'file(SHA256 vector.h digest)\n',
                 'libs/cpp/graphics/vector/module.modulemap': 'module VectorLayout {\n    header "vector.h"\n    export *\n}\n',
                 'libs/cpp/graphics/vector/vector.h': 'struct segment { int x; };\n',
@@ -222,7 +222,7 @@ describe('inputs of packages', () => {
                 'libs/swift/ui/Effects/Metal/README.md': '# Notes\n',
                 'libs/swift/ui/Plain/Plain.swift': 'public let plain = 1\n',
             })
-            .graph(swiftPlugin, { targetInputs: { 'libs/cpp/graphics/vector': ['tools/interface.cmake'] } });
+            .graph(swiftPlugin);
         const hashed = hashedBy(graph.nodes['MetalSuite']?.data.targets?.['build']?.inputs);
 
         expect({ owners: Record.keys(Record.filter(graph.nodes, ({ data }) => hashedBy(data.targets?.['build']?.inputs)('tools/interface.cmake'))), shader: hashed('libs/swift/ui/Effects/Metal/demo.metal'), notes: hashed('libs/swift/ui/Effects/Metal/README.md') }).toStrictEqual({

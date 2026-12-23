@@ -84,25 +84,15 @@ const plugin = Plugin({
                             .map((host) => ({ ...host, file: posix.join(host.root, 'package.json'), ...inspect(host.root, host.configFile) }));
                         const programInput = input(root);
                         const hasPackages = !Record.isEmptyRecord(packages);
+                        const generation = hasPackages
+                            ? yield* Effect.asSome(
+                                  context.codegen({ root, module: `${context.pluginName}/sdks`, options: { packages }, inputs: [PACKAGES_INPUT, { runtime: 'pulumi version' }, { externalDependencies: ['@pulumi/pulumi', '@types/node', ...compiler.pipe(Option.map(Struct.get('name')), Option.toArray)] }] }),
+                              )
+                            : Option.none();
                         const programFiles = [manifestFile, file, ...inspected.loaded].map((at) => NxWorkspace.fileset(at));
                         const programProject: Plugin['ProjectDefinition'] = {
                             targets: [
-                                ...(hasPackages
-                                    ? [
-                                          {
-                                              verb: 'codegen',
-                                              target: {
-                                                  executor: context.executor('codegen'),
-                                                  options: { packages },
-                                                  cache: true,
-                                                  inputs: [PACKAGES_INPUT, { runtime: 'pulumi version' }, { externalDependencies: ['@pulumi/pulumi', '@types/node', ...compiler.pipe(Option.map(Struct.get('name')), Option.toArray)] }],
-                                                  outputs: [posix.join('{projectRoot}', PulumiProject.sdks)],
-                                                  metadata: { description: `Generates and compiles a Node SDK per ${PulumiProject.file} packages row into ${PulumiProject.sdks}/<name>/${PulumiProject.language}` },
-                                              } satisfies TargetConfiguration,
-                                          },
-                                          ...(inspected.needsSelfBuild ? [{ verb: 'build', technology: null, target: { dependsOn: ['...', codegen] } }] : []),
-                                      ]
-                                    : []),
+                                ...Option.toArray(generation).flatMap(({ row }) => [row, ...(inspected.needsSelfBuild ? [{ verb: 'build', technology: null, target: { dependsOn: ['...', codegen] } }] : [])]),
                                 ...(hasPackages || !Record.isEmptyRecord(assets)
                                     ? [
                                           context.upgrade({

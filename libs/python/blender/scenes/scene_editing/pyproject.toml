@@ -35,8 +35,3 @@ dev-mode-dirs              = ["../../../../../.config/python/rasm-scene-editing"
 exclude                    = ["*", "!*.py", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/scene_editing" }
-
-# --- [RUFF] -----------------------------------------------------------------------------
-
-[tool.ruff]
-extend = "../../../../../pyproject.toml"

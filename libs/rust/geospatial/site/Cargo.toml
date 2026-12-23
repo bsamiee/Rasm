@@ -1,3 +1,5 @@
+cargo-features = ["public-dependency"]
+
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 [package]
@@ -8,9 +10,6 @@ license.workspace    = true
 repository.workspace = true
 publish              = false
 description          = "Located sites: CRS transformations, surveys, solar geometry, and exposure"
-
-[package.metadata.cargo-shear]
-ignored = ["typenum"] # uom quantities expose type-level dimension exponents in the public API
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -34,7 +33,6 @@ nutype               = { workspace = true }
 jiff                 = { workspace = true, public = true }
 nalgebra             = { workspace = true, public = true }
 uom                  = { workspace = true, public = true }
-typenum              = { workspace = true, public = true }
 geo                  = { workspace = true, public = true }
 geo-types            = { workspace = true, public = true }
 geographiclib-rs     = { workspace = true }

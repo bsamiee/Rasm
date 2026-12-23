@@ -1,7 +1,3 @@
-if(NOT TARGET rasm-bench OR NOT TARGET rasm-handles)
-    return()
-endif()
-
 project(rasm-handles-bench LANGUAGES CXX)
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------

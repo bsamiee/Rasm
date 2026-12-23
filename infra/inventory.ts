@@ -15,7 +15,6 @@ class Inventory extends Schema.Opaque<Inventory>()(
         chromeWebStore: Schema.Struct({ publisherId: Schema.NonEmptyString }),
         hosts: Schema.Record(Schema.NonEmptyString, Schema.Struct({ records: Schema.Struct(Struct.Record(['A', 'AAAA'], Schema.Array(Schema.NonEmptyString))), ingress: Schema.NullOr(Schema.Struct({ port: Schema.Port, alpn: Schema.NonEmptyArray(Schema.NonEmptyString) })) })),
         publicServices: Schema.Record(Schema.NonEmptyString, Schema.Struct({ target: Schema.NonEmptyString, proxied: Schema.Boolean })),
-        selfHostedRunners: Schema.Record(Schema.NonEmptyString, Schema.Struct({ repository: Schema.NullOr(Schema.NonEmptyString), root: Schema.NonEmptyString, workDir: Schema.NonEmptyString, extraLabels: tags, work: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString) })),
         serverTags: tags,
         tailscaleServices: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.NonEmptyString)),
         onePasswordVault: Schema.NonEmptyString,

@@ -7,7 +7,7 @@ Tailnet direct-path tuning, Linux forwarding offloads, routing architecture, tra
 Connections start over DERP (TCP 443) while `magicsock` races discovered endpoints (IPv4, IPv6, LAN, WAN) via DISCO and STUN, then locks onto lowest-RTT direct UDP or a Tailscale Peer Relay. Idle peers hold `Active: false` with empty `CurAddr`, active sessions or live pings alone prove relay usage.
 
 ```bash
-uv run --locked --script scripts/network.py tailscale --probe [--peers <peer>...]
+uv run --no-config --locked --script scripts/network.py tailscale --probe [--peers <peer>...]
 tailscale ping --c 5 <peer>
 tailscale netcheck --format json-line 2>/dev/null \
   | jq '{UDP, IPv4, IPv6, IPv6CanSend, MappingVariesByDestIP, UPnP, PMP, PCP, PreferredDERP, RegionLatency}'
@@ -176,7 +176,7 @@ Pulumi owns the policy, global DNS, HTTPS and device keys, replacing console edi
 Read the current state and preview proposed policy changes with the following commands.
 
 ```bash
-uv run --locked --script scripts/network.py tailscale --probe --api
+uv run --no-config --locked --script scripts/network.py tailscale --probe --api
 tailscale get --json
 tailscale get --set-flags
 tscli list devices --all -o json

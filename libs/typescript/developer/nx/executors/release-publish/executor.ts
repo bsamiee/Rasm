@@ -50,17 +50,16 @@ const releasePublish = executor(
         dryRun: executor.dryRun.annotate({ description: 'Prints gate decisions and expanded commands and runs preview without requiring a tag or credentials, default from NX_DRY_RUN' }),
         commands: Schema.NonEmptyArray(CommandTemplate).annotate({ description: 'Shell strings or argv arrays run serially through nx:run-commands; tokens {args.file}, {args.version}, {args.tag}, {args.distTag}, and {args.scratch} substitute shell-quoted' }),
         preview: Schema.Array(CommandTemplate).annotate({ description: 'Shell strings or argv arrays run serially in dry-run mode' }).pipe(Schema.optionalKey),
-        credentials: executor.defaulted(Schema.Array(Schema.String), [], 'Environment variables that must all be set and non-empty to publish, unset or empty skipping the publish'),
+        credentials: executor.defaulted(Schema.Array(Schema.String), [], 'Environment variables the commands read, a tagged project failing without them'),
         cwd: executor.cwd,
         env: executor.env,
     }).annotate({ hidden: true, description: 'Publishes release files after gating on HEAD tag, credentials, and registry version check, substituting shell-quoted tokens' }),
     function* ({ dryRun, commands, preview, credentials, cwd, env, __unparsed__ }, context) {
         const { files, project, projectGraph, root } = context;
-        const [released, missing] = yield* Effect.all([Release.tag(context), Effect.filter(credentials, (name) => Config.NonEmptyString(name).pipe(Config.option, Effect.map(Option.isNone)))], { concurrency: 'unbounded' });
-        const blocked = [...(Option.isNone(released) ? ['no tag at HEAD'] : []), ...(Array.isReadonlyArrayNonEmpty(missing) ? [`${missing.join(', ')} not set`] : [])];
-        yield* Effect.forEach(blocked, (reason) => (dryRun ? Console.log(`dry-run ${project.name}: ${reason}`) : Cause.done(`skipped ${project.name}: ${reason}`)), { discard: true });
+        const [released, unset] = yield* Effect.all([Release.tag(context), Effect.filter(credentials, (name) => Config.NonEmptyString(name).pipe(Config.option, Effect.map(Option.isNone)))], { concurrency: 'unbounded' });
+        const head = yield* Option.match(released, { onNone: () => (dryRun ? Effect.succeed({ tag: '<tag>', extractedVersion: '<version>' }) : Cause.done(`skipped ${project.name}: no tag at HEAD`)), onSome: Effect.succeed });
+        yield* Array.match(unset, { onEmpty: () => Effect.void, onNonEmpty: (names) => (dryRun ? Console.log(`dry-run ${project.name}: ${names.join(', ')} not set`) : NxError.of({ _tag: 'Refused', detail: `${names.join(', ')} not set` }, project.name)) });
         const [fs, packed] = yield* Effect.all([FileSystem.FileSystem, files]);
-        const head = Option.getOrElse(released, () => ({ tag: '<tag>', extractedVersion: '<version>' }));
         const distTag = SemVer.parse(head.extractedVersion).pipe(
             Option.getSuccess,
             Option.flatMap(({ prerelease }) => Array.head(prerelease)),

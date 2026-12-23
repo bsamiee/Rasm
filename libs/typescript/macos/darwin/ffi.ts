@@ -9,7 +9,7 @@ import { getSystemErrorMap } from 'node:util';
 import { Format } from '@rasm/format/format';
 import { systemError } from '@rasm/process/posix/errno';
 import { Context, Effect, Function, Match, Option, PlatformError, Record, Struct, UndefinedOr } from 'effect';
-import { sdk } from '#/sdk/bindings';
+import { sdk } from '#/sdk';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
