@@ -35,7 +35,6 @@ const plugin = Plugin({
         const hasPnpmLock = context.configFiles.includes(LOCKFILE);
         const hasNxJson = context.configFiles.includes('nx.json');
         const clients = new Set(context.options.clients);
-        const testTarget = context.targetName('test');
         const dockerfilesByRoot = Array.groupBy(context.configFiles.filter((file) => CONTAINERFILE.test(posix.basename(file))).toSorted(), (file) => NxWorkspace.normalizeRoot(posix.dirname(file)));
         const hasImages = (manifest: Option.Option<typeof PackageManifest.Type>) => Option.exists(manifest, (stated) => !Record.isEmptyRecord(stated.nx?.metadata?.docker?.images ?? {}));
         const upgradeRow = ({ manifest, dockerfiles }: { readonly manifest?: string; readonly dockerfiles: readonly string[] }): Plugin['TargetRow'] =>
@@ -45,25 +44,21 @@ const plugin = Plugin({
                 description: 'Moves image pins in nx.metadata.docker.images and Dockerfile FROM instructions to the newest tag regctl lists in their form, moving a pinned registry digest with its tag',
                 help: 'regctl tag ls --help',
             });
-        const emitRoots = (roots: readonly string[], { consumers, tested }: { readonly consumers: ReadonlySet<string>; readonly tested: ReadonlySet<string> }, { file, listings = [], ...trackers }: { readonly file: string } & Pick<Plugin['NodeResult'], 'listings' | 'installed'>): Plugin['NodeResult'] => {
+        const emitRoots = (roots: readonly string[], consumers: ReadonlySet<string>, { file, listings = [], ...trackers }: { readonly file: string } & Pick<Plugin['NodeResult'], 'listings' | 'installed'>): Plugin['NodeResult'] => {
             const analyzed = roots.map((root) => {
                 const manifest = posix.join(root, 'package.json');
-                const needsEngine = consumers.has(root);
                 const images = hasImages(context.readJson(manifest, PackageManifest));
-                const dir = join(context.workspaceRoot, root);
                 const targets: readonly Plugin['TargetRow'][] = [
-                    ...(needsEngine && (tested.has(root) || testTarget in context.readDeclaredTargets(root) || Plugin.hasConfig(dir, 'vitest') || Plugin.hasConfig(dir, 'playwright')) ? [{ verb: 'test', technology: null, channels: ['containers'], target: {} } satisfies Plugin['TargetRow']] : []),
+                    ...(consumers.has(root) ? ['test', 'explore', 'bench'].map((verb): Plugin['TargetRow'] => ({ verb, technology: null, channels: ['containers'], target: {} })) : []),
                     ...(images ? [upgradeRow({ manifest, dockerfiles: dockerfilesByRoot[root] ?? [] })] : []),
                 ];
-                return { root, manifest, needsEngine, images, targets };
+                return { root, manifest, images, targets };
             });
-            const consumerRoots = analyzed.filter(Struct.get('needsEngine')).map(Struct.get('root'));
-            const imageRoots = analyzed.filter(Struct.get('images')).map(Struct.get('root'));
             return {
                 ...trackers,
                 projects: Record.fromEntries(analyzed.filter(({ targets }) => targets.length > 0).map(({ root, targets }) => [root, { targets }] as const)),
-                sources: Array.dedupe([file, ...analyzed.map(Struct.get('manifest')), ...consumerRoots.map((root) => posix.join(root, 'project.json'))].map(escapeGlob)),
-                listings: [...listings, ...consumerRoots.map((root) => posix.join(escapeGlob(root), '{project.json,vitest.config.*,playwright.config.*}')), ...imageRoots.map((root) => posix.join(escapeGlob(root), '{Dockerfile,Containerfile}'))],
+                sources: Array.dedupe([file, ...analyzed.map(Struct.get('manifest'))].map(escapeGlob)),
+                listings: [...listings, ...analyzed.filter(Struct.get('images')).map(({ root }) => posix.join(escapeGlob(root), '{Dockerfile,Containerfile}'))],
             };
         };
         return (file) =>
@@ -74,9 +69,8 @@ const plugin = Plugin({
                         Result.getSuccess,
                         Option.flatMap((docs) => Array.last(Array.filterMap(docs, Filter.fromPredicateOption(decodeLockfile)))),
                     );
-                    const unreached = { consumers: new Set<string>(), tested: new Set<string>() };
-                    const reach = Option.match(lock, {
-                        onNone: () => unreached,
+                    const consumers = Option.match(lock, {
+                        onNone: () => new Set<string>(),
                         onSome: (parsed) => {
                             const snaps = parsed.snapshots ?? parsed.packages ?? {};
                             const snapKey = (name: string, version: string) => (version in snaps ? version : `${name}@${version}`);
@@ -91,14 +85,13 @@ const plugin = Plugin({
                                 .filter((key) => context.options.clients.some((name) => key.startsWith(`${name}@`)))
                                 .map((key) => `snap:${key}`);
                             const reaching = new Set(Reach(nodes, edges).reach(seeds, 'incoming'));
-                            const reaches = (imp: string, held: Record.ReadonlyRecord<string, { readonly version: string }>) => Record.toEntries(held).some(([name, { version }]) => clients.has(name) || reaching.has(targetOf(imp, name, version)));
-                            const tested = importers.filter(([imp, { devDependencies }]) => reaches(imp, devDependencies)).map(([imp]) => imp);
-                            const running = importers.filter(([imp, { dependencies, optionalDependencies }]) => reaching.has(`imp:${imp}`) || reaches(imp, { ...dependencies, ...optionalDependencies })).map(([imp]) => imp);
-                            return { consumers: new Set([...running, ...tested]), tested: new Set(tested) };
+                            return new Set(
+                                importers.filter(([imp, { dependencies, devDependencies, optionalDependencies }]) => Record.toEntries({ ...dependencies, ...devDependencies, ...optionalDependencies }).some(([name, { version }]) => clients.has(name) || reaching.has(targetOf(imp, name, version)))).map(([imp]) => imp),
+                            );
                         },
                     });
                     const roots = Option.match(lock, { onNone: Array.empty<string>, onSome: (parsed) => Record.keys(parsed.importers).map(NxWorkspace.normalizeRoot).filter(context.isProject) });
-                    return emitRoots(roots, reach, { file: at });
+                    return emitRoots(roots, consumers, { file: at });
                 }),
                 Match.when('nx.json', (at) =>
                     hasPnpmLock
@@ -112,17 +105,15 @@ const plugin = Plugin({
                                   return { direct, packages };
                               };
                               const production = Function.memoize(({ path, packageJson }: ReturnType<typeof readModulePackageJson>) => dependencies(dirname(path), Record.keys({ ...packageJson.dependencies, ...packageJson.optionalDependencies })));
-                              const probed = roots.flatMap((root) =>
-                                  Option.toArray(context.readJson(posix.join(root, 'package.json'), PackageManifest)).map((manifest) => {
-                                      const reaches = (names: readonly string[]) => {
-                                          const { direct, packages } = dependencies(join(context.workspaceRoot, root), names);
+                              const consumers = new Set(
+                                  roots.filter((root) =>
+                                      Option.exists(context.readJson(posix.join(root, 'package.json'), PackageManifest), (manifest) => {
+                                          const { direct, packages } = dependencies(join(context.workspaceRoot, root), WorkspaceDependencies.names(manifest, ['dependencies', 'devDependencies', 'optionalDependencies']));
                                           return direct || Reach.from(packages, (entry) => production(entry).packages).some((entry) => clients.has(entry.packageJson.name) || production(entry).direct);
-                                      };
-                                      const tested = reaches(Record.keys(manifest.devDependencies));
-                                      return { root, tested, matched: tested || reaches(WorkspaceDependencies.names(manifest, ['dependencies', 'optionalDependencies'])) };
-                                  }),
+                                      }),
+                                  ),
                               );
-                              return emitRoots(roots, { consumers: new Set(probed.filter(Struct.get('matched')).map(Struct.get('root'))), tested: new Set(probed.filter(Struct.get('tested')).map(Struct.get('root'))) }, { file: at, listings: [LOCKFILE, '**/package.json'], installed: [...installed.keys()] });
+                              return emitRoots(roots, consumers, { file: at, listings: [LOCKFILE, '**/package.json'], installed: [...installed.keys()] });
                           }),
                 ),
                 Match.when(

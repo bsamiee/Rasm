@@ -32,7 +32,7 @@ const plugin = Plugin({
     technology: 'vite',
     options: Options,
     nodes: (_missed, context) => {
-        const { options, workspaceRoot, exec, targetName, isProject, input, readJson, relativize, resolveOutput, unregistered } = context;
+        const { options, workspaceRoot, exec, targetName, isProject, input, readJson, relativize, resolveOutput, glob, generated, unregistered } = context;
         const contained = (at: string) => Option.liftPredicate(relativize(at), NxWorkspace.isContained);
         return (file: string) => {
             const root = NxWorkspace.normalizeRoot(posix.dirname(file));
@@ -42,6 +42,8 @@ const plugin = Plugin({
                       const bundled = readJson(posix.join(root, 'package.json'), WorkspaceDependencies).pipe(Option.match({ onNone: Array.empty<string>, onSome: (manifest) => WorkspaceDependencies.names(manifest, ['dependencies', 'optionalDependencies']) }));
                       const { evaluated, ...loaded } = yield* Plugin.config({ context, file, worker: import.meta.resolve('#/worker'), reply: Reply, specifiers: ['vite', ...bundled], task: { ...(outDir !== undefined && { outDir }) }, codegen: targetName('codegen') });
                       const build = targetName('build');
+                      const listings = [posix.join(escapeGlob(root), '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}')];
+                      const reads = generated((yield* glob(listings)).flat());
                       const outDirArgs = outDir === undefined ? [] : ['--outDir', outDir];
                       const builds = evaluated.builds.map(({ mode, inputs, written, files, prefixes, keys }) => {
                           const name = mode === undefined ? build : `${build}--${mode}`;
@@ -53,7 +55,7 @@ const plugin = Plugin({
                                   executor: context.nxExecutor('run'),
                                   weight: context.cores,
                                   options: { cwd: root, commands: [['vite', 'build', '--configLoader', 'native', ...Array.fromNullishOr(mode).flatMap((stated) => ['--mode', stated]), ...outDirArgs, ...(outDir === undefined ? [] : ['--emptyOutDir'])]] },
-                                  dependsOn: [...loaded.dependsOn, `^${build}`],
+                                  dependsOn: [...loaded.dependsOn, ...reads.dependsOn, `^${build}`],
                                   cache: true,
                                   inputs: [input(root), ...loaded.inputs, ...files.flatMap((at) => Option.toArray(contained(at))).map((at) => ({ fileset: NxWorkspace.fileset(at), includeIgnored: true })), ...variables.map((env) => ({ env })), { env: 'NODE_ENV' }, ...inputs],
                                   outputs: folders.filter((to) => !folders.some((other) => other !== to && NxWorkspace.ancestors(to).includes(other))).map((at) => NxWorkspace.fileset(at)),
@@ -72,7 +74,7 @@ const plugin = Plugin({
                                               target: {
                                                   executor: 'nx:run-commands',
                                                   options: { cwd: root, command: [...words, '--configLoader', 'native', ...flags] },
-                                                  dependsOn: [...loaded.dependsOn, ...after],
+                                                  dependsOn: [...loaded.dependsOn, ...reads.dependsOn, ...after],
                                                   continuous: true,
                                                   readyWhen: evaluated.signals ? { signal: true } : { port: `{options.port ?? ${address?.port ?? 0}}`, ...UndefinedOr.map(address?.host, (host) => ({ host: `{options.host ?? ${host}}` })) },
                                                   metadata: { help: Plugin.help(`${exec()} ${words.join(' ')} --help`, '--port', '<port>') },
@@ -92,7 +94,8 @@ const plugin = Plugin({
                                   ...Option.match(contained(evaluated.cache), { onNone: () => ({}), onSome: (cache) => ({ clean: { cachePatterns: [Glob.escape(cache)], metadata: { description: `Under configuration cache, removes Vite cacheDir ${cache}` } } }) }),
                               },
                           },
-                          sources: Array.dedupe([...loaded.sources, ...Option.toArray(contained(evaluated.page)).map(escapeGlob), ...insideOwner.map(escapeGlob), ...loaded.workspace.map((held) => escapeGlob(posix.join(held.root, 'package.json')))]),
+                          sources: Array.dedupe([...loaded.sources, ...Option.toArray(contained(evaluated.page)).map(escapeGlob), ...insideOwner.map(escapeGlob), ...loaded.workspace.map((held) => escapeGlob(posix.join(held.root, 'package.json'))), ...reads.sources]),
+                          listings,
                           installed: Array.dedupe([...loaded.installed, ...environments.flatMap(Struct.get('files')), ...outsideOwner]),
                           environment: ['NODE_ENV', ...environments.flatMap(({ prefixes }) => prefixes.map((prefix) => `${prefix}*`))],
                       };

@@ -75,7 +75,7 @@ Sources of each tool and variable:
 |  [05]   | Flake slice `cpp`               | Forge vcpkg and its variables, `CMAKE_SYSTEM_ENVIRONMENT_*`, Rhino C++ SDK on macOS |
 |  [06]   | Flake slice `cpp-format`        | `gersemi`, `clang-format`, `clang-tidy`, `clangd`, `CATCH2_CMAKE`                   |
 |  [07]   | Flake slice `derang`            | `lldb`, CodeLLDB                                                                    |
-|  [08]   | Flake slice `unreal`            | CMake and Ninja of Unreal plug-in builds                                            |
+|  [08]   | Flake slice `unreal`            | CMake, Ninja and vcpkg of Unreal plug-in builds                                     |
 |  [09]   | Shell `default` `editorTools`   | Every executable of the default shell, `clangd` included, run with its environment  |
 
 Shells and setup steps:
@@ -346,8 +346,11 @@ CMake’s File API lists binaries for dependents under `artifacts`. The separate
 - `.config/dotnet/ClangSharp.targets` runs `digest.cmake` in script mode for the `InterfaceDigest` a C# binding compares at load
 - Bindings fail their build on a built `.digest` that differs from the headers they read
 - `Package.swift` C targets compile or import `libs/cpp/graphics` package folders through each folder's `module.modulemap`
-- Each `.uplugin` entry in `nx.packages` maps a `Source/ThirdParty/` folder to a C++ project
-- `@rasm/nx-unreal` unsets preset output directories with `-U` to keep each engine’s build in its temporary tree
+- Each `.uplugin` entry in `nx.packages` maps a `Source/ThirdParty/` folder to the `root` of a C++ project and a `configuration` preset
+- Omitted presets default to `unreal`
+- `@rasm/nx-unreal` adds cached target `install--<preset>-<engine release>` to that project, and plug-ins stating the project share its prefix
+- That target builds the project folder alone in a temporary tree, unsetting preset output directories with `-U`
+- Compiles copy each prefix into the plug-in under the engine's host folder first
 
 ## [08]-[CHANGES]
 

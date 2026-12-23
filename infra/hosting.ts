@@ -81,7 +81,6 @@ class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
                     }),
                 });
                 const { hostname, labels } = dockerHost.route(name, PORT, { [`traefik.http.services.${name}.loadbalancer.healthcheck.path`]: readiness.path, ...(app.access !== undefined && { [`traefik.http.routers.${name}.middlewares`]: DockerHost.authService }) });
-                const { cpus, memory } = app.limits ?? { cpus: 1, memory: ByteSize.mebibytes(512) };
                 const container = dockerHost.runContainer(
                     name,
                     {
@@ -89,8 +88,7 @@ class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
                         image: dockerHost.buildImage(name, image),
                         init: true,
                         envs: all({ ...Record.map(env, (value) => (Redacted.isRedacted(value) ? secret(Redacted.value(value)) : value)), ...storage.env, ...identityEnv }).apply(Record.collect((variable, value) => `${variable}=${value}`)),
-                        cpus: `${cpus}`,
-                        memory: Math.ceil(ByteSize.toUnit(memory, 'MiB')),
+                        ...UndefinedOr.map(app.limits, ({ cpus, memory }) => ({ cpus: `${cpus}`, memory: Math.ceil(ByteSize.toUnit(memory, 'MiB')) })),
                         mounts: volumes.map(({ name: volume, target, protect }) => ({ type: 'volume', source: dockerHost.createVolume(volume, { protect }), target })),
                         labels,
                     },

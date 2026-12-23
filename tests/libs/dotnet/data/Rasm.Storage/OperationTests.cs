@@ -51,7 +51,7 @@ public sealed class OperationTests(Fixtures fixtures) {
         CancellationToken token = TestContext.Current.CancellationToken;
         await using Store store = await new MemoryAddress(8).Open(s_now, new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(1)))).RunAsync(token);
         Atom<int> attempts = Atom(0);
-        Operation<int> write = Operation.For<StoreInterpreter, int>(Replay.Atomic, (_, _) => Execution.Direct<int>(attempts.SwapIO(static count => count + 1)
+        Operation<int> write = Operation.For<StoreInterpreter, int>(Replay.Atomic, (_, _) => Execution.Direct(attempts.SwapIO(static count => count + 1)
             .Bind(attempt => attempt is 1 ? IO.fail<int>(new StorageFailure(WriteDisposition.NotStarted, first, Fault.Of(StorageReason.Contended, first))) : IO.pure(attempt))));
         Operation<int> read = Operation.Pure(5).As();
         Operation<int> plan = first
@@ -68,8 +68,8 @@ public sealed class OperationTests(Fixtures fixtures) {
         CancellationToken token = TestContext.Current.CancellationToken;
         await using Store store = await new MemoryAddress(8).Open(s_now, new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(2)))).RunAsync(token);
         Atom<int> applied = Atom(0);
-        Operation<bool> change = Operation.For<StoreInterpreter, bool>(Replay.Atomic, (_, _) => Execution.Direct<bool>(applied.SwapIO(static count => count + 1).Map(static _ => true), static value => value));
-        Operation<bool> read = Operation.For<StoreInterpreter, bool>(replay, (_, _) => Execution.Direct<bool>(IO.fail<bool>(Fault.Of(StorageReason.Contended, 2))));
+        Operation<bool> change = Operation.For<StoreInterpreter, bool>(Replay.Atomic, (_, _) => Execution.Direct(applied.SwapIO(static count => count + 1).Map(static _ => true), static value => value));
+        Operation<bool> read = Operation.For<StoreInterpreter, bool>(replay, (_, _) => Execution.Direct(IO.fail<bool>(Fault.Of(StorageReason.Contended, 2))));
         Operation<bool> plan = Operation.Apply(change.Map<Func<bool, bool>>(static a => b => a && b), read).As();
         _ = await Expect.FailReasonAsync(store.Run(plan), StorageReason.Contended);
         Assert.Equal(1, applied.Value);
@@ -144,7 +144,7 @@ public sealed class OperationTests(Fixtures fixtures) {
         ExecutionPolicy policy = new(Retry: Some<Schedule>(Schedule.recurs(1)), RetryWhen: Some<Func<Error, bool>>(static _ => true));
         await using Store store = await new MemoryAddress(8).Open(s_now, policy).RunAsync(token);
         Atom<int> attempts = Atom(0);
-        Operation<int> change = Operation.For<StoreInterpreter, int>(Replay.Atomic, (_, _) => Execution.Direct<int>(attempts.SwapIO(static value => value + 1)
+        Operation<int> change = Operation.For<StoreInterpreter, int>(Replay.Atomic, (_, _) => Execution.Direct(attempts.SwapIO(static value => value + 1)
             .Bind(static attempt => IO.fail<int>(new StorageFailure(WriteDisposition.Unknown, attempt, Fault.Of(StorageReason.Unavailable, attempt))))));
         _ = await Expect.FailReasonAsync(store.Run(change), StorageReason.Unavailable);
         Assert.Equal(1, attempts.Value);
@@ -156,7 +156,7 @@ public sealed class OperationTests(Fixtures fixtures) {
         ExecutionPolicy policy = new(Retry: Some<Schedule>(Schedule.recurs(2)), RetryWhen: Some(StorageReason.TimedOut.IsCauseOf));
         await using Store store = await new MemoryAddress(8).Open(s_now, policy).RunAsync(token);
         Atom<int> attempts = Atom(0);
-        Operation<int> read = Operation.For<StoreInterpreter, int>(Replay.Idempotent, (_, _) => Execution.Direct<int>(attempts.SwapIO(static value => value + 1)
+        Operation<int> read = Operation.For<StoreInterpreter, int>(Replay.Idempotent, (_, _) => Execution.Direct(attempts.SwapIO(static value => value + 1)
             .Bind(static attempt => IO.fail<int>(attempt is 1
                 ? Error.Many(Seq<Error>(Fault.Of(StorageReason.Invalid, attempt), Fault.Of(StorageReason.TimedOut, attempt)))
                 : Fault.Of(StorageReason.Unavailable, attempt)))));

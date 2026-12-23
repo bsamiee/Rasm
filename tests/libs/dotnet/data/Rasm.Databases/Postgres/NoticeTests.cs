@@ -17,9 +17,9 @@ public sealed class NoticeTests(PostgresCluster cluster) {
     [Fact(Timeout = 60_000)]
     public async Task AFilteredListenerReceivesChannelWideInvalidationForAnOversizedKeyAndPreservesMessageBoundaries() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string _, PostgresAddress address) = await cluster.DatabaseAsync(token);
-        await using Store reader = await address.Open(PostgresCluster.Now).RunAsync(token);
-        await using Store writer = await address.Open(PostgresCluster.Now).RunAsync(token);
+        (string _, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
+        await using Store reader = await address.Open(PostgresServer.Now).RunAsync(token);
+        await using Store writer = await address.Open(PostgresServer.Now).RunAsync(token);
         _ = await writer.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         Source<ChangeNotice> watch = await reader.Run(ChangeNotice.Watch("edits", "a/")).RunAsync(token);
         EncodedBytes json = new(CodecKind.Json, "{}"u8.ToArray());
@@ -50,25 +50,25 @@ public sealed class NoticeTests(PostgresCluster cluster) {
     [Fact]
     public async Task AFollowOverABorrowedDataSourceIsRefusedUntilItsReplicationSettingsAreStated() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
+        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
         await using NpgsqlDataSource borrowed = NpgsqlDataSource.Create(direct);
         PostgresConnections connections = new(borrowed);
         Operation<Source<ChangeNotice>> follow = ChangeNotice.Follow("audit", ["edits"]);
-        await using Store store = await (address with { Connections = connections }).Open(PostgresCluster.Now).RunAsync(token);
+        await using Store store = await (address with { Connections = connections }).Open(PostgresServer.Now).RunAsync(token);
         _ = Expect.FailedReason(store.Check(follow), StorageReason.Invalid);
         PostgresConnections invalid = connections with { Replication = "missing delimiter" };
-        await using Store malformed = await (address with { Connections = invalid }).Open(PostgresCluster.Now).RunAsync(token);
+        await using Store malformed = await (address with { Connections = invalid }).Open(PostgresServer.Now).RunAsync(token);
         _ = Expect.FailedReason(malformed.Check(follow), StorageReason.Invalid);
-        await using Store stated = await (address with { Connections = connections with { Replication = direct } }).Open(PostgresCluster.Now).RunAsync(token);
+        await using Store stated = await (address with { Connections = connections with { Replication = direct } }).Open(PostgresServer.Now).RunAsync(token);
         Assert.True(stated.Check(follow).IsSucc);
     }
 
     [Fact(Timeout = 60_000)]
     public async Task AReconnectedListenerInvalidatesItsOldViewBeforeForwardingNewChanges() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
-        await using Store reader = await address.Open(PostgresCluster.Now).RunAsync(token);
-        await using Store writer = await address.Open(PostgresCluster.Now).RunAsync(token);
+        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
+        await using Store reader = await address.Open(PostgresServer.Now).RunAsync(token);
+        await using Store writer = await address.Open(PostgresServer.Now).RunAsync(token);
         _ = await writer.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using NpgsqlCommand disconnect = db.CreateCommand("""
@@ -94,16 +94,16 @@ public sealed class NoticeTests(PostgresCluster cluster) {
     [Fact(Timeout = 60_000)]
     public async Task AFailedConsumerGetsTheUnacknowledgedTransactionAgainButNeverTheRollback() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
+        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using NpgsqlCommand clock = db.CreateCommand("SELECT clock_timestamp()");
-        await using Store writer = await address.Open(PostgresCluster.Now).RunAsync(token);
+        await using Store writer = await address.Open(PostgresServer.Now).RunAsync(token);
         _ = await writer.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         EncodedBytes json = new(CodecKind.Json, "{}"u8.ToArray());
         Operation<Source<ChangeNotice>> follow = ChangeNotice.Follow($"reader_{Guid.NewGuid():N}", ["edits"]);
         Error interruption = Error.New("consumer failed before acknowledgement");
         Instant before = Instant.FromDateTimeUtc(Assert.IsType<DateTime>(await clock.ExecuteScalarAsync(token)));
-        await using (Store reader = await address.Open(PostgresCluster.Now).RunAsync(token)) {
+        await using (Store reader = await address.Open(PostgresServer.Now).RunAsync(token)) {
             Source<ChangeNotice> feed = await reader.Run(follow).RunAsync(token);
             IO<Unit> publish = IO.liftAsync(async env => {
                 _ = await Expect.FailReasonAsync(writer.Run(Operation.Transaction(transaction =>

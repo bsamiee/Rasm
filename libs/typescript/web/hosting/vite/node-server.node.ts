@@ -13,7 +13,7 @@ const VIRTUAL_ENTRY_FILTER = { id: new RegExp(`^${RegExp.escape(VIRTUAL_ENTRY_ID
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const nodeServer = (input: string | { readonly entry: string; readonly external?: readonly (string | RegExp)[] }): readonly Plugin[] => {
+const nodeServer = (input: string | { readonly entry: string; readonly external?: readonly (string | RegExp)[] }): Plugin[] => {
     const { entry, external = [] } = Predicate.isString(input) ? { entry: input, external: undefined } : input;
     const worker: Plugin = {
         name: '@rasm/web-hosting/vite/node-server.node:worker',

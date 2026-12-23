@@ -42,7 +42,7 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
 
         internal ConditionalWeakTable<ControlFlowGraph, ControlFlow> Graphs { get; } = new();
 
-        internal ConditionalWeakTable<SyntaxTree, SemanticModel> Models { get; } = new();
+        internal ConcurrentDictionary<SyntaxTree, SemanticModel> Models { get; } = new();
 
         internal ConcurrentDictionary<string, ImmutableArray<ImmutableArray<string>>> Rows { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -138,7 +138,7 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
         => new(_facts.Graphs.GetValue(root, static graph => new(graph)).Containing(operation, token), token);
 
     internal SemanticModel Model(SyntaxTree tree)
-        => _facts.Models.GetValue(tree, source => Compilation.GetSemanticModel(source));
+        => _facts.Models.GetOrAdd(tree, source => Compilation.GetSemanticModel(source));
 
     internal IOperation? Operation(SyntaxNode node, CancellationToken token) => Model(node.SyntaxTree).GetOperation(node, token);
 }

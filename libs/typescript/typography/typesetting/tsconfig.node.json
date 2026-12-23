@@ -2,5 +2,5 @@
     "extends": "../../../../tsconfig.base.json",
     "compilerOptions": { "composite": false, "noEmit": true, "types": ["node"] },
     "include": ["codegen/**/*.ts"],
-    "references": [{ "path": "../../graphics/vector" }, { "path": "../../data/search" }, { "path": "../../data/format" }, { "path": "../../data/errors" }, { "path": "../../graphics/color" }, { "path": "../../system/process" }, { "path": "./tsconfig.lib.json" }]
+    "references": [{ "path": "../../graphics/vector" }, { "path": "../../data/search" }, { "path": "../../data/format" }, { "path": "../../data/errors" }, { "path": "../../graphics/color" }, { "path": "./tsconfig.lib.json" }]
 }
