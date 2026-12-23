@@ -104,8 +104,9 @@ Start with the preamble. Keep shebangs, file metadata, module documentation, com
 Classify a declaration by its role. A function bound with `const` is an operation. A class containing test cases belongs to tests. A schema and its inferred type describe one type. Keep values and helpers used by a single group with that group.
 
 - Place prerequisites before their first required use. Keep a value derived from a declaration beside or after that declaration
-- Within types, start with independent aliases and constraints, then interfaces, protocols or traits, then concrete types and their implementations
-- Keep an enum with its cases, a union with its variants and a type with its factories, extensions and conformances
+- Open `[TYPES]` with independent type aliases. Use `[ALIASES]` before any classes when the section has subdivisions
+- Follow with constraints and contracts (interfaces, protocols or traits), then concrete types and their implementations
+- Keep inferred types beside their schemas, enums with their cases, unions with their variants and types with their factories and conformances
 - Within a type, order nested declarations and cases, stored state, construction, derived properties, operations and cleanup
 - Order related operations by lifecycle or domain sequence. Lead with the public operation and follow with its private steps where lookup permits
 - Keep setup, exercise and cleanup in execution order. Group cases by the behavior they exercise and benchmarks by the operation they measure

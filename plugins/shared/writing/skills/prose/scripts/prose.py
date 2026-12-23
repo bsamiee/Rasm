@@ -63,6 +63,12 @@ _LEAF_KINDS: frozendict[str | None, _BlockKind] = frozendict({"Table": "table", 
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+# --- [ALIASES]
+
+type _BlockKind = Literal["paragraph", "heading", "fence", "code_block", "table", "html_block", "hr", "front_matter", "definition"]
+type _Span = tuple[int, int]
+type _Edit = tuple[*_Span, tuple[str, ...]]
+
 # --- [DIAGNOSTICS]
 
 
@@ -90,10 +96,7 @@ class _Finding(msgspec.Struct, frozen=True, gc=False):
     subject: str = ""
 
 
-# --- [EDITS]
-
-type _Span = tuple[int, int]
-type _Edit = tuple[int, int, tuple[str, ...]]
+# --- [TEXT]
 
 
 class _Line(msgspec.Struct, frozen=True, gc=False):
@@ -102,8 +105,6 @@ class _Line(msgspec.Struct, frozen=True, gc=False):
 
 
 # --- [MARKDOWN]
-
-type _BlockKind = Literal["paragraph", "heading", "fence", "code_block", "table", "html_block", "hr", "front_matter", "definition"]
 
 
 class _Inline(msgspec.Struct, frozen=True, gc=False):
