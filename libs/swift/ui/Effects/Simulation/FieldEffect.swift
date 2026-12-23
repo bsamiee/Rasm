@@ -19,10 +19,11 @@ internal enum ProceduralFunction: String, EffectFunction {
     case patternGrid = "aa_pattern_grid"
     case shapeComposer = "sdf_shape_composer"
     case bokehField = "bokeh_particle_field"
+    case alphaOutline = "alpha_outline"
 
     var usage: Shader.UsageType {
         switch self {
-        case .shapeComposer, .starfield, .bokehField: .layerEffect
+        case .shapeComposer, .starfield, .bokehField, .alphaOutline: .layerEffect
         case .noiseField, .plasmaBands, .plasma, .lightning, .patternGrid: .colorEffect
         }
     }
@@ -30,7 +31,7 @@ internal enum ProceduralFunction: String, EffectFunction {
     var dithersColor: Bool {
         switch self {
         case .starfield, .noiseField, .plasmaBands, .plasma: true
-        case .lightning, .patternGrid, .shapeComposer, .bokehField: false
+        case .lightning, .patternGrid, .shapeComposer, .bokehField, .alphaOutline: false
         }
     }
 }

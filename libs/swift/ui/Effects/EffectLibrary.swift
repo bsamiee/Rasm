@@ -34,33 +34,41 @@ public enum EffectLibrary: Sendable {
         }
     }
 
-    @concurrent public static func prewarm(_ passes: [InlinePass]? = nil, maxConcurrent: Int? = nil) async -> [RenderingError] {
+    @concurrent public static func prewarm(maxConcurrent: Int, passes: [InlinePass]? = nil) async -> [RenderingError] {
         let shaders = (passes ?? stitchablePasses).compactMap(\.configuration)
-        let results = await shaders.concurrentMap(maxConcurrent: maxConcurrent) { shader, _, usage -> RenderingError? in
+        let failures = await shaders.concurrentMap(maxConcurrent: maxConcurrent) { shader, _, usage -> RenderingError? in
             do throws(RenderingError) {
+                try RenderingError.checkCancellation()
                 try await RenderingError.bridging(as: { .pipelineCompilationFailed(shader.function.name, $0) }) { try await shader.compile(as: usage) }
                 return nil
-            } catch { return error }
+            } catch { return error.reason == .cancelled ? nil : error }
         }
-        return results.compactMap(\.self)
+        return failures.compactMap(\.self) + (Task.isCancelled ? [RenderingError(.cancelled)] : [])
     }
 
     private static var stitchablePasses: [InlinePass] {
         let image = Image(systemName: "square.fill")
-        func draws(of family: (some EffectFunction).Type) -> [InlinePass] { family.allCases.map { function in EffectDraw(function, UInt32.zero).inline } }
+        func draws(of family: (some EffectFunction).Type) -> [EffectDraw] { family.allCases.map { function in EffectDraw(function, UInt32.zero) } }
         let bounds = CGRect(x: 0, y: 0, width: 160, height: 120)
+        let mask = ImageTransition.Map.coverage(.image(image))
         let transitions: [ImageTransition] = [
             .linearCrossfade(), .mapWipe(.noise()), .containerMorph(from: bounds.insetBy(dx: 10, dy: 10), to: bounds), .displaceCrossfade(), .crossZoom(), .whipPan(), .pageCurl(), .tileFlip(),
-            .panelFold(), .liquidWipe(), .genie(), .crosswarp(), .swirl(), .pixelate(), .radialSweep(), .windDissolve(), .geometricGrid(), .fluidDust()
+            .panelFold(), .liquidWipe(), .genie(), .crosswarp(), .swirl(), .pixelate(), .radialSweep(), .windDissolve(), .geometricGrid(), .fluidDust(), .mapWipe(mask), .tileFlip(delay: mask),
+            .geometricGrid(order: mask)
         ]
         let charts: [any InlineSurfaceEffect] = [
             IsolineBands(interval: 0.1, indexEvery: 5, lineWidth: 1, bandFill: 0.5, low: .blue, high: .red, ink: .black),
-            GlyphRevealEffect(glyphs: [.init(span: 0..<12, index: 0)], elapsed: 0.15, stagger: 0.04, duration: 0.25), RadialGaugeEffect(value: 0.4, range: 0...1, width: 6, ramp: [.white]),
+            GlyphRevealEffect(glyphs: [.init(span: 0..<12, index: 0)], elapsed: 0.15, stagger: 0.04, duration: 0.25),
             ImageComparisonEffect(candidate: image, mode: .perceptual(tolerance: 0.02, gain: 1, alignmentRadius: 3), ramp: [.blue, .red])
         ]
-        let effects = charts + transitions.flatMap { transition in [transition.frame(at: 0.5), transition.frame(at: 0.5, to: image)] }
+        let effects =
+            charts
+            + transitions.flatMap { transition -> [any InlineSurfaceEffect] in
+                transition.maskImage == nil ? [transition.frame(at: 0.5), transition.frame(at: 0.5, to: image)] : [transition.frame(at: 0.5)]
+            }
         let glyphs = GlyphRevealEffect.groupShader(phase: 0.5, radius: 2, grain: 0, vertical: false)
-        return [InlinePass.disabled, .layer(glyphs, maxSampleOffset: .zero)] + families.flatMap { family in draws(of: family) }
+        let drawn = [EffectDraw.unchanged] + families.flatMap { family in draws(of: family) }
+        return [InlinePass.layer(glyphs, maxSampleOffset: .zero)] + drawn.flatMap { draw in [draw.inline, draw.limited(by: EffectLimit(), at: 0).inline] }
             + effects.map { effect in effect.inlinePass(in: bounds.size, context: .idle, budget: .full) }
     }
 

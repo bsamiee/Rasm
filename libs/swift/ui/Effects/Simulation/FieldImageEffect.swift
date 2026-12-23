@@ -80,12 +80,6 @@ public enum FieldImageEffect: ComputeEffect {
 }
 
 public struct AlphaOutline: ComputeEffect, Equatable {
-    private enum Function: String, EffectFunction {
-        case outline = "alpha_outline"
-
-        var usage: Shader.UsageType { .layerEffect }
-    }
-
     private struct Frame: DrawnEffect {
         let outline: AlphaOutline
         let distance: Image
@@ -97,7 +91,8 @@ public struct AlphaOutline: ComputeEffect, Equatable {
         func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let record = outline.record(at: context.time, range: range)
             let reach = min(CGFloat(record.reach), CGFloat(range)) + context.pixelLength
-            return EffectDraw(Function.outline, record, colors: [context.resolveColor(outline.color, fallback: \.accent)], images: [distance], reach: CGSize(width: reach, height: reach))
+            return EffectDraw(
+                ProceduralFunction.alphaOutline, record, colors: [context.resolveColor(outline.color, fallback: \.accent)], images: [distance], reach: CGSize(width: reach, height: reach))
         }
     }
 
