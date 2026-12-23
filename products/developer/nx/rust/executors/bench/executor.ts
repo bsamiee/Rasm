@@ -1,7 +1,5 @@
-import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import process, { arch, platform } from 'node:process';
-import { hashArray } from '@nx/devkit';
+import { arch, platform } from 'node:process';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { Suite } from '@rasm/benchmark/suite';
@@ -150,17 +148,15 @@ const bench = Object.assign(
 
                 const runInstructions = Effect.fnUntraced(function* () {
                     const held = yield* mergeBase;
-                    const sysroot = yield* run(['rustc', '--print', 'sysroot'], { cwd: directory });
                     const measure = Effect.fnUntraced(function* (at: string, label: string, env?: Record.ReadonlyRecord<string, string>, commit?: string) {
                         const home = join(folder, label);
-                        const locked = yield* run(['cargo', 'pkgid', '--locked', 'gungraun-runner'], { cwd: at });
-                        const runner = locked.stdout.trim().replace(/^.*#/v, '');
-                        const installed = join(process.env['XDG_CACHE_HOME'] ?? join(homedir(), '.cache'), 'gungraun', `${runner}-${hashArray([toolchain, sysroot.stdout])}`);
-                        yield* run(['cargo', 'install', '--locked', '--root', installed, runner], { cwd: at, stdout: 'inherit', stderr: 'inherit', ...(env !== undefined && { env }) });
+                        const runner = join(held.env.CARGO_BUILD_BUILD_DIR, 'gungraun');
+                        const { stdout: locked } = yield* run(['cargo', 'pkgid', '--locked', 'gungraun-runner'], { cwd: at });
+                        yield* run(['cargo', 'install', '--locked', '--root', runner, locked.trim().replace(/^[^#]*#/v, '')], { cwd: at, stderr: 'inherit' });
                         const ids = yield* run(['cargo', 'bench', '--locked', '--package', pkg, '--bench', 'timing', '--', '--list'], { cwd: at, stderr: 'inherit', ...(env !== undefined && { env }) }).pipe(
                             Effect.map(({ stdout }) => Array.filterMap(stdout.split(/\r?\n/v), (line) => Result.fromNullishOr(/^(?<id>.+): benchmark$/v.exec(line)?.groups?.['id'], () => undefined))),
                         );
-                        yield* run([...command, '--', ...__unparsed__], { cwd: at, stdout: 'inherit', stderr: 'inherit', env: { ...env, GUNGRAUN_RUNNER: join(installed, 'bin', 'gungraun-runner'), GUNGRAUN_HOME: home, GUNGRAUN_SAVE_SUMMARY: 'json' } });
+                        yield* run([...command, '--', ...__unparsed__], { cwd: at, stdout: 'inherit', stderr: 'inherit', env: { ...env, GUNGRAUN_RUNNER: join(runner, 'bin', 'gungraun-runner'), GUNGRAUN_HOME: home, GUNGRAUN_SAVE_SUMMARY: 'json' } });
                         const decodeSummary = Effect.fnUntraced(function* (file: string) {
                             const { id, profiles } = yield* readJson(CallgrindSummary, file);
                             const entry = yield* Effect.fromOption(Array.get(ids, globalThis.Number(CALLGRIND_CASE.exec(id)?.groups?.['index'])), () => BenchmarkError.of({ _tag: 'Missing', expected: `timing case at ${id}` }, file));

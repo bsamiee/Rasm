@@ -245,7 +245,7 @@
                 ++ lib.optional isLinux pkgs.valgrind;
                 variables = {
                   CLANG_PATH = lib.getExe' sysroot "clang";
-                  DYLINT_HOME.command = ''printf %s "''${XDG_CACHE_HOME:-$HOME/.cache}/dylint/${pkgs.local.cargo-dylint.version}-''${RUSTUP_HOME##*/}"'';
+                  DYLINT_HOME = "@cache@/dylint";
                   LIBCLANG_PATH = "${sysroot}/lib";
                 };
               };

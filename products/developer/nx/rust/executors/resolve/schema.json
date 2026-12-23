@@ -4,15 +4,11 @@
     "type": "object",
     "properties": {
         "cwd": { "type": "string", "minLength": 1, "description": "Cargo workspace root relative to the Nx workspace root" },
-        "manifest": { "type": "string", "minLength": 1, "description": "Workspace manifest relative to the Nx workspace root" },
         "lockfile": { "type": "string", "minLength": 1, "description": "Cargo lockfile relative to the Nx workspace root" },
-        "features": { "type": "array", "description": "Feature flags the Cargo commands of the workspace pass", "items": { "type": "string" } },
-        "packages": { "type": "array", "description": "Name of each workspace package", "items": { "type": "string" } },
-        "graphs": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } }, "description": "Target flags of each feature set by name" },
-        "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root holding one file per feature set and package" },
+        "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root holding a digest per crate folder and feature set" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
-    "required": ["cwd", "manifest", "lockfile", "features", "packages", "graphs", "outputDir"],
+    "required": ["cwd", "lockfile", "outputDir"],
     "additionalProperties": true,
-    "description": "Writes a digest per feature set and package of the packages, checksums, revisions, features, and platforms Cargo compiles into it"
+    "description": "Digests the packages, checksums, revisions, features, and platforms Cargo compiles into each crate"
 }
