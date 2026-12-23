@@ -60,6 +60,7 @@ Placement rules:
 - Severities of every C# file go in `.globalconfig`, severities of one path in an `.editorconfig` section naming that path
 - Root targets import Rhino and Grasshopper files for `RhinoHost`, Metal targets for `EmbedMetalLibrary`, and ClangSharp and SQLite targets always
 - `MacOSDeploymentTarget` reads `.config/xcode/xcode.xcconfig`, and Metal compiles read `.config/metal.cfg`, files the Swift workspace owns
+- Metal sources compile to one object each, rebuilt with the headers it includes, and `LinkMetal` links the current list
 - `ArtifactsPath` sends outputs to `.artifacts/dotnet/` (`bin`, `obj`, `publish`, `package`, `test`, `bench`, failed batch `logs`, crash dumps)
 - NuGet uses its per-user package folder. `FetchedResource` stores downloads under `dotnet/fetched/<sha256>` in local application data
 - Use `docs/API.md` for public API design, and `docs/architecture/CSharp.md` for categories, assemblies, folders, and visibility
