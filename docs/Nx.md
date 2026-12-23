@@ -116,12 +116,14 @@ export default {
 |  [06]   | `<project>`                  | Files of another project                       |
 
 - `make(sources, stage)` returns an Effect, with `stage` a private folder standing for the project root
-- Generators name at least one output. Outputs name one path each, from the project root or an Nx token (`{workspaceRoot}/.artifacts/<tool>/{projectName}`), and a glob fails the graph
+- Generators name at least one output, or the graph fails
+- Outputs name one path each, from the project root or an Nx token (`{workspaceRoot}/.artifacts/<tool>/{projectName}`), and a glob fails the graph
 - Tasks publish all outputs together, or none once one fails
 - Batches build their flake packages in one evaluation, and each alone once one of them fails
 - Keys hold the imports and sources of a generator, and every path literal Nix's parser finds from `flake.nix` where it reads a flake package
 - Nix decides reuse of the flake package itself
-- Packages with an `os` field have a `codegen` target on those systems alone. Readers finding a generated file by path state `^codegen`, as no import shows it
+- Packages with an `os` field have a `codegen` target on those systems alone
+- Readers finding a generated file by path state `^codegen`, as no import shows it
 - Generators import nothing from `@rasm/nx`, as a manifest dependency keys each consumer of the generated package on the plugin SDK
 - Plugin modules (`@rasm/nx-pulumi/sdks`) export a function from options to the same record, and `context.codegen` derives their row
 
