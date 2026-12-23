@@ -28,7 +28,7 @@ let languageSwiftSettings: [SwiftSetting] = [
 
     // --- [CLANG_IMPORTER]
 
-    .unsafeFlags(["-Xcc", cDialect])
+    .unsafeFlags(["-Xcc", cDialect, "-Xcc", "--system-header-prefix=Sparkle/"])
 ]
 let softDeprecations = SwiftSetting.unsafeFlags(["-warn-soft-deprecated"])
 let resourceSwiftSettings = languageSwiftSettings + [.treatWarning("UntypedThrows", as: .error)]

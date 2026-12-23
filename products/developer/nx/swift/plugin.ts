@@ -27,7 +27,6 @@ const C_FAMILY_EXTENSIONS = new Set<string>(C_FAMILY_SOURCES.flatMap(({ extensio
 const CXX_HEADERS = ['.H', '.hh', '.hpp', '.hxx', '.h++'];
 const CLANG_HEADER_GLOB = `**/*{.h,${CXX_HEADERS.join(',')}}`;
 const SPARKLE_CREDENTIALS = ['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_REMOTE'] as const;
-const HEADER_ROOTS: Record.ReadonlyRecord<string, (at: string, publicHeadersPath?: string) => string> = { ClangTarget: (at, pub) => join(at, pub ?? 'include'), SystemLibraryTarget: Function.identity };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -67,6 +66,8 @@ const isNativeTarget = (moduleType: string) => moduleType === 'SystemLibraryTarg
 const usesPlugin = (pluginUsages: SwiftPackage['targets'][number]['pluginUsages'], name: string) => pluginUsages.some(({ plugin }) => plugin?.[0] === name);
 const findProductTargets = ({ products, targets }: DescribedPackage, names: readonly string[]) => targets.filter(({ name }) => products.some((product) => names.includes(product.name) && product.targets.includes(name)));
 const linkedTargets = (local: DescribedPackage, products?: readonly string[]) => (products === undefined ? local.targets : findProductTargets(local, products));
+
+const HEADER_ROOTS: Record.ReadonlyRecord<string, (at: string, publicHeadersPath?: string) => string> = { ClangTarget: (at, pub) => join(at, pub ?? 'include'), SystemLibraryTarget: Function.identity };
 
 const describePackage = ({
     file,
@@ -702,7 +703,7 @@ const plugin = Plugin({
                                       : [],
                               );
                           const [defaults, others] = Array.partition(tests, (row) => (row.default ? Result.succeed(row) : Result.fail(row)));
-                          const builds = schemes.map(({ name: scheme }) => invoke('build', scheme, ...destination));
+                          const builds = schemes.map(({ name: scheme }) => invoke('build', scheme, ...destination, 'ENABLE_CODE_COVERAGE=NO'));
                           const plans = Record.filter(
                               Record.map(
                                   Array.groupBy(others, ({ plan }) => plan.join('').toLowerCase()),
