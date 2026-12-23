@@ -5,7 +5,7 @@
 #include "graphics/shading/scatter.h"
 #include "graphics/shading/varying.h"
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void distance(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], const device metal_field_program_parameters& program [[buffer(0)]], constant metal_grid_origin& origin [[buffer(1)]]) {

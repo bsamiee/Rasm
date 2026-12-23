@@ -4,7 +4,7 @@
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Drop_hit {
     packed_float2 site;
@@ -12,6 +12,8 @@ struct Drop_hit {
     float gain;
     float cover;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct Organic_glass {
     shader_organic_glass record;
@@ -101,6 +103,41 @@ struct Liquid_drops {
     }
 };
 
+struct Glass_drops {
+    shader_glass_drops record;
+
+    auto operator()(const Layer_site at) const -> half4 {
+        const Site site = at.site;
+        const float side = metal::min(site.extent().x, site.extent().y);
+        const float pixel = site.pixel / side;
+        const auto read = scatter_reader(record.drops, site.place(), [&](const float2 point) __attribute__((always_inline)) { return at.clamped(point); });
+        const auto reach = [](const float radius, const float, const Scatter_lattice) { return radius; };
+        const auto placement = record.drops.elements;
+        const float2 point = site.centered() / side;
+        const auto nearest = [&](const Drop_hit held, const Scattered drop, const float2 offset, const Scatter_lattice) __attribute__((always_inline)) -> Drop_hit {
+            const float cover = scatter_disc(drop, offset, record.softness, pixel) * drop.share;
+            return cover > held.cover ? Drop_hit{packed_float2(drop.site), drop.size, drop.gain, cover} : held;
+        };
+        const half4 base = at.center();
+        const auto bent = [&](const Drop_hit selected) __attribute__((always_inline)) -> half4 {
+            const float2 radial = (point - float2(selected.site)) / metal::max(selected.size, pixel);
+            const float dome = metal::fast::sqrt(metal::saturate(1.0F - metal::length_squared(radial)));
+            const float3 normal = safe_normalize(float3(radial, dome));
+            const float depth = selected.size * side;
+            const Optical_refraction optics{packed_float3(normal), depth * record.depth, record.index, 0.0F, metal_optical_material_water};
+            const float2 source = optical_refraction_position(site.position, optics, record.index);
+            const float4 refracted = at.clamped_linear()(source);
+            const float distance = (metal::fast::length(radial) - 1.0F) * depth;
+            const float edge = sdf_aa_stroke(distance, record.rim * site.pixel, site.pixel);
+            const float4 rim = blend_normal_premul(refracted, site.linear(site.colors[0]) * edge);
+            const float fresnel = dielectric_fresnel(dome, record.index);
+            return site.shown(metal::mix(site.linear(base), glass_reflected(site, rim, normal, record.lighting, fresnel, selected.gain), selected.cover));
+        };
+        const auto shown = [&](const Drop_hit selected) __attribute__((always_inline)) { return selected.cover > 0.0F ? bent(selected) : base; };
+        return scatter_fold(placement, point, reach, pixel, read, Drop_hit{}, nearest, shown);
+    }
+};
+
 struct Jelly {
     shader_jelly record;
 
@@ -139,41 +176,6 @@ struct Jelly {
             return glass_reflected(at.site, body, normal, record.lighting, dielectric_fresnel(normal.z, index));
         };
         return fill > 0.0F ? at.site.shown(metal::mix(cast(), lit(), fill)) : shadow > 0.0F ? at.site.shown(cast()) : base;
-    }
-};
-
-struct Glass_drops {
-    shader_glass_drops record;
-
-    auto operator()(const Layer_site at) const -> half4 {
-        const Site site = at.site;
-        const float side = metal::min(site.extent().x, site.extent().y);
-        const float pixel = site.pixel / side;
-        const auto read = scatter_reader(record.drops, site.place(), [&](const float2 point) __attribute__((always_inline)) { return at.clamped(point); });
-        const auto reach = [](const float radius, const float, const Scatter_lattice) { return radius; };
-        const auto placement = record.drops.elements;
-        const float2 point = site.centered() / side;
-        const auto nearest = [&](const Drop_hit held, const Scattered drop, const float2 offset, const Scatter_lattice) __attribute__((always_inline)) -> Drop_hit {
-            const float cover = scatter_disc(drop, offset, record.softness, pixel) * drop.share;
-            return cover > held.cover ? Drop_hit{packed_float2(drop.site), drop.size, drop.gain, cover} : held;
-        };
-        const half4 base = at.center();
-        const auto bent = [&](const Drop_hit selected) __attribute__((always_inline)) -> half4 {
-            const float2 radial = (point - float2(selected.site)) / metal::max(selected.size, pixel);
-            const float dome = metal::fast::sqrt(metal::saturate(1.0F - metal::length_squared(radial)));
-            const float3 normal = safe_normalize(float3(radial, dome));
-            const float depth = selected.size * side;
-            const Optical_refraction optics{packed_float3(normal), depth * record.depth, record.index, 0.0F, metal_optical_material_water};
-            const float2 source = optical_refraction_position(site.position, optics, record.index);
-            const float4 refracted = at.clamped_linear()(source);
-            const float distance = (metal::fast::length(radial) - 1.0F) * depth;
-            const float edge = sdf_aa_stroke(distance, record.rim * site.pixel, site.pixel);
-            const float4 rim = blend_normal_premul(refracted, site.linear(site.colors[0]) * edge);
-            const float fresnel = dielectric_fresnel(dome, record.index);
-            return site.shown(metal::mix(site.linear(base), glass_reflected(site, rim, normal, record.lighting, fresnel, selected.gain), selected.cover));
-        };
-        const auto shown = [&](const Drop_hit selected) __attribute__((always_inline)) { return selected.cover > 0.0F ? bent(selected) : base; };
-        return scatter_fold(placement, point, reach, pixel, read, Drop_hit{}, nearest, shown);
     }
 };
 

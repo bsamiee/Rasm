@@ -8,26 +8,26 @@
 #include "graphics/shading/perceptual.h"
 #include "graphics/shading/sampling.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr constant int coarse_stride = sky_coarse_stride;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Pixel_region {
     int2 first;
     int2 end;
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [REGIONS]
+
 inline auto coarse_bounds(const int2 cell, const int2 extent, const int halo = 0) -> Pixel_region {
     const int2 start = cell * coarse_stride;
     return {metal::max(start - halo, int2(0)), metal::min(start + coarse_stride + halo, extent)};
-}
-
-template <typename Read, uint... Tap>
-inline auto profile_sum(const Read read, metal::integer_sequence<uint, Tap...>) {
-    const metal::array<float4, sizeof...(Tap)> samples{{read(Tap)...}};
-    return [samples](const auto term) __attribute__((always_inline)) { return (... + term(samples[Tap])); };
 }
 
 inline auto neighborhood(const metal::texture2d<float, metal::access::read> mask, const int2 at, const float4 center) -> metal::array<float4, 9> {
@@ -45,11 +45,21 @@ inline auto borders(const metal::array<float4, 9>& samples) -> bool {
     return metal::any(corners != samples[4].r) || metal::any(sides != samples[4].r);
 }
 
+// --- [ACCUMULATION]
+
+template <typename Read, uint... Tap>
+inline auto profile_sum(const Read read, metal::integer_sequence<uint, Tap...>) {
+    const metal::array<float4, sizeof...(Tap)> samples{{read(Tap)...}};
+    return [samples](const auto term) __attribute__((always_inline)) { return (... + term(samples[Tap])); };
+}
+
 inline auto add_sample(const float4 mean, const float3 light, const float weight) -> float4 {
     const float total = mean.w + weight;
     const float share = safe_div(weight, total);
     return float4(metal::fma(float3(share), light, (1.0F - share) * mean.rgb), total);
 }
+
+// --- [COLOR]
 
 inline auto sky_color(const float4 texel) -> float3 {
     const float3 positive = metal::max(texel.rgb, 0.0F);
@@ -103,7 +113,7 @@ inline auto sky_distance_squared(const float3 lab, const float4 center_l, const 
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel, max_total_threads_per_threadgroup(sky_profile_threads)]] void sky_profile(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> frame [[texture(1)]],

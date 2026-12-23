@@ -3,7 +3,7 @@
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/primitives.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 namespace {
 
@@ -24,7 +24,7 @@ struct Clip_projection {
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 template <typename Depth>
 [[kernel]] void depth_relight(metal::texture2d<float, metal::access::write> output [[texture(0)]],

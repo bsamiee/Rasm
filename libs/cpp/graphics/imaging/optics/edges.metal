@@ -6,7 +6,7 @@
 #include "graphics/shading/sampling.h"
 #include "graphics/shading/varying.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[stitchable]] auto edge_source_hue(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 {
     const float value = metal::max3(color.r, color.g, color.b);
@@ -30,8 +30,6 @@
 [[stitchable]] auto edge_source_luma(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
     return float4(float3(metal::dot(float3(parameters_of<Edge_source_luma_parameters>(step).luminance), color.rgb)), color.a);
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void edge_fold(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> response [[texture(1)]],

@@ -2,11 +2,11 @@
 
 #include "graphics/effects/coverage.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint luma_max_simdgroups = 32U;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel, max_total_threads_per_threadgroup(256)]] void surface_luma_reduce(const metal::texture2d<float, metal::access::read> source [[texture(0)]],
     device shader_luma_reduce_result& result [[buffer(0)]],

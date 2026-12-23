@@ -2,7 +2,7 @@
 
 #include "simulation/cells.h"
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void cell_sort_count(const device float2* const points [[buffer(0)]],
     device metal::atomic_uint* const counts [[buffer(1)]],

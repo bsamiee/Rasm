@@ -8,13 +8,13 @@
 #include "graphics/shading/sampling.h"
 #include "graphics/shading/varying.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Sector_state {
     metal::float4x4 near;
@@ -55,6 +55,21 @@ inline auto brush_finish(const metal::texture2d<float, metal::access::read> sour
     return finish.relief > 0.0F && narrow > 2.0F ? woven() : picture;
 }
 
+inline auto structure_frame(const float4 tensor, const float radius, const float eccentricity) -> float4 {
+    const float trace = tensor.x + tensor.z;
+    const float2 difference = float2(tensor.z - tensor.x, -2.0F * tensor.y);
+    const float spread = metal::fast::length(difference);
+    const float stretch = 1.0F + eccentricity * (trace > 0.0F ? metal::saturate(spread / trace) : 0.0F);
+    const auto tangent = [&] {
+        const float2 doubled = difference / spread;
+        const float2 bisector = doubled.x < 0.0F ? float2(metal::abs(doubled.y), metal::copysign(1.0F - doubled.x, doubled.y)) : float2(1.0F + doubled.x, doubled.y);
+        return metal::fast::normalize(bisector);
+    };
+    return float4(spread > 0.0F ? tangent() : float2(1.0F, 0.0F), radius * stretch, radius / stretch);
+}
+
+// --- [QUADRANTS]
+
 template <typename Moments>
 inline auto calmest(const Moments moments) -> float4 {
     const auto quadrant = [&](const int2 side) {
@@ -73,18 +88,7 @@ inline auto prefix_span(const Sample sample, const int low, const int high, cons
     return extra > 0.0F ? metal::fma(float4(extra), sample(fringe + 1) - sample(fringe), span) : span;
 }
 
-inline auto structure_frame(const float4 tensor, const float radius, const float eccentricity) -> float4 {
-    const float trace = tensor.x + tensor.z;
-    const float2 difference = float2(tensor.z - tensor.x, -2.0F * tensor.y);
-    const float spread = metal::fast::length(difference);
-    const float stretch = 1.0F + eccentricity * (trace > 0.0F ? metal::saturate(spread / trace) : 0.0F);
-    const auto tangent = [&] {
-        const float2 doubled = difference / spread;
-        const float2 bisector = doubled.x < 0.0F ? float2(metal::abs(doubled.y), metal::copysign(1.0F - doubled.x, doubled.y)) : float2(1.0F + doubled.x, doubled.y);
-        return metal::fast::normalize(bisector);
-    };
-    return float4(spread > 0.0F ? tangent() : float2(1.0F, 0.0F), radius * stretch, radius / stretch);
-}
+// --- [SECTORS]
 
 inline auto sector_weights() {
     constexpr float overlap = 0.33F;
@@ -130,7 +134,7 @@ inline auto reduce_sectors(const Sector_state& state, const float center, const 
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void box_moments(metal::texture2d<float, metal::access::write> mean [[texture(0)]],
     metal::texture2d<float, metal::access::write> square [[texture(1)]],

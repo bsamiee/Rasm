@@ -8,11 +8,11 @@
 #include "graphics/shading/filter.h"
 #include "graphics/shading/instantiation.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constant bool pair_manual_filtering [[function_constant(0)]];
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Pair_textures {
     metal::texture2d<float> origin;
@@ -121,7 +121,7 @@ static inline auto paired(const shader_depth_push push, const Pair_location loca
     return pair_mix(sources, from.xy, to.xy, weight);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 template <typename Transition>
 [[kernel]] void pair_compute(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -152,9 +152,9 @@ INSTANTIATE_KERNEL("pair_whip_pan_kernel", pair_compute, shader_whip_pan);
 INSTANTIATE_KERNEL("pair_page_curl_kernel", pair_compute, shader_page_curl);
 INSTANTIATE_KERNEL("pair_tile_flip_kernel", pair_compute, shader_tile_flip);
 INSTANTIATE_KERNEL("pair_panel_fold_kernel", pair_compute, shader_panel_fold);
-INSTANTIATE_KERNEL("pair_depth_push_kernel", pair_compute, shader_depth_push);
 INSTANTIATE_KERNEL("pair_bokeh_dissolve_kernel", pair_compute, shader_bokeh_dissolve);
 INSTANTIATE_KERNEL("pair_flow_morph_kernel", pair_compute, shader_flow_morph);
+INSTANTIATE_KERNEL("pair_depth_push_kernel", pair_compute, shader_depth_push);
 INSTANTIATE_KERNEL("pair_liquid_wipe_kernel", pair_compute, shader_liquid_wipe);
 INSTANTIATE_KERNEL("pair_genie_warp_kernel", pair_compute, shader_genie_warp);
 INSTANTIATE_KERNEL("pair_crosswarp_kernel", pair_compute, shader_crosswarp);

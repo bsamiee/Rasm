@@ -8,7 +8,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 namespace {
 
@@ -34,10 +34,6 @@ template <typename Tap, typename Response>
     case Blur_pass::upsample:
         return blur_kawase<true>(tap, position, spacing);
     }
-}
-
-[[gnu::always_inline]] static inline auto blur_sample(const metal::texture2d<float> image, const float2 uv, const float lod = 0.0F) -> float4 {
-    return lod > 0.0F ? image.sample(mip_clamp, uv, metal::level(lod)) : image.sample(linear_clamp, uv);
 }
 
 static inline auto blur_corners(const metal::texture2d<float> image, const float2 uv, const shader_texture_channel channel) -> float4 {
@@ -81,7 +77,9 @@ static inline auto blur_store_color(const float4 color, const bool p3, const met
     return transferred(encoding) ? map_unpremultiplied(associated, [](const float3 rgb) { return srgb_encoded(rgb); }) : associated;
 }
 
-// --- [SURFACES]
+[[gnu::always_inline]] static inline auto blur_sample(const metal::texture2d<float> image, const float2 uv, const float lod = 0.0F) -> float4 {
+    return lod > 0.0F ? image.sample(mip_clamp, uv, metal::level(lod)) : image.sample(linear_clamp, uv);
+}
 
 struct Blur_surface {
     shader_surface_blur frame;
@@ -172,7 +170,7 @@ struct Blur_surface {
     }
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 template <Blur_pass Pass>
 [[kernel]] void blur_pyramid(const metal::texture2d<half, metal::access::write> output [[texture(0)]],

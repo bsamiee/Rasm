@@ -20,8 +20,6 @@ static inline auto glass_frost(const Site at, const float2 texel, const float ra
     return wide_gamut(at.encoding) ? float4(display_p3_to_srgb * color.rgb, color.a) : color;
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 struct Clear_glass {
     shader_clear_glass record;
 

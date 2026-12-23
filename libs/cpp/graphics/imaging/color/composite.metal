@@ -9,8 +9,6 @@
 
 namespace {
 
-// --- [MASKS]
-
 auto keyed(const Mask_parameters mask, const float4 stored) -> float {
     const auto straight = [&] { return unpremultiply_translucent(stored).rgb; };
     switch (mask.key) {
@@ -70,7 +68,7 @@ auto preserves_emission(const Pixel_alpha_composition_mode_code alpha) -> bool {
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void composited(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> backdrop [[texture(1)]],

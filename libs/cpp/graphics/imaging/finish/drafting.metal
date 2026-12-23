@@ -5,7 +5,7 @@
 #include "graphics/imaging/grid.h"
 #include "graphics/shading/sampling.h"
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void surface_print(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> positions [[texture(1)]],

@@ -1,13 +1,13 @@
 #include <metal_stdlib>
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constant int addend [[function_constant(0)]];
 constant int stride [[function_constant(3)]];
 constant bool shifts_enabled [[function_constant(4)]];
 constexpr constant uint group_capacity = 32U;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void compute_probe(
     const device int* source [[buffer(2)]], constant int& bias [[buffer(5)]], device int* output [[buffer(7)]], uint2 position [[thread_position_in_grid]], uint2 extent [[threads_per_grid]]) {

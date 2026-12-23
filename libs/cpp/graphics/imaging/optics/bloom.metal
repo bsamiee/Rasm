@@ -6,20 +6,18 @@
 #include "graphics/shading/filter.h"
 #include "graphics/shading/sampling.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
 constexpr metal::sampler linear_zero(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_zero);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[stitchable]] auto bright_pass(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
     const Bright_pass_parameters parameters = parameters_of<Bright_pass_parameters>(step);
     const float coverage = color.a > 0.0F && color.a < 1.0F ? color.a : 1.0F;
     return float4(bright_light(color.rgb, parameters.threshold * coverage, parameters.knee * coverage), 0.0F);
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void bloom_downsample(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> finer [[texture(1)]], constant Bloom_downsample& parameters [[buffer(0)]]) {

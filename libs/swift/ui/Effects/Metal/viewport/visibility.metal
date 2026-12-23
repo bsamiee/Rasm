@@ -2,14 +2,12 @@
 #include "graphics/shading/medium.h"
 #include "graphics/shading/optics.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constant bool history_resting [[function_constant(0)]];
 constant bool has_history [[function_constant(1)]];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [OCCLUSION]
 
 static inline auto depth_crease(const metal::texture2d<float, metal::access::read> positions, const shader_view_camera view, const uint2 p, const float depth, const int radius) -> float {
     const auto difference = [&](const int2 offset) {
@@ -20,8 +18,6 @@ static inline auto depth_crease(const metal::texture2d<float, metal::access::rea
     const float4 diagonal(difference(int2(-1, -1)), difference(int2(-1, 1)), difference(int2(1, -1)), difference(int2(1, 1)));
     return metal::dot(axial + diagonal, 0.125F);
 }
-
-// --- [REFLECTION]
 
 static inline auto trace_reflection(const metal::texture2d<float, metal::access::read> pyramid, const shader_view_camera view, const shading::Ray_segment ray, const uint2 source, const float4 trace)
     -> float4 {
@@ -75,7 +71,7 @@ static inline auto trace_reflection(const metal::texture2d<float, metal::access:
     return result.w > 0.0F ? result : float4(0.0F);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void viewport_ambient_occlusion(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> positions [[texture(1)]],

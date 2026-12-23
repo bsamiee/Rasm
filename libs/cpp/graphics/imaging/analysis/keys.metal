@@ -6,11 +6,13 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/projections.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr constant float key_light_floor = 1e-6F;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto light_stops(const float light) -> float { return metal::log2(metal::max(light, key_light_floor)); }
 
@@ -55,7 +57,7 @@ auto level_selected(const float value, const Level_key key) -> float {
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void peak_key(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> frame [[texture(1)]],

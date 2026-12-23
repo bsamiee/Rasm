@@ -8,23 +8,21 @@
 #include "graphics/shading/perceptual.h"
 #include "graphics/shading/sampling.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr constant uint match_bins = 64U;
+constexpr constant float tone_step = 1.0F / float(match_bins - 1U);
 constexpr constant uint match_zones = 5U;
-constexpr constant uint match_sample_budget = 1U << 14U;
-constexpr constant float match_fixed_scale = 0x1p16F;
 constexpr constant uint zone_stride = 3U;
 constexpr constant uint match_zone_columns = zone_stride * match_zones;
-constexpr constant float tone_step = 1.0F / float(match_bins - 1U);
+constexpr constant float match_fixed_scale = 0x1p16F;
+constexpr constant uint match_sample_budget = 1U << 14U;
 
-inline auto exposure_separated(const float3 rgb) -> float4 {
-    const float3 positive = metal::max(rgb, 0.0F);
-    const float gain = metal::max(metal::max3(positive.r, positive.g, positive.b), 1.0F);
-    return float4(positive / gain, gain);
-}
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [STATISTICS]
 
 inline auto zone_weight(const float lightness, const uint zone) -> float {
     constexpr float interval = 0.18F;
@@ -32,6 +30,8 @@ inline auto zone_weight(const float lightness, const uint zone) -> float {
     const float distance = lightness - center;
     return gaussian_weight(distance * distance, 0.16F);
 }
+
+inline auto circular(const uint bin, const int offset) -> uint { return uint(int(bin) + offset + int(match_bins)) % match_bins; }
 
 inline auto inv_cdf(const threadgroup float2* const cdf, const uint side, const float probability) -> float {
     const uint hi = partition_point(1U, match_bins - 1U, [&](const uint bin) { return cdf[bin][side] < probability; });
@@ -58,6 +58,27 @@ inline auto monge_kantorovich_2d(const float3 source, const float3 reference) ->
     return float3(0.5F, 0.0F, 0.5F) * (high + low) + float3(half_diff, m.y, -half_diff) * safe_div(0.5F * (high - low), radius);
 }
 
+template <typename Term>
+[[gnu::always_inline]] inline auto summed(const uint count, const Term term) {
+    return fold(1U, count, 1U, term(0U), [&](const uint index, const auto held) { return held + term(index); });
+}
+
+template <int Radius, typename Term>
+[[gnu::always_inline]] inline auto smoothed(const float sigma, const Term term) {
+    return summed(uint(2 * Radius + 1), [&](const uint tap) {
+        const int d = int(tap) - Radius;
+        return gaussian_weight(float(d * d), sigma) * term(d);
+    });
+}
+
+// --- [COLOR]
+
+inline auto exposure_separated(const float3 rgb) -> float4 {
+    const float3 positive = metal::max(rgb, 0.0F);
+    const float gain = metal::max(metal::max3(positive.r, positive.g, positive.b), 1.0F);
+    return float4(positive / gain, gain);
+}
+
 inline auto oklab_gamut_clip(const float3 lab) -> float3 {
     const auto inside = [](const float3 color) { return metal::all(color >= 0.0F && color <= 1.0F); };
     const float3 raw = oklab_to_rgb(lab);
@@ -76,24 +97,9 @@ inline auto oklab_gamut_clip(const float3 lab) -> float3 {
     return inside(raw) ? raw : clipped();
 }
 
-template <typename Term>
-[[gnu::always_inline]] inline auto summed(const uint count, const Term term) {
-    return fold(1U, count, 1U, term(0U), [&](const uint index, const auto held) { return held + term(index); });
 }
 
-template <int Radius, typename Term>
-[[gnu::always_inline]] inline auto smoothed(const float sigma, const Term term) {
-    return summed(uint(2 * Radius + 1), [&](const uint tap) {
-        const int d = int(tap) - Radius;
-        return gaussian_weight(float(d * d), sigma) * term(d);
-    });
-}
-
-inline auto circular(const uint bin, const int offset) -> uint { return uint(int(bin) + offset + int(match_bins)) % match_bins; }
-
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel, max_total_threads_per_threadgroup(256)]] void match_statistics(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],

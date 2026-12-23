@@ -2,8 +2,6 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [PHOTON_STATISTICS]
-
 static inline auto sensor_exposure(const float4 color, const uint2 position, const uint2 extent, const Photon_noise_parameters parameters) -> float4 {
     const float4 straight = unpremultiply_translucent(color);
     const float4 levels = float4(straight.rgb, metal::dot(float3(parameters.luminance), straight.rgb));
@@ -39,7 +37,7 @@ static inline auto sensor_exposure(const float4 color, const uint2 position, con
     return float4(metal::fma(change, float3(translucency(color.a)), color.rgb), color.a);
 }
 
-// --- [FILM_EFFECTS]
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[stitchable]] auto photon_noise(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
     const bool exposed = color.a > 0.0F || metal::any(color.rgb != 0.0F);

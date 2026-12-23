@@ -3,7 +3,7 @@
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/primitives.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[stitchable]] auto uniform_rounding(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
     return uniform_coded(color, parameters_of<Uniform_parameters>(step).max_code, float3(0.0F));
@@ -27,8 +27,6 @@ INSTANTIATE_STITCHABLE("uniform_blue_noise", uniform_step, noise_threshold<blue_
     const float4 coded = uniform_coded(color, parameters.max_code, lift);
     return parameters.preserve_hue > 0.0F ? float4(preserve_hue(color.rgb, coded.rgb, parameters.preserve_hue), color.a) : coded;
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel, max_total_threads_per_threadgroup(32)]] void uniform_diffusion_kernel(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],

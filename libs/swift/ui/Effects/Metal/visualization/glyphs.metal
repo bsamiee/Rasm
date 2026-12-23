@@ -11,17 +11,32 @@
 #include "visualization/pigment.h"
 #include "visualization/visualization.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-struct Glyph_vertex {
-    float4 position [[position]];
-    float2 local;
-    uint glyph [[flat]];
+constexpr constant float2 glyph_grid[] = {
+    float2(-0.375F, -0.125F),
+    float2(0.125F, -0.375F),
+    float2(0.375F, 0.125F),
+    float2(-0.125F, 0.375F),
+    float2(-0.125F, -0.375F),
+    float2(0.375F, -0.125F),
+    float2(0.125F, 0.375F),
+    float2(-0.375F, 0.125F)
 };
+
+constexpr constant float2 glyph_cross[] = {float2(-1.0F, 0.0F), float2(1.0F, 0.0F), float2(0.0F, -1.0F), float2(0.0F, 1.0F)};
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Glyph_curve {
     metal::float3x2 points;
     uint channels;
+};
+
+struct Glyph_nearest {
+    float3 exact;
+    float3 extended;
+    int winding;
 };
 
 struct Glyph_instance {
@@ -31,10 +46,10 @@ struct Glyph_instance {
     uint4 bitmap;
 };
 
-struct Glyph_nearest {
-    float3 exact;
-    float3 extended;
-    int winding;
+struct Glyph_vertex {
+    float4 position [[position]];
+    float2 local;
+    uint glyph [[flat]];
 };
 
 struct Glyph_bitmap {
@@ -80,28 +95,9 @@ struct Glyph_surface {
     auto fill() const -> float { return sdf_aa_fill(distance, pixel); }
 };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr constant float2 glyph_grid[] = {
-    float2(-0.375F, -0.125F),
-    float2(0.125F, -0.375F),
-    float2(0.375F, 0.125F),
-    float2(-0.125F, 0.375F),
-    float2(-0.125F, -0.375F),
-    float2(0.375F, -0.125F),
-    float2(0.125F, 0.375F),
-    float2(-0.375F, 0.125F)
-};
-
-constexpr constant float2 glyph_cross[] = {float2(-1.0F, 0.0F), float2(1.0F, 0.0F), float2(0.0F, -1.0F), float2(0.0F, 1.0F)};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto glyph_curve(const device float4* const curves, const uint index) -> Glyph_curve {
-    const float4 ends = curves[index * 2U];
-    const float4 control = curves[index * 2U + 1U];
-    return {metal::float3x2(ends.xy, control.xy, ends.zw), as_type<uint>(control.z)};
-}
+// --- [CURVES]
 
 static inline auto cubic_point(const metal::float4x2 curve, const float t) -> float2 {
     const float2 a = metal::mix(curve[0], curve[1], t);
@@ -181,6 +177,12 @@ static inline auto glyph_winding(const device float4* const curves, const device
         },
         [](const int2 held) { return held.y != 0; })
         .x;
+}
+
+static inline auto glyph_curve(const device float4* const curves, const uint index) -> Glyph_curve {
+    const float4 ends = curves[index * 2U];
+    const float4 control = curves[index * 2U + 1U];
+    return {metal::float3x2(ends.xy, control.xy, ends.zw), as_type<uint>(control.z)};
 }
 
 static inline auto glyph_signed_distances(const device float4* const curves, const uint2 span, const float2 at) -> float4 {
@@ -315,7 +317,7 @@ inline auto glyph_ink(const Glyph_surface surface) -> float4 {
     return surface.distance > limited + pixel ? float4(0.0F) : soaked();
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] auto glyph_atlas(const device float4* const curves [[buffer(0)]],
     const device uint2* const spans [[buffer(1)]],

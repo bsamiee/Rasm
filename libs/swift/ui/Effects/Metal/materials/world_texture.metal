@@ -54,7 +54,7 @@ static inline auto hex_tiled(const Tap sample, const Surface_location at, const 
     return mixed(0U, float2(upper)) + mixed(1U, float2(1.0F, 0.0F)) + mixed(2U, float2(0.0F, 1.0F));
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void world_texture_associate(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> image [[texture(1)]], const uint2 pixel [[thread_position_in_grid]]) {

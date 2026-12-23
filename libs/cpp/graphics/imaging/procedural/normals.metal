@@ -7,7 +7,7 @@
 #include "graphics/shading/noise.h"
 #include "graphics/shading/sampling.h"
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void normals(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant metal_normals_parameters& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();

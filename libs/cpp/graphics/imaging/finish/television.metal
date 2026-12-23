@@ -3,7 +3,7 @@
 #include "graphics/shading/hash.h"
 #include "graphics/shading/instantiation.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 template <typename Parameters, auto& Applied>
 [[stitchable]] auto television(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
@@ -14,8 +14,6 @@ INSTANTIATE_STITCHABLE("raster", television, Raster_parameters, raster_applied);
 INSTANTIATE_STITCHABLE("snow", television, Snow_parameters, snow_applied);
 INSTANTIATE_STITCHABLE("video_noise", television, Video_noise_parameters, video_noise_applied);
 INSTANTIATE_STITCHABLE("cross_color", television, Cross_color_parameters, cross_color_applied);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void video_sync(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> taps [[texture(1)]],

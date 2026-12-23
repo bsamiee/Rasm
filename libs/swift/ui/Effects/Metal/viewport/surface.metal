@@ -5,12 +5,12 @@
 #include "graphics/shading/perceptual.h"
 #include "graphics/shading/sampling.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constant bool labeled_isolines [[function_constant(0)]];
 constant bool print_dots [[function_constant(1)]];
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void viewport_surface_print(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> positions [[texture(1)]],

@@ -6,9 +6,11 @@
 #include "graphics/shading/primitives.h"
 #include "simulation/packs.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint liquid_grid_channels = sizeof(packed_int3) / sizeof(int);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto limit_speed(const float2 v, const float limit) -> float2 { return v * metal::min(1.0F, limit / metal::max(metal::fast::length(v), FLT_MIN)); }
 
@@ -24,7 +26,7 @@ static inline auto blue_texels(const metal::texture2d<float> image, const float2
     return {float4(top_left.wz, top_right.wz), float4(top_left.xy, top_right.xy), float4(bottom_left.wz, bottom_right.wz), float4(bottom_left.xy, bottom_right.xy)};
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void liquid_particles_seed(
     device float4* const points [[buffer(0)]], constant float4& spawn [[buffer(1)]], constant uint& seed [[buffer(2)]], const uint index [[thread_position_in_grid]]) {

@@ -5,7 +5,7 @@
 #include "graphics/shading/primitives.h"
 #include "simulation/packs.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint block_length = 1U << shader_key_block_stages;
 
@@ -36,7 +36,7 @@ static inline auto merged(const metal::array<uint2, Count> keys, const bool reve
     return collected([&](const uint at) { return at < middle ? upper[at] : lower[at - middle]; }, metal::make_integer_sequence<uint, uint(Count)>{});
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 template <uint Bits>
 [[kernel]] void exchange(device uint2* const keys [[buffer(0)]], constant shader_key_step& settings [[buffer(1)]], const uint index [[thread_position_in_grid]]) {

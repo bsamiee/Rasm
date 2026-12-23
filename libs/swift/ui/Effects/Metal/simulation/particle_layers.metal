@@ -7,13 +7,13 @@
 #include "graphics/shading/primitives.h"
 #include "simulation/particle_flow.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constant bool ribbon_planar [[function_constant(0)]];
 constant bool ribbon_volume [[function_constant(1)]];
 constant uint image_pairing [[function_constant(2)]];
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Layer_particle {
     float4 position [[position]];
@@ -27,6 +27,8 @@ struct Image_particle {
     float4 ink;
 };
 
+static_assert(sizeof(Image_particle) == 32U);
+
 struct Image_endpoint {
     float2 uv;
     bool visible;
@@ -37,13 +39,12 @@ struct Ribbon_sample {
     float4 side;
 };
 
+static_assert(sizeof(Ribbon_sample) == 32U);
+
 struct Ribbon_section {
     float4 clip;
     float4 offset;
 };
-
-static_assert(sizeof(Image_particle) == 32U);
-static_assert(sizeof(Ribbon_sample) == 32U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -88,7 +89,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     return metal::any(projected != 0.0F) ? projected : ribbon_volume ? shading::across(tangent) : float3(-tangent.y, tangent.x, 0.0F);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void image_particle_keys(const metal::texture2d<float> source [[texture(0)]],
     const metal::texture2d<float> target [[texture(1)]],

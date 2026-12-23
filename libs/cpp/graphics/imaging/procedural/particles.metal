@@ -12,7 +12,11 @@
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float halo_extent = 2.55F;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Mote {
     float4 draw;
@@ -49,19 +53,14 @@ struct Mote_path {
     }
 };
 
-constexpr constant float halo_extent = 2.55F;
+struct Mote_row {
+    float4 color;
+    bool remaining;
+};
 
-// --- [PLACEMENT] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto aperture_extent(constant Particle_layer& particles, const float radius, const float ramp) -> float2 {
-    return (radius * particles.disc.circumradius + 0.5F * ramp) / float2(particles.disc.squeeze, 1.0F);
-}
-
-inline auto mote_extent(constant Particle_layer& particles, const float radius) -> float2 {
-    const float2 core = aperture_extent(particles, radius, metal::max(1.0F, particles.softness * radius));
-    const float halo = particles.incandescence > 0.0F && particles.radiance > 0.0F ? halo_extent * metal::max(radius, 0.5F) : 0.0F;
-    return metal::max(core, metal::max(halo, radius < 1.0F ? 0.5F : 0.0F));
-}
+// --- [PLACEMENT]
 
 inline auto mote_at(constant Particle_layer& particles, const float2 extent, const metal::float3x4 lattice, const int2 cell, const uint level) -> Mote {
     const float4 emitter = float4(particles.emitter);
@@ -120,7 +119,7 @@ inline auto band_mote(constant Particle_layer& particles, const float2 extent, c
     return mote_at(particles, extent, metal::float3x4(window, lattices.read(uint2(first + 1U, 0U)), slice), cell, index.x);
 }
 
-// --- [TRAJECTORIES] --------------------------------------------------------------------
+// --- [TRAJECTORIES]
 
 inline auto mote_path(constant Particle_layer& particles, const Mote mote, const float2 extent) -> Mote_path {
     const bool emitted = particles.emitter.z > 0.0F;
@@ -184,7 +183,17 @@ inline auto mote_exposure(const Mote_path path, const float2 pixel, const float2
     return time.y > time.x && directly.x <= directly.y ? swept() : float4(0.0F);
 }
 
-// --- [SHADING] -------------------------------------------------------------------------
+// --- [SHADING]
+
+inline auto aperture_extent(constant Particle_layer& particles, const float radius, const float ramp) -> float2 {
+    return (radius * particles.disc.circumradius + 0.5F * ramp) / float2(particles.disc.squeeze, 1.0F);
+}
+
+inline auto mote_extent(constant Particle_layer& particles, const float radius) -> float2 {
+    const float2 core = aperture_extent(particles, radius, metal::max(1.0F, particles.softness * radius));
+    const float halo = particles.incandescence > 0.0F && particles.radiance > 0.0F ? halo_extent * metal::max(radius, 0.5F) : 0.0F;
+    return metal::max(core, metal::max(halo, radius < 1.0F ? 0.5F : 0.0F));
+}
 
 inline auto mote_area(constant Particle_layer& particles, const metal_table_texture rule) -> float3 {
     const auto iris = particles.disc;
@@ -205,8 +214,6 @@ inline auto mote_covered(constant Particle_layer& particles, const float radius,
     };
     return radius <= 0.5F ? subpixel() : radius < 1.0F ? metal::mix(subpixel(), resolved(), metal::smoothstep(0.5F, 1.0F, radius)) : resolved();
 }
-
-inline auto mote_over(const float4 held, const float3 coat, const float4 light) -> float4 { return metal::mix(held, float4(coat, 1.0F), light.a) + float4(light.rgb, 0.0F); }
 
 [[gnu::always_inline]] inline auto mote_paint(constant Particle_layer& particles,
     const metal_table_texture table,
@@ -289,12 +296,9 @@ inline auto mote_integral(const Sample sample, const metal_table_texture rule, c
     return duration > 0.0F ? integrated() : held;
 }
 
-// --- [TILES] ---------------------------------------------------------------------------
+// --- [COMPOSITING]
 
-struct Mote_row {
-    float4 color;
-    bool remaining;
-};
+inline auto mote_over(const float4 held, const float3 coat, const float4 light) -> float4 { return metal::mix(held, float4(coat, 1.0F), light.a) + float4(light.rgb, 0.0F); }
 
 template <typename Compose>
 inline auto mote_masked(const Compose compose, const float4 entry, const metal::simd_vote::vote_t mask, const float4 held) -> float4 {
@@ -312,7 +316,7 @@ inline auto mote_masked(const Compose compose, const float4 entry, const metal::
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void dust_field(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> lattices [[texture(1)]],

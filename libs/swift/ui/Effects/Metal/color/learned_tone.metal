@@ -3,7 +3,7 @@
 #include "graphics/effects/color.h"
 #include "graphics/shading/color.h"
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void learned_tone_predict(metal::texture3d<float, metal::access::write> gain [[texture(0)]],
     metal::texture3d<float, metal::access::write> offset [[texture(1)]],

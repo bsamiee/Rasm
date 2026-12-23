@@ -21,7 +21,7 @@ auto inked(const float4 color, const metal_table_texture ink, const float opacit
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[stitchable]] auto contours(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
     const Contours_parameters parameters = parameters_of<Contours_parameters>(step);

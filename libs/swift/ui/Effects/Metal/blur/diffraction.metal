@@ -2,19 +2,21 @@
 #include "graphics/effects/blur.h"
 #include "graphics/shading/filter.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr metal::sampler zero_texel(metal::coord::pixel, metal::address::clamp_to_zero);
 constexpr constant uint diffraction_tile = shader_diffraction_tile_size;
 constexpr constant uint diffraction_lines = shader_diffraction_lines_per_group;
 constexpr constant float diffraction_normalization = 1.0F / float(diffraction_tile * diffraction_tile);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 static inline auto diffraction_origin(const uint index, const uint width, const uint step) -> uint2 {
     const uint columns = 1U + (width - 1U) / step;
     return uint2(index % columns, index / columns) * step;
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel, required_threads_per_threadgroup(shader_diffraction_tile_size / shader_diffraction_samples_per_lane, shader_diffraction_lines_per_group, 1)]] void diffraction_pupil_rows(
     metal::texture2d<float, metal::access::write> output [[texture(0)]],

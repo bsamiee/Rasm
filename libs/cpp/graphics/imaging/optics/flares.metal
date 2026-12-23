@@ -4,7 +4,7 @@
 #include "graphics/imaging/optics/flares.h"
 #include "graphics/shading/sampling.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_zero);
 
@@ -15,7 +15,7 @@ static inline auto occluded(const metal::texture2d<float, metal::access::read> d
     return surface_depth(surface) && surface < distance;
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void flare_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal_table_texture table [[texture(1)]],

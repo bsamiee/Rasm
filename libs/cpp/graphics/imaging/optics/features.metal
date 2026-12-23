@@ -28,7 +28,7 @@ inline void activated(const Operation operation, Bias bias, Output output, const
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void dense_features(metal::tensor<device float, metal::dextents<int, 2>> input [[buffer(0)]],
     metal::tensor<device float, metal::dextents<int, 2>> weights [[buffer(2)]],

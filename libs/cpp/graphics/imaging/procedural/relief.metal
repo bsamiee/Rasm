@@ -9,19 +9,14 @@
 #include "graphics/shading/noise.h"
 #include "graphics/shading/sampling.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 inline auto relief_normal(const float3 homogeneous) -> float3 {
     const float3 magnitude = metal::abs(homogeneous);
     const float scale = metal::max3(magnitude.x, magnitude.y, magnitude.z);
     return scale > 0.0F && present(homogeneous) ? safe_normalize(homogeneous / scale) : float3(0.0F, 0.0F, 1.0F);
-}
-
-inline auto glass_pixel(const Surface_parameters surface, const uint2 position, const float2 extent) -> float3 {
-    const float span = (1.0F / metal::min(extent.x, extent.y)) / surface.scale;
-    return float3(pixel_offset(position, extent) * span, span);
 }
 
 struct Height_fit {
@@ -54,6 +49,13 @@ struct Height_fit {
         return relief_normal(full_rank(det) ? solved : projected);
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto glass_pixel(const Surface_parameters surface, const uint2 position, const float2 extent) -> float3 {
+    const float span = (1.0F / metal::min(extent.x, extent.y)) / surface.scale;
+    return float3(pixel_offset(position, extent) * span, span);
+}
 
 }
 
@@ -91,7 +93,7 @@ inline auto lens_height(const float3 cell) -> float {
     return cell.z >= 1.0F ? mean : metal::mix(filtered(), mean, metal::smoothstep(0.5F, 1.0F, cell.z));
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void height_normals(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> heights [[texture(1)]], constant Height_normals& parameters [[buffer(0)]]) {

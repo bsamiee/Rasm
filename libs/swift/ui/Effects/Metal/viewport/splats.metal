@@ -1,12 +1,12 @@
 #include "graphics/effects/viewport_operations.h"
 #include "graphics/shading/fields.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-struct Splat_vertex {
-    float4 position [[position]];
-    float2 gaussian [[center_no_perspective]];
-    float4 color [[flat]];
+struct Splat_ellipse {
+    float2 major;
+    float2 minor;
+    float coverage;
 };
 
 struct Splat_projection {
@@ -15,13 +15,13 @@ struct Splat_projection {
     float4 color;
 };
 
-struct Splat_ellipse {
-    float2 major;
-    float2 minor;
-    float coverage;
-};
-
 static_assert(sizeof(Splat_projection) == 48U);
+
+struct Splat_vertex {
+    float4 position [[position]];
+    float2 gaussian [[center_no_perspective]];
+    float4 color [[flat]];
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -71,7 +71,7 @@ static inline auto spherical_color(const device float4* coefficients, const floa
     return metal::max(0.0F, 0.5F + 0.282094792F * coefficients[0].rgb + (degree >= 1U ? band_1() : float3(0.0F)) + (degree >= 2U ? band_2() : float3(0.0F)) + (degree >= 3U ? band_3() : float3(0.0F)));
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void viewport_splat_keys(device uint2* keys [[buffer(0)]],
     const device float4* splats [[buffer(1)]],

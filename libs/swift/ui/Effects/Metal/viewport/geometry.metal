@@ -4,12 +4,12 @@
 #include "graphics/shading/lines.h"
 #include "graphics/shading/noise.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constant bool line_occlusion [[function_constant(0)]];
 constant bool pencil_line [[function_constant(1)]];
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Draft_varying {
     float4 position [[position]];
@@ -58,7 +58,7 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     return total <= 0.0F || lit >= total ? 1.0F : lit > 0.0F ? sampled() : 0.0F;
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[vertex]] Draft_varying viewport_draft_vertex(
     const uint vertex_number [[vertex_id]], const uint instance [[instance_id]], const constant shader_draft_lines& settings [[buffer(0)]], const device float4* segments [[buffer(1)]]) {
@@ -154,11 +154,6 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     return shading::with_coverage(stroke, coverage * dash * grain * fade);
 }
 
-[[vertex]] float4 viewport_fullscreen_vertex(const uint vertex_number [[vertex_id]]) {
-    const float2 corner = float2(float((vertex_number << 1U) & 2U), float(vertex_number & 2U));
-    return float4(corner * 2.0F - 1.0F, 0.0F, 1.0F);
-}
-
 [[vertex]] Triangle_varying viewport_mesh_vertex(const uint vertex_number [[vertex_id]], const constant shader_section_cut& settings [[buffer(0)]], const device float4* geometry [[buffer(1)]]) {
     const uint index = vertex_number * 3U;
     const float3 point = geometry[index].xyz;
@@ -174,6 +169,11 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     const float depth = metal::dot(in.world - ray.origin, ray.direction);
     const bool filled = metal::isfinite(cap) && cap > 0.0F && depth > cap + viewport_size.z;
     return float4(filled ? (front ? 1.0F : -1.0F) : 0.0F, 0.0F, 0.0F, 0.0F);
+}
+
+[[vertex]] float4 viewport_fullscreen_vertex(const uint vertex_number [[vertex_id]]) {
+    const float2 corner = float2(float((vertex_number << 1U) & 2U), float(vertex_number & 2U));
+    return float4(corner * 2.0F - 1.0F, 0.0F, 1.0F);
 }
 
 [[fragment]] float4 viewport_section_cap(const float4 pixel [[position]],

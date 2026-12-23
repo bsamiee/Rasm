@@ -6,13 +6,13 @@
 #include "graphics/shading/primitives.h"
 #include "overlay_frame.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constant uint zone_appearance_mode [[function_constant(0)]];
 constant uint tiling_guide_kind [[function_constant(1)]];
 constexpr constant uint zone_active_flags = overlay_zone_flags_hovered | overlay_zone_flags_active | overlay_zone_flags_highlighted;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Zone_sample {
     overlay_zone_instance look;
@@ -22,15 +22,6 @@ struct Zone_sample {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto zone_active(const overlay_zone_flags flags) -> bool { return (flags & zone_active_flags) != 0U; }
-
-static inline auto zone_sample(const overlay_zone_instance zone, const float2 point, constant overlay_zone_pass_uniforms& uniforms) -> Zone_sample {
-    const float2 half_size = 0.5F * zone.bounds.zw;
-    const float2 local = point - (zone.bounds.xy + half_size);
-    const bool continuous = ((zone.state_flags | uniforms.flags) & overlay_zone_flags_continuous_corners) != 0U;
-    const float d = sdf_shape_distance(local, half_size, zone.corner_radii, continuous);
-    const bool offset_shadow = uniforms.shadow_color.a > 0.0F && metal::any(zone.shadow_offset != 0.0F);
-    return Zone_sample{zone, float3(d, offset_shadow ? sdf_shape_distance(local - zone.shadow_offset, half_size, zone.corner_radii, continuous) : d, float(zone_active(zone.state_flags)))};
-}
 
 static inline auto zone_bounds(const overlay_zone_instance zone, constant overlay_zone_pass_uniforms& uniforms) -> float4 {
     const float halo = 0.5F * (zone.sensitivity_halo + zone.halo_width);
@@ -44,6 +35,15 @@ static inline auto zone_bounds(const overlay_zone_instance zone, constant overla
 
 static inline auto zone_morph(const overlay_zone_flags flags, constant overlay_zone_pass_uniforms& uniforms) -> float {
     return metal::select(0.0F, uniforms.morph_k, (flags & overlay_zone_flags_spanned) != 0U);
+}
+
+static inline auto zone_sample(const overlay_zone_instance zone, const float2 point, constant overlay_zone_pass_uniforms& uniforms) -> Zone_sample {
+    const float2 half_size = 0.5F * zone.bounds.zw;
+    const float2 local = point - (zone.bounds.xy + half_size);
+    const bool continuous = ((zone.state_flags | uniforms.flags) & overlay_zone_flags_continuous_corners) != 0U;
+    const float d = sdf_shape_distance(local, half_size, zone.corner_radii, continuous);
+    const bool offset_shadow = uniforms.shadow_color.a > 0.0F && metal::any(zone.shadow_offset != 0.0F);
+    return Zone_sample{zone, float3(d, offset_shadow ? sdf_shape_distance(local - zone.shadow_offset, half_size, zone.corner_radii, continuous) : d, float(zone_active(zone.state_flags)))};
 }
 
 static inline auto zone_surface(const Zone_sample sampled, const Overlay_vertex_out in, constant overlay_zone_pass_uniforms& uniforms) -> half4 {
@@ -80,7 +80,7 @@ static inline auto zone_surface(const Zone_sample sampled, const Overlay_vertex_
     return fade * blend_normal_premul(shadow_premul, blend_normal_premul(blend_normal_premul(glow_premul, fill_premul), border_premul));
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[vertex]] auto window_control_zone_quad_vertex(const uint vertex_id [[vertex_id]],
     const uint instance_id [[instance_id]],

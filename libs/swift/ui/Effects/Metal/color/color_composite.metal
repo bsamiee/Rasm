@@ -16,6 +16,15 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+static inline auto linear_hsy_style() -> Grading_style_parameters { return {.saturation_scale = 1.4F, .style = grading_style_code_linear, .encoding = {}}; }
+
+static inline auto hue_window(const float hue, const float width, const float softness, const Grading_style_parameters style) -> Hue_weight_parameters {
+    constexpr float unbounded = metal::numeric_limits<float>::infinity();
+    return {packed_float3(hue, 0.0F, 0.0F), packed_float3(width, unbounded, unbounded), packed_float3(softness, 0.0F, 0.0F), style, packed_float3(rec709_luma_weights)};
+}
+
+// --- [GRADING]
+
 template <typename Grade>
 static inline auto graded(const Site at, const Grade grade, const bool linear = false) -> half4 {
     const auto encoding = linear && transferred(at.encoding) ? (wide_gamut(at.encoding) ? metal_display_encoding_linear_display_p3 : metal_display_encoding_linear_srgb) : at.encoding;
@@ -33,15 +42,6 @@ static inline auto in_grade_space(const Site at, const shader_cdl_space space, c
         return map_straight(at.color, [&](const half3 rgb) { return step(float3(rgb)); });
     }
 }
-
-static inline auto linear_hsy_style() -> Grading_style_parameters { return {.saturation_scale = 1.4F, .style = grading_style_code_linear, .encoding = {}}; }
-
-static inline auto hue_window(const float hue, const float width, const float softness, const Grading_style_parameters style) -> Hue_weight_parameters {
-    constexpr float unbounded = metal::numeric_limits<float>::infinity();
-    return {packed_float3(hue, 0.0F, 0.0F), packed_float3(width, unbounded, unbounded), packed_float3(softness, 0.0F, 0.0F), style, packed_float3(rec709_luma_weights)};
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 struct Color_matrix {
     shader_color_matrix record;
@@ -222,18 +222,6 @@ struct Clarity {
     }
 };
 
-// --- [COMPOSITION]
-
-struct Color_blend {
-    shader_color_blend record;
-
-    auto operator()(const Site at) const -> half4 {
-        const half4 source = at.colors[0];
-        const auto dissolved = [&] { return cell_draws(at.position, record.seed).x < float(source.a) ? half4(unpremultiply(source).rgb, 1.0H) : half4(0.0H); };
-        return blend_premultiplied(at.color, record.mode == blending_mode_code_dissolve ? dissolved() : source, record.mode);
-    }
-};
-
 struct Gradient_grade {
     shader_gradient_grade record;
 
@@ -252,6 +240,18 @@ struct Gradient_grade {
                 return float4(color.rgb, color.a * record.amount);
             });
         });
+    }
+};
+
+// --- [COMPOSITING]
+
+struct Color_blend {
+    shader_color_blend record;
+
+    auto operator()(const Site at) const -> half4 {
+        const half4 source = at.colors[0];
+        const auto dissolved = [&] { return cell_draws(at.position, record.seed).x < float(source.a) ? half4(unpremultiply(source).rgb, 1.0H) : half4(0.0H); };
+        return blend_premultiplied(at.color, record.mode == blending_mode_code_dissolve ? dissolved() : source, record.mode);
     }
 };
 
@@ -337,7 +337,7 @@ struct Unchanged {
     auto operator()(const Site at) const -> half4 { return at.color; }
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 INSTANTIATE_IMAGE_EFFECT("unchanged", half4, Unchanged);
 INSTANTIATE_IMAGE_EFFECT("color_matrix", half4, Color_matrix);

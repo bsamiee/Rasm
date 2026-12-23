@@ -4,7 +4,7 @@
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Present_vertex {
     float4 position [[position]];
@@ -49,6 +49,8 @@ struct Present_crop {
 
 namespace {
 
+// --- [GEOMETRY]
+
 auto cell_depths(const metal::texture2d<float, metal::access::read> depth, const uint2 grid, const uint2 cell, const bool flip) -> float4 {
     const uint2 extent = texture_extent(depth);
     const bool narrow = metal::all(metal::mulhi(grid, extent) == 0U);
@@ -67,12 +69,22 @@ auto cell_depths(const metal::texture2d<float, metal::access::read> depth, const
     return float4(origin, across, down, opposite);
 }
 
-template <typename Decode>
-auto sample_image(const metal::texture2d<float> source, const float2 at, const bool software, const Decode decode) -> float4 {
-    constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_edge);
-    return software ? bilinear(source, at * float2(texture_extent(source)), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, float2(0.0F), decode)
-                    : decode(source.sample(linear, at, metal::level(0.0F)));
+auto present_flat(constant Present_uniforms& uniforms, const float4 destination, const uint id) -> Present_vertex {
+    const float2 corner = float2((id << 1U) & 2U, id & 2U);
+    return Present_crop(uniforms).clip_vertex(float4(metal::fma(corner, destination.zw - destination.xy, destination.xy), 0.0F, 1.0F), corner);
 }
+
+template <typename Color>
+auto clip_fragment(const float4 position, constant float4* const planes, const uint count, const Color color) -> float4 {
+    const bool clipped = fold(0U, count, 1U, false, [&](const uint index, const bool) { return metal::dot(position, planes[index]) > 0.0F; }, [](const bool held) { return !held; });
+    const auto discard = [] {
+        metal::discard_fragment();
+        return float4(0.0F);
+    };
+    return clipped ? discard() : color();
+}
+
+// --- [COLOR]
 
 auto transfer_only(const metal_pixel_encoding stored) -> metal_pixel_encoding {
     return {transferred(stored.encoding) ? metal_display_encoding_srgb : metal_display_encoding_linear_srgb, stored.alpha};
@@ -113,6 +125,29 @@ auto mapped_color(const float4 linear, constant Present_color& color, const floa
     }
 }
 
+auto pixel_conversion(constant Present_color& color) {
+    const auto transfer = transfer_only(color.source);
+    const bool straight = transfer.alpha == metal_pixel_alpha_straight && color.destination.alpha == metal_pixel_alpha_straight;
+    const bool identity =
+        color.source.encoding == color.destination.encoding && color.source.alpha == color.destination.alpha && color.destination.alpha != metal_pixel_alpha_opaque && color.destination_peak <= 0.0F;
+    return [parameters = &color, transfer, straight, identity](const float4 stored) {
+        const auto convert = [&] {
+            const float4 linear = straight ? float4(display_decoded(stored.rgb, transfer.encoding), stored.a) : display_decoded(stored, transfer);
+            return mapped_color(linear, *parameters, 1.0F, straight);
+        };
+        return identity ? stored : convert();
+    };
+}
+
+// --- [TEXTURE_ACCESS]
+
+template <typename Decode>
+auto sample_image(const metal::texture2d<float> source, const float2 at, const bool software, const Decode decode) -> float4 {
+    constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_edge);
+    return software ? bilinear(source, at * float2(texture_extent(source)), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, float2(0.0F), decode)
+                    : decode(source.sample(linear, at, metal::level(0.0F)));
+}
+
 auto sample_image(const metal::texture2d<float> source, const float2 at, constant Present_uniforms& uniforms) -> float4 {
     return uniforms.opacity > 0.0F ? sample_image(source, at, uniforms.software_linear != 0U, [](const float4 pixel) { return pixel; }) * uniforms.opacity : float4(0.0F);
 }
@@ -133,48 +168,13 @@ void transfer_pixel(const Target output, const Source source, const uint2 positi
     each(0U, uint(covered), 1U, [&](const uint) { output.write(map(source.read(position, slice...)), position, slice...); });
 }
 
-auto pixel_conversion(constant Present_color& color) {
-    const auto transfer = transfer_only(color.source);
-    const bool straight = transfer.alpha == metal_pixel_alpha_straight && color.destination.alpha == metal_pixel_alpha_straight;
-    const bool identity =
-        color.source.encoding == color.destination.encoding && color.source.alpha == color.destination.alpha && color.destination.alpha != metal_pixel_alpha_opaque && color.destination_peak <= 0.0F;
-    return [parameters = &color, transfer, straight, identity](const float4 stored) {
-        const auto convert = [&] {
-            const float4 linear = straight ? float4(display_decoded(stored.rgb, transfer.encoding), stored.a) : display_decoded(stored, transfer);
-            return mapped_color(linear, *parameters, 1.0F, straight);
-        };
-        return identity ? stored : convert();
-    };
 }
 
-}
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[stitchable]] auto world_position(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    const auto placed = [&] {
-        const auto parameters = parameters_of<World_position_parameters>(step);
-        const float3 point = world_point(parameters.camera, shading::sample_position(position), color.r);
-        const float3 world = (transform(parameters.axes) * float4(point, 1.0F)).xyz;
-        return present(world) ? float4(world, 1.0F) : float4(0.0F);
-    };
-    return surface_depth(color.r) ? placed() : float4(0.0F);
-}
+// --- [PRESENTATION]
 
-[[stitchable]] auto reciprocal(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(float3(1.0F / color.r), 1.0F); }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-namespace {
-
-auto present_flat(constant Present_uniforms& uniforms, const float4 destination, const uint id) -> Present_vertex {
-    const float2 corner = float2((id << 1U) & 2U, id & 2U);
-    return Present_crop(uniforms).clip_vertex(float4(metal::fma(corner, destination.zw - destination.xy, destination.xy), 0.0F, 1.0F), corner);
-}
-
-}
-
-[[vertex]] Present_vertex present_vertex(constant Present_uniforms& uniforms [[buffer(0)]], const uint id [[vertex_id]]) {
-    return present_flat(uniforms, float4(-1.0F, 1.0F, 1.0F, -1.0F), id);
-}
+[[vertex]] Present_vertex present_vertex(constant Present_uniforms& uniforms [[buffer(0)]], const uint id [[vertex_id]]) { return present_flat(uniforms, float4(-1.0F, 1.0F, 1.0F, -1.0F), id); }
 
 [[vertex]] Present_vertex present_placed_vertex(constant Present_uniforms& uniforms [[buffer(0)]], constant float4& destination [[buffer(1)]], const uint id [[vertex_id]]) {
     return present_flat(uniforms, destination, id);
@@ -238,25 +238,12 @@ auto present_flat(constant Present_uniforms& uniforms, const float4 destination,
     return sample_image(source, in.at, uniforms.presentation, color);
 }
 
-namespace {
-
-void clip_fragment(const float4 position, constant float4* planes, const uint count) {
-    for (uint index = 0U; index < count; ++index) {
-        if (metal::dot(position, planes[index]) > 0.0F) {
-            metal::discard_fragment();
-        }
-    }
-}
-
-}
-
 [[fragment]] float4 present_projected_clipped_fragment(const Present_clipped_sample in [[stage_in]],
     const metal::texture2d<float> source [[texture(0)]],
     constant Present_projected_uniforms& uniforms [[buffer(0)]],
     constant float4* planes [[buffer(2)]],
     constant uint& count [[buffer(3)]]) {
-    clip_fragment(in.clip_position, planes, count);
-    return sample_image(source, in.at, uniforms.presentation);
+    return clip_fragment(in.clip_position, planes, count, [&] { return sample_image(source, in.at, uniforms.presentation); });
 }
 
 [[fragment]] float4 present_projected_clipped_color_fragment(const Present_clipped_sample in [[stage_in]],
@@ -265,9 +252,10 @@ void clip_fragment(const float4 position, constant float4* planes, const uint co
     constant Present_color& color [[buffer(1)]],
     constant float4* planes [[buffer(2)]],
     constant uint& count [[buffer(3)]]) {
-    clip_fragment(in.clip_position, planes, count);
-    return sample_image(source, in.at, uniforms.presentation, color);
+    return clip_fragment(in.clip_position, planes, count, [&] { return sample_image(source, in.at, uniforms.presentation, color); });
 }
+
+// --- [PIXEL_TRANSFER]
 
 [[kernel]] void present_copy(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]]) {
     transfer_pixel(output, source, grid_position(), [](const float4 pixel) { return pixel; });
@@ -292,6 +280,20 @@ void clip_fragment(const float4 position, constant float4* planes, const uint co
     const uint3 position = grid_position(local);
     transfer_pixel(output, source, position.xy, pixel_conversion(color), position.z);
 }
+
+// --- [GEOMETRY_BUFFERS]
+
+[[stitchable]] auto world_position(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
+    const auto placed = [&] {
+        const auto parameters = parameters_of<World_position_parameters>(step);
+        const float3 point = world_point(parameters.camera, shading::sample_position(position), color.r);
+        const float3 world = (transform(parameters.axes) * float4(point, 1.0F)).xyz;
+        return present(world) ? float4(world, 1.0F) : float4(0.0F);
+    };
+    return surface_depth(color.r) ? placed() : float4(0.0F);
+}
+
+[[stitchable]] auto reciprocal(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(float3(1.0F / color.r), 1.0F); }
 
 [[kernel]] void depth_meters(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> distances [[texture(1)]], constant Depth_meters& parameters [[buffer(0)]]) {

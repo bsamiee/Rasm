@@ -8,7 +8,7 @@
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint bolt_threads = 256U;
 constexpr constant uint bolt_trunk_nodes = (1U << bolt_limit_levels) + 1U;
@@ -19,11 +19,15 @@ constexpr constant uint bolt_max_forks = (1U << bolt_limit_levels) - 1U;
 constexpr constant uint bolt_max_nodes = bolt_trunk_nodes + bolt_max_forks * bolt_fork_nodes;
 constexpr constant uint bolt_max_chains = bolt_trunk_chains + bolt_max_forks;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Bolt_chain {
     float4 bounds;
     float radius;
     bool active;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto box_distance_squared(const float2 point, const float4 box) -> float {
     const float2 delta = metal::max(metal::max(box.xy - point, point - box.zw), 0.0F);
@@ -32,7 +36,7 @@ static inline auto box_distance_squared(const float2 point, const float4 box) ->
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void bolt_path(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Bolt_path& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();

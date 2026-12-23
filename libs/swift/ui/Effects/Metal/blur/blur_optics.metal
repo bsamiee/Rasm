@@ -13,19 +13,7 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [LAYERS]
-
 static inline auto linear_taps(const Layer_site at, const shader_blur_edge edge) { return blur_taps(at.clamped_linear(), Blur_domain{at.site.bounds, float2(at.site.pixel), edge}); }
-
-static inline auto dithered_sdr(const Layer_site at, const half4 color) -> half4 {
-    const bool sdr = transferred(at.site.encoding) && metal::all(color.rgb >= 0.0H) && metal::all(color.rgb <= color.a);
-    return sdr ? dithered(color, at.site.position) : color;
-}
-
-static inline auto spiralled(const Layer_site at, const float radius, const float taps, const shader_blur_edge edge) -> half4 {
-    const auto filtered = [&] { return at.site.shown(blur_spiral(linear_taps(at, edge), Blur_footprint{at.site.position, radius, taps, 0.5F}, at.site.pixel)); };
-    return radius >= 0.25F ? filtered() : at.center();
-}
 
 // --- [BLURS]
 
@@ -63,6 +51,11 @@ struct Kawase_blur {
     }
 };
 
+static inline auto spiralled(const Layer_site at, const float radius, const float taps, const shader_blur_edge edge) -> half4 {
+    const auto filtered = [&] { return at.site.shown(blur_spiral(linear_taps(at, edge), Blur_footprint{at.site.position, radius, taps, 0.5F}, at.site.pixel)); };
+    return radius >= 0.25F ? filtered() : at.center();
+}
+
 struct Field_blur {
     shader_field_blur record;
 
@@ -70,6 +63,11 @@ struct Field_blur {
         return spiralled(at, metal::abs(varied(record.radius, at.place(), [&] { return at.center(); })), record.taps, record.edge);
     }
 };
+
+static inline auto dithered_sdr(const Layer_site at, const half4 color) -> half4 {
+    const bool sdr = transferred(at.site.encoding) && metal::all(color.rgb >= 0.0H) && metal::all(color.rgb <= color.a);
+    return sdr ? dithered(color, at.site.position) : color;
+}
 
 struct Backdrop_blur {
     shader_backdrop_blur record;
@@ -99,8 +97,6 @@ struct Spectral_blur {
         return metal::length_squared(record.axis) >= 0.01F ? at.site.shown(blur_spectral(linear_taps(at, record.edge), at.site.position, record.axis, at.site.pixel, record.taps)) : at.center();
     }
 };
-
-// --- [OPTICS]
 
 struct Bokeh_blur {
     shader_bokeh_blur record;
@@ -145,6 +141,8 @@ struct Motion_blur {
         return metal::length_squared(travel) >= 0.0625F ? exposed() : at.center();
     }
 };
+
+// --- [FILTERS]
 
 struct Kuwahara {
     shader_kuwahara record;
@@ -212,6 +210,8 @@ struct Bilateral {
     }
 };
 
+// --- [OPTICS]
+
 struct Diffraction {
     shader_diffraction record;
 
@@ -248,7 +248,7 @@ struct Chromatic_fringe {
     }
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 INSTANTIATE_EFFECT("gaussian_blur", SwiftUI::Layer, Gaussian_blur);
 INSTANTIATE_EFFECT("kawase_blur", SwiftUI::Layer, Kawase_blur);

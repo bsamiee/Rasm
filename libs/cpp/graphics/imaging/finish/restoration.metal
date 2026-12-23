@@ -3,12 +3,12 @@
 #include "graphics/imaging/grid.h"
 #include "graphics/shading/sampling.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr metal::sampler restoration_pixel(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
 constexpr metal::sampler restoration_uv(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void deband(const metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal::texture2d<float> source [[texture(1)]], const constant Deband& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();

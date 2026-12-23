@@ -4,7 +4,12 @@
 #include "graphics/shading/hash.h"
 #include "graphics/vector/vector.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+constant uint vector_coverage_samples_per_axis [[function_constant(vector_coverage_samples_per_axis_index)]];
+constant float vector_coverage_error_pixels [[function_constant(vector_coverage_error_pixels_index)]];
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Vector_quad_vertex_out {
     float4 position [[position]];
@@ -87,12 +92,11 @@ struct Winding_interval {
 
 }
 
-constant uint vector_coverage_samples_per_axis [[function_constant(vector_coverage_samples_per_axis_index)]];
-constant float vector_coverage_error_pixels [[function_constant(vector_coverage_error_pixels_index)]];
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
+
+// --- [HALF_PLANES]
 
 auto full_plane(const bool inside) -> Coverage_plane { return {float2(0.0F), inside ? 1.0F : -1.0F}; }
 
@@ -170,6 +174,8 @@ template <typename Sample>
         },
         [](const Clip_coverage held) { return held.opacity > 0.0F && (held.open() || held.subdivide); });
 }
+
+// --- [AREAS]
 
 auto pixel_areas(const float2 direction, const float3 limits) -> float3 {
     const float2 sides = metal::abs(direction);
@@ -436,6 +442,8 @@ template <typename Clip>
     return (mask.opacity * extent) * float3(body, radius > 0.0F ? exact ? capsule() : strip() : float2(0.0F));
 }
 
+// --- [PIXELS]
+
 template <typename Sample>
 [[gnu::always_inline]] auto integrate_pixel(const Pixel_footprint pixel, const Sample sample) -> float3 {
     constexpr uint bits = metal::numeric_limits<uint>::digits;
@@ -537,7 +545,7 @@ template <bool TestBounds>
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[vertex]] auto vector_quad_vertex(
     const uint vertex_id [[vertex_id]], const uint instance_id [[instance_id]], constant vector_tile_uniforms& uniforms [[buffer(0)]], const device vector_primitive* const primitives [[buffer(1)]])

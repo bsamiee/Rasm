@@ -4,7 +4,7 @@
 #include "graphics/shading/fields.h"
 #include "graphics/shading/sampling.h"
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void field_jump_flood_seed(metal::texture2d<short, metal::access::write> labels [[texture(0)]],
     metal::texture2d<float, metal::access::read> mask [[texture(1)]],

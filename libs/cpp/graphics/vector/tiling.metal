@@ -4,7 +4,7 @@
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Tile_strip_overlap {
     uint preceding;
@@ -132,7 +132,7 @@ template <>
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void vector_tile_bins(constant vector_tile_uniforms& uniforms [[buffer(0)]],
     const device vector_tile_range* const ranges [[buffer(1)]],

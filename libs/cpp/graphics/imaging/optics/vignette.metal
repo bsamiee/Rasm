@@ -18,6 +18,8 @@ inline auto pulled(const float4 color, const device uchar* const step, const Cov
 
 }
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [[stitchable]] auto pull_illumination(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
     return pulled<Pull_illumination_parameters>(color, step, [&](const auto& parameters) {
         const float3 sight = direction(parameters.lens, window_of(parameters.lens), float2(position) + 0.5F);

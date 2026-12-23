@@ -31,7 +31,7 @@ inline auto marked(const metal::texture2d<float, metal::access::read> depth, con
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 template <typename ID>
 [[kernel]] void outlines_identity(metal::texture2d<float, metal::access::write> output [[texture(0)]],

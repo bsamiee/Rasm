@@ -9,21 +9,9 @@
 #include "graphics/shading/sampling.h"
 #include "graphics/shading/varying.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 namespace {
 
-// --- [MAPS]
-
-inline auto periodic_axes(const Map_parameters map) -> bool2 { return bool2(map.across == metal_wrap_mode_code_periodic, map.down == metal_wrap_mode_code_periodic); }
-
-inline auto source_cycles(const Map_parameters map) -> bool2 {
-    return periodic_axes(map) && bool2(map.kind == coordinate_map_code_polar || map.kind == coordinate_map_code_reprojection || map.kind == coordinate_map_code_st_map);
-}
-
-inline auto source_delta(const float2 delta, const float2 period, const bool2 periodic) -> float2 {
-    return metal::any(periodic) ? metal::select(delta, delta - period * metal::rint(delta / period), periodic) : delta;
-}
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Binary_scale {
     uint significand;
@@ -36,8 +24,24 @@ struct Binary_scale {
     }
 };
 
-inline auto kaleidoscope_coordinate(
-    const float ray, const float center, const Binary_scale zoom, const metal_wrap_mode_code wrap, const float size, const float padding) -> float {
+struct Mapped {
+    float3 point;
+    const device uchar* record;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto periodic_axes(const Map_parameters map) -> bool2 { return bool2(map.across == metal_wrap_mode_code_periodic, map.down == metal_wrap_mode_code_periodic); }
+
+inline auto source_cycles(const Map_parameters map) -> bool2 {
+    return periodic_axes(map) && bool2(map.kind == coordinate_map_code_polar || map.kind == coordinate_map_code_reprojection || map.kind == coordinate_map_code_st_map);
+}
+
+inline auto source_delta(const float2 delta, const float2 period, const bool2 periodic) -> float2 {
+    return metal::any(periodic) ? metal::select(delta, delta - period * metal::rint(delta / period), periodic) : delta;
+}
+
+inline auto kaleidoscope_coordinate(const float ray, const float center, const Binary_scale zoom, const metal_wrap_mode_code wrap, const float size, const float padding) -> float {
 #pragma METAL fp math_mode(safe)
     const Binary_scale radial = Binary_scale::of(as_type<uint>(ray));
     const int power = radial.exponent - zoom.exponent;
@@ -48,26 +52,19 @@ inline auto kaleidoscope_coordinate(
         const ulong cycle = divisor * ulong(period);
         const uint shift = uint(metal::max(0, power));
         const uint stride = uint(sizeof(ulong) * CHAR_BIT - 1) - uint(metal::precise::ilogb(float(cycle)));
-        const auto append = [&](const uint bit, const ulong held) {
-            return (held << metal::min(stride, shift - bit)) % cycle;
-        };
+        const auto append = [&](const uint bit, const ulong held) { return (held << metal::min(stride, shift - bit)) % cycle; };
         const ulong remainder = fold(0U, shift, stride, ulong(radial.significand) % cycle, append, [](const ulong held) { return held != 0UL; });
         return coordinate_remainder(center, period) + metal::copysign(float(remainder) / float(divisor), ray);
     };
     constexpr float pixel_precision = float(1U << (FLT_MANT_DIG - 2));
     const float point = center + metal::copysign(distance, ray);
-    return !metal::isfinite(ray)         ? ray
-           : period == 0.0F              ? metal::clamp(point, -padding, size + padding)
-           : distance >= pixel_precision ? phase()
-                                          : point;
+    return !metal::isfinite(ray) ? ray : period == 0.0F ? metal::clamp(point, -padding, size + padding) : distance >= pixel_precision ? phase() : point;
 }
 
-inline auto traced(
-    const device uchar* const record, const Map_parameters map, const float3 at, const float2 output, const float2 source, const float2 still, const float share) -> float3 {
+inline auto traced(const device uchar* const record, const Map_parameters map, const float3 at, const float2 output, const float2 source, const float2 still, const float share) -> float3 {
     constexpr auto edge = metal_wrap_mode_code_clamp;
-    const auto plane_sample = [&](const metal_table_texture plane, const float2 point) __attribute__((noinline)) {
-        return sampled(plane, point * float2(texture_extent(plane)) / output, map.sampling, map.reach, edge, edge);
-    };
+    const auto plane_sample = [&](const metal_table_texture plane, const float2 point)
+                                  __attribute__((noinline)) { return sampled(plane, point * float2(texture_extent(plane)) / output, map.sampling, map.reach, edge, edge); };
     switch (map.kind) {
     case coordinate_map_code_st_map: {
         const metal_table_texture coordinates = parameters_of<St_map_map_parameters>(record).coordinates;
@@ -132,8 +129,7 @@ inline auto traced(
                     const float2 ray = share * kaleidoscope_ray(at.xy - center, mirrors);
                     const float2 root = metal::mix(still, center, share);
                     const float padding = float(metal::max(0, map.reach)) + 1.0F;
-                    return float2(kaleidoscope_coordinate(ray.x, root.x, zoom, map.across, source.x, padding),
-                        kaleidoscope_coordinate(ray.y, root.y, zoom, map.down, source.y, padding));
+                    return float2(kaleidoscope_coordinate(ray.x, root.x, zoom, map.across, source.x, padding), kaleidoscope_coordinate(ray.y, root.y, zoom, map.down, source.y, padding));
                 };
                 return mirrors.count > 0 && bits > 0U && bits < as_type<uint>(float(INFINITY)) ? mirrored() : metal::mix(still, at.xy, share);
             }
@@ -152,11 +148,6 @@ inline auto traced(
     }
     }
 }
-
-struct Mapped {
-    float3 point;
-    const device uchar* record;
-};
 
 inline auto bounded_point(const float3 point, const float2 size, const Map_parameters map) -> float3 {
     const float2 across = bounded(map.across, map.sampling, point.x, size.x);
@@ -178,9 +169,7 @@ inline auto bounded_point(const float3 point, const float2 size, const Map_param
         const auto next = next_record(record);
         const bool last = next >= end;
         const float2 size = last ? source : output;
-        const float3 at = share == 0.0F               ? still
-                          : held.mapped.point.z > 0.0F ? traced(record, map, held.mapped.point, output, size, still.xy, last ? share : 1.0F)
-                                                        : held.mapped.point;
+        const float3 at = share == 0.0F ? still : held.mapped.point.z > 0.0F ? traced(record, map, held.mapped.point, output, size, still.xy, last ? share : 1.0F) : held.mapped.point;
         const float3 valid = present(at) ? at : float3(still.xy, 0.0F);
         const bool kaleidoscope = map.kind == coordinate_map_code_displacement && parameters_of<Displacement_map_parameters>(record).field == displacement_code_kaleidoscope;
         const auto partial = [&] {
@@ -206,7 +195,7 @@ inline auto bounded_point(const float3 point, const float2 size, const Map_param
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void warped(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> input [[texture(1)]],

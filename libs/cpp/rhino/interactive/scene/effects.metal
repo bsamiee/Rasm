@@ -8,12 +8,7 @@
 #include "graphics/vector/vector.h"
 #include "rhino/interactive/scene/effects.hpp"
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Sample {
-    float4 position [[position]];
-    float2 plane [[user(locn0)]];
-};
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Stroke_fragment {
     float4 position [[position]];
@@ -30,6 +25,11 @@ struct Stroke_fragment {
 struct Dust {
     float4 position [[position]];
     float size [[point_size]];
+};
+
+struct Sample {
+    float4 position [[position]];
+    float2 plane [[user(locn0)]];
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -102,12 +102,9 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
     return index > 0U && index < count ? interpolated() : float4(upper.color);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[vertex]] auto project(const uint index [[vertex_id]], constant Surface_vertex* const corners [[buffer(0)]]) -> Sample {
-    const Surface_vertex corner = corners[index];
-    return Sample{float4(corner.clip), float2(corner.plane)};
-}
+// --- [STROKES]
 
 [[vertex]] auto stroke(const uint corner [[vertex_id]], const uint segment [[instance_id]], constant Stroke_point* const points [[buffer(0)]], constant Stroke_uniforms& uniforms [[buffer(1)]])
     -> Stroke_fragment {
@@ -161,6 +158,8 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
     return blend_normal_premul(uniforms.halo * coverage.y, coverage.x > 0.0F ? shaded() : float4(0.0F));
 }
 
+// --- [BURSTS]
+
 [[vertex]] auto scatter(const uint index [[vertex_id]], constant Burst_uniforms& uniforms [[buffer(0)]]) -> Dust {
     const float2 draw = unit_draws(pcg(uint3(index, uniforms.seed, 0U))).xy;
     const float speed = metal::sqrt(draw.y);
@@ -171,6 +170,13 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
 
 [[fragment]] auto dust(const float2 point [[point_coord]], constant float4& color [[buffer(0)]]) -> float4 {
     return color * (1.0F - metal::smoothstep(0.15F, 0.5F, metal::distance(point, float2(0.5F))));
+}
+
+// --- [SURFACES]
+
+[[vertex]] auto project(const uint index [[vertex_id]], constant Surface_vertex* const corners [[buffer(0)]]) -> Sample {
+    const Surface_vertex corner = corners[index];
+    return Sample{float4(corner.clip), float2(corner.plane)};
 }
 
 [[fragment]] auto magnified(const Sample sample [[stage_in]],

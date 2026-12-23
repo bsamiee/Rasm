@@ -9,7 +9,7 @@
 #include "materials/atmosphere_transport.h"
 #include "materials/surface_words.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant float ocean_gravity = 9.80665F;
 
@@ -17,17 +17,10 @@ constexpr constant float ocean_gravity = 9.80665F;
 
 static constexpr auto ocean_gain(const uint size) -> float { return float(size) / float(shader_ocean_fft_radix); }
 
-template <typename Value, uint... Band>
-static inline auto ocean_sum(const Value value, metal::integer_sequence<uint, Band...>) -> decltype(value(0U)) {
-    return (... + value(Band));
-}
-
 static inline auto ocean_wave(const uint2 index, const uint resolution, const float size) -> float2 {
     const int2 frequency = int2(index) - metal::select(int2(0), int2(int(resolution)), index >= resolution / 2U);
     return float2(frequency) * (2.0F * M_PI_F / size);
 }
-
-static inline auto ocean_dispersion(const float wave, const float depth) -> float { return metal::fast::sqrt(ocean_gravity * wave * metal::precise::tanh(wave * depth)); }
 
 static inline auto ocean_band(const uint cascade, const float wave, const float3 sizes, const uint resolution) -> float {
     const float nyquist = M_PI_F * float(resolution);
@@ -57,13 +50,20 @@ static inline auto ocean_spectral_density(const float2 wave, const float k, cons
     return spectrum * direction * domega * tanh_kh / k;
 }
 
+static inline auto ocean_dispersion(const float wave, const float depth) -> float { return metal::fast::sqrt(ocean_gravity * wave * metal::precise::tanh(wave * depth)); }
+
 static inline auto ocean_phase(const float omega, const float2 seconds) -> float2 {
     const float frequency = omega * (0.5F * M_1_PI_F);
     const float phase = 2.0F * (period_product(frequency, seconds.x) + period_product(frequency, seconds.y));
     return float2(metal::fast::cospi(phase), metal::fast::sinpi(phase));
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+template <typename Value, uint... Band>
+static inline auto ocean_sum(const Value value, metal::integer_sequence<uint, Band...>) -> decltype(value(0U)) {
+    return (... + value(Band));
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void seed_ocean_spectrum(
     metal::texture2d_array<float, metal::access::write> output [[texture(0)]], constant shader_ocean_spectrum& sea [[buffer(0)]], const uint3 pixel [[thread_position_in_grid]]) {

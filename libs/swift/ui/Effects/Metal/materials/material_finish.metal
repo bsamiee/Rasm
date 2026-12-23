@@ -5,16 +5,16 @@
 #include "graphics/shading/sampling.h"
 #include "materials/finish_lighting.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Placement : uint { planar, projected, layered };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constant uint material_channels [[function_constant(0)]];
 constexpr constant uint tile_threads = 256U;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Placement : uint { planar, projected, layered };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Pattern>
 struct Material_view {
@@ -42,9 +42,7 @@ struct Material_view {
     }
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-// --- [PATTERNS]
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 template <typename Pattern, Placement Mode>
 [[kernel]] [[max_total_threads_per_threadgroup(tile_threads)]] void material(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -138,8 +136,6 @@ template <typename Pattern, Placement Mode>
     INSTANTIATE_KERNEL("layered_" name, material, pattern, Placement::layered)
 
 INSTANTIATE_PATTERNS(INSTANTIATE_MATERIAL);
-
-// --- [MAPS]
 
 [[kernel]] void relief_map(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> base [[texture(1)]],

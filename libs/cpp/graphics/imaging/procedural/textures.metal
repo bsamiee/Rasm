@@ -8,7 +8,7 @@
 #include "graphics/shading/noise.h"
 #include "graphics/shading/sampling.h"
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void noise_layer(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> colors [[texture(1)]], constant Noise_layer& parameters [[buffer(0)]]) {

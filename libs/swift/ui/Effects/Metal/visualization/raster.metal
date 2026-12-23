@@ -57,7 +57,7 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
     return metal::mix(metal::mix(at(int2(0, 0)), at(int2(1, 0)), f.x), metal::mix(at(int2(0, 1)), at(int2(1, 1)), f.x), f.y);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] auto image_compare(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float> first [[texture(1)]],

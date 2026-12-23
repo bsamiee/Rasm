@@ -10,7 +10,7 @@
 #include "graphics/shading/perceptual.h"
 #include "materials/surface_words.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Backdrop_site {
     float2 position;
@@ -56,8 +56,6 @@ static inline auto triangle_cell(const float2 point) -> Polygon_cell {
 static inline auto tiled_cell(const float2 point, const uint sides) -> Polygon_cell {
     return sides == 6U ? hex_cell(point) : sides == 3U ? triangle_cell(point) : Polygon_cell{(metal::fract(point) - 0.5F) * M_SQRT2_F, metal::floor(point), 0.25F * M_PI_F};
 }
-
-// --- [PATTERNS]
 
 struct Color_field {
     shader_color_field record;
@@ -301,8 +299,6 @@ struct Ridges {
     }
 };
 
-// --- [SURFACES]
-
 template <typename Pattern>
 struct Backdrop {
     Pattern pattern;
@@ -310,12 +306,12 @@ struct Backdrop {
     auto operator()(const Site at) const -> half4 { return at.shown(premultiply(pattern(Backdrop_site{at.position - at.bounds.xy, at.extent(), at.pixel, at.payload}))) * at.color.a; }
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 template <typename Pattern>
 static inline auto generated_site(const metal::texture2d<half, metal::access::write> output, const uint2 pixel, const float width, const device void* const record) -> Backdrop_site {
     return {(float2(pixel) + 0.5F) * width, float2(output.get_width(), output.get_height()) * width, width, step_after<Pattern>(record)};
 }
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 template <typename Pattern>
 [[kernel]] void generated(const metal::texture2d<half, metal::access::write> output [[texture(0)]],
@@ -326,6 +322,16 @@ template <typename Pattern>
     output.write(half4(display_encoded_premultiplied(premultiply(painted(generated_site<Pattern>(output, pixel, frame.pixel, &pattern))), frame.encoding)), pixel);
 }
 
+INSTANTIATE_KERNEL("generated_color_field", generated, Color_field);
+INSTANTIATE_KERNEL("generated_girih", generated, Girih);
+INSTANTIATE_KERNEL("generated_studio", generated, Studio);
+INSTANTIATE_KERNEL("generated_aurora", generated, Aurora);
+INSTANTIATE_KERNEL("generated_silk", generated, Silk);
+INSTANTIATE_KERNEL("generated_light_threads", generated, Threads);
+INSTANTIATE_KERNEL("generated_hex_pulse", generated, Hex_pulse);
+INSTANTIATE_KERNEL("generated_truchet", generated, Truchet);
+INSTANTIATE_KERNEL("generated_layered_ridges", generated, Ridges);
+
 [[kernel]] void girih_relief(const metal::texture2d<half, metal::access::write> output [[texture(0)]],
     constant shader_effect_frame& frame [[buffer(0)]],
     const device Girih& pattern [[buffer(1)]],
@@ -334,8 +340,6 @@ template <typename Pattern>
     const float2 strap = girih.straps(generated_site<Girih>(output, pixel, frame.pixel, &pattern));
     output.write(half4(half(metal::max(strap.x, strap.y) * girih.record.relief), 0.0H, 0.0H, 1.0H), pixel);
 }
-
-// --- [VIEWS]
 
 INSTANTIATE_IMAGE_EFFECT("color_field", half4, Backdrop<Color_field>);
 INSTANTIATE_IMAGE_EFFECT("girih", half4, Backdrop<Girih>);
@@ -346,15 +350,3 @@ INSTANTIATE_IMAGE_EFFECT("light_threads", half4, Backdrop<Threads>);
 INSTANTIATE_IMAGE_EFFECT("hex_pulse", half4, Backdrop<Hex_pulse>);
 INSTANTIATE_IMAGE_EFFECT("truchet", half4, Backdrop<Truchet>);
 INSTANTIATE_IMAGE_EFFECT("layered_ridges", half4, Backdrop<Ridges>);
-
-// --- [GENERATORS]
-
-INSTANTIATE_KERNEL("generated_color_field", generated, Color_field);
-INSTANTIATE_KERNEL("generated_girih", generated, Girih);
-INSTANTIATE_KERNEL("generated_studio", generated, Studio);
-INSTANTIATE_KERNEL("generated_aurora", generated, Aurora);
-INSTANTIATE_KERNEL("generated_silk", generated, Silk);
-INSTANTIATE_KERNEL("generated_light_threads", generated, Threads);
-INSTANTIATE_KERNEL("generated_hex_pulse", generated, Hex_pulse);
-INSTANTIATE_KERNEL("generated_truchet", generated, Truchet);
-INSTANTIATE_KERNEL("generated_layered_ridges", generated, Ridges);

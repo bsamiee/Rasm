@@ -17,7 +17,7 @@ static inline auto radial_menu_morph(const overlay_radial_menu_uniforms uniforms
 
 static inline auto radial_menu_has_hole(const overlay_radial_menu_uniforms uniforms) -> bool { return uniforms.inner_radius > 0.0F && (uniforms.flags & overlay_radial_menu_flags_fill_ring) == 0U; }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[vertex]] auto window_control_radial_menu_vertex(const uint vertex_id [[vertex_id]], constant overlay_radial_menu_uniforms& uniforms [[buffer(0)]]) -> Overlay_vertex_out {
     const bool draws_center = (uniforms.flags & overlay_radial_menu_flags_center_selected) != 0U || uniforms.deadzone_radius > 0.0F;

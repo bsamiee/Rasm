@@ -4,13 +4,13 @@
 #include "graphics/effects/finishing.h"
 #include "graphics/effects/finishing_operations.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr metal::sampler finishing_uv(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Relief_map : uint { none, height, normal };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr metal::sampler finishing_uv(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -88,7 +88,7 @@ struct Line_engraving {
     }
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 template <bool Luminance>
 [[kernel]] void encode_gain(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -101,8 +101,6 @@ template <bool Luminance>
 
 INSTANTIATE_KERNEL("encode_gain_rgb", encode_gain, false);
 INSTANTIATE_KERNEL("encode_gain_luminance", encode_gain, true);
-
-// --- [VIEWS]
 
 INSTANTIATE_IMAGE_EFFECT("gain_map_rgb", half4, Gain_applied<>);
 INSTANTIATE_IMAGE_EFFECT("gain_map_luminance", half4, Gain_applied<true>);

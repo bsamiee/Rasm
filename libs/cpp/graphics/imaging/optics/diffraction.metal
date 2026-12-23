@@ -5,15 +5,17 @@
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/sampling.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Frequency {
     int bin;
     float fraction;
     float power;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto frequency(const int grid, const float scale, const int offset) -> Frequency {
 #pragma METAL fp math_mode(safe)
@@ -46,7 +48,7 @@ inline auto diffracted(const metal::texture2d<float, metal::access::read> spectr
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void diffraction_iris(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Diffraction_iris_parameters& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();

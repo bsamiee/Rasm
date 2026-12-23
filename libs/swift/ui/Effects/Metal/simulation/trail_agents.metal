@@ -3,11 +3,11 @@
 #include "coverage.h"
 #include "graphics/shading/fields.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant float deposit_units = 0x1p12F;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void trail_agents_seed(device float4* const agents [[buffer(0)]],
     constant uint& seed [[buffer(1)]],

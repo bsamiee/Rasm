@@ -12,6 +12,8 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [RESAMPLING]
+
 template <metal_wrap_mode_code Across, metal_wrap_mode_code Down>
 [[gnu::always_inline]] inline auto reframed(const Layer_site at, const float2 target, const float share, const float feather = 0.0F) -> half4 {
     const float2 extent = at.site.extent();
@@ -55,7 +57,7 @@ template <typename Field, metal_wrap_mode_code Across, metal_wrap_mode_code Down
     return joined(at, warp.moved(at, share), mode, 1.0F);
 }
 
-// --- [WARP_FIELDS]
+// --- [FIELDS]
 
 struct Heat_haze {
     shader_heat_haze record;
@@ -82,6 +84,15 @@ struct Lens_warp {
     }
 };
 
+struct Planar {
+    metal_packed_float4x4 homography;
+
+    auto operator()(const Site at) const -> float2 {
+        const float3 point = planar_point(transform(homography), at.uv());
+        return at.bounds.xy + at.extent() * (point.z > 0.0F ? point.xy : at.uv());
+    }
+};
+
 struct Panorama {
     shader_panorama record;
 
@@ -90,15 +101,6 @@ struct Panorama {
         const float2 into = extent_of(record.input);
         const float2 point = reprojected(record.output, window_of(record.output), record.input, window_of(record.input), record.turn, at.uv() * from);
         return at.bounds.xy + at.extent() * point / into;
-    }
-};
-
-struct Planar {
-    metal_packed_float4x4 homography;
-
-    auto operator()(const Site at) const -> float2 {
-        const float3 point = planar_point(transform(homography), at.uv());
-        return at.bounds.xy + at.extent() * (point.z > 0.0F ? point.xy : at.uv());
     }
 };
 
@@ -169,7 +171,7 @@ struct Displacement {
     }
 };
 
-// --- [FINISHES]
+// --- [SHADING]
 
 struct Ripple {
     uint count;
@@ -214,7 +216,7 @@ struct Emboss {
     }
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 INSTANTIATE_IMAGE_EFFECT("heat_haze", SwiftUI::Layer, Mapped<Heat_haze, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp>);
 INSTANTIATE_IMAGE_EFFECT("lens_warp", SwiftUI::Layer, Mapped<Lens_warp>);

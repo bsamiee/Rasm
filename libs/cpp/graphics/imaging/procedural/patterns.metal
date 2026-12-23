@@ -9,11 +9,9 @@
 #include "graphics/shading/noise.h"
 #include "graphics/shading/sampling.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 namespace {
 
-// --- [SUMS]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Ramp_integral {
     metal_table_texture bins;
@@ -79,7 +77,7 @@ struct Ramp_integral {
     }
 };
 
-// --- [GRADIENTS]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto gradient_parameter(const Gradient_kind_code kind, const float2 point, const float2 extent) -> float3 {
     const auto radial = [&] {
@@ -128,7 +126,7 @@ inline auto ramp_average(const Ramp_integral ramp, constant Stripe_layer& parame
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void ramp_bins(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> colors [[texture(1)]], constant Ramp_bins& parameters [[buffer(0)]]) {

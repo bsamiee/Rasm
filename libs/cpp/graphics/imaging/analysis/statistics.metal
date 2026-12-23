@@ -24,14 +24,6 @@ auto sampled(const metal::texture2d<float, metal::access::read> source, const Sa
     return color.a > 0.0F && present(color) ? color : float4(0.0F);
 }
 
-// --- [SCOPES]
-
-auto cell(const float2 place, const int2 plot, const bool covered) -> float4 {
-    const bool inside_plot = covered && metal::all(place >= 0.0F && place <= 1.0F);
-    const float2 at = metal::min(metal::floor(place * float2(plot)), float2(plot - 1));
-    return float4(inside_plot ? metal::fma(at.y, float(plot.x), at.x) : -1.0F, float3(0.0F));
-}
-
 auto measured(const metal::texture2d<float, metal::access::read> source, const uint2 position, const Luminance_samples parameters) -> float4 {
     const float4 color = sampled(source, parameters.region, position, parameters.stored);
     const float level = parameters.greatest != 0U ? metal::max3(color.r, color.g, color.b) : metal::dot(color.rgb, float3(parameters.weights));
@@ -69,12 +61,6 @@ auto measured(const metal::texture2d<float, metal::access::read> source, const u
     return present(sample) ? sample : float4(0.0F);
 }
 
-auto measured(const metal::texture2d<float, metal::access::read> source, const uint2 position, const Lighting_levels parameters) -> float4 {
-    const float4 color = source.read(position);
-    const float level = metal::max(metal::dot(color.rgb, float3(parameters.weights)), parameters.floor);
-    return color.a > 0.0F && present(color) && metal::isfinite(level) ? float4(level, level, 0.0F, 1.0F) : float4(0.0F, parameters.floor, 0.0F, 0.0F);
-}
-
 auto measured(const metal::texture2d<float, metal::access::read> values, const uint2, const Statistic_texel parameters) -> float4 {
     switch (parameters.reduced) {
     case reduction_mean: {
@@ -86,6 +72,20 @@ auto measured(const metal::texture2d<float, metal::access::read> values, const u
     case reduction_maximum:
         return values.read(uint2(1U, 0U));
     }
+}
+
+auto measured(const metal::texture2d<float, metal::access::read> source, const uint2 position, const Lighting_levels parameters) -> float4 {
+    const float4 color = source.read(position);
+    const float level = metal::max(metal::dot(color.rgb, float3(parameters.weights)), parameters.floor);
+    return color.a > 0.0F && present(color) && metal::isfinite(level) ? float4(level, level, 0.0F, 1.0F) : float4(0.0F, parameters.floor, 0.0F, 0.0F);
+}
+
+// --- [SCOPES]
+
+auto cell(const float2 place, const int2 plot, const bool covered) -> float4 {
+    const bool inside_plot = covered && metal::all(place >= 0.0F && place <= 1.0F);
+    const float2 at = metal::min(metal::floor(place * float2(plot)), float2(plot - 1));
+    return float4(inside_plot ? metal::fma(at.y, float(plot.x), at.x) : -1.0F, float3(0.0F));
 }
 
 auto measured(const metal::texture2d<float, metal::access::read> source, const uint2 position, const Waveform_parameters parameters) -> float4 {
@@ -113,7 +113,7 @@ auto measured(const metal::texture2d<float, metal::access::read> source, const u
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 template <typename Parameters>
 [[kernel]] void measured_texels(
@@ -126,8 +126,8 @@ INSTANTIATE_KERNEL("luminance_samples", measured_texels, Luminance_samples);
 INSTANTIATE_KERNEL("color_samples", measured_texels, Color_samples);
 INSTANTIATE_KERNEL("chromatic_chroma", measured_texels, Chromatic_chroma_samples);
 INSTANTIATE_KERNEL("chromatic_band", measured_texels, Chromatic_band_parameters);
-INSTANTIATE_KERNEL("lighting_levels", measured_texels, Lighting_levels);
 INSTANTIATE_KERNEL("statistic_texel", measured_texels, Statistic_texel);
+INSTANTIATE_KERNEL("lighting_levels", measured_texels, Lighting_levels);
 INSTANTIATE_KERNEL("waveform", measured_texels, Waveform_parameters);
 INSTANTIATE_KERNEL("vectorscope", measured_texels, Vectorscope_parameters);
 INSTANTIATE_KERNEL("chromaticity", measured_texels, Chromaticity_parameters);

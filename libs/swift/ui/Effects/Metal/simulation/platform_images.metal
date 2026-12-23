@@ -16,7 +16,7 @@ static inline auto previous_world(const float4 current, const uint id, const dev
     return id < count ? transforms[id] * current : current;
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void image_pyramid_depth(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::depth2d<float, metal::access::read> depth [[texture(1)]], const uint2 gid [[thread_position_in_grid]]) {

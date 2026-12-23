@@ -8,11 +8,11 @@
 #include "graphics/shading/sampling.h"
 #include "visualization/visualization.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant float sqrt_three = 1.7320508075688772F;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Scatter_vertex {
     float4 position [[position]];
@@ -47,7 +47,7 @@ static inline auto heat_position(const float2 point) -> float2 { return point; }
 
 static inline auto heat_position(const device shader_scatter_mark& mark) -> float2 { return mark.location; }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] auto chart_reduce(const device float* const input [[buffer(0)]],
     device shader_series_column* const columns [[buffer(1)]],

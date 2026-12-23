@@ -2,7 +2,7 @@
 #include "graphics/materials/patterns.h"
 #include "graphics/shading/instantiation.h"
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 template <typename Pattern>
 [[kernel]] void bake(metal::texture2d<float, metal::access::write> base [[texture(0)]],

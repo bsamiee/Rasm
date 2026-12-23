@@ -4,7 +4,7 @@
 #include "graphics/effects/finishing.h"
 #include "graphics/shading/instantiation.h"
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 // --- [GUIDED_FILTER]
 
@@ -40,7 +40,7 @@ INSTANTIATE_KERNEL("guided_fit_columns", guided_box, 1U, true);
     output.write(enhancement::guided_reconstruction(fitted, guide, id, texture_extent(output), rows, record.channels, [](const float4 color) { return straight_luma(color); }), id);
 }
 
-// --- [DEHAZE]
+// --- [DEHAZING]
 
 [[kernel]] void dark_channel(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
@@ -73,7 +73,7 @@ INSTANTIATE_KERNEL("guided_fit_columns", guided_box, 1U, true);
     output.write(enhancement::dehazed(input.read(id), haze.read(id).r, record.air, record.strength, record.minimum_transmission), id);
 }
 
-// --- [DETAIL_PYRAMID]
+// --- [PYRAMIDS]
 
 [[kernel]] void detail_pyramid(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],

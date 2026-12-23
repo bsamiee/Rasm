@@ -1,7 +1,7 @@
 #include "graphics/imaging/finish/glitch.h"
 #include "graphics/imaging/grid.h"
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void glitch_offsets(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Glitch_offsets& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();

@@ -4,7 +4,7 @@
 #include "graphics/shading/noise.h"
 #include "materials/surface_words.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Atmosphere {
     shader_sky_air air;
@@ -28,6 +28,55 @@ struct Scattering {
     Radiance ray;
     float3 feedback;
 };
+
+struct Cloud_intervals {
+    Ray_interval near;
+    Ray_interval far;
+
+    static auto along(const float3 origin, const float3 ray, const float ground, const shader_clouds clouds, const float reach) -> Cloud_intervals {
+        const float radius = metal::precise::length(origin);
+        const float projection = metal::dot(origin, ray);
+        const Ray_interval outer = sphere_interval(radius, projection, ground + clouds.base.y);
+        const Ray_interval inner = sphere_interval(radius, projection, ground + clouds.base.x);
+        const float first = metal::max(0.0F, outer.first);
+        const float last = metal::min(metal::min(outer.last, reach), ground_distance(radius, projection, ground));
+        return {{first, metal::min(last, inner.first)}, {metal::max(first, inner.last), inner.first <= inner.last ? last : first}};
+    }
+};
+
+struct Cloud_grid {
+    float2 base;
+    float scale;
+    float span;
+
+    static auto covering(const shader_clouds clouds, const float width) -> Cloud_grid {
+        const float scale = metal::clamp(clouds.turbulence, clouds.reach / width, clouds.reach);
+        return {clouds.base, scale, metal::fast::log2(1.0F + clouds.reach / scale)};
+    }
+
+    auto point(const float3 uv) const -> float3 {
+        const float2 centered = 2.0F * uv.xz - 1.0F;
+        const float2 across = metal::copysign(scale * (metal::fast::exp2(metal::abs(centered) * span) - 1.0F), centered);
+        return float3(across.x, metal::mix(base.x, base.y, uv.y), across.y);
+    }
+
+    auto coordinate(const float3 point) const -> float3 {
+        const float2 across = metal::copysign(metal::fast::log2(1.0F + metal::abs(point.xz) / scale) / span, point.xz);
+        return float3(0.5F + 0.5F * across.x, (point.y - base.x) / (base.y - base.x), 0.5F + 0.5F * across.y);
+    }
+
+    auto spacing(const float3 point, const float2 size) const -> float {
+        const float horizontal = (2.0F * M_LN2_F * span) * (scale + metal::max(metal::abs(point.x), metal::abs(point.z))) / size.x;
+        return metal::max(horizontal, (base.y - base.x) / size.y);
+    }
+};
+
+struct Cloud_field {
+    shader_clouds clouds;
+    metal::texture3d<float> shading;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <bool Multiple>
 static inline auto sky_scattering(const float3 origin, const float3 ray, const float3 sun, const Atmosphere atmosphere) -> Scattering {
@@ -70,35 +119,11 @@ static inline auto hemisphere_direction(const float cosine, const float turn) ->
     return float3(horizontal * metal::fast::sinpi(turn), cosine, horizontal * metal::fast::cospi(turn));
 }
 
-[[kernel]] void atmosphere_optical_depth(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant shader_sky_medium& medium [[buffer(0)]], const uint2 pixel [[thread_position_in_grid]]) {
-    const float2 extent(output.get_width(), output.get_height());
-    const Optical_chart chart = Optical_chart::covering(medium);
-    const float3 path = chart.path(endpoints(pixel, extent));
-    const float3 depth = integrate_air({0.0F, path.z}, path.y, 64U, float3(0.0F), [&](const float3 state, const float distance, const float width) {
-        return state + optical_sample(altitude_along(path.x, path.y, distance, chart.ground), medium).extinction * width;
-    });
-    output.write(float4(depth, 0.0F), pixel);
-}
-
-[[kernel]] void atmosphere_multiple_scattering(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float> depth [[texture(1)]],
-    constant shader_sky_medium& medium [[buffer(0)]],
-    const uint2 pixel [[thread_position_in_grid]]) {
-    const float2 uv = endpoints(pixel, float2(output.get_width(), output.get_height()));
-    const float turn = 2.0F * uv.x - 1.0F;
-    const float3 sun = hemisphere_direction(metal::copysign(turn * turn, turn), 0.0F);
-    const float altitude = uv.y * uv.y * medium.atmosphere_height;
-    const float3 origin(0.0F, medium.planet_radius + altitude, 0.0F);
-    const Atmosphere atmosphere{{medium, float3(1.0F), sun, altitude, 0.0F, 16U}, depth, depth};
-    constexpr uint directions = 32U;
-    const auto average = fold(0U, directions, 1U, metal::float2x3(0.0F), [&](const uint index, const metal::float2x3 state) {
-        const float latitude = 2.0F * (float(index) + 0.5F) / float(directions) - 1.0F;
-        const float azimuth = 2.0F * metal::fract(float(index) * 0.61803398875F);
-        const Scattering sample = sky_scattering<true>(origin, hemisphere_direction(latitude, azimuth), sun, atmosphere);
-        return metal::float2x3(state[0] + sample.ray.light, state[1] + sample.feedback);
-    });
-    output.write(float4(average[0] / metal::max(float(directions) - average[1], 0.02F * float(directions)), 0.0F), pixel);
+static inline auto disc_quadrant(const float2 corner) -> float {
+    const float2 extent = metal::min(metal::abs(corner), 1.0F);
+    const float crossing = metal::min(extent.x, metal::precise::sqrt(1.0F - extent.y * extent.y));
+    const auto integral = [](const float x) { return 0.5F * (x * metal::precise::sqrt(1.0F - x * x) + metal::asin(x)); };
+    return metal::copysign(1.0F, corner.x) * metal::copysign(1.0F, corner.y) * (crossing * extent.y + integral(extent.x) - integral(crossing));
 }
 
 static inline auto cloud_relief(const float3 place, const shader_clouds clouds) -> float {
@@ -122,21 +147,6 @@ static inline auto cloud_density(const float4 sample, const shader_clouds clouds
     };
     return shape > 0.0F ? filled() : 0.0F;
 }
-
-struct Cloud_intervals {
-    Ray_interval near;
-    Ray_interval far;
-
-    static auto along(const float3 origin, const float3 ray, const float ground, const shader_clouds clouds, const float reach) -> Cloud_intervals {
-        const float radius = metal::precise::length(origin);
-        const float projection = metal::dot(origin, ray);
-        const Ray_interval outer = sphere_interval(radius, projection, ground + clouds.base.y);
-        const Ray_interval inner = sphere_interval(radius, projection, ground + clouds.base.x);
-        const float first = metal::max(0.0F, outer.first);
-        const float last = metal::min(metal::min(outer.last, reach), ground_distance(radius, projection, ground));
-        return {{first, metal::min(last, inner.first)}, {metal::max(first, inner.last), inner.first <= inner.last ? last : first}};
-    }
-};
 
 static inline auto cloud_point(const float3 world, const float ground) -> float3 {
     const float arc = ground * metal::precise::atan2(metal::precise::length(world.xz), world.y);
@@ -171,38 +181,6 @@ static inline auto cloud_shadow(const float3 world, const float3 sun, const floa
         return depth + cloud_density(float4(point, step), clouds, relief) * step;
     });
 }
-
-struct Cloud_grid {
-    float2 base;
-    float scale;
-    float span;
-
-    static auto covering(const shader_clouds clouds, const float width) -> Cloud_grid {
-        const float scale = metal::clamp(clouds.turbulence, clouds.reach / width, clouds.reach);
-        return {clouds.base, scale, metal::fast::log2(1.0F + clouds.reach / scale)};
-    }
-
-    auto point(const float3 uv) const -> float3 {
-        const float2 centered = 2.0F * uv.xz - 1.0F;
-        const float2 across = metal::copysign(scale * (metal::fast::exp2(metal::abs(centered) * span) - 1.0F), centered);
-        return float3(across.x, metal::mix(base.x, base.y, uv.y), across.y);
-    }
-
-    auto coordinate(const float3 point) const -> float3 {
-        const float2 across = metal::copysign(metal::fast::log2(1.0F + metal::abs(point.xz) / scale) / span, point.xz);
-        return float3(0.5F + 0.5F * across.x, (point.y - base.x) / (base.y - base.x), 0.5F + 0.5F * across.y);
-    }
-
-    auto spacing(const float3 point, const float2 size) const -> float {
-        const float horizontal = (2.0F * M_LN2_F * span) * (scale + metal::max(metal::abs(point.x), metal::abs(point.z))) / size.x;
-        return metal::max(horizontal, (base.y - base.x) / size.y);
-    }
-};
-
-struct Cloud_field {
-    shader_clouds clouds;
-    metal::texture3d<float> shading;
-};
 
 static inline auto cloud_opacity(const float3 ray, const float2 pixel, const Cloud_field field, const Atmosphere atmosphere) -> float4 {
     constexpr metal::sampler interpolate(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
@@ -246,7 +224,38 @@ static inline auto cloud_opacity(const float3 ray, const float2 pixel, const Clo
     return float4(result.rgb, 1.0F - result.a);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+[[kernel]] void atmosphere_optical_depth(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant shader_sky_medium& medium [[buffer(0)]], const uint2 pixel [[thread_position_in_grid]]) {
+    const float2 extent(output.get_width(), output.get_height());
+    const Optical_chart chart = Optical_chart::covering(medium);
+    const float3 path = chart.path(endpoints(pixel, extent));
+    const float3 depth = integrate_air({0.0F, path.z}, path.y, 64U, float3(0.0F), [&](const float3 state, const float distance, const float width) {
+        return state + optical_sample(altitude_along(path.x, path.y, distance, chart.ground), medium).extinction * width;
+    });
+    output.write(float4(depth, 0.0F), pixel);
+}
+
+[[kernel]] void atmosphere_multiple_scattering(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float> depth [[texture(1)]],
+    constant shader_sky_medium& medium [[buffer(0)]],
+    const uint2 pixel [[thread_position_in_grid]]) {
+    const float2 uv = endpoints(pixel, float2(output.get_width(), output.get_height()));
+    const float turn = 2.0F * uv.x - 1.0F;
+    const float3 sun = hemisphere_direction(metal::copysign(turn * turn, turn), 0.0F);
+    const float altitude = uv.y * uv.y * medium.atmosphere_height;
+    const float3 origin(0.0F, medium.planet_radius + altitude, 0.0F);
+    const Atmosphere atmosphere{{medium, float3(1.0F), sun, altitude, 0.0F, 16U}, depth, depth};
+    constexpr uint directions = 32U;
+    const auto average = fold(0U, directions, 1U, metal::float2x3(0.0F), [&](const uint index, const metal::float2x3 state) {
+        const float latitude = 2.0F * (float(index) + 0.5F) / float(directions) - 1.0F;
+        const float azimuth = 2.0F * metal::fract(float(index) * 0.61803398875F);
+        const Scattering sample = sky_scattering<true>(origin, hemisphere_direction(latitude, azimuth), sun, atmosphere);
+        return metal::float2x3(state[0] + sample.ray.light, state[1] + sample.feedback);
+    });
+    output.write(float4(average[0] / metal::max(float(directions) - average[1], 0.02F * float(directions)), 0.0F), pixel);
+}
 
 [[kernel]] void clear_sky_scattering(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> depth [[texture(1)]],
@@ -259,13 +268,6 @@ static inline auto cloud_opacity(const float3 ray, const float2 pixel, const Clo
     const float3 sun = hemisphere_direction(air.sun.y, 0.0F);
     const float3 origin(0.0F, radius, 0.0F);
     output.write(float4(sky_scattering<false>(origin, ray, sun, Atmosphere{air, depth, scattered}).ray.light * air.irradiance, 1.0F), pixel);
-}
-
-static inline auto disc_quadrant(const float2 corner) -> float {
-    const float2 extent = metal::min(metal::abs(corner), 1.0F);
-    const float crossing = metal::min(extent.x, metal::precise::sqrt(1.0F - extent.y * extent.y));
-    const auto integral = [](const float x) { return 0.5F * (x * metal::precise::sqrt(1.0F - x * x) + metal::asin(x)); };
-    return metal::copysign(1.0F, corner.x) * metal::copysign(1.0F, corner.y) * (crossing * extent.y + integral(extent.x) - integral(crossing));
 }
 
 template <bool Mask>
@@ -322,6 +324,9 @@ template <bool Mask>
     output.write(premultiply(float4(display_encoded(color, sky.encoding), coverage)), pixel);
 }
 
+INSTANTIATE_KERNEL("clear_sky", clear_sky, false);
+INSTANTIATE_KERNEL("clear_sky_masked", clear_sky, true);
+
 [[kernel]] void cloud_shading(metal::texture3d<float, metal::access::write> output [[texture(0)]],
     constant shader_clouds& clouds [[buffer(0)]],
     constant shader_sky_air& air [[buffer(1)]],
@@ -364,8 +369,6 @@ template <bool History>
     output.write(History ? temporal() : live, pixel);
 }
 
-INSTANTIATE_KERNEL("clear_sky", clear_sky, false);
-INSTANTIATE_KERNEL("clear_sky_masked", clear_sky, true);
 INSTANTIATE_KERNEL("cloud_layer", cloud_layer, false);
 INSTANTIATE_KERNEL("cloud_layer_temporal", cloud_layer, true);
 

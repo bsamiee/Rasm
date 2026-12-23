@@ -3,7 +3,7 @@
 #include "graphics/effects/coverage.h"
 #include "graphics/shading/fields.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constant bool radiance_merges [[function_constant(0)]];
 constant bool radiance_half_storage [[function_constant(1)]];
@@ -82,7 +82,7 @@ static inline auto cone_average(const metal::texture2d<float, metal::access::sam
     return 0.25F * (sample(first) + sample(first + 1U) + sample(first + 2U) + sample(first + 3U));
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void field_radiance_occupancy(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],

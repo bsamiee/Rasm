@@ -6,13 +6,13 @@
 #include "simulation/cells.h"
 #include "simulation/particle_flow.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constant bool particle_curls [[function_constant(0)]];
 constant bool particle_flocks [[function_constant(1)]];
 constant bool particle_subemits [[function_constant(2)]];
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Particle_vertex_out {
     float4 position [[position]];
@@ -30,12 +30,6 @@ static inline auto particle_life(const shader_particle_state state, const shader
 static inline auto particle_spawn_offset(const float2 draw, const shader_particle_emitter shape) -> float2 {
     const float reach = shape == shader_particle_emitter_ellipse ? metal::fast::sqrt(draw.y) : float(shape == shader_particle_emitter_ring);
     return shape == shader_particle_emitter_box ? 2.0F * draw - 1.0F : reach * bearing(math_tau * draw.x);
-}
-
-static inline auto particle_tumble_quad(const float2 local, const float3 angles) -> float2 {
-    const float3 c = metal::fast::cos(angles);
-    const float3 s = metal::fast::sin(angles);
-    return rotation(float2(c.z, s.z)) * float2(c.x * local.x, c.y * local.y + s.x * s.y * local.x);
 }
 
 static inline auto particle_flocking(const float4 motion, const device float4* const neighbors, const device uint* const offsets, const constant shader_particle_flock& flock) -> float2 {
@@ -59,7 +53,13 @@ static inline auto particle_flocking(const float4 motion, const device float4* c
     return total.xy / metal::max(total.z - 1.0F, 1.0F);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+static inline auto particle_tumble_quad(const float2 local, const float3 angles) -> float2 {
+    const float3 c = metal::fast::cos(angles);
+    const float3 s = metal::fast::sin(angles);
+    return rotation(float2(c.z, s.z)) * float2(c.x * local.x, c.y * local.y + s.x * s.y * local.x);
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void particle_points(const device shader_particle_state* const particles [[buffer(0)]], device float2* const points [[buffer(1)]], const uint index [[thread_position_in_grid]]) {
     points[index] = particles[index].position_velocity.xy;

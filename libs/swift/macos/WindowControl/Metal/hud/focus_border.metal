@@ -8,12 +8,12 @@
 #include "graphics/shading/sampling.h"
 #include "overlay_frame.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constant uint focus_border_style [[function_constant(0)]];
 constant bool focus_border_glow_enabled [[function_constant(1)]];
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Focus_border_ramp {
     const constant float4* colors;
@@ -30,7 +30,7 @@ static inline auto focus_glow_extent(const float radius, constant overlay_focus_
     return metal::select(0.0F, radius * uniforms.glow_extent_multiplier, enabled);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[vertex]] auto window_control_focus_border_vertex(const uint vertex_id [[vertex_id]],
     const uint instance_id [[instance_id]],

@@ -11,6 +11,10 @@
 #include "graphics/shading/perceptual.h"
 #include "graphics/shading/projections.h"
 #include "graphics/vector/bezier.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constant uint probe_case [[function_constant(0)]];
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -28,9 +32,9 @@ typedef enum shading_projection_case : uint32_t { shading_projection_case_traced
 
 typedef enum shading_sample_case : uint32_t { shading_sample_case_straight, shading_sample_case_associated } shading_sample_case;
 
-typedef enum shading_pcg_case : uint32_t { shading_pcg_case_three, shading_pcg_case_four } shading_pcg_case;
-
 typedef enum shading_association_case : uint32_t { shading_association_case_unpremultiplied, shading_association_case_repremultiplied, shading_association_case_translucent } shading_association_case;
+
+typedef enum shading_pcg_case : uint32_t { shading_pcg_case_three, shading_pcg_case_four } shading_pcg_case;
 
 typedef enum shading_spectral_case : uint32_t {
     shading_spectral_case_indices,
@@ -40,15 +44,6 @@ typedef enum shading_spectral_case : uint32_t {
     shading_spectral_case_frost
 } shading_spectral_case;
 
-#ifdef __METAL_VERSION__
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constant uint probe_case [[function_constant(0)]];
-#endif
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 typedef struct shading_sample_input {
     packed_float2 point;
     metal_sampling_code sampling;
@@ -56,17 +51,17 @@ typedef struct shading_sample_input {
     int32_t reach;
 } shading_sample_input;
 
-typedef struct shading_noise_input {
-    metal_noise_source_parameters source;
-    packed_float4 point;
-    uint32_t field;
-} shading_noise_input;
-
 typedef struct shading_mix_input {
     packed_float4 from;
     packed_float4 to;
     float amount;
 } shading_mix_input;
+
+typedef struct shading_noise_input {
+    metal_noise_source_parameters source;
+    packed_float4 point;
+    uint32_t field;
+} shading_noise_input;
 
 typedef struct shading_lens_input {
     packed_float2 point;
@@ -74,14 +69,16 @@ typedef struct shading_lens_input {
     uint32_t continuous;
 } shading_lens_input;
 
-static_assert(sizeof(shading_noise_input) == 124 && alignof(shading_noise_input) == 4);
-static_assert(sizeof(shading_mix_input) == 36 && alignof(shading_mix_input) == 4);
-static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) == 4);
 static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input) == 4);
+static_assert(sizeof(shading_mix_input) == 36 && alignof(shading_mix_input) == 4);
+static_assert(sizeof(shading_noise_input) == 124 && alignof(shading_noise_input) == 4);
+static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) == 4);
 
 #ifdef __METAL_VERSION__
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+// --- [FIELDS]
 
 [[kernel]] void bezier_probe(device packed_float2* output [[buffer(0)]], const device packed_float2* curves [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const device packed_float2* const sample = curves + 4U * index;
@@ -137,6 +134,8 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
 }
 
 [[kernel]] void optical_probe(device float* output [[buffer(0)]], const device float* depths [[buffer(1)]], uint index [[thread_position_in_grid]]) { output[index] = optical_coverage(depths[index]); }
+
+// --- [PROJECTIONS]
 
 [[kernel]] void distortion_probe(device packed_float4* output [[buffer(0)]],
     const device metal_lens_distortion_parameters* lenses [[buffer(1)]],
@@ -194,6 +193,8 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
     output[index] = packed_float4(rotated(turn, float4(points[index]).xyz), 0.0F);
 }
 
+// --- [COLOR]
+
 [[kernel]] void sample_probe(device packed_float4* output [[buffer(0)]],
     const device shading_sample_input* descriptors [[buffer(1)]],
     metal::texture2d<float, metal::access::read> image [[texture(0)]],
@@ -202,18 +203,6 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
     output[index] = packed_float4(shading_sample_case(probe_case) == shading_sample_case_straight ? sampled(image, float2(item.point), item.sampling, item.reach, item.wrap, item.wrap)
                                                                                                   : sampled_associated(image, float2(item.point), item.sampling, item.reach, item.wrap, item.wrap));
 }
-
-[[kernel]] void pcg_probe(device packed_uint4* output [[buffer(0)]], const device packed_uint4* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const uint4 words = uint4(inputs[index]);
-    output[index] = packed_uint4(shading_pcg_case(probe_case) == shading_pcg_case_three ? uint4(pcg(words.xyz), 0U) : pcg(words));
-}
-
-[[kernel]] void quantile_probe(device packed_float2* output [[buffer(0)]], const device float* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const float p = inputs[index];
-    output[index] = packed_float2(normal_quantile(p), normal_quantile_from_tail(p <= 0.5F ? -p : 1.0F - p));
-}
-
-[[kernel]] void erfinv_probe(device float* output [[buffer(0)]], const device float* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) { output[index] = erfinv(inputs[index]); }
 
 [[kernel]] void association_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const float4 stored = float4(inputs[index]);
@@ -236,6 +225,50 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
     const half4 back = half4(float4(pair[0]));
     const half4 front = half4(float4(pair[1]));
     output[index] = packed_float4(float4(blend_premultiplied(back, front, static_cast<Blending_mode_code>(modes[0]))));
+}
+
+[[kernel]] void perceptual_probe(device packed_float4* output [[buffer(0)]], const device shading_mix_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const auto item = inputs[index];
+    output[index] = packed_float4(perceptual_mix(float4(item.from), float4(item.to), item.amount));
+}
+
+// --- [NOISE]
+
+[[kernel]] void pcg_probe(device packed_uint4* output [[buffer(0)]], const device packed_uint4* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const uint4 words = uint4(inputs[index]);
+    output[index] = packed_uint4(shading_pcg_case(probe_case) == shading_pcg_case_three ? uint4(pcg(words.xyz), 0U) : pcg(words));
+}
+
+[[kernel]] void unit_draws_probe(device float* output [[buffer(0)]], const device uint* words [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    output[index] = unit_draws(uint2(words[index], 0U)).x;
+}
+
+[[kernel]] void quantile_probe(device packed_float2* output [[buffer(0)]], const device float* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const float p = inputs[index];
+    output[index] = packed_float2(normal_quantile(p), normal_quantile_from_tail(p <= 0.5F ? -p : 1.0F - p));
+}
+
+[[kernel]] void erfinv_probe(device float* output [[buffer(0)]], const device float* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) { output[index] = erfinv(inputs[index]); }
+
+[[kernel]] void noise_probe(device float* output [[buffer(0)]], const device shading_noise_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const auto item = inputs[index];
+    output[index] = noise_sample(item.source, float4(item.point), item.field).value;
+}
+
+// --- [OPTICS]
+
+[[kernel]] void lens_probe(
+    device packed_float4* output [[buffer(0)]], const device shading_lens_input* inputs [[buffer(1)]], constant float& reach [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    const auto item = inputs[index];
+    const float2 point(item.point);
+    const Rounded_lens lens{float2(60.0F, 40.0F), item.corner_radius, 20.0F, item.continuous != 0U};
+    const auto height = [&](const float2 at) {
+        const float distance = sdf_shape_distance(at, lens.half_size, float4(item.corner_radius), lens.continuous);
+        const float radial = metal::smoothstep(-item.corner_radius, 0.0F, distance);
+        return lens.thickness * metal::sqrt(1.0F - radial * radial);
+    };
+    const float3 normal = convex_lens_surface(lens, lens.contour(point), 1.0F).normal;
+    output[index] = packed_float4(float4(normal.xy / normal.z, central_difference(height, point, reach) / (-2.0F * reach)));
 }
 
 [[kernel]] void spectral_probe(device packed_float4* output [[buffer(0)]], const device uint* materials [[buffer(1)]], uint index [[thread_position_in_grid]]) {
@@ -261,34 +294,6 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
             return optical_frost([](const float2 p) { return float4(p, metal::dot(p, p), 1.0F); }, float2(0.0F), 1.0F);
         }
     }());
-}
-
-[[kernel]] void noise_probe(device float* output [[buffer(0)]], const device shading_noise_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const auto item = inputs[index];
-    output[index] = noise_sample(item.source, float4(item.point), item.field).value;
-}
-
-[[kernel]] void perceptual_probe(device packed_float4* output [[buffer(0)]], const device shading_mix_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const auto item = inputs[index];
-    output[index] = packed_float4(perceptual_mix(float4(item.from), float4(item.to), item.amount));
-}
-
-[[kernel]] void lens_probe(
-    device packed_float4* output [[buffer(0)]], const device shading_lens_input* inputs [[buffer(1)]], constant float& reach [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const auto item = inputs[index];
-    const float2 point(item.point);
-    const Rounded_lens lens{float2(60.0F, 40.0F), item.corner_radius, 20.0F, item.continuous != 0U};
-    const auto height = [&](const float2 at) {
-        const float distance = sdf_shape_distance(at, lens.half_size, float4(item.corner_radius), lens.continuous);
-        const float radial = metal::smoothstep(-item.corner_radius, 0.0F, distance);
-        return lens.thickness * metal::sqrt(1.0F - radial * radial);
-    };
-    const float3 normal = convex_lens_surface(lens, lens.contour(point), 1.0F).normal;
-    output[index] = packed_float4(float4(normal.xy / normal.z, central_difference(height, point, reach) / (-2.0F * reach)));
-}
-
-[[kernel]] void unit_draws_probe(device float* output [[buffer(0)]], const device uint* words [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    output[index] = unit_draws(uint2(words[index], 0U)).x;
 }
 
 [[kernel]] void iris_probe(device float* output [[buffer(0)]],

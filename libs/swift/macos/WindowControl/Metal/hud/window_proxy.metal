@@ -8,7 +8,7 @@
 #include "graphics/shading/sampling.h"
 #include "overlay_frame.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constant uint window_proxy_mode [[function_constant(0)]];
 constant bool window_proxy_uses_texture [[function_constant(1)]];
@@ -25,7 +25,7 @@ static inline auto proxy_phase(const float progress, const float2 interval) -> f
     return interval.x < interval.y ? metal::smoothstep(interval.x, interval.y, progress) : metal::step(interval.x, progress);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[vertex]] auto window_control_window_proxy_vertex(const uint vertex_id [[vertex_id]],
     const uint instance_id [[instance_id]],

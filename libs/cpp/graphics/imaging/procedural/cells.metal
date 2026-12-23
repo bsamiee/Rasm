@@ -11,7 +11,7 @@
 
 namespace {
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Mosaic_frame {
     float2 scale;
@@ -47,7 +47,7 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ?
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void cell_means(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]]) {
     const uint2 position = grid_position();

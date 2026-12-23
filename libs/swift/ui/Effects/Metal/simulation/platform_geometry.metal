@@ -10,21 +10,21 @@
 #include "graphics/shading/primitives.h"
 #include "simulation/packs.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant metal::array<float, 4> blade_spine = {{0.0F, 0.36F, 0.72F, 1.0F}};
 constexpr constant uint blade_pairs = uint(blade_spine.size()) - 1U;
 constexpr constant uint blade_vertices = 2U * blade_pairs + 1U;
 constexpr constant uint blade_triangles = blade_vertices - 2U;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Cover_vertex {
     float4 position [[position]];
     float3 ink;
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void curve_tubes(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> origins [[texture(1)]],

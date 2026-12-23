@@ -3,7 +3,7 @@
 #include "graphics/shading/fields.h"
 #include "obstacles.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constant bool fluid_swirls [[function_constant(0)]];
 constexpr metal::sampler fluid_linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
@@ -33,7 +33,7 @@ static inline auto confinement(const metal::texture2d<float, metal::access::read
     return safe_normalize(spin.xy - spin.zw).yx * float2(1.0F, -1.0F) * vorticity.read(at).r;
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void field_fluid_vorticity(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> velocity [[texture(1)]], const uint2 gid [[thread_position_in_grid]]) {

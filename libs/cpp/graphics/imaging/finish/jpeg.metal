@@ -3,13 +3,13 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/sampling.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint4 jpeg_widest = jpeg_layout(jpeg_color_code_ratio410);
 constexpr constant uint jpeg_samples = jpeg_block_samples << (jpeg_widest.x + jpeg_widest.y);
 constexpr constant uint jpeg_coded_samples = jpeg_samples + 2U * jpeg_block_samples;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Resampling_footprint {
     float2 ratio;
@@ -51,15 +51,13 @@ static inline auto resized_texel(const metal::texture2d<float, metal::access::re
     return float4(unpremultiply(sum).rgb, sum.a / (area.x * area.y));
 }
 
-// --- [JPEG]
-
 inline auto jpeg_held(const uint4 layout, const uint component, const uint2 pixel) -> uint {
     const uint2 at = pixel >> jpeg_shift(layout, component);
     const uint block = metal::min(component, 1U) * ((1U << (layout.x + layout.y)) + component - 1U) + ((at.y >> jpeg_order) << layout.x) + (at.x >> jpeg_order);
     return block * jpeg_block_samples + at.y % jpeg_side * jpeg_side + at.x % jpeg_side;
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void jpeg(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
@@ -98,7 +96,12 @@ inline auto jpeg_held(const uint4 layout, const uint component, const uint2 pixe
     constexpr metal::make_integer_sequence<uint, jpeg_side> taps_axis{};
     const auto plane = [&](const uint at) { return planes[at]; };
     const auto spectrum = [&](const uint at) { return spectra[at]; };
-    const auto generation = [&](const uint2 inside, const uint index) {
+    const auto convert = [&](const uint at, const uint generation, const float3 color) {
+        const float4 next = generation < generations ? jpeg_encoded(layout, color) : float4(color, 0.0F);
+        pixels[at].xyz = next.xyz;
+        spectra[at] = next.w;
+    };
+    const auto recode = [&](const uint2 inside, const uint generation) {
         pass(items, [&](const uint item) {
             const uint component = component_at(item);
             const uint block = item / jpeg_block_samples * uint(component == 0U);
@@ -123,10 +126,7 @@ inline auto jpeg_held(const uint4 layout, const uint component, const uint2 pixe
         pass(inside.x * inside.y, [&](const uint at) {
             const uint2 pixel(at % inside.x, at / inside.x);
             const auto held = [&](const uint component) { return planes[jpeg_held(layout, metal::min(component, layout.z - 1U), pixel)]; };
-            const float3 decoded = jpeg_decoded(layout, float4(held(0U), held(1U), held(2U), held(3U))) / jpeg_code;
-            const float4 next = index + 1U == generations ? float4(decoded, 0.0F) : jpeg_encoded(layout, decoded);
-            pixels[at].xyz = next.xyz;
-            spectra[at] = next.w;
+            convert(at, generation + 1U, jpeg_decoded(layout, float4(held(0U), held(1U), held(2U), held(3U))) / jpeg_code);
         });
     };
     const float4 sum = window_fold(float4(0.0F), metal::select(blocks, int4(0, 0, -1, -1), bool4(unchanged)), [&](const float4 gathered, const int2 block) {
@@ -138,7 +138,7 @@ inline auto jpeg_held(const uint4 layout, const uint component, const uint2 pixe
             const uint2 pixel = corner + uint2(at % inside.x, at / inside.x);
             return metal::all(input_size == coded) ? unpremultiply_translucent(input.read(pixel)) : resized_texel(input, narrow, pixel);
         };
-        if (generations > 0U) {
+        const auto encode = [&] {
             constexpr float units = float(~0U / jpeg_samples);
             pass(4U, [&](const uint channel) { metal::atomic_store_explicit(&coverage_sum[channel], 0U, metal::memory_order_relaxed); });
             const uint4 partial = fold(lane, count, lanes, uint4(0U), [&](const uint at, const uint4 total) {
@@ -153,14 +153,11 @@ inline auto jpeg_held(const uint4 layout, const uint component, const uint2 pixe
             const float3 matte = unpremultiply(covered(0U, 1U, 2U, 3U)).rgb;
             pass(count, [&](const uint at) {
                 const float4 color = pixels[at];
-                const float4 encoded = jpeg_encoded(layout, color.a > 0.0F ? color.rgb : matte);
-                pixels[at].xyz = encoded.xyz;
-                spectra[at] = encoded.w;
+                convert(at, 0U, color.a > 0.0F ? color.rgb : matte);
             });
-            each(0U, generations, 1U, [&](const uint index) { generation(inside, index); });
-        } else {
-            pass(count, [&](const uint at) { pixels[at] = load(at); });
-        }
+            each(0U, generations, 1U, [&](const uint index) { recode(inside, index); });
+        };
+        generations > 0U ? encode() : pass(count, [&](const uint at) { pixels[at] = load(at); });
         const int2 first_tap = metal::select(metal::max(taps.xy, int2(corner)), taps.xy, corner == 0U);
         const int2 last_tap = metal::select(metal::min(taps.zw, int2(end) - 1), taps.zw, end == coded);
         const float4 next = window_fold(gathered, int4(first_tap, last_tap), [&](const float4 total, const int2 tap) {
@@ -172,9 +169,7 @@ inline auto jpeg_held(const uint4 layout, const uint component, const uint2 pixe
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         return next;
     });
-    if (metal::all(position < frame)) {
-        const auto resized = [&] { return premultiply_translucent(resized_texel(input, {float2(input_size) / float2(frame)}, position)); };
-        const float4 source = metal::all(input_size == frame) ? input.read(position) : resized();
-        output.write(unchanged || source.a <= 0.0F ? source : premultiply_translucent(float4(unpremultiply(sum).rgb, source.a)), position);
-    }
+    const auto resized = [&] { return premultiply_translucent(resized_texel(input, {float2(input_size) / float2(frame)}, position)); };
+    const float4 source = metal::all(input_size == frame) ? input.read(position) : resized();
+    output.write(unchanged || source.a <= 0.0F ? source : premultiply_translucent(float4(unpremultiply(sum).rgb, source.a)), position);
 }

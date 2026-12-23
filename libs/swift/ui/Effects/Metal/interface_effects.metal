@@ -7,7 +7,7 @@
 #include "graphics/shading/noise.h"
 #include "graphics/shading/optics.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Merge_field {
     float4 material;
@@ -21,8 +21,6 @@ struct Merge_field {
 static inline auto composited(const Site at, const float4 overlay) -> half4 { return at.shown(blend_normal_premul(at.linear(at.color), overlay)); }
 
 static inline auto falloff(const float fraction, const float power) -> float { return coverage_falloff(1.0F - metal::smoothstep(0.0F, 1.0F, fraction), power); }
-
-// --- [REGIONS]
 
 template <typename Material>
 static inline auto merged_control(const Site at, const shader_control_merge record, const Material material) -> float4 {
@@ -85,33 +83,6 @@ struct Content_merge {
     }
 };
 
-template <typename Source>
-struct Spotlight {
-    shader_spotlight record;
-
-    auto shade(const Site at, const half4 original) const -> half4 {
-        const device shader_region* const regions = at.items<shader_region>();
-        const float2 point = at.position - at.bounds.xy;
-        const float4 current = at.linear(original);
-        const float distance = fold(0U, record.regions, 1U, metal::max3(record.feather, record.rim, at.pixel), [&](const uint index, const float held) {
-            return region_reach(point, regions[index].rectangle) < metal::max(held, 1e-4F) ? metal::min(held, region_contour(point, regions[index]).distance) : held;
-        });
-        const float outside = 1.0F - falloff(distance / metal::max(record.feather, at.pixel), record.falloff);
-        const float3 resting = metal::mix(current.rgb, float3(rec709_luma(current.rgb)), record.desaturation * outside);
-        const float rim = record.rim > 0.0F && distance > 0.0F ? falloff(distance / record.rim, record.falloff) : 0.0F;
-        const float4 dimmed = blend_normal_premul(float4(resting, current.a), premultiply(record.dim, outside));
-        return at.shown(blend_normal_premul(dimmed, premultiply(record.rim_color, rim)));
-    }
-
-    auto operator()(const Source source) const -> half4 {
-        const Site at = source;
-        const half4 original = source.center();
-        return swiftui_contains(at.position, at.bounds) && (record.dim.a > 0.0F || record.rim_color.a > 0.0F || record.desaturation > 0.0F) ? shade(at, original) : original;
-    }
-};
-
-// --- [CONTROLS]
-
 struct Pointer_light {
     shader_pointer_light record;
 
@@ -162,6 +133,31 @@ struct Contrast_veil {
             return record.limit > 0.0F ? veiled(at.site, center, luminance(at, center)) : center;
         };
         return swiftui_contains(at.site.position, at.site.bounds) ? shade() : half4(0.0H);
+    }
+};
+
+template <typename Source>
+struct Spotlight {
+    shader_spotlight record;
+
+    auto shade(const Site at, const half4 original) const -> half4 {
+        const device shader_region* const regions = at.items<shader_region>();
+        const float2 point = at.position - at.bounds.xy;
+        const float4 current = at.linear(original);
+        const float distance = fold(0U, record.regions, 1U, metal::max3(record.feather, record.rim, at.pixel), [&](const uint index, const float held) {
+            return region_reach(point, regions[index].rectangle) < metal::max(held, 1e-4F) ? metal::min(held, region_contour(point, regions[index]).distance) : held;
+        });
+        const float outside = 1.0F - falloff(distance / metal::max(record.feather, at.pixel), record.falloff);
+        const float3 resting = metal::mix(current.rgb, float3(rec709_luma(current.rgb)), record.desaturation * outside);
+        const float rim = record.rim > 0.0F && distance > 0.0F ? falloff(distance / record.rim, record.falloff) : 0.0F;
+        const float4 dimmed = blend_normal_premul(float4(resting, current.a), premultiply(record.dim, outside));
+        return at.shown(blend_normal_premul(dimmed, premultiply(record.rim_color, rim)));
+    }
+
+    auto operator()(const Source source) const -> half4 {
+        const Site at = source;
+        const half4 original = source.center();
+        return swiftui_contains(at.position, at.bounds) && (record.dim.a > 0.0F || record.rim_color.a > 0.0F || record.desaturation > 0.0F) ? shade(at, original) : original;
     }
 };
 
@@ -342,7 +338,7 @@ struct Scan_reveal {
     }
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 INSTANTIATE_IMAGE_EFFECT("control_merge", half4, Control_merge);
 INSTANTIATE_IMAGE_EFFECT("content_merge", SwiftUI::Layer, Content_merge);

@@ -2,11 +2,11 @@
 #include "graphics/effects/image_pair.h"
 #include "graphics/effects/transitions.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constant bool shard_manual_filtering [[function_constant(0)]];
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Shard_varying {
     float4 position [[position]];
@@ -28,7 +28,7 @@ static inline auto shard_clip_position(const float2 uv, const float depth) -> fl
 
 static inline auto shard_manual() -> bool { return is_function_constant_defined(shard_manual_filtering) && shard_manual_filtering; }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void shard_sites(device float4* const sites [[buffer(0)]],
     constant shader_scatter& placement [[buffer(1)]],
@@ -52,8 +52,6 @@ static inline auto shard_manual() -> bool { return is_function_constant_defined(
     const Scattered element = scatter_element(scatter, lattice, cell, 0.0F, read);
     sites[index] = element.share > 0.0F ? float4(element.site + 0.5F, element.draw.xy) : float4(-1.0F);
 }
-
-[[vertex]] float4 transition_shard_resolve_vertex(const uint index [[vertex_id]]) { return shard_clip_position(shard_exterior_uv(index), 0.99F); }
 
 [[vertex]] Shard_varying transition_shard_vertex(
     const uint index [[vertex_id]], constant shader_shard_break& broken [[buffer(0)]], const device shader_transition_shard* const triangles [[buffer(1)]]) {
@@ -94,6 +92,8 @@ static inline auto shard_manual() -> bool { return is_function_constant_defined(
     const float reveal = broken.reveal > 0.0F ? metal::smoothstep(0.0F, broken.reveal, broken.frame.progress) : 1.0F;
     return {pixel.exterior != 0U ? pair_texture_sample(to, pixel.uv, broken.frame.destination, shard_manual()) * reveal : surface()};
 }
+
+[[vertex]] float4 transition_shard_resolve_vertex(const uint index [[vertex_id]]) { return shard_clip_position(shard_exterior_uv(index), 0.99F); }
 
 [[fragment]] float4 transition_shard_resolve(
     const float4 position [[position]], const Shard_attachment tile, constant shader_shard_break& broken [[buffer(0)]], const metal::texture2d<float> image [[texture(0)]]) {

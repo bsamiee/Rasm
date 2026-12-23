@@ -15,6 +15,19 @@
 
 enum class Threshold : uint { bayer, gradient, white, blue };
 
+struct Mosaic_cell {
+    float2 center;
+    float2 pitch;
+    float2 local;
+
+    auto sample(const Layer_site at, const float2 offset) const -> float4 { return at.site.linear(at.clamped(center + offset * pitch)); }
+
+    auto mean(const Layer_site at) const -> float4 {
+        const auto corner = [&](const float2 sign) { return sample(at, sign * 0.25F); };
+        return 0.25F * (corner(float2(-1.0F)) + corner(float2(1.0F)) + corner(float2(-1.0F, 1.0F)) + corner(float2(1.0F, -1.0F)));
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto media_extent(const Site at) -> uint2 { return uint2(metal::max(metal::round(at.extent() / at.pixel), 1.0F)); }
@@ -287,18 +300,7 @@ struct Halftone_screen {
     }
 };
 
-struct Mosaic_cell {
-    float2 center;
-    float2 pitch;
-    float2 local;
-
-    auto sample(const Layer_site at, const float2 offset) const -> float4 { return at.site.linear(at.clamped(center + offset * pitch)); }
-
-    auto mean(const Layer_site at) const -> float4 {
-        const auto corner = [&](const float2 sign) { return sample(at, sign * 0.25F); };
-        return 0.25F * (corner(float2(-1.0F)) + corner(float2(1.0F)) + corner(float2(-1.0F, 1.0F)) + corner(float2(1.0F, -1.0F)));
-    }
-};
+// --- [MOSAICS]
 
 static inline auto mosaic_cell(const Site at, const float spacing) -> Mosaic_cell {
     const float2 cells = metal::max(metal::rint(at.extent() / spacing), 1.0F);
@@ -355,7 +357,7 @@ struct Glyph_mosaic {
     }
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 INSTANTIATE_IMAGE_EFFECT("film_grain", half4, Film_grain);
 INSTANTIATE_IMAGE_EFFECT("film_damage", SwiftUI::Layer, Film_damage);

@@ -11,7 +11,7 @@ static inline auto axial_heights(const metal::texture2d<float, metal::access::re
     return float4(field.read(edge, p, int2(1, 0)).r, field.read(edge, p, int2(0, 1)).r, field.read(edge, p, int2(-1, 0)).r, field.read(edge, p, int2(0, -1)).r);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void field_wave_seed(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> elevation [[texture(1)]],

@@ -16,50 +16,6 @@ static inline auto reveal_slot(const device float* const slots, const int2 limit
     return int(partition_point(uint(limits.x), uint(limits.y), [&](const uint middle) { return !(axis < slots[uint(Fields) * middle + 1U]); }));
 }
 
-[[stitchable]] auto glyph_reveal(const float2 position,
-    const SwiftUI::Layer layer,
-    const float4 bounds,
-    const device float* const slots,
-    const int count,
-    const device float* const lines,
-    const int line_count,
-    const float4 timing,
-    const float4 styling) -> half4 {
-    const float2 local = position - bounds.xy;
-    const bool vertical = styling.z > 0.5F;
-    const float2 axes = vertical ? local.yx : local;
-    const float2 transverse = vertical ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
-    const int line_total = line_count / 4;
-    const int row = reveal_slot<4>(lines, int2(0, line_total), axes.y);
-    const auto line = [&]() {
-        const device float* const record = lines + 4 * row;
-        const float2 span(record[0], record[1]);
-        const int2 limits = metal::min(int2(float2(record[2], record[3])), count / 3);
-        const int index = reveal_slot<3>(slots, limits, axes.x);
-        const auto shade = [&]() {
-            const float rank = slots[3 * index + 2];
-            const float t = metal::saturate((timing.x - timing.y * rank) / timing.z);
-            const float eased = smootherstep(0.0F, 1.0F, t);
-            const float offset = -styling.x * (1.0F - eased);
-            const float radius = styling.y * (1.0F - eased);
-            const auto tap = [&](const float step) {
-                const float shifted = offset + step;
-                const float v = axes.y + shifted;
-                return v >= span.x && v < span.y ? layer.sample(position + transverse * shifted) : half4(0.0H);
-            };
-            return glyph_reveal_sample<half>(tap, radius) * half(glyph_reveal_opacity(local, eased, float2(timing.w, styling.w)));
-        };
-        return index < limits.y && axes.x >= slots[3 * index] ? shade() : layer.sample(position);
-    };
-    return row < line_total && axes.y >= lines[4 * row] ? line() : layer.sample(position);
-}
-
-[[stitchable]] auto glyph_reveal_group(const float2 position, const SwiftUI::Layer layer, const float4 controls, const float softness) -> half4 {
-    const float2 transverse = controls.w > 0.5F ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
-    const auto tap = [&](const float step) { return layer.sample(position + transverse * step); };
-    return glyph_reveal_sample<half>(tap, controls.y) * half(glyph_reveal_opacity(position, controls.x, float2(controls.z, softness)));
-}
-
 static inline auto ramped(const device half4* const colors, const int count, const float level) -> half4 {
     const float ramp = level * float(count - 1);
     const int lo = int(metal::floor(ramp));
@@ -106,6 +62,52 @@ struct Gauge {
         return half_width > 0.0F ? blend_normal_premul(shadowed, lit) : at.color;
     }
 };
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+[[stitchable]] auto glyph_reveal(const float2 position,
+    const SwiftUI::Layer layer,
+    const float4 bounds,
+    const device float* const slots,
+    const int count,
+    const device float* const lines,
+    const int line_count,
+    const float4 timing,
+    const float4 styling) -> half4 {
+    const float2 local = position - bounds.xy;
+    const bool vertical = styling.z > 0.5F;
+    const float2 axes = vertical ? local.yx : local;
+    const float2 transverse = vertical ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
+    const int line_total = line_count / 4;
+    const int row = reveal_slot<4>(lines, int2(0, line_total), axes.y);
+    const auto line = [&]() {
+        const device float* const record = lines + 4 * row;
+        const float2 span(record[0], record[1]);
+        const int2 limits = metal::min(int2(float2(record[2], record[3])), count / 3);
+        const int index = reveal_slot<3>(slots, limits, axes.x);
+        const auto shade = [&]() {
+            const float rank = slots[3 * index + 2];
+            const float t = metal::saturate((timing.x - timing.y * rank) / timing.z);
+            const float eased = smootherstep(0.0F, 1.0F, t);
+            const float offset = -styling.x * (1.0F - eased);
+            const float radius = styling.y * (1.0F - eased);
+            const auto tap = [&](const float step) {
+                const float shifted = offset + step;
+                const float v = axes.y + shifted;
+                return v >= span.x && v < span.y ? layer.sample(position + transverse * shifted) : half4(0.0H);
+            };
+            return glyph_reveal_sample<half>(tap, radius) * half(glyph_reveal_opacity(local, eased, float2(timing.w, styling.w)));
+        };
+        return index < limits.y && axes.x >= slots[3 * index] ? shade() : layer.sample(position);
+    };
+    return row < line_total && axes.y >= lines[4 * row] ? line() : layer.sample(position);
+}
+
+[[stitchable]] auto glyph_reveal_group(const float2 position, const SwiftUI::Layer layer, const float4 controls, const float softness) -> half4 {
+    const float2 transverse = controls.w > 0.5F ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
+    const auto tap = [&](const float step) { return layer.sample(position + transverse * step); };
+    return glyph_reveal_sample<half>(tap, controls.y) * half(glyph_reveal_opacity(position, controls.x, float2(controls.z, softness)));
+}
 
 INSTANTIATE_IMAGE_EFFECT("radial_gauge", half4, Gauge);
 

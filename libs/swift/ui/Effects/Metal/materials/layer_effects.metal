@@ -7,7 +7,7 @@
 #include "graphics/shading/distance_transform.h"
 #include "graphics/shading/fields.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant float edt_unbounded = float(HALF_MAX);
 
@@ -25,9 +25,7 @@ static inline auto stroke_coverage(const float distance, const float width, cons
     return ends.x - ends.y;
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-// --- [DISTANCE_TRANSFORM]
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void edt_row_pass(metal::texture2d<half, metal::access::read> source [[texture(0)]],
     constant shader_edt& uniforms [[buffer(0)]],
@@ -50,8 +48,6 @@ static inline auto stroke_coverage(const float distance, const float width, cons
         return slot;
     });
 }
-
-// --- [LAYER_STYLES]
 
 [[kernel]] void image_layer_styles(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],

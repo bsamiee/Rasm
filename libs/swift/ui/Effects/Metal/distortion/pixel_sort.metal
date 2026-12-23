@@ -3,7 +3,7 @@
 #include "graphics/imaging/color/grading.h"
 #include "simulation/packs.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint sort_register_limit = 64U;
 constexpr constant ulong no_sort_key = ~0UL;
@@ -99,8 +99,6 @@ template <typename Key>
     return first + int(order[uint(rank)] % sort_register_limit);
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 struct Pixel_sort {
     shader_pixel_sort record;
 
@@ -172,7 +170,7 @@ struct Pixel_sort {
     return joined(at, share == 0.0F ? at.center() : sort.moved(at, share), mode, 1.0F);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void pixel_sort_keys(const metal::texture2d<float, metal::access::read> source [[texture(0)]],
     device uint2* const keys [[buffer(0)]],

@@ -2,9 +2,11 @@
 #include "graphics/shading/blend.h"
 #include "graphics/shading/fields.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint glass_layer_count = 4U;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Glass_vertex {
     float4 position [[position]];
@@ -56,13 +58,13 @@ static inline auto composite(const Glass_layers layers, const float4 tail, metal
     return blend_normal_premul(composite(layers, tail, metal::integer_sequence<uint, Behind...>{}), float4(layers.colors[Nearest]));
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+[[fragment]] Glass_store viewport_glass_initialize() { return empty_layers(metal::make_integer_sequence<uint, glass_layer_count>{}); }
 
 [[vertex]] Glass_vertex viewport_glass_vertex(const uint index [[vertex_id]], const constant shader_glass_layers& settings [[buffer(0)]], const device float4* geometry [[buffer(1)]]) {
     return {settings.camera.projection * float4(geometry[index * 3U].xyz, 1.0F), geometry[index * 3U + 2U]};
 }
-
-[[fragment]] Glass_store viewport_glass_initialize() { return empty_layers(metal::make_integer_sequence<uint, glass_layer_count>{}); }
 
 [[fragment]] Glass_store viewport_glass_accumulate(const Glass_vertex in [[stage_in]],
     const Glass_layers previous [[imageblock_data]],

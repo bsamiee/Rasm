@@ -18,9 +18,17 @@
 #include "graphics/shading/sampling.h"
 #include "surface.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQRT1_2_F, M_SQRT1_2_F));
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Flare_colors {
+    const device float4* colors;
+
+    auto read(const uint2 index) const -> float4 { return colors[index.x]; }
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -55,8 +63,6 @@ static inline auto shaft_light(const shader_god_rays record, const float4 viewpo
     };
     return ray_light(ray, start, tap).rgb;
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 struct Bloom {
     shader_bloom record;
@@ -97,12 +103,6 @@ struct Halation {
         };
         return record.strength > 0.0F && record.radius > 0.0F ? illuminated() : at.center();
     }
-};
-
-struct Flare_colors {
-    const device float4* colors;
-
-    auto read(const uint2 index) const -> float4 { return colors[index.x]; }
 };
 
 template <bool Texture_visibility>
@@ -339,7 +339,7 @@ struct Indirect_light {
     }
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void lighting_source(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> picture [[texture(1)]],

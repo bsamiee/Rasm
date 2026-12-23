@@ -4,7 +4,7 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/lines.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[stitchable]] half4 viewport_isolines(
     const float2 position, SwiftUI::Layer layer, const float4 bounds, const float pixel, const float4 levels, const float2 widths, const half4 low, const half4 high, const half4 ink) {

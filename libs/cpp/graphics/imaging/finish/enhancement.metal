@@ -17,7 +17,9 @@ static inline auto dark_measure(const int32_t stride, const uint2 position, cons
 
 }
 
-// --- [GUIDED_FILTER] -------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+// --- [GUIDED_FILTER]
 
 [[kernel]] void guided_moments(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> input [[texture(1)]],
@@ -50,7 +52,7 @@ static inline auto dark_measure(const int32_t stride, const uint2 position, cons
     output.write(enhancement::guided_reconstruction(fitted, guide, position, texture_extent(output), parameters.rows, 4U, level), position);
 }
 
-// --- [DEHAZE] --------------------------------------------------------------------------
+// --- [DEHAZING]
 
 [[kernel]] void dark_channel(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
@@ -93,7 +95,7 @@ static inline auto dark_measure(const int32_t stride, const uint2 position, cons
     output.write(affected ? cleared() : color, position);
 }
 
-// --- [DETAIL_PYRAMID] ------------------------------------------------------------------
+// --- [PYRAMIDS]
 
 [[kernel]] void image_pyramid(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]], constant metal_grid_origin& origin [[buffer(1)]]) {

@@ -14,7 +14,22 @@
 #include "graphics/shading/sampling.h"
 #include "surface.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Value_grid {
+    const device float* values;
+    uint count;
+    uint2 extent;
+
+    auto get_width() const -> uint { return extent.x; }
+
+    auto get_height() const -> uint { return extent.y; }
+
+    auto read(const uint2 at) const -> float4 {
+        const uint index = (at.y * extent.x + at.x) * 2U;
+        return index + 1U < count ? float4(values[index], values[index + 1U], 0.0F, 1.0F) : float4(0.0F);
+    }
+};
 
 struct Cleared_image {
     metal::texture2d<half> mask;
@@ -32,21 +47,6 @@ template <typename Image>
 static inline auto mask_of(const Image) -> metal::texture2d<half> {
     return {};
 }
-
-struct Value_grid {
-    const device float* values;
-    uint count;
-    uint2 extent;
-
-    auto get_width() const -> uint { return extent.x; }
-
-    auto get_height() const -> uint { return extent.y; }
-
-    auto read(const uint2 at) const -> float4 {
-        const uint index = (at.y * extent.x + at.x) * 2U;
-        return index + 1U < count ? float4(values[index], values[index + 1U], 0.0F, 1.0F) : float4(0.0F);
-    }
-};
 
 template <typename Image = Cleared_image>
 struct Layer_sources {
@@ -89,7 +89,7 @@ static inline auto paired_layer(const float2 position, const Transition transiti
     return metal::all(uv == metal::saturate(uv)) ? half4(pair_transition(progress, endpoint, applied)) : half4(0.0H);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 template <typename Transition, typename Target = Cleared_image, typename... Image>
 [[stitchable]] half4 layer_transition(const float2 position,

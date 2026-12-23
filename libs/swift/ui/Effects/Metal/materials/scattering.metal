@@ -48,6 +48,8 @@ constexpr constant bool EnableSheenAndCoat = true;
 
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 static inline auto studio_radiance(const device shader_finish_studio& studio, const thread openpbr::OpenPBR_PreparedBsdf& lobes, const device shader_finish_light* lights, const float3 horizon)
     -> float3 {
     const metal::float3x3 colors(studio.sky.rgb * studio.sky.a, studio.horizon.rgb * studio.horizon.a, studio.strip.rgb * studio.strip.a);

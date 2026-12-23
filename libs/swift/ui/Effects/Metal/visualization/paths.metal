@@ -6,7 +6,7 @@
 #include "visualization/pigment.h"
 #include "visualization/visualization.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Stroke_vertex {
     float4 position [[position]];
@@ -32,7 +32,7 @@ static inline auto path_tip(const float2 at, const float2 end, const float2 prio
     return field_triangle(float2(metal::dot(local, across) + shape.x * apex, metal::dot(local, tangent) + shape.y), shape, apex, 0.0F).distance;
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[vertex]] auto stroke_vertex(const device float4* const paths [[buffer(0)]],
     const constant float2& extent [[buffer(1)]],

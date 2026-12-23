@@ -66,7 +66,7 @@ template <typename Read>
                : scatter_swept(scatter, at, 0.0F, read, 0.0F, planned, near, opacity, scatter_start(scatter), int(scatter.levels) - 1);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void weather_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],

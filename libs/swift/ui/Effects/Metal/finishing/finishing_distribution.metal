@@ -7,13 +7,11 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constexpr metal::sampler distribution_edge(metal::coord::pixel, metal::address::clamp_to_edge);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [STIPPLE]
 
 static inline auto pixel_index(const uint2 at, const uint width) -> uint { return at.x + width * at.y; }
 
@@ -29,14 +27,12 @@ static inline auto darkness(const float4 color, const float power) -> float {
     return metal::saturate(color.a) * (power == 1.0F ? tone : metal::fast::powr(tone, power));
 }
 
-// --- [COLOR_MATCH]
-
 static inline auto match_lookup(const metal::texture3d<float> table, const float3 color) -> float3 {
     const float side = float(table.get_width());
     return table.sample(color_match::linear, (metal::saturate(color) * (side - 1.0F) + 0.5F) / side).rgb;
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 // --- [STIPPLE]
 

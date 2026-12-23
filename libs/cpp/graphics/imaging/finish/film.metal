@@ -1,6 +1,6 @@
 #include "graphics/imaging/finish/film.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[stitchable]] auto damage_marks(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
     const Damage_marks marks = parameters_of<Damage_marks>(step);

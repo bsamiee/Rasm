@@ -11,6 +11,8 @@
 #include "graphics/shading/stars.h"
 #include "graphics/shading/varying.h"
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 namespace {
 
 inline auto fog_path(constant Fog_layer& fog, const Ray sight, const float distance, const float density) -> float {
@@ -34,39 +36,6 @@ inline auto fog_light(constant Fog_layer& fog, const float3 direction) -> float 
     return metal::fma(fog.glow, margin * (1.0F + asymmetry) / (axis * metal::sqrt(axis)), 1.0F);
 }
 
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-[[kernel]] void fog_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> colors [[texture(1)]],
-    metal::texture2d<float, metal::access::read> depth [[texture(2)]],
-    constant Fog_layer& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const float2 pixel = shading::sample_position(position);
-    const float density = varied(parameters.density, pixel / float2(texture_extent(output)));
-    const auto fogged = [&] {
-        const Ray sight = ray(parameters.lens, window_of(parameters.lens), pixel);
-        const float raw = depth.read(position).r;
-        const float projection = view_depth(parameters.lens, sight.direction);
-        const float end = raw >= depth_background_limit ? INFINITY : surface_depth(raw) && projection > 0.0F ? raw / projection : 0.0F;
-        const float distance = metal::min(end, parameters.cutoff);
-        const auto scatter = [&] {
-            const float path = fog_path(parameters, sight, distance, density);
-            const auto modulated = [&] {
-                const auto frame = transform(parameters.frame);
-                const float4 point(frame * float3(float2(position), 1.0F), 0.0F, path);
-                const float level = noise_sample(parameters.noise, point, seeded(parameters.seed), noise_footprint(frame)).value;
-                return path * metal::max(metal::fma(parameters.variation, 2.0F * level - 1.0F, 1.0F), 0.0F);
-            };
-            const float coverage = optical_coverage(parameters.variation != 0.0F && path > 0.0F && metal::isfinite(path) ? modulated() : path);
-            const float4 color = ramp_sample(colors, 0U, colors.get_width(), 0.0F, coverage);
-            const float light = parameters.glow > 0.0F ? fog_light(parameters, sight.direction) : 1.0F;
-            return premultiply(float4(color.rgb * light, color.a), coverage);
-        };
-        return distance > parameters.start ? scatter() : float4(0.0F);
-    };
-    output.write(density > 0.0F && parameters.extinction > 0.0F ? fogged() : float4(0.0F), position);
 }
 
 static inline auto starfield_radiance(constant Starfield_layer& parameters, const metal_table_texture colors, const float2 position, const float fallback_pixel) -> float3 {
@@ -113,6 +82,39 @@ static inline auto starfield_radiance(constant Starfield_layer& parameters, cons
     const float3 stars =
         star_colors > 0U ? star_light(parameters.stars, at, pixel, read, tint, parameters.jitter, parameters.variation, parameters.spike_rotation, parameters.spike_width) : float3(0.0F);
     return (stars + (glowing ? emission() : float3(0.0F))) * (dusty ? absorption() : float3(1.0F));
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+[[kernel]] void fog_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> colors [[texture(1)]],
+    metal::texture2d<float, metal::access::read> depth [[texture(2)]],
+    constant Fog_layer& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const float2 pixel = shading::sample_position(position);
+    const float density = varied(parameters.density, pixel / float2(texture_extent(output)));
+    const auto fogged = [&] {
+        const Ray sight = ray(parameters.lens, window_of(parameters.lens), pixel);
+        const float raw = depth.read(position).r;
+        const float projection = view_depth(parameters.lens, sight.direction);
+        const float end = raw >= depth_background_limit ? INFINITY : surface_depth(raw) && projection > 0.0F ? raw / projection : 0.0F;
+        const float distance = metal::min(end, parameters.cutoff);
+        const auto scatter = [&] {
+            const float path = fog_path(parameters, sight, distance, density);
+            const auto modulated = [&] {
+                const auto frame = transform(parameters.frame);
+                const float4 point(frame * float3(float2(position), 1.0F), 0.0F, path);
+                const float level = noise_sample(parameters.noise, point, seeded(parameters.seed), noise_footprint(frame)).value;
+                return path * metal::max(metal::fma(parameters.variation, 2.0F * level - 1.0F, 1.0F), 0.0F);
+            };
+            const float coverage = optical_coverage(parameters.variation != 0.0F && path > 0.0F && metal::isfinite(path) ? modulated() : path);
+            const float4 color = ramp_sample(colors, 0U, colors.get_width(), 0.0F, coverage);
+            const float light = parameters.glow > 0.0F ? fog_light(parameters, sight.direction) : 1.0F;
+            return premultiply(float4(color.rgb * light, color.a), coverage);
+        };
+        return distance > parameters.start ? scatter() : float4(0.0F);
+    };
+    output.write(density > 0.0F && parameters.extinction > 0.0F ? fogged() : float4(0.0F), position);
 }
 
 [[kernel]] void starfield_layer(

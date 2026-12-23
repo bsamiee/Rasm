@@ -5,7 +5,7 @@
 #include "simulation/particle_flow.h"
 #include "visualization/visualization.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Flow_emitter {
     shader_scatter placement;
@@ -46,7 +46,7 @@ struct Trail_vertex {
     float3 shape [[flat]];
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] auto flow_trails_seed(device shader_flow_particle* const particles [[buffer(0)]],
     const constant shader_flow_emission& spray [[buffer(1)]],

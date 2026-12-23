@@ -9,14 +9,12 @@
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/sampling.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constant bool cube3d_tetrahedral [[function_constant(0)]];
 constant bool aces_inverted [[function_constant(1)]];
 
-[[visible]] auto color_run(float4 color, uint2 position, uint2 extent, const device uchar* step) -> float4;
-
-[[stitchable]] auto next_step(const device uchar* const step) -> const device uchar* { return next_record(step); }
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename... Parameters>
 inline auto stepped(const float4 color, const device uchar* const step, float3 (&applied)(float3, Parameters...)) -> float4 {
@@ -30,7 +28,19 @@ inline auto aces_applied(const float3 color, const Aces_parameters parameters) -
     return aces_output<Inverted>(parameters.rendering, parameters.tables, color);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+static inline auto specialized(const float3 color, const Cube3d_parameters parameters) -> float3 {
+    const bool tetrahedral = is_function_constant_defined(cube3d_tetrahedral) ? cube3d_tetrahedral : parameters.interpolation == lut_interpolation_code_tetrahedral;
+    return cube3d_sampled(color, parameters, tetrahedral);
+}
+
+static inline auto specialized(const float3 color, const Aces_parameters parameters) -> float3 {
+    const bool inverted = is_function_constant_defined(aces_inverted) ? aces_inverted : parameters.inverted != 0U;
+    return inverted ? aces_applied<true>(color, parameters) : aces_applied<false>(color, parameters);
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+[[stitchable]] auto next_step(const device uchar* const step) -> const device uchar* { return next_record(step); }
 
 template <auto& Applied>
 [[stitchable]] auto color_step(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
@@ -84,6 +94,8 @@ INSTANTIATE_STITCHABLE("aces_inverse", color_step, aces_applied<true>);
 
 [[stitchable]] auto premultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return premultiply_translucent(color); }
 
+[[visible]] auto color_run(float4 color, uint2 position, uint2 extent, const device uchar* step) -> float4;
+
 [[kernel]] void color_program(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     const device uchar* steps [[buffer(0)]],
@@ -111,16 +123,6 @@ INSTANTIATE_STITCHABLE("aces_inverse", color_step, aces_applied<true>);
         return Stage{table[step_indices[index]](prior.color, position, extent, prior.record), next_record(prior.record)};
     });
     output.write(executed.color, position);
-}
-
-static inline auto specialized(const float3 color, const Cube3d_parameters parameters) -> float3 {
-    const bool tetrahedral = is_function_constant_defined(cube3d_tetrahedral) ? cube3d_tetrahedral : parameters.interpolation == lut_interpolation_code_tetrahedral;
-    return cube3d_sampled(color, parameters, tetrahedral);
-}
-
-static inline auto specialized(const float3 color, const Aces_parameters parameters) -> float3 {
-    const bool inverted = is_function_constant_defined(aces_inverted) ? aces_inverted : parameters.inverted != 0U;
-    return inverted ? aces_applied<true>(color, parameters) : aces_applied<false>(color, parameters);
 }
 
 template <typename Parameters>

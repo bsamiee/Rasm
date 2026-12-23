@@ -3,7 +3,7 @@
 #include "effect.h"
 #include "graphics/effects/coverage.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct Coverage_shown {
     shader_coverage record;
@@ -13,7 +13,7 @@ struct Coverage_shown {
     }
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 INSTANTIATE_IMAGE_EFFECT("coverage", half4, Coverage_shown);
 

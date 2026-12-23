@@ -3,7 +3,7 @@
 #include "graphics/effects/viewport_operations.h"
 #include "graphics/shading/medium.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 constant bool has_accumulation [[function_constant(0)]];
 constant bool energy_weighted [[function_constant(1)]];
@@ -20,7 +20,7 @@ static inline auto visibility(const metal::raytracing::instance_acceleration_str
     return float(query.intersect(probe, scene, ray_mask & UCHAR_MAX).type == metal::raytracing::intersection_type::none);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void viewport_sun_shadow(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> positions [[texture(1)]],

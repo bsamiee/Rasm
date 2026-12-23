@@ -1,5 +1,7 @@
 #include "graphics/shading/distance_transform.h"
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 [[kernel]] void atlas_rows(metal::texture2d<float, metal::access::read> properties [[texture(0)]], device ushort* offsets [[buffer(0)]], const uint2 line [[thread_position_in_grid]]) {
     edt_row(properties.get_width(), line.x, line.y, offsets, [&](const uint2 pixel) { return properties.read(pixel).w > 0.0F; });
 }

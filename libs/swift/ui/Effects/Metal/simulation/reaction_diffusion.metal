@@ -16,7 +16,7 @@ static inline auto laplacian_at(const metal::texture2d<float, metal::access::rea
     return metal::fma(axial, 4.0F, corners) * 0.05F;
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void field_reaction_diffusion_seed(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], constant shader_scatter& spots [[buffer(0)]], const uint2 gid [[thread_position_in_grid]]) {

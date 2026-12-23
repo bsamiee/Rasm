@@ -63,8 +63,6 @@ template <typename Paint>
     });
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 struct Foil {
     shader_foil record;
 
@@ -186,7 +184,7 @@ struct Glare {
     }
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 INSTANTIATE_IMAGE_EFFECT("foil", SwiftUI::Layer, Foil);
 INSTANTIATE_IMAGE_EFFECT("glitter", SwiftUI::Layer, Glitter);

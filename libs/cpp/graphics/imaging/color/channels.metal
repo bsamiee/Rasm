@@ -3,7 +3,7 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/sampling.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[stitchable]] auto channels(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
     const auto [source, red, green, blue, alpha] = parameters_of<Channels_parameters>(step);
