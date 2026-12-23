@@ -4,7 +4,7 @@ import { Face } from '@rasm/typography/font/face';
 import { MathTable } from '@rasm/typography/font/math';
 import { Array, Effect, Layer, Option, Record } from 'effect';
 import { Digest } from 'effect/crypto';
-import { MathConstant } from 'harfbuzzjs/font';
+import { Font } from 'harfbuzzjs/font';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -52,7 +52,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('MathTable', (methods) => {
     ] as const)(
         'reads MATH constants as em fractions and percents as ratios, null script percents falling back to MathML Core $constants.SCRIPT_PERCENT_SCALE_DOWN',
         Effect.fnUntraced(function* ({ stated, constants }) {
-            assert.deepStrictEqual((yield* table(stated)).constants, { ...Record.map(MathConstant, () => 0), ...constants });
+            assert.deepStrictEqual((yield* table(stated)).constants, { ...Record.map(Font.MathConstant, () => 0), ...constants });
         }),
     );
 

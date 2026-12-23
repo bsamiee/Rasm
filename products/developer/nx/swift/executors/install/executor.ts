@@ -1,9 +1,9 @@
 import { homedir, userInfo } from 'node:os';
-import { basename, dirname, join, normalize, resolve } from 'node:path';
+import { basename, join, normalize, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Console, Effect, Equal, FileSystem, Option, PathFilter, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Console, DateTime, Effect, FileSystem, Option, PathFilter, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
 
@@ -62,10 +62,15 @@ const install = executor(
         const signProduct = (staged: string, destination: string) => UndefinedOr.match(signers.get(destination), { onUndefined: () => Effect.void, onDefined: (sign) => run([...sign, '--sign', 'Apple Development', staged], { cwd: root }).pipe(Effect.asVoid) });
         yield* Array.isReadonlyArrayNonEmpty(runs)
             ? Effect.gen(function* () {
-                  const [{ Ffi }, { CoreFoundation }, { Notifications }, { Processes }] = yield* Effect.promise(() => Promise.all([import('@rasm/darwin/ffi'), import('@rasm/darwin/frameworks/core-foundation'), import('@rasm/darwin/notifications'), import('@rasm/darwin/processes')]));
-                  const native = yield* Ffi.make;
-                  const coreFoundation = yield* CoreFoundation.make.pipe(Effect.provideService(Ffi, native));
-                  const processes = yield* Processes.make.pipe(Effect.provideServiceEffect(Notifications, Notifications.make), Effect.provideService(CoreFoundation, coreFoundation), Effect.provideService(Ffi, native));
+                  const native = yield* Effect.cached(
+                      Effect.gen(function* () {
+                          const [{ Ffi }, { CoreFoundation }, { Notifications }, { Processes }] = yield* Effect.promise(() => Promise.all([import('@rasm/darwin/ffi'), import('@rasm/darwin/frameworks/core-foundation'), import('@rasm/darwin/notifications'), import('@rasm/darwin/processes')]));
+                          const ffi = yield* Ffi.make;
+                          const coreFoundation = yield* CoreFoundation.make.pipe(Effect.provideService(Ffi, ffi));
+                          const processes = yield* Processes.make.pipe(Effect.provideServiceEffect(Notifications, Notifications.make), Effect.provideService(CoreFoundation, coreFoundation), Effect.provideService(Ffi, ffi));
+                          return { coreFoundation, processes };
+                      }),
+                  );
                   const fs = yield* FileSystem.FileSystem;
                   const builds = yield* Effect.forEach(
                       runs,
@@ -94,6 +99,7 @@ const install = executor(
                           const agents = yield* Effect.forEach(
                               (yield* NxWorkspace.list(directory)).filter((name) => name.endsWith('.plist')),
                               Effect.fnUntraced(function* (name) {
+                                  const { coreFoundation } = yield* native;
                                   const { Label, BundleProgram } = yield* fs.readFile(join(directory, name)).pipe(
                                       Effect.flatMap(coreFoundation.decodePropertyList),
                                       Effect.flatMap(decodeAgent),
@@ -110,13 +116,12 @@ const install = executor(
                           return { destination, agents, pairs: [[source, destination] as const, ...artifacts] };
                       }),
                   );
-                  const running = yield* processes.list;
-                  const prior = new Map(running.map(({ pid, started }) => [pid, started]));
-                  const folders = new Set(Array.getSomes(yield* Effect.forEach(running, (process) => Option.match(process.executable, { onSome: Effect.succeedSome, onNone: () => processes.invocation(process).pipe(Effect.map(Struct.get('executable')), Effect.option) }))).map(dirname));
                   yield* delivery.install([...bundles.flatMap(({ pairs }) => pairs), ...executables], signProduct);
+                  const replaced = yield* DateTime.now;
                   yield* Effect.forEach(
                       bundles.filter(({ agents }) => agents.length > 0),
                       Effect.fnUntraced(function* ({ destination, agents }) {
+                          const { processes } = yield* native;
                           yield* run(['open', '-n', '-g', '-j', '-W', destination], { cwd: root });
                           yield* Effect.forEach(
                               agents,
@@ -130,17 +135,25 @@ const install = executor(
                                       );
                                   });
                                   const current = yield* activate();
-                                  const { pid, executable, started } = Equal.equals(prior.get(current.pid), current.started) ? yield* activate('-k') : current;
+                                  const { pid, executable, started } = DateTime.isLessThan(current.started, replaced) ? yield* activate('-k') : current;
                                   const installed = yield* fs.realPath(program);
-                                  yield* Equal.equals(prior.get(pid), started) || !Option.contains(executable, installed) ? Effect.fail(new Cause.UnknownError(executable, `${label} did not start the installed ${installed} (pid ${pid})`)) : Console.log(`${label}: pid ${pid} runs ${installed}`);
+                                  yield* DateTime.isLessThan(started, replaced) || !Option.contains(executable, installed) ? Effect.fail(new Cause.UnknownError(executable, `${label} did not start the installed ${installed} (pid ${pid})`)) : Console.log(`${label}: pid ${pid} runs ${installed}`);
                               }),
                               { discard: true },
                           );
                       }),
                       { discard: true },
                   );
-                  const stale = bundles.filter(({ agents, destination }) => agents.length === 0 && folders.has(join(destination, 'Contents', 'MacOS'))).map(({ destination }) => basename(destination, '.app'));
-                  yield* Array.isReadonlyArrayNonEmpty(stale) ? Console.log(`stale until relaunch: ${stale.join(', ')}`) : Effect.void;
+                  const stale = yield* Effect.filter(
+                      bundles.filter(({ agents }) => agents.length === 0).map(Struct.get('destination')),
+                      (destination) =>
+                          fs.realPath(destination).pipe(
+                              Effect.flatMap((bundle) => run(['lsappinfo', 'find', `bundlepath=${bundle}`], { cwd: root })),
+                              Effect.map(({ stdout }) => String.isNonEmpty(stdout.trim())),
+                          ),
+                      { concurrency: 'unbounded' },
+                  );
+                  yield* Array.isReadonlyArrayNonEmpty(stale) ? Console.log(`stale until relaunch: ${stale.map((destination) => basename(destination, '.app')).join(', ')}`) : Effect.void;
               })
             : delivery.install(executables, signProduct);
         yield* Effect.forEach(commands, ({ destination }) => Console.log(`installed: ${destination}`), { discard: true });

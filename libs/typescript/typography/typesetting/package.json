@@ -60,7 +60,8 @@
         "icu": "catalog:",
         "justif": "catalog:",
         "utopia-core": "catalog:",
-        "woff-lib": "catalog:"
+        "woff-lib": "catalog:",
+        "woff2-codec": "catalog:"
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",

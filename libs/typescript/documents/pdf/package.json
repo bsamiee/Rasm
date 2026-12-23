@@ -57,6 +57,7 @@
         "./protection/encryption": "./protection/encryption.ts",
         "./protection/hidden-information": "./protection/hidden-information.ts",
         "./protection/signatures": "./protection/signatures.ts",
+        "./qpdf": "./qpdf.ts",
         "./viewer/pdfjs": "./viewer/pdfjs.ts",
         "./viewer/reader": "./viewer/reader.ts",
         "./viewer/reader.css": "./viewer/reader.css",
