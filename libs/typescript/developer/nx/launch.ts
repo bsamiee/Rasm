@@ -2,11 +2,10 @@ import { homedir, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import process, { platform } from 'node:process';
 import { parseArgs } from 'node:util';
-import { type ExecutorContext, hashArray } from '@nx/devkit';
+import { type ExecutorContext, hashArray, type ProjectGraphProjectNode } from '@nx/devkit';
 import { Array, Cause, Console, Effect, FileSystem, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
-import type { executor } from '#/executor';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -86,30 +85,24 @@ const Launch = {
     Channel,
     Sampling,
     Toolchain,
-    prepare: Effect.fnUntraced(function* ({ id, target, project, context, words, seed: override }: Parameters<Parameters<ReturnType<typeof executor>['with']>[0]['prepare']>[0]) {
+    prepare: Effect.fnUntraced(function* ({ id, target, project, context, words, seed: override }: { readonly id: string; readonly target: string; readonly project: ProjectGraphProjectNode; readonly context: ExecutorContext; readonly words: readonly string[]; readonly seed: unknown }) {
         const declared = project.data.targets?.[target];
-        const raw: unknown = declared?.metadata?.['launch'];
-        const inherited = yield* ChildProcessSpawner.ChildProcessSpawner;
-        return yield* raw === undefined
-            ? Effect.succeed({ spawner: inherited, seed: undefined, channels: undefined, words })
-            : Effect.gen(function* () {
-                  const policy = yield* decodePolicy(raw);
-                  const host: unknown = project.data.metadata?.['host'];
-                  const variant = context.taskGraph?.tasks[id]?.target.configuration ?? context.configurationName;
-                  const configuration: unknown = variant === undefined ? undefined : declared?.configurations?.[variant];
-                  const extra = yield* Effect.forEach([project.data.metadata, declared?.options, configuration], (source: unknown) => (Predicate.hasProperty(source, 'channels') ? decodeChannels(source.channels) : Effect.succeed([])));
-                  const channels = Array.dedupe([...extra.flat(), ...(Predicate.isString(host) ? Option.getOrElse(Record.get(HOST_CHANNELS, host), () => []) : [])]);
-                  return yield* UndefinedOr.match(policy.sampling, {
-                      onUndefined: () => Effect.map(spawner(channels, {}, policy.toolchain), (made) => ({ spawner: made, seed: undefined, channels, words })),
-                      onDefined: Effect.fnUntraced(function* ({ flags = [], environment }) {
-                          const { tokens, values } = parseArgs({ args: [...words], options: { seed: { type: 'string' } }, strict: false, tokens: true });
-                          const stated = new Set(tokens.flatMap((token) => (token.kind === 'option' && token.name === 'seed' ? Array.range(token.index, token.index + Number(token.inlineValue === false)) : [])));
-                          const seed = yield* policy.fresh === true ? freshSeed(id) : UndefinedOr.match(override ?? values.seed, { onUndefined: () => taskSeed(id, context), onDefined: decodeSeed });
-                          const seeded = UndefinedOr.match(environment, { onUndefined: Record.empty<string, string>, onDefined: (name) => ({ [name]: String(seed) }) });
-                          return { spawner: yield* spawner(channels, seeded, policy.toolchain), seed, channels, words: [...flags.map((flag) => `${flag}=${seed}`), ...words.filter((_, index) => !stated.has(index))] };
-                      }),
-                  });
-              });
+        const policy = yield* decodePolicy(declared?.metadata?.['launch']);
+        const host: unknown = project.data.metadata?.['host'];
+        const variant = context.taskGraph?.tasks[id]?.target.configuration ?? context.configurationName;
+        const configuration: unknown = variant === undefined ? undefined : declared?.configurations?.[variant];
+        const extra = yield* Effect.forEach([project.data.metadata, declared?.options, configuration], (source: unknown) => (Predicate.hasProperty(source, 'channels') ? decodeChannels(source.channels) : Effect.succeed([])));
+        const channels = Array.dedupe([...extra.flat(), ...(Predicate.isString(host) ? Option.getOrElse(Record.get(HOST_CHANNELS, host), () => []) : [])]);
+        return yield* UndefinedOr.match(policy.sampling, {
+            onUndefined: () => Effect.map(spawner(channels, {}, policy.toolchain), (made) => ({ spawner: made, seed: undefined, channels, words })),
+            onDefined: Effect.fnUntraced(function* ({ flags = [], environment }) {
+                const { tokens, values } = parseArgs({ args: [...words], options: { seed: { type: 'string' } }, strict: false, tokens: true });
+                const stated = new Set(tokens.flatMap((token) => (token.kind === 'option' && token.name === 'seed' ? Array.range(token.index, token.index + Number(token.inlineValue === false)) : [])));
+                const seed = yield* policy.fresh === true ? freshSeed(id) : UndefinedOr.match(override ?? values.seed, { onUndefined: () => taskSeed(id, context), onDefined: decodeSeed });
+                const seeded = UndefinedOr.match(environment, { onUndefined: Record.empty<string, string>, onDefined: (name) => ({ [name]: String(seed) }) });
+                return { spawner: yield* spawner(channels, seeded, policy.toolchain), seed, channels, words: [...flags.map((flag) => `${flag}=${seed}`), ...words.filter((_, index) => !stated.has(index))] };
+            }),
+        });
     }),
 };
 

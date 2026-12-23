@@ -7,6 +7,8 @@ noIgnore: [hidden]
 outlineRules:
     cpp: tools/ast-grep/outline/cpp.yml
     java: tools/ast-grep/outline/java.yml
+    swift: tools/ast-grep/outline/swift.yml
+    typescript: tools/ast-grep/outline/typescript.yml
     yaml: tools/ast-grep/outline/yaml.yml
 
 # --- [LANGUAGES] ------------------------------------------------------------------------
@@ -36,20 +38,10 @@ customLanguages:
         extensions: [rs]
         expandoChar: µ
         outlineRules: tools/ast-grep/outline/rust.yml
-    swiftlang:
-        libraryPath: .cache/.build/ast-grep/swift.so
-        languageSymbol: tree_sitter_swift
-        extensions: [swift, swiftinterface]
-        expandoChar: µ
-        outlineRules: tools/ast-grep/outline/swift.yml
-    tsxlang:
-        libraryPath: .cache/.build/ast-grep/tsx.so
-        languageSymbol: tree_sitter_tsx
-        extensions: [ts, tsx, mts, cts, js, jsx, mjs, cjs]
-        outlineRules: tools/ast-grep/outline/typescript.yml
 
 languageGlobs:
     cpp: ['*.c', '*.m', '*.mm', '*.metal', '*.h', '*.cppm']
+    swift: ['*.swiftinterface']
 
 # --- [INJECTIONS] -----------------------------------------------------------------------
 

@@ -1,0 +1,13 @@
+-std=c++2d
+-fno-exceptions
+-ftrap-function=abort
+-fstrict-flex-arrays=3
+-fstack-protector-strong
+-Weverything
+-Wno-c++98-compat-pedantic
+-Wno-pre-c23-compat
+-Wno-padded
+-Wno-switch-default
+-Wno-nullability-extension
+-Werror
+-I../../../swift/macos/DarwinExports/include

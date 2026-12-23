@@ -7,13 +7,6 @@
             "schema": "./executors/cmake/schema.json",
             "description": "Configures CMake presets, records File API replies, builds the targets of batched projects sharing a tree, preset, and arguments in one cmake --build, applies the clang-tidy fixes a built preset exports, and runs follow-up commands"
         },
-        "bench": { "implementation": "./dist/executors/bench/executor#runBench", "schema": "./executors/bench/schema.json", "description": "Runs Release Google Benchmark executables of the workspace and of its merge base in interleaved rounds of a timed and an allocation-counting process" },
-        "test": {
-            "implementation": "./dist/executors/test/executor#runTests",
-            "batchImplementation": "./dist/executors/test/executor#runTests",
-            "preferBatch": true,
-            "schema": "./executors/test/schema.json",
-            "description": "Configures CMake presets, records File API replies, builds the targets of batched projects sharing a tree, preset, and arguments in one cmake --build, applies the clang-tidy fixes a built preset exports, and runs follow-up commands"
-        }
+        "bench": { "implementation": "./dist/executors/bench/executor#runBench", "schema": "./executors/bench/schema.json", "description": "Runs Release Google Benchmark executables of the workspace and of its merge base in interleaved rounds of a timed and an allocation-counting process" }
     }
 }

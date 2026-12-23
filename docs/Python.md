@@ -228,18 +228,17 @@ Tool behavior that decides where each setting sits:
 
 `@rasm/nx-python` infers projects from each `**/uv.lock`, its members, and the member globs of the manifest beside it:
 
-| [INDEX] | [TARGET]                       | [PROJECTS]                            | [RUNS]                                                        |
-| :-----: | :----------------------------- | :------------------------------------ | :------------------------------------------------------------ |
-|  [01]   | `check--uv`                    | Each uv root project                  | `uv lock --check`                                             |
-|  [02]   | `check--ty-<platform>`         | Each uv root project                  | `ty check` of its workspace for one `environments` platform   |
-|  [03]   | `check--{mypy,refurb,vulture}` | Member holding Python files           | One checker over the member                                   |
-|  [04]   | `upgrade`                      | Each uv root project                  | `uv lock --upgrade` of the root and each script lock under it |
-|  [05]   | `build`                        | Member with `[build-system]`          | `uv build --no-sources` into `.artifacts/uv/<project>`        |
-|  [06]   | `install`                      | Built member declaring scripts        | `uv tool install` at the versions its lock holds              |
-|  [07]   | `nx-release-publish`           | Versioned member without `Private ::` | `uv publish`                                                  |
-|  [08]   | `test`                         | Member with `test_*.py`, not hosted   | `pytest` from its uv root with group `test`                   |
-|  [09]   | `bench`                        | Member with `bench_*.py`, not hosted  | `pytest-benchmark` with group `bench`                         |
-|  [10]   | `clean`                        | Every member                          | `__pycache__`, each uv root's `.venv`                         |
+| [INDEX] | [TARGET]             | [PROJECTS]                            | [RUNS]                                                        |
+| :-----: | :------------------- | :------------------------------------ | :------------------------------------------------------------ |
+|  [01]   | `check`              | Each uv root project                  | `uv lock --check`, `ty check` for each `environments` platform |
+|  [03]   | `check`              | Member holding Python files           | `mypy`, `refurb`, `vulture`                                   |
+|  [04]   | `upgrade`            | Each uv root project                  | `uv lock --upgrade` of the root and each script lock under it |
+|  [05]   | `build`              | Member with `[build-system]`          | `uv build --no-sources` into `.artifacts/uv/<project>`        |
+|  [06]   | `install`            | Built member declaring scripts        | `uv tool install` at the versions its lock holds              |
+|  [07]   | `nx-release-publish` | Versioned member without `Private ::` | `uv publish`                                                  |
+|  [08]   | `test`               | Member with `test_*.py`, not hosted   | `pytest` from its uv root with group `test`                   |
+|  [09]   | `bench`              | Member with `bench_*.py`, not hosted  | `pytest-benchmark` with group `bench`                         |
+|  [10]   | `clean`              | Every member                          | `__pycache__`, each uv root's `.venv`                         |
 
 `@rasm/nx-blender` infers projects from `**/blender_manifest.toml`, each owned by the uv root whose lock lists its folder or one above it as a member:
 
@@ -279,7 +278,7 @@ Diagnostic coverage:
 - Run both workspace checks and each member check for project diagnostics. An affected run can skip unchanged projects
 
 Commands:
-- `nx check <member>` / `nx check--ty-linux rasm` / `nx check rasm-blender-workspace` -> runs member checkers, ty for one platform, or every root check
+- `nx check <member>` / `nx check rasm` / `nx check rasm-blender-workspace` -> runs member checkers, or lock check and ty over one root
 - `nx test <suite>` / `nx test-host <suite> -c ui` -> runs a portable suite, or a hosted suite in a visible Blender window
 - `nx build <member>` / `nx pack <extension>` -> writes a wheel and sdist, or extension archives
 - `nx upgrade rasm` / `nx upgrade rasm-blender-workspace` -> moves every version of the root or Blender lock and the script locks under it forward

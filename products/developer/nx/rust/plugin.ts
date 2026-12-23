@@ -389,7 +389,7 @@ const plugin = Plugin({
                     onNonEmpty: (targets) => [
                         durable
                             ? Plugin.bench(context, { weight: context.cores, inputs: SOURCES, options: { cwd, package: name, targets, outputDir: benchOutputDir }, configurations: Record.fromIterableWith(benchProfiles, (mode) => [mode, { profile: mode }]) })
-                            : { verb: 'bench', target: cargoTarget('bench', { ...selected, commands: [{ args: Array.make('bench', '--locked', '--benches') }] }, { executor: executor('test'), cache: false, parallelism: false }) },
+                            : { verb: 'bench', target: cargoTarget('bench', { ...selected, commands: [{ args: Array.make('bench', '--locked', '--benches') }] }, { cache: false, parallelism: false }) },
                     ],
                 });
                 const buildConfigs = Record.map({ ...Record.fromIterableBy(profiles, Function.identity), release: releaseProfile }, (held) => ({ commands: [{ args: Array.make('build', ...COMPILER_FLAGS, '--profile', held) }], outputs: outputs(products, held) }));
@@ -422,7 +422,7 @@ const plugin = Plugin({
                 const testInputs = [...SOURCES, ...snapshots, ...mutation.pipe(Option.map(Struct.get('input')), Option.toArray), ...(nextested ? [...nextest.map((at) => NxWorkspace.fileset(at)), { env: 'NEXTEST_PROFILE' }, { runtime: 'cargo nextest --version' }] : [])];
                 const snapConfig = { commands: [{ args: Array.make('tree', '--locked', '--depth', '0') }, { args: Array.make('insta', 'test', ...FEATURES, '--test-runner', 'nextest', '--disable-nextest-doctest', '--check', '--unreferenced', 'reject') }] };
                 const testConfigs = { ...(nextested && snapshots.length > 0 && { snapshots: snapConfig }), ...mutantsConfig };
-                const checkConfigs = { clippy: { commands: [{ args: Array.make('clippy', ...selection) }] }, ...Record.fromIterableWith(released.has(root) ? strategies : [], (panicked) => [panicked, { commands: lint([...features, '--profile', panicked, ...COMPILER_FLAGS]) }]) };
+                const checkConfigs = Record.fromIterableWith(released.has(root) ? strategies : [], (panicked) => [panicked, { commands: lint([...features, '--profile', panicked, ...COMPILER_FLAGS]) }]);
                 const packInputs = [...SOURCES, ...Array.dedupe([crate, ...linked].flatMap(Struct.get('readmes'))).map((at) => NxWorkspace.fileset(at))];
                 const rows: readonly Plugin['TargetRow'][] = [
                     ...benchRows,
@@ -432,7 +432,7 @@ const plugin = Plugin({
                               {
                                   verb: 'test',
                                   ...(crate.dependencies.some((dependency) => dependency.name === 'proptest') && { sampling: { environment: 'PROPTEST_RNG_SEED' } }),
-                                  target: cargoTarget(nextested ? 'nextest run' : 'test', { ...selected, commands: testCommands }, { executor: executor('test'), cache: true, inputs: testInputs, configurations: testConfigs }),
+                                  target: cargoTarget(nextested ? 'nextest run' : 'test', { ...selected, commands: testCommands }, { cache: true, inputs: testInputs, configurations: testConfigs }),
                               },
                           ]
                         : []),

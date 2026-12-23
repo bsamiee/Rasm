@@ -25,7 +25,7 @@ test.for(['.', 'nested'])('keeps the checker and test environments of a member a
     vi.stubEnv('NX_WORKSPACE_ROOT', workspace.root);
     const graph = await workspace.graph(python, ENVIRONMENTS);
 
-    await expect(workspace.execute(runCommands, { graph, project: 'library', target: 'check' })).resolves.toMatchObject(PASSED);
+    await expect(workspace.execute(runCommands, { graph, project: 'library', target: 'check--python' })).resolves.toMatchObject(PASSED);
     await expect(workspace.execute(runCommands, { graph, project: 'library', target: 'test' })).resolves.toMatchObject(PASSED);
     expect(
         workspace
@@ -43,29 +43,29 @@ test.for([
     lock({ ...root({ dev: ['mypy'] }), ...member('proj/declaring', { project: { dependencies: ['packaging'] } }, VERSIONED), ...member('proj/importing', {}, VERSIONED) });
     const graph = await workspace.graph(python, options);
 
-    await expect(workspace.execute(runCommands, { graph, project: 'declaring', target: 'check' })).resolves.toMatchObject(PASSED);
-    await expect(workspace.execute(runCommands, { graph, project: 'importing', target: 'check' })).rejects.toMatchObject(EXITED);
+    await expect(workspace.execute(runCommands, { graph, project: 'declaring', target: 'check--python' })).resolves.toMatchObject(PASSED);
+    await expect(workspace.execute(runCommands, { graph, project: 'importing', target: 'check--python' })).rejects.toMatchObject(EXITED);
 });
 
 test('checks a nested uv root that is its own only member with mypy and ty under one check target', async ({ workspace, lock, member }) => {
     lock(member('solo', { project: { name: 'library' }, 'dependency-groups': { dev: ['mypy', 'ty'] } }, ONE), 'solo');
     const graph = await workspace.graph(python, ENVIRONMENTS);
 
-    await expect(workspace.execute(runCommands, { graph, project: 'library', target: 'check' })).resolves.toMatchObject(PASSED);
+    await expect(workspace.execute(runCommands, { graph, project: 'library', target: 'check--python' })).resolves.toMatchObject(PASSED);
 });
 
 test('checks a member whose optional dependencies alone hold mypy', async ({ workspace, lock, root, member }) => {
     lock({ ...root(), ...member('proj/library', { project: { 'optional-dependencies': { lint: ['mypy'] } } }, ONE) });
     const graph = await workspace.graph(python);
 
-    await expect(workspace.execute(runCommands, { graph, project: 'library', target: 'check' })).resolves.toMatchObject(PASSED);
+    await expect(workspace.execute(runCommands, { graph, project: 'library', target: 'check--python' })).resolves.toMatchObject(PASSED);
 });
 
 test('installs the members and the group naming ty into the check environment, and no other default group', async ({ workspace, lock, root, member }) => {
     lock({ ...root({ dev: ['ty'], test: ['iniconfig'] }, { uv: { 'default-groups': 'all' } }), ...member('proj/library', {}, ONE) });
     const graph = await workspace.graph(python, ENVIRONMENTS);
 
-    await expect(workspace.execute(runCommands, { graph, project: 'uv-tutorial', target: 'check' })).resolves.toMatchObject(PASSED);
+    await expect(workspace.execute(runCommands, { graph, project: 'uv-tutorial', target: 'check--python' })).resolves.toMatchObject(PASSED);
 
     const installed = new Set(
         workspace
@@ -81,7 +81,7 @@ test('installs the members and the group naming ty into the check environment, a
 test('fails the root ty check for a type error in a member with no check target of its own', async ({ workspace, write, lock, root, member }) => {
     lock({ ...root({ dev: ['ty'] }), ...member('proj/library', {}, ONE), ...member('proj/application', { project: { dependencies: ['library'] }, ...SOURCED }) });
     const graph = await workspace.graph(python);
-    const task = { graph, project: 'uv-tutorial', target: 'check' };
+    const task = { graph, project: 'uv-tutorial', target: 'check--python' };
 
     expect(['library', 'application'].map((name) => 'check' in (graph.nodes[name]?.data.targets ?? {}))).toStrictEqual([false, false]);
     await expect(workspace.execute(runCommands, task)).resolves.toMatchObject(PASSED);
@@ -96,7 +96,7 @@ test('fails the root ty check for a type error in a member with no check target 
 test('checks shared sources in the uv workspace typeCheckFiles names for them', async ({ workspace, write, lock, root }) => {
     lock({ ...Record.mapKeys(root({ dev: ['ty'] }), (file) => posix.join('host', file)), 'shared/plugin.py': 'value: int = 1\n' }, 'host');
     const graph = await workspace.graph(python, { typeCheckFiles: { host: ['shared/plugin.py'] } });
-    const task = { graph, project: 'uv-tutorial', target: 'check' };
+    const task = { graph, project: 'uv-tutorial', target: 'check--python' };
 
     await expect(workspace.execute(runCommands, task)).resolves.toMatchObject(PASSED);
 
@@ -108,7 +108,7 @@ test('checks shared sources in the uv workspace typeCheckFiles names for them', 
 test('passes Refurb the mypy arguments the manifest configures', async ({ workspace, write, lock, root, member }) => {
     lock({ ...root({ dev: ['refurb'] }, { tool: { refurb: { mypy_args: ['--exclude', 'generated[.]py$'] } } }), ...member('proj/library', {}, ONE), 'proj/library/src/library/generated.py': 'def incomplete(\n' });
     const graph = await workspace.graph(python);
-    const task = { graph, project: 'library', target: 'check' };
+    const task = { graph, project: 'library', target: 'check--python' };
 
     await expect(workspace.execute(runCommands, task)).resolves.toMatchObject(PASSED);
 
@@ -167,7 +167,7 @@ test('refuses member tests and the root check once a sibling manifest leaves the
     const graph = await write(member('proj/application', { project: { dependencies: ['library', 'packaging'] }, ...SOURCED })).graph(python);
 
     await expect(workspace.execute(runCommands, { graph, project: 'library', target: 'test' })).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Exited' } }] });
-    await expect(workspace.execute(runCommands, { graph, project: 'uv-tutorial', target: 'check' })).rejects.toMatchObject(EXITED);
+    await expect(workspace.execute(runCommands, { graph, project: 'uv-tutorial', target: 'check--python' })).rejects.toMatchObject(EXITED);
 });
 
 test.for([
@@ -212,9 +212,9 @@ test('removes the environments, bytecode, and tool caches of a member under clea
     vi.stubEnv('PYTHONPYCACHEPREFIX', undefined);
     const graph = await workspace.graph(python, { environmentPath: '.cache/uv/envs' });
     const caches = () => new Set([...workspace.files()].filter((file) => file.startsWith('.cache/') || (file.startsWith('proj/library/') && file.includes('/__pycache__/'))));
-    await workspace.execute(runCommands, { graph, project: 'application', target: 'check' });
+    await workspace.execute(runCommands, { graph, project: 'application', target: 'check--python' });
     const sibling = caches();
-    await workspace.execute(runCommands, { graph, project: 'library', target: 'check' });
+    await workspace.execute(runCommands, { graph, project: 'library', target: 'check--python' });
     await workspace.execute(runCommands, { graph, project: 'library', target: 'test' });
     const written = caches().difference(sibling);
 
@@ -239,7 +239,7 @@ test('passes mypy the lowest Python minor each requires-python range admits', as
 
     const passed = await Promise.all(
         names.map(async ([project, range]) => {
-            const { commands } = await workspace.targetOptions(Schema.Struct({ commands: Schema.Array(Schema.Struct({ command: Schema.Array(Schema.String) })) }), { graph, project, target: 'check' });
+            const { commands } = await workspace.targetOptions(Schema.Struct({ commands: Schema.Array(Schema.Struct({ command: Schema.Array(Schema.String) })) }), { graph, project, target: 'check--python' });
             const words = commands[0]?.command ?? [];
             return [range, words[words.indexOf('--python-version') + 1]] as const;
         }),

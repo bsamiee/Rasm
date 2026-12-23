@@ -1,7 +1,6 @@
 import { Effect, Schema } from 'effect';
-import { ExecutorCommand } from '#/command';
+import { ExecutorCommand, ExecutorStep } from '#/command';
 import { executor } from '#/executor';
-import { ExecutorStep } from '#/step';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

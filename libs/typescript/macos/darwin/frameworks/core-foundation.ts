@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import { X509Certificate } from 'node:crypto';
 import { Array, Context, DateTime, Effect, Filter, Match, Option, PlatformError, Predicate, Record, Result } from 'effect';
 import { Ffi } from '#/ffi';
-import { sdk } from '#/sdk';
+import { sdk } from '#/sdk/bindings';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

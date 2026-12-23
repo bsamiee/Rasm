@@ -1,9 +1,9 @@
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { normalizePath } from '@nx/devkit';
 import { hashFile } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
-import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import type { API } from '@typescript/native/async';
 import { Array, Cause, Effect, Fiber, FileSystem, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
@@ -70,7 +70,7 @@ const build = executor(
                     const held = yield* read(binding);
                     yield* Option.exists(held, Record.every(isIntact)) ? Effect.void : fs.remove(resolve(root, program.state), { force: true });
                     yield* compile(program);
-                    const written = Record.fromIterableWith((yield* Fiber.join(listed))[index] ?? [], (at) => [NxWorkspace.relativize(root, at), hashFile(at) ?? '']);
+                    const written = Record.fromIterableWith((yield* Fiber.join(listed))[index] ?? [], (at) => [normalizePath(relative(root, at)), hashFile(at) ?? '']);
                     yield* write(binding, written);
                     return { held, written };
                 }),

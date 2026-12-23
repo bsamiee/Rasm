@@ -1,5 +1,5 @@
 id: no-module-alias
-language: swiftlang
+language: swift
 severity: error
 files: ['**/Package.swift', '**/Package@swift-*.swift']
 utils:

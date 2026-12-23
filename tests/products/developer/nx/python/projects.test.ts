@@ -26,7 +26,7 @@ test.for([
     const graph = await workspace.graph(python);
 
     expect(graph.nodes[name]?.data.root).toBe(folder);
-    await expect(workspace.execute(runCommands, { graph, project: name, target: 'check' })).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(runCommands, { graph, project: name, target: 'check--python' })).resolves.toMatchObject({ success: true });
 });
 
 test('names a uv root at the Nx workspace root by its folder when no other manifest names it', async ({ workspace, lock }) => {
@@ -67,7 +67,7 @@ test.for([
     write(nested(member('proj/library', { project: { dependencies }, tool: { uv: { sources: { internal: { workspace: true } } } } })));
     const graph = await workspace.graph(python);
 
-    await expect(Promise.allSettled([workspace.execute(runCommands, { graph, project: 'uv-tutorial', target: 'check' })])).resolves.toMatchObject([outcome]);
+    await expect(Promise.allSettled([workspace.execute(runCommands, { graph, project: 'uv-tutorial', target: 'check--python' })])).resolves.toMatchObject([outcome]);
 });
 
 test('links a member to each member its manifest depends on and to none its dependency groups alone install', async ({ workspace, lock, member }) => {
@@ -170,7 +170,7 @@ test('keeps a member added without uv lock a project, warning once, failing the 
 
     expect([Record.keys(graph.nodes).toSorted(), 'build' in (graph.nodes['library']?.data.targets ?? {})]).toStrictEqual([['added', 'library', 'root'], false]);
     expect(warned.mock.calls).toStrictEqual([[expect.stringMatching(/^no checker, test, or build target from uv\.lock: .*Missing workspace member `added`/v)]]);
-    await expect(workspace.execute(runCommands, { graph, project: 'root', target: 'check' })).rejects.toMatchObject(EXITED);
+    await expect(workspace.execute(runCommands, { graph, project: 'root', target: 'check--python' })).rejects.toMatchObject(EXITED);
 
     lock({});
 
@@ -200,5 +200,5 @@ test('reads each uv workspace from its own folder while UV_PROJECT names another
     write({ 'nested/other/pyproject.toml': { tool: { uv: { workspace: { members: ['pkg', 'stale'] } } } }, 'nested/other/stale/pyproject.toml': { project: { name: 'stale', ...VERSION } } });
 
     expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['library', 'other', 'pkg', 'root']);
-    await expect(workspace.execute(runCommands, { graph, project: 'root', target: 'check' })).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(runCommands, { graph, project: 'root', target: 'check--python' })).resolves.toMatchObject({ success: true });
 });
