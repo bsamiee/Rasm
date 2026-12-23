@@ -14,5 +14,25 @@
         "effect": "catalog:",
         "nx": "catalog:",
         "vitest": "catalog:"
+    },
+    "nx": {
+        "targets": {
+            "test": {
+                "inputs": [
+                    "...",
+                    "{workspaceRoot}/{Directory.Build.props,Directory.Build.targets,Directory.Packages.props,NuGet.config,global.json}",
+                    "{workspaceRoot}/libs/typescript/developer/nx/msbuild/{*.cs,MsbuildAnalyzer.csproj,packages.lock.json}",
+                    {
+                        "runtime": "dotnet --version"
+                    },
+                    {
+                        "env": "NUGET_LOCAL_SOURCE"
+                    },
+                    {
+                        "env": "NUGET_FALLBACK_PACKAGES"
+                    }
+                ]
+            }
+        }
     }
 }

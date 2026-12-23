@@ -159,7 +159,7 @@ Nx plugins infer every target from project manifests, projects hold no `project.
 - `typegen` writes declarations, and `codegen` generates SDKs, bindings, and Icon Composer documents
 - `serve` and `preview` run local servers and DevTools workbenches
 - `upgrade` moves dependency pins and lockfiles forward
-- `clean` removes declared outputs, root `rasm` clears `ARTIFACTS_DIR`, and its `cache` configuration clears `CACHE_DIR` and resets Nx
+- `clean` removes declared outputs, `-c cache` also tool caches of the project, and on root `rasm` the checkout's Nx graph data
 
 Root workspace commands:
 - `nx sync` -> updates executor schemas, plugin marketplaces, Xcode package schemes, and tsconfig `references` (never `--skip-sync`)

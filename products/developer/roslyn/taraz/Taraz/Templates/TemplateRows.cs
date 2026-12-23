@@ -7,12 +7,10 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace Taraz;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal sealed class TemplateRows(CompilationStart host) {
+internal static class TemplateRows {
     private static readonly ImmutableArray<SyntaxTree> s_trees = ParseResources();
-
-    internal CompilationStart Rows { get; } = CompilationStart.For(host.Compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(s_trees), host.Options);
 
     private static ImmutableArray<SyntaxTree> ParseResources() {
         CSharpParseOptions options = new(LanguageVersion.Preview);
@@ -23,19 +21,22 @@ internal sealed class TemplateRows(CompilationStart host) {
         ];
     }
 
+    internal static CompilationStart Compile(CompilationStart host)
+        => host.Table(static start => CompilationStart.For(start.Compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(s_trees), start.Options));
+
     internal static IEnumerable<BoundTemplate> Bind(CompilationStart host, CancellationToken token) {
-        CompilationStart rows = host.Table(static start => new TemplateRows(start)).Rows;
-        IAssemblySymbol assembly = rows.Compilation.Assembly;
-        INamedTypeSymbol? ruleAttribute = assembly.GetTypeByMetadataName("Taraz.Templates.RuleAttribute");
-        INamedTypeSymbol? rowType = assembly.GetTypeByMetadataName("Taraz.Templates.Template");
-        return from type in CallGraph.Types(assembly.GlobalNamespace)
-               where type.DeclaringSyntaxReferences.All(reference => reference.SyntaxTree.GetCompilationUnitRoot(token).Usings.All(directive
-                   => directive.Name is { } name && rows.Model(reference.SyntaxTree).GetSymbolInfo(name, token).Symbol is not (null or IErrorTypeSymbol)))
-               from method in type.GetMembers().OfType<IMethodSymbol>()
+        CompilationStart rows = Compile(host);
+        INamedTypeSymbol? ruleAttribute = rows.Compilation.Assembly.GetTypeByMetadataName("Taraz.Templates.RuleAttribute");
+        INamedTypeSymbol? rowType = rows.Compilation.Assembly.GetTypeByMetadataName("Taraz.Templates.Template");
+        return from tree in rows.Compilation.SyntaxTrees
+               let model = rows.Model(tree)
+               let unit = tree.GetCompilationUnitRoot(token)
+               where unit.Usings.All(directive => directive.Name is { } name && model.GetSymbolInfo(name, token).Symbol is not (null or IErrorTypeSymbol))
+               from declaration in unit.DescendantNodes().OfType<MethodDeclarationSyntax>()
+               let method = model.GetDeclaredSymbol(declaration, token)
                let rule = FindAttribute(method, ruleAttribute)?.ConstructorArguments is [{ Value: string id }] ? host.Descriptor(id) : null
                where rule is not null
-               from reference in method.DeclaringSyntaxReferences
-               let body = rows.Operation(reference.GetSyntax(token), token)
+               let body = model.GetOperation(declaration, token)
                from row in body.Descendants(part => part is not IObjectCreationOperation creation || !IsSame(creation.Type, rowType)).OfType<IObjectCreationOperation>()
                where IsSame(row.Type, rowType)
                let inputs = CallGraph.Inputs(row)

@@ -62,7 +62,7 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="ExtractStockOidn" BeforeTargets="ListBindingInputs;_CollectBundleResources" Condition="'$(TargetPlatformIdentifier)' == 'macOS' and '$(DesignTimeBuild)' != 'true'" DependsOnTargets="FetchFiles"
+    <Target Name="ExtractStockOidn" BeforeTargets="PrepareBindingSets;_CollectBundleResources" Condition="'$(TargetPlatformIdentifier)' == 'macOS' and '$(DesignTimeBuild)' != 'true'" DependsOnTargets="FetchFiles"
         Inputs="$(MSBuildProjectFullPath);$(_StockOidnManifest);$(_FetchedStore)$(_StockOidnSha256)" Outputs="@(_StockOidnExtractedFile)">
         <MakeDir Directories="$(IntermediateOutputPath)stock-oidn" />
         <Exec Command="tar -xmf &quot;$(_FetchedStore)$(_StockOidnSha256)&quot; --strip-components 1 -C &quot;$(IntermediateOutputPath)stock-oidn&quot; @(_StockOidnArchiveMember->'$(_StockOidnRelease)/%(Identity)', ' ')" />

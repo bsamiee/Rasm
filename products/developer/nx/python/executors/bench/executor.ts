@@ -2,8 +2,9 @@ import { join, resolve } from 'node:path';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { Pytest } from '@rasm/benchmark/pytest';
-import { executor, ExecutorCommand } from '@rasm/nx/executor';
-import { NxWorkspace } from '@rasm/nx/workspace';
+import { ExecutorCommand } from '@rasm/nx/command';
+import { executor } from '@rasm/nx/executor';
+import { restore } from '@rasm/nx/restore';
 import { Array, Effect, FileSystem, Schema } from 'effect';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
 
@@ -21,20 +22,21 @@ const bench = executor(
         targets: Schema.NonEmptyArray(Schema.NonEmptyString).annotate({ description: 'Target directories relative to cwd holding benchmark suites' }),
         cacheDir: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Pytest cache directory relative to the workspace root' }),
         timeoutPlugin: executor.defaulted(Schema.Boolean, false, 'Keep registered pytest-timeout ini options and set the native timeout to zero when the project config declares a deadline'),
-        dryRun: executor.dryRun,
         env: executor.env,
         outputDir: Schema.NonEmptyString.annotate({ description: 'Directory relative to the workspace root where the report of the run is written' }),
         suite: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Suite name of the report, defaulting to the Nx project name' }),
         base: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Ref whose merge base with HEAD the comparison measures as its base, defaulting to the nx.json base' }),
+        assets: BenchGate.assets,
         ...BenchGate.options({ alpha: 0.002, minDeltaRatio: 0.05, noiseFloorNs: 500, tailRatio: 0.1, allocTolerance: 0.05 }),
     }).annotate({ description: 'Runs pytest-benchmark suites of the workspace and of its merge base in interleaved rounds under deterministic thread pinning and judges every metric statistically' }),
-    function* ({ cwd, uvArgs, targets, cacheDir, timeoutPlugin, env, outputDir, suite, base, __unparsed__: words, dryRun, ...thresholds }, context) {
+    function* ({ cwd, uvArgs, targets, cacheDir, timeoutPlugin, env, outputDir, suite, base, assets, __unparsed__: words, ...thresholds }, context) {
         const { root, project, nxJsonConfiguration } = context;
         const fs = yield* FileSystem.FileSystem;
         const suiteName = suite ?? project.name;
         const rounds = yield* fs.makeTempDirectoryScoped({ prefix: 'pytest-benchmark-' });
-        const pytest = (tree: string, sampling: readonly string[]) =>
-            ExecutorCommand.run(
+        const measure = (tree: string, round: string) => {
+            const json = join(rounds, `${round}.json`);
+            return ExecutorCommand.run(
                 {
                     command: Array.appendAll(uvArgs, [
                         'pytest',
@@ -47,28 +49,23 @@ const bench = executor(
                         'python_files=bench_*.py',
                         '--benchmark-storage',
                         rounds,
-                        ...sampling,
+                        ...TIMED,
+                        '--benchmark-json',
+                        json,
                         ...targets,
                         ...Array.fromNullishOr(cacheDir).flatMap((dir) => ['-o', `cache_dir=${resolve(tree, dir)}`]),
                     ]),
                     cwd,
                 },
-                { root: tree, cwd, dryRun, __unparsed__: words, env: { ...BENCHMARK_ENVIRONMENT, ...env } },
-            );
-        const timing = (json: string) => [...TIMED, '--benchmark-json', json];
-        const measure = (tree: string, round: string) => {
-            const json = join(rounds, `${round}.json`);
-            return pytest(tree, timing(json)).pipe(
+                { root: tree, cwd, __unparsed__: words, env: { ...BENCHMARK_ENVIRONMENT, ...env } },
+            ).pipe(
                 Effect.andThen(fs.readFileString(json).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(BenchmarkError.of({ _tag: 'Missing', expected: json }, suiteName, cause))))),
                 Effect.flatMap((text) => Pytest.decode(text, suiteName, json)),
             );
         };
-        const compare = Effect.gen(function* () {
-            const gate = yield* BenchGate.open({ ecosystem: 'python', suite: suiteName, artifact: join(resolve(root, outputDir), `${suiteName}.suite.json`), ...thresholds });
-            const { sha, tree } = yield* BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: NxWorkspace.restore(context) });
-            return yield* gate.paired({ base: (index) => measure(tree, `base-${index}`), head: (index) => measure(root, `head-${index}`), baseCommit: sha });
-        });
-        yield* dryRun ? pytest(root, timing(join(rounds, 'head.json'))) : compare;
+        const gate = yield* BenchGate.open({ ecosystem: 'python', suite: suiteName, artifact: join(resolve(root, outputDir), `${suiteName}.suite.json`), ...thresholds });
+        const { sha, tree } = yield* BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), assets, prepare: restore(context) });
+        yield* gate.paired({ base: (index) => measure(tree, `base-${index}`), head: (index) => measure(root, `head-${index}`), baseCommit: sha });
     },
 );
 
