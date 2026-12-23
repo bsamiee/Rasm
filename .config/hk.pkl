@@ -208,17 +208,17 @@ local configured: Mapping<String, Step> = new {
     } | sort -zu | mapfile -t -d '' scripts
     """#
 
-  local function perEnvironment(checker: String): CommandSpec =
+  local function perEnvironment(checker: String, options: String): CommandSpec =
     command(
       #"""
       \#(selectScripts)
       status=0
       for script in "${scripts[@]}"; do
         uv sync --frozen --quiet --script "$script" &&
-          \#(checker) --python-executable "$(uv python find --script "$script")" "$script" || status=1
+          \#(checker) "$script" \#(options) --python-executable "$(uv python find --script "$script")" || status=1
       done
-      [[ "{{workspace}}" != . ]] || printf '%s\0' "${paths[@]%.lock}" | sort -zu | comm -z -23 - <(printf '%s\0' "${scripts[@]}") |
-        xargs -0 -r \#(checker) --python-executable "$(uv python find)" || status=1
+      [[ "{{workspace}}" != . ]] || printf '%s\0' "${paths[@]%.lock}" | sort -zu | comm -z -23 - <(printf '%s\0' "${scripts[@]}") | mapfile -t -d '' modules
+      [[ -z ${modules[*]} ]] || \#(checker) "${modules[@]}" \#(options) --python-executable "$(uv python find)" || status=1
       exit "$status"
       """#,
       "write",
@@ -245,13 +245,13 @@ local configured: Mapping<String, Step> = new {
 
   ["mypy"] = (scripts) {
     workspace_indicator = "pyproject.toml"
-    check = perEnvironment(#"mypy --cache-dir "${CACHE_DIR:?}/mypy/scripts""#)
+    check = perEnvironment("mypy", #"--cache-dir "${CACHE_DIR:?}/mypy/scripts""#)
     diagnostic_format = Builtins.mypy.diagnostic_format
   }
 
   ["refurb"] = (scripts) {
     workspace_indicator = "pyproject.toml"
-    check = perEnvironment("refurb -- -n0 --cache-dir /dev/null")
+    check = perEnvironment("refurb", "-- -n0 --cache-dir /dev/null")
   }
 
   ["ty-scripts"] = (scripts) {
