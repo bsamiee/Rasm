@@ -104,7 +104,7 @@ const Launch = {
                       onUndefined: () => Effect.map(spawner(channels, {}, policy.toolchain), (made) => ({ spawner: made, seed: undefined, channels, words })),
                       onDefined: Effect.fnUntraced(function* ({ flags = [], environment }) {
                           const { tokens, values } = parseArgs({ args: [...words], options: { seed: { type: 'string' } }, strict: false, tokens: true });
-                          const stated = new Set(tokens.flatMap((token) => (token.kind === 'option' && token.name === 'seed' ? (token.inlineValue === false ? [token.index, token.index + 1] : [token.index]) : [])));
+                          const stated = new Set(tokens.flatMap((token) => (token.kind === 'option' && token.name === 'seed' ? Array.range(token.index, token.index + Number(token.inlineValue === false)) : [])));
                           const seed = yield* policy.fresh === true ? freshSeed(id) : UndefinedOr.match(override ?? values.seed, { onUndefined: () => taskSeed(id, context), onDefined: decodeSeed });
                           const seeded = UndefinedOr.match(environment, { onUndefined: Record.empty<string, string>, onDefined: (name) => ({ [name]: String(seed) }) });
                           return { spawner: yield* spawner(channels, seeded, policy.toolchain), seed, channels, words: [...flags.map((flag) => `${flag}=${seed}`), ...words.filter((_, index) => !stated.has(index))] };

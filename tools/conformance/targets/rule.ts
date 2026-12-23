@@ -76,7 +76,7 @@ const rule = createConformanceRule({
                 })
                 .map(({ name, target, entry }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} dependsOn ${Formatter.formatJson(entry)} names no target, name an existing one or drop it` })),
             ...targets
-                .filter(({ configuration }) => configuration.executor === 'nx:noop' && [configuration, configuration.options, ...Record.values(configuration.configurations ?? {})].some(Predicate.or(Predicate.hasProperty('command'), Predicate.hasProperty('commands'))))
+                .filter(({ configuration }) => configuration.executor === 'nx:noop' && [configuration, configuration.options, ...Record.values<string, unknown>(configuration.configurations ?? {})].some(Predicate.or(Predicate.hasProperty('command'), Predicate.hasProperty('commands'))))
                 .map(({ name, target }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} runs nx:noop and states commands it never runs, give them an executor or drop them` })),
             ...targets.filter(({ configuration }) => configuration.continuous === true && configuration.cache === true).map(({ name, target }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} sets both continuous: true and cache: true, drop cache on a continuous target` })),
             ...continuousViolations,

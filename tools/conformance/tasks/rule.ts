@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, posix, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { type ConformanceViolation, createConformanceRule } from '@nx/conformance';
 import { escapeGlob, getOutputsForTargetAndConfiguration, readNxJson, type Task } from '@nx/devkit';
 import { createProjectRootMappings, createTaskId, findProjectForPath, getExecutorNameForTask, isCacheableTask, resolveNxTokensInOptions } from '@nx/devkit/internal';
@@ -19,8 +20,8 @@ import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 
 const WINDOWS_EXTERNAL = /^(?:[A-Za-z]:[\/\\]|\\\\)/v;
 const CLEANER = `${NxWorkspace.library.name}:clean`;
-const GLOB_TOKEN = /\*\*|[*?]|\[[^\]]+\]|\\?[\s\S]/gv;
-const GLOB_SYNTAX = /(?<!\\)[!*?\[\]\{\}\(\)]/v;
+const GLOB_TOKEN = /\*\*|[*?]|\[[^\[\]]+\]|\\?[\s\S]/gv;
+const GLOB_SYNTAX = /(?<!\\)[!\(\)*?\[\]\{\}]/v;
 const SCRIPT = /\.[cm]?[jt]sx?$/v;
 // Character no path or exclusion spells, standing for what a wildcard matches
 
@@ -39,7 +40,7 @@ const collectStrings = (value: unknown, at: string): readonly (readonly [at: str
         Match.orElse(Array.empty<readonly [at: string, text: string]>),
     );
 
-const unescaped = (pattern: string) => pattern.replace(/\\([^])/gv, '$1');
+const unescaped = (pattern: string) => pattern.replaceAll(/\\(?<kept>.)/gsv, '$<kept>');
 
 const literalFolder = (pattern: string) => {
     const normalized = posix.normalize(pattern);
@@ -48,7 +49,7 @@ const literalFolder = (pattern: string) => {
 };
 
 const unbraced = (pattern: string): readonly string[] =>
-    Option.match(Option.fromNullishOr(/(?<!\\)\{([^\{\}]*)\}/v.exec(pattern)), { onNone: () => [pattern], onSome: ({ 0: held, 1: choices = '', index }) => choices.split(',').flatMap((choice) => unbraced(`${pattern.slice(0, index)}${choice}${pattern.slice(index + held.length)}`)) });
+    Option.match(Option.fromNullishOr(/(?<!\\)\{(?<choices>[^\{\}]*)\}/v.exec(pattern)), { onNone: () => [pattern], onSome: ({ 0: held, groups: { choices = '' } = {}, index }) => choices.split(',').flatMap((choice) => unbraced(`${pattern.slice(0, index)}${choice}${pattern.slice(index + held.length)}`)) });
 
 const tokenize = (pattern: string) =>
     unbraced(`${pattern.replaceAll('**/', '{,**/}')}{,/**}`).map((plain) =>
@@ -76,18 +77,14 @@ const tokenize = (pattern: string) =>
 type Tokens = ReturnType<typeof tokenize>[number];
 
 // Path both token lists match, a run taking or skipping one character at a time
-const meet = (left: Tokens, right: Tokens): Option.Option<string> => {
-    const visited = new Map<string, Option.Option<string>>();
-    const from = (l: number, r: number): Option.Option<string> =>
-        visited.getOrInsertComputed(`${l}:${r}`, () => {
-            const [first, second] = [left[l], right[r]];
-            const taken = first === undefined || second === undefined ? Option.none<string>() : Array.findFirst(['\u{B5}', ...first.literal, ...second.literal], (character) => first.accepts(character) && second.accepts(character));
-            const paired = Option.flatMap(taken, (character) => Option.map(from(first?.run === true && second?.run !== true ? l : l + 1, second?.run === true ? r : r + 1), (rest) => character + rest));
-            const skipped = () => Option.orElse(first?.run === true ? from(l + 1, r) : Option.none<string>(), () => (second?.run === true ? from(l, r + 1) : Option.none<string>()));
-            return first === undefined && second === undefined ? Option.some('') : Option.orElse(paired, skipped);
-        });
-    return from(0, 0);
-};
+const meet = (left: Tokens, right: Tokens, l = 0, r = 0, visited = new Map<number, Option.Option<string>>()): Option.Option<string> =>
+    visited.getOrInsertComputed(l * (right.length + 1) + r, () => {
+        const first = left[l];
+        const second = right[r];
+        const taken = first === undefined || second === undefined ? Option.none<string>() : Array.findFirst(['\u{B5}', ...first.literal, ...second.literal], (character) => first.accepts(character) && second.accepts(character));
+        const paired = Option.flatMap(taken, (character) => Option.map(meet(left, right, first?.run === true && second?.run !== true ? l : l + 1, second?.run === true ? r : r + 1, visited), (rest) => character + rest));
+        return first === undefined && second === undefined ? Option.some('') : Option.firstSomeOf([paired, first?.run === true ? meet(left, right, l + 1, r, visited) : Option.none(), second?.run === true ? meet(left, right, l, r + 1, visited) : Option.none()]);
+    });
 
 const isExclusion = (pattern: string) => pattern.startsWith('!');
 
@@ -103,7 +100,7 @@ const rule = createConformanceRule({
     name: 'tasks',
     category: 'reliability',
     description:
-        'Checks cacheable tasks in every configuration for clean dependencies, untracked or overlapping outputs, .gitignore/.nxignore output consistency, workspace containment, hashing of every module and package an executor or its steps load, inputs an exclusion drops, generated files read without their producer, self-output contamination, and machine-specific paths, runtime commands, or environment variables.',
+        'Checks cacheable tasks in every configuration for clean dependencies, untracked or overlapping outputs, .gitignore/.nxignore output consistency, workspace containment, hashing of every module and package an executor or its steps load, inputs an exclusion drops, generated files read without their producer, launch policies an executor never applies, self-output contamination, and machine-specific paths, runtime commands, or environment variables.',
     implementation: ({ tree, projectGraph }) =>
         Effect.gen(function* () {
             const { root } = tree;
@@ -161,9 +158,9 @@ const rule = createConformanceRule({
             );
             const labelsByTask = Array.groupBy(configured, Struct.get('id'));
             const cwds = configured.flatMap(({ node, configuration, label, options }) => (configuration.cache === true ? Option.toArray(decodeCwd({ ...configuration.options, ...options })).map((stated) => ({ project: node.name, label, cwd: resolveNxTokensInOptions(stated, node.data, `${label}.cwd`).cwd })) : []));
-            const base = createTaskGraph(projectGraph, {}, Array.dedupe(declared.map(({ node }) => node.name)), Array.dedupe(declared.map(Struct.get('target'))), undefined, {});
+            const unconfigured = createTaskGraph(projectGraph, {}, Array.dedupe(declared.map(({ node }) => node.name)), Array.dedupe(declared.map(Struct.get('target'))), undefined, {});
             const variants = [
-                base,
+                unconfigured,
                 ...Array.dedupe(cached.flatMap(({ configuration }) => Record.keys(configuration.configurations ?? {}))).map((named) => {
                     const held = cached.filter(({ configuration }) => Object.hasOwn(configuration.configurations ?? {}, named));
                     return createTaskGraph(projectGraph, {}, Array.dedupe(held.map(({ node }) => node.name)), Array.dedupe(held.map(Struct.get('target'))), named, {});
@@ -184,8 +181,8 @@ const rule = createConformanceRule({
             const planner = new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph));
             const inspector = new HashPlanInspector(allWorkspaceFiles, projectFiles, ignoredIndex, root);
             // Inputs belong to a target, so every configuration of one shares its plan
-            const plans = inspector.inspectInputs(planner.getPlansReference(Record.values(base.tasks).filter(isCacheableTask).map(Struct.get('id')), taskGraphReference(base)));
-            const planned = new Map(Record.toEntries(plans).flatMap(([id, plan]) => Array.fromNullishOr(base.tasks[id]).map(({ target }) => [ownerOf(target), plan] as const)));
+            const plans = inspector.inspectInputs(planner.getPlansReference(Record.values(unconfigured.tasks).filter(isCacheableTask).map(Struct.get('id')), taskGraphReference(unconfigured)));
+            const planned = new Map(Record.toEntries(plans).flatMap(([id, plan]) => Array.fromNullishOr(unconfigured.tasks[id]).map(({ target }) => [ownerOf(target), plan] as const)));
             const inspected = cacheable.flatMap((task) => Array.fromNullishOr(planned.get(ownerOf(task.target))).map((plan) => ({ ...plan, task, owner: ownerOf(task.target) })));
             const owners = new Map(new Set(planned.values().flatMap(Struct.get('files'))).values().map((file) => [file, findProjectForPath(file, roots)] as const));
             const overlaps = Array.dedupeWith(
@@ -202,22 +199,33 @@ const rule = createConformanceRule({
             );
             const implementations = new Map<string, ReturnType<typeof Plugin.implementation>>();
             const packaged = new Set(Record.values(projectGraph.externalNodes ?? {}).map(({ data }) => data.packageName));
+            const implementationOf = (executor: string) => implementations.getOrInsertComputed(executor, () => Plugin.implementation({ workspaceRoot: root, executor, isProject: (at) => roots.has(at) }));
             const unhashed = inspected.flatMap(({ task, files, external }) => {
-                const { executor, options, configurations = {} } = projectGraph.nodes[task.target.project]?.data.targets?.[task.target.target] ?? {};
+                const held = projectGraph.nodes[task.target.project]?.data.targets?.[task.target.target];
+                const named: unknown = task.target.configuration === undefined ? undefined : held?.configurations?.[task.target.configuration];
                 const hashed = new Set(files);
-                const versions = new Set(external.map((name) => name.replace(/(?<=.)@[^@\/]+$/v, '')));
-                return Array.dedupe(Plugin.executors({ executor, options: { ...options, ...(task.target.configuration !== undefined && configurations[task.target.configuration]) } })).flatMap((name) => {
-                    const { files: modules, packages } = implementations.getOrInsertComputed(name, () => Plugin.implementation({ workspaceRoot: root, executor: name, isProject: (at) => roots.has(at) }));
+                const versions = new Set(external.map((name) => name.replace(/(?<=.)@[^\/@]+$/v, '')));
+                return Array.dedupe(Plugin.executors({ executor: held?.executor, options: { ...held?.options, ...(Predicate.isObject(named) && named) } })).flatMap((name) => {
+                    const { files: modules, packages } = implementationOf(name);
                     const missing = [
                         ...Array.sort(
                             modules.filter((file) => !hashed.has(file)),
                             Order.String,
                         ),
-                        ...packages.filter((held) => packaged.has(held) && !versions.has('AllExternalDependencies') && !versions.has(`npm:${held}`)),
+                        ...packages.filter((each) => packaged.has(each) && !versions.has('AllExternalDependencies') && !versions.has(`npm:${each}`)),
                     ];
                     return missing.length === 0 ? [] : [{ sourceProject: task.target.project, message: `${task.id} runs ${name} and hashes no ${missing.join(', ')}, state every module and package it loads in its inputs` }];
                 });
             });
+            const launch = NxWorkspace.relativize(realRoot, fileURLToPath(import.meta.resolve('@rasm/nx/launch')));
+            const unlaunched = declared.flatMap(({ node, configuration: { executor, metadata }, id }) =>
+                Array.fromNullishOr(metadata?.['launch'] === undefined ? undefined : executor)
+                    .filter((name) => {
+                        const { files, packages } = implementationOf(name);
+                        return !files.includes(launch) && !packages.includes(NxWorkspace.library.name);
+                    })
+                    .map((name) => ({ sourceProject: node.name, message: `${id} states a launch policy ${name} never applies, give that executor .with(Launch)` })),
+            );
             // Generated files each hashed script imports, whichever task writes them
             const { edges } = Plugin.imports({ workspaceRoot: root, files: [...owners.keys()].filter((file) => SCRIPT.test(file)), follow: (at) => basename(at) === 'package.json' || (NxWorkspace.isWorkspacePath(NxWorkspace.relativize(realRoot, at)) && isGitIgnored(NxWorkspace.relativize(realRoot, at))) });
             const generated = Map.groupBy(
@@ -225,11 +233,6 @@ const rule = createConformanceRule({
                 Struct.get('from'),
             );
             const producing = new Map<string, readonly string[]>();
-            const producers = (read: string) =>
-                producing.getOrInsertComputed(read, () => {
-                    const folder = literalFolder(read);
-                    return Array.dedupe(writers.filter(({ base, patterns }) => (NxWorkspace.isContained(posix.relative(base, folder)) || NxWorkspace.isContained(posix.relative(folder, base))) && Option.isSome(shared(patterns, [read]))).map(Struct.get('owner')));
-                });
             const inputsByTask = new Map(cached.map((entry) => [entry.id, entry]));
             const unproduced = Array.dedupeWith(
                 inspected.flatMap(({ task, owner, files }) => {
@@ -238,7 +241,11 @@ const rule = createConformanceRule({
                     const imported = files.filter((file) => program.has(owners.get(file) ?? '')).flatMap((file) => (generated.get(file) ?? []).map(({ to }) => ({ read: escapeGlob(to), named: `${to} through ${file}` })));
                     const stated = (inputsByTask.get(owner)?.read ?? []).filter(Struct.get('ignored')).map(({ fileset }) => ({ read: located(fileset), named: fileset }));
                     return [...stated, ...imported].flatMap(({ read, named }) =>
-                        producers(read)
+                        producing
+                            .getOrInsertComputed(read, () => {
+                                const at = literalFolder(read);
+                                return Array.dedupe(writers.filter(({ base, patterns }) => (NxWorkspace.isContained(posix.relative(base, at)) || NxWorkspace.isContained(posix.relative(at, base))) && Option.isSome(shared(patterns, [read]))).map(Struct.get('owner')));
+                            })
                             .filter((producer) => producer !== owner && !upstream(task.id).has(producer))
                             .map((producer) => ({ sourceProject: task.target.project, message: `${owner} reads ${named}, which ${producer} writes and no dependency of ${owner} runs, depend on ${producer}` })),
                     );
@@ -271,6 +278,7 @@ const rule = createConformanceRule({
                     .map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base}, which .gitignore ignores but .nxignore re-includes, align .nxignore with .gitignore` })),
                 ...overlaps.map(({ inner, outer }) => ({ sourceProject: outer.project, message: `${outer.label} writes ${outer.base}, which holds ${inner.base} of ${inner.label}` })),
                 ...unhashed,
+                ...unlaunched,
                 ...unproduced,
                 ...cached.flatMap(({ node, id, read }) =>
                     Array.difference(

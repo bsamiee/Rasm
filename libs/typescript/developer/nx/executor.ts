@@ -10,8 +10,9 @@ import { Runtime } from '#/runtime';
 type ExecutorOptions = Schema.Decoder<object> & { readonly fields: Record.ReadonlyRecord<string, Schema.Top> };
 type Launched = { readonly spawner: ChildProcessSpawner.ChildProcessSpawner['Service']; readonly seed: number | undefined; readonly channels: readonly string[] | undefined };
 type TaskContext = ExecutorContext & { readonly launch?: Launched };
-type LaunchTask = { readonly id: string; readonly target: string; readonly project: ProjectGraphProjectNode; readonly context: ExecutorContext; readonly words: readonly string[]; readonly seed: unknown };
-type LaunchPolicy = { readonly prepare: (task: LaunchTask) => Effect.Effect<Launched & { readonly words: readonly string[] }, Error, Runtime['Services']> };
+type LaunchPolicy = {
+    readonly prepare: (task: { readonly id: string; readonly target: string; readonly project: ProjectGraphProjectNode; readonly context: ExecutorContext; readonly words: readonly string[]; readonly seed: unknown }) => Effect.Effect<Launched & { readonly words: readonly string[] }, Error, Runtime['Services']>;
+};
 
 const Run = Schema.Struct({ dryRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false), Effect.orDie))), __unparsed__: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) });
 type RunState = typeof Run.Type;
