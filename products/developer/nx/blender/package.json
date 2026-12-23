@@ -27,6 +27,7 @@
         "@decimalturn/toml-patch": "catalog:",
         "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
+        "@rasm/nx-python": "workspace:*",
         "@rasm/process": "workspace:*",
         "effect": "catalog:"
     },

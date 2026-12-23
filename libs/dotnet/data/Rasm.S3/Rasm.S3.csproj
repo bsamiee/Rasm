@@ -18,8 +18,8 @@
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="DotNext.IO" />
         <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="NodaTime" />
-        <PackageReference Include="PolySharp" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">

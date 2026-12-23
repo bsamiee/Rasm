@@ -17,8 +17,8 @@
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="MathNet.Numerics" />
+        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
-        <PackageReference Include="PolySharp" />
         <PackageReference Include="Riok.Mapperly" />
         <PackageReference Include="System.IO.Hashing" />
         <PackageReference Include="System.Numerics.Tensors" />

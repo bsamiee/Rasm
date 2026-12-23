@@ -27,6 +27,11 @@
         <_WindowsDesktopReferenceDirectory Condition="'$(PkgMicrosoft_WindowsDesktop_App_Ref)' != ''">$([MSBuild]::NormalizeDirectory('$(PkgMicrosoft_WindowsDesktop_App_Ref)', 'ref', '$(_PlatformReferenceFramework)'))</_WindowsDesktopReferenceDirectory>
     </PropertyGroup>
 
+    <PropertyGroup Label="Compiler Types">
+        <MeziantouPolyfill_IncludedPolyfills>T:System.Diagnostics.CodeAnalysis.|T:System.Index|T:System.Range|T:System.Runtime.CompilerServices.</MeziantouPolyfill_IncludedPolyfills>
+        <MeziantouPolyfill_ExcludedPolyfills>T:System.Runtime.CompilerServices.DefaultInterpolatedStringHandler</MeziantouPolyfill_ExcludedPolyfills> <!-- Runtime formatter over span members older frameworks lack -->
+    </PropertyGroup>
+
     <PropertyGroup Label="Native Assets">
         <_NativeRuntimeIdentifier>$([MSBuild]::ValueOrDefault('$(RuntimeIdentifier)', '$(NETCoreSdkRuntimeIdentifier)'))</_NativeRuntimeIdentifier> <!-- Native rows follow the runtime a build selects, which a Rhino host takes from Rhino's process -->
     </PropertyGroup>
@@ -108,8 +113,9 @@
     <ItemGroup Label="Package Assets">
         <PackageReference Update="Grasshopper2;RhinoCommon;System.Drawing.Common" ExcludeAssets="runtime" PrivateAssets="analyzers;build;buildTransitive;contentfiles" Condition="'$(RhinoHost)' == 'true' or '$(IsPackable)' == 'true'" />
         <PackageReference Update="HyperJet" ExcludeAssets="build;buildTransitive" />
-        <PackageReference Update="PolySharp" PrivateAssets="all" /> <!-- Compiler support types each consumer generates for its own target -->
         <PackageReference Update="linq2db;Nerdbank.MessagePack" PrivateAssets="analyzers" /> <!-- Analyzers of the library that names their types, kept from its consumers -->
+        <PackageReference Update="Meziantou.Polyfill" ExcludeAssets="build;buildTransitive" PrivateAssets="all" /> <!-- Compiler types each project generates for its own target, whose build files allow unsafe blocks in every reader -->
+        <CompilerVisibleProperty Include="MeziantouPolyfill_IncludedPolyfills;MeziantouPolyfill_ExcludedPolyfills" />
         <PackageReference Update="Microsoft.macOS.Ref.net10.0_26.0;Microsoft.WindowsDesktop.App.Ref" ExcludeAssets="all" PrivateAssets="all" GeneratePathProperty="true" /> <!-- Reference packs restore as DotnetPlatform packages only with every asset excluded (NU1213), and their readers name assemblies under the package folder -->
     </ItemGroup>
 

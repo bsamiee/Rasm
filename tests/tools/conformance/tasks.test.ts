@@ -229,6 +229,16 @@ describe('tasks', () => {
         ).resolves.toStrictEqual([]);
     });
 
+    it('refuses a generated file a dependency imports only for a task stating it loads that dependency', async ({ workspace }) => {
+        const violations = await runRule(workspace, tasksRule, undefined, {
+            files: { ...FILES, 'libs/lib/entry.ts': "import '../tool/api.ts';\n", 'libs/tool/api.ts': "import './dist/schema.js';\n", 'libs/tool/dist/schema.js': '' },
+            imports: { 'libs/lib/entry.ts': ['tool'] },
+            projects: { lib: { targets: { load: run({ cache: true, inputs: ['default', '^default'] }), archive: run({ cache: true, inputs: ['default'] }), scan: run({ cache: true, inputs: ['{workspaceRoot}/libs/**/*.ts'] }) } }, tool: { targets: { emit: run({ outputs: ['{projectRoot}/dist'] }) } } },
+        });
+
+        expect(violations).toStrictEqual([{ sourceProject: 'lib', message: 'lib:load reads libs/tool/dist/schema.js through libs/lib/entry.ts, which tool:emit writes and no dependency of lib:load runs, depend on tool:emit' }]);
+    });
+
     it('refuses an ignored file another task writes unless that task runs first', async ({ workspace }) => {
         const inputs = [{ fileset: '{workspaceRoot}/.artifacts/api/**/*', includeIgnored: true }];
         const violations = await runRule(workspace, tasksRule, undefined, {
