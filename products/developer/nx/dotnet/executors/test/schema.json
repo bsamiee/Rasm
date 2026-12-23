@@ -5,10 +5,10 @@
     "properties": {
         "project": { "type": "string", "minLength": 1, "description": "Project file, relative to the workspace root" },
         "configuration": { "type": "string", "minLength": 1, "description": "MSBuild configuration to test" },
-        "resultsDirectory": { "type": "string", "minLength": 1, "description": "Report directory of this configuration, relative to the workspace root" },
+        "resultsDirectory": { "type": "string", "minLength": 1, "description": "Crash and hang dump directory of this configuration, relative to the workspace root" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "required": ["project", "configuration", "resultsDirectory"],
     "additionalProperties": true,
-    "description": "Runs the project's Microsoft.Testing.Platform suites seeded from the task, replacing the reports in its results directory"
+    "description": "Runs the project's Microsoft.Testing.Platform suites seeded from the task, replacing the dumps of the previous run"
 }

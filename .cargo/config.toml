@@ -16,7 +16,7 @@ warnings    = "deny"    # Any warn-level lint, replayed ones included, stops the
 rustflags = ["-Zunstable-options", "--jobs-frontend=0"] # Parallel frontend drawing Cargo jobserver tokens
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))']
-rustflags = ["-Csplit-debuginfo=unpacked", "-Zdebuginfo-compression=zstd"] # Compressed split DWARF
+rustflags = ["-Zdebuginfo-compression=zstd"] # Objects hold their DWARF, as sccache restores an rlib without its `.dwo` files
 
 [target.'cfg(target_env = "msvc")']
 linker = "rust-lld"

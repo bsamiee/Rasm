@@ -28,13 +28,13 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 `nx install @rasm/infra` uses Doppler config `dev`. Machines sharing one Docker engine share the Pulumi Cloud stack `local.<engine host>.<local domain>` and its per-app stacks. Supply Pulumi Cloud access in that config or the invoking session. An engine outside Forge's inventory takes a digest of its Docker engine ID in place of the host and keeps its state in `$XDG_STATE_HOME/pulumi`. Local buckets, lifecycle rules, credentials and bindings use the engine and workspace name, and preview retention still applies.
 
 - `nx install` uses the engine of the host Forge's `dockerHost` names, over SSH, or the machine's own. `DOCKER_HOST` overrides both
-- App images build in one BuildKit container on that engine, whatever builders the caller's machine lists
+- App images build on that engine's own BuildKit, whatever builders the caller's machine lists, and pull base images as the Docker Hub account of `dev`
 - T3 Code tunnels previews from the engine host's loopback
 - Containers use the engine's default log driver
 - Apps state CPU and memory as `limits` and shutdown time as `gracefulShutdownTimeout` in their hosting config
-- Packages declaring a Docker client hold `containers` in `metadata.channels`, which opens the channel to each suite and benchmark they run
+- Packages declaring a Docker client and .NET projects resolving `Testcontainers` hold `containers` in `metadata.channels`, which opens the channel to each suite and benchmark they run
 - Suites with the channel run on their engine's machine, where its socket, mapped ports and bind paths resolve
-- Suites pull images with the machine's registry configuration, in `DOCKER_CONFIG` or `~/.docker`
+- Suites pull images with the registry configuration in the folder `DOCKER_CONFIG` names, and without credentials where the host exports none
 - Pulumi places the development CA certificate in 1Password. Forge installs it in the Mac system keychain. Doppler `dev` carries the wildcard leaf and key. Docker uploads both files and the TLS configuration to Traefik
 - Authelia supplies `Remote-User` and `Remote-Email`. Gotenberg answers at `https://gotenberg.rasm.localhost`. Run `nx install <project>` to add an app to the same network
 - `nx codegen @rasm/infra` generates the Doppler and 1Password providers. `nx upgrade @rasm/infra` updates provider and image pins
@@ -42,6 +42,8 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 ## [03]-[HOSTS]
 
 [Forge](https://github.com/bsamiee/Parametric_Forge) owns installation, activation, enrollment and runtime credentials. Its typed listeners describe the address, port and transport. Public routes select a DNS owner. The HTTPS record at that host advertises its actual protocols and port. Atuin, Nx Cache and the niks3 API are public through Traefik, niks3 behind Cloudflare's proxy. niks3 clients upload archives to R2 with presigned URLs. Grafana and telemetry use tailnet Services.
+
+Each host runs an OpenTelemetry Collector on loopback, the one endpoint `OTEL_EXPORTER_OTLP_ENDPOINT` states to its programs. The collector names the host, queues on disk while Derby is out of reach, and stores the metrics a Grafana panel reads. A new metric needs its panel in Forge first.
 
 - `nix run .#install -- <host>` provisions a new identity. Connection errors on existing hosts stop the install. Replacement with `--force-wipe` erases the disk, including Atuin records. No backup is made
 - To recover Derby without its builder, check out the Forge revision containing its final SSH identities

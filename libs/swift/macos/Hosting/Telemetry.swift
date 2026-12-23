@@ -185,9 +185,9 @@ enum Telemetry {
         let sharedEndpoint = "OTEL_EXPORTER_OTLP_ENDPOINT"
         var configuration = OTel.Configuration.default
         signals.forEach { signal in
-            let exporter = stated["OTEL_\(signal.name.uppercased())_EXPORTER"]
-            configuration[keyPath: signal.enabled] = !disabled && (exporter == "otlp" || (signal.name == "logs" && console))
             let endpointKey = "OTEL_EXPORTER_OTLP_\(signal.name.uppercased())_ENDPOINT"
+            let exporter = stated["OTEL_\(signal.name.uppercased())_EXPORTER"] ?? (stated[endpointKey] ?? stated[sharedEndpoint]).map { _ in "otlp" }
+            configuration[keyPath: signal.enabled] = !disabled && (exporter == "otlp" || (signal.name == "logs" && console))
             let endpoint: String? =
                 switch (environment[endpointKey] ?? environment[sharedEndpoint], preferences[endpointKey], preferences[sharedEndpoint]) {
                 case (.some, _, _): nil
@@ -209,7 +209,8 @@ enum Telemetry {
                 OTelAttribute.os.type: "darwin", OTelAttribute.os.description: process.operatingSystemVersionString, OTelAttribute.os.buildId: host.buildVersion[case: \.success],
                 OTelAttribute.os.version: host.productVersion[case: \.success]
             ]
-            return attributes.compactMapValues(\.self)
+            let named = Set((environment["OTEL_RESOURCE_ATTRIBUTES"] ?? "").split(separator: ",").compactMap { pair in pair.split(separator: "=").first?.trimmingCharacters(in: .whitespaces) })
+            return attributes.compactMapValues(\.self).filter { attribute in !named.contains(attribute.key) }
         }
         (configuration.serviceName, configuration.resourceAttributes) = resource.map { attributes in (serviceName, attributes) } ?? (configuration.serviceName, configuration.resourceAttributes)
         return configuration

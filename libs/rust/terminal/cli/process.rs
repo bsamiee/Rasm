@@ -68,6 +68,7 @@ pub struct Group {
 
 impl Group {
     #[cfg_attr(unix, expect(unsafe_code, reason = "pre_exec blocks the leader's hangup, interrupt, and termination signals between fork and exec"))]
+    #[cfg_attr(unix, expect(clippy::disallowed_methods, reason = "Dropping `Group` ends every process of the group"))]
     pub fn spawn(command: Command, grace: Duration) -> io::Result<Self> {
         cfg_select! {
             unix => {{
@@ -309,6 +310,7 @@ fn reported(outcome: io::Result<()>) { outcome.unwrap_or_else(|error| tracing::d
 #[cfg_attr(not(target_vendor = "apple"), unsafe(link_section = ".init_array"))]
 static LEADER: extern "C" fn() = {
     extern "C" fn lead() {
+        #[expect(clippy::disallowed_methods, reason = "Runs before `main`, where no argument parser holds the variable")]
         env::var_os(TARGET).into_iter().for_each(|grace| {
             let pause = match (grace.to_str().map(str::parse::<u64>), io::copy(&mut io::stdin(), &mut io::sink())) {
                 (Some(Ok(nanos)), Ok(_)) => Duration::from_nanos(nanos),

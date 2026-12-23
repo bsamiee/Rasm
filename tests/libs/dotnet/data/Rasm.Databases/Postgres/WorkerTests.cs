@@ -14,6 +14,7 @@ namespace Rasm.Databases.Tests.Postgres;
 
 [Collection<PostgresFixture>]
 public sealed class WorkerTests(PostgresCluster cluster) {
+    private static readonly IO<Instant> s_now = IO.pure(Instant.FromUtc(2026, 1, 1, 0, 0));
     private static readonly StoreCodec<int> s_number = new StoreCodec<int>.MsgPack();
     private static readonly NodaTime.Duration s_term = NodaTime.Duration.FromMinutes(1);
     private static readonly WorkerId s_first = new("first", 1, Instant.FromUnixTimeSeconds(0));
@@ -22,7 +23,7 @@ public sealed class WorkerTests(PostgresCluster cluster) {
     [Fact(Timeout = 60_000)]
     public async Task ASecondWorkerSkipsLockedJobsWithoutWaitingOrReorderingTheRemainingPriorities() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string _, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
+        (string _, PostgresAddress address) = await cluster.DatabaseAsync(token);
         FakeClock clock = FakeClock.FromUtc(2026, 1, 1);
         IO<Instant> now = IO.lift(clock.GetCurrentInstant);
         await using Store first = await address.Open(now).RunAsync(token);
@@ -47,9 +48,9 @@ public sealed class WorkerTests(PostgresCluster cluster) {
     [Fact]
     public async Task ARowLockMakesRenewalBusyWithoutForfeitingTheLeaseOrApplyingACancellation() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
         string bounded = new NpgsqlConnectionStringBuilder(direct) { Options = "-c lock_timeout=100ms" }.ConnectionString;
-        await using Store store = await (address with { Connections = new PostgresConnections(bounded) }).Open(PostgresServer.Now).RunAsync(token);
+        await using Store store = await (address with { Connections = new PostgresConnections(bounded) }).Open(s_now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         _ = await store.Run(Work.Enqueue("render", "frames", 3, s_number, 2)).RunAsync(token);
         Lease<int, int> lease = Assert.Single(await store.Run(Work.Lease("render", s_first, s_term, s_number, s_number)).RunAsync(token));
@@ -68,7 +69,7 @@ public sealed class WorkerTests(PostgresCluster cluster) {
     [Fact]
     public async Task AnExpiredLockCannotBeReleasedByItsOldOwnerEvenWhenTheClockRepeats() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string _, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
+        (string _, PostgresAddress address) = await cluster.DatabaseAsync(token);
         FakeClock clock = FakeClock.FromUtc(2026, 1, 1);
         IO<Instant> now = IO.lift(clock.GetCurrentInstant);
         await using Store first = await address.Open(now).RunAsync(token);
@@ -89,8 +90,8 @@ public sealed class WorkerTests(PostgresCluster cluster) {
     [Fact(Timeout = 60_000)]
     public async Task CancellingAfterEnqueueRollsBackTheJobAndReleasesItsDedupeKey() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
-        await using Store store = await address.Open(PostgresServer.Now).RunAsync(token);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
+        await using Store store = await address.Open(s_now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         using CancellationTokenSource cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
         Operation<WriteOutcome<WorkId>> enqueue = Work.Enqueue("render", "frames", 12, s_number, 3, dedupe: new Dedupe("shot"));

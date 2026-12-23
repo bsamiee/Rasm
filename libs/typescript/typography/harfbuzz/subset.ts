@@ -1,29 +1,5 @@
 import { Array, Option, Predicate, Struct } from 'effect';
-import { Memory, tagFromString } from '#/memory';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const SubsetFlag = {
-    DEFAULT: 0x0,
-    NO_HINTING: 0x1,
-    RETAIN_GIDS: 0x2,
-    DESUBROUTINIZE: 0x4,
-    NAME_LEGACY: 0x8,
-    SET_OVERLAPS_FLAG: 0x10,
-    PASSTHROUGH_UNRECOGNIZED: 0x20,
-    NOTDEF_OUTLINE: 0x40,
-    GLYPH_NAMES: 0x80,
-    NO_PRUNE_UNICODE_RANGES: 0x1_00,
-    NO_LAYOUT_CLOSURE: 0x2_00,
-    OPTIMIZE_IUP_DELTAS: 0x4_00,
-    NO_BIDI_CLOSURE: 0x8_00,
-    IFTB_REQUIREMENTS: 0x10_00,
-    RETAIN_NUM_GLYPHS: 0x20_00,
-    DOWNGRADE_CFF2: 0x40_00,
-    CFF_IDENTITY_CHARSET: 0x80_00,
-} as const;
-
-const SubsetSets = { GLYPH_INDEX: 0, UNICODE: 1, NO_SUBSET_TABLE_TAG: 2, DROP_TABLE_TAG: 3, NAME_ID: 4, NAME_LANG_ID: 5, LAYOUT_FEATURE_TAG: 6, LAYOUT_SCRIPT_TAG: 7 } as const;
+import { Memory } from '#/memory';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -69,12 +45,16 @@ class SubsetSet {
         this.ptr = ptr;
     }
 
-    add(value: number | string): void {
-        this.#wasm.hb_set_add(this.ptr, member(value));
+    add(values: Iterable<number> | readonly string[]): void {
+        Iterator.from<number | string>(values).forEach((value) => {
+            this.#wasm.hb_set_add(this.ptr, member(value));
+        });
     }
 
-    delete(value: number | string): void {
-        this.#wasm.hb_set_del(this.ptr, member(value));
+    delete(values: Iterable<number> | readonly string[]): void {
+        Iterator.from<number | string>(values).forEach((value) => {
+            this.#wasm.hb_set_del(this.ptr, member(value));
+        });
     }
 
     clear(): void {
@@ -116,15 +96,15 @@ class SubsetInput extends Owned {
     }
 
     pinAxisToDefault(face: SubsetFace, tag: string): boolean {
-        return this.wasm.hb_subset_input_pin_axis_to_default(this.ptr, face.ptr, tagFromString(tag)) !== 0;
+        return this.wasm.hb_subset_input_pin_axis_to_default(this.ptr, face.ptr, Memory.tag(tag)) !== 0;
     }
 
     pinAxisLocation(face: SubsetFace, tag: string, value: number): boolean {
-        return this.wasm.hb_subset_input_pin_axis_location(this.ptr, face.ptr, tagFromString(tag), value) !== 0;
+        return this.wasm.hb_subset_input_pin_axis_location(this.ptr, face.ptr, Memory.tag(tag), value) !== 0;
     }
 
     setAxisRange(face: SubsetFace, tag: string, min = Number.NaN, max = Number.NaN, initial = Number.NaN): boolean {
-        return this.wasm.hb_subset_input_set_axis_range(this.ptr, face.ptr, tagFromString(tag), min, max, initial) !== 0;
+        return this.wasm.hb_subset_input_set_axis_range(this.ptr, face.ptr, Memory.tag(tag), min, max, initial) !== 0;
     }
 }
 
@@ -160,6 +140,27 @@ class SubsetPlan extends Owned {
 }
 
 class Subsetter {
+    static readonly Flag = {
+        DEFAULT: 0x0,
+        NO_HINTING: 0x1,
+        RETAIN_GIDS: 0x2,
+        DESUBROUTINIZE: 0x4,
+        NAME_LEGACY: 0x8,
+        SET_OVERLAPS_FLAG: 0x10,
+        PASSTHROUGH_UNRECOGNIZED: 0x20,
+        NOTDEF_OUTLINE: 0x40,
+        GLYPH_NAMES: 0x80,
+        NO_PRUNE_UNICODE_RANGES: 0x1_00,
+        NO_LAYOUT_CLOSURE: 0x2_00,
+        OPTIMIZE_IUP_DELTAS: 0x4_00,
+        NO_BIDI_CLOSURE: 0x8_00,
+        IFTB_REQUIREMENTS: 0x10_00,
+        RETAIN_NUM_GLYPHS: 0x20_00,
+        DOWNGRADE_CFF2: 0x40_00,
+        CFF_IDENTITY_CHARSET: 0x80_00,
+    } as const;
+    static readonly Sets = { GLYPH_INDEX: 0, UNICODE: 1, NO_SUBSET_TABLE_TAG: 2, DROP_TABLE_TAG: 3, NAME_ID: 4, NAME_LANG_ID: 5, LAYOUT_FEATURE_TAG: 6, LAYOUT_SCRIPT_TAG: 7 } as const;
+
     readonly wasm: Exports;
 
     private constructor(wasm: Exports) {
@@ -194,7 +195,7 @@ class Subsetter {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const member = (value: number | string): number => (Predicate.isString(value) ? tagFromString(value) : value);
+const member = (value: number | string): number => (Predicate.isString(value) ? Memory.tag(value) : value);
 
 const decode = (exports: WebAssembly.Exports) =>
     Memory.calls(exports, [
@@ -236,4 +237,4 @@ const file = (wasm: Exports, face: number): Uint8Array | undefined => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { SubsetFace, SubsetFlag, SubsetInput, SubsetPlan, SubsetSet, SubsetSets, Subsetter };
+export { Subsetter };

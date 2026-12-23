@@ -3,4 +3,4 @@
 [toolchain]
 channel    = "nightly-2026-12-17"
 profile    = "minimal"
-components = ["clippy", "llvm-tools", "rust-docs-json", "rust-src", "rustc-dev", "rustfmt"]
+components = ["clippy", "llvm-tools", "rust-analyzer", "rust-docs-json", "rust-src", "rustc-dev", "rustfmt"]

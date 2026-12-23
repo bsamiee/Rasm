@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup>
+        <Description>xUnit v3 fixtures of database, key-value and object store servers in containers, on pinned images</Description>
+
+        <TargetFramework />
+        <TargetFrameworks>$(RepoTargetFramework);$(ToolTargetFramework)</TargetFrameworks>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Packages">
+        <PackageReference Include="AWSSDK.Core" />
+        <PackageReference Include="AWSSDK.S3" />
+        <PackageReference Include="Testcontainers" />
+        <PackageReference Include="Testcontainers.Redis" />
+        <PackageReference Include="Testcontainers.XunitV3" />
+        <PackageReference Include="xunit.v3.common" />
+    </ItemGroup>
+
+    <ItemGroup Label="PostgreSQL" Condition="'$(TargetFramework)' == '$(ToolTargetFramework)'">
+        <PackageReference Include="Npgsql" />
+        <PackageReference Include="Testcontainers.PostgreSql" />
+    </ItemGroup>
+
+    <ItemGroup Label="Container Images">
+        <EmbeddedResource Include="../../typescript/testing/package.json" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
+    </ItemGroup>
+</Project>

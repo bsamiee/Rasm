@@ -124,7 +124,7 @@ async fn installed_panic_hook_exports_real_panic_as_fatal_with_location_and_stac
 }
 
 #[tokio::test]
-async fn fixture_exports_trace_and_logs_over_otlp_http_json_with_remote_parent() -> Result<(), Failure> {
+async fn endpoint_exports_each_signal_but_one_set_to_none_with_remote_parent() -> Result<(), Failure> {
     let server = MockServer::start().await;
     let routes = ["/v1/traces", "/v1/logs"];
     let [trace_mock, log_mock] = routes.map(|route| Mock::given(method("POST")).and(path(route)).respond_with(ResponseTemplate::new(200).set_body_json(json!({}))).expect(1));
@@ -134,8 +134,7 @@ async fn fixture_exports_trace_and_logs_over_otlp_http_json_with_remote_parent()
 
     let output = isolated(FIXTURE, dir.path())?
         .args(["--log-target", "stderr"])
-        .env("OTEL_TRACES_EXPORTER", "otlp")
-        .env("OTEL_LOGS_EXPORTER", "otlp")
+        .env("OTEL_METRICS_EXPORTER", "none")
         .env("OTEL_EXPORTER_OTLP_PROTOCOL", "http/json")
         .env("OTEL_EXPORTER_OTLP_ENDPOINT", server.uri())
         .env("OTEL_SERVICE_NAME", "otlp-fixture")

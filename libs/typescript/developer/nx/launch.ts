@@ -1,5 +1,5 @@
 import { homedir, userInfo } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import process, { platform } from 'node:process';
 import { parseArgs } from 'node:util';
 import { type ExecutorContext, hashArray, type ProjectGraphProjectNode } from '@nx/devkit';
@@ -12,7 +12,7 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 const CHANNELS = { containers: /^(?:docker|testcontainers)_/iv, display: /^(?:dbus_session_bus_address|display|wayland_display|xauthority)$/iv, gpu: /^(?:metal|mtl)_/iv };
 const HOST_CHANNELS: Record.ReadonlyRecord<string, readonly (typeof Channel.Type)[]> = { appkit: ['display'], blender: ['gpu'], metal: ['gpu', 'display'], rhino: ['profile', 'display'], vision: ['gpu'], wpf: ['display'] };
 const PRIVATE =
-    /^(?:appdata$|bash_env$|browser$|cffixed_user_home$|chrome_(?:config_home|user_data_dir)|dbus_|dotnet_cli_home$|env$|firefox_profile|git_(?:askpass|ssh)|gnupghome$|gpg|home$|homedrive$|homepath$|host_(?:application_support|user_home)$|launchd_|localappdata$|moz_profile|npm_config_userconfig$|onepassword_|op_|pythonuserbase$|securitysessionid$|ssh_|temp$|tmp$|tmpdir$|userprofile$|vscode_|xdg_|zdotdir$|__cf_user_text_encoding)/iv;
+    /^(?:appdata$|bash_env$|browser$|cffixed_user_home$|chrome_(?:config_home|user_data_dir)|dbus_|dotnet_cli_home$|env$|firefox_profile|git_(?:askpass|ssh)|gnupghome$|gpg|home$|homedrive$|homepath$|host_(?:application_support|user_home)$|launchd_|localappdata$|moz_profile|npm_config_userconfig$|onepassword_|op_|otel_|pythonuserbase$|securitysessionid$|ssh_|temp$|tmp$|tmpdir$|userprofile$|vscode_|xdg_|zdotdir$|__cf_user_text_encoding)/iv;
 const SEED_BITS = 31;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -57,19 +57,7 @@ const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.
     const excluded = Record.collect(CHANNELS, (channel, pattern) => (channels.includes(channel) ? [] : [pattern])).flat();
     const allowed = (name: string) => !PRIVATE.test(name) && !excluded.some((pattern) => pattern.test(name));
     const owner = platform === 'darwin' && channels.includes('profile') ? userInfo().homedir : undefined;
-    const environment = {
-        HOME: home,
-        USERPROFILE: home,
-        CFFIXED_USER_HOME: home,
-        APPDATA: home,
-        LOCALAPPDATA: home,
-        TMPDIR: tmp,
-        TMP: tmp,
-        TEMP: tmp,
-        BROWSER: 'true',
-        ...(channels.includes('containers') && { DOCKER_CONFIG: resolve(process.env['DOCKER_CONFIG'] ?? join(homedir(), '.docker')) }),
-        ...(owner !== undefined && { HOST_USER_HOME: owner, HOST_APPLICATION_SUPPORT: join(owner, 'Library', 'Application Support') }),
-    };
+    const environment = { HOME: home, USERPROFILE: home, CFFIXED_USER_HOME: home, APPDATA: home, LOCALAPPDATA: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp, BROWSER: 'true', ...(owner !== undefined && { HOST_USER_HOME: owner, HOST_APPLICATION_SUPPORT: join(owner, 'Library', 'Application Support') }) };
     const ambient = Record.filter(process.env, (_, name) => allowed(name));
     const own = (command: ChildProcess.Command): ChildProcess.Command =>
         ChildProcess.isPipedCommand(command)

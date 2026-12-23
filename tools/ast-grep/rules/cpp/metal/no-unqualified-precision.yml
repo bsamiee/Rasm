@@ -10,6 +10,6 @@ rule:
         - regex: '^(?:metal::)?fast::tanh$'
           inside: { kind: call_expression, not: { has: { field: arguments, has: { nthChild: 1, any: [{ kind: number_literal }, { kind: call_expression, has: { field: function, regex: '(?:^|::)(?:clamp|cos|fract|min|saturate|sin|smoothstep)$' } }] } } } }
 transform:
-    PRECISE: { replace: { source: $FUNCTION, replace: '^(metal::)?(?:fast::)?', by: '${1}precise::' } }
+    PRECISE: { replace: { source: $FUNCTION, replace: '^(?:metal::)?(?:fast::)?', by: 'metal::precise::' } }
 message: '`$FUNCTION` returns NaN past its range where fast functions compile, `tanh` from 44 and `atan2` at `(0, 0)`, and a name without `fast::` or `precise::` follows the build, write `$PRECISE`'
 fix: $PRECISE

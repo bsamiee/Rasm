@@ -30,7 +30,6 @@
         "./engine/*.wasm": "./engine/*.wasm",
         "./face": "./face.ts",
         "./font": "./font.ts",
-        "./memory": "./memory.ts",
         "./subset": "./subset.ts",
         "./package.json": "./package.json"
     },

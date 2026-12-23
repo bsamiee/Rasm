@@ -1,0 +1,14 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "cwd": { "type": "string", "minLength": 1, "description": "Cargo workspace root relative to the Nx workspace root" },
+        "lockfile": { "type": "string", "minLength": 1, "description": "Cargo lockfile relative to the Nx workspace root" },
+        "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root holding a digest per crate folder and feature set" },
+        "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
+    },
+    "required": ["cwd", "lockfile", "outputDir"],
+    "additionalProperties": true,
+    "description": "Digests the packages, checksums, revisions, features, and platforms Cargo compiles into each crate"
+}

@@ -11,7 +11,7 @@ const modes = ['profile'] as const;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-(import.meta.main ? runMain : undefined)?.(runBenchmarks({ project: import.meta.dirname, ecosystem: 'shell', modes, suites, prepare: (tree) => run(['uv', 'sync', '--locked', '--offline'], { cwd: tree }) }).pipe(Effect.provide(layer)));
+(import.meta.main ? runMain : undefined)?.(runBenchmarks({ project: import.meta.dirname, ecosystem: 'shell', modes, suites, prepare: (tree) => run(['uv', 'sync', '--locked', '--all-packages'], { cwd: tree }) }).pipe(Effect.provide(layer)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

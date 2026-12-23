@@ -40,6 +40,9 @@ interface BuiltProject {
     readonly products: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, string | undefined>>;
 }
 
+const Paths = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
+const PhaseInputs = Schema.Struct({ files: Paths, lists: Paths }).pipe(Schema.encodeKeys({ files: 'input-paths', lists: 'input-file-list-paths' }));
+const RuleInputs = Schema.Struct({ files: Paths, lists: Paths }).pipe(Schema.encodeKeys({ files: 'input-files', lists: 'input-file-lists' }));
 const BuildSettingsMap = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Array(Schema.String)]));
 const GroupTreeRef = Schema.Union([Schema.String, Schema.Struct({ anchor: Schema.String, 'relative-path': Schema.optionalKey(Schema.String) })]);
 const ConfigurationEntry = Schema.Union([Schema.String, Schema.Struct({ name: Schema.NonEmptyString, file: Schema.optionalKey(GroupTreeRef) })]);
@@ -55,6 +58,8 @@ const TargetEntry = Schema.Struct({
     configurations: ConfigurationEntry.pipe(Schema.Array, Schema.optionalKey),
     'specialized-configurations': ConfigurationEntry.pipe(Schema.Array, Schema.optionalKey),
     'build-settings': BuildSettingsMap.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    'build-phases': Schema.Array(Schema.Union([Schema.String, PhaseInputs])).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+    'build-rules': Schema.Array(RuleInputs).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     'package-product-members': Schema.Array(Schema.Struct({ package: Schema.optionalKey(Schema.String), 'product-name': Schema.NonEmptyString })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     dependencies: Schema.Array(Schema.Union([Schema.String, Schema.Struct({ project: Schema.optionalKey(GroupTreeRef), package: Schema.optionalKey(Schema.String), 'product-name': Schema.optionalKey(Schema.NonEmptyString) })])).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });
@@ -112,12 +117,14 @@ const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, contain
                 Effect.mapError(failWith(file, 'unreadable')),
                 Effect.flatMap((text) => parseXml(file, text)),
             );
-            const [buildEntries, planRefs, testableRefs, launchActions, archiveActions] = yield* Effect.all([
+            const [buildEntries, planRefs, testableRefs, launchActions, archiveActions, testActions, analyzeActions] = yield* Effect.all([
                 selectXml(events, 'Scheme', 'BuildAction', 'BuildActionEntries', 'BuildActionEntry'),
                 selectXml(events, 'Scheme', 'TestAction', 'TestPlans', 'TestPlanReference'),
                 selectXml(events, 'Scheme', 'TestAction', 'Testables', 'TestableReference'),
                 selectXml(events, 'Scheme', 'LaunchAction'),
                 selectXml(events, 'Scheme', 'ArchiveAction'),
+                selectXml(events, 'Scheme', 'TestAction'),
+                selectXml(events, 'Scheme', 'AnalyzeAction'),
             ]).pipe(Effect.mapError(failWith(file, 'undecodable')));
             const buildables = buildEntries.flatMap(childBuildables);
             const selected = (flag: string) => buildEntries.filter(({ attributes }) => attributes[flag] === 'YES').flatMap(childBuildables);
@@ -154,6 +161,7 @@ const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, contain
                     plans: Array.zipWith(plans, plannedTests, ({ path, default: isDefault }, planned) => ({ name: stemOf(path), default: isDefault, entries: planned })),
                     testables,
                     tests: plans.length > 0 || testables.length > 0,
+                    configurations: Record.map({ build: launchActions, test: testActions, analyze: analyzeActions }, ([action]) => action?.attributes['buildConfiguration'] ?? 'Debug'),
                     ...(launch !== undefined && { launch }),
                     ...(archive !== undefined && { archive }),
                 },
@@ -245,6 +253,7 @@ const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, conta
             const owner = `target ${target.name}`;
             const targetBase = yield* loadBaseConfigs(target['specialized-configurations'] ?? target.configurations ?? [], owner);
             const targetAssignments = Xcconfig.assignments(target['build-settings']);
+            const scripted = [...target['build-phases'].flatMap((phase) => (Predicate.isString(phase) ? [] : [phase])), ...target['build-rules']];
             const perConfig = yield* Effect.forEach(
                 configurations,
                 Effect.fnUntraced(function* (configuration) {
@@ -265,6 +274,23 @@ const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, conta
                         const value = resolved(setting);
                         return Option.isNone(value) || value.value === '' ? [] : [{ setting, ref: { owner, setting, path: UndefinedOr.map(value.value, (at) => Xcconfig.locate(root, at)) } satisfies Reference }];
                     });
+                    const located = (paths: readonly string[]) => paths.flatMap((path) => Array.fromNullishOr(UndefinedOr.map(expand(path), (at) => Xcconfig.locate(root, at))));
+                    const fileLists = located(scripted.flatMap(Struct.get('lists')));
+                    const listed = yield* Effect.forEach(fileLists, (at) =>
+                        Effect.map(
+                            NxWorkspace.read(resolve(workspaceRoot, at)),
+                            Option.match({
+                                onNone: Array.empty<string>,
+                                onSome: (text) =>
+                                    located(
+                                        text
+                                            .split('\n')
+                                            .map(String.trim)
+                                            .filter((line) => String.isNonEmpty(line) && !line.startsWith('#')),
+                                    ),
+                            }),
+                        ),
+                    );
                     const plistPath = resolvedEntries.find(({ setting }) => setting === 'INFOPLIST_FILE')?.ref.path;
                     const installable = target['product-type'] !== undefined && APPLICATION_TYPES.has(target['product-type']) && Option.getOrUndefined(resolved('SKIP_INSTALL')) !== 'YES';
                     const installed: readonly [string, string | undefined] | undefined = yield* installable
@@ -289,10 +315,16 @@ const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, conta
                               });
                           })
                         : Effect.undefined;
-                    return { installed, refs: resolvedEntries.map(Struct.get('ref')) };
+                    return { installed, refs: resolvedEntries.map(Struct.get('ref')), fileLists, scriptFiles: [...located(scripted.flatMap(Struct.get('files'))), ...listed.flat()] };
                 }),
             );
-            return { id: target.id, installed: Record.fromEntries(perConfig.flatMap(({ installed }) => (installed === undefined ? [] : [installed]))), references: [...[...targetBase.values()].flat().map(Struct.get('reference')), ...perConfig.flatMap(Struct.get('refs'))] };
+            return {
+                id: target.id,
+                installed: Record.fromEntries(perConfig.flatMap(({ installed }) => (installed === undefined ? [] : [installed]))),
+                references: [...[...targetBase.values()].flat().map(Struct.get('reference')), ...perConfig.flatMap(Struct.get('refs'))],
+                fileLists: perConfig.flatMap(Struct.get('fileLists')),
+                scriptFiles: perConfig.flatMap(Struct.get('scriptFiles')),
+            };
         }),
     );
     const remoteProjects = [...decoded.targets.flatMap((target) => target.dependencies.flatMap((dep) => (!Predicate.isString(dep) && dep.project !== undefined ? Array.fromNullishOr(pathOf(dep.project)) : []))), ...decoded['imported-products'].flatMap(({ project }) => Array.fromNullishOr(pathOf(project)))];
@@ -302,6 +334,8 @@ const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, conta
         projects: Array.dedupe([...remoteProjects, ...locals.map(Struct.get('path'))]).toSorted(),
         products: Record.fromEntries(locals.map(({ identity, path }) => [path, Array.dedupe((linkedByPackage[identity] ?? []).map((member) => member['product-name'])).toSorted()] as const)),
         buildFiles: builtFiles,
+        fileLists: evaluatedTargets.flatMap(Struct.get('fileLists')),
+        scriptFiles: Array.dedupe(evaluatedTargets.flatMap(Struct.get('scriptFiles'))).toSorted(),
         built: { configuration: decoded['default-configuration'], products: Record.fromEntries(evaluatedTargets.map(({ id, installed }) => [id, installed] as const)) } satisfies BuiltProject,
         references: [...[...projectBase.values()].flat().map(Struct.get('reference')), ...evaluatedTargets.flatMap(Struct.get('references'))],
     };
@@ -336,10 +370,11 @@ const XcodeProject = {
                                         path: container,
                                         schemes: declared.map(Struct.get('scheme')),
                                         configurations: analysis.configurations,
-                                        inputs: Array.dedupe(references.flatMap(({ path }) => Array.fromNullishOr(path))).toSorted(),
+                                        inputs: Array.dedupe([...references.flatMap(({ path }) => Array.fromNullishOr(path)), ...analysis.fileLists]).toSorted(),
                                         projects: analysis.projects,
                                         products: analysis.products,
                                         buildFiles: analysis.buildFiles,
+                                        scriptFiles: analysis.scriptFiles,
                                     },
                                     references,
                                 );
@@ -374,6 +409,7 @@ const XcodeProject = {
                             projects: Array.dedupe(listed).toSorted(),
                             products: Record.empty<string, readonly string[]>(),
                             buildFiles: Array.empty<string>(),
+                            scriptFiles: Array.empty<string>(),
                         },
                         [...schemeRefs, ...listed.map((member): Reference => ({ owner: 'workspace', setting: 'FileRef', path: member }))],
                     );

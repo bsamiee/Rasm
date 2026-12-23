@@ -19,7 +19,7 @@
             <_YakArtifactsPublishDir>$([MSBuild]::NormalizeDirectory('$(ArtifactsPath)', '$(ArtifactsPublishOutputName)', '$(ArtifactsProjectName)', '$(ArtifactsPivots)'))</_YakArtifactsPublishDir>
         </PropertyGroup>
         <ItemGroup>
-            <_YakPublished Include="@(ResolvedFileToPublish->'$([MSBuild]::NormalizePath('$(_YakPublishDir)', '%(RelativePath)'))')" />
+            <_YakPublished Include="@(ResolvedFileToPublish->'$(_YakPublishDir)%(RelativePath)')" />
             <_YakExtra Include="$(_YakPublishDir)**/*" Exclude="@(_YakPublished)" />
         </ItemGroup>
         <Error Condition="'@(_YakExtra)' != '' and '$(_YakPublishDir)' != '$(_YakArtifactsPublishDir)'" Text="$(MSBuildProjectName) publishes into $(_YakPublishDir), which holds files from outside this publish that its Yak package would include: @(_YakExtra). Publish into an empty directory." />

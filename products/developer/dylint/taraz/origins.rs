@@ -1,5 +1,7 @@
 use core::iter;
+use std::sync::LazyLock;
 
+use cargo_metadata::{Metadata, MetadataCommand};
 use clippy_utils::macros::macro_backtrace;
 use clippy_utils::paths::PathNS;
 use clippy_utils::{is_entrypoint_fn, is_in_cfg_test, is_in_test_function, sym};
@@ -11,6 +13,10 @@ use rustc_middle::ty::TyCtxt;
 use rustc_span::{ExpnKind, FileName, MacroKind, RemapPathScopeComponents, Span};
 
 use crate::definitions::paths;
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+pub(crate) static METADATA: LazyLock<cargo_metadata::Result<Metadata>> = LazyLock::new(|| MetadataCommand::new().no_deps().exec());
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

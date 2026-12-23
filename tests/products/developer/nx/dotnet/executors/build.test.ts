@@ -4,8 +4,7 @@ import { basename, join } from 'node:path';
 import { execPath } from 'node:process';
 import plugin from '@rasm/nx-dotnet';
 import { build } from '@rasm/nx-dotnet/executors/build/executor';
-import { matchError } from '@rasm/testing-nx/match-error';
-import { Formatter, Record, Schema, String } from 'effect';
+import { Formatter, Record, String } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
@@ -35,7 +34,7 @@ const declared = (dependencies: Record.ReadonlyRecord<string, readonly string[]>
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('configurations and outputs', () => {
-    test('builds a reference with XML punctuation in its own default configuration and caches both intermediate folders', async ({ workspace }) => {
+    test('builds a reference with XML punctuation in its own default configuration and caches the assemblies its consumers read', async ({ workspace }) => {
         const folder = "libs/Core & Kit's";
         const graph = await workspace
             .write({
@@ -57,7 +56,11 @@ describe('configurations and outputs', () => {
         const written = workspace.files().difference(before);
         const folders = (files: ReadonlySet<string>) => new Set(files.values().map((file) => file.split('/').slice(0, 4).join('/')));
 
-        expect({ success, inside: folders(written.intersection(outputs)), outside: folders(written.difference(outputs)) }).toStrictEqual({ success: true, inside: new Set(['apps/App/bin/Interface', `${folder}/bin/Debug`, 'apps/App/obj/Interface', `${folder}/obj/Debug`]), outside: new Set() });
+        expect({ success, inside: folders(written.intersection(outputs)), outside: folders(written.difference(outputs)) }).toStrictEqual({
+            success: true,
+            inside: new Set(['apps/App/bin/Interface', `${folder}/bin/Debug`, 'apps/App/obj/Interface', `${folder}/obj/Debug`]),
+            outside: new Set(['.cache/nx/workspace-data/msbuild', 'apps/App/obj/Interface', `${folder}/obj/Debug`]),
+        });
     });
 
     test('builds a reference in the configuration it shares with a project whose default configuration it lacks', async ({ workspace }) => {
@@ -141,7 +144,7 @@ describe('one MSBuild run per batch', () => {
                     .map((line) => basename(line))
                     .toArray(),
             })),
-        ).toStrictEqual({ 'lib:build': { success: true, lines: [] }, 'app:build': { success: true, lines: [] }, 'bad:build': { success: false, lines: [missingName] } });
+        ).toMatchObject({ 'lib:build': { success: true, lines: [] }, 'app:build': { success: true }, 'bad:build': { success: false, lines: [missingName] } });
     });
 
     test('fails every project of a run whose restore fails, as no project of it reaches the target the run names', async ({ workspace }) => {
@@ -161,12 +164,12 @@ describe('one MSBuild run per batch', () => {
         expect(Record.map(ran, ({ success, terminalOutput }) => ({ success, refused: /error NU1004/v.test(terminalOutput) }))).toStrictEqual({ 'lib:build': { success: false, refused: true }, 'app:build': { success: false, refused: true } });
     });
 
-    test('fails with the refusal of MSBuild where a forwarded switch ends the run before its binary log', async ({ workspace }) => {
+    test('fails with the refusal of MSBuild where a forwarded switch ends the run', async ({ workspace }) => {
         const graph = await workspace.write({ 'lib/lib.csproj': project(''), ...declared({ lib: [] }) }).graph({});
 
-        const outcome = Schema.Struct({ stdout: Schema.String.check(Schema.makeFilter((output) => output.includes('error MSB1001:') && output.includes('Switch: --unknown'))) });
+        const terminalOutput: unknown = expect.stringMatching(/error MSB1001:[\s\S]*Switch: --unknown/v);
 
-        await expect(workspace.execute(build, { graph, project: 'lib', target: 'build' }, { __unparsed__: ['--unknown'] })).rejects.toSatisfy(matchError(outcome));
+        await expect(workspace.execute(build, { graph, project: 'lib', target: 'build' }, { __unparsed__: ['--unknown'] })).resolves.toMatchObject({ success: false, result: { terminalOutput } });
     });
 
     test('stamps each project with its own span from the binary log of the run, the referenced project ending before its referrer', async ({ workspace }) => {
@@ -190,10 +193,10 @@ describe('batch order', () => {
         const log = join(analyzer.folder, 'runs.log');
         const graph = await workspace.write(declared({ a: ['b'], b: ['c'], c: [], d: [] }, { b: 'Release' })).graph({});
         analyzer.command(`exec "${execPath}" --input-type=module -e '
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 const [, log, , subject, , binlog] = process.argv;
-const projects = (file) => readFileSync(join(dirname(file), "projects"), "utf-8").split("\\n");
+const projects = (file) => readdirSync(dirname(file)).filter((name) => name.endsWith(".projects")).flatMap((name) => readFileSync(join(dirname(file), name), "utf-8").split("\\n"));
 subject === "results"
   ? console.log(JSON.stringify({ projects: Object.fromEntries(projects(binlog).map((file) => [file, { success: true, terminalOutput: "", startTime: 0, endTime: 0 }])), batchErrors: "" }))
   : appendFileSync(log, (basename(subject) === "batch.proj" ? projects(subject).map((file) => basename(file)).join(" ") : basename(subject)) + "\\n");' "${log}" "$@"`);

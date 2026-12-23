@@ -3,26 +3,11 @@ new file mode 100644
 index 0000000..1111111
 --- /dev/null
 +++ b/spectral.d.ts
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,7 @@
 +export declare class Color {
-+    readonly sRGB: readonly [number, number, number];
-+    readonly lRGB: readonly [number, number, number];
 +    readonly R: readonly [number, ...number[]];
-+    readonly XYZ: readonly [number, number, number];
-+    readonly OKLab: readonly [number, number, number];
-+    readonly OKLCh: readonly [number, number, number];
-+    readonly KS: readonly [number, ...number[]];
 +    readonly luminance: number;
-+    tintingStrength: number;
++    readonly tintingStrength: number;
 +
 +    constructor(color: string | readonly number[]);
-+
-+    inGamut(): boolean;
-+    toGamut(options?: { readonly method?: 'clip' | 'map' }): Color;
-+    toString(options?: { readonly format?: 'hex' | 'rgb'; readonly method?: 'clip' | 'map' }): string;
 +}
-+
-+export declare function mix(...colors: readonly (readonly [Color, number])[]): Color;
-+export declare function palette(a: Color, b: Color, size: number): Color[];
-+export declare function gradient(t: number, ...colors: readonly (readonly [Color, number])[]): Color;
-+
