@@ -168,7 +168,7 @@ Root `CMakeLists.txt` calls `add_subdirectory` in dependency order for libraries
 
 ## [04]-[SETTINGS]
 
-CMake publishes C23 and C++26 feature requirements. Member builds select `-std=c2y` for C and Objective-C. Clang 23 adds `-std=c++2d` for C++ and Objective-C++. The compilers bundled with Unreal use the newest C++ standard they support.
+CMake publishes C23 and C++26 feature requirements. Member builds select `-std=c2y` for C and Objective-C from Clang 19. Clang 23 adds `-std=c++2d` for C++ and Objective-C++. The compilers bundled with Unreal use the newest C++ standard they support.
 
 Settings in force beyond tool defaults:
 
@@ -186,7 +186,7 @@ Settings in force beyond tool defaults:
 |  [10]   | `-fstrict-flex-arrays=3`                         | `clang.cmake`                | Bounded trailing arrays                                |
 |  [11]   | `-ffp-contract=off`, `-ftrap-function=abort`     | `clang.cmake`                | No fused multiply-add, traps abort                     |
 |  [12]   | `_FORTIFY_SOURCE=3`                              | `clang.cmake`                | Checked glibc calls in optimized Linux builds          |
-|  [13]   | `-g`, `-gkey-instructions`                       | `clang.cmake`                | Release debug info, statement stepping                 |
+|  [13]   | `-g`                                             | `clang.cmake`                | Release debug info                                     |
 |  [14]   | `-ffile-prefix-map`, `-ffile-compilation-dir`    | `clang.cmake`                | Relative paths, and dSYMs bind on any machine          |
 |  [15]   | `-Wl,-dead_strip`, `-Wl,-dead_strip_dylibs`      | `clang.cmake`                | Apple links drop unused code and load commands         |
 |  [16]   | `TOOLCHAIN_SANITIZERS`                           | `CMakePresets.json`          | Sanitizer set per preset, each report ending the run   |
@@ -194,7 +194,7 @@ Settings in force beyond tool defaults:
 |  [18]   | `-Weverything`, `-ferror-limit=0`                | `package.cmake`              | Every clang warning, every error of a unit reported    |
 |  [19]   | `CMAKE_LINK_LIBRARIES_ONLY_TARGETS`              | Root `CMakeLists.txt`        | Link items name a target or file, never a library name |
 |  [20]   | `CMAKE_VISIBILITY_INLINES_HIDDEN`                | Root `CMakeLists.txt`        | Inline functions stay out of library exports           |
-|  [21]   | `errors` (author, unusedCli, nonTarget, absDest) | `CMakePresets.json` `tree`   | Those CMake diagnostics fail a configure               |
+|  [21]   | `errors` (author, unusedCli)                     | `CMakePresets.json` `tree`   | Author findings and unread variables fail a configure  |
 |  [22]   | `CMD_UNINITIALIZED` as `SEND_ERROR`              | `package.cmake`              | Unset-variable reads fail the deferred member pass     |
 |  [23]   | `install(PACKAGE_INFO)`, `install(SBOM)`         | `package.cmake`              | CPS packages of shared C ABIs, an SBOM per member      |
 |  [24]   | Symbol-graph export lists                        | `package.cmake`              | Shared libraries export public C functions alone       |
