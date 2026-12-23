@@ -1,10 +1,12 @@
 import { join, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { MSBuild } from '@rasm/nx/msbuild';
+import { MsbuildAnalyzer } from '@rasm/nx/msbuild-analyzer';
 import { Reach } from '@rasm/nx/reach';
+import { Runtime } from '@rasm/nx/runtime';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, Equal, FileSystem, Option, Predicate, Record, Schema, Stream, String, Struct } from 'effect';
+import { Array, Effect, Equal, FileSystem, Option, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
+import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -15,30 +17,23 @@ const build = executor.batch(
         outputs: executor.outputs,
         buildProjectReferences: Schema.optionalKey(Schema.Boolean).annotate({ description: 'Whether MSBuild builds referenced projects within each batch' }),
         solution: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({ description: 'Configuration|Platform of each project file the build reaches, passed as CurrentSolutionConfigurationContents' }),
-    }).annotate({ description: 'Runs a dotnet verb, or the MSBuild target -t names, over batched projects of one command in one MSBuild run ordered by their dependencies, each decided by the binary log. Projects hashing an output the run writes are left for Nx to look up' }),
+    }).annotate({ description: 'Runs a dotnet verb, or the MSBuild target -t names, over batched projects of one command in one MSBuild run ordered by their dependencies, each decided by the binary log.' }),
     (tasks, { root, taskGraph }) => {
         const byId = new Map(tasks.map((task) => [task.id, task] as const));
         const needs = ({ id }: (typeof tasks)[number]) => (taskGraph?.dependencies[id] ?? []).flatMap((dependency) => Array.fromNullishOr(byId.get(dependency.id)));
         const shared = ({ options }: (typeof tasks)[number]) => Struct.omit(options, ['project', 'outputs']);
-        const group = Array.reduce(
-            Reach(
-                tasks,
-                tasks.flatMap((task) => needs(task).map((source) => [source, task] as const)),
-            ).topo(),
-            Array.empty<(typeof tasks)[number]>(),
-            (held, task) => (Equal.equals(shared(held[0] ?? task), shared(task)) && needs(task).every((source) => held.includes(source) && !(task.project.data.targets?.[task.target]?.inputs ?? []).some((input) => Predicate.hasProperty(input, 'dependentTasksOutputFiles'))) ? [...held, task] : held),
-        );
-        const execute = Effect.fnUntraced(function* (lead: (typeof tasks)[number]) {
+        const execute = Effect.fnUntraced(function* (group: Array.NonEmptyReadonlyArray<(typeof tasks)[number]>) {
             const fs = yield* FileSystem.FileSystem;
-            const maxCpuCount = yield* MSBuild.maxCpuCount;
-            const projects = group.map(({ options }) => resolve(root, options.project));
+            const maxCpuCount = yield* MsbuildAnalyzer.maxCpuCount;
+            const projects = Array.map(group, ({ options }) => resolve(root, options.project));
             const {
                 project,
                 command: [verb, ...switches],
                 solution = {},
                 buildProjectReferences,
                 __unparsed__,
-            } = lead.options;
+            } = Array.headNonEmpty(group).options;
+            yield* Effect.forEach(Array.map(group, ({ options }) => join(workspaceDataDirectoryForWorkspace(root), 'msbuild', `${options.project}.lock`)).toSorted(), Runtime.hold, { discard: true });
             const batched = group.length > 1;
             const directory = yield* fs.makeTempDirectoryScoped();
             const entry = join(directory, 'batch.proj');
@@ -96,12 +91,12 @@ const build = executor.batch(
                     ...Array.fromNullishOr(buildProjectReferences).map((enabled) => `-p:BuildProjectReferences=${enabled}`),
                     ...__unparsed__,
                 ],
-                { cwd: root, env: { ...MSBuild.environment, ...contents } },
+                { cwd: root, env: { ...MsbuildAnalyzer.environment, ...contents } },
             ).pipe(
                 Effect.map(({ stdout, stderr }) => ({ success: true, output: `${stdout}${stderr}` })),
                 Effect.catchTag('ExitError', ({ stdout, stderr, message }) => Effect.succeed({ success: false, output: String.isNonEmpty(stdout + stderr) ? `${stdout}${stderr}` : message })),
             );
-            const { projects: outcomes, batchErrors } = batched && (yield* fs.exists(log)) ? yield* (yield* MSBuild.results(root))(log) : { projects: Record.fromIterableWith(projects, (file) => [file, { success, terminalOutput: output }] as const), batchErrors: '' };
+            const { projects: outcomes, batchErrors } = batched && (yield* fs.exists(log)) ? yield* (yield* MsbuildAnalyzer.results(root))(log) : { projects: Record.fromIterableWith(projects, (file) => [file, { success, terminalOutput: output }] as const), batchErrors: '' };
             const stopped = projects.some((file) => outcomes[file]?.success === false);
             const unexplained = success || stopped ? batchErrors : output;
             return Array.zip(group, projects).flatMap(([{ id }, file]) => {
@@ -122,7 +117,22 @@ const build = executor.batch(
                       ];
             });
         }, Effect.scoped);
-        return Array.match(group, { onEmpty: () => Stream.empty, onNonEmpty: ([lead]) => Stream.fromIterableEffect(execute(lead)) });
+        return Stream.paginate(
+            {
+                remaining: Reach(
+                    tasks,
+                    tasks.flatMap((task) => needs(task).map((source) => [source, task] as const)),
+                ).topo(),
+                failed: new Set<string>(),
+            },
+            Effect.fnUntraced(function* ({ remaining, failed }) {
+                const [ready, skipped] = Array.partition(remaining, (task) => (needs(task).some(({ id }) => failed.has(id)) ? Result.fail(task) : Result.succeed(task)));
+                const group = Array.reduce(ready, Array.empty<(typeof tasks)[number]>(), (held, task) => (Equal.equals(shared(held[0] ?? task), shared(task)) && needs(task).every((source) => held.includes(source) || !remaining.includes(source)) ? [...held, task] : held));
+                const results = [...(Array.isReadonlyArrayNonEmpty(group) ? yield* execute(group) : []), ...skipped.map(({ id }) => ({ task: id, result: { success: false, status: 'skipped' as const, terminalOutput: '' } }))];
+                const reached = new Map(results.map(({ task, result }) => [task, result.success] as const));
+                return [results, Option.liftPredicate({ remaining: remaining.filter(({ id }) => !reached.has(id)), failed: failed.union(new Set([...reached].flatMap(([id, success]) => (success ? [] : [id])))) }, (state) => state.remaining.length > 0)] as const;
+            }),
+        );
     },
 );
 

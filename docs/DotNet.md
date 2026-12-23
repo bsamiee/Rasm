@@ -298,8 +298,8 @@ Inference rules:
 - Build outputs hold output and publish folders, reference assemblies, application hosts, copied intermediate items and `NxOutput` files
 - Other intermediates, compiler caches and NuGet's assets file stay in the checkout that wrote them
 - `build` runs one project directly, and compatible projects in one MSBuild run ordered by their dependencies
-- Projects hashing a reference assembly the run writes stay with Nx, which looks them up against the new one before building them
-- Nx runs projects a failure left unreached again and skips dependents of the failed one
+- Projects a failure left unreached run again, and dependents of the failed one report as skipped
+- Each project is locked while it builds, so another run in the same checkout waits in place of writing the same `obj` folder
 - Shared runs write one binary log to a temporary folder, which `MsbuildAnalyzer` reads for project results before the run deletes it
 - `nx build <project> -- -bl:<path>` keeps a log to read with `dotnet msbuild <path>`
 - Builds reaching projects of other configurations pass `CurrentSolutionConfigurationContents` through the environment

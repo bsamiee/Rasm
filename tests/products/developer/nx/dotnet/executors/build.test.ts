@@ -59,7 +59,7 @@ describe('configurations and outputs', () => {
         expect({ success, inside: folders(written.intersection(outputs)), outside: folders(written.difference(outputs)) }).toStrictEqual({
             success: true,
             inside: new Set(['apps/App/bin/Interface', `${folder}/bin/Debug`, 'apps/App/obj/Interface', `${folder}/obj/Debug`]),
-            outside: new Set(['apps/App/obj/Interface', `${folder}/obj/Debug`]),
+            outside: new Set(['.cache/nx/workspace-data/msbuild', 'apps/App/obj/Interface', `${folder}/obj/Debug`]),
         });
     });
 
@@ -121,7 +121,7 @@ describe('one MSBuild run per batch', () => {
         await expect(workspace.batch(build, { graph, projects: ['lib', 'bad'], target: 'build' })).resolves.toMatchObject({ 'lib:build': { success: true, terminalOutput: '' }, 'bad:build': { success: false, terminalOutput } });
     });
 
-    test('reports each project from binary log of run, failing one with its own compiler errors only and leaving a project it stopped short of for the next run', async ({ workspace }) => {
+    test('reports each project from binary log of run, failing one with its own compiler errors only', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 'lib/lib.csproj': project(''),
@@ -144,7 +144,7 @@ describe('one MSBuild run per batch', () => {
                     .map((line) => basename(line))
                     .toArray(),
             })),
-        ).toStrictEqual({ 'lib:build': { success: true, lines: [] }, 'bad:build': { success: false, lines: [missingName] } });
+        ).toMatchObject({ 'lib:build': { success: true, lines: [] }, 'app:build': { success: true }, 'bad:build': { success: false, lines: [missingName] } });
     });
 
     test('fails every project of a run whose restore fails, as no project of it reaches the target the run names', async ({ workspace }) => {
@@ -189,7 +189,7 @@ describe('batch order', () => {
     test.for([
         { label: 'topological', order: ['c', 'b', 'a', 'd'] as const },
         { label: 'reverse', order: ['a', 'b', 'c', 'd'] as const },
-    ])('runs every project ready to build and leaves each one behind another configuration for the next run ($label input)', async ({ order }, { workspace, analyzer }) => {
+    ])('runs a batch only after the batches holding the tasks it depends on, in as many runs as the order needs ($label input)', async ({ order }, { workspace, analyzer }) => {
         const log = join(analyzer.folder, 'runs.log');
         const graph = await workspace.write(declared({ a: ['b'], b: ['c'], c: [], d: [] }, { b: 'Release' })).graph({});
         analyzer.command(`exec "${execPath}" --input-type=module -e '
@@ -203,7 +203,7 @@ subject === "results"
 
         const built = await workspace.batch(build, { graph, projects: order, target: 'build' });
 
-        expect(Record.map(built, ({ success }) => success)).toStrictEqual({ 'c:build': true, 'd:build': true });
-        expect([...String.linesIterator(readFileSync(log, 'utf-8'))]).toStrictEqual(['c.csproj d.csproj']);
+        expect(Record.map(built, ({ success }) => success)).toStrictEqual({ 'a:build': true, 'b:build': true, 'c:build': true, 'd:build': true });
+        expect([...String.linesIterator(readFileSync(log, 'utf-8'))]).toStrictEqual(['c.csproj d.csproj', 'b.csproj', 'a.csproj']);
     });
 });

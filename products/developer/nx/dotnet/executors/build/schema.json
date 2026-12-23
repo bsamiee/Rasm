@@ -12,5 +12,5 @@
     },
     "required": ["project", "command"],
     "additionalProperties": true,
-    "description": "Runs a dotnet verb, or the MSBuild target -t names, over batched projects of one command in one MSBuild run ordered by their dependencies, each decided by the binary log. Projects hashing an output the run writes are left for Nx to look up"
+    "description": "Runs a dotnet verb, or the MSBuild target -t names, over batched projects of one command in one MSBuild run ordered by their dependencies, each decided by the binary log."
 }
