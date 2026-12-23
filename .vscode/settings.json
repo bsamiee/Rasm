@@ -152,6 +152,10 @@
 
     "ruff.path": ["${workspaceFolder}/.cache/editor-tools/bin/ruff"],
 
+    // --- [RYL] -------------------------------------------------------------------------
+
+    "ryl.path": ".cache/editor-tools/bin/ryl",
+
     // --- [STYLELINT] -------------------------------------------------------------------
 
     "stylelint.configFile": "${workspaceFolder}/.config/stylelint.config.ts",
