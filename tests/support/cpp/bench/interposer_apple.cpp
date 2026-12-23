@@ -84,10 +84,8 @@ auto resize_array(auto block, std::size_t count, std::size_t width) noexcept -> 
 }
 
 auto record_contention() noexcept -> void {
-    auto* const error = &errno;
-    const int saved = *error;
+    const bench::Saved_errno saved;
     bench_contended();
-    *error = saved;
 }
 
 extern "C" {

@@ -1,24 +1,25 @@
 #pragma once
 
-#include "bench/ledger.h"
-
-#ifdef __cplusplus
 #ifdef __APPLE__
 #include <malloc/malloc.h>
 #ifdef BENCH_COUNTING_VARIABLE
 #include <ptrauth.h>
 #endif
-#endif
 
-#include <array>
 #include <atomic>
+#include <optional>
+#endif
+#include <array>
 #include <bit>
+#include <cerrno>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #ifndef BENCH_COUNTING_VARIABLE
 #include <limits>
 #endif
+
+#include "bench/ledger.h"
 
 namespace bench {
 
@@ -64,6 +65,18 @@ private:
 };
 #endif
 
+class Saved_errno final {
+public:
+    Saved_errno() noexcept = default;
+    Saved_errno(Saved_errno&&) = delete;
+    auto operator=(Saved_errno&&) -> Saved_errno& = delete;
+
+    ~Saved_errno() { errno = value_; }
+
+private:
+    int value_{errno};
+};
+
 class Allocation_event final {
 public:
     Allocation_event() noexcept;
@@ -85,6 +98,24 @@ private:
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <std::invocable Action>
+auto perform(bool active, const Action& action) noexcept -> void {
+    constexpr void (*execute)(const Action&) noexcept = [](const Action& work) static noexcept { work(); };
+    constexpr void (*skip)(const Action&) noexcept = [](const Action&) static noexcept {};
+    const auto selected = active ? execute : skip;
+    selected(action);
+}
+
+#ifdef __linux__
+[[gnu::weak]] extern const char interposer_marker;
+
+auto trace_interval() noexcept -> std::uint64_t;
+
+auto moved(std::uint64_t interval, std::uintptr_t block, std::size_t released) noexcept -> void;
+
+auto contended(std::uint64_t interval) noexcept -> void;
+#endif
 
 #ifdef BENCH_COUNTING_VARIABLE
 #if defined(__APPLE__) || defined(__linux__)
@@ -150,24 +181,4 @@ extern "C" {
 [[gnu::nothrow]] auto system_reallocarray(void* _Nullable block, std::size_t count, std::size_t width) noexcept -> void* _Nullable __asm__("_reallocarray$DARWIN_EXTSN");
 [[gnu::nothrow]] auto system_reallocarrayf(void* _Nullable block, std::size_t count, std::size_t width) noexcept -> void* _Nullable __asm__("_reallocarrayf$DARWIN_EXTSN");
 }
-#endif
-#endif
-
-#ifdef __linux__
-#ifdef __cplusplus
-extern "C" {
-#define BENCH_TRACE_NOEXCEPT noexcept
-#else
-#define BENCH_TRACE_NOEXCEPT
-#endif
-
-[[gnu::nothrow]] void bench_register_interposer(const void* _Nonnull marker) BENCH_TRACE_NOEXCEPT;
-[[gnu::nothrow]] uint64_t bench_trace_interval() BENCH_TRACE_NOEXCEPT;
-[[gnu::nothrow]] void bench_moved(uint64_t interval, void* _Nullable taken, size_t released) BENCH_TRACE_NOEXCEPT;
-[[gnu::nothrow]] void bench_trace_contended(uint64_t interval) BENCH_TRACE_NOEXCEPT;
-
-#undef BENCH_TRACE_NOEXCEPT
-#ifdef __cplusplus
-}
-#endif
 #endif

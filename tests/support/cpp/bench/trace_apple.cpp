@@ -11,7 +11,6 @@
 #include <array>
 #include <atomic>
 #include <bit>
-#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -89,18 +88,6 @@ struct Malloc_request {
 struct Objc_binding {
     void (*entry)() noexcept;
     const std::atomic<std::uint64_t>* counter;
-};
-
-class Saved_errno final {
-public:
-    Saved_errno() noexcept = default;
-    Saved_errno(Saved_errno&&) = delete;
-    auto operator=(Saved_errno&&) -> Saved_errno& = delete;
-
-    ~Saved_errno() { errno = value_; }
-
-private:
-    int value_{errno};
 };
 
 #define BENCH_OBJC_HOOK(symbol, event) Objc_binding{.entry = &import_##symbol, .counter = &bench::Objc_traffic::event},
@@ -205,7 +192,7 @@ auto size_of(std::uintptr_t address, std::optional<malloc_zone_t&> zone) noexcep
 
 auto old_size(std::uintptr_t original, std::optional<malloc_zone_t&> zone, pthread_key_t context) noexcept -> std::optional<std::size_t> {
     const Callback_scope guarded{context};
-    const Saved_errno saved;
+    const bench::Saved_errno saved;
     return guarded.previous() ? size_of(original, zone) : std::nullopt;
 }
 
@@ -225,7 +212,7 @@ auto callers_of(std::uintptr_t frame, std::uint32_t hot, std::span<const bench::
 
 extern "C" {
 static void logged(std::uint32_t type, std::uintptr_t zone, std::uintptr_t old, std::uintptr_t requested, std::uintptr_t result, std::uint32_t hot) noexcept {
-    const Saved_errno saved;
+    const bench::Saved_errno saved;
     const auto request = Malloc_request::decode(type, zone, old, requested, result);
     std::ranges::for_each(request, [hot, frame = std::bit_cast<std::uintptr_t>(__builtin_frame_address(0))](const Malloc_request& change) noexcept {
         const bench::Allocation_event event;
