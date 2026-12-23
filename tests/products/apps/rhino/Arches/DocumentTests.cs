@@ -190,7 +190,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
                     state => Assert.Equal(2.5 * metre, state.Arch.Top.Y, doc.ModelAbsoluteTolerance));
                 Assert.Equal(equilateral * metre, Extent(doc, first).Y, doc.ModelAbsoluteTolerance);
                 Assert.Equal(2.5 * metre, Extent(doc, second).Y, doc.ModelAbsoluteTolerance);
-                var records = doc.GetUndoRecords();
+                UndoRecordEntry[] records = doc.GetUndoRecords();
                 Assert.Equal(prior, records.Skip(1).Select(static record => record.SerialNumber));
                 return (records[0].Description, History: RhinoApp.CommandHistoryWindowText[history..]);
             })

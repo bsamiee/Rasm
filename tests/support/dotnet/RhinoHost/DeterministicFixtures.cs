@@ -22,14 +22,14 @@ public sealed record SceneSpec(
     uint Seed = DeterministicLcg.DefaultSeed,
     int ObjectsPerBlock = 3) {
     internal (int Direct, int Grids, int Objects) Counts() {
-        ArgumentOutOfRangeException.ThrowIfNegative(LayerCount);
-        ArgumentOutOfRangeException.ThrowIfNegative(CurveCount);
-        ArgumentOutOfRangeException.ThrowIfNegative(SurfaceCount);
-        ArgumentOutOfRangeException.ThrowIfNegative(BrepCount);
-        ArgumentOutOfRangeException.ThrowIfNegative(MeshResolution);
-        ArgumentOutOfRangeException.ThrowIfNegative(BlockDefinitionCount);
-        ArgumentOutOfRangeException.ThrowIfNegative(InstancesPerBlock);
-        ArgumentOutOfRangeException.ThrowIfLessThan(ObjectsPerBlock, BlockDefinitionCount is 0 ? 0 : 1);
+        RequireCount(LayerCount);
+        RequireCount(CurveCount);
+        RequireCount(SurfaceCount);
+        RequireCount(BrepCount);
+        RequireCount(MeshResolution);
+        RequireCount(BlockDefinitionCount);
+        RequireCount(InstancesPerBlock);
+        RequireCount(ObjectsPerBlock, BlockDefinitionCount is 0 ? 0 : 1);
         _ = checked((MeshResolution + 1) * (MeshResolution + 1));
         int direct = checked(CurveCount + SurfaceCount + BrepCount);
         int grids = MeshResolution > 0 ? 1 : 0;
@@ -37,6 +37,9 @@ public sealed record SceneSpec(
         _ = checked(objects + BlockDefinitionCount * ObjectsPerBlock);
         return (direct, grids, objects);
     }
+
+    private static void RequireCount(int count, int minimum = 0, [CallerArgumentExpression(nameof(count))] string? parameter = null)
+        => ArgumentOutOfRangeException.ThrowIfLessThan(count, minimum, parameter);
 }
 
 public sealed record SceneSummary(int ObjectCount, BoundingBox Bounds);

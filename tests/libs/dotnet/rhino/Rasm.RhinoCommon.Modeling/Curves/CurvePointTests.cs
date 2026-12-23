@@ -25,8 +25,8 @@ public sealed class CurvePointTests {
                 Vector3d tangent = rigid * Vector3d.XAxis;
                 using LineCurve line = new(start, start + length * tangent) { Domain = new Interval(-3d, 5d) };
                 double parameter = -3d + 8d * fraction;
-                CurveAddress.Along address = new(measure, measure.Map(parameter: parameter, length: fraction * length,
-                    normalizedLength: fraction, normalizedParameter: fraction, nurbsForm: parameter));
+                CurveAddress.Along address = new(measure, measure.Map(parameter: parameter, normalizedParameter: fraction,
+                    length: fraction * length, normalizedLength: fraction, nurbsForm: parameter));
                 CurvePoint station = line.At(address).ThrowIfFail();
                 Assert.Equal(parameter, station.Parameter, RhinoMath.SqrtEpsilon);
                 RhinoHost.PointsClose(start + fraction * length * tangent, station.Point, ModelGrid.Model.Absolute);
