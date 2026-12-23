@@ -114,7 +114,7 @@
     <ItemGroup Label="Package Assets">
         <PackageReference Update="Grasshopper2;RhinoCommon;System.Drawing.Common" ExcludeAssets="runtime" PrivateAssets="analyzers;build;buildTransitive;contentfiles" Condition="'$(RhinoHost)' == 'true' or '$(IsPackable)' == 'true'" />
         <PackageReference Update="HyperJet" ExcludeAssets="build;buildTransitive" />
-        <PackageReference Update="PolySharp" PrivateAssets="all" /> <!-- Compiler support types each consumer generates for its own target -->
+        <PackageReference Update="Meziantou.Polyfill" PrivateAssets="all" /> <!-- Compiler support types each consumer generates for its own target -->
         <PackageReference Update="linq2db;Nerdbank.MessagePack" PrivateAssets="analyzers" /> <!-- Analyzers of the library that names their types, kept from its consumers -->
         <PackageReference Update="Microsoft.macOS.Ref.net10.0_26.0;Microsoft.WindowsDesktop.App.Ref" ExcludeAssets="all" PrivateAssets="all" GeneratePathProperty="true" /> <!-- Reference packs restore as DotnetPlatform packages only with every asset excluded (NU1213), and their readers name assemblies under the package folder -->
     </ItemGroup>

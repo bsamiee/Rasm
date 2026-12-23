@@ -15,8 +15,8 @@
         <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="MathNet.Numerics" />
+        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="NodaTime" />
-        <PackageReference Include="PolySharp" />
         <PackageReference Include="RhinoCommon" />
         <PackageReference Include="SkiaSharp" />
         <PackageReference Include="SuperLinq" />

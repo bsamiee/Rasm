@@ -186,7 +186,7 @@ Use `closed` for cases with a shared base. Use `union` for alternatives among ex
 - Match cases explicitly in switch expressions. Give guarded cases an unguarded arm when the guard can fail
 - Handle the empty value of a generated union where default initialization can reach its consumer. Exhaustiveness alone permits that empty value
 - For value cases on allocation-sensitive paths, use typed `TryGetValue` and `HasValue` on an unboxed layout. Reading `Value` can still box
-- Use framework compiler types or PolySharp on a target lacking them. Match generated APIs against that project's reference assemblies
+- Use framework compiler types or Meziantou.Polyfill on a target lacking them. Match generated APIs against that project's reference assemblies
 
 ## [09]-[UNION_SERIALIZATION]
 

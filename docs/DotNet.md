@@ -22,7 +22,7 @@ Files of the .NET workspace and the change each owns:
 |  [12]   | `.config/dotnet/ClangSharp.NativeLibrary.cs`               | Native library resolver of projects binding a `LibraryPath` header         |
 |  [13]   | `.config/dotnet/RoslynComponent.props`                     | Roslyn components: `netstandard2.0`, Roslyn references, no pinning         |
 |  [14]   | `.config/dotnet/Analyzers.targets`                         | Taraz packages with fixes, lists and member roles, banned symbols          |
-|  [15]   | `PolySharp` in projects declaring `closed` or `union`      | `IsClosedTypeAttribute`, `UnionAttribute`, `IUnion` on `net10.0`           |
+|  [15]   | `Meziantou.Polyfill` in projects declaring `closed`, `union` | `IsClosedTypeAttribute`, `UnionAttribute`, `IUnion` on `net10.0`           |
 |  [16]   | `.config/licenses/sixlabors.lic`                           | ImageSharp license root props name for each project referencing ImageSharp |
 |  [17]   | `libs/dotnet/Directory.Build.props`                        | Libraries packable, `PackageTags` from category folder                     |
 |  [18]   | `libs/dotnet/rhino/Directory.Build.props`                  | `RhinoHost` on Rhino SDK libraries                                         |

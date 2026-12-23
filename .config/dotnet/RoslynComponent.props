@@ -17,10 +17,10 @@
     </ItemDefinitionGroup>
 
     <ItemGroup>
+        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" />
         <PackageReference Include="Microsoft.CodeAnalysis.Common" />
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
-        <PackageReference Include="PolySharp" />
         <PackageReference Include="Roslynator.CodeAnalysis.Analyzers" />
         <PackageReference Include="System.Collections.Immutable" />
     </ItemGroup>
