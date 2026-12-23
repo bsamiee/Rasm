@@ -309,13 +309,6 @@
                   CLANG_PATH = lib.getExe' sysroot "clang";
                   DYLINT_HOME = "@cache@/dylint";
                   LIBCLANG_PATH = "${sysroot}/lib";
-                }
-                // lib.optionalAttrs isLinux { GUNGRAUN_RUNNER = "@cache@/gungraun/bin/gungraun-runner"; };
-                setup = lib.optionalAttrs isLinux {
-                  gungraun = ''
-                    locked=$(cargo pkgid gungraun-runner)
-                    cargo install --locked --root "''${GUNGRAUN_RUNNER%/bin/*}" "''${locked##*#}"
-                  '';
                 };
               };
 
