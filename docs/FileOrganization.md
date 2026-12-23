@@ -82,9 +82,9 @@ Choose the public API by what external callers need to accomplish. Keep each cap
 
 ## [08]-[DECLARATION_ORDER]
 
-Language rules, dependencies and observable order take precedence over layout. Preserve initialization, field layout, overload resolution, conditional compilation, registration and side effects. Keep each directive, attribute, decorator and documentation block attached to its declaration.
+Language rules, dependencies and observable order take precedence over layout. Preserve initialization, field layout, overload resolution, conditional compilation, registration and side effects. Keep each attribute, decorator and documentation block attached to its declaration. Keep scoped directives around the declarations they govern.
 
-Start with the preamble. Keep shebangs, file metadata, module documentation, compiler directives, imports, includes, namespace openings and file attributes in their required positions. Keep conditional imports and shell options with them. Files containing only a preamble need no divider.
+Start with the preamble. Keep shebangs, file metadata, module documentation, file directives, imports, includes, namespace openings and file attributes in their required positions. Keep conditional imports and shell options with them. Files containing only a preamble need no divider.
 
 [SECTIONS]: Use each applicable role once per scope in this order.
 
@@ -101,16 +101,17 @@ Start with the preamble. Keep shebangs, file metadata, module documentation, com
 |  [09]   | `[ENTRY_POINTS]` | Program execution, host entry functions and shader stages                  |
 |  [10]   | `[EXPORTS]`      | Separate lists of public names                                             |
 
-Classify a declaration by its role. A function bound with `const` is an operation. A class containing test cases belongs to tests. A schema and its inferred type describe one type. Keep values and helpers used by a single group with that group.
+Classify a declaration by its role. A function bound with `const` is an operation. A class containing test cases belongs to tests. A schema and its inferred type describe one type. Keep values and helpers in the narrowest scope their callers share. Put registration in `[COMPOSITION]` and the function a host invokes in `[ENTRY_POINTS]`.
 
-- Place prerequisites before their first required use. Keep a value derived from a declaration beside or after that declaration
-- Open `[TYPES]` with independent type aliases. Use `[ALIASES]` before any classes when the section has subdivisions
+- Place prerequisites before their first required use, including base classes, decorators, default arguments and macro expansions
+- Open `[TYPES]` with independent type aliases. Label their group `[ALIASES]` when the section has subdivisions
 - Follow with constraints and contracts (interfaces, protocols or traits), then concrete types and their implementations
-- Keep inferred types beside their schemas, enums with their cases, unions with their variants and types with their factories and conformances
+- Keep inferred types beside their schemas, cases with their enums, variants with their unions and types with their factories and conformances
 - Within a type, order nested declarations and cases, stored state, construction, derived properties, operations and cleanup
 - Order related operations by lifecycle or domain sequence. Lead with the public operation and follow with its private steps where lookup permits
 - Keep setup, exercise and cleanup in execution order. Group cases by the behavior they exercise and benchmarks by the operation they measure
-- Alphabetize interchangeable names within a group. Keep a meaningful sequence, including precedence, pipeline stages and positional data
+- Match companion declarations and annotations to the groups and order of the interface they describe
+- Alphabetize interchangeable names within a group. Preserve precedence, pipeline stages, positional data and observable iteration order
 
 ## [09]-[SUBSECTIONS]
 
@@ -120,8 +121,9 @@ Divide a section, type or collection when its members serve distinct purposes. N
 - Use declaration kinds where they explain the division (`[PROTOCOLS]`, `[STRUCTURES]`). Prefer subjects when different kinds implement one feature
 - Keep fields with the members that initialize or derive them. Keep a private helper beside its only caller
 - Use parallel nouns from the language or domain. Omit words supplied by the enclosing type, section or setting
-- Merge groups with the same purpose. A single group takes no subsection. Independent types and jobs can reuse the same labels
-- Keep a declaration intact. A long expression, signature or function body gains no divider from its length
+- Merge groups with the same purpose where dependencies allow. Subdivide only when sibling groups differ. A group can have a single member
+- Divide a body between complete stages or a collection between groups of entries. Keep signatures, expressions and continuations intact
+- Use sections at file or module scope and subsections within types and collections. Independent types and jobs can reuse labels
 
 ## [10]-[DIVIDERS]
 
@@ -140,8 +142,8 @@ Open every populated section with a full divider. Use the language's comment mar
 ```
 
 - Write labels in uppercase with underscores between words. Use the same term for the same role across files
-- Leave one blank line on each side, including between a section and its first subsection. Start and end files without blank lines
-- Keep spacing a formatter requires at a block opening or declaration. Preserve whitespace that belongs to a literal
+- Leave one blank line above and below each divider, including between a section and its first subsection. Omit gaps at file edges
+- Preserve literal whitespace. Where a formatter requires adjacency, label the whole declaration or table before its opening when that fits the group
 - Include closing delimiters in the width. CSS uses `/* --- [LABEL] … */`. XML uses `<!-- [LABEL] ─── -->` and `<!-- [GROUP] -->`
 - Use native structure in formats without comments. Keep generated files, patches, snapshots and literal inputs in their producer's format
 
@@ -149,31 +151,35 @@ Open every populated section with a full divider. Use the language's comment mar
 
 Keep visibility on declarations. Use a closing section for a separate export list. Preserve module directives in their required positions.
 
-| [INDEX] | [MECHANISM]                    | [PLACEMENT]                                                                                |
-| :-----: | :----------------------------- | :----------------------------------------------------------------------------------------- |
-|  [01]   | Python                         | End with `__all__` for wildcard imports. Other names remain available by explicit import   |
-|  [02]   | JavaScript and TypeScript      | Close with named exports. Mark type-only names. Preserve evaluation of default expressions |
-|  [03]   | Rust                           | Lead with `mod` and `pub mod`. Mark items with `pub` and close with public `pub use` lists |
-|  [04]   | C++ modules                    | Put `export import` with imports first. Mark public declarations in the module interface   |
-|  [05]   | C, Objective-C and C++ headers | Declare the API in headers. Keep linkage, module maps and symbol visibility distinct       |
-|  [06]   | Swift, C# and Java             | Apply access modifiers to declarations. Java exports packages in its module descriptor     |
-|  [07]   | Metal                          | Keep attributes on functions. Put `kernel`, `vertex` and `fragment` stages after helpers   |
+| [INDEX] | [MECHANISM]                    | [PLACEMENT]                                                                                 |
+| :-----: | :----------------------------- | :------------------------------------------------------------------------------------------ |
+|  [01]   | Python                         | End with `__all__` for public names. Explicit imports remain independent                    |
+|  [02]   | JavaScript and TypeScript      | Close ES modules with local exports. Mark type-only names. Keep host entry forms            |
+|  [03]   | Rust                           | Lead with `mod` and `pub mod`. Mark items with `pub` and close with public `pub use` lists  |
+|  [04]   | C++ modules                    | Group imports and re-exports after the module declaration. Mark public declarations         |
+|  [05]   | C, Objective-C and C++ headers | Declare the API in headers. Keep linkage, symbol visibility and module map exports distinct |
+|  [06]   | Swift, C# and Java             | Apply access modifiers to declarations. Java exports packages in its module descriptor      |
+|  [07]   | Metal                          | Keep attributes on functions. Place stage functions and host specializations after helpers  |
 
-Bash `export` sets the environment for child processes. Place it before the commands that need it. jq modules expose definitions, and a main filter follows the definitions it uses. SQL defines objects in a schema. Order DuckDB macros, queries and writes by their dependencies.
+Preserve evaluation order for imports, re-exports and default expressions. Keep textual includes in the global module fragment of a C++ module.
+
+Bash `export` sets the environment for child processes. Place it before the commands that need it. In jq and mq, put definitions before their callers and the main filter last. SQL defines objects in a schema. Order DuckDB macros, queries and writes by their dependencies.
 
 ## [12]-[CONFIGURATION]
 
 Keep settings in the file their tool reads. Group related tables and items under their shared purpose. Use native names for sections and existing group labels for subdivisions.
 
-- Put identity and defaults first, then inputs and dependencies, then work and outputs. Preserve evaluation order and overrides
+- Put identity and defaults first, then inputs and dependencies, then work and outputs. Preserve match priority, fallbacks and overrides
+- Keep repeated records in the same field order. Preserve command arguments, search paths and ordered inclusion and exclusion patterns
 - Group a catalog by capability. Alphabetize independent groups by label and rows by package identifier, ignoring case and version
 - Keep version constraints, features, platform markers and trailing explanations with their rows. Sort independent feature names together
 - Group editor settings by tool or key prefix and order each group by the complete key. Keep overrides after their defaults
 - Keep TOML keys under their table header and array entries under their key. Put a divider for a whole table before its header
 - Use JSON objects and arrays as groups. Add dividers only when the reader accepts comments
-- Keep YAML documents separate. Group workflow jobs by dependency and steps by purpose. Preserve sequences, anchors and block scalars
+- Combine settings with the same scope and precedence. Keep fragments with distinct conditions separate
+- Group workflow jobs by dependency and steps by purpose. Preserve YAML anchors, block scalars and the order of dependent steps
 - Group MSBuild properties, item definitions, items and targets by purpose. Keep imports, conditions and dependent updates in evaluation order
 - Keep CMake discovery before consumers, target declarations with sources and links, and installation after target definitions
-- Keep Nix bindings beside their consumers. Put Pkl imports and `amends` declarations before overrides
+- Keep bindings beside their consumers. Place module headers and imports in the order the reader requires
 - Preserve CSS layer order, the cascade and document order in markup
 - Use native formatters for layout and import sorting. Limit automatic sorting to interchangeable entries within one group

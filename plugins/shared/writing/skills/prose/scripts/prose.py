@@ -39,27 +39,10 @@ lazy from wcwidth import width
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+_ARTICLE = re.compile(r"(?i)(?:a|an|the)\s+\S")
 _COLUMNS = 150
-_LINE_COMMENT = re.compile(r"(?P<marker><!--|[!\"#%&'()*,\-./:;?@\[\\\]_{}]+)\s(?P<body>\s*(?:(?<=<!-- )|---\s+)(?P<label>\[[^\]]+\])(?P<fill>\s*[-─]+)?|\S.*)")
-_DIRECTIVE = re.compile(
-    r"@[a-z]|[a-z][a-z0-9-]*(?::|-(?:ignore|disable|enable|expect-error|nocheck)\b| (?:disable|enable)\b)|noqa\b|NOLINT(?:NEXTLINE|BEGIN|END)?\b|clang-format (?:off|on)\b|IWYU pragma:|<(?:(?:reference|amd-module)\b|auto-generated ?/>)|Copyright \S|SPDX-License-Identifier:"
-)
-_LEADER = re.compile(r"(?P<chain>\[[^\]]*\](?:-\[[^\]]*\])*)(?:\((?P<path>[^)]*)\):|:?) ")
 _LABEL = re.compile(r"\[[^\]]*\]")
 _TERMINAL = re.compile(r"(?<=[^\s.,;!?])[.,;!?]+$")
-_ARTICLE = re.compile(r"(?i)(?:a|an|the)\s+\S")
-_NUMBER = re.compile(r"\d+(?:\.\w+)+\.(?= )")
-_UNESCAPED_PIPE = re.compile(r"(?<!\\)(?:\\\\)*\|")
-_TRAILING_PIPE = re.compile(r"(?<!\\)(?:\\\\)*\|$")
-_LUA_LONG_COMMENT = re.compile(r"^--\[=*\[")
-_DELIMITERS = re.compile(r"^/[/*]+[ \t]*|[ \t]*\*+/$")
-_BIDI_CONTROLS = "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
-_DIRECTIVE_ARGUMENT = re.compile(r"\s(?P<comment>//.*)$")
-_ALIGNS: frozendict[str, tuple[str, str]] = frozendict({"Center": (":-:", "^"), "Right": ("-:", ">")})
-_BLOCK_STARTS = frozenset({"MetadataBlock", "CodeBlock", "HtmlBlock", "Heading", "Paragraph", "List", "BlockQuote", "Table"})
-_FENCE = re.compile(r"\s*[`~]{3,}\s*(?P<language>[\w-]+)")
-_FENCE_SUFFIXES: frozendict[str, str] = frozendict({"bash": ".sh", "csharp": ".cs", "objcpp": ".mm", "objectivec": ".m", "objectivecpp": ".mm", "python": ".py", "rust": ".rs"})
-_LEAF_KINDS: frozendict[str | None, _BlockKind] = frozendict({"Table": "table", "MetadataBlock": "front_matter", "HtmlBlock": "html_block", None: "hr"})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -160,16 +143,12 @@ class _Markdown(msgspec.Struct, frozen=True, dict=True):
         return tuple(line.text for line in self.lines)
 
     @cached_property
-    def source(self) -> str:
-        return "\n".join(self.texts)
-
-    @cached_property
     def raw(self) -> bytes:
-        return self.source.encode()
+        return "\n".join(self.texts).encode()
 
     @cached_property
     def parsed(self) -> _Parsed:
-        return _parse_markdown(self.source, self.raw)
+        return _parse_markdown(self.raw)
 
 
 # --- [SOURCE]
@@ -209,7 +188,7 @@ class _Grammar(msgspec.Struct, frozen=True, gc=False):
 
     def lexed(self, ts: tuple[str, ...], /) -> tuple[tuple[_Code, ...], tuple[_Span, ...]]:
         j = "".join(f"{t}\n" for t in ts)
-        raw = (masked := self.mask(j) if self.mask else j).encode()
+        raw = (self.mask(j) if self.mask else j).encode()
         cap = _captures(self.language, self.query)(raw) if self.language and any(line.lstrip().startswith((self.marker, "#!")) or (self.strict and "/" in line) for line in ts) else {}
 
         def ok(node: tree_sitter.Node, /) -> bool:
@@ -229,14 +208,15 @@ class _Grammar(msgspec.Struct, frozen=True, gc=False):
             for row, run in groupby(sorted(loose), key=lambda pair: pair[0])
             if (bodies := tuple(body for _, text in run if not _DIRECTIVE.match(body := _DELIMITERS.sub("", text.split("\n", 1)[0]))))
         }
-        b_nodes, col_nodes = sorted(cap.get("bracket", ()), key=lambda n: n.start_byte), cap.get("colon", ())
-        m_lines = masked.split("\n")[:-1] if masked is not j else ts
-        starts = _line_starts(raw) if b_nodes or col_nodes else ()
-        offsets = tuple(n.start_byte for n in b_nodes)
-        stacks = tuple(accumulate((chr(raw[n.start_byte]) for n in b_nodes), lambda s, c: s + c if c in "([{" else s[:-1], initial=""))
+        offsets = sorted(n.start_byte for n in cap.get("bracket", ()))
+        starts = _line_starts(raw) if offsets else ()
+        stacks = tuple(accumulate((chr(raw[n]) for n in offsets), lambda s, c: s + c if c in "([{" else s[:-1], initial=""))
         boundaries = frozenset(*(n.start_point.row, n.end_point.row) for n in cap.get("definition", ()))
-        docs = {n.end_point.row for n in cap.get("doc", ()) if n.start_point.column and n.children and span(n.children[0]).endswith((b'"""', b"'''"))}
-        col_rows = {n.end_point.row for n in col_nodes if n.end_point.row < len(m_lines) and n.end_byte == starts[n.end_point.row] + len(m_lines[n.end_point.row].rstrip().encode())}
+        col_rows = {
+            row
+            for n in cap.get("colon", ())
+            if (row := n.end_point.row) < len(ts) and n.parent and n.parent.type != "function_definition" and not ts[row].encode()[n.end_point.column :].split(b"#", 1)[0].strip()
+        }
         chomped = tuple((a, (b := n.end_point.row) - int(n.end_point.column == 0 and b > a)) for n in cap.get("scalar", ()) if (a := n.start_point.row) < len(ts) and re.match(rb"[>|]\d?\+", span(n)))
 
         def parse_c(t: str) -> _Comment:
@@ -257,23 +237,18 @@ class _Grammar(msgspec.Struct, frozen=True, gc=False):
                     )
 
         lines = tuple(
-            _Code(t, n, stacks[bisect_left(offsets, starts[n])] if offsets else "", n in boundaries, n in docs or n in col_rows, parse_c(t) if n in c_rows else None, refused.get(n, ()))
-            for n, t in enumerate(ts)
+            _Code(t, n, stacks[bisect_left(offsets, starts[n])] if offsets else "", n in boundaries, n in col_rows, parse_c(t) if n in c_rows else None, refused.get(n, ())) for n, t in enumerate(ts)
         )
 
         def scope(sec: int, ln: _Code) -> int:
             i = _indent(ln.text)
             return sec if i == len(ln.text) else i if (c := ln.comment) and c.kind == "divider" and c.full and (sec < 0 or i <= sec) else -1 if i < sec else sec
 
-        return (
-            tuple(
-                replace(ln, comment=replace(c, text=c.text.rstrip(self.rule).rstrip(), full=False)) if s >= 0 and (c := ln.comment) and c.kind == "divider" and c.full and _indent(ln.text) > s else ln
-                for ln, s in zip(lines, accumulate(lines, scope, initial=-1))
-            )
-            if self.nested
-            else lines,
-            chomped,
+        nested = (
+            replace(ln, comment=replace(c, text=c.text.rstrip(self.rule).rstrip(), full=False)) if s >= 0 and (c := ln.comment) and c.kind == "divider" and c.full and _indent(ln.text) > s else ln
+            for ln, s in zip(lines, accumulate(lines, scope, initial=-1))
         )
+        return (tuple(nested) if self.nested else lines), chomped
 
 
 class _Source(msgspec.Struct, frozen=True, dict=True):
@@ -290,10 +265,23 @@ class _Source(msgspec.Struct, frozen=True, dict=True):
     def dividers(self) -> tuple[tuple[int, _Comment], ...]:
         return tuple((n, c) for n, line in enumerate(self.lines) if (c := line.comment) and c.kind == "divider")
 
+    def section_scope(self, n: int, /) -> int:
+        depth, yaml = _indent(self.texts[n]), self.grammar.language == "yaml"
+        return next((p for p in range(n - 1, -1, -1) if (t := self.texts[p]).strip() and (_indent(t) < depth or (yaml and t == "---"))), -1) if depth or yaml else -1
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [TEXT]
+
+
+def _label(word: str) -> str:
+    name = re.sub(r"\W+", "_", word.strip("[] ")).strip("_").upper()
+    return f"[{int(name):02}]" if name.isdecimal() else f"[{name}]"
+
+
+def _indent(text: str) -> int:
+    return len(text) - len(text.lstrip())
 
 
 @cache
@@ -340,13 +328,7 @@ def _omit_spans(raw: bytes, start: int, stop: int, spans: tuple[_Span, ...]) -> 
     return b"".join(raw[left:right] for left, right in zip((start, *(e for _, e in spans)), (*(s for s, _ in spans), stop))).decode() if spans else raw[start:stop].decode()
 
 
-def _label(word: str) -> str:
-    name = re.sub(r"\W+", "_", word.strip("[] ")).strip("_").upper()
-    return f"[{int(name):02}]" if name.isdecimal() else f"[{name}]"
-
-
-def _indent(text: str) -> int:
-    return len(text) - len(text.lstrip())
+# --- [DIAGNOSTICS]
 
 
 def _worded(line: int, raw: str, prose: str, *, entry: bool) -> Iterator[_Finding]:
@@ -355,25 +337,78 @@ def _worded(line: int, raw: str, prose: str, *, entry: bool) -> Iterator[_Findin
     yield from (_Finding(line, _Rule.ENUMERATION, word) for word in _enumeration_words().findall(prose))
 
 
+@cache
+def _enumeration_words() -> re.Pattern[str]:
+    words = _table_codes(Path(__file__).parents[1] / "references" / "word-map.md", "[WORDS]", lambda _, row: row.get("[CATEGORY]") == "Enumeration")
+    return re.compile(rf"(?i)(?<!\ba )\b(?:{'|'.join(map(re.escape, words))})\b(?!-\w)")
+
+
+# --- [EDITS]
+
+
 def _applied[D: (_Markdown, _Source)](doc: D, fix: Callable[[D], Iterable[_Edit]]) -> D:
-    match sorted((s, e, ts) for s, e, ts in fix(doc) if ts != doc.texts[s:e]):
-        case []:
-            return doc
-        case edits:
-            ls, stops = doc.lines, tuple(chain((0,), (e for _, e, _ in edits)))
-            return replace(
-                doc,
-                lines=tuple(
-                    line
-                    for p, (s, e, ts) in zip(stops, edits)
-                    for line in chain(ls[p:s], (replace(ln, text=t) for ln, t in zip(ls[s:e], ts)) if e - s == len(ts) else (type(ls[s])(text=t, origin=ls[s].origin) for t in ts))
-                )
-                + ls[stops[-1] :],
-                edits=doc.edits + len(edits),
-            )
+    ls = doc.lines
+    edits: list[_Edit] = sorted((s, e, ts) for s, e, ts in fix(doc) if ts != doc.texts[s:e])
+    stops = tuple(chain((0,), (e for _, e, _ in edits)))
+    lines = tuple(
+        line
+        for p, (s, e, ts) in zip(stops, edits)
+        for line in chain(ls[p:s], (replace(ln, text=t) for ln, t in zip(ls[s:e], ts)) if e - s == len(ts) else (type(ls[s])(text=t, origin=ls[s].origin) for t in ts))
+    )
+    return replace(doc, lines=lines + ls[stops[-1] :], edits=doc.edits + len(edits)) if edits else doc
 
 
 # --- [MARKDOWN]
+
+_ALIGNS: frozendict[str, tuple[str, str]] = frozendict({"Center": (":-:", "^"), "Right": ("-:", ">")})
+_BLOCK_STARTS = frozenset({"MetadataBlock", "CodeBlock", "HtmlBlock", "Heading", "Paragraph", "List", "BlockQuote", "Table"})
+_FENCE = re.compile(r"\s*[`~]{3,}\s*(?P<language>[+\w-]+)")
+_FENCE_SUFFIXES = frozendict({"bash": ".sh", "c++": ".cpp", "csharp": ".cs", "objcpp": ".mm", "objectivec": ".m", "objectivecpp": ".mm", "python": ".py", "rust": ".rs"})
+_LEADER = re.compile(r"(?P<chain>\[[^\]]*\](?:-\[[^\]]*\])*)(?:\((?P<path>[^)]*)\):|:?) ")
+_LEAF_KINDS: frozendict[str | None, _BlockKind] = frozendict({"Table": "table", "MetadataBlock": "front_matter", "HtmlBlock": "html_block", None: "hr"})
+_NUMBER = re.compile(r"\d+(?:\.\w+)+\.(?= )")
+_TRAILING_PIPE = re.compile(r"(?<!\\)(?:\\\\)*\|$")
+_UNESCAPED_PIPE = re.compile(r"(?<!\\)(?:\\\\)*\|")
+
+
+def _markdown(path: Path, texts: tuple[str, ...], /) -> tuple[_Markdown, tuple[_Finding, ...]]:
+    doc = reduce(_applied, _MD_FIXES, _Markdown(tuple(map(_Line, texts, count()))))
+    blocks, tables, inlines = doc.parsed.blocks, doc.parsed.tables, doc.parsed.inlines
+    titles = [(b.span[0], doc.raw[i.span[0] : i.span[1]].decode() if (i := b.inline) and i.span[0] < i.span[1] else "") for b in blocks if b.top_level and b.level == 1]
+    return doc, (
+        *(() if titles else (_Finding(0, _Rule.H1_ABSENT),)),
+        *(_Finding(n, _Rule.H1_LABEL, doc.texts[n]) for idx, (n, t) in enumerate(titles) if idx or t != _label(t)),
+        *(_Finding(n, _Rule.NUMBER, m[0]) for b in blocks if b.kind == "paragraph" for n in range(*b.span) if (m := _NUMBER.match(doc.texts[n].lstrip()))),
+        *(_Finding(ln, _Rule.TARGET, t) for i in inlines for ln, d in i.links if (t := unquote(d).partition("#")[0]) and ":" not in t and not (path.parent / t).exists()),
+        *(_Finding(n, _Rule.CELLS) for table in tables for n in _excess(doc.texts, table.lines)),
+        *(_Finding(i.lines[0], _Rule.ITEM_WIDTH) for i in inlines if i.starts_item and _display_width(doc.texts[i.lines[0]]) > _COLUMNS),
+        *(_Finding(table.span[0], _Rule.TABLE_WIDTH) for table in tables if any(_display_width(t) > _COLUMNS for t in doc.texts[slice(*table.span)])),
+        *(
+            finding
+            for inline in inlines
+            for begin, end in (inline.span,)
+            if begin < end
+            for text in (doc.raw[begin:end].decode(),)
+            for lead in (_leader(text, inline) if inline.kind == "paragraph" else None,)
+            for finding in _worded(
+                inline.lines[0], text[lead.end() if lead else 0 :], _omit_spans(doc.raw, begin, end, tuple((s, x) for s, x, _ in inline.codes)), entry=inline.kind == "cell" or inline.starts_item
+            )
+        ),
+        *_hidden(doc.texts, ""),
+    )
+
+
+def _parse_markdown(raw: bytes, /) -> _Parsed:
+    source = raw.decode()
+    options = pyromark.Options.ENABLE_TABLES | pyromark.Options.ENABLE_TASKLISTS | pyromark.Options.ENABLE_YAML_STYLE_METADATA_BLOCKS
+    events = pyromark.events_with_range(source, options=options)
+    parsed = reduce(partial(_parse_event, raw, events), events, _Parsed(_line_starts(raw)))
+    limit = len(parsed.starts) if parsed.timeline is None else parsed.timeline
+    references = pyromark.reference_definitions(source, options=options).values() if "]:" in source else ()
+    definitions = (_Block("definition", span, top_level=True) for found in references if (span := _line_span(raw, parsed.starts, found["span"]["start"], found["span"]["end"]))[1] <= limit)
+    blocks = tuple(sorted((*parsed.blocks, *definitions), key=lambda block: block.span))
+    verbatim = frozenset(n for block in blocks if block.kind in {"fence", "code_block", "definition"} for n in range(block.span[0] + (block.kind == "fence"), block.span[1] - (block.kind == "fence")))
+    return replace(parsed, blocks=blocks, verbatim=verbatim)
 
 
 def _linked(event: object, /) -> tuple[bool, str, str] | None:
@@ -537,18 +572,6 @@ def _parse_event(raw: bytes, events: Iterator[tuple[Event, Range]], parsed: _Par
             return held
 
 
-def _parse_markdown(source: str, raw: bytes, /) -> _Parsed:
-    options = pyromark.Options.ENABLE_TABLES | pyromark.Options.ENABLE_TASKLISTS | pyromark.Options.ENABLE_YAML_STYLE_METADATA_BLOCKS
-    events = pyromark.events_with_range(source, options=options)
-    parsed = reduce(partial(_parse_event, raw, events), events, _Parsed(_line_starts(raw)))
-    limit = len(parsed.starts) if parsed.timeline is None else parsed.timeline
-    references = pyromark.reference_definitions(source, options=options).values() if "]:" in source else ()
-    definitions = (_Block("definition", span, top_level=True) for found in references if (span := _line_span(raw, parsed.starts, found["span"]["start"], found["span"]["end"]))[1] <= limit)
-    blocks = tuple(sorted((*parsed.blocks, *definitions), key=lambda block: block.span))
-    verbatim = frozenset(n for block in blocks if block.kind in {"fence", "code_block", "definition"} for n in range(block.span[0] + (block.kind == "fence"), block.span[1] - (block.kind == "fence")))
-    return replace(parsed, blocks=blocks, verbatim=verbatim)
-
-
 def _plain(raw: bytes, inline: _Inline, *, entry: bool, rewrite: Callable[[str], str] = _strip_emoji) -> str:
     b, e = inline.span
     ends = (b, *(stop for _, stop, _ in inline.ops))
@@ -573,36 +596,16 @@ def _excess(texts: tuple[str, ...], row_lines: tuple[int, ...]) -> tuple[int, ..
 
 
 def _table_codes(path: Path, col: str, keep: Callable[[str, dict[str, str]], bool]) -> tuple[str, ...]:
-    source = "\n".join(path.read_text(encoding="utf-8").splitlines())
-    raw = source.encode()
+    raw = path.read_text(encoding="utf-8").encode()
     return tuple(
         code
-        for table in _parse_markdown(source, raw).tables
+        for table in _parse_markdown(raw).tables
         for header, *rows in (table.rows,)
         for columns in (tuple(raw[slice(*c.span)].decode() for c in header),)
         for row in rows
         if col in (cells := dict(zip(columns, row))) and keep(table.lead, {k: raw[slice(*v.span)].decode() for k, v in cells.items()})
         for _, _, code in cells[col].codes
     )
-
-
-@cache
-def _enumeration_words() -> re.Pattern[str]:
-    words = _table_codes(Path(__file__).parents[1] / "references" / "word-map.md", "[WORDS]", lambda _, row: row.get("[CATEGORY]") == "Enumeration")
-    return re.compile(rf"(?i)(?<!\ba )\b(?:{'|'.join(map(re.escape, words))})\b(?!-\w)")
-
-
-def _git(directory: Path, /, *args: str | Path) -> str:
-    return os.fsdecode(subprocess.run(("git", "-C", directory, *args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout)
-
-
-@cache
-def _section_order(root: Path, /) -> frozendict[str, int]:
-    paths = (root / name for name in _git(root, "grep", "-lz", "--untracked", "--fixed-strings", "[SECTIONS]:", "--", "*.md").split("\0") if name)
-    return next((frozendict(zip(ls, count())) for p in paths if (ls := _table_codes(p, "[LABEL]", lambda lead, _: lead.startswith("[SECTIONS]:")))), frozendict())
-
-
-# --- [MARKDOWN_FIXES]
 
 
 def _leaders(doc: _Markdown) -> Iterator[_Edit]:
@@ -624,11 +627,7 @@ def _headings(doc: _Markdown) -> Iterator[_Edit]:
         if block.top_level and block.level in {2, 3} and (inline := block.inline) and inline.span[0] < inline.span[1] and tuple(code[:2] for code in inline.codes) != (inline.span,)
     )
 
-    def number(prev: tuple[int, int], level: int) -> tuple[int, int]:
-        major, minor = prev
-        return (major + 1, 0) if level == 2 else (major, minor + 1)
-
-    ids = islice(accumulate((block.level for block, _ in heads), number, initial=(0, 0)), 1, None)
+    ids = islice(accumulate((block.level for block, _ in heads), lambda n, level: (n[0] + 1, 0) if level == 2 else (n[0], n[1] + 1), initial=(0, 0)), 1, None)
     return (
         (*block.span, (f"{'#' * block.level} [{major:02}{f'.{minor}' if minor else ''}]-{title if inline.links else '-'.join(_LABEL.findall(title) or [_label(title)])}",))
         for (block, inline), (major, minor) in zip(heads, ids)
@@ -677,137 +676,6 @@ def _fences(doc: _Markdown) -> Iterator[_Edit]:
     )
 
 
-# --- [SOURCE]
-
-
-@cache
-def _captures(language: str, query: str) -> Callable[[bytes], dict[str, list[tree_sitter.Node]]]:
-    mod, _, attr = language.partition(":")
-    ptr: object = resolve_name(f"tree_sitter_{mod}:{attr or 'language'}")()
-    parser, compiled = tree_sitter.Parser(lang := tree_sitter.Language(ptr)), tree_sitter.Query(lang, query)
-    return lambda raw: tree_sitter.QueryCursor(compiled).captures(parser.parse(raw).root_node)
-
-
-def _bracketed(br: str, listed: str, doc: _Source, a: int, b: int) -> bool:
-    op = doc.lines[b].brackets
-    return bool(ch := op[-1:]) and (ch in br or (ch in listed and any(doc.lines[n].brackets == op and doc.texts[n].rstrip().endswith(",") for n in (a, b))))
-
-
-@cache
-def _grammars() -> frozendict[str, _Grammar]:
-    code = partial(_Grammar, marker="//")
-
-    def beside(pattern: str, /, *, below: bool = True) -> Callable[[_Source, int, int], bool]:
-        match = re.compile(pattern).search
-        return lambda doc, a, b: bool((c := doc.lines[b if below else a].comment) and c.kind == "divider" and match(doc.texts[a if below else b].rstrip()))
-
-    ecma = partial(code, query="[(comment) (hash_bang_line)] @comment", gaps=(beside(r"[{[(]$|^\s*(?:case\b.*|default\s*):$|\btype\b.*=$"), beside(r"^\s*\|", below=False)))
-    py_mask = partial(re.sub, r"(?m)^# /// [a-zA-Z0-9-]+$\s(?:^#(?:| .*)$\s)+^# ///$", lambda b: re.sub(r"[^\n]", " ", b[0]))
-    c_family = partial(code, query="(comment) @comment (preproc_arg) @argument", gaps=(beside(r"[(\[]$|^\s*(?:case\b.*|default\s*):$"),), strict=True, sequential=True)
-    cs = re.compile(
-        r"(?!\[|(?:global\s+)?using\b|namespace\b|extern\b|(?:(?:public|internal|private|protected|file|static|sealed|closed|abstract|partial|readonly|unsafe|ref|new)\s+)*(?:class|record|struct|union|interface|enum|delegate)\b)\S"
-    )
-    cs_mask = partial(
-        re.sub,
-        r"\bclosed(?=\s+(?:partial\s+)?(?:class|record)\b)|\bunion(?P<name>\s+\w+(?:<[^>]*>)?)(?P<cases>\((?:[^()]|\([^()]*\))*\))(?=\s*[:;{])|,\s*allows ref struct\b",
-        lambda b: "sealed" if b[0] == "closed" else f"{f'class{b["name"]}' if b['name'] else ''}{re.sub(r'\S', ' ', b['cases'] or b[0])}",
-    )
-    return frozendict({
-        ".py": _Grammar(
-            "python",
-            '(comment) @comment ["(" ")" "[" "]" "{" "}"] @bracket ":" @colon (expression_statement (string) @doc) (module [(class_definition) (function_definition) (decorated_definition)] @definition)',
-            mask=py_mask,
-            gaps=(partial(_bracketed, "([{", ""),),
-            foreign=f"\u200b{_BIDI_CONTROLS}",
-        ),
-        ".sh": _Grammar("bash"),
-        **dict.fromkeys((".cmake", "CMakeLists.txt", ".jq", ".cfg"), _Grammar()),
-        **dict.fromkeys((".editorconfig", ".gitattributes", ".gitignore", ".globalconfig"), _Grammar(prose=True)),
-        ".xcconfig": code(prose=True),
-        ".modulemap": code(nested=True),
-        ".pkl": code(prose=True, gaps=(beside(r"\{$"),)),
-        **dict.fromkeys(
-            (".config", ".csproj", ".entitlements", ".plist", ".props", ".slnx", ".targets", ".xml", ".xcscheme", ".xcworkspacedata"),
-            _Grammar(marker="<!--", rule="─", prose=True, nested=True, tail=" -->"),
-        ),
-        ".nix": _Grammar("nix", nested=True),
-        ".toml": _Grammar("toml", prose=True, gaps=(beside(r"^\[.*\]$|\[$"),)),
-        **dict.fromkeys(
-            (".yml", ".yaml", ".apinotes", ".clang-format", ".clang-tidy", ".clangd"), _Grammar("yaml", '(comment) @comment ":" @colon (block_scalar) @scalar', prose=True, gaps=(beside(r"^---$"),))
-        ),
-        ".cs": code("c_sharp", statement=cs, mask=cs_mask, strict=True),
-        **dict.fromkeys((".c", ".cc", ".cpp", ".cppm", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".ixx", ".tpp", ".mm", ".metal", ".def", "__config_site"), c_family("cpp")),
-        ".m": c_family("objc"),
-        ".css": _Grammar("css", marker="/*", gaps=(beside(r"\{$"),), strict=True, tail=" */"),
-        **dict.fromkeys((".ts", ".mts", ".cts"), ecma("typescript:language_typescript")),
-        ".tsx": ecma("typescript:language_tsx"),
-        **dict.fromkeys((".js", ".jsx", ".mjs", ".cjs"), ecma("javascript")),
-        **dict.fromkeys((".json", ".jsonc"), code("json", prose=True, gaps=(beside(r"[{[]$"),), nested=True)),
-        ".java": code("java", "(line_comment) @comment"),
-        ".swift": code("swift", "[(comment) (shebang_line)] @comment"),
-        ".sql": _Grammar("sql", marker="--"),
-        ".lua": _Grammar("lua", "[(comment) (hash_bang_line)] @comment", marker="--", gaps=(beside(r"\bfunction\b.*\)$|\b(?:then|do|else|repeat)$|[{[(]$"),), lua_long=True),
-        ".rs": code(
-            "rust",
-            '[(line_comment) (shebang)] @comment ["(" ")" "[" "]" "{" "}"] @bracket',
-            gaps=(beside(r"^(?!\s*(?:pub(?:\([^)]*\))?\s+)?mod\b).*[{[(]$"), partial(_bracketed, "([", "{")),
-            foreign=f"\u200b\u00ad\u2060{_BIDI_CONTROLS}",
-        ),
-    })
-
-
-def _grammar(path: Path, /) -> _Grammar | None:
-    return _grammars().get(path.name) or _grammars().get(Path(path.stem).suffix if path.suffix == ".template" else path.suffix)
-
-
-# --- [SOURCE_FIXES]
-
-
-def _empty_sections(doc: _Source) -> Iterator[_Edit]:
-    texts = doc.texts
-    end, dividers = len(texts), {n: divider.full for n, divider in doc.dividers}
-    spans = pairwise((*(n for n, text in enumerate(texts) if text.strip()), end))
-
-    def empty(run: Iterable[_Span]) -> Iterator[int]:
-        rows = tuple(run)
-        last, stop = rows[-1]
-        section = next((row for row, _ in reversed(rows) if dividers[row]), last)
-        return (n for row, after in rows if stop == end or row not in {last, section} for n in range(row, after))
-
-    deleted = frozenset(n for divider, run in groupby(spans, lambda span: span[0] in dividers) if divider for n in empty(run))
-    trailing = takewhile(lambda n: n in deleted or not texts[n].strip(), reversed(range(end))) if deleted else ()
-    return ((n, n + 1, ()) for n in deleted.union(trailing))
-
-
-def _subsections(doc: _Source) -> Iterator[_Edit]:
-    sections = {n for n, c in doc.dividers if c.full}
-    first = min(sections, default=len(doc.lines))
-    subs = {n: (_indent(c.text), c.value) for n, c in doc.dividers if not c.full and n > first}
-    levels = tuple((n, -1 if n in sections else _indent(t)) for n, t in enumerate(doc.texts) if t.strip())
-    starts = {depth: tuple(n for n, level in levels if level < depth) for depth in {d for d, _ in subs.values()}}
-    peers = sorted(((depth, bisect_left(starts[depth], n)), n) for n, (depth, _) in subs.items())
-    return (
-        (n, n + 1 + (doc.texts[n + 1 : n + 2] == ("",)), ())
-        for _, members in groupby(peers, key=lambda row: row[0])
-        for groups in (tuple(tuple(n for _, n in run) for _, run in groupby(members, key=lambda row: subs[row[1]][1])),)
-        for group in groups
-        for n in group[len(groups) > 1 :]
-    )
-
-
-def _divider_spacing(doc: _Source) -> Iterator[_Edit]:
-    dividers = dict(doc.dividers)
-    return (
-        (a + 1, b, ("",) * (1 + (not _indent(divider.text) and (doc.lines[a].boundary or doc.lines[b].boundary))) if a >= 0 else ())
-        for a, b in pairwise((-1, *(n for n, t in enumerate(doc.texts) if t.strip())))
-        if (divider := dividers.get(a) or dividers.get(b))
-        if a < 0 or not any(s <= doc.lines[a].origin <= e for s, e in doc.chomped)
-        if a < 0 or b > a + 1 or not (doc.lines[a].tight or any(g(doc, a, b) for g in doc.grammar.gaps))
-    )
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
 _MD_FIXES: tuple[Callable[[_Markdown], Iterable[_Edit]], ...] = (
     lambda d: ((n, n + 1, (t.rstrip(),)) for n, t in enumerate(d.texts[: d.parsed.timeline]) if n not in d.parsed.verbatim),
     lambda d: (
@@ -823,58 +691,38 @@ _MD_FIXES: tuple[Callable[[_Markdown], Iterable[_Edit]], ...] = (
     _fences,
     _spacing,
 )
-_SRC_FIXES: tuple[Callable[[_Source], Iterable[_Edit]], ...] = (
-    lambda d: (
-        (n, n + 1, (f"{_TERMINAL.sub('', c.text) if c.kind == 'prose' and (not b or b.kind != 'prose') else c.text}{c.tail}",))
-        for n, (c, b) in enumerate(pairwise((*(x.comment for x in d.lines), None)))
-        if c
-    ),
-    _empty_sections,
-    _subsections,
-    _divider_spacing,
+
+# --- [SOURCE]
+
+_BIDI_CONTROLS = "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+_DELIMITERS = re.compile(r"^/[/*]+[ \t]*|[ \t]*\*+/$")
+_DIRECTIVE = re.compile(
+    r"@[a-z]|[a-z][a-z0-9-]*(?::|-(?:ignore|disable|enable|expect-error|nocheck)\b| (?:disable|enable)\b)|noqa\b|NOLINT(?:NEXTLINE|BEGIN|END)?\b|clang-format (?:off|on)\b|IWYU pragma:|<(?:(?:reference|amd-module)\b|auto-generated ?/>)|Copyright \S|SPDX-License-Identifier:"
 )
-
-
-def _markdown(path: Path, texts: tuple[str, ...], /) -> tuple[_Markdown, tuple[_Finding, ...]]:
-    doc = reduce(_applied, _MD_FIXES, _Markdown(tuple(map(_Line, texts, count()))))
-    blocks, tables, inlines = doc.parsed.blocks, doc.parsed.tables, doc.parsed.inlines
-    titles = [(b.span[0], doc.raw[i.span[0] : i.span[1]].decode() if (i := b.inline) and i.span[0] < i.span[1] else "") for b in blocks if b.top_level and b.level == 1]
-    return doc, (
-        *(() if titles else (_Finding(0, _Rule.H1_ABSENT),)),
-        *(_Finding(n, _Rule.H1_LABEL, doc.texts[n]) for idx, (n, t) in enumerate(titles) if idx or t != _label(t)),
-        *(_Finding(n, _Rule.NUMBER, m[0]) for b in blocks if b.kind == "paragraph" for n in range(*b.span) if (m := _NUMBER.match(doc.texts[n].lstrip()))),
-        *(_Finding(ln, _Rule.TARGET, t) for i in inlines for ln, d in i.links if (t := unquote(d).partition("#")[0]) and ":" not in t and not (path.parent / t).exists()),
-        *(_Finding(n, _Rule.CELLS) for table in tables for n in _excess(doc.texts, table.lines)),
-        *(_Finding(i.lines[0], _Rule.ITEM_WIDTH) for i in inlines if i.starts_item and _display_width(doc.texts[i.lines[0]]) > _COLUMNS),
-        *(_Finding(table.span[0], _Rule.TABLE_WIDTH) for table in tables if any(_display_width(t) > _COLUMNS for t in doc.texts[slice(*table.span)])),
-        *(
-            finding
-            for inline in inlines
-            for begin, end in (inline.span,)
-            if begin < end
-            for text in (doc.raw[begin:end].decode(),)
-            for lead in (_leader(text, inline) if inline.kind == "paragraph" else None,)
-            for finding in _worded(
-                inline.lines[0], text[lead.end() if lead else 0 :], _omit_spans(doc.raw, begin, end, tuple((s, x) for s, x, _ in inline.codes)), entry=inline.kind == "cell" or inline.starts_item
-            )
-        ),
-        *_hidden(doc.texts, ""),
-    )
+_DIRECTIVE_ARGUMENT = re.compile(r"\s(?P<comment>//.*)$")
+_LINE_COMMENT = re.compile(r"(?P<marker><!--|[!\"#%&'()*,\-./:;?@\[\\\]_{}]+)\s(?P<body>\s*(?:(?<=<!-- )|---\s+)(?P<label>\[[^\]]+\])(?P<fill>\s*[-─]+)?|\S.*)")
+_LUA_LONG_COMMENT = re.compile(r"^--\[=*\[")
 
 
 def _source(grammar: _Grammar, order: frozendict[str, int], texts: tuple[str, ...], /) -> tuple[_Source, tuple[_Finding, ...]]:
     doc = reduce(_applied, _SRC_FIXES, _Source(grammar, *grammar.lexed(texts)))
-    sections = [(n, d) for n, d in doc.dividers if d.full]
-    firsts = {d.value: n for n, d in reversed(sections)}
-    ranks = [
-        (n, d.value, -1 if idx == 0 and grammar.statement is not None and grammar.statement.match(next((t for t in doc.texts[n + 1 :] if t.strip()), "")) is not None else order[d.value])
-        for idx, (n, d) in enumerate(sections)
-        if d.value in order
-    ]
+    sections = [(doc.section_scope(n), n, d.value) for n, d in doc.dividers if d.full]
+    firsts = {(scope, label): n for scope, n, label in reversed(sections)}
+    ranks = sorted(
+        (scope, n, label, -1 if idx == 0 and grammar.statement is not None and grammar.statement.match(next((t for t in doc.texts[n + 1 :] if t.strip()), "")) else order[label])
+        for idx, (scope, n, label) in enumerate(sections)
+        if label in order
+    )
     return doc, (
-        *(_Finding(n, _Rule.REPEATED, d.value) for n, d in sections if firsts[d.value] != n and not grammar.sequential),
+        *(_Finding(n, _Rule.REPEATED, label) for scope, n, label in sections if firsts[scope, label] != n and not grammar.sequential),
         *(_Finding(n, _Rule.ORPHAN, d.value) for n, d in takewhile(lambda pair: not pair[1].full, doc.dividers)),
-        *(_Finding(n, _Rule.ORDER, label) for (n, label, rank), hi in zip(ranks, accumulate((r for *_, r in ranks), max, initial=-1)) if rank < hi),
+        *(
+            _Finding(n, _Rule.ORDER, label)
+            for _, grouped in groupby(ranks, key=lambda row: row[0])
+            for peers in (tuple(grouped),)
+            for (_, n, label, rank), hi in zip(peers, accumulate((r for *_, r in peers), max, initial=-1))
+            if rank < hi
+        ),
         *(_Finding(n, _Rule.COMMENT, body) for n, ln in enumerate(doc.lines) for body in ln.refused),
         *(
             (
@@ -894,6 +742,149 @@ def _source(grammar: _Grammar, order: frozendict[str, int], texts: tuple[str, ..
     )
 
 
+@cache
+def _captures(language: str, query: str) -> Callable[[bytes], dict[str, list[tree_sitter.Node]]]:
+    mod, _, attr = language.partition(":")
+    ptr: object = resolve_name(f"tree_sitter_{mod}:{attr or 'language'}")()
+    parser, compiled = tree_sitter.Parser(lang := tree_sitter.Language(ptr)), tree_sitter.Query(lang, query)
+    return lambda raw: tree_sitter.QueryCursor(compiled).captures(parser.parse(raw).root_node)
+
+
+def _bracketed(br: str, listed: str, doc: _Source, a: int, b: int) -> bool:
+    return bool(ch := doc.lines[b].brackets[-1:]) and (ch in br or (ch in listed and doc.lines[a].comment is not None and doc.texts[b].rstrip().endswith(",")))
+
+
+@cache
+def _grammars() -> frozendict[str, _Grammar]:
+    code = partial(_Grammar, marker="//")
+
+    def beside(pattern: str, /, *, below: bool = True) -> Callable[[_Source, int, int], bool]:
+        match = re.compile(pattern).search
+        return lambda doc, a, b: bool((c := doc.lines[b if below else a].comment) and c.kind == "divider" and match(doc.texts[a if below else b].rstrip()))
+
+    ecma = partial(code, query="[(comment) (hash_bang_line)] @comment", gaps=(beside(r"[{[(]$|^\s*(?:case\b.*|default\s*):$|\btype\b.*=$"), beside(r"^\s*\|", below=False)))
+    py_mask = partial(re.sub, r"(?m)^# /// [a-zA-Z0-9-]+$\s(?:^#(?:| .*)$\s)+^# ///$", lambda b: re.sub(r"[^\n]", " ", b[0]))
+    c_family = partial(code, query="(comment) @comment (preproc_arg) @argument", strict=True, sequential=True)
+    cs = re.compile(
+        r"(?!\[|(?:global\s+)?using\b|namespace\b|extern\b|(?:(?:public|internal|private|protected|file|static|sealed|closed|abstract|partial|readonly|unsafe|ref|new)\s+)*(?:class|record|struct|union|interface|enum|delegate)\b)\S"
+    )
+    cs_mask = partial(
+        re.sub,
+        r"\bclosed(?=\s+(?:partial\s+)?(?:class|record)\b)|\bunion(?P<name>\s+\w+(?:<[^>]*>)?)(?P<cases>\((?:[^()]|\([^()]*\))*\))(?=\s*[:;{])|,\s*allows ref struct\b",
+        lambda b: "sealed" if b[0] == "closed" else f"{f'class{b["name"]}' if b['name'] else ''}{re.sub(r'\S', ' ', b['cases'] or b[0])}",
+    )
+    return frozendict({
+        ".py": _Grammar(
+            "python",
+            '(comment) @comment ["(" ")" "[" "]" "{" "}"] @bracket ":" @colon (module [(class_definition) (function_definition) (decorated_definition)] @definition)',
+            mask=py_mask,
+            gaps=(partial(_bracketed, "([{", ""),),
+            foreign=f"\u200b{_BIDI_CONTROLS}",
+        ),
+        ".sh": _Grammar("bash"),
+        **dict.fromkeys((".cmake", "CMakeLists.txt", ".cfg", ".jq", ".mq"), _Grammar()),
+        **dict.fromkeys((".editorconfig", ".gitattributes", ".gitignore", ".globalconfig"), _Grammar(prose=True)),
+        ".xcconfig": code(prose=True),
+        ".modulemap": code(nested=True),
+        ".pkl": code(prose=True, gaps=(beside(r"\{$"),)),
+        **dict.fromkeys(
+            (".config", ".csproj", ".entitlements", ".plist", ".props", ".slnx", ".targets", ".xcscheme", ".xcworkspacedata", ".xml"),
+            _Grammar(marker="<!--", rule="─", prose=True, nested=True, tail=" -->"),
+        ),
+        ".nix": _Grammar("nix", nested=True),
+        ".toml": _Grammar("toml", prose=True, gaps=(beside(r"^\[.*\][ \t]*(?:#.*)?$|\[[ \t]*(?:#.*)?$"),)),
+        **dict.fromkeys(
+            (".yml", ".yaml", ".ocio", ".apinotes", ".clang-format", ".clang-tidy", ".clangd"),
+            _Grammar("yaml", '(comment) @comment ":" @colon (block_scalar) @scalar', prose=True, gaps=(beside(r"^---$"),)),
+        ),
+        ".cs": code("c_sharp", statement=cs, mask=cs_mask, strict=True),
+        **dict.fromkeys((".c", ".cc", ".cpp", ".cppm", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".ixx", ".tpp", ".mm", ".metal", ".def"), c_family("cpp")),
+        ".m": c_family("objc"),
+        ".css": _Grammar("css", marker="/*", gaps=(beside(r"\{$"),), strict=True, tail=" */"),
+        **dict.fromkeys((".ts", ".mts", ".cts"), ecma("typescript:language_typescript")),
+        ".tsx": ecma("typescript:language_tsx"),
+        **dict.fromkeys((".js", ".jsx", ".mjs", ".cjs"), ecma("javascript")),
+        **dict.fromkeys((".json", ".jsonc", ".xcproj"), code("json", prose=True, gaps=(beside(r"[{[]$"),), nested=True)),
+        ".java": code("java", "(line_comment) @comment"),
+        ".swift": code("swift", "[(comment) (shebang_line)] @comment"),
+        ".sql": _Grammar("sql", marker="--"),
+        ".lua": _Grammar("lua", "[(comment) (hash_bang_line)] @comment", marker="--", gaps=(beside(r"\bfunction\b.*\)$|\b(?:then|do|else|repeat)$|[{[(]$"),), lua_long=True),
+        ".rs": code(
+            "rust",
+            '[(line_comment) (shebang)] @comment ["(" ")" "[" "]" "{" "}"] @bracket',
+            gaps=(beside(r"^(?!\s*(?:pub(?:\([^)]*\))?\s+)?mod\b).*[{[(]$"), partial(_bracketed, "([", "{")),
+            foreign=f"\u200b\u00ad\u2060{_BIDI_CONTROLS}",
+        ),
+    })
+
+
+def _grammar(path: Path, /) -> _Grammar | None:
+    return _grammars().get(path.name) or _grammars().get(Path(path.stem).suffix if path.suffix == ".template" else path.suffix)
+
+
+def _empty_sections(doc: _Source) -> Iterator[_Edit]:
+    texts = doc.texts
+    end, dividers = len(texts), {n: divider.full for n, divider in doc.dividers}
+    spans = pairwise((*(n for n, text in enumerate(texts) if text.strip()), end))
+
+    def empty(run: Iterable[_Span]) -> Iterator[int]:
+        rows = tuple(run)
+        last, stop = rows[-1]
+        section = next((row for row, _ in reversed(rows) if dividers[row]), last)
+        return (n for row, after in rows if stop == end or row not in {last, section} for n in range(row, after))
+
+    deleted = frozenset(n for divider, run in groupby(spans, lambda span: span[0] in dividers) if divider for n in empty(run))
+    trailing = tuple(takewhile(lambda n: n in deleted or not texts[n].strip(), reversed(range(end))))
+    origin = doc.lines[trailing[-1] - 1].origin if trailing and trailing[-1] else -1
+    return ((n, n + 1, ()) for n in deleted.union(() if any(s <= origin <= e for s, e in doc.chomped) else trailing))
+
+
+def _subsections(doc: _Source) -> Iterator[_Edit]:
+    sections = {n for n, c in doc.dividers if c.full}
+    first = min(sections, default=len(doc.lines))
+    subs = {n: (_indent(c.text), c.value) for n, c in doc.dividers if not c.full and n > first}
+    levels = tuple((n, -1 if n in sections or (t == "---" and doc.grammar.language == "yaml") else _indent(t)) for n, t in enumerate(doc.texts) if t.strip())
+    starts = {depth: tuple(n for n, level in levels if level < depth) for depth in {d for d, _ in subs.values()}}
+    peers = sorted(((depth, bisect_left(starts[depth], n)), n) for n, (depth, _) in subs.items())
+    return (
+        (n, n + 1 + (doc.texts[n + 1 : n + 2] == ("",)), ())
+        for _, members in groupby(peers, key=lambda row: row[0])
+        for groups in (tuple(tuple(n for _, n in run) for _, run in groupby(members, key=lambda row: subs[row[1]][1])),)
+        for group in groups
+        for n in group[len(groups) > 1 :]
+    )
+
+
+def _divider_spacing(doc: _Source) -> Iterator[_Edit]:
+    dividers = dict(doc.dividers)
+    return (
+        (a + 1, b, ("",) * (1 + wide) if a >= 0 and not opening and not any(g(doc, a, b) for g in doc.grammar.gaps) else ())
+        for a, b in pairwise((-1, *(n for n, t in enumerate(doc.texts) if t.strip())))
+        if (divider := dividers.get(a) or dividers.get(b))
+        if a < 0 or not any(s <= doc.lines[a].origin <= e for s, e in doc.chomped)
+        for opening in (a >= 0 and doc.lines[a].tight and b in dividers and _indent(doc.texts[b]) > _indent(doc.texts[a]),)
+        for wide in (not _indent(divider.text) and (doc.lines[a].boundary or doc.lines[b].boundary),)
+    )
+
+
+_SRC_FIXES: tuple[Callable[[_Source], Iterable[_Edit]], ...] = (
+    lambda d: (
+        (n, n + 1, (f"{_TERMINAL.sub('', c.text) if c.kind == 'prose' and (not b or b.kind != 'prose') else c.text}{c.tail}",))
+        for n, (c, b) in enumerate(pairwise((*(x.comment for x in d.lines), None)))
+        if c
+    ),
+    _empty_sections,
+    _subsections,
+    _divider_spacing,
+)
+
+# --- [FILES]
+
+
+def _lint_batch(items: tuple[tuple[Path, frozendict[str, int]], ...], *, fix: bool) -> tuple[tuple[tuple[str, ...], int], ...]:
+    return tuple(_lint_one(p, o, fix=fix) for p, o in items)
+
+
 def _lint_one(path: Path, order: frozendict[str, int], *, fix: bool) -> tuple[tuple[str, ...], int]:
     with path.open(encoding="utf-8") as file:
         texts = tuple(line.removesuffix("\n") for line in file)
@@ -905,16 +896,24 @@ def _lint_one(path: Path, order: frozendict[str, int], *, fix: bool) -> tuple[tu
     return tuple(f"{path}:{line + 1}: {f.rule.format(subject=f.subject, limit=_COLUMNS)}\n" for line, f in ordered), doc.edits
 
 
-def _lint_batch(items: tuple[tuple[Path, frozendict[str, int]], ...], *, fix: bool) -> tuple[tuple[tuple[str, ...], int], ...]:
-    return tuple(_lint_one(p, o, fix=fix) for p, o in items)
+def _git(directory: Path, /, *args: str | Path) -> str:
+    return os.fsdecode(subprocess.run(("git", "-C", directory, *args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout)
 
+
+@cache
+def _section_order(root: Path, /) -> frozendict[str, int]:
+    paths = (root / name for name in _git(root, "grep", "-lz", "--untracked", "--fixed-strings", "[SECTIONS]:", "--", "*.md").split("\0") if name)
+    return next((frozendict(zip(ls, count())) for p in paths if (ls := _table_codes(p, "[LABEL]", lambda lead, _: lead.startswith("[SECTIONS]:")))), frozendict())
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
 
 app = App(help=__doc__, version_flags=())
 
 
 @app.default
 def prose(*paths: ExistingPath, fix: bool = False) -> int:
-    """Report findings of Markdown and source comments, or write their fixes.
+    """Format Markdown and source comments.
 
     Args:
         paths: Files and folders, or the working folder when empty.
@@ -927,8 +926,7 @@ def prose(*paths: ExistingPath, fix: bool = False) -> int:
 
     @cache
     def repository(directory: Path, /) -> Path | None:
-        root = _git(directory, "rev-parse", "--path-format=absolute", "--show-toplevel").removesuffix("\n")
-        return Path(root) if root else None
+        return Path(root) if (root := _git(directory, "rev-parse", "--path-format=absolute", "--show-toplevel").removesuffix("\n")) else None
 
     def sourced(top: Path | None, group_paths: Iterable[Path], *, absolute: bool) -> Iterator[Path]:
         match top:
