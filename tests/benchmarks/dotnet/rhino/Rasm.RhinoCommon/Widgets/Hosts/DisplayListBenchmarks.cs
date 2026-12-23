@@ -63,7 +63,7 @@ public class DisplayListBenchmarks {
         _scope = RhinoBenchHost.OpenSession(
             DisplayBenchHarness.InDocument(document =>
                 from source in IO.lift(() => StateSource.Held(initial))
-                from store in Scopes.Acquired(Store.Open(source, RhinoQuantities.Of(document)))
+                from store in Scopes.Acquired(Skia.Editing.Store.Open(source, RhinoQuantities.Of(document)))
                 from shaping in Scopes.Acquired(IO.lift(static () => new Shaping()))
                 let history = new WidgetHistory()
                 let drawn = new WidgetSource<BaySpan>.State(source, new WidgetHost.Drawn(document)) { Together = store.Together }
@@ -73,7 +73,8 @@ public class DisplayListBenchmarks {
                     let state = new WidgetState<BaySpan>(snapshot, source.Write, document, units, None, None, None, history, shaping)
                     select (Build(state), state)
                 from first in defined
-                from peer in WidgetPeer<BaySpan>.Mount(drawn, document, first, defined, Atom(Seq<CameraPicture>()), Atom(HashMap<CameraPicture.FrameKey, bool>()), unitIO)
+                from peer in WidgetPeer<BaySpan>.Mount(drawn, document, first, defined, Atom(Seq<CameraPicture>()), Atom(HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>()),
+                    unitIO, store, static (_, _) => { })
                 select (peer, peer.Widget, store)),
             (prepared, cancellation) => {
                 (_peer, _shown, _store) = prepared;

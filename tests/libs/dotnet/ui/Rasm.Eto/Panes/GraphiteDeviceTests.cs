@@ -2,6 +2,7 @@ using Eto.Forms;
 using Metal;
 using Rasm.Testing;
 using Rasm.Eto.Panes;
+using Rasm.Skia;
 using SkiaSharp;
 using Xunit;
 

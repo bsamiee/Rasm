@@ -80,16 +80,14 @@ public class PixelFrameBenchmarks {
         _samples = new float[3 * extent.Width * extent.Height];
         _samples.AsSpan().Fill(float.NaN);
         _ = Samples();
-        (Func<float, float> light, Func<float, float> signal) = ColorEncoding.Srgb.Transfer.Response;
+        (Func<Vector3, Vector3> light, Func<Vector3, Vector3> signal) = ColorEncoding.Srgb.Transfer.Response(ColorEncoding.Srgb.Gamut);
         DigestValidator.Require(nameof(Samples), !_samples.AsSpan().ContainsAnyExceptInRange(float.MinValue, float.MaxValue)
             && _samples.AsSpan().ContainsAnyExcept(_samples[0])
             && Enumerable.Range(0, extent.Width * extent.Height).All(index => {
                 (int y, int x) = int.DivRem(index, extent.Width);
                 Vector4 source = SourceAt(frame, window, x, y);
                 Vector3 rgb = Associated && source.W is > 0f and < 1f ? source.AsVector3() / source.W : source.AsVector3();
-                Vector3 expected = source.W is 0f or 1f
-                    ? rgb * source.W
-                    : new(signal(light(rgb.X) * source.W), signal(light(rgb.Y) * source.W), signal(light(rgb.Z) * source.W));
+                Vector3 expected = source.W is 0f or 1f ? rgb * source.W : signal(light(rgb) * source.W);
                 int offset = 3 * index;
                 return _samples[offset] == expected.X && _samples[offset + 1] == expected.Y && _samples[offset + 2] == expected.Z;
             }));
