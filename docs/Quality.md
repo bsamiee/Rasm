@@ -228,10 +228,12 @@ Clangd reads its own configuration. The editor uses `.config/clangd.schema.json`
 - Leave `cache` off for a check that reads configuration, definitions, an environment, a file mode or the Git index, as tools keep their own caches
 - Omit `cache_inputs`, which replaces the selected files in the key and hashes every match in the repository for each selection
 - Use `hk check --all` to include unchanged files after configuration changes
-- Producers prepare what other steps read, once per run: `javac` classes and the Ghidra class path for `pmd`, `uv-sync` script environments
-- Producers write under `$HK_CACHE_DIR/runs/$PPID`, the running `hk` process, and the hook's `report` removes the folder
-- Steps with a `write` check and no `fix` are producers, and `depends` on one holds in both hooks
-- Name a producer beside its reader under `--step` (`hk check --step javac --step pmd`), as a reader fails without it
+- Declare `effect = "write"` for a check that writes a cache or folder, as `--sandbox` blocks writes of a `read` check
+- `javac` compiles once per run for `pmd`, and `pmd` compiles its own classes when it runs without `javac` (`hk check --step pmd`)
+- Class folders are named by process ID and start time of their `hk` run, as a later process can take the same ID
+- `javac` fails on any output in place of `-Werror`, which stops class files after one warning and leaves `pmd` rules without types
+- `uv-lock-scripts` checks script locks, and `mypy`, `refurb`, and `ty` read each environment frozen, as `ty` otherwise rewrites a stale lock
+- `depends` orders fixers and names `javac` for `pmd`, as a check-only step waits for each fixer of its files without it
 - Formatters depend on each step whose fix writes their files (`ruff-format` on `ruff` and `ast-grep`), so `hk fix` formats last
 - Tools skip paths their own configuration ignores, and a step derives an `exclude` only where a tool fails a run whose files it all ignores
 - `diagnostic_format` prefers SARIF, then the builtin's format, then `gcc` where the tool writes a trailing rule id
