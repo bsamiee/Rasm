@@ -1,6 +1,6 @@
 import { Array, Context, Effect, Function, Option, Record, Schema, String, Struct } from 'effect';
 import { Buffer, shape } from 'harfbuzzjs';
-import source subsetModule from 'harfbuzzjs/dist/harfbuzz-subset.wasm';
+import source subsetModule from 'harfbuzzjs/engine/harfbuzz-subset.wasm';
 import { SubsetFlag, type SubsetSet, SubsetSets, Subsetter } from 'harfbuzzjs/subset';
 import { GeneralCategory, GeneralCategoryGroup, Script, ScriptWithExtensions } from 'icu';
 import { woff2Encode } from 'woff-lib/woff2/encode';

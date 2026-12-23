@@ -16,6 +16,8 @@ const BARS = Array.flatMap(Raster.ramps, () => colorSpace['lab-d65'].range.map((
 
 const NATIVE = Record.keys(colorSpace).filter((id) => Predicate.isNotNull(colorspace(id)));
 
+const SCENE = 'aces2065-1';
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Cube = readonly [path: string, text: string];
@@ -23,10 +25,21 @@ type Cube = readonly [path: string, text: string];
 const Looks = Schema.Record(Schema.NonEmptyString, Schema.instanceOf(Lut));
 
 class Ocio extends Schema.Class<Ocio, { readonly brand: unique symbol }>('Ocio')({ yaml: Schema.String, files: Schema.Record(Schema.String, Schema.String) }) {
-    static readonly config = ({ looks, ...options }: { readonly looks: typeof Looks.Type } & NonNullable<Parameters<typeof config>[0]>): Result.Result<Ocio, ColorError> =>
+    static readonly config = ({ looks, reference = SCENE }: { readonly looks: typeof Looks.Type; readonly reference?: NonNullable<Parameters<typeof colorspace>[1]>['reference'] }): Result.Result<Ocio, ColorError> =>
         Result.gen(function* () {
             const named = yield* decodeLooks(looks).pipe(Result.mapError(ColorError.from({ _tag: 'Domain' }, 'looks')));
-            const document = parseDocument(config(options));
+            const entries = NATIVE.map((id) => Array.map([SCENE, reference] as const, (scene) => (colorspace(id, { reference: scene }) ?? '').split(/^ {4}family: .*\n/mv)));
+            const origin = entries.flatMap(([, [head = '', body = ''] = []]) => (body.includes('to_scene_reference') ? [] : head.split('name: ').slice(1))).join('');
+            const document = parseDocument(
+                reference === SCENE
+                    ? config()
+                    : entries.reduce(
+                          (yaml, [held, own = held]) => yaml.replace(held[1] ?? '', () => own[1] ?? ''),
+                          config()
+                              .replace(/^description: .*\n(?: {2}.*\n)+/mv, '')
+                              .replace(/(?<=^ {2}reference: ).*\n/mv, () => origin),
+                      ),
+            );
             const express = Function.memoize((space: ColorSpace): Result.Result<{ readonly name: string; readonly entry: Option.Option<Node>; readonly files: readonly Cube[] }, ColorError> =>
                 Option.match(native(space), {
                     onSome: (id) => Result.succeed({ name: id, entry: Option.none(), files: [] }),

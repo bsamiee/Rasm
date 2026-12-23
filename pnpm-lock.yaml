@@ -946,8 +946,8 @@ catalogs:
       specifier: npm:@typescript/typescript6@6.0.2
       version: 6.0.2
     unplugin-macros:
-      specifier: 0.23.4
-      version: 0.23.4
+      specifier: 0.23.5
+      version: 0.23.5
     utopia-core:
       specifier: 1.6.0
       version: 1.6.0
@@ -1021,15 +1021,9 @@ overrides:
   ppu-paddle-ocr@6.12.0>onnxruntime-node:peer: ^1.23.2 || ^1.33.0-0
   ppu-paddle-ocr@6.12.0>onnxruntime-web:peer: ^1.23.2 || ^1.33.0-0
   rimraf@5: 6.1.6
-  unplugin-macros@0.23.4>yuku-analyzer: '-'
-  unplugin-macros@0.23.4>yuku-ast: '-'
-  unplugin-macros@0.23.4>yuku-parser: '-'
   vite>yaml: 3.0.0-2
-  yuku: 0.30.2
   vitest@~5.1.2>@vitest/browser-playwright:peer: '-'
   vitest@~5.1.2>@vitest/ui:peer: '-'
-
-packageExtensionsChecksum: sha256-kBbcjsZnBQH0b8FqY+v6WuImXU416U1rAn6i7lRgZTk=
 
 pnpmfileChecksum: sha256-vTqfRe3xRcPRAzUg2zvbBiCUbCXWOlmD3K/i7a2zOfw=
 
@@ -1037,22 +1031,17 @@ patchedDependencies:
   '@cloudflare/vite-plugin@2.2.3': ea4cf41976478059a85e0015b013b54b5f083a6d3a9dcd83ca4b85daabad4154
   '@effect/platform-node-shared@4.2.1': 130d0f3ab22280a9f20109e97961101fcc2ac5e06ef8749cc150a30125c11c91
   '@google/model-viewer@4.4.0': 2331fb541ffa0d5bf09f803aa0d20e7831e68612fd63879bf7c07eb3b48e46ae
-  '@libpdf/core@0.5.4': 90a954b37ed1b92e36f041a9f7c23693714e1e4ec605afcad452f49eaea819f9
+  '@libpdf/core@0.5.4': bda0ac7012bde814325fb0980f14559f7342c913e4cae027aa116b7def6d00f1
   '@neslinesli93/qpdf-wasm@0.3.1': 7161e712850d7fde6bd3b7feeb046de72530a7c288878754dcb2d59f03a7263d
   '@peculiar/ssh@3.0.0': ad3493c0e300e5fb81e3e62555eee91ac5014e90d39b2c49350b26bf915fe734
-  '@projectwallace/stylelint-plugin@1.1.1': cc1e68ad02e0309b3702dde040c6e504f3a204e4d0d323215e5d46a91ed040c8
-  '@texel/color@1.1.11': b3717706409809eceb0f0f35636e4257ac577d447f03b7b84767e9adfb504a5e
+  '@projectwallace/stylelint-plugin@1.1.1': 907f43fa302b3f8d450ecc3433ecae7c30302cf698ed7aea19d6326486a53a44
   '@types/node@26.6.12': e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854
-  '@types/opentype.js@1.3.10': 260ef330c9db1372d2747bdc2402999c59805a14bd0a6dbf83b61bce817eadf7
-  '@types/web@0.0.369': ddea234be6b2a24b893ca71aff852b4678102463c44d44ea3a31a4df9e9599e6
+  '@types/opentype.js@1.3.10': 0783f4d2d32c8aad9b2613867e8406c5258f11b82568021209091ced0f78fb2b
   '@vitest/browser@5.2.0-beta.3': 8a7d2a3c4e8962d245e6d35e35083062ac8cdfdfd96e043ee1fbe552e1760c71
   clipper2-ts@3.0.1: fb1f2efa26018323252be519fbfe6f521272fab6f04ba1d3ee8b1dba348cf6dd
-  color-space@3.6.0: f094107f76c4e3559a93c6899d96074739daaa00e5b931a555723ca2f3420d1a
   colorjs.io@0.7.1: af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9
-  culori@4.0.2: e9500ffd712d25e191e9ecda77221a54bba9fb827e1a04d2614a129d7104403c
   effect@4.2.1: 74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907
-  flo-bezier3@10.0.1: 7d72b98267076fd3c0974d244eb4b33ef9200cd1f352bf48322d8bd8fb9b56bd
-  jscolorengine@1.7.3: 9894926e5e954657a46d9947eae45d7b96915c579e2ea257a82d190d55cec643
+  jscolorengine@1.7.3: 1531d7a13cfcd8e625b5b153c09cea1ba36ac955c1d7b36148cecd20ab8f0b54
   kura-pdf-wasm@1.4.1: 5feea3475166eb00bbdf98beb184edb2a0e3dc706cbf27a28b06f6a46712a5b5
   mupdf@1.28.6: 5dae658db69b1203c67aede5a3366745d7e50f820c7c3a0ab87bfd71088669dc
   nx@24.2.0-beta.8: 87f8383ce64b29747f9a17b8c0b6345bf346c782d6352a9c83a0a0d207630135
@@ -1061,10 +1050,8 @@ patchedDependencies:
   playwright-core@1.67.0-alpha-2026-12-22: 74e8f85bbb6325ff5c657c553478917b788a3dd22aafd2ed8864e9dfdaaea1c7
   ppu-paddle-ocr@6.12.0: 27e07ee1282954ca459980e2e013fc8276c80dc3ac8eaf34cda58bd1c156b26d
   spectral.js@3.0.0: bab6db74aec727b9445b1f156020fc6f776243e5ab4e836695b2ef4652256141
-  stylelint-order@9.0.0: dda157e793c0ed1015c514ae556f4187dbce066b711158464f052866c85610ca
-  svg-path-commander@2.4.4: 6007b4e46f7b4ed0cb8bebdf30dc317a59114c36b70f29b8cbb35020dc007039
-  unplugin-macros@0.23.4: c6f68fe6d3cfeeb75cce1f157051353262b6d2699a34694770d12560239e0e2e
-  woff-lib@0.2.0: d3f6a90e7abc156b5f75e8ab832f52be76dc9ee6d449585f1d839cd464edad65
+  stylelint-order@9.0.0: c657d5597ada597d7379bfc32505d3454bae3da93f3170f130ad854c2baa2769
+  woff-lib@0.2.0: 42b946c6970ef1a799defe756a23a037f2f0593ec03270a4d3742f535bacac03
 
 importers:
 
@@ -1114,7 +1101,7 @@ importers:
         version: 1.67.0-alpha-2026-12-22
       '@projectwallace/stylelint-plugin':
         specifier: 'catalog:'
-        version: 1.1.1(patch_hash=cc1e68ad02e0309b3702dde040c6e504f3a204e4d0d323215e5d46a91ed040c8)(stylelint@18.2.0)
+        version: 1.1.1(patch_hash=907f43fa302b3f8d450ecc3433ecae7c30302cf698ed7aea19d6326486a53a44)(stylelint@18.2.0)
       '@rasm/bench':
         specifier: workspace:*
         version: link:tests/support/typescript/bench
@@ -1267,7 +1254,7 @@ importers:
         version: 18.2.0
       stylelint-config-recess-order:
         specifier: 'catalog:'
-        version: 7.10.2(stylelint-order@9.0.0(patch_hash=dda157e793c0ed1015c514ae556f4187dbce066b711158464f052866c85610ca)(stylelint@18.2.0))(stylelint@18.2.0)
+        version: 7.10.2(stylelint-order@9.0.0(patch_hash=c657d5597ada597d7379bfc32505d3454bae3da93f3170f130ad854c2baa2769)(stylelint@18.2.0))(stylelint@18.2.0)
       stylelint-config-standard:
         specifier: 'catalog:'
         version: 41.1.0(stylelint@18.2.0)
@@ -1282,7 +1269,7 @@ importers:
         version: 2.1.0(stylelint@18.2.0)
       stylelint-order:
         specifier: 'catalog:'
-        version: 9.0.0(patch_hash=dda157e793c0ed1015c514ae556f4187dbce066b711158464f052866c85610ca)(stylelint@18.2.0)
+        version: 9.0.0(patch_hash=c657d5597ada597d7379bfc32505d3454bae3da93f3170f130ad854c2baa2769)(stylelint@18.2.0)
       stylelint-plugin-defensive-css:
         specifier: 'catalog:'
         version: 3.0.0-rc.3(stylelint@18.2.0)
@@ -1592,7 +1579,7 @@ importers:
         version: 4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907)
       unplugin-macros:
         specifier: 'catalog:'
-        version: 0.23.4(patch_hash=c6f68fe6d3cfeeb75cce1f157051353262b6d2699a34694770d12560239e0e2e)(esbuild@0.28.2)(rolldown@1.5.1)(vite@8.4.5)(vitest@5.2.0-beta.3)
+        version: 0.23.5(esbuild@0.28.2)(rolldown@1.5.1)(vite@8.4.5)(vitest@5.2.0-beta.3)
       vite:
         specifier: 'catalog:'
         version: 8.4.5(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
@@ -2057,7 +2044,7 @@ importers:
         version: link:../../system/process
       unplugin-macros:
         specifier: 'catalog:'
-        version: 0.23.4(patch_hash=c6f68fe6d3cfeeb75cce1f157051353262b6d2699a34694770d12560239e0e2e)(esbuild@0.28.2)(rolldown@1.5.1)(vite@8.4.5)(vitest@5.2.0-beta.3)
+        version: 0.23.5(esbuild@0.28.2)(rolldown@1.5.1)(vite@8.4.5)(vitest@5.2.0-beta.3)
     devDependencies:
       '@effect/platform-node':
         specifier: 'catalog:'
@@ -2079,7 +2066,7 @@ importers:
     dependencies:
       '@libpdf/core':
         specifier: 'catalog:'
-        version: 0.5.4(patch_hash=90a954b37ed1b92e36f041a9f7c23693714e1e4ec605afcad452f49eaea819f9)(@google-cloud/kms@5.7.0(supports-color@10.2.2))
+        version: 0.5.4(patch_hash=bda0ac7012bde814325fb0980f14559f7342c913e4cae027aa116b7def6d00f1)(@google-cloud/kms@5.7.0(supports-color@10.2.2))
       '@neslinesli93/qpdf-wasm':
         specifier: 'catalog:'
         version: 0.3.1(patch_hash=7161e712850d7fde6bd3b7feeb046de72530a7c288878754dcb2d59f03a7263d)
@@ -2185,22 +2172,22 @@ importers:
         version: 8.8.0-canary-20261222100250(@typescript/typescript6@6.0.2)
       '@texel/color':
         specifier: 'catalog:'
-        version: 1.1.11(patch_hash=b3717706409809eceb0f0f35636e4257ac577d447f03b7b84767e9adfb504a5e)
+        version: 1.1.11
       '@types/culori':
         specifier: 'catalog:'
         version: 4.0.1
       color-space:
         specifier: 'catalog:'
-        version: 3.6.0(patch_hash=f094107f76c4e3559a93c6899d96074739daaa00e5b931a555723ca2f3420d1a)
+        version: 3.6.0
       colorjs.io:
         specifier: 0.7.1
         version: 0.7.1(patch_hash=af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9)
       culori:
         specifier: 'catalog:'
-        version: 4.0.2(patch_hash=e9500ffd712d25e191e9ecda77221a54bba9fb827e1a04d2614a129d7104403c)
+        version: 4.0.2
       jscolorengine:
         specifier: 'catalog:'
-        version: 1.7.3(patch_hash=9894926e5e954657a46d9947eae45d7b96915c579e2ea257a82d190d55cec643)
+        version: 1.7.3(patch_hash=1531d7a13cfcd8e625b5b153c09cea1ba36ac955c1d7b36148cecd20ab8f0b54)
       ml-fcnnls:
         specifier: 'catalog:'
         version: 3.2.0
@@ -2265,7 +2252,7 @@ importers:
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       '@types/opentype.js':
         specifier: 'catalog:'
-        version: 1.3.10(patch_hash=260ef330c9db1372d2747bdc2402999c59805a14bd0a6dbf83b61bce817eadf7)
+        version: 1.3.10(patch_hash=0783f4d2d32c8aad9b2613867e8406c5258f11b82568021209091ced0f78fb2b)
       '@types/whatwg-mimetype':
         specifier: 'catalog:'
         version: 5.0.0
@@ -2289,7 +2276,7 @@ importers:
         version: 4.10.0
       flo-bezier3:
         specifier: 'catalog:'
-        version: 10.0.1(patch_hash=7d72b98267076fd3c0974d244eb4b33ef9200cd1f352bf48322d8bd8fb9b56bd)
+        version: 10.0.1
       flo-boolean:
         specifier: 'catalog:'
         version: 6.0.5
@@ -2307,7 +2294,7 @@ importers:
         version: 1.0.0-rc.6(patch_hash=13e648a18118d288910a6a82d4d6bc9d1bf4fb6967d5c135a677096b71966269)(@napi-rs/canvas@1.2.1)
       svg-path-commander:
         specifier: 'catalog:'
-        version: 2.4.4(patch_hash=6007b4e46f7b4ed0cb8bebdf30dc317a59114c36b70f29b8cbb35020dc007039)
+        version: 2.4.4
       transformation-matrix:
         specifier: 'catalog:'
         version: 3.1.0
@@ -2725,6 +2712,9 @@ importers:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907)
       tsdown:
         specifier: 'catalog:'
         version: 0.23.11(@typescript/typescript6@6.0.2)(@vitejs/devtools@0.9.2)(publint@0.3.25)(tsrs@7.1.0)
@@ -2765,7 +2755,7 @@ importers:
         version: 1.6.0
       woff-lib:
         specifier: 'catalog:'
-        version: 0.2.0(patch_hash=d3f6a90e7abc156b5f75e8ab832f52be76dc9ee6d449585f1d839cd464edad65)
+        version: 0.2.0(patch_hash=42b946c6970ef1a799defe756a23a037f2f0593ec03270a4d3742f535bacac03)
     devDependencies:
       '@effect/platform-node':
         specifier: 'catalog:'
@@ -2971,7 +2961,7 @@ importers:
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       '@types/web':
         specifier: 'catalog:'
-        version: 0.0.369(patch_hash=ddea234be6b2a24b893ca71aff852b4678102463c44d44ea3a31a4df9e9599e6)
+        version: 0.0.369
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907)
@@ -3294,7 +3284,7 @@ importers:
         version: 0.3.10
       '@types/web':
         specifier: 'catalog:'
-        version: 0.0.369(patch_hash=ddea234be6b2a24b893ca71aff852b4678102463c44d44ea3a31a4df9e9599e6)
+        version: 0.0.369
       vite:
         specifier: 'catalog:'
         version: 8.4.5(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
@@ -3334,7 +3324,7 @@ importers:
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       '@types/web':
         specifier: 'catalog:'
-        version: 0.0.369(patch_hash=ddea234be6b2a24b893ca71aff852b4678102463c44d44ea3a31a4df9e9599e6)
+        version: 0.0.369
       vite:
         specifier: 'catalog:'
         version: 8.4.5(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
@@ -4355,7 +4345,7 @@ importers:
     devDependencies:
       '@libpdf/core':
         specifier: 'catalog:'
-        version: 0.5.4(patch_hash=90a954b37ed1b92e36f041a9f7c23693714e1e4ec605afcad452f49eaea819f9)(@google-cloud/kms@5.7.0(supports-color@10.2.2))
+        version: 0.5.4(patch_hash=bda0ac7012bde814325fb0980f14559f7342c913e4cae027aa116b7def6d00f1)(@google-cloud/kms@5.7.0(supports-color@10.2.2))
       '@rasm/bench':
         specifier: workspace:*
         version: link:../../../../support/typescript/bench
@@ -5522,7 +5512,7 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907))(vitest@5.2.0-beta.3)
       '@libpdf/core':
         specifier: 'catalog:'
-        version: 0.5.4(patch_hash=90a954b37ed1b92e36f041a9f7c23693714e1e4ec605afcad452f49eaea819f9)(@google-cloud/kms@5.7.0(supports-color@10.2.2))
+        version: 0.5.4(patch_hash=bda0ac7012bde814325fb0980f14559f7342c913e4cae027aa116b7def6d00f1)(@google-cloud/kms@5.7.0(supports-color@10.2.2))
       '@myriaddreamin/typst-ts-node-compiler':
         specifier: 'catalog:'
         version: 0.8.0-rc4
@@ -5570,7 +5560,7 @@ importers:
         version: link:../../../../../libs/typescript/graphics/color
       '@texel/color':
         specifier: 'catalog:'
-        version: 1.1.11(patch_hash=b3717706409809eceb0f0f35636e4257ac577d447f03b7b84767e9adfb504a5e)
+        version: 1.1.11
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -5609,7 +5599,7 @@ importers:
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       '@types/opentype.js':
         specifier: 'catalog:'
-        version: 1.3.10(patch_hash=260ef330c9db1372d2747bdc2402999c59805a14bd0a6dbf83b61bce817eadf7)
+        version: 1.3.10(patch_hash=0783f4d2d32c8aad9b2613867e8406c5258f11b82568021209091ced0f78fb2b)
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907)
@@ -6116,7 +6106,7 @@ importers:
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.4.5)
       woff-lib:
         specifier: 'catalog:'
-        version: 0.2.0(patch_hash=d3f6a90e7abc156b5f75e8ab832f52be76dc9ee6d449585f1d839cd464edad65)
+        version: 0.2.0(patch_hash=42b946c6970ef1a799defe756a23a037f2f0593ec03270a4d3742f535bacac03)
 
   tests/libs/typescript/web/extension:
     devDependencies:
@@ -7088,7 +7078,7 @@ importers:
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       '@types/opentype.js':
         specifier: 'catalog:'
-        version: 1.3.10(patch_hash=260ef330c9db1372d2747bdc2402999c59805a14bd0a6dbf83b61bce817eadf7)
+        version: 1.3.10(patch_hash=0783f4d2d32c8aad9b2613867e8406c5258f11b82568021209091ced0f78fb2b)
       '@vitest/browser-playwright':
         specifier: 'catalog:'
         version: 5.2.0-beta.3(playwright@1.67.0-alpha-2026-12-22)(vite@8.4.5)(vitest@5.2.0-beta.3)
@@ -10955,6 +10945,9 @@ packages:
 
   '@rolldown/pluginutils@1.1.1':
     resolution: {integrity: sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA==}
+
+  '@rolldown/pluginutils@1.1.2':
+    resolution: {integrity: sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA==}
 
   '@scure/base@2.4.0':
     resolution: {integrity: sha512-thZ1TuJwFwBblOhgsjDKvvGirBxNp+wSvY/DR6tJBJOTDhdAAcHJ8Vbr2eFnqaxeca4+t0i9KBf+uHYGWwZORg==}
@@ -15630,8 +15623,8 @@ packages:
     resolution: {integrity: sha512-pjy2bYhSsufwWlKwPc+l3cN7+wuJlK6uz0YdJEOlQDbl6jo/YlPi4mb8agUkVC8BF7V8NuzeyPNqRksA3hztKQ==}
     engines: {node: '>= 0.8'}
 
-  unplugin-macros@0.23.4:
-    resolution: {integrity: sha512-0nJ9W1d0dAIigE26K/6CKa1sbYioy5vWmMi+be2/H/muF7QF7cz7y5wFu9Q1Co3ExBpAgsBCAsxyQFoeAZwQeA==}
+  unplugin-macros@0.23.5:
+    resolution: {integrity: sha512-OQdVo5I0sQ/7HG85ewm7ci2FWp3GMvEkr5lkd4eP7AVYizGX9oE6mZ/srnyFR3dJqIMHXj+QJ7T/zi4eHddnow==}
     engines: {node: ^22.18.0 || ^24.11.0 || >=26.0.0}
     peerDependencies:
       unrun: ^0.3.1
@@ -15642,8 +15635,8 @@ packages:
       vitest:
         optional: true
 
-  unplugin@3.7.0:
-    resolution: {integrity: sha512-GrM2uq3DQo3hvLU2FjeYhooJ8BY9N6j1Fbzgx7Pta3VVJevsD3VP4dPjZkZOS0mLvN8w9zzr9OlP+31bSMyuLw==}
+  unplugin@3.8.0:
+    resolution: {integrity: sha512-41GuRch/ihay31XndI1aSC1hvZm8a2JcqlWrC+YJjwIDSbnjALsSlii0uKJ9p0SIUjrlz1yZkZMaZ3dyiId3tg==}
     engines: {node: ^20.19.0 || >=22.12.0}
     peerDependencies:
       '@farmfe/core': '*'
@@ -18247,7 +18240,7 @@ snapshots:
 
   '@leeoniya/ufuzzy@1.0.19': {}
 
-  '@libpdf/core@0.5.4(patch_hash=90a954b37ed1b92e36f041a9f7c23693714e1e4ec605afcad452f49eaea819f9)(@google-cloud/kms@5.7.0(supports-color@10.2.2))':
+  '@libpdf/core@0.5.4(patch_hash=bda0ac7012bde814325fb0980f14559f7342c913e4cae027aa116b7def6d00f1)(@google-cloud/kms@5.7.0(supports-color@10.2.2))':
     dependencies:
       '@noble/ciphers': 2.4.0
       '@noble/hashes': 2.5.0
@@ -19514,7 +19507,7 @@ snapshots:
 
   '@projectwallace/css-parser@0.20.0': {}
 
-  '@projectwallace/stylelint-plugin@1.1.1(patch_hash=cc1e68ad02e0309b3702dde040c6e504f3a204e4d0d323215e5d46a91ed040c8)(stylelint@18.2.0)':
+  '@projectwallace/stylelint-plugin@1.1.1(patch_hash=907f43fa302b3f8d450ecc3433ecae7c30302cf698ed7aea19d6326486a53a44)(stylelint@18.2.0)':
     dependencies:
       '@projectwallace/css-analyzer': 10.1.0
       '@projectwallace/css-layer-tree': 2.2.0
@@ -19717,6 +19710,8 @@ snapshots:
   '@rolldown/debug@1.5.0': {}
 
   '@rolldown/pluginutils@1.1.1': {}
+
+  '@rolldown/pluginutils@1.1.2': {}
 
   '@scure/base@2.4.0': {}
 
@@ -20926,7 +20921,7 @@ snapshots:
       - react-native-b4a
       - supports-color
 
-  '@texel/color@1.1.11(patch_hash=b3717706409809eceb0f0f35636e4257ac577d447f03b7b84767e9adfb504a5e)': {}
+  '@texel/color@1.1.11': {}
 
   '@thednp/dommatrix@3.1.7': {}
 
@@ -21039,7 +21034,7 @@ snapshots:
 
   '@types/npm-package-arg@6.1.4': {}
 
-  '@types/opentype.js@1.3.10(patch_hash=260ef330c9db1372d2747bdc2402999c59805a14bd0a6dbf83b61bce817eadf7)': {}
+  '@types/opentype.js@1.3.10(patch_hash=0783f4d2d32c8aad9b2613867e8406c5258f11b82568021209091ced0f78fb2b)': {}
 
   '@types/parse-json@4.0.2': {}
 
@@ -21078,7 +21073,7 @@ snapshots:
 
   '@types/web-app-manifest@1.0.9': {}
 
-  '@types/web@0.0.369(patch_hash=ddea234be6b2a24b893ca71aff852b4678102463c44d44ea3a31a4df9e9599e6)': {}
+  '@types/web@0.0.369': {}
 
   '@types/whatwg-mimetype@5.0.0': {}
 
@@ -21807,7 +21802,7 @@ snapshots:
 
   color-name@1.1.4: {}
 
-  color-space@3.6.0(patch_hash=f094107f76c4e3559a93c6899d96074739daaa00e5b931a555723ca2f3420d1a): {}
+  color-space@3.6.0: {}
 
   colord@2.14.0: {}
 
@@ -21918,7 +21913,7 @@ snapshots:
     dependencies:
       css-tree: 2.2.1
 
-  culori@4.0.2(patch_hash=e9500ffd712d25e191e9ecda77221a54bba9fb827e1a04d2614a129d7104403c): {}
+  culori@4.0.2: {}
 
   data-uri-to-buffer@4.0.1: {}
 
@@ -22452,7 +22447,7 @@ snapshots:
 
   flatted@3.6.1: {}
 
-  flo-bezier3@10.0.1(patch_hash=7d72b98267076fd3c0974d244eb4b33ef9200cd1f352bf48322d8bd8fb9b56bd):
+  flo-bezier3@10.0.1:
     dependencies:
       big-float-ts: 4.0.5
       double-double: 4.0.0
@@ -22465,7 +22460,7 @@ snapshots:
     dependencies:
       big-float-ts: 4.0.5
       double-double: 4.0.0
-      flo-bezier3: 10.0.1(patch_hash=7d72b98267076fd3c0974d244eb4b33ef9200cd1f352bf48322d8bd8fb9b56bd)
+      flo-bezier3: 10.0.1
       flo-draw: 2.0.5
       flo-gauss-quadrature: 2.1.4
       flo-memoize: 2.0.1
@@ -22486,7 +22481,7 @@ snapshots:
     dependencies:
       big-float-ts: 4.0.5
       double-double: 4.0.0
-      flo-bezier3: 10.0.1(patch_hash=7d72b98267076fd3c0974d244eb4b33ef9200cd1f352bf48322d8bd8fb9b56bd)
+      flo-bezier3: 10.0.1
       flo-boolean: 6.0.5
       flo-gauss-quadrature: 2.1.4
       flo-ll-rb-tree: 1.0.4
@@ -22912,7 +22907,7 @@ snapshots:
     dependencies:
       argparse: 3.0.4
 
-  jscolorengine@1.7.3(patch_hash=9894926e5e954657a46d9947eae45d7b96915c579e2ea257a82d190d55cec643): {}
+  jscolorengine@1.7.3(patch_hash=1531d7a13cfcd8e625b5b153c09cea1ba36ac955c1d7b36148cecd20ab8f0b54): {}
 
   jsdoc-type-pratt-parser@9.5.1:
     dependencies:
@@ -24377,10 +24372,10 @@ snapshots:
 
   stubs@3.0.0: {}
 
-  stylelint-config-recess-order@7.10.2(stylelint-order@9.0.0(patch_hash=dda157e793c0ed1015c514ae556f4187dbce066b711158464f052866c85610ca)(stylelint@18.2.0))(stylelint@18.2.0):
+  stylelint-config-recess-order@7.10.2(stylelint-order@9.0.0(patch_hash=c657d5597ada597d7379bfc32505d3454bae3da93f3170f130ad854c2baa2769)(stylelint@18.2.0))(stylelint@18.2.0):
     dependencies:
       stylelint: 18.2.0
-      stylelint-order: 9.0.0(patch_hash=dda157e793c0ed1015c514ae556f4187dbce066b711158464f052866c85610ca)(stylelint@18.2.0)
+      stylelint-order: 9.0.0(patch_hash=c657d5597ada597d7379bfc32505d3454bae3da93f3170f130ad854c2baa2769)(stylelint@18.2.0)
 
   stylelint-config-recommended@19.1.0(stylelint@18.2.0):
     dependencies:
@@ -24405,7 +24400,7 @@ snapshots:
       postcss-value-parser: 4.2.0
       stylelint: 18.2.0
 
-  stylelint-order@9.0.0(patch_hash=dda157e793c0ed1015c514ae556f4187dbce066b711158464f052866c85610ca)(stylelint@18.2.0):
+  stylelint-order@9.0.0(patch_hash=c657d5597ada597d7379bfc32505d3454bae3da93f3170f130ad854c2baa2769)(stylelint@18.2.0):
     dependencies:
       postcss: 8.5.35
       postcss-sorting: 11.0.0(postcss@8.5.35)
@@ -24446,7 +24441,7 @@ snapshots:
 
   supports-preserve-symlinks-flag@1.0.0: {}
 
-  svg-path-commander@2.4.4(patch_hash=6007b4e46f7b4ed0cb8bebdf30dc317a59114c36b70f29b8cbb35020dc007039):
+  svg-path-commander@2.4.4:
     dependencies:
       '@thednp/dommatrix': 3.1.7
 
@@ -24694,12 +24689,12 @@ snapshots:
 
   unpipe@1.0.0: {}
 
-  unplugin-macros@0.23.4(patch_hash=c6f68fe6d3cfeeb75cce1f157051353262b6d2699a34694770d12560239e0e2e)(esbuild@0.28.2)(rolldown@1.5.1)(vite@8.4.5)(vitest@5.2.0-beta.3):
+  unplugin-macros@0.23.5(esbuild@0.28.2)(rolldown@1.5.1)(vite@8.4.5)(vitest@5.2.0-beta.3):
     dependencies:
       import-without-cache: 0.4.1
       magic-string-ast: 2.1.1
       rolldown-string: 0.3.1(rolldown@1.5.1)
-      unplugin: 3.7.0(esbuild@0.28.2)(rolldown@1.5.1)(vite@8.4.5)
+      unplugin: 3.8.0(esbuild@0.28.2)(rolldown@1.5.1)(vite@8.4.5)
       yuku: 0.30.2
     optionalDependencies:
       vitest: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.4.5)
@@ -24716,10 +24711,10 @@ snapshots:
       - vite
       - webpack
 
-  unplugin@3.7.0(esbuild@0.28.2)(rolldown@1.5.1)(vite@8.4.5):
+  unplugin@3.8.0(esbuild@0.28.2)(rolldown@1.5.1)(vite@8.4.5):
     dependencies:
       '@jridgewell/remapping': 2.3.5
-      '@rolldown/pluginutils': 1.1.1
+      '@rolldown/pluginutils': 1.1.2
       picomatch: 4.0.7
       webpack-virtual-modules: 0.6.2
     optionalDependencies:
@@ -24858,7 +24853,7 @@ snapshots:
 
   why-is-node-running@3.2.1: {}
 
-  woff-lib@0.2.0(patch_hash=d3f6a90e7abc156b5f75e8ab832f52be76dc9ee6d449585f1d839cd464edad65):
+  woff-lib@0.2.0(patch_hash=42b946c6970ef1a799defe756a23a037f2f0593ec03270a4d3742f535bacac03):
     dependencies:
       brotli-lib: 0.2.0
 

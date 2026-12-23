@@ -1,20 +1,18 @@
-diff --git a/dist/no-unused-custom-properties-D292QN6V.mjs b/dist/no-unused-custom-properties-D292QN6V.mjs
-index 165d2a2..f3bd319 100644
---- a/dist/no-unused-custom-properties-D292QN6V.mjs
-+++ b/dist/no-unused-custom-properties-D292QN6V.mjs
-@@ -5,7 +5,10 @@ import { is_custom, str_equals } from "@projectwallace/css-parser/string-utils";
+diff --git c/dist/no-unused-custom-properties-D292QN6V.mjs i/dist/no-unused-custom-properties-D292QN6V.mjs
+index 165d2a2..527992d 100644
+--- c/dist/no-unused-custom-properties-D292QN6V.mjs
++++ i/dist/no-unused-custom-properties-D292QN6V.mjs
+@@ -5,7 +5,8 @@ import { is_custom, str_equals } from "@projectwallace/css-parser/string-utils";
  import { walk, walk_values } from "@projectwallace/css-parser/walker";
  import { parse_value } from "@projectwallace/css-parser/parse-value";
  import { parse } from "@projectwallace/css-parser/parse";
 -import { FUNCTION, IDENTIFIER, OPERATOR } from "@projectwallace/css-parser/nodes";
-+import { tokenize } from "@projectwallace/css-parser/tokenizer";
 +import { parse_atrule_prelude } from "@projectwallace/css-parser/parse-atrule-prelude";
-+import { TOKEN_COLON, TOKEN_FUNCTION, TOKEN_IDENT, TOKEN_LEFT_PAREN, TOKEN_RIGHT_PAREN, TOKEN_SEMICOLON } from "@projectwallace/css-parser/token-types";
 +import { FUNCTION, IDENTIFIER } from "@projectwallace/css-parser/nodes";
  import { DefinedUsed } from "@projectwallace/css-analyzer/utils/collections";
  import fs from "node:fs";
  // src/utils/import-from.ts
-@@ -23,29 +26,47 @@ function collect_usages_from_files(importFrom) {
+@@ -23,28 +24,24 @@ function collect_usages_from_files(importFrom) {
  		const file_path = get_file_path(entry);
  		const css = fs.readFileSync(file_path, "utf8");
  		const ast = parse(css, {
@@ -31,66 +29,40 @@ index 165d2a2..f3bd319 100644
 -				if (child.type === OPERATOR) return false;
 -			});
 -		});
-+		walk(ast, (node) => collect_function_usages(node, result));
++		walk(ast, (node) => read_names(node).forEach((name) => result.add(name)));
  	}
  	return result;
  }
 -/** The custom properties a value reads with `var()` (also inside fallbacks and other functions) */
--function get_var_names(value) {
--	const names = [];
--	walk_values(parse_value(value), (node) => {
++/** The custom properties a `var()` names first, or a `style()` query tests outside the values it compares with */
++function read_names(node) {
++	if (node.type !== FUNCTION) return [];
++	if (str_equals("var", node.name)) return node.first_child?.type === IDENTIFIER && is_custom(node.first_child.text) ? [node.first_child.text] : [];
++	return str_equals("style", node.name) ? [...node.text.matchAll(/(?<=[(\s])--[^\s():;,<>=]+(?=\s*[):<>=])(?<!:[^()]*)/g)].map(([name]) => name) : [];
++}
++/** The custom properties a value reads (also inside fallbacks and other functions) */
+ function get_var_names(value) {
+ 	const names = [];
+ 	walk_values(parse_value(value), (node) => {
 -		if (node.type !== FUNCTION || !str_equals("var", node.name)) return;
-+function collect_function_usages(node, target) {
-+	if (node.type !== FUNCTION) return;
-+	if (str_equals("var", node.name)) {
- 		const first = node.first_child;
+-		const first = node.first_child;
 -		if (first !== null && first.type === IDENTIFIER && is_custom(first.text)) names.push(first.text);
--	});
-+		if (first !== null && first.type === IDENTIFIER && is_custom(first.text)) target.add(first.text);
-+	} else if (str_equals("style", node.name)) {
-+		const text = node.text;
-+		let depth = 0, rhs_depth = -1;
-+		tokenize(text, (type, start, end) => {
-+			if (type === TOKEN_LEFT_PAREN || type === TOKEN_FUNCTION) depth++;
-+			else if (type === TOKEN_RIGHT_PAREN) {
-+				if (depth === rhs_depth) rhs_depth = -1;
-+				depth--;
-+			} else if (type === TOKEN_COLON && rhs_depth === -1) rhs_depth = depth;
-+			else if (type === TOKEN_SEMICOLON && depth === rhs_depth) rhs_depth = -1;
-+			else if (type === TOKEN_IDENT && rhs_depth === -1) {
-+				const ident = text.slice(start, end);
-+				if (is_custom(ident)) target.add(ident);
-+			}
-+		});
-+	}
-+}
-+/** The custom properties a value reads with `var()` or `style()` (also inside fallbacks and other functions) */
-+function get_var_names(value) {
-+	const names = new Set();
-+	walk_values(parse_value(value), (node) => collect_function_usages(node, names));
-+	return names;
-+}
-+function get_container_names(params) {
-+	const names = new Set();
-+	walk(parse(`@container ${params} {}`, {
-+		parse_atrule_preludes: true,
-+		parse_selectors: false
-+	}), (node) => collect_function_usages(node, names));
++		names.push(...read_names(node));
+ 	});
  	return names;
  }
- // src/rules/no-unused-custom-properties/index.ts
-@@ -62,17 +83,24 @@ const ruleFunction = (primaryOptions, secondaryOptions) => {
+@@ -62,17 +59,24 @@ const ruleFunction = (primaryOptions, secondaryOptions) => {
  		function collect_var_usages(decl) {
  			for (const name of get_var_names(decl.value)) tracker.use(name);
  		}
 +		function collect_container_usages(atRule) {
-+			for (const name of get_container_names(atRule.params)) tracker.use(name);
++			walk(parse(`@container ${atRule.params} {}`, { parse_atrule_preludes: true, parse_selectors: false }), (node) => read_names(node).forEach((name) => tracker.use(name)));
 +		}
++		root.walkAtRules(/^container$/i, collect_container_usages);
  		root.walkDecls((decl) => {
  			if (is_custom(decl.prop)) tracker.define(decl.prop, decl);
  			collect_var_usages(decl);
  		});
-+		root.walkAtRules(/^container$/i, collect_container_usages);
  		root.walkAtRules(/^property$/i, (atRule) => {
 -			const property_name = atRule.params.trim();
 -			if (is_custom(property_name)) tracker.define(property_name, atRule);
@@ -107,123 +79,55 @@ index 165d2a2..f3bd319 100644
  		for (const [prop, node] of tracker.unused_definitions()) {
  			if (!node) continue;
  			if (secondaryOptions?.ignore && is_allowed(prop, secondaryOptions.ignore)) continue;
-diff --git a/dist/rules/no-unused-layers/index.mjs b/dist/rules/no-unused-layers/index.mjs
---- a/dist/rules/no-unused-layers/index.mjs
-+++ b/dist/rules/no-unused-layers/index.mjs
-@@ -4,26 +4,49 @@
- import { str_equals } from "@projectwallace/css-parser/string-utils";
- import { FUNCTION, LAYER_NAME } from "@projectwallace/css-parser/nodes";
- import { parse_atrule_prelude } from "@projectwallace/css-parser/parse-atrule-prelude";
-+import { tokenize } from "@projectwallace/css-parser/tokenizer";
-+import { TOKEN_DELIM } from "@projectwallace/css-parser/token-types";
- import { DefinedUsed } from "@projectwallace/css-analyzer/utils/collections";
- // src/rules/no-unused-layers/index.ts
+diff --git c/dist/rules/no-unused-layers/index.mjs i/dist/rules/no-unused-layers/index.mjs
+index eaa27a1..8d4311b 100644
+--- c/dist/rules/no-unused-layers/index.mjs
++++ i/dist/rules/no-unused-layers/index.mjs
+@@ -9,6 +9,16 @@ import { DefinedUsed } from "@projectwallace/css-analyzer/utils/collections";
  const { utils } = stylelint;
  const rule_name = "projectwallace/no-unused-layers";
  const messages = utils.ruleMessages(rule_name, { rejected: (layer) => `Unexpected unused layer "${layer}"` });
--function mark_ancestors_used(name, tracker) {
--	const parts = name.split(".");
--	for (let i = 1; i < parts.length; i++) tracker.use(parts.slice(0, i).join("."));
-+function layer_names(atRule) {
-+	return parse_atrule_prelude("layer", atRule.params).filter((node) => node.type === LAYER_NAME);
- }
--function mark_import_layer_used(atRule, tracker) {
--	const parsed = parse_atrule_prelude("import", atRule.params);
--	for (const child of parsed) {
--		if (child.type !== FUNCTION || !str_equals("layer", child.name)) continue;
--		const layer = child.first_child;
--		if (layer?.type === LAYER_NAME && layer.name) {
--			tracker.use(layer.name);
--			mark_ancestors_used(layer.name, tracker);
--		}
-+function scan_layers(root, { defined, used }) {
-+	const prefixes = new WeakMap();
-+	function path_of(node) {
-+		const parent = node.parent;
-+		if (!parent) return [];
-+		if (prefixes.has(parent)) return prefixes.get(parent);
-+		const path = path_of(parent);
-+		const [layer] = parent.type === "atrule" && str_equals("layer", parent.name) ? layer_names(parent) : [];
-+		const scope = path === null || (parent.type === "atrule" && str_equals("layer", parent.name) && !layer) ? null : layer ? [...path, layer.name] : path;
-+		prefixes.set(parent, scope);
-+		return scope;
- 	}
-+	root.walkAtRules(/^(?:layer|import)$/i, (atRule) => {
-+		const prefix = path_of(atRule);
-+		if (prefix === null) return;
-+		const imported = str_equals("import", atRule.name);
-+		const names = imported
-+			? parse_atrule_prelude("import", atRule.params).flatMap((node) => node.type === FUNCTION && str_equals("layer", node.name) && node.first_child?.type === LAYER_NAME ? [node.first_child] : [])
-+			: layer_names(atRule);
-+		for (const { name } of names) {
-+			const qualified = [...prefix, name].join(".");
-+			if (!imported && atRule.nodes === void 0) {
-+				defined?.(qualified, { atRule, name });
-+			} else {
-+				used(qualified);
-+				tokenize(qualified, (type, start) => {
-+					if (type === TOKEN_DELIM && qualified[start] === ".") used(qualified.slice(0, start));
-+				});
-+			}
-+		}
-+	});
- }
-+const referenceUsage = new WeakMap();
- const ruleFunction = (primaryOptions, secondaryOptions) => {
- 	return (root, result) => {
- 		if (!utils.validateOptions(result, "projectwallace/no-unused-layers", {
-@@ -31,40 +54,26 @@
- 			possible: [true]
- 		})) return;
++/** The dotted path of the layers around a node, or null inside an anonymous one */
++function scope_of({ parent }) {
++	const scope = parent ? scope_of(parent) : "";
++	if (scope === null || parent?.type !== "atrule" || !str_equals("layer", parent.name)) return scope;
++	return parent.params.trim() ? `${scope}${parent.params.trim()}.` : null;
++}
++function qualified(atRule, name) {
++	const scope = scope_of(atRule);
++	return scope !== null && name ? scope + name : "";
++}
+ function mark_ancestors_used(name, tracker) {
+ 	const parts = name.split(".");
+ 	for (let i = 1; i < parts.length; i++) tracker.use(parts.slice(0, i).join("."));
+@@ -33,10 +43,10 @@ const ruleFunction = (primaryOptions, secondaryOptions) => {
  		const tracker = new DefinedUsed();
--		root.walkAtRules(/^layer$/i, (atRule) => {
--			if (atRule.nodes === void 0) {
+ 		root.walkAtRules(/^layer$/i, (atRule) => {
+ 			if (atRule.nodes === void 0) {
 -				const names = atRule.params.split(",").map((n) => n.trim()).filter(Boolean);
--				for (const name of names) tracker.define(name, atRule);
--			} else {
++				const names = atRule.params.split(",").map((n) => qualified(atRule, n.trim())).filter(Boolean);
+ 				for (const name of names) tracker.define(name, atRule);
+ 			} else {
 -				const name = atRule.params.trim();
--				if (name) {
--					tracker.use(name);
--					mark_ancestors_used(name, tracker);
--				}
--			}
--		});
--		const referenceRoots = result.stylelint.referenceRoots ?? [];
--		for (const root_node of [root, ...referenceRoots]) root_node.walkAtRules(/^import$/i, (atRule) => {
--			mark_import_layer_used(atRule, tracker);
--		});
--		for (const referenceRoot of referenceRoots) referenceRoot.walkAtRules(/^layer$/i, (atRule) => {
--			if (atRule.nodes !== void 0) {
++				const name = qualified(atRule, atRule.params.trim());
+ 				if (name) {
+ 					tracker.use(name);
+ 					mark_ancestors_used(name, tracker);
+@@ -49,7 +59,7 @@ const ruleFunction = (primaryOptions, secondaryOptions) => {
+ 		});
+ 		for (const referenceRoot of referenceRoots) referenceRoot.walkAtRules(/^layer$/i, (atRule) => {
+ 			if (atRule.nodes !== void 0) {
 -				const name = atRule.params.trim();
--				if (name) {
--					tracker.use(name);
--					mark_ancestors_used(name, tracker);
--				}
-+		const used = (name) => tracker.use(name);
-+		scan_layers(root, { defined: (name, source) => tracker.define(name, source), used });
-+		for (const referenceRoot of result.stylelint.referenceRoots ?? []) {
-+			let names = referenceUsage.get(referenceRoot);
-+			if (!names) {
-+				names = new Set();
-+				scan_layers(referenceRoot, { used: (name) => names.add(name) });
-+				referenceUsage.set(referenceRoot, names);
- 			}
--		});
--		for (const [layer, node] of tracker.unused_definitions()) {
--			if (!node) continue;
-+			names.forEach(used);
-+		}
-+		for (const [layer, source] of tracker.unused_definitions()) {
-+			if (!source) continue;
- 			if (secondaryOptions?.ignore && is_allowed(layer, secondaryOptions.ignore)) continue;
- 			utils.report({
- 				result,
++				const name = qualified(atRule, atRule.params.trim());
+ 				if (name) {
+ 					tracker.use(name);
+ 					mark_ancestors_used(name, tracker);
+@@ -64,7 +74,7 @@ const ruleFunction = (primaryOptions, secondaryOptions) => {
  				ruleName: rule_name,
  				message: messages.rejected(layer),
--				node,
+ 				node,
 -				word: layer
-+				node: source.atRule,
-+				word: source.name
++				word: layer.slice(scope_of(node).length)
  			});
  		}
  	};
