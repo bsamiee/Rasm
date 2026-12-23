@@ -17,9 +17,9 @@
         <_FetchedStore>$([MSBuild]::NormalizeDirectory($([System.Environment]::GetFolderPath(SpecialFolder.LocalApplicationData)), 'dotnet', 'fetched'))</_FetchedStore>
     </PropertyGroup>
 
-    <PropertyGroup Label="Apple Deployment" Condition="'$(EmbedMetalLibrary)' == 'true'
-        or ('$(TargetPlatformIdentifier)' == 'macOS' and ('$(NeedsMacOSDeploymentTarget)' == 'true' or '$(RhinoHost)' == 'true'))">
-        <SupportedOSPlatformVersion>$(MacOSDeploymentTarget)</SupportedOSPlatformVersion>
+    <PropertyGroup Label="Apple Deployment" Condition="'$(EmbedMetalLibrary)' == 'true' or '$(NeedsMacOSDeploymentTarget)' == 'true' or '$(RhinoHost)' == 'true'">
+        <MacOSDeploymentTarget>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(XcodeConfigFile)')), '(?m)^MACOSX_DEPLOYMENT_TARGET *= *([^\s/]+)').Groups[1].Value)</MacOSDeploymentTarget>
+        <SupportedOSPlatformVersion Condition="'$(EmbedMetalLibrary)' == 'true' or '$(TargetPlatformIdentifier)' == 'macOS'">$(MacOSDeploymentTarget)</SupportedOSPlatformVersion>
     </PropertyGroup>
 
     <PropertyGroup Label="Platform References">
@@ -30,6 +30,12 @@
     <PropertyGroup Label="Native Assets">
         <_NativeRuntimeIdentifier>$([MSBuild]::ValueOrDefault('$(RuntimeIdentifier)', '$(NETCoreSdkRuntimeIdentifier)'))</_NativeRuntimeIdentifier> <!-- Native rows follow the runtime a build selects, which a Rhino host takes from Rhino's process -->
     </PropertyGroup>
+
+    <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
+
+    <ItemDefinitionGroup Label="Compile References" Condition="'$(CopyLocalLockFileAssemblies)' != 'true' and '$(IsRoslynComponent)' != 'true'">
+        <ProjectReference Private="false" /> <!-- Projects that run copy each implementation from its owner, so a library compiles against reference assemblies and holds no copy to go stale -->
+    </ItemDefinitionGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
@@ -202,4 +208,11 @@
     <Import Project="libs/dotnet/rhino/Rasm.RhinoCommon/buildTransitive/Rasm.RhinoCommon.targets" Condition="'$(RhinoHost)' == 'true'" />
     <Import Project="libs/dotnet/rhino/Rasm.Grasshopper/buildTransitive/Rasm.Grasshopper.targets" Condition="'$(RhinoHost)' == 'true'" />
     <Import Project=".config/dotnet/ClangSharp.targets" Condition="'$(_ClangSharpTargetsImported)' != 'true'" />
+
+    <!-- [PRODUCTS] ────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Bindings" Condition="'@(BindingHeader)' != ''">
+        <NxOutput Include="@(BindingHeader->'$(_BindingOutputDir)%(MethodClassName).g.cs');@(BindingHeader->'$(_BindingOutputDir)%(MethodClassName).Widths.g.cs')" /> <!-- Design-time compiles read the sources a build generated -->
+        <NxOutput Include="@(BindingHeader->HasMetadata('LibraryPath')->'$(_BindingOutputDir)%(MethodClassName).InterfaceDigest.g.cs')" />
+    </ItemGroup>
 </Project>
