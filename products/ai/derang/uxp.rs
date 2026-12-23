@@ -46,12 +46,6 @@ use crate::dap::decoded;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Boot {
-    Running,
-    Started,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Entry<'target> {
     Plugin,
@@ -181,7 +175,7 @@ impl DeveloperTools {
         }
     }
 
-    async fn connect(&self, #[cfg(target_os = "macos")] owned: &mut Option<Arc<Retained<NSRunningApplication>>>) -> Result<(TcpStream, Boot), UxpError> {
+    async fn connect(&self, #[cfg(target_os = "macos")] owned: &mut Option<Arc<Retained<NSRunningApplication>>>) -> Result<(TcpStream, bool), UxpError> {
         const PORT: u16 = 14_001;
         #[cfg(target_os = "macos")]
         const BUNDLE: &str = "com.adobe.uxp.devtools.app";
@@ -227,12 +221,12 @@ impl DeveloperTools {
                         OptionFuture::from(absent.then_some(launch)).await.transpose()?;
                         let attempts = IntervalStream::new(time::interval(Duration::from_millis(100))).then(|_| TcpStream::connect(address));
                         let listening = attempts.filter(|attempt| ready(!matches!(attempt, Err(failure) if failure.kind() == io::ErrorKind::ConnectionRefused)));
-                        Ok((pin!(listening).next().await.ok_or(UxpError::Closed)??, Boot::Started))
+                        Ok((pin!(listening).next().await.ok_or(UxpError::Closed)??, true))
                     }
-                    stream => Ok((stream?, if owned.is_some() { Boot::Started } else { Boot::Running })),
+                    stream => Ok((stream?, owned.is_some())),
                 }
             }
-            _ => Ok((TcpStream::connect(address).await?, Boot::Running)),
+            _ => Ok((TcpStream::connect(address).await?, false)),
         }
     }
 }
@@ -244,7 +238,7 @@ struct Service {
 }
 
 impl Service {
-    async fn connect(stream: TcpStream, wanted: &[String], boot: Boot) -> Result<Self, UxpError> {
+    async fn connect(stream: TcpStream, wanted: &[String], starting: bool) -> Result<Self, UxpError> {
         let address = stream.peer_addr()?;
         let (mut socket, _) = client_async(format!("ws://{address}/socket/cli"), stream).await?;
         let mut clients = Vec::new();
@@ -261,10 +255,9 @@ impl Service {
             Frame::Reply { .. } | Frame::Other => ready(Ok(None)),
         };
         frames(&mut socket).try_filter_map(added).try_next().await?.ok_or(UxpError::Closed)?;
-        let client = match (clients.iter().find(|(_, app)| wanted.contains(app)), boot) {
-            (Some((id, _)), _) => Ok(*id),
-            (None, Boot::Running) => Err(UxpError::Host { wanted: wanted.to_vec(), connected: clients.into_iter().map(|(_, app)| app).collect() }),
-            (None, Boot::Started) => frames(&mut socket)
+        let client = match clients.iter().find(|(_, app)| wanted.contains(app)) {
+            Some((id, _)) => Ok(*id),
+            None if starting => frames(&mut socket)
                 .try_filter_map(|frame| {
                     ready(Ok(match frame {
                         Frame::DidAddRuntimeClient { id, app } if wanted.contains(&app.app_id) => Some(id),
@@ -274,6 +267,7 @@ impl Service {
                 .try_next()
                 .await?
                 .ok_or(UxpError::Closed),
+            None => Err(UxpError::Host { wanted: wanted.to_vec(), connected: clients.into_iter().map(|(_, app)| app).collect() }),
         }?;
         Ok(Self { socket, client, requests: 0 })
     }
@@ -358,11 +352,11 @@ pub(crate) async fn attach(target: Utf8PathBuf, tools: DeveloperTools, quit: Can
         };
         let (service, session) = loaded.insert(
             answered(async {
-                let (stream, boot) = cfg_select! {
+                let (stream, starting) = cfg_select! {
                     target_os = "macos" => tools.connect(&mut owned).await?,
                     _ => tools.connect().await?,
                 };
-                let mut service = Service::connect(stream, &wanted, boot).await?;
+                let mut service = Service::connect(stream, &wanted, starting).await?;
                 let session = service.request::<Loaded>(action, fields).await?;
                 Ok((service, session))
             })
