@@ -17,12 +17,10 @@ on:
                 type: boolean
                 default: true
 
-# Keep the apply slot through workflow completion. Previews and skipped refs cannot displace a pending apply
 concurrency: ${{ case(inputs.preview == true, 'preview-infra', github.ref == 'refs/heads/main', 'deploy-infra', github.run_id) }}
 
-cache-mode: none
-
 permissions: {}
+cache-mode: none
 
 defaults:
     run:
@@ -31,8 +29,6 @@ defaults:
 # --- [JOBS] -----------------------------------------------------------------------------
 
 jobs:
-    # --- [DEPLOY]
-
     deploy:
         name: ${{ case(inputs.preview == true, 'Preview stacks', 'Apply stacks') }}
         if: ${{ github.ref == 'refs/heads/main' }}
@@ -42,25 +38,26 @@ jobs:
             name: deploy
             deployment: false
         permissions:
-            contents: read
             actions: read # Successful deploy history
+            contents: read
             id-token: write # Google workload identity federation
         env:
             DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: ${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN }}
             NX_SELF_HOSTED_REMOTE_CACHE_SERVER: ${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
         steps:
+
             # --- [SETUP]
 
             - name: Check out main with its history
               uses: actions/checkout@v7.0.1
               with:
-                  ref: ${{ github.ref }}
                   fetch-depth: 0
                   filter: blob:none
                   persist-credentials: false
+                  ref: ${{ github.ref }}
             - name: Set up Nix
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@13128bbbf705d4b9aa15f2291ede2055bb5ed752 # main
+              uses: &nix-env bsamiee/Parametric_Forge/.github/actions/nix-env@f308172162783b50cb888421d9e469e5d40f5ca7 # main
               with:
                   dev-shell: ci-deploy
             - name: Set up the deployment graph
@@ -71,7 +68,7 @@ jobs:
                       "PROGRAM=\(.name)"
                   ' infra/package.json >> "${GITHUB_ENV}"
 
-            # --- [STACKS]
+            # --- [STACK_SELECTION]
 
             - id: cloud
               name: ${{ case(github.event_name == 'push', 'Select changed stacks', 'Select all stacks') }}
@@ -81,12 +78,14 @@ jobs:
                   projects=(nx show projects -t deploy --json)
                   history="$(git rev-list --first-parent HEAD)"
                   deployed="$(gh run list --workflow "${GITHUB_WORKFLOW}" --event push --status success --limit 100 --json headSha --jq '.[].headSha')"
-                  if [[ "${GITHUB_EVENT_NAME}" == push ]] && base="$(grep -m1 -xFf <(printf '%s\n' "${deployed}") <<< "${history}")"; then
-                      # A run applies newest main, which can be past its trigger. Include intervening edits even after a revert.
+                  if [[ "${GITHUB_EVENT_NAME}" == push ]] && base="$(grep -m1 -xF -e "${deployed}" <<< "${history}")"; then
                       git -c core.quotePath=false log --first-parent --no-renames --format= --name-only "${base}..HEAD" | sort -u | "${projects[@]}" --affected --stdin
                   else
                       "${projects[@]}"
                   fi | jq -er -L .github 'include "delivery"; stacks($ENV.PROGRAM)' >> "${GITHUB_OUTPUT}"
+
+            # --- [DEPLOYMENT]
+
             - name: Authenticate to Google Cloud
               if: ${{ steps.cloud.outputs.projects != '' }}
               uses: google-github-actions/auth@v3.1.0
@@ -104,7 +103,7 @@ jobs:
                         jq -r --arg project "${INFRA}" 'select(.project == $project) | "receiver=\(.outputs.pendingReceiver.value)"' "${ARTIFACTS_DIR}"/pulumi/*.json >> "${GITHUB_OUTPUT}"
                   - name: Set up WebAssembly tools
                     if: ${{ steps.cloud.outputs.projects != '' }}
-                    uses: bsamiee/Parametric_Forge/.github/actions/nix-env@13128bbbf705d4b9aa15f2291ede2055bb5ed752 # main
+                    uses: *nix-env
                     with:
                         dev-shell: ci-wasm
                         install: skip
@@ -136,5 +135,4 @@ jobs:
                   PROJECTS: ${{ steps.cloud.outputs.projects }}
               run: |-
                   shopt -s nullglob
-                  reports=("${ARTIFACTS_DIR}/pulumi/"*.json)
-                  jq -sr -L .github 'include "delivery"; stack_summary($ENV.PROJECTS | split(",") - [""])' "${reports[@]}" < /dev/null >> "${GITHUB_STEP_SUMMARY}"
+                  jq -sr -L .github 'include "delivery"; stack_summary($ENV.PROJECTS | split(",") - [""])' "${ARTIFACTS_DIR}/pulumi/"*.json < /dev/null >> "${GITHUB_STEP_SUMMARY}"

@@ -1,13 +1,13 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
 name: Apple toolchain
-description: Selects the newest Xcode and installs the Metal toolchain when Xcode lacks it
+description: Select the newest installed Xcode and install its Metal toolchain when missing
 
 # --- [INPUTS] ---------------------------------------------------------------------------
 
 inputs:
     metal:
-        description: Install the Metal toolchain when Xcode lacks it
+        description: Install Metal toolchain when missing
         default: 'true'
 
 # --- [RUNS] -----------------------------------------------------------------------------
@@ -18,15 +18,28 @@ runs:
         - name: Select newest Xcode
           shell: bash
           run: |-
-              set -euo pipefail
+              set -u
               shopt -s nullglob
-              [[ "${SDKROOT:-}" != *CommandLineTools* ]] || { unset SDKROOT && printf 'SDKROOT=\n' >> "${GITHUB_ENV}"; }
-              developer_dir="$(for app in /Applications/Xcode*.app; do
-                  version="$(plutil -extract CFBundleShortVersionString raw "${app}/Contents/Info.plist")"
-                  printf '%s\t%s\n' "${version}" "${app}/Contents/Developer"
-              done | sort -V | tail -n 1 | cut -f 2)"
+
+              case ${SDKROOT:-} in
+                  *CommandLineTools*)
+                      unset SDKROOT
+                      printf 'SDKROOT=\n' >> "${GITHUB_ENV}"
+                      ;;
+              esac
+
+              developer_dir="$(
+                  for app in /Applications/Xcode*.app; do
+                      version="$(plutil -extract CFBundleShortVersionString raw "${app}/Contents/Info.plist")"
+                      printf '%s\t%s\n' "${version}" "${app}/Contents/Developer"
+                  done | sort -V | tail -n 1 | cut -f 2
+              )"
               printf 'DEVELOPER_DIR=%s\n' "${developer_dir:?No Xcode installation found}" >> "${GITHUB_ENV}"
+
         - name: Install Metal toolchain
           if: ${{ inputs.metal == 'true' }}
           shell: bash
-          run: xcrun metal --version || { xcodebuild -downloadComponent MetalToolchain && xcrun metal --version; }
+          run: |-
+              xcrun metal --version || {
+                  xcodebuild -downloadComponent metalToolchain && xcrun metal --version
+              }

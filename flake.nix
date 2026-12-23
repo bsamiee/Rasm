@@ -579,7 +579,6 @@
               exact = {
                 clangsharp = versions.ClangSharpPInvokeGenerator;
                 inherit (versions)
-                  cmake
                   dotnet
                   node
                   pnpm
@@ -588,7 +587,10 @@
                   uv
                   ;
               };
-              channels = [ "llvm" ];
+              channels = [
+                "cmake"
+                "llvm"
+              ];
             };
           };
       }

@@ -1,62 +1,78 @@
-# --- [FORM] -----------------------------------------------------------------------------
+# --- [TEMPLATE] -------------------------------------------------------------------------
 
-name: Bug
-description: Report project behavior differing from its documentation
+name: Bug report
+description: Report behavior that differs from project documentation
 type: Bug
 
 # --- [FIELDS] ---------------------------------------------------------------------------
 
 body:
+
+    # --- [ENVIRONMENT]
+
     - type: input
       attributes:
           label: Release
-          description: Release tag, or commit of a source build
-          placeholder: Darkroom@0.1.0
+          description: Release tag or commit SHA for a source build
+          placeholder: project@0.1.0
       validations:
           required: true
+
     - type: input
       attributes:
           label: Environment
-          description: Host application or runtime and operating system, with exact versions
+          description: Exact versions of the host application or runtime and operating system
           placeholder: Rhino build from SystemInfo and macOS version
       validations:
           required: true
+
+    # --- [REPRODUCTION]
+
     - type: textarea
       attributes:
           label: Steps
-          description: Numbered actions reproducing the behavior from a fresh session
+          description: Number the steps to reproduce the bug from a fresh session
       validations:
           required: true
+
     - type: textarea
       attributes:
           label: Documentation
-          description: Quoted text stating the expected behavior, with its file path or link
+          description: Quote the expected behavior and give its file path or link
+
     - type: textarea
       attributes:
           label: Result
-          description: Behavior the steps produced
+          description: Describe what happens when you follow the steps
       validations:
           required: true
+
     - type: upload
       attributes:
           label: Files
-          description: Input documents and crash reports as `.zip`, screenshots, or recordings
+          description: Attach input documents, crash reports, screenshots, or recordings. Use ZIP for unsupported file types
+
+    # --- [DIAGNOSTICS]
+
     - type: input
       attributes:
           label: Run
-          description: Link to the failed job from its summary, or the log of a local command
+          description: Link to the failed GitHub Actions job or a local command log
+
     - type: input
       attributes:
           label: Task
-          description: Task and error line the summary's Failed section names
-          placeholder: '@rasm/test-varaq:pack'
+          description: Name the failed task and quote the error line from its output
+          placeholder: project:target
+
     - type: input
       attributes:
           label: Source
-          description: File and line the summary links
-          placeholder: tests/products/apps/chrome/varaq/store.media.ts:118
+          description: Give the file path and line number from the error annotation or log
+          placeholder: path/to/file:42
+
     - type: textarea
       attributes:
           label: Log
-          description: Host console or command output
+          description: Paste host console or command output
           render: text

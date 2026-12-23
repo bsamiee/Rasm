@@ -43,9 +43,9 @@ defaults:
 # --- [JOBS] -----------------------------------------------------------------------------
 
 jobs:
+
     # --- [VERSION]
 
-    # Tags take the form {projectName}@{version}, and releases stay drafts until finalize publishes them
     version:
         name: ${{ case(inputs.dry-run, 'Preview versions', 'Version and tag') }}
         if: ${{ github.ref == 'refs/heads/main' }}
@@ -63,6 +63,7 @@ jobs:
             releases: ${{ steps.release.outputs.releases }}
             unreal: ${{ steps.release.outputs.unreal }}
         steps:
+
             # --- [SETUP]
 
             - name: Check out repository
@@ -83,13 +84,13 @@ jobs:
             - &setup-release
               name: Set up Nix
               timeout-minutes: *net-timeout
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@13128bbbf705d4b9aa15f2291ede2055bb5ed752 # main
+              uses: &nix-env bsamiee/Parametric_Forge/.github/actions/nix-env@f308172162783b50cb888421d9e469e5d40f5ca7 # main
               with:
                   dev-shell: ci-release
             - name: Install workspace dependencies
               run: dev-setup pnpm
 
-            # --- [RELEASE]
+            # --- [VERSIONING]
 
             - id: release
               name: ${{ case(inputs.dry-run, 'Preview versions and notes', 'Version, tag, and plan publishing') }}
@@ -145,6 +146,7 @@ jobs:
             ATTACH: ${{ fromJSON(needs.version.outputs.browser).attach }}
             PUBLISH: ${{ fromJSON(needs.version.outputs.browser).publish }}
         steps:
+
             # --- [SETUP]
 
             - &checkout
@@ -158,7 +160,7 @@ jobs:
                   ref: ${{ needs.version.outputs.commit }}
             - name: Set up Nix
               timeout-minutes: *net-timeout
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@13128bbbf705d4b9aa15f2291ede2055bb5ed752 # main
+              uses: *nix-env
               with:
                   dev-shell: ci-browser
             - name: Install browser dependencies
@@ -197,7 +199,6 @@ jobs:
 
     # --- [PACKAGES]
 
-    # Retained packages survive a failed attempt, so a rerun publishes the files that attempt built
     packages:
         name: Packages and apps
         needs: version
@@ -206,8 +207,8 @@ jobs:
         timeout-minutes: 120
         environment: *release
         permissions:
-            contents: write # Release asset uploads
             actions: read # Retained package artifacts of earlier attempts
+            contents: write # Release asset uploads
             id-token: write # NuGet and crates.io trusted publishing
         env:
             ATTACH: ${{ fromJSON(needs.version.outputs.packages).attach }}
@@ -217,6 +218,7 @@ jobs:
             RETAINED_PACK: ${{ fromJSON(needs.version.outputs.packages).retained.projects }}
             RETAINED_PUBLISH: ${{ fromJSON(needs.version.outputs.packages).retained.publish }}
         steps:
+
             # --- [SETUP]
 
             - *checkout
@@ -236,7 +238,7 @@ jobs:
               if: ${{ fromJSON(needs.version.outputs.packages).cmake }}
               run: nx run-many --targets=configure --configuration=xcode
 
-            # --- [PACK]
+            # --- [ARTIFACT_RECOVERY]
 
             - id: retained
               name: Find retained packages
@@ -257,6 +259,9 @@ jobs:
             - name: Unpack retained packages
               if: ${{ steps.retained.outputs.status == 'found' }}
               run: tar -xf "${RUNNER_TEMP}/${RETAINED_ARCHIVE}"
+
+            # --- [SIGNING]
+
             - id: development
               name: Import Apple Development certificate
               if: &needs-signing >-
@@ -274,6 +279,9 @@ jobs:
                   keychain-password: ${{ steps.development.outputs.keychain-password }}
                   p12-file-base64: ${{ secrets.DEVELOPER_ID_P12 }}
                   p12-password: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+
+            # --- [RETAINED_BUILDS]
+
             - name: Build retained packages
               if: &build-retained ${{ env.RETAINED_PACK != '' && steps.retained.outputs.status != 'found' }}
               env:
@@ -284,11 +292,16 @@ jobs:
             - name: Archive retained packages
               if: *build-retained
               env:
-                  PACK_OUTPUTS: ${{ join(fromJSON(needs.version.outputs.packages).retained.outputs, ' ') }}
+                  PACK_OUTPUTS: ${{ toJSON(fromJSON(needs.version.outputs.packages).retained.outputs) }}
               run: |-
-                  shopt -s globstar dotglob failglob
-                  # shellcheck disable=SC2086 # each output pattern expands as its own glob
-                  tar -cf "${RUNNER_TEMP}/${RETAINED_ARCHIVE}" ${PACK_OUTPUTS}
+                  shopt -s dotglob globstar lastpipe
+                  jq --raw-output0 '.[]' <<< "${PACK_OUTPUTS}" | mapfile -d '' -t patterns
+                  paths=()
+                  for pattern in "${patterns[@]}"; do
+                      compgen -V matches -G "${pattern}"
+                      paths+=("${matches[@]}")
+                  done
+                  tar -cf "${RUNNER_TEMP}/${RETAINED_ARCHIVE}" -- "${paths[@]}"
             - name: Upload retained packages
               if: *build-retained
               uses: actions/upload-artifact@v7.0.2
@@ -325,7 +338,6 @@ jobs:
               if: ${{ fromJSON(needs.version.outputs.packages).oidc.crates }}
               timeout-minutes: *net-timeout
               uses: rust-lang/crates-io-auth-action@v1.0.6
-            # Registries refuse a version published twice, so a missing credential stops publishing before any package goes out
             - name: Check registry credentials
               if: ${{ env.PUBLISH != '' || env.RETAINED_PUBLISH != '' }}
               env: &registry
@@ -387,12 +399,13 @@ jobs:
             NIX_REMOTE: daemon
             UnrealBuildTool_UnrealBuildAccelerator__AllowDetour: 'false'
         steps:
+
             # --- [SETUP]
 
             - *checkout
             - name: Set up Nix
               timeout-minutes: *net-timeout
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@13128bbbf705d4b9aa15f2291ede2055bb5ed752 # main
+              uses: *nix-env
               env:
                   NIX_JOB_TEMP: ${{ format(fromJSON(vars.UNREAL_RUNNER).temp, runner.name) }}
               with:
@@ -428,14 +441,15 @@ jobs:
         timeout-minutes: 10
         environment: *release
         permissions:
+            attestations: write # Asset attestations
             contents: write # Draft releases published
             id-token: write # Sigstore signing identity
-            attestations: write # Asset attestations
         env:
             GH_REPO: ${{ github.repository }}
             GH_TOKEN: ${{ github.token }}
             RELEASES: ${{ needs.version.outputs.releases }}
         steps:
+
             # --- [SETUP]
 
             - name: Check out .github

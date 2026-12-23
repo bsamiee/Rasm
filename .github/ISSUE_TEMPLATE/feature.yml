@@ -1,4 +1,4 @@
-# --- [FORM] -----------------------------------------------------------------------------
+# --- [TEMPLATE] -------------------------------------------------------------------------
 
 name: Feature
 description: Propose behavior a project lacks
@@ -10,17 +10,19 @@ body:
     - type: input
       attributes:
           label: Project
-          description: Project name as `nx show projects` prints it
+          description: Enter a name from `nx show projects`
           placeholder: Darkroom
       validations:
           required: true
+
     - type: textarea
       attributes:
           label: Problem
-          description: Task the project cannot do and any current workaround
+          description: Describe the task you cannot complete and any workaround
       validations:
           required: true
+
     - type: textarea
       attributes:
           label: Proposal
-          description: Behavior solving the problem and host APIs or packages to use
+          description: Describe the desired behavior and any host APIs or packages to use
