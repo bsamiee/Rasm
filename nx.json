@@ -78,7 +78,6 @@
     "targetDefaults": {
         "@rasm/nx-blender:pack": { "options": { "hostDistributions": "constraints" } },
         "@nx/js:release-publish": { "executor": "@rasm/nx:release-publish", "dependsOn": ["..."] },
-        "test": [{ "filter": { "plugin": "@rasm/nx-python", "projects": ["rasm-blender-host"] }, "cache": false, "parallelism": false }],
         "upgrade": [{ "filter": { "projects": ["rasm"] }, "dependsOn": ["...", { "projects": "*", "target": "upgrade", "params": "forward" }] }]
     },
     "sync": {

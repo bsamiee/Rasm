@@ -531,7 +531,7 @@ const plugin = Plugin({
                             const testTarget = planned.test.pipe(
                                 Option.map((t) => {
                                     const flags = [...(t.includes('hypothesis') ? ['--hypothesis-seed'] : []), ...(t.includes('pytest-randomly') ? ['--randomly-seed'] : [])];
-                                    return { verb: 'test', ...(flags.length > 0 && { sampling: { flags } }), target: t.row.target };
+                                    return { verb: hosts.has(member.id) ? 'test-host' : 'test', ...(flags.length > 0 && { sampling: { flags } }), target: { ...t.row.target, ...(hosts.has(member.id) && { cache: false, parallelism: false }) } };
                                 }),
                                 Option.getOrUndefined,
                             );

@@ -171,9 +171,9 @@ test('refuses member tests and the root check once a sibling manifest leaves the
 });
 
 test.for([
-    { manifests: 'configured', options: { hostedManifests: ['host_manifest.toml'] }, tested: { library: true, hosted: false, 'host-harness': true, 'host-suite': false } },
-    { manifests: 'unconfigured', options: {}, tested: { library: true, hosted: true, 'host-harness': true, 'host-suite': true } },
-])('withholds pytest from members holding a host manifest at their root and from suites depending on one, with hostedManifests $manifests', async ({ options, tested }, { workspace, lock, root, member }) => {
+    { manifests: 'configured', options: { hostedManifests: ['host_manifest.toml'] }, tested: { library: ['test'], hosted: [], 'host-harness': ['test-host'], 'host-suite': [] } },
+    { manifests: 'unconfigured', options: {}, tested: { library: ['test'], hosted: ['test'], 'host-harness': ['test'], 'host-suite': ['test'] } },
+])('withholds pytest from members holding a host manifest at their root and from suites depending on one, and runs that of their harness as a host suite, with hostedManifests $manifests', async ({ options, tested }, { workspace, lock, root, member }) => {
     lock({
         ...root({ dev: ['mypy'], test: ['pytest>=9'] }, { sources: ['host-harness'] }),
         ...member('proj/library', {}, ONE),
@@ -190,7 +190,7 @@ test.for([
 
     const graph = await workspace.graph(python, options);
 
-    expect(Record.map(tested, (_, name) => 'test' in (graph.nodes[name]?.data.targets ?? {}))).toStrictEqual(tested);
+    expect(Record.map(tested, (_, name) => ['test', 'test-host'].filter((target) => target in (graph.nodes[name]?.data.targets ?? {})))).toStrictEqual(tested);
     expect(graph.nodes['hosted']?.data.targets).toHaveProperty('check');
 });
 
