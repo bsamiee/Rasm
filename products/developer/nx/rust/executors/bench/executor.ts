@@ -143,7 +143,7 @@ const bench = Object.assign(
                     const measure = Effect.fnUntraced(function* ({ root: tree, environment }: (typeof sides)['head'], label: string) {
                         const at = resolve(tree, cwd);
                         const home = join(folder, label);
-                        const runner = join(held.env.CARGO_BUILD_BUILD_DIR, 'gungraun');
+                        const runner = join(build_directory, 'gungraun');
                         const { stdout: locked } = yield* run(['cargo', 'pkgid', '--locked', 'gungraun-runner'], { cwd: at });
                         yield* run(['cargo', 'install', '--locked', '--root', runner, locked.trim().replace(/^[^#]*#/v, '')], { cwd: at, stderr: 'inherit' });
                         const ids = yield* run(['cargo', 'bench', '--locked', '--package', pkg, '--bench', 'timing', '--', '--list'], { cwd: at, stderr: 'inherit', env: environment }).pipe(
