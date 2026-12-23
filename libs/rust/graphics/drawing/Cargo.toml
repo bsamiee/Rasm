@@ -1,3 +1,5 @@
+cargo-features = ["public-dependency"]
+
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 [package]
@@ -8,9 +10,6 @@ license.workspace    = true
 repository.workspace = true
 publish              = false
 description          = "Vector drawing model: colors, pens, linetypes, hatches, regions, text, glyph runs, elements, pages in a stated unit, and projected views of solids and surfaces"
-
-[package.metadata.cargo-shear]
-ignored = ["typenum"] # uom quantities expose type-level dimension exponents in the public API
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -45,7 +44,6 @@ color                      = { workspace = true, public = true }
 linebender_resource_handle = { workspace = true, public = true }
 parlance                   = { workspace = true, public = true }
 uom                        = { workspace = true, public = true }
-typenum                    = { workspace = true, public = true }
 kurbo                      = { workspace = true, public = true }
 smallvec                   = { workspace = true, public = true }
 linesweeper                = { workspace = true, public = true }
