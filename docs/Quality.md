@@ -223,6 +223,7 @@ Clangd reads its own configuration. The editor uses `.config/clangd.schema.json`
 - CI runs no check, as both runners give the same result locally
 
 `hk` steps share one form:
+- Import `hk:/Config.pkl` and `hk:/Builtins.pkl`, which the installed `hk` serves. Evaluation by `pkl` takes `--external-module-reader hk='hk read'`
 - `cache_inputs` replaces the selected files in an `hk` cache key. Keep file batches distinct when their inputs differ
 - Use `hk check --all` to include unchanged files after configuration changes
 - `hk` hashes CMake definitions. Keep gersemi's cache off because a definition can change at the same path

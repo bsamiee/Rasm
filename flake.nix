@@ -562,7 +562,6 @@
             # --- [PACKAGES]
 
             packages = {
-              inherit (pkgs.local) hk;
               nuget-local = pkgs.symlinkJoin {
                 name = "nuget-local";
                 paths = [
