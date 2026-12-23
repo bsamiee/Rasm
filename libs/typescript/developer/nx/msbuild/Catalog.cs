@@ -25,7 +25,13 @@ namespace MsbuildAnalyzer;
 
 internal sealed record Consumer(NuGetFramework Framework, HashMap<EqStringOrdinalIgnoreCase, string, ProjectElement> Pinned, HashMap<EqStringOrdinalIgnoreCase, string, NuGetVersion> Supplied);
 
-internal sealed record Pin(ProjectElement Element, string Written, VersionRange Range, Seq<string> Ids, Seq<Consumer> Consumers) {
+internal sealed record Pin(ProjectElement Element, string Written, VersionRange Range, Seq<(string Id, Seq<Consumer> Consumers)> Packages) {
+    public Seq<string> Ids => Packages.Map(static package => package.Id);
+
+    public bool Admits(NuGetVersion version)
+        => Range.Satisfies(version)
+            && !(version.IsPrerelease && Range is { IsMaxInclusive: false, MaxVersion: { IsPrerelease: false } bound } && version.Version == bound.Version);
+
     public string Spelled(NuGetVersion version) => new VersionRange(version, Range.IsMinInclusive, Range.MaxVersion, Range.IsMaxInclusive).ToShortString();
 }
 
@@ -42,6 +48,9 @@ internal static partial class Catalog {
 
     [GeneratedRegex("^(?![0-9]+$)g?[0-9a-f]{7,40}$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex Commit { get; }
+
+    [GeneratedRegex("""\$\((?<name>\w+)""", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex Reference { get; }
 
     [GeneratedRegex("""(?<=^|[\r\n])(?<row>[ \t]*<(?:PackageVersion|GlobalPackageReference)\s[^\r\n]*?>)[ \t]*(?=<!--)""", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex Commented { get; }
@@ -105,18 +114,26 @@ internal static partial class Catalog {
             let transitive = string.Equals(evaluated.GetPropertyValue("CentralPackageTransitivePinningEnabled"), bool.TrueString, StringComparison.OrdinalIgnoreCase)
             let direct = evaluated.GetItems("PackageReference").Select(static item => item.EvaluatedInclude).ToFrozenSet(StringComparer.OrdinalIgnoreCase)
             let rows = s_pinning.Bind(type => toSeq(evaluated.GetItems(type))).Choose(item => Optional(item.GetMetadata("Version")).Map(version =>
-                version.UnevaluatedValue is ['$', '(', .. var name, ')'] && evaluated.GetProperty(name) is { Xml: { } property }
-                    ? (Id: item.EvaluatedInclude, Element: (ProjectElement)property, Written: property.Value)
+                version.UnevaluatedValue is ['$', '(', .. var name, ')'] && evaluated.GetProperty(name) is { Xml: { } property } && Source(evaluated, property) is var source
+                    ? (Id: item.EvaluatedInclude, Element: (ProjectElement)source, Written: source.Value)
                     : (Id: item.EvaluatedInclude, Element: version.Xml, Written: version.Xml.Value))).Strict()
             let consumer = new Consumer(framework, rows.Filter(row => transitive || direct.Contains(row.Id)).Fold(HashMap<EqStringOrdinalIgnoreCase, string, ProjectElement>(), static (pinned, row) => pinned.AddOrUpdate(row.Id, row.Element)), string.Equals(evaluated.GetPropertyValue("IsRoslynComponent"), bool.TrueString, StringComparison.OrdinalIgnoreCase) ? Compiler(evaluated.GetPropertyValue("RoslynTargetsPath")) : [])
             from row in rows
             select (row.Element, row.Written, row.Id, Some(consumer).Filter(_ => consumed.Contains(row.Id)));
         return toSeq(read.AsEnumerable().GroupBy(static held => held.Element))
             .Choose(static group => VersionRange.TryParse(group.First().Written, out VersionRange? range)
-                ? Some(new Pin(group.Key, group.First().Written, range, toSeq(group.Select(static held => held.Id).Distinct(StringComparer.OrdinalIgnoreCase)).Strict(), toSeq(group).Map(static held => held.Consumer).Somes().Distinct().Strict()))
+                ? Some(new Pin(group.Key, group.First().Written, range, toSeq(group.GroupBy(static held => held.Id, StringComparer.OrdinalIgnoreCase)
+                    .Select(static package => (package.Key, toSeq(package).Map(static held => held.Consumer).Somes().Distinct().Strict()))).Strict()))
                 : None)
             .Strict();
     }
+
+    private static ProjectPropertyElement Source(Project project, ProjectPropertyElement property)
+        => toSeq(Reference.Matches(property.Value).Select(reference => project.GetProperty(reference.Groups["name"].Value)))
+            .Choose(static referenced => Optional(referenced?.Xml))
+            .Find(source => VersionRange.TryParse(source.Value, out VersionRange? range)
+                && NuGetVersion.TryParse(project.GetPropertyValue(property.Name), out NuGetVersion? stated) && range.MinVersion == stated)
+            .IfNone(property);
 
     private static HashMap<EqStringOrdinalIgnoreCase, string, NuGetVersion> Compiler(string roslyn) {
         using DependencyContextJsonReader reader = new();
@@ -167,13 +184,13 @@ internal static partial class Catalog {
 
     private static Seq<NuGetVersion> Ranked(Pin pin, HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released) {
         bool Usable(NuGetVersion current, NuGetVersion version)
-            => (from id in pin.Ids
-                let prior = Release(released, id, current).Bind(static found => Optional(found.Published))
-                select Release(released, id, version).Exists(found =>
-                    Admitted(found, prior) && pin.Consumers.ForAll(consumer => Dependencies(found, consumer.Framework).IsSome && consumer.Supplied.Find(id).ForAll(supplied => (version.Major, version.Minor).CompareTo((supplied.Major, supplied.Minor)) <= 0))))
+            => (from package in pin.Packages
+                let prior = Release(released, package.Id, current).Bind(static found => Optional(found.Published))
+                select Release(released, package.Id, version).Exists(found =>
+                    Admitted(found, prior) && package.Consumers.ForAll(consumer => Dependencies(found, consumer.Framework).IsSome && consumer.Supplied.Find(package.Id).ForAll(supplied => (version.Major, version.Minor).CompareTo((supplied.Major, supplied.Minor)) <= 0))))
             .ForAll(identity);
         return Optional(pin.Range.MinVersion).ToSeq().Bind(current => toSeq(pin.Ids.Bind(id => released.Find(id).ToSeq()).Bind(static versions => versions.Keys.ToSeq()).Distinct().OrderDescending())
-            .Filter(version => version > current && pin.Range.Satisfies(version) && Usable(current, version))
+            .Filter(version => version > current && pin.Admits(version) && Usable(current, version))
             .Add(current));
     }
 
@@ -185,9 +202,9 @@ internal static partial class Catalog {
             pending => pending.Head.Map(plan => (plan, plan.Remaining.Head.ToSeq().Bind(pin =>
                 from version in plan.Choices[pin.Element]
                 let held = plan.Choices.SetItem(pin.Element, Seq(version))
-                let required = (from consumer in pin.Consumers
-                                from id in pin.Ids
-                                from found in Release(released, id, version).ToSeq()
+                let required = (from package in pin.Packages
+                                from found in Release(released, package.Id, version).ToSeq()
+                                from consumer in package.Consumers
                                 from dependencies in Dependencies(found, consumer.Framework).ToSeq()
                                 from dependency in dependencies
                                 from target in consumer.Pinned.Find(dependency.Id).ToSeq()
