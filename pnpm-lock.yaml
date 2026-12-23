@@ -1011,7 +1011,7 @@ patchedDependencies:
   '@effect/platform-node-shared@4.2.1': 130d0f3ab22280a9f20109e97961101fcc2ac5e06ef8749cc150a30125c11c91
   '@google/model-viewer@4.4.0': 2331fb541ffa0d5bf09f803aa0d20e7831e68612fd63879bf7c07eb3b48e46ae
   '@libpdf/core@0.5.4': e95a65c57e13050d91b92427b9aa046d71673b5b5504584ca18799b59b3e371c
-  '@projectwallace/stylelint-plugin@1.1.1': 907f43fa302b3f8d450ecc3433ecae7c30302cf698ed7aea19d6326486a53a44
+  '@projectwallace/stylelint-plugin@1.1.1': 7ab6bf084479a6b0beceff76b4a0ab3a8c9b0c01af3aa8b4baf6c54a6d6d9d26
   '@types/node@26.6.12': e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854
   '@types/opentype.js@1.3.10': 0783f4d2d32c8aad9b2613867e8406c5258f11b82568021209091ced0f78fb2b
   '@vitest/browser@5.2.0-beta.3': 8a7d2a3c4e8962d245e6d35e35083062ac8cdfdfd96e043ee1fbe552e1760c71
@@ -1076,7 +1076,7 @@ importers:
         version: 1.67.0-alpha-2026-12-22
       '@projectwallace/stylelint-plugin':
         specifier: 'catalog:'
-        version: 1.1.1(patch_hash=907f43fa302b3f8d450ecc3433ecae7c30302cf698ed7aea19d6326486a53a44)(stylelint@18.2.0)
+        version: 1.1.1(patch_hash=7ab6bf084479a6b0beceff76b4a0ab3a8c9b0c01af3aa8b4baf6c54a6d6d9d26)(stylelint@18.2.0)
       '@rasm/bench':
         specifier: workspace:*
         version: link:tests/support/typescript/bench
@@ -19138,7 +19138,7 @@ snapshots:
 
   '@projectwallace/css-parser@0.20.0': {}
 
-  '@projectwallace/stylelint-plugin@1.1.1(patch_hash=907f43fa302b3f8d450ecc3433ecae7c30302cf698ed7aea19d6326486a53a44)(stylelint@18.2.0)':
+  '@projectwallace/stylelint-plugin@1.1.1(patch_hash=7ab6bf084479a6b0beceff76b4a0ab3a8c9b0c01af3aa8b4baf6c54a6d6d9d26)(stylelint@18.2.0)':
     dependencies:
       '@projectwallace/css-analyzer': 10.1.0
       '@projectwallace/css-layer-tree': 2.2.0
