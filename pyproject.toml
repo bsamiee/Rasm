@@ -2,32 +2,33 @@
 
 [project]
 name            = "rasm"
-version         = "0.1.0"
 requires-python = ">=3.15"
+version         = "0.1.0"
 
 # --- [DEPENDENCY_GROUPS] ----------------------------------------------------------------
 
-[dependency-groups]
 # --- [TOOLING]
 
-dev     = [
-    { include-group = "imaging" },                            # Types for the Rhino rendered-frame probe
+[dependency-groups]
+bench = [{ include-group = "test" }, "rasm-testing[bench]"]
+dev   = [
+    { include-group = "imaging" },                          # Types for the Rhino rendered-frame probe
 
     # --- [CHECKERS]
 
-    "mypy",                                                   # Type checker owning `exhaustive-match`, the `disallow_any_*` flags, `no-any-return`, unreachable code, and unused `type: ignore` comments
-    "pydantic",                                               # mypy plugin typing each pydantic model, whose replace signature holds explicit `Any` without it
-    "refurb",                                                 # FURB checks Ruff lacks, over a mypy build
-    "refurb-taraz",                                           # Typed functional and expression-oriented Python checks
-    "ty",                                                     # Type checker of every project
-    "vulture",                                                # Private functions, classes, methods, and attributes nothing reads
+    "mypy",                                                 # Type checker owning `exhaustive-match`, the `disallow_any_*` flags, `no-any-return`, unreachable code, and unused `type: ignore` comments
+    "pydantic",                                             # mypy plugin typing each pydantic model, whose replace signature holds explicit `Any` without it
+    "refurb",                                               # FURB checks Ruff lacks, over a mypy build
+    "refurb-taraz",                                         # Typed functional and expression-oriented Python checks
+    "ty",                                                   # Type checker of every project
+    "vulture",                                              # Private functions, classes, methods, and attributes nothing reads
 
     # --- [DEBUGGING]
 
-    "debugpy",                                                # `import debugpy` in the Blender debugging skill template, which root ty checks
-    "pyobjc-core; sys_platform == 'darwin'",                  # Objective-C autorelease pool in the Blender capture template
-    "pyobjc-framework-Cocoa; sys_platform == 'darwin'",       # Foundation file URLs in the Blender capture template
-    "pyobjc-framework-Metal; sys_platform == 'darwin'",       # Native GPU trace capture in the Blender capture template
+    "debugpy",                                              # `import debugpy` in the Blender debugging skill template, which root ty checks
+    "pyobjc-core; sys_platform == 'darwin'",                # Objective-C autorelease pool in the Blender capture template
+    "pyobjc-framework-Cocoa; sys_platform == 'darwin'",     # Foundation file URLs in the Blender capture template
+    "pyobjc-framework-Metal; sys_platform == 'darwin'",     # Native GPU trace capture in the Blender capture template
 
     # --- [STUBS]
 
@@ -38,71 +39,35 @@ dev     = [
     "types-psutil",
     "types-shapely",
 ]
-test    = ["rasm-testing"]
-bench   = [{ include-group = "test" }, "rasm-testing[bench]"]
-imaging = [
-    "numpy",                                                  # Pixel arrays
-    "openexr",                                                # Named-channel, multipart, and tiled EXR read and write
-    "imaging-stubs",                                          # Native OpenEXR signatures for the standalone interpreter
-    "pillow",                                                 # Image IO and WebP decoding
-]
+test  = ["rasm-testing"]
 
-# --- [RUNTIME]
+# --- [BUILDING_PERFORMANCE]
 
-core          = [
-    "beartype",                                         # Runtime type checks over annotations
-    "msgspec",                                          # Typed records and codecs
-    "pydantic-settings",                                # Settings models read from environment and files
-    "pyobjc-framework-Cocoa; sys_platform == 'darwin'", # AppKit, Foundation, and CoreFoundation for apps and main run loop
-    "xxhash",                                           # Content identity hashes matching C# System.IO.Hashing
+energy-simulation     = [
+    "dragonfly-core",                               # Dragonfly district and urban model object graph
+    "dragonfly-energy",                             # Dragonfly energy model aggregation and translation
+    "honeybee-core",                                # HBJSON base object model and validation companion
+    "honeybee-energy",                              # Honeybee energy model construction and simulation exchange
+    "honeybee-energy-standards",                    # ASHRAE 90.1 and DOE prototype standards by identifier
+    "honeybee-openstudio; sys_platform != 'win32'", # Honeybee to OpenStudio and EnergyPlus translation, exact openstudio pin publishes no win_amd64 cp315 wheel or sdist
+    "honeybee-standards",                           # Baseline construction, program, and schedule sets for Honeybee
+    "ladybug-comfort",                              # Comfort-model calculations
+    "ladybug-core",                                 # Ladybug weather, units, analysis-period, and location primitives
+    "ladybug-geometry",                             # Ladybug planar and solid geometry primitives
+    "lbt-recipes",                                  # Ladybug Tools recipe wrappers and simulation workflows
+    "pollination-handlers",                         # Pollination job handler and recipe execution adapters
+    "pvlib",                                        # Solar position and irradiance calculations
+    "queenbee",                                     # Recipe and workflow schema contract models
 ]
-execution     = [
-    "apscheduler",                                      # Cron, interval, and date triggers
-    "cloudpickle",                                      # Kernel and closure transfer to processes and subinterpreters
-    "loky",                                             # Reusable process pool with worker restart
-    "pebble",                                           # Worker kill at a terminal deadline and per-worker task recycling
-    "wasmtime",                                         # In-process WASM guest sandbox for workers
-    "watchfiles",                                       # File-change watching over Rust notify backend
-]
-observability = [
-    "opentelemetry-api",                                # Trace, metric, and context API
-    "opentelemetry-exporter-otlp-proto-grpc",           # OTLP gRPC exporter beside proto-http default
-    "opentelemetry-exporter-otlp-proto-http",           # OTLP HTTP exporter, default transport
-    "opentelemetry-instrumentation-asgi",               # ASGI server spans and W3C context extraction per Connect request
-    "opentelemetry-instrumentation-asyncio",            # Trace context across coroutines, `to_thread` calls, and futures
-    "opentelemetry-instrumentation-botocore",           # botocore request spans for S3 calls through boto3
-    "opentelemetry-instrumentation-confluent-kafka",    # confluent-kafka producer and consumer spans with trace context in message headers
-    "opentelemetry-instrumentation-dbapi",              # PEP 249 spans for uninstrumented drivers (duckdb, ADBC DBAPI)
-    "opentelemetry-instrumentation-httpx",              # `HTTPX2ClientInstrumentor` client spans with W3C trace context
-    "opentelemetry-instrumentation-jinja2",             # Jinja template-render spans
-    "opentelemetry-instrumentation-psycopg",            # psycopg 3 DBAPI spans
-    "opentelemetry-instrumentation-redis",              # redis-py command spans against Valkey
-    "opentelemetry-instrumentation-sqlite3",            # sqlite3 DBAPI spans
-    "opentelemetry-instrumentation-system-metrics",     # Host and process gauges over psutil
-    "opentelemetry-instrumentation-threading",          # Cross-thread trace-context propagation
-    "opentelemetry-instrumentation-urllib3",            # urllib3 request spans under clickhouse-connect queries
-    "opentelemetry-processor-baggage",                  # Baggage entries copied to span attributes for tenant dimension
-    "opentelemetry-resource-detector-containerid",      # container.id resource detector
-    "opentelemetry-sdk",                                # Tracer provider, span processors, and in-memory span exporter
-    "opentelemetry-semantic-conventions",               # Schema URL for telemetry
-    "pyroscope-io",                                     # Profiling agent feeding pyroscope-otel span-link exporter
-    "pyroscope-otel",                                   # Continuous-profiling span links beside OTLP exporters
-]
-parsing       = [
-    "jinja2",                                           # Report templating for visual and document outputs
-    "lark",                                             # Parser generator for CESQL filter, IDS, and selector grammars
-    "lxml",                                             # XML processing
-    "types-lxml",                                       # Type stubs of lxml
-    "ruamel-yaml",                                      # Round-trip YAML with comments and layout kept
-]
-security      = [
-    "azure-identity",                                   # DefaultAzureCredential chain for Azure Key Vault secrets
-    "azure-keyvault-secrets",                           # Azure Key Vault secret store
-    "cryptography",                                     # AES-GCM envelopes and key wrap for per-subject crypto-shredding
-    "google-cloud-secret-manager",                      # Google Cloud Secret Manager secret store
-    "google-crc32c",                                    # CRC32C integrity check for Google Cloud secret payloads
-    "hvac",                                             # HashiCorp Vault secret store
-    "keyring",                                          # OS keychain credential store
+life-cycle-assessment = [
+    "bw-processing",                                # Brightway matrix data preparation
+    "bw2analyzer",                                  # Brightway contribution and comparison analysis after calculation
+    "bw2calc",                                      # Brightway LCA calculation engine
+    "bw2data",                                      # Brightway project, database, and storage layer
+    "bw2io",                                        # Brightway import, export, and database ingestion
+    "epdx<1",                                       # EPD interchange, releases from 1.0 publish a linux x86_64 wheel alone beside a maturin sdist, and the cap holds the abi3 wheels of every environment until a newer release publishes macOS and Windows wheels
+    "olca-ipc",                                     # openLCA IPC client for foreground and background LCA interchange
+    "openepd",                                      # OpenEPD declarations and PCR material-impact data
 ]
 
 # --- [DATA]
@@ -182,6 +147,157 @@ data-storage  = [
     "sqlite-vec",                                           # Loadable SQLite extension for `vec0` vector tables in standard `sqlite3`
 ]
 
+# --- [PUBLISHING]
+
+diagrams       = [
+    "drawpyo",                     # draw.io export
+    "drawsvg",                     # Hierarchical named-layer SVG authoring
+    "ezdxf",                       # DXF read, write, and render
+    "fast-sugiyama",               # Sugiyama layered placement
+    "grandalf",                    # Sugiyama and routed diagram layout until fast-sugiyama covers both
+    "igraph",                      # Leiden, Louvain, and Infomap community detection
+    "kiwisolver",                  # Cassowary constraint layout
+    "latex2mathml",                # LaTeX-to-MathML front end for ziamath
+    "networkx",                    # Graph structures and algorithms
+    "pyelk",                       # ELK layered and orthogonal diagram layout with ports and nesting
+    "resvg-py",                    # In-process SVG-to-PNG rasterization over resvg
+    "rustworkx",                   # Graph algorithms
+    "schemdraw",                   # SVG schematic diagrams
+    "svgelements",                 # SVG geometry, transform, and parse helpers
+    "ziafont",                     # Text to SVG glyph paths
+    "ziamath",                     # Math-to-SVG rendering
+]
+documents      = [
+    "docxtpl",                     # Template-driven docx authoring
+    "jupytext",                    # Notebook round-trip text source
+    "msoffcrypto-tool",            # ECMA-376 Office decrypt and encrypt
+    "nbclient",                    # Headless notebook execution client
+    "nbconvert",                   # Executed-notebook export to HTML and Markdown
+    "ocrmypdf",                    # OCR to PDF/A with sidecar text
+    "odfpy",                       # OpenDocument text, spreadsheet, and presentation writes
+    "openpyxl",                    # xlsx read and write with styles
+    "papermill",                   # Parameterized notebook runs
+    "pdf-oxide",                   # Rust PDF extract, render, create, and forms (abi3)
+    "pdfimpose",                   # Press signatures, creep, cuts, and folds
+    "pdfplumber",                  # Ruled-table extraction over pdfminer.six
+    "pikepdf",                     # PDF structure edits over qpdf
+    "pyhanko",                     # PDF digital signing and PAdES
+    "pymupdf",                     # PDF render, text extraction, and edits over MuPDF
+    "pypdf",                       # Pure-Python PDF read, merge, and split
+    "pypdfium2",                   # PDF rasterization over PDFium
+    "python-calamine",             # xlsx, xlsb, xls, and ods reader
+    "python-docx",                 # docx read and write
+    "python-pptx",                 # pptx read and write
+    "reportlab",                   # Programmatic PDF drawing and layout
+    "types-openpyxl",              # Type stubs of openpyxl
+    "types-reportlab",             # Type stubs of reportlab
+    "typst",                       # Typst PDF typesetting
+    "weasyprint",                  # HTML and CSS to PDF
+    "xlsxwriter",                  # Streaming write-only xlsx
+]
+identification = [
+    "c2pa-python",                 # Cross-format C2PA content credentials
+    "puremagic",                   # Pure-Python format sniffer, default detection beside libmagic
+    "pyexiftool",                  # Descriptive metadata read and write over exiftool binary
+    "python-barcode",              # Linear barcode generation beside Segno
+    "python-magic",                # libmagic fallback for signatures puremagic lacks
+    "segno",                       # QR and Micro-QR vector codes
+    "zxing-cpp",                   # 2D matrix code encode and decode
+]
+imaging        = [
+    "imaging-stubs",               # Native OpenEXR signatures for the standalone interpreter
+    "numpy",                       # Pixel arrays
+    "openexr",                     # Named-channel, multipart, and tiled EXR read and write
+    "pillow",                      # Image IO and WebP decoding
+]
+media          = [
+    { include-group = "imaging" },
+
+    "av",                          # PyAV video and audio mux and encode
+    "colour-cxf",                  # CxF3 spot and spectral color exchange
+    "pillow-heif",                 # HEVC HEIF read and write
+    "psd-tools",                   # PSD read and pixel authoring
+    "pysubs2",                     # Subtitle parse, convert, retime, and restyle
+    "pyvips[binary]",              # Fused decode, downscale, ICC, and smartcrop over libvips
+    "rawpy",                       # Camera RAW decode over LibRaw
+    "simpleidml",                  # IDML package mutation and composition
+]
+typography     = [
+    "blackrenderer",               # COLRv1 color-glyph SVG rasterization
+    "fontbakery",                  # Font QA profiles over built binaries
+    "opentype-feature-freezer",    # Freeze OpenType features into default glyph set
+    "PyICU",                       # ICU line breaking, bidi, and collation
+    "pyphen",                      # Language-aware hyphenation dictionaries
+    "python-bidi",                 # UAX 9 bidi reorder pass before HarfBuzz shaping
+    "types-pyphen",                # Type stubs of pyphen
+    "uniseg",                      # Unicode line, word, and grapheme segmentation
+    "vharfbuzz",                   # HarfBuzz shaping QA and buffer-diff
+]
+visualization  = [
+    "altair",                      # Declarative Vega-Lite charts
+    "great-tables",                # Display tables for documents
+    "vegafusion",                  # Server-side Vega transform and pre-transform export
+    "vl-convert-python",           # Vega and Vega-Lite rendering to SVG, PNG, and PDF
+]
+
+# --- [RUNTIME]
+
+core          = [
+    "beartype",                                         # Runtime type checks over annotations
+    "msgspec",                                          # Typed records and codecs
+    "pydantic-settings",                                # Settings models read from environment and files
+    "pyobjc-framework-Cocoa; sys_platform == 'darwin'", # AppKit, Foundation, and CoreFoundation for apps and main run loop
+    "xxhash",                                           # Content identity hashes matching C# System.IO.Hashing
+]
+execution     = [
+    "apscheduler",                                      # Cron, interval, and date triggers
+    "cloudpickle",                                      # Kernel and closure transfer to processes and subinterpreters
+    "loky",                                             # Reusable process pool with worker restart
+    "pebble",                                           # Worker kill at a terminal deadline and per-worker task recycling
+    "wasmtime",                                         # In-process WASM guest sandbox for workers
+    "watchfiles",                                       # File-change watching over Rust notify backend
+]
+observability = [
+    "opentelemetry-api",                                # Trace, metric, and context API
+    "opentelemetry-exporter-otlp-proto-grpc",           # OTLP gRPC exporter beside proto-http default
+    "opentelemetry-exporter-otlp-proto-http",           # OTLP HTTP exporter, default transport
+    "opentelemetry-instrumentation-asgi",               # ASGI server spans and W3C context extraction per Connect request
+    "opentelemetry-instrumentation-asyncio",            # Trace context across coroutines, `to_thread` calls, and futures
+    "opentelemetry-instrumentation-botocore",           # botocore request spans for S3 calls through boto3
+    "opentelemetry-instrumentation-confluent-kafka",    # confluent-kafka producer and consumer spans with trace context in message headers
+    "opentelemetry-instrumentation-dbapi",              # PEP 249 spans for uninstrumented drivers (duckdb, ADBC DBAPI)
+    "opentelemetry-instrumentation-httpx",              # `HTTPX2ClientInstrumentor` client spans with W3C trace context
+    "opentelemetry-instrumentation-jinja2",             # Jinja template-render spans
+    "opentelemetry-instrumentation-psycopg",            # psycopg 3 DBAPI spans
+    "opentelemetry-instrumentation-redis",              # redis-py command spans against Valkey
+    "opentelemetry-instrumentation-sqlite3",            # sqlite3 DBAPI spans
+    "opentelemetry-instrumentation-system-metrics",     # Host and process gauges over psutil
+    "opentelemetry-instrumentation-threading",          # Cross-thread trace-context propagation
+    "opentelemetry-instrumentation-urllib3",            # urllib3 request spans under clickhouse-connect queries
+    "opentelemetry-processor-baggage",                  # Baggage entries copied to span attributes for tenant dimension
+    "opentelemetry-resource-detector-containerid",      # container.id resource detector
+    "opentelemetry-sdk",                                # Tracer provider, span processors, and in-memory span exporter
+    "opentelemetry-semantic-conventions",               # Schema URL for telemetry
+    "pyroscope-io",                                     # Profiling agent feeding pyroscope-otel span-link exporter
+    "pyroscope-otel",                                   # Continuous-profiling span links beside OTLP exporters
+]
+parsing       = [
+    "jinja2",                                           # Report templating for visual and document outputs
+    "lark",                                             # Parser generator for CESQL filter, IDS, and selector grammars
+    "lxml",                                             # XML processing
+    "ruamel-yaml",                                      # Round-trip YAML with comments and layout kept
+    "types-lxml",                                       # Type stubs of lxml
+]
+security      = [
+    "azure-identity",                                   # DefaultAzureCredential chain for Azure Key Vault secrets
+    "azure-keyvault-secrets",                           # Azure Key Vault secret store
+    "cryptography",                                     # AES-GCM envelopes and key wrap for per-subject crypto-shredding
+    "google-cloud-secret-manager",                      # Google Cloud Secret Manager secret store
+    "google-crc32c",                                    # CRC32C integrity check for Google Cloud secret payloads
+    "hvac",                                             # HashiCorp Vault secret store
+    "keyring",                                          # OS keychain credential store
+]
+
 # --- [SCIENCE]
 
 mathematics = [
@@ -241,7 +357,6 @@ geospatial = [
     "geoarrow-rust-core",    # GeoArrow geometry array memory model under GeoRust compute kernels
     "geoarrow-rust-io<0.4",  # GeoArrow vector IO without GDAL, no release publishes an sdist, and the cap holds the abi3 wheels until a newer release publishes cp315 wheels
     "geopandas",             # Geospatial frames
-    "types-geopandas",       # Type stubs of geopandas
     "h3ronpy",               # Arrow-native H3 cell operations on polars frames
     "laspy",                 # LAS and LAZ point-cloud IO
     "laszip",                # Second LAZ backend for laspy.copc
@@ -258,135 +373,23 @@ geospatial = [
     "rioxarray",             # rasterio accessor for CF DataArray and COG raster writes
     "shapely",               # Geometry values psycopg adapts to and from PostGIS columns
     "stac-geoparquet",       # STAC item GeoParquet table interchange
+    "types-geopandas",       # Type stubs of geopandas
     "xvec",                  # Vector data cubes with geometry-indexed xarray dimensions
-]
-
-# --- [BUILDING_PERFORMANCE]
-
-energy-simulation     = [
-    "dragonfly-core",                               # Dragonfly district and urban model object graph
-    "dragonfly-energy",                             # Dragonfly energy model aggregation and translation
-    "honeybee-core",                                # HBJSON base object model and validation companion
-    "honeybee-energy",                              # Honeybee energy model construction and simulation exchange
-    "honeybee-energy-standards",                    # ASHRAE 90.1 and DOE prototype standards by identifier
-    "honeybee-openstudio; sys_platform != 'win32'", # Honeybee to OpenStudio and EnergyPlus translation, exact openstudio pin publishes no win_amd64 cp315 wheel or sdist
-    "honeybee-standards",                           # Baseline construction, program, and schedule sets for Honeybee
-    "ladybug-comfort",                              # Comfort-model calculations
-    "ladybug-core",                                 # Ladybug weather, units, analysis-period, and location primitives
-    "ladybug-geometry",                             # Ladybug planar and solid geometry primitives
-    "lbt-recipes",                                  # Ladybug Tools recipe wrappers and simulation workflows
-    "pollination-handlers",                         # Pollination job handler and recipe execution adapters
-    "pvlib",                                        # Solar position and irradiance calculations
-    "queenbee",                                     # Recipe and workflow schema contract models
-]
-life-cycle-assessment = [
-    "bw-processing",                                # Brightway matrix data preparation
-    "bw2analyzer",                                  # Brightway contribution and comparison analysis after calculation
-    "bw2calc",                                      # Brightway LCA calculation engine
-    "bw2data",                                      # Brightway project, database, and storage layer
-    "bw2io",                                        # Brightway import, export, and database ingestion
-    "epdx<1",                                       # EPD interchange, releases from 1.0 publish a linux x86_64 wheel alone beside a maturin sdist, and the cap holds the abi3 wheels of every environment until a newer release publishes macOS and Windows wheels
-    "olca-ipc",                                     # openLCA IPC client for foreground and background LCA interchange
-    "openepd",                                      # OpenEPD declarations and PCR material-impact data
-]
-
-# --- [PUBLISHING]
-
-diagrams       = [
-    "drawpyo",                     # draw.io export
-    "drawsvg",                     # Hierarchical named-layer SVG authoring
-    "ezdxf",                       # DXF read, write, and render
-    "fast-sugiyama",               # Sugiyama layered placement
-    "grandalf",                    # Sugiyama and routed diagram layout until fast-sugiyama covers both
-    "igraph",                      # Leiden, Louvain, and Infomap community detection
-    "kiwisolver",                  # Cassowary constraint layout
-    "latex2mathml",                # LaTeX-to-MathML front end for ziamath
-    "networkx",                    # Graph structures and algorithms
-    "pyelk",                       # ELK layered and orthogonal diagram layout with ports and nesting
-    "resvg-py",                    # In-process SVG-to-PNG rasterization over resvg
-    "rustworkx",                   # Graph algorithms
-    "schemdraw",                   # SVG schematic diagrams
-    "svgelements",                 # SVG geometry, transform, and parse helpers
-    "ziafont",                     # Text to SVG glyph paths
-    "ziamath",                     # Math-to-SVG rendering
-]
-documents      = [
-    "docxtpl",                     # Template-driven docx authoring
-    "jupytext",                    # Notebook round-trip text source
-    "msoffcrypto-tool",            # ECMA-376 Office decrypt and encrypt
-    "nbclient",                    # Headless notebook execution client
-    "nbconvert",                   # Executed-notebook export to HTML and Markdown
-    "ocrmypdf",                    # OCR to PDF/A with sidecar text
-    "odfpy",                       # OpenDocument text, spreadsheet, and presentation writes
-    "openpyxl",                    # xlsx read and write with styles
-    "types-openpyxl",              # Type stubs of openpyxl
-    "papermill",                   # Parameterized notebook runs
-    "pdf-oxide",                   # Rust PDF extract, render, create, and forms (abi3)
-    "pdfimpose",                   # Press signatures, creep, cuts, and folds
-    "pdfplumber",                  # Ruled-table extraction over pdfminer.six
-    "pikepdf",                     # PDF structure edits over qpdf
-    "pyhanko",                     # PDF digital signing and PAdES
-    "pymupdf",                     # PDF render, text extraction, and edits over MuPDF
-    "pypdf",                       # Pure-Python PDF read, merge, and split
-    "pypdfium2",                   # PDF rasterization over PDFium
-    "python-calamine",             # xlsx, xlsb, xls, and ods reader
-    "python-docx",                 # docx read and write
-    "python-pptx",                 # pptx read and write
-    "reportlab",                   # Programmatic PDF drawing and layout
-    "types-reportlab",             # Type stubs of reportlab
-    "typst",                       # Typst PDF typesetting
-    "weasyprint",                  # HTML and CSS to PDF
-    "xlsxwriter",                  # Streaming write-only xlsx
-]
-identification = [
-    "c2pa-python",                 # Cross-format C2PA content credentials
-    "puremagic",                   # Pure-Python format sniffer, default detection beside libmagic
-    "pyexiftool",                  # Descriptive metadata read and write over exiftool binary
-    "python-barcode",              # Linear barcode generation beside Segno
-    "python-magic",                # libmagic fallback for signatures puremagic lacks
-    "segno",                       # QR and Micro-QR vector codes
-    "zxing-cpp",                   # 2D matrix code encode and decode
-]
-media          = [
-    { include-group = "imaging" },
-
-    "av",                          # PyAV video and audio mux and encode
-    "colour-cxf",                  # CxF3 spot and spectral color exchange
-    "pillow-heif",                 # HEVC HEIF read and write
-    "psd-tools",                   # PSD read and pixel authoring
-    "pysubs2",                     # Subtitle parse, convert, retime, and restyle
-    "pyvips[binary]",              # Fused decode, downscale, ICC, and smartcrop over libvips
-    "rawpy",                       # Camera RAW decode over LibRaw
-    "simpleidml",                  # IDML package mutation and composition
-]
-typography     = [
-    "blackrenderer",               # COLRv1 color-glyph SVG rasterization
-    "fontbakery",                  # Font QA profiles over built binaries
-    "opentype-feature-freezer",    # Freeze OpenType features into default glyph set
-    "PyICU",                       # ICU line breaking, bidi, and collation
-    "pyphen",                      # Language-aware hyphenation dictionaries
-    "types-pyphen",                # Type stubs of pyphen
-    "python-bidi",                 # UAX 9 bidi reorder pass before HarfBuzz shaping
-    "uniseg",                      # Unicode line, word, and grapheme segmentation
-    "vharfbuzz",                   # HarfBuzz shaping QA and buffer-diff
-]
-visualization  = [
-    "altair",                      # Declarative Vega-Lite charts
-    "great-tables",                # Display tables for documents
-    "vegafusion",                  # Server-side Vega transform and pre-transform export
-    "vl-convert-python",           # Vega and Vega-Lite rendering to SVG, PNG, and PDF
 ]
 
 # --- [UV] -------------------------------------------------------------------------------
 
-[tool.uv]
 # --- [BEHAVIOR]
 
+[tool.uv]
 default-groups   = ["dev", "test"]
 preview-features = ["detect-module-conflicts", "extra-build-dependencies", "lock-without-metadata", "lockfile-format-check", "lockfile-normalization", "venv-safe-clear", "workspace-list", "workspace-metadata"]
 
 # --- [RESOLUTION]
 
+dependency-metadata   = [
+    { name = "honeybee-radiance-postprocess", requires-dist = ["cupy-cuda12x; platform_system != 'Darwin'", "honeybee-radiance", "numpy"] }, # Releases pin `numpy==2.1.0` and `cupy-cuda12x==13.6.0`, which hold every Ladybug Tools package at the last release before those pins
+]
 environments          = [
     "sys_platform == 'darwin' and platform_machine == 'arm64' and platform_python_implementation == 'CPython'",
     "sys_platform == 'linux' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython'",
@@ -397,22 +400,29 @@ required-environments = [
     "sys_platform == 'darwin' and platform_machine == 'arm64' and platform_python_implementation == 'CPython'",
     "sys_platform == 'linux' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython'",
     "sys_platform == 'win32' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython'",
-]                                                                                                               # Each needs a wheel or source distribution of every package its markers select, else `uv lock` fails
-
-# --- [METADATA]
-
-dependency-metadata = [
-    { name = "honeybee-radiance-postprocess", requires-dist = ["cupy-cuda12x; platform_system != 'Darwin'", "honeybee-radiance", "numpy"] },
-]                                                                                                                                            # Releases pin `numpy==2.1.0` and `cupy-cuda12x==13.6.0`, which hold every Ladybug Tools package at the last release before those pins
+]                                                                                                                                            # Each needs a wheel or source distribution of every package its markers select, else `uv lock` fails
 
 # --- [BUILDS]
 
 extra-build-dependencies = { pyroscope-io = ["cmake"] }                                                                                                                     # `pyroscope-io` build.rs runs cmake its sdist leaves undeclared
 extra-build-variables    = { pdal = { CXXFLAGS = "-D_LIBCPP_KEEP_TRANSITIVE_INCLUDES_LLVM23" }, pyroscope-io = { CXXFLAGS = "-D_LIBCPP_KEEP_TRANSITIVE_INCLUDES_LLVM23" } } # libc++ 23 drops headers these sdists name types from unincluded, and its switch keeping them reaches `<langinfo.h>`, whose `ERA` macro breaks `pyicu`
 
+# --- [WORKSPACE]
+
 [tool.uv.workspace]
-members = ["libs/python/*/*", "products/cli/*", "products/developer/refurb/*", "tests/benchmarks/python/libraries/*", "tests/libs/python/*/*", "tests/products/cli/*", "tests/products/developer/refurb/*", "tests/support/python/*"]
-exclude = ["**/__pycache__", "**/blender*", "tests/libs/python/stubs/*"]                                                                                                                                                              # Each Blender uv root member sits below a `blender*` folder, and `*` crosses `/` in uv exclusion globs
+exclude = ["**/__pycache__", "**/blender*", "tests/libs/python/stubs/*"] # Each Blender uv root member sits below a `blender*` folder, and `*` crosses `/` in uv exclusion globs
+members = [
+    "libs/python/*/*",
+    "products/cli/*",
+    "products/developer/refurb/*",
+    "tests/benchmarks/python/libraries/*",
+    "tests/libs/python/*/*",
+    "tests/products/cli/*",
+    "tests/products/developer/refurb/*",
+    "tests/support/python/*",
+]
+
+# --- [SOURCES]
 
 [tool.uv.sources]
 imaging-stubs   = { workspace = true }
@@ -426,9 +436,9 @@ refurb-taraz    = { workspace = true }
 
 # --- [MYPY] -----------------------------------------------------------------------------
 
-[tool.mypy]
 # --- [DISCOVERY]
 
+[tool.mypy]
 cache_dir              = "$MYPY_CONFIG_FILE_DIR/.cache/.build/mypy"
 exclude_gitignore      = true
 explicit_package_bases = true                                       # Each run names modules from its working folder, the member root
@@ -445,13 +455,59 @@ warn_unreachable         = true
 
 # --- [ERROR_CODES]
 
-disable_error_code = ["abstract", "arg-type", "assert-type", "assignment", "attr-defined", "await-not-async", "call-arg", "call-overload", "dict-item", "empty-body", "import-not-found", "index", "list-item", "metaclass", "name-defined", "name-match", "narrowed-type-not-subtype", "no-overload-impl", "no-redef", "no-untyped-def", "operator", "override", "redundant-cast", "return", "return-value", "str-format", "truthy-function", "type-arg", "typeddict-item", "typeddict-unknown-key", "union-attr", "untyped-decorator", "unused-coroutine", "used-before-def", "valid-type", "var-annotated"] # ty owns each defect these codes report, `metaclass` also refuses dynamic metaclasses, and ty `disjoint-type-is-narrowing` and `suspicious-type-is-narrowing` split `narrowed-type-not-subtype`; mypy raises `var-annotated` on comprehension variables of each lambda a generic call infers; Ruff `ANN` owns missing annotations, and `UP031` and `UP032` refuse the `%` and `format` calls `str-format` types
-enable_error_code  = ["exhaustive-match", "redundant-self", "truthy-bool", "unused-awaitable"]                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 # ty owns `deprecated`, `missing-override-decorator`, `truthiness-test-of-iterable`, and `unused-coroutine`, which reads coroutines alone, and Ruff PGH003 owns `ignore-without-code`
+disable_error_code = [
+    "abstract",
+    "arg-type",
+    "assert-type",
+    "assignment",
+    "attr-defined",
+    "await-not-async",
+    "call-arg",
+    "call-overload",
+    "dict-item",
+    "empty-body",
+    "import-not-found",
+    "index",
+    "list-item",
+    "metaclass",                                                                               # mypy also refuses dynamic metaclasses
+    "name-defined",
+    "name-match",
+    "narrowed-type-not-subtype",                                                               # ty owns `disjoint-type-is-narrowing` and `suspicious-type-is-narrowing`
+    "no-overload-impl",
+    "no-redef",
+    "no-untyped-def",                                                                          # Ruff ANN owns missing annotations
+    "operator",
+    "override",
+    "redundant-cast",
+    "return",
+    "return-value",
+    "str-format",                                                                              # Ruff UP031 and UP032 cover `%` and `format` calls
+    "truthy-function",
+    "type-arg",
+    "typeddict-item",
+    "typeddict-unknown-key",
+    "union-attr",
+    "untyped-decorator",
+    "unused-coroutine",
+    "used-before-def",
+    "valid-type",
+    "var-annotated",                                                                           # mypy reports comprehension variables in lambdas inferred by generic calls
+]                                                                                              # ty owns the remaining diagnostics
+enable_error_code  = ["exhaustive-match", "redundant-self", "truthy-bool", "unused-awaitable"] # ty owns `deprecated`, `missing-override-decorator`, `truthiness-test-of-iterable`, and `unused-coroutine`, which reads coroutines alone, and Ruff PGH003 owns `ignore-without-code`
 
 # --- [MODULES]
 
-overrides             = [{ module = ["bidi.*", "flip_evaluator.*", "fontTools.*", "icu.*", "ots.*", "pathops.*", "pvlib.*", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*", "uniseg.*"], follow_untyped_imports = true }, { module = ["pathops"], implicit_reexport = true }]
 untyped_calls_exclude = ["flip_evaluator", "fontTools", "OpenImageIO.ColorConfig", "opentelemetry.distro", "opentelemetry.sdk._configuration", "ots", "pvlib", "pygit2.repository.Repository.checkout_tree", "skimage.metrics._structural_similarity.structural_similarity", "skimage.transform._geometric.ProjectiveTransform", "ufo2ft"] # Definitions these packages ship unannotated, OpenImageIO types `ColorConfig.get_cicp` only in releases newer than the one Blender bundles
+
+[[tool.mypy.overrides]]
+module                 = ["bidi.*", "flip_evaluator.*", "fontTools.*", "icu.*", "ots.*", "pathops.*", "pvlib.*", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*", "uniseg.*"]
+follow_untyped_imports = true
+
+[[tool.mypy.overrides]]
+module            = ["pathops"]
+implicit_reexport = true
+
+# --- [PYDANTIC_PLUGIN]
 
 [tool.pydantic-mypy]
 init_forbid_extra             = true
@@ -460,252 +516,271 @@ warn_required_dynamic_aliases = true
 
 # --- [REFURB] ---------------------------------------------------------------------------
 
+# --- [RULES]
+
 [tool.refurb]
 disable    = [
-    "#pathlib",      # Ruff PTH rules report the forms, FURB100, FURB151, and FURB172 rewrites change suffix, truncation, and dotfile results
-    "FURB105",       # Ruff runs FURB105
-    "FURB106",       # `expandtabs` differs from its replacement unless tabs lead the string
-    "FURB107",       # Rewrites to `contextlib.suppress` `banned-api` rejects, Ruff S110 reports swallowed exceptions
-    "FURB108",       # Ruff PLR1714 reports the form
-    "FURB109",       # Rewrites to a tuple membership Ruff PLR6201 rejects
-    "FURB110",       # Ruff runs FURB110
-    "FURB111",       # Ruff PLW0108 reports the form
-    "FURB112",       # Ruff C408 reports the form
-    "FURB113",       # Named receiver types do not prove exact builtin list mutation
-    "FURB114",       # Ruff SIM208 reports the form
-    "FURB116",       # Ruff runs FURB116
-    "FURB118",       # Rewrites to `operator` functions typeshed types as returning `Any`, `banned-api` rejects the getters
-    "FURB119",       # Ruff RUF010 reports the form
-    "FURB120",       # Crashes on argument lists the mypy cache drops (`'FuncItem' arguments undefined`), TRZ102 reports restated defaults
-    "FURB121",       # Ruff SIM101 reports the form
-    "FURB124",       # Chained `x is y is z` compares outer operands mypy comparison-overlap rejects when types differ
-    "FURB125",       # Ruff PLR1711 reports the form
-    "FURB126",       # Dropping a trailing `case _` arm fails mypy exhaustive-match
-    "FURB128",       # Ruff PLR1712 reports the form
-    "FURB130",       # Ruff SIM118 reports the form
-    "FURB132",       # Named receiver types do not prove exact builtin mutation, hashing, or equality
-    "FURB134",       # Ruff UP033 reports the form
-    "FURB135",       # Ruff PERF102 reports the form
-    "FURB136",       # Ruff runs FURB136
-    "FURB137",       # Ruff C400, C401, C409, and C419 report the form
-    "FURB138",       # Ruff PERF401 reports the form
-    "FURB140",       # Starmap suggestion ignores comprehension `if` filters, Ruff's FURB140 checks them
-    "FURB142",       # Named receiver types do not prove exact builtin set mutation
-    "FURB152",       # Ruff runs FURB152
-    "FURB154",       # Ruff runs FURB154
-    "FURB156",       # Ruff runs FURB156
-    "FURB157",       # Ruff runs FURB157
-    "FURB160",       # Ruff PLW0127 reports the form
-    "FURB161",       # Ruff runs FURB161
-    "FURB162",       # Ruff runs FURB162
-    "FURB163",       # Ruff runs FURB163
-    "FURB164",       # Ruff runs FURB164
-    "FURB166",       # Ruff runs FURB166
-    "FURB167",       # Ruff runs FURB167
-    "FURB168",       # Ruff runs FURB168
-    "FURB169",       # Ruff runs FURB169
-    "FURB171",       # Ruff runs FURB171
-    "FURB173",       # Merged literal `{...} | d` infers its own value type, mypy rejects it at target parameter type
-    "FURB176",       # Ruff DTZ003 and DTZ004 report the form
-    "FURB179",       # Reports `reduce(add, ...)` over arithmetic values as list concatenation, TRZ107 owns `chain` flattening per Python version
-    "FURB180",       # Ruff runs FURB180
-    "FURB183",       # `str(value)` calls `__str__`, formatting calls `__format__`
-    "FURB184",       # Matches names with no type or binding check, chaining drops annotations and reused bindings
-    "FURB186",       # In-place sorting changes list identity and aliases, functional code keeps `sorted`
-    "FURB187",       # In-place reversal changes list identity and aliases, functional code keeps a reversed copy
-    "FURB188",       # Ruff runs FURB188
-    "FURB189",       # Ruff runs FURB189
-    "FURB190",       # Unbound `str` methods lose receiver overrides and reject bytes accepted by an untyped lambda
-    "FURB192",       # Ruff runs FURB192
+    "#pathlib",   # Ruff PTH rules report the forms, FURB100, FURB151, and FURB172 rewrites change suffix, truncation, and dotfile results
+    "FURB105",    # Ruff runs FURB105
+    "FURB106",    # `expandtabs` differs from its replacement unless tabs lead the string
+    "FURB107",    # Rewrites to `contextlib.suppress` `banned-api` rejects, Ruff S110 reports swallowed exceptions
+    "FURB108",    # Ruff PLR1714 reports the form
+    "FURB109",    # Rewrites to a tuple membership Ruff PLR6201 rejects
+    "FURB110",    # Ruff runs FURB110
+    "FURB111",    # Ruff PLW0108 reports the form
+    "FURB112",    # Ruff C408 reports the form
+    "FURB113",    # Named receiver types do not prove exact builtin list mutation
+    "FURB114",    # Ruff SIM208 reports the form
+    "FURB116",    # Ruff runs FURB116
+    "FURB118",    # Rewrites to `operator` functions typeshed types as returning `Any`, `banned-api` rejects the getters
+    "FURB119",    # Ruff RUF010 reports the form
+    "FURB120",    # Crashes on argument lists the mypy cache drops (`'FuncItem' arguments undefined`), TRZ102 reports restated defaults
+    "FURB121",    # Ruff SIM101 reports the form
+    "FURB124",    # Chained `x is y is z` compares outer operands mypy comparison-overlap rejects when types differ
+    "FURB125",    # Ruff PLR1711 reports the form
+    "FURB126",    # Dropping a trailing `case _` arm fails mypy exhaustive-match
+    "FURB128",    # Ruff PLR1712 reports the form
+    "FURB130",    # Ruff SIM118 reports the form
+    "FURB132",    # Named receiver types do not prove exact builtin mutation, hashing, or equality
+    "FURB134",    # Ruff UP033 reports the form
+    "FURB135",    # Ruff PERF102 reports the form
+    "FURB136",    # Ruff runs FURB136
+    "FURB137",    # Ruff C400, C401, C409, and C419 report the form
+    "FURB138",    # Ruff PERF401 reports the form
+    "FURB140",    # Starmap suggestion ignores comprehension `if` filters, Ruff's FURB140 checks them
+    "FURB142",    # Named receiver types do not prove exact builtin set mutation
+    "FURB152",    # Ruff runs FURB152
+    "FURB154",    # Ruff runs FURB154
+    "FURB156",    # Ruff runs FURB156
+    "FURB157",    # Ruff runs FURB157
+    "FURB160",    # Ruff PLW0127 reports the form
+    "FURB161",    # Ruff runs FURB161
+    "FURB162",    # Ruff runs FURB162
+    "FURB163",    # Ruff runs FURB163
+    "FURB164",    # Ruff runs FURB164
+    "FURB166",    # Ruff runs FURB166
+    "FURB167",    # Ruff runs FURB167
+    "FURB168",    # Ruff runs FURB168
+    "FURB169",    # Ruff runs FURB169
+    "FURB171",    # Ruff runs FURB171
+    "FURB173",    # Merged literal `{...} | d` infers its own value type, mypy rejects it at target parameter type
+    "FURB176",    # Ruff DTZ003 and DTZ004 report the form
+    "FURB179",    # Reports `reduce(add, ...)` over arithmetic values as list concatenation, TRZ107 owns `chain` flattening per Python version
+    "FURB180",    # Ruff runs FURB180
+    "FURB183",    # `str(value)` calls `__str__`, formatting calls `__format__`
+    "FURB184",    # Matches names with no type or binding check, chaining drops annotations and reused bindings
+    "FURB186",    # In-place sorting changes list identity and aliases, functional code keeps `sorted`
+    "FURB187",    # In-place reversal changes list identity and aliases, functional code keeps a reversed copy
+    "FURB188",    # Ruff runs FURB188
+    "FURB189",    # Ruff runs FURB189
+    "FURB190",    # Unbound `str` methods lose receiver overrides and reject bytes accepted by an untyped lambda
+    "FURB192",    # Ruff runs FURB192
 ]
 enable_all = true
-mypy_args  = ["-n0"]
-quiet      = true
+
+# --- [EXECUTION]
+
+mypy_args = ["-n0"]
+quiet     = true
 
 # --- [RUFF] -----------------------------------------------------------------------------
 
 [tool.ruff]
 cache-dir   = ".cache/.build/ruff"
-format      = { exclude = ["*.md"], docstring-code-format = true, skip-magic-trailing-comma = true }
 line-length = 200
 preview     = true
-src         = ["products/cli/*", "libs/python/*/*", "tests/support/python/*", "products/developer/refurb/*", "plugins/*/*/skills/*/templates"] # Skill templates are top-level modules of the folder their host loads them from
+src         = ["libs/python/*/*", "plugins/*/*/skills/*/templates", "products/cli/*", "products/developer/refurb/*", "tests/support/python/*"] # Skill templates are top-level modules of the folder their host loads them from
+
+# --- [FORMAT]
+
+[tool.ruff.format]
+docstring-code-format     = true
+exclude                   = ["*.md"]
+skip-magic-trailing-comma = true
+
+# --- [TARGET_VERSIONS]
 
 [tool.ruff.per-file-target-version]
 "tests/libs/python/stubs/imaging-stubs/*.py"                            = "py313"
 "{libs/python,products/apps,tests/*/*,plugins/shared}/blender*/**/*.py" = "py313" # Blender's embedded interpreter loads every file under a category-level blender folder
 
+# --- [LINT]
+
 [tool.ruff.lint]
-select                    = ["ALL"]
-ignore                    = [
-    # --- [FORMATTER]
+ignore = [
+    # --- [BANNED_API]
 
-    "missing-trailing-comma",                                                                                                                                                            # `skip-magic-trailing-comma` removes commas COM812 adds
-
-    # --- [COUNTS]
-
-    "complex-structure",                                                                                                                                                                 # Complexity scores push one-caller helper extraction
-    "too-many-boolean-expressions",                                                                                                                                                      # Boolean counts push one-caller predicate helpers
-    "too-many-branches",                                                                                                                                                                 # Branch counts push one-caller helper extraction
-    "too-many-locals",                                                                                                                                                                   # Local counts push one-caller helper extraction
-    "too-many-nested-blocks",                                                                                                                                                            # Block counts push one-caller helper extraction
-    "too-many-parameters",                                                                                                                                                               # Parameter counts push one-caller parameter records and wrappers
-    "too-many-positional-parameters",                                                                                                                                                    # Positional counts do not establish a domain record or keyword contract
-    "too-many-public-methods",                                                                                                                                                           # Member counts push one-caller helper extraction
-    "too-many-return-statements",                                                                                                                                                        # Return counts push one-caller helper extraction, `match` arms return per case
-    "too-many-statements",                                                                                                                                                               # Statement counts push one-caller helper extraction
-    "too-many-statements-in-try-clause",                                                                                                                                                 # Statement counts do not establish exception scope for native effects and typed refusals
+    "blocking-http-call-httpx-in-async-function", # `banned-api` rejects `httpx`
+    "blocking-http-call-in-async-function",       # `banned-api` rejects every client it names
+    "blocking-sleep-in-async-function",           # `banned-api` rejects `time.sleep`
+    "collections-named-tuple",                    # Steers to `typing.NamedTuple`, which `banned-api` rejects beside `collections.namedtuple`
+    "no-explicit-stacklevel",                     # `banned-api` rejects `warnings.warn`
+    "reimplemented-operator",                     # Rewrites to `operator` functions typeshed types as returning `Any`, `banned-api` rejects the getters
+    "request-without-timeout",                    # `banned-api` rejects every client it names
+    "suppressible-exception",                     # Steers to `contextlib.suppress`, which `banned-api` rejects, S110 reports the swallowed exception
 
     # --- [BRANCH_REWRITES]
 
-    "collapsible-else-if",                                                                                                                                                               # Respells a nested branch as `elif`, the decision stays a statement chain
-    "if-else-assignment-to-same-variable",                                                                                                                                               # Respells a statement branch as a ternary in place of a decision moved into data, a decoder, or a pattern
-    "non-augmented-assignment",                                                                                                                                                          # Pushes `+=` on a reassigned local in place of the next value returned
-    "unnecessary-else-after-break",                                                                                                                                                      # Pushes guard-clause statement chains over one expression per decision
-    "unnecessary-else-after-continue",                                                                                                                                                   # Pushes guard-clause statement chains over one expression per decision
-    "unnecessary-else-after-raise",                                                                                                                                                      # Pushes guard-clause statement chains over one expression per decision
-    "unnecessary-else-after-return",                                                                                                                                                     # Pushes guard-clause statement chains over one expression per decision
+    "collapsible-else-if",                        # Respells a nested branch as `elif`, the decision stays a statement chain
+    "if-else-assignment-to-same-variable",        # Respells a statement branch as a ternary in place of a decision moved into data, a decoder, or a pattern
+    "non-augmented-assignment",                   # Pushes `+=` on a reassigned local in place of the next value returned
+    "unnecessary-else-after-break",               # Pushes guard-clause statement chains over one expression per decision
+    "unnecessary-else-after-continue",            # Pushes guard-clause statement chains over one expression per decision
+    "unnecessary-else-after-raise",               # Pushes guard-clause statement chains over one expression per decision
+    "unnecessary-else-after-return",              # Pushes guard-clause statement chains over one expression per decision
+
+    # --- [COUNTS]
+
+    "complex-structure",                          # Complexity scores push one-caller helper extraction
+    "too-many-boolean-expressions",               # Boolean counts push one-caller predicate helpers
+    "too-many-branches",                          # Branch counts push one-caller helper extraction
+    "too-many-locals",                            # Local counts push one-caller helper extraction
+    "too-many-nested-blocks",                     # Block counts push one-caller helper extraction
+    "too-many-parameters",                        # Parameter counts push one-caller parameter records and wrappers
+    "too-many-positional-parameters",             # Positional counts do not establish a domain record or keyword contract
+    "too-many-public-methods",                    # Member counts push one-caller helper extraction
+    "too-many-return-statements",                 # Return counts push one-caller helper extraction, `match` arms return per case
+    "too-many-statements",                        # Statement counts push one-caller helper extraction
+    "too-many-statements-in-try-clause",          # Statement counts do not establish exception scope for native effects and typed refusals
 
     # --- [EXTRACTION]
 
-    "f-string-in-exception",                                                                                                                                                             # Moves message into a local only the raise reads
-    "lambda-assignment",                                                                                                                                                                 # Pushes a `def` statement for a callback each `match` arm binds
-    "magic-value-comparison",                                                                                                                                                            # Moves a compared literal into a constant only that comparison reads
-    "raise-exception-with-message",                                                                                                                                                      # Pushes an exception class per message, raises stay for defects
-    "return-in-generator",                                                                                                                                                               # A typed generator's return value is part of its `yield from` contract
-    "string-literal-in-exception",                                                                                                                                                       # Moves message into a local only the raise reads
+    "f-string-in-exception",                      # Moves message into a local only the raise reads
+    "lambda-assignment",                          # Pushes a `def` statement for a callback each `match` arm binds
+    "magic-value-comparison",                     # Moves a compared literal into a constant only that comparison reads
+    "raise-exception-with-message",               # Pushes an exception class per message, raises stay for defects
+    "return-in-generator",                        # A typed generator's return value is part of its `yield from` contract
+    "string-literal-in-exception",                # Moves message into a local only the raise reads
 
-    # --- [IMPORTS]
+    # --- [FORMATTER]
 
-    "typing-only-first-party-import",                                                                                                                                                    # Fixes mark always-loaded modules `lazy`, multi-name `TYPE_CHECKING` imports raise `NameError` in cyclopts `App.command`
-    "typing-only-standard-library-import",                                                                                                                                               # Fixes mark always-loaded modules `lazy`, multi-name `TYPE_CHECKING` imports raise `NameError` in cyclopts `App.command`
-    "typing-only-third-party-import",                                                                                                                                                    # Fixes mark always-loaded modules `lazy`, multi-name `TYPE_CHECKING` imports raise `NameError` in cyclopts `App.command`
-
-    # --- [PROCESSES]
-
-    "start-process-with-partial-path",                                                                                                                                                   # Commands resolve tools on the project shell's `PATH`
-    "subprocess-run-without-check",                                                                                                                                                      # Asks for `check=False`, the default, on each call reading `returncode` itself
-    "subprocess-without-shell-equals-true",                                                                                                                                              # Reports every argument-vector `subprocess` call
-    "suspicious-subprocess-import",                                                                                                                                                      # Reports every `subprocess` import, process boundaries call it
-
-    # --- [BANNED_API]
-
-    "blocking-http-call-httpx-in-async-function",                                                                                                                                        # `banned-api` rejects `httpx`
-    "collections-named-tuple",                                                                                                                                                           # Steers to `typing.NamedTuple`, which `banned-api` rejects beside `collections.namedtuple`
-    "blocking-http-call-in-async-function",                                                                                                                                              # `banned-api` rejects every client it names
-    "blocking-sleep-in-async-function",                                                                                                                                                  # `banned-api` rejects `time.sleep`
-    "no-explicit-stacklevel",                                                                                                                                                            # `banned-api` rejects `warnings.warn`
-    "reimplemented-operator",                                                                                                                                                            # Rewrites to `operator` functions typeshed types as returning `Any`, `banned-api` rejects the getters
-    "request-without-timeout",                                                                                                                                                           # `banned-api` rejects every client it names
-    "suppressible-exception",                                                                                                                                                            # Steers to `contextlib.suppress`, which `banned-api` rejects, S110 reports the swallowed exception
-
-    # --- [REFURB]
-
-    "delete-full-slice",                                                                                                                                                                 # refurb FURB131 covers attribute receivers
-    "for-loop-writes",                                                                                                                                                                   # refurb FURB122 owns the form
-    "hashlib-digest-hex",                                                                                                                                                                # refurb FURB181 covers attribute receivers
-    "len-test",                                                                                                                                                                          # refurb FURB115 owns the form
-    "logging-f-string",                                                                                                                                                                  # Steers to positional `%` arguments, refurb-taraz TRZ103 reports structlog values outside keyword fields
-    "logging-percent-format",                                                                                                                                                            # Steers to positional `%` arguments, refurb-taraz TRZ103 reports structlog values outside keyword fields
-    "logging-str-format",                                                                                                                                                                # Steers to positional `%` arguments, refurb-taraz TRZ103 reports structlog values outside keyword fields
-    "logging-string-concat",                                                                                                                                                             # Steers to positional `%` arguments, refurb-taraz TRZ103 reports structlog values outside keyword fields
-    "multiple-starts-ends-with",                                                                                                                                                         # refurb FURB102 owns the form
-    "readlines-in-for",                                                                                                                                                                  # refurb FURB129 owns the form
-    "slice-copy",                                                                                                                                                                        # refurb FURB145 owns the form
-    "true-false-comparison",                                                                                                                                                             # refurb FURB149 reports `is` and `==` on bool-typed operands alone
-    "unnecessary-enumerate",                                                                                                                                                             # refurb FURB148 owns the form, comprehensions included
-
-    # --- [RECEIVER_TYPES]
-
-    "check-and-remove-from-set",                                                                                                                                                         # Nominal receiver types do not prove exact builtin mutation, hashing, or equality
-    "for-loop-set-mutations",                                                                                                                                                            # Nominal receiver types do not prove exact builtin set mutation
-    "repeated-append",                                                                                                                                                                   # Nominal receiver types do not prove exact builtin list mutation
-
-    # --- [TYPE_CHECKERS]
-
-    "any-type",                                                                                                                                                                          # mypy `disallow_any_explicit` owns explicit `Any` in every position
-    "assert-string-literal",                                                                                                                                                             # ty `redundant-condition` owns always-true tests
-    "assert-tuple",                                                                                                                                                                      # ty `redundant-condition` owns always-true tests
-    "await-outside-async",                                                                                                                                                               # ty reports it as `invalid-syntax`
-    "break-outside-loop",                                                                                                                                                                # ty reports it as `invalid-syntax`
-    "continue-outside-loop",                                                                                                                                                             # ty reports it as `invalid-syntax`
-    "duplicate-bases",                                                                                                                                                                   # ty `duplicate-base` owns the form
-    "except-with-non-exception-classes",                                                                                                                                                 # ty `invalid-exception-caught` owns the form
-    "forward-annotation-syntax-error",                                                                                                                                                   # ty `invalid-syntax-in-forward-annotation` owns the form
-    "implicit-optional",                                                                                                                                                                 # ty `invalid-parameter-default` owns the form
-    "invalid-getenv-key",                                                                                                                                                                # ty `invalid-argument-type` owns the form
-    "invalid-hash-return-type",                                                                                                                                                          # ty `invalid-explicit-return` and `incompatible-method-override` own the form
-    "invalid-index-type",                                                                                                                                                                # ty `invalid-argument-type` owns the form
-    "invalid-str-return-type",                                                                                                                                                           # ty `invalid-explicit-return` and `incompatible-method-override` own the form
-    "load-before-global-declaration",                                                                                                                                                    # ty reports it as `invalid-syntax`
-    "multiple-starred-expressions",                                                                                                                                                      # ty reports it as `invalid-syntax`
-    "non-slot-assignment",                                                                                                                                                               # ty `missing-attribute` owns the form
-    "nonlocal-and-global",                                                                                                                                                               # ty reports it as `invalid-syntax`
-    "nonlocal-without-binding",                                                                                                                                                          # ty reports it as `invalid-syntax`
-    "raise-literal",                                                                                                                                                                     # ty `invalid-raise` owns the form
-    "raise-not-implemented",                                                                                                                                                             # ty `invalid-raise` owns the form
-    "return-in-init",                                                                                                                                                                    # ty `invalid-explicit-return` owns the form
-    "return-outside-function",                                                                                                                                                           # ty reports it as `invalid-syntax`
-    "type-param-name-mismatch",                                                                                                                                                          # ty `mismatched-typevar-name` and its `NewType`, `ParamSpec`, and `TypeVarTuple` siblings own the form
-    "undefined-local",                                                                                                                                                                   # ty `unresolved-reference` owns the form
-    "undefined-name",                                                                                                                                                                    # ty `unresolved-reference` owns undefined names
-    "yield-from-in-async-function",                                                                                                                                                      # ty reports it as `invalid-syntax`
-    "yield-outside-function",                                                                                                                                                            # ty reports it as `invalid-syntax`
+    "missing-trailing-comma",                     # `skip-magic-trailing-comma` removes commas COM812 adds
 
     # --- [FORMS]
 
-    "batched-without-explicit-strict",                                                                                                                                                   # `strict=True` asserts lengths the code constructs
-    "compare-with-tuple",                                                                                                                                                                # PLR1714 reports the form as a set membership PLR6201 accepts
-    "float-equality-comparison",                                                                                                                                                         # Authored controls compare against exact identity values (`0.0`, `1.0`)
-    "function-uses-loop-variable",                                                                                                                                                       # Reports closures `Result` and `Option` combinators call before the loop advances
-    "list-reverse-copy",                                                                                                                                                                 # Rewrites to in-place `reverse()`, which changes list identity and aliases
-    "missing-copyright-notice",                                                                                                                                                          # Files hold no license header
-    "non-empty-init-module",                                                                                                                                                             # Host loaders read package-level entry points and their shared registration scope
-    "os-path-abspath",                                                                                                                                                                   # `os.path.abspath` drops `..` without following symlinks, a combination no `pathlib` member has
-    "zip-without-explicit-strict",                                                                                                                                                       # `strict=True` asserts lengths the code constructs
+    "batched-without-explicit-strict",            # `strict=True` asserts lengths the code constructs
+    "compare-with-tuple",                         # PLR1714 reports the form as a set membership PLR6201 accepts
+    "float-equality-comparison",                  # Authored controls compare against exact identity values (`0.0`, `1.0`)
+    "function-uses-loop-variable",                # Reports closures `Result` and `Option` combinators call before the loop advances
+    "list-reverse-copy",                          # Rewrites to in-place `reverse()`, which changes list identity and aliases
+    "missing-copyright-notice",                   # Files hold no license header
+    "non-empty-init-module",                      # Host loaders read package-level entry points and their shared registration scope
+    "os-path-abspath",                            # `os.path.abspath` drops `..` without following symlinks, a combination no `pathlib` member has
+    "zip-without-explicit-strict",                # `strict=True` asserts lengths the code constructs
+
+    # --- [IMPORTS]
+
+    "typing-only-first-party-import",             # Fixes mark always-loaded modules `lazy`, multi-name `TYPE_CHECKING` imports raise `NameError` in cyclopts `App.command`
+    "typing-only-standard-library-import",        # Fixes mark always-loaded modules `lazy`, multi-name `TYPE_CHECKING` imports raise `NameError` in cyclopts `App.command`
+    "typing-only-third-party-import",             # Fixes mark always-loaded modules `lazy`, multi-name `TYPE_CHECKING` imports raise `NameError` in cyclopts `App.command`
+
+    # --- [PROCESSES]
+
+    "start-process-with-partial-path",            # Commands resolve tools on the project shell's `PATH`
+    "subprocess-run-without-check",               # Asks for `check=False`, the default, on each call reading `returncode` itself
+    "subprocess-without-shell-equals-true",       # Reports every argument-vector `subprocess` call
+    "suspicious-subprocess-import",               # Reports every `subprocess` import, process boundaries call it
+
+    # --- [RECEIVER_TYPES]
+
+    "check-and-remove-from-set",                  # Nominal receiver types do not prove exact builtin mutation, hashing, or equality
+    "for-loop-set-mutations",                     # Nominal receiver types do not prove exact builtin set mutation
+    "repeated-append",                            # Nominal receiver types do not prove exact builtin list mutation
+
+    # --- [REFURB]
+
+    "delete-full-slice",                          # refurb FURB131 covers attribute receivers
+    "for-loop-writes",                            # refurb FURB122 owns the form
+    "hashlib-digest-hex",                         # refurb FURB181 covers attribute receivers
+    "len-test",                                   # refurb FURB115 owns the form
+    "logging-f-string",                           # Steers to positional `%` arguments, refurb-taraz TRZ103 reports structlog values outside keyword fields
+    "logging-percent-format",                     # Steers to positional `%` arguments, refurb-taraz TRZ103 reports structlog values outside keyword fields
+    "logging-str-format",                         # Steers to positional `%` arguments, refurb-taraz TRZ103 reports structlog values outside keyword fields
+    "logging-string-concat",                      # Steers to positional `%` arguments, refurb-taraz TRZ103 reports structlog values outside keyword fields
+    "multiple-starts-ends-with",                  # refurb FURB102 owns the form
+    "readlines-in-for",                           # refurb FURB129 owns the form
+    "slice-copy",                                 # refurb FURB145 owns the form
+    "true-false-comparison",                      # refurb FURB149 reports `is` and `==` on bool-typed operands alone
+    "unnecessary-enumerate",                      # refurb FURB148 owns the form, comprehensions included
+
+    # --- [TYPE_CHECKERS]
+
+    "any-type",                                   # mypy `disallow_any_explicit` owns explicit `Any` in every position
+    "assert-string-literal",                      # ty `redundant-condition` owns always-true tests
+    "assert-tuple",                               # ty `redundant-condition` owns always-true tests
+    "await-outside-async",                        # ty reports it as `invalid-syntax`
+    "break-outside-loop",                         # ty reports it as `invalid-syntax`
+    "continue-outside-loop",                      # ty reports it as `invalid-syntax`
+    "duplicate-bases",                            # ty `duplicate-base` owns the form
+    "except-with-non-exception-classes",          # ty `invalid-exception-caught` owns the form
+    "forward-annotation-syntax-error",            # ty `invalid-syntax-in-forward-annotation` owns the form
+    "implicit-optional",                          # ty `invalid-parameter-default` owns the form
+    "invalid-getenv-key",                         # ty `invalid-argument-type` owns the form
+    "invalid-hash-return-type",                   # ty `invalid-explicit-return` and `incompatible-method-override` own the form
+    "invalid-index-type",                         # ty `invalid-argument-type` owns the form
+    "invalid-str-return-type",                    # ty `invalid-explicit-return` and `incompatible-method-override` own the form
+    "load-before-global-declaration",             # ty reports it as `invalid-syntax`
+    "multiple-starred-expressions",               # ty reports it as `invalid-syntax`
+    "non-slot-assignment",                        # ty `missing-attribute` owns the form
+    "nonlocal-and-global",                        # ty reports it as `invalid-syntax`
+    "nonlocal-without-binding",                   # ty reports it as `invalid-syntax`
+    "raise-literal",                              # ty `invalid-raise` owns the form
+    "raise-not-implemented",                      # ty `invalid-raise` owns the form
+    "return-in-init",                             # ty `invalid-explicit-return` owns the form
+    "return-outside-function",                    # ty reports it as `invalid-syntax`
+    "type-param-name-mismatch",                   # ty `mismatched-typevar-name` and its `NewType`, `ParamSpec`, and `TypeVarTuple` siblings own the form
+    "undefined-local",                            # ty `unresolved-reference` owns the form
+    "undefined-name",                             # ty `unresolved-reference` owns undefined names
+    "yield-from-in-async-function",               # ty reports it as `invalid-syntax`
+    "yield-outside-function",                     # ty reports it as `invalid-syntax`
 ]
+select = ["ALL"]
+
+# --- [PLUGINS]
+
 flake8-bandit             = { check-typed-exception = true }
 flake8-boolean-trap       = { extend-allowed-calls = ["expression.Ok", "expression.Some", "iter"] }
 flake8-import-conventions = { aliases = {}, banned-from = ["builtins"] }
-flake8-self               = { extend-ignore-names = ["_PropertyDeferred", "_is_gil_enabled", "_jit"] }                                                                                   # Blender's deferred property type and CPython's documented runtime queries
 flake8-pytest-style       = { parametrize-names-type = "csv", raises-extend-require-match-for = ["AttributeError", "KeyError", "RuntimeError", "TypeError", "msgspec.ValidationError"] }
+flake8-self               = { extend-ignore-names = ["_is_gil_enabled", "_jit", "_PropertyDeferred"] }                                                                                   # Blender's deferred property type and CPython's documented runtime queries
 flake8-type-checking      = { runtime-evaluated-base-classes = ["msgspec.Struct"] }
 isort                     = { force-sort-within-sections = true, known-first-party = ["rasm"], order-by-type = false, split-on-trailing-comma = false }
 pycodestyle               = { max-line-length = 300 }
 pydoclint                 = { ignore-one-line-docstrings = true }
 pydocstyle                = { convention = "google" }
 pylint                    = { allow-dunder-method-names = ["__name__", "__version__"] }                                                                                                  # Protocol properties type module attributes, which ty matches to a property alone
-task-tags                 = ["---", "TODO", "FIXME", "XXX"]                                                                                                                              # `# --- [<LABEL>]` dividers open with `---`, commented-out-code skips comments opening with a task tag
+task-tags                 = ["---", "FIXME", "TODO", "XXX"]                                                                                                                              # `# --- [<LABEL>]` dividers open with `---`, commented-out-code skips comments opening with a task tag
+
+# --- [HOOKS]
 
 [tool.ruff.lint.per-file-ignores]
 "plugins/antigravity/orchestrate/hooks/orchestrate_guard.py" = ["banned-api"] # The hook runs under `python3 -I` and uses stdlib `json` without third-party dependencies
 
-# --- [TESTS]
+# --- [PACKAGES]
 
-"**/tests/**"                                         = ["assert", "implicit-namespace-package"]                                     # pytest imports each test file by rootdir path, a test root holds no package
-"tests/libs/python/runtime/telemetry/test_records.py" = ["banned-api"]                                                               # A case configures structlog process-wide, the state `telemetry.logger` stands apart from
-"tests/libs/python/runtime/telemetry/test_process.py" = ["banned-api"]                                                               # Cases log through third-party stdlib loggers and read the logger class the scope restores
-"tests/support/python/blender_host/bootstrap.py"      = ["import-outside-top-level", "import-private-name", "private-member-access"] # Test-env site-packages join sys.path before pytest loads, and UI timer mode drives pytest's Config lifecycle hooks
-"tests/support/python/blender_host/plugin.py"         = ["pytest-fixture-autouse"]                                                   # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown
-"tests/support/python/testing/telemetry.py"           = ["banned-api", "pytest-fixture-autouse"]                                     # The fixture surrounds every test and restores third-party process logging and structlog configuration
-
-# --- [LIBRARIES]
-
-"{libs/python/*/*,products/apps/*/*,products/cli/*,products/developer/refurb/*}/**/*.py" = ["relative-imports"] # Intra-package imports survive wheel remapping and Blender vendoring
-
-"libs/python/blender/rendering/batch/supervision.py" = ["import-private-name"]                                        # opentelemetry-api holds `EnvironmentSetter` in private `_envcarrier` alone
-"libs/python/runtime/telemetry/entries.py"           = ["banned-api"]                                                 # Holds the stdlib logger under each bound logger, the `logging.getLogger` call every other module leaves to it
-"libs/python/runtime/telemetry/export.py"            = ["import-private-name"]                                        # opentelemetry-api holds the entry point lookup the SDK caches in private `_importlib_metadata` alone
-"libs/python/runtime/telemetry/process.py"           = ["banned-api", "import-private-name", "private-member-access"] # Composition root the `logging` rows name, opentelemetry-api holds environment carriers and its cached entry point lookup, the SDK its exporter name resolution, and system-metrics its default table in private members alone
-
-# --- [TEMPLATES]
-
-"plugins/shared/blender/skills/debugging/templates/debug_endpoint.py" = ["debugger"] # This startup template opens the Blender debugger endpoint on demand
+"libs/python/runtime/telemetry/entries.py"                                               = ["banned-api"]                                                 # Holds the stdlib logger under each bound logger, the `logging.getLogger` call every other module leaves to it
+"libs/python/runtime/telemetry/process.py"                                               = ["banned-api", "import-private-name", "private-member-access"] # Configures structlog and standard logging, reads the OpenTelemetry environment carrier and the system-metrics defaults
+"{libs/python/*/*,products/apps/*/*,products/cli/*,products/developer/refurb/*}/**/*.py" = ["relative-imports"]                                           # Intra-package imports survive wheel remapping and Blender vendoring
 
 # --- [PRODUCTS]
 
 "products/ai/derang/inject.py"             = ["banned-api", "debugger", "implicit-namespace-package", "import-outside-top-level"] # derang runs it in a foreign interpreter through `sys.remote_exec`, holding the standard library alone until debugpy's site joins its path
 "products/developer/refurb/taraz/rules.py" = ["exception-class-without-error-suffix"]                                             # Rule bases subclass refurb `Error` records, which are no exceptions
+
+# --- [TEMPLATES]
+
+"plugins/shared/blender/skills/debugging/templates/debug_endpoint.py" = ["debugger"] # This startup template opens the Blender debugger endpoint on demand
+
+# --- [TESTS]
+
+"**/tests/**"                                         = ["assert", "implicit-namespace-package"]                                     # pytest imports each test file by rootdir path, a test root holds no package
+"tests/libs/python/runtime/telemetry/test_process.py" = ["banned-api"]                                                               # Cases log through third-party stdlib loggers and read the logger class the scope restores
+"tests/libs/python/runtime/telemetry/test_records.py" = ["banned-api"]                                                               # A case configures structlog process-wide, the state `telemetry.logger` stands apart from
+"tests/support/python/blender_host/bootstrap.py"      = ["import-outside-top-level", "import-private-name", "private-member-access"] # Test-env site-packages join sys.path before pytest loads, and UI timer mode drives pytest's Config lifecycle hooks
+"tests/support/python/blender_host/plugin.py"         = ["pytest-fixture-autouse"]                                                   # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown
+"tests/support/python/testing/telemetry.py"           = ["banned-api", "pytest-fixture-autouse"]                                     # The fixture surrounds every test and restores third-party process logging and structlog configuration
+
+# --- [LAZY_IMPORTS]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-lazy     = ["abc", "os", "sys"] # Interpreter startup loads them before any module runs
@@ -728,9 +803,9 @@ require-lazy = [
     "xarray",
 ]
 
-[tool.ruff.lint.flake8-tidy-imports.banned-api]
 # --- [BLENDER]
 
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
 "bpy.utils.register_classes_factory".msg = "Call bpy.utils.register_class per class on the release stack"
 
 # --- [CONCURRENCY]
@@ -842,12 +917,32 @@ require-lazy = [
 
 # --- [TY] -------------------------------------------------------------------------------
 
-[tool.ty]
-analysis        = { allowed-unresolved-imports = ["icu.**", "uharfbuzz.**"], respect-type-ignore-comments = false, strict-equality-semantics = true, strict-generic-narrowing = true }                             # icu and uharfbuzz re-export compiled extensions without stubs, and ty reads `ty: ignore` alone
-project-manager = { project = "uv", script = "uv" }                                                                                                                                                                # uv names the workspace root and environment, and each PEP 723 script's own, as preview rule `missing-direct-dependency` needs them under `all = "error"`
-rules           = { all = "error", unsound-return = "ignore" }                                                                                                                                                     # Reports the `Unknown` ty infers for lambdas, comprehensions, and empty `frozendict()` calls as returned `Any`, mypy `no-any-return` reports real `Any` returns
-src             = { exclude = ["libs/python/blender/", "products/apps/blender/", "tests/**/blender*/", "tests/libs/python/stubs/imaging-stubs/", "tests/support/python/testing/ocio.py"], exclude-scripts = true } # Blender folders and the 3.13-only OCIO plugin resolve through the Blender uv root; PEP 723 scripts check through their own inline environments
-terminal        = { error-on-warning = true }
+[tool.ty.project-manager]
+project = "uv" # Workspace and dependency metadata for `missing-direct-dependency`
+script  = "uv" # Separate uv environment for each PEP 723 script
+
+[tool.ty.src]
+exclude         = [
+    "libs/python/blender/",
+    "products/apps/blender/",
+    "tests/**/blender*/",
+    "tests/libs/python/stubs/imaging-stubs/",
+    "tests/support/python/testing/ocio.py",
+]                                             # Blender folders and the 3.13-only OCIO plugin resolve through the Blender uv root
+exclude-scripts = true                        # PEP 723 scripts check through their own inline environments
+
+[tool.ty.analysis]
+allowed-unresolved-imports   = ["icu.**", "uharfbuzz.**"] # icu and uharfbuzz re-export compiled extensions without stubs
+respect-type-ignore-comments = false                      # ty reads `ty: ignore` alone
+strict-equality-semantics    = true
+strict-generic-narrowing     = true
+
+[tool.ty.rules]
+all            = "error"
+unsound-return = "ignore" # Reports the `Unknown` ty infers for lambdas, comprehensions, and empty `frozendict()` calls as returned `Any`, mypy `no-any-return` reports real `Any` returns
+
+[tool.ty.terminal]
+error-on-warning = true
 
 # --- [VULTURE] --------------------------------------------------------------------------
 
@@ -903,10 +998,10 @@ trailing-comment-space-width    = 1
 "tombi-toml/pyproject".lsp.inlay-hint.dependency-version.enabled = false
 
 [tool.tombi.schema.format.rules]
-table-keys-order.enabled   = false
 array-values-order.enabled = false
+table-keys-order.enabled   = false
 
 [[tool.tombi.schemas]]
-path    = "https://www.schemastore.org/cargo-config.json"
 include = [".cargo/config.toml"]
+path    = "https://www.schemastore.org/cargo-config.json"
 strict  = false                                           # Cargo's `[unstable]` table takes every nightly `-Z` flag, which the schema lists only in part

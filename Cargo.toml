@@ -3,23 +3,36 @@
 # --- [MEMBERS]
 
 [workspace]
+exclude  = [".cache"]                           # Keeps unpacked Python source distributions outside the workspace
+members  = [
+    "libs/rust/*/*",
+    "products/ai/*",
+    "products/developer/dylint/*",
+    "tests/benchmarks/rust/*",
+    "tests/libs/rust/*/*",
+    "tests/products/ai/*",
+    "tests/products/developer/dylint/*",
+    "tests/products/developer/dylint/*/stable",
+    "tests/support/rust/*",
+]
 resolver = "3"
-# Nested workspaces uv sdist builds unpack under `.cache` stay out of members
-exclude  = [".cache"]
-members  = ["libs/rust/*/*", "products/ai/*", "products/developer/dylint/*", "tests/benchmarks/rust/*", "tests/libs/rust/*/*", "tests/products/ai/*", "tests/products/developer/dylint/*", "tests/products/developer/dylint/*/stable", "tests/support/rust/*"]
 
-# --- [IDENTITY]
+# --- [PACKAGE]
 
 [workspace.package]
+edition    = "2024"
 license    = "MIT"
 repository = "https://github.com/bsamiee/Rasm"
-edition    = "2024"
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [workspace.dependencies]
-# Rows commented "Defines <facade> types" hold the crate defining types a facade re-exports: rustc's `exported_private_dependencies`
-# follows each type to its defining crate, and crates.io crates mark no dependency public, so members mark these rows `public = true`
+# Rows marked "Defines <facade> types" supply the crates that define re-exported types.
+# Members exposing those types set `public = true` on the defining dependencies
+
+# --- [ARCHIVES]
+
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] } # Defaults add AES, bzip2, deflate64, LZMA, XZ, PPMd, zstd, and `time`
 
 # --- [ASYNC]
 
@@ -27,130 +40,73 @@ backon          = "1.7.1"
 blocking        = "1.7.0"
 futures         = "0.3.34"
 futures-channel = "0.3.34"
-futures-core    = "0.3.34"                                                                    # Defines futures types
-spin            = { version = "0.12.3", default-features = false, features = ["spin_mutex"] }
+futures-core    = "0.3.34" # Defines futures types
 tokio           = "1.55.0"
 tokio-stream    = "0.1.19"
 tokio-util      = "0.7.20"
 
-# --- [CONCURRENCY]
+# --- [BENCHMARKS]
 
-arc-swap = "1.9.5"
-rayon    = "1.12.0"
+criterion   = { version = "0.8.2", features = ["async_tokio"] }
+gungraun    = "0.20.2"
+xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 
 # --- [CACHES]
 
 moka = { version = "0.12.16", features = ["future", "sync"] }
 
-# --- [SYSTEM]
+# --- [COLLECTIONS]
 
-block2                = "0.6.2"
-dirs                  = "7.0.0"
-libc                  = "1.0.0-alpha.5"
-libproc               = "0.15.0"
-netstat2              = "0.11.2"
-nix                   = { version = "0.32.0", features = ["resource", "user"] }
-objc2                 = "0.6.5"
-# Framework crates of objc2 enable every class binding by default, and each consumer names the classes it reads
-objc2-app-kit         = { version = "0.3.2", default-features = false, features = ["std"] }
-objc2-foundation      = { version = "0.3.2", default-features = false, features = ["std"] }
-objc2-security        = { version = "0.3.2", default-features = false, features = ["std"] }
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std"] }
-perf-event2           = "0.7.4"
-process-wrap          = { version = "11.1.0", features = ["tokio1"] }
-rustix                = { version = "1.1.7", features = ["fs", "process"] }
-socket2               = "0.6.7"
-which                 = "8.0.7"
-windows               = "0.101.0"
-stacksafe             = "1.0.3"
-
-# --- [ERRORS]
-
-annotate-snippets    = "0.12.18"
-anyhow               = "1.0.105"                                   # Error type nuts-rs reports, and erased-error lint cases read it
+either               = "1.19.0"                                     # Defines itertools types
+enum-map             = { version = "3.1.0", features = ["serde"] }
+fixedbitset          = "0.5.9"
+hashbrown            = "0.17.2"                                     # `entry_ref` inserts an owned key on a miss alone, which std maps lack
+indexmap             = { version = "2.15.0", features = ["serde"] }
+itertools            = "0.16.0"
 nonempty-collections = { version = "1.5.0", features = ["serde"] }
-sysexits             = "0.13.0"
-thiserror            = "2.0.21"
-validated            = { version = "1.0.0", features = ["rayon"] }
+rustc-hash           = "2.1.5"                                      # Defines typst types
+smallvec             = "1.16.7"                                     # Defines kurbo types
+
+# --- [COLOR]
+
+color     = { version = "0.3.3", features = ["serde"] }
+colorgrad = { version = "0.9.0", features = ["named-colors", "preset"] }
+moxcms    = "0.9.3"
+
+# --- [COLUMNAR]
+
+arrow        = { version = ">=60.2.0, <61", features = ["ipc_compression"] }                                 # Capped at the release serde_arrow `arrow-60` links, adding a second num-bigint beside nalgebra's
+arrow-array  = ">=60.2.0, <61"                                                                               # Defines arrow types, capped with arrow
+arrow-schema = { version = ">=60.2.0, <61", features = ["canonical_extension_types"] }                       # Its `extension` module, which the arrow facade re-exports nowhere, capped with arrow
+parquet      = { version = ">=60.2.0, <61", features = ["arrow_canonical_extension_types", "object_store"] } # Capped with arrow
+serde_arrow  = { version = "0.16.0-rc.1", features = ["arrow-60"] }
+
+# --- [CONCURRENCY]
+
+arc-swap  = "1.9.5"
+rayon     = "1.12.0"
+spin      = { version = "0.12.3", default-features = false, features = ["spin_mutex"] }
+stacksafe = "1.0.3"
+
+# --- [CRYPTOGRAPHY]
+
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] } # Default `ring` adds ring beside aws-lc-rs
+rsa   = { version = "0.10.0", features = ["pkcs1v15"] }                                    # pdf_oxide `signatures` signs through `pkcs1v15`, which the rsa defaults it requests leave out
+sha2  = "0.11.3"
 
 # --- [DERIVES]
 
 derive-where = { version = "1.7.0", features = ["safe"] }                                                                                            # `safe` reads enum discriminants for `Ord` without unsafe code
-derive_more  = { version = "2.1.1", features = ["from", "into", "display", "debug", "error", "deref", "is_variant", "as_ref", "add", "add_assign"] }
+derive_more  = { version = "2.1.1", features = ["add", "add_assign", "as_ref", "debug", "deref", "display", "error", "from", "into", "is_variant"] }
 strum        = { version = "0.28.0", features = ["derive"] }
 
-# --- [COLLECTIONS]
+# --- [ERRORS]
 
-datasketches = { version = "0.7.1", features = ["tdigest"] }
-enum-map     = { version = "3.1.0", features = ["serde"] }
-fixedbitset  = "0.5.9"
-hashbrown    = "0.17.2"                                      # `entry_ref` inserts an owned key on a miss alone, which std maps lack
-indexmap     = { version = "2.15.0", features = ["serde"] }
-itertools    = "0.16.0"
-either       = "1.19.0"                                      # Defines itertools types
-smallvec     = "1.16.7"                                      # Defines kurbo types
-
-# --- [SERIALIZATION]
-
-bstr                = { version = "1.14.0", default-features = false }
-bytes               = { version = "1.12.2", features = ["serde"] }
-memchr              = "2.8.4"
-object              = { version = "0.41.1", default-features = false, features = ["read", "std"] }           # Default `compression` adds flate2 and ruzstd for compressed sections
-csv                 = "1.4.0"
-data-encoding       = "2.11.1"
-data-encoding-macro = "0.1.21"
-json-patch          = "6.0.0"
-rasn                = "0.30.0"
-rasn-cms            = "0.30.0"
-rmp-serde           = "1.3.1"
-serde               = { version = "1.0.230", features = ["derive"] }
-serde_core          = "1.0.230"                                                                              # Defines serde types
-serde-content       = "0.1.2"
-serde_json          = { version = "1.0.157", features = ["raw_value", "float_roundtrip", "preserve_order"] } # `preserve_order` makes `Map` an `IndexMap` for every crate in the graph
-serde_path_to_error = "0.1.20"
-serde_urlencoded    = "0.7.1"
-serde_with          = { version = "3.25.0", features = ["base64", "hex", "schemars_1"] }
-toml                = { version = "1.2.3", features = ["preserve_order"] }
-yoke                = { version = "0.8.4", features = ["derive"] }
-
-# --- [SCHEMA]
-
-jsonschema = { version = "0.67.0", default-features = false, features = ["resolve-file", "idna"] }        # Default `resolve-http` makes sync `validator_for` panic inside tokio on a remote `$ref`, and adds `tls-aws-lc-rs`
-schemars   = { version = "1.2.3", features = ["uuid1", "indexmap2", "url2", "bytes1", "preserve_order"] }
-
-# --- [NEWTYPES]
-
-bounded-integer = { version = "0.6.2", features = ["std", "serde1", "schemars1"] }
-nutype          = { version = "0.8.1", features = ["serde", "rust_decimal"] }
-ordered-float   = { version = "5.5.1", features = ["serde"] }
-strict-num      = { version = "0.2.0", default-features = false, features = ["serde"] } # Default `approx-eq` adds float-cmp
-typed_floats    = { version = "1.0.7", features = ["serde"] }
-
-# --- [TIME]
-
-jiff = { version = "1.1.1", features = ["serde"] }
-
-# --- [IDENTIFIERS]
-
-newtype-uuid        = { version = "1.4.0", features = ["v4", "v7", "serde"] }
-newtype-uuid-macros = "0.1.1"
-uuid                = { version = "1.30.0", features = ["v4", "v7", "serde"] }
-
-# --- [TEXT]
-
-bytesize = { version = "2.9.0", features = ["serde"] }
-heck     = "0.5.0"
-strsim   = "0.11.1"
-
-# --- [PARSING]
-
-regex = "1.13.2"
-
-# --- [MARKUP]
-
-quick-xml = { version = "0.43.0", features = ["serialize", "encoding"] }
-roxmltree = "0.21.3"
-xot       = "0.31.2"
+annotate-snippets = "0.12.18"
+anyhow            = "1.0.105"                                   # Error type nuts-rs reports, and erased-error lint cases read it
+sysexits          = "0.13.0"
+thiserror         = "2.0.21"
+validated         = { version = "1.0.0", features = ["rayon"] }
 
 # --- [FILES]
 
@@ -161,141 +117,8 @@ dunce        = "1.0.5"
 file-id      = "0.2.3"
 fs-err       = "3.3.3"
 tempfile     = "3.27.0"
-walkdir      = "3.1.1"
 typed-path   = "0.13.0"
-
-# --- [COMPRESSION]
-
-zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] } # Defaults add AES, bzip2, deflate64, LZMA, XZ, PPMd, zstd, and `time`
-
-# --- [CRYPTOGRAPHY]
-
-rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] } # Default `ring` adds ring beside aws-lc-rs
-rsa   = { version = "0.10.0", features = ["pkcs1v15"] }                                    # pdf_oxide `signatures` signs through `pkcs1v15`, which the rsa defaults it requests leave out
-sha2  = "0.11.3"
-
-# --- [SECRETS]
-
-secrecy = { version = "0.10.3", features = ["serde"] }
-
-# --- [HTTP]
-
-axum              = { version = "0.8.9", features = ["http2"] }
-form_urlencoded   = "1.2.3"
-http              = "1.6.0"
-iri-string        = "0.7.16"
-matchit           = "0.9.2"
-percent-encoding  = "2.3.2"
-reqwest           = { version = "0.13.5", features = ["json", "stream", "gzip", "zstd", "brotli", "blocking"] } # `blocking` serves typst-kit's synchronous downloader
-tokio-tungstenite = { version = "0.30.0", default-features = false }                                            # Default `connect` adds a client connector no member calls
-url               = { version = "2.5.9", features = ["serde"] }
-
-# --- [REMOTE_PROCEDURE_CALLS]
-
-dap-types  = { git = "https://github.com/zed-industries/dap-types", rev = "1b461b310481d01e02b2603c16d7144b926339f8" } # Revision Zed pins
-prost      = "0.14.6"
-rmcp       = { version = "3.17.0", default-features = false }                                                          # Default `chrono` adds chrono beside jiff, and consumers name their roles and transports
-sse-stream = "0.3.0"
-
-# --- [OBSERVABILITY]
-
-log                                 = "0.4.35"                                                                                                                               # Names the `SetLoggerError` `LogTracer::init` returns
-opentelemetry                       = "0.33.1"
-opentelemetry-appender-tracing      = "0.33.1"
-opentelemetry-instrumentation-tokio = "0.3.0"
-opentelemetry-otlp                  = { version = "0.33.1", features = ["grpc-tonic", "http-json", "reqwest-rustls", "tls-aws-lc", "tls-roots", "gzip-http", "gzip-tonic"] } # `OTEL_EXPORTER_OTLP_PROTOCOL` and `OTEL_EXPORTER_OTLP_COMPRESSION` choose at run time, so every transport and codec compiles in
-opentelemetry-proto                 = "0.33.1"
-opentelemetry-resource-detectors    = "0.13.1"
-opentelemetry-semantic-conventions  = { version = "0.33.1", features = ["semconv_experimental"] }
-opentelemetry_sdk                   = "0.33.1"
-sysinfo                             = { version = "0.40.5", default-features = false, features = ["system"] }                                                                # `system` alone links no IOKit
-tracing                             = "0.1.45"
-tracing-core                        = "0.1.37"                                                                                                                               # Defines tracing types
-tracing-log                         = "0.2.0"
-tracing-opentelemetry               = { git = "https://github.com/tokio-rs/tracing-opentelemetry", rev = "e395bcddaa379b2414c453a228501eacef23f0a3" }                        # Commit recording u64, i128, and u128 fields as integers, ahead of any release
-tracing-subscriber                  = { version = "0.3.24", features = ["env-filter"] }
-
-# --- [USER_INTERFACE]
-
-anstream          = "1.0.1"
-anstyle           = "1.0.15"
-clap              = { version = "4.6.10", features = ["cargo", "derive", "env"] }
-clap_builder      = "4.6.10"                                                                                   # Defines clap types
-clap_complete     = { version = "4.6.12", features = ["unstable-dynamic"] }                                    # `unstable-dynamic` gates `CompleteEnv` and turns on `clap/unstable-ext`
-clap_mangen       = { version = "0.3.4", features = ["env"] }
-colorchoice-clap  = "1.0.9"
-comfy-table       = "8.0.1"
-crossterm         = { version = "0.29.0", features = ["event-stream", "serde"] }
-inquire           = { version = "0.9.5", features = ["editor"] }
-minus             = { version = "5.8.0", features = ["static_output", "search"] }
-ratatui           = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache"] } # Default `all-widgets` adds `time` through its calendar, and `underline-color` a termwiz edge with older nix and thiserror
-ratatui-core      = { version = "0.1.2", features = ["std", "anstyle"] }
-tracing-indicatif = "0.3.14"
-tui-logger        = { version = "0.18.3", features = ["crossterm", "tracing-support"] }
-
-# --- [COLUMNAR]
-
-arrow        = { version = ">=60.2.0, <61", features = ["ipc_compression"] }                                 # Capped at the release serde_arrow `arrow-60` links, adding a second num-bigint beside nalgebra's
-arrow-array  = { version = ">=60.2.0, <61" }                                                                 # Defines arrow types, capped with arrow
-arrow-schema = { version = ">=60.2.0, <61", features = ["canonical_extension_types"] }                       # Its `extension` module, which the arrow facade re-exports nowhere, capped with arrow
-parquet      = { version = ">=60.2.0, <61", features = ["object_store", "arrow_canonical_extension_types"] } # Capped with arrow
-serde_arrow  = { version = "0.16.0-rc.1", features = ["arrow-60"] }
-
-# --- [MATHEMATICS]
-
-almost       = "0.2.0"
-average      = { version = "0.17.0", default-features = false, features = ["std", "serde"] }                          # Default `libm` swaps std math for libm
-bilby        = "0.3.0"
-bytemuck     = "1.25.2"
-csaps        = "0.5.0"                                                                                                # Adds a second itertools, older approx and num-complex through the `alga` default of its sprs, and LGPL-2.1 sprs-ldl
-dashu        = { version = "0.6.4", features = ["num-traits"] }
-faer         = { version = "0.24.4", default-features = false, features = ["std", "rayon", "sparse-linalg"] }         # Default `rand` adds an older rand beside the catalog's, and `npy` NumPy file reads
-gauss-quad   = { version = "0.3.2", default-features = false, features = ["rayon"] }                                  # Default `libm` swaps std math for libm
-glamx        = { version = "0.3.1", features = ["nalgebra"] }
-libm         = "0.2.16"
-nalgebra     = { version = "0.35.0", features = ["serde-serialize", "convert-glam033", "convert-bytemuck", "rayon"] }
-openblas-src = { version = "0.10", features = ["system"] }
-typenum      = "1.20.1"                                                                                               # Defines nalgebra and uom types
-ndarray      = { version = "0.17.2", features = ["rayon", "serde"] }
-num-complex  = "0.4.6"
-num-dual     = "0.16.0"
-num-traits   = "0.2.19"
-rand         = { version = "0.10.5", features = ["chacha"] }
-rand_core    = "0.10.1"                                                                                               # Defines rand types
-rust_decimal = { version = "1.43.0", features = ["serde-with-str"] }
-sobol_burley = "0.5.0"
-statrs       = "0.19.1"
-uom          = { version = "0.38.0", features = ["use_serde"] }
-
-# --- [SIGNALS]
-
-apodize      = "1.0.0"
-biquad       = "0.6.0"
-ndarray-conv = { version = "0.6.1", features = ["rayon"] }
-realfft      = "3.5.1"
-rustdct      = "0.7.1"
-rustfft      = "6.4.1"
-
-# --- [SOLVERS]
-
-basin      = "4.2.0"
-clarabel   = { version = "0.11.1", features = ["sdp", "blas-src", "lapack-src"] }                                                                                       # Conic optimization supplies its native BLAS and LAPACK provider
-diffsol    = "0.20.3"
-diffsol-la = "0.3.1"                                                                                                                                                    # Defines diffsol types
-fmi        = { git = "https://github.com/jondo2010/rust-fmi", rev = "4bbde9eace170ab5a29d95a7d0c1e4c64697e1a4", default-features = false, features = ["fmi2", "fmi3"] } # Commit linking the catalog's zip ahead of any release; default `ls-bus` adds the FMI 3 bus layer and bytes, and fmi-sys runs bindgen on libclang whatever the features
-fmi-schema = { git = "https://github.com/jondo2010/rust-fmi", rev = "4bbde9eace170ab5a29d95a7d0c1e4c64697e1a4" }                                                        # Defines fmi types, at fmi's commit
-good_lp    = { version = "1.16.0", default-features = false, features = ["highs"] }                                                                                     # HiGHS builds with CMake and bindgen on libclang, so `rasm-optimization` gates it behind its default `linear` feature; default `coin_cbc` links CBC
-nlopt      = "0.8.1"                                                                                                                                                    # NLopt links static, its Luksan algorithms under LGPL
-nuts-rs    = "0.19.1"
-
-# --- [GRAPHS]
-
-dugong          = "0.13.1"
-dugong-graphlib = "0.13.1"                                                              # Defines dugong types
-leiden-rs       = { version = "0.8.1", default-features = false, features = ["rayon"] } # Default `cli` adds clap, and `gryf` a second graph library
-manatee         = "0.13.1"
-petgraph        = "0.8.3"
-rustworkx-core  = "0.18.1"
+walkdir      = "3.1.1"
 
 # --- [GEOMETRY]
 
@@ -308,44 +131,321 @@ kiddo               = { version = "6.4.0", default-features = false, features = 
 manifold-rust       = { version = "0.19.10", features = ["parallel"] }
 meshopt             = "0.7.0"
 parry3d-f64         = { version = "0.31.1", features = ["parallel"] }
+rstar               = "0.14.0"
 spade               = "2.15.1"
 static_aabb2d_index = "2.1.0"
-
-# --- [INTERCHANGE]
-
-acadrust = "0.6.9"
-pcd-rs   = "0.13.0"
 
 # --- [GEOSPATIAL]
 
 geo               = { version = "0.34.0", features = ["serde"] }
 geo-types         = { version = "0.7.21", features = ["serde"] }
 geographiclib-rs  = { version = "0.2.7", default-features = false }                                                                                                        # Default `accurate` adds exact summation for polygon areas
-grib              = { version = "0.21.2", default-features = false, features = ["jpeg2000-unpack-with-hayro", "png-unpack-with-png-crate", "ccsds-unpack-with-rust-aec"] } # Defaults `jpeg2000-unpack-with-openjpeg` and `ccsds-unpack-with-libaec` build C
+grib              = { version = "0.21.2", default-features = false, features = ["ccsds-unpack-with-rust-aec", "jpeg2000-unpack-with-hayro", "png-unpack-with-png-crate"] } # Defaults `jpeg2000-unpack-with-openjpeg` and `ccsds-unpack-with-libaec` build C
 proj              = "0.32.0"                                                                                                                                               # Links system PROJ through pkg-config, else builds it from source with `cmake` and a `sqlite3` binary
 proj-sys          = "0.28.0"                                                                                                                                               # PROJ calls `proj` wraps none of (`proj_factors`)
-rstar             = "0.14.0"
 solar-positioning = "0.8.1"
 thermalcomfort    = "4.9.1"                                                                                                                                                # Adds a newer heapless beside the older copies
 
-# --- [COLOR]
+# --- [GRAPHICS]
 
-color     = { version = "0.3.3", features = ["serde"] }
-colorgrad = { version = "0.9.0", features = ["preset", "named-colors"] }
-moxcms    = "0.9.3"
+kurbo        = { version = "0.13.2", features = ["serde"] }
+linesweeper  = "0.5.0"
+usvg         = { version = ">=0.47.0, <0.48", default-features = false, features = ["text"] } # Matches krilla-svg and Typst. Default `system-fonts` and `memmap-fonts` enable system-font discovery
+vello_common = "0.5.0"
+
+# --- [GRAPHS]
+
+dugong          = "0.13.1"
+dugong-graphlib = "0.13.1"                                                              # Defines dugong types
+leiden-rs       = { version = "0.8.1", default-features = false, features = ["rayon"] } # Default `cli` adds clap, and `gryf` a second graph library
+manatee         = "0.13.1"
+petgraph        = "0.8.3"
+rustworkx-core  = "0.18.1"
+
+# --- [HTTP]
+
+axum              = { version = "0.8.9", features = ["http2"] }
+form_urlencoded   = "1.2.3"
+http              = "1.6.0"
+http-body-util    = "0.1.5"
+hyper             = { version = "1.13.1", features = ["client", "http1", "http2"] }
+hyper-util        = { version = "0.1.22", features = ["client-legacy", "http1", "http2", "tokio"] }
+iri-string        = "0.7.16"
+matchit           = "0.9.2"
+percent-encoding  = "2.3.2"
+reqwest           = { version = "0.13.5", features = ["blocking", "brotli", "gzip", "json", "stream", "zstd"] } # `blocking` serves typst-kit's synchronous downloader
+sse-stream        = "0.3.0"
+tokio-tungstenite = { version = "0.30.0", default-features = false }                                            # Default `connect` adds a client connector no member calls
+url               = { version = "2.5.9", features = ["serde"] }
+
+# --- [IDENTIFIERS]
+
+newtype-uuid        = { version = "1.4.0", features = ["serde", "v4", "v7"] }
+newtype-uuid-macros = "0.1.1"
+uuid                = { version = "1.30.0", features = ["serde", "v4", "v7"] }
 
 # --- [IMAGING]
 
-fast_image_resize = { version = "6.2.0", features = ["rayon", "image"] }
-image             = { version = "0.25.10", default-features = false, features = ["rayon", "png", "jpeg", "tiff", "webp"] } # Default `default-formats` adds AVIF through rav1e, EXR, DDS, HDR, and other codecs
+fast_image_resize = { version = "6.2.0", features = ["image", "rayon"] }
+image             = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "rayon", "tiff", "webp"] } # Default `default-formats` adds AVIF through rav1e, EXR, DDS, HDR, and other codecs
 image-compare     = "0.5.0"
 imagesize         = "0.15.0"
 png               = "0.18.1"                                                                                               # Release tiny-skia links
 tiff              = { version = "0.11.3", features = ["zstd"] }                                                            # `zstd` adds an older zstd beside the one parquet and zip link
 
+# --- [INTERCHANGE]
+
+acadrust = "0.6.9"
+pcd-rs   = "0.13.0"
+
+# --- [LINTING]
+
+cargo_metadata = "0.23.1"
+clippy_utils   = { git = "https://github.com/rust-lang/rust-clippy", rev = "2dd71153b54873bce06a89b65653f346fb528d13" }
+dylint_linting = "6.7.0"
+
+# --- [MATHEMATICS]
+
+almost       = "0.2.0"
+bilby        = "0.3.0"
+bytemuck     = "1.25.2"
+csaps        = "0.5.0"                                                                                                # Adds a second itertools, older approx and num-complex through the `alga` default of its sprs, and LGPL-2.1 sprs-ldl
+dashu        = { version = "0.6.4", features = ["num-traits"] }
+faer         = { version = "0.24.4", default-features = false, features = ["rayon", "sparse-linalg", "std"] }         # Default `rand` adds an older rand beside the catalog's, and `npy` NumPy file reads
+gauss-quad   = { version = "0.3.2", default-features = false, features = ["rayon"] }                                  # Default `libm` swaps std math for libm
+glamx        = { version = "0.3.1", features = ["nalgebra"] }
+libm         = "0.2.16"
+nalgebra     = { version = "0.35.0", features = ["convert-bytemuck", "convert-glam033", "rayon", "serde-serialize"] }
+ndarray      = { version = "0.17.2", features = ["rayon", "serde"] }
+num-complex  = "0.4.6"
+num-dual     = "0.16.0"
+num-traits   = "0.2.19"
+openblas-src = { version = "0.10", features = ["system"] }
+rust_decimal = { version = "1.43.0", features = ["serde-with-str"] }
+typenum      = "1.20.1"                                                                                               # Defines nalgebra and uom types
+uom          = { version = "0.38.0", features = ["use_serde"] }
+
+# --- [MEMBERS]
+
+derang                  = { path = "products/ai/derang", artifact = "bin" }
+mcp-muxer               = { path = "products/ai/muxer", artifact = "bin" }
+rasm-arrow              = { path = "libs/rust/data/arrow", version = "0.1.0" }
+rasm-bcf                = { path = "libs/rust/interchange/bcf", version = "0.1.0" }
+rasm-bench              = { path = "tests/support/rust/bench" }
+rasm-cli                = { path = "libs/rust/terminal/cli", version = "0.1.0", default-features = false }
+rasm-drafting           = { path = "libs/rust/graphics/drafting", version = "0.1.0" }
+rasm-drawing            = { path = "libs/rust/graphics/drawing", version = "0.1.0" }
+rasm-dwg                = { path = "libs/rust/interchange/dwg", version = "0.1.0" }
+rasm-dynamic-simulation = { path = "libs/rust/mathematics/dynamic-simulation", version = "0.1.0" }
+rasm-form-finding       = { path = "libs/rust/geometry/form-finding", version = "0.1.0" }
+rasm-graphs             = { path = "libs/rust/mathematics/graphs", version = "0.1.0", default-features = false }
+rasm-ifc                = { path = "libs/rust/interchange/ifc", version = "0.1.0" }
+rasm-implicit-modeling  = { path = "libs/rust/geometry/implicit-modeling", version = "0.1.0" }
+rasm-mcp                = { path = "libs/rust/ai/mcp", version = "0.1.0" }
+rasm-mesh               = { path = "libs/rust/geometry/mesh", version = "0.1.0" }
+rasm-numerical-analysis = { path = "libs/rust/mathematics/numerical-analysis", version = "0.1.0" }
+rasm-optimization       = { path = "libs/rust/mathematics/optimization", version = "0.1.0", default-features = false }
+rasm-pdf                = { path = "libs/rust/documents/pdf", version = "0.1.0" }
+rasm-planar-geometry    = { path = "libs/rust/geometry/planar-geometry", version = "0.1.0" }
+rasm-proximity          = { path = "libs/rust/geometry/proximity", version = "0.1.0" }
+rasm-signal-processing  = { path = "libs/rust/mathematics/signal-processing", version = "0.1.0" }
+rasm-site               = { path = "libs/rust/geospatial/site", version = "0.1.0" }
+rasm-stats              = { path = "libs/rust/mathematics/stats", version = "0.1.0" }
+rasm-telemetry          = { path = "libs/rust/observability/telemetry", version = "0.1.0" }
+rasm-testing            = { path = "tests/support/rust/testing" }
+rasm-typst              = { path = "libs/rust/documents/typst", version = "0.1.0" }
+rasm-weather            = { path = "libs/rust/geospatial/weather", version = "0.1.0" }
+rasm-workbooks          = { path = "libs/rust/documents/workbooks", version = "0.1.0" }
+taraz-auxiliary         = { path = "tests/products/developer/dylint/taraz/auxiliary" }
+
+# --- [NEWTYPES]
+
+bounded-integer = { version = "0.6.2", features = ["schemars1", "serde1", "std"] }
+nutype          = { version = "0.8.1", features = ["rust_decimal", "serde"] }
+ordered-float   = { version = "5.5.1", features = ["serde"] }
+strict-num      = { version = "0.2.0", default-features = false, features = ["serde"] } # Default `approx-eq` adds float-cmp
+typed_floats    = { version = "1.0.7", features = ["serde"] }
+
+# --- [OBSERVABILITY]
+
+log                                 = "0.4.35"                                                                                                                               # Names the `SetLoggerError` `LogTracer::init` returns
+opentelemetry                       = "0.33.1"
+opentelemetry-appender-tracing      = "0.33.1"
+opentelemetry-instrumentation-tokio = "0.3.0"
+opentelemetry-otlp                  = { version = "0.33.1", features = ["grpc-tonic", "gzip-http", "gzip-tonic", "http-json", "reqwest-rustls", "tls-aws-lc", "tls-roots"] } # `OTEL_EXPORTER_OTLP_PROTOCOL` and `OTEL_EXPORTER_OTLP_COMPRESSION` select the transport and compression at run time
+opentelemetry-proto                 = "0.33.1"
+opentelemetry-resource-detectors    = "0.13.1"
+opentelemetry-semantic-conventions  = { version = "0.33.1", features = ["semconv_experimental"] }
+opentelemetry_sdk                   = "0.33.1"
+sysinfo                             = { version = "0.40.5", default-features = false, features = ["system"] }                                                                # `system` alone links no IOKit
+tracing                             = "0.1.45"
+tracing-core                        = "0.1.37"                                                                                                                               # Defines tracing types
+tracing-log                         = "0.2.0"
+tracing-opentelemetry               = { git = "https://github.com/tokio-rs/tracing-opentelemetry", rev = "e395bcddaa379b2414c453a228501eacef23f0a3" }                        # Commit recording u64, i128, and u128 fields as integers, ahead of any release
+tracing-subscriber                  = { version = "0.3.24", features = ["env-filter"] }
+
+# --- [PDF]
+
+hayro           = "0.10.0"
+hayro-interpret = "0.10.0"
+hayro-svg       = "0.10.0"
+hayro-syntax    = "0.10.0"                                                                                                    # Sits beside krilla's older copy, so PDFs cross between them as bytes
+krilla          = { version = "0.8.2", features = ["pdf", "rayon"] }                                                          # Defaults stay, as krilla-svg requests them
+krilla-svg      = "0.8.1"                                                                                                     # Turns on krilla defaults (rustybuzz) and usvg and fontdb defaults (system-font code)
+lopdf           = { version = "0.48.0", default-features = false, features = ["rayon"] }                                      # Default `chrono-clock` adds chrono beside jiff
+pdf-writer      = "0.16.0"
+pdf_oxide       = { version = "0.3.78", default-features = false, features = ["icc", "jpeg2000", "ocr-tract", "signatures"] } # Default `legacy-crypto` stays off; adds chrono and env_logger beside jiff and tracing, and `icc` adds qcms beside moxcms
+
+# --- [RPC]
+
+dap-types = { git = "https://github.com/zed-industries/dap-types", rev = "1b461b310481d01e02b2603c16d7144b926339f8" } # Revision Zed pins
+prost     = "0.14.6"
+rmcp      = { version = "3.17.0", default-features = false }                                                          # Default `chrono` adds chrono beside jiff, and consumers name their roles and transports
+
+# --- [SCHEMA]
+
+jsonschema = { version = "0.67.0", default-features = false, features = ["idna", "resolve-file"] }        # Default `resolve-http` makes sync `validator_for` panic inside tokio on a remote `$ref`, and adds `tls-aws-lc-rs`
+schemars   = { version = "1.2.3", features = ["bytes1", "indexmap2", "preserve_order", "url2", "uuid1"] }
+
+# --- [SECRETS]
+
+secrecy = { version = "0.10.3", features = ["serde"] }
+
+# --- [SERIALIZATION]
+
+bytes               = { version = "1.12.2", features = ["serde"] }
+csv                 = "1.4.0"
+data-encoding       = "2.11.1"
+data-encoding-macro = "0.1.21"
+json-patch          = "6.0.0"
+rasn                = "0.30.0"
+rasn-cms            = "0.30.0"
+rmp-serde           = "1.3.1"
+serde               = { version = "1.0.230", features = ["derive"] }
+serde-content       = "0.1.2"
+serde_core          = "1.0.230"                                                                              # Defines serde types
+serde_json          = { version = "1.0.157", features = ["float_roundtrip", "preserve_order", "raw_value"] } # `preserve_order` makes `Map` an `IndexMap` for every crate in the graph
+serde_path_to_error = "0.1.20"
+serde_urlencoded    = "0.7.1"
+serde_with          = { version = "3.25.0", features = ["base64", "hex", "schemars_1"] }
+toml                = { version = "1.2.3", features = ["preserve_order"] }
+yoke                = { version = "0.8.4", features = ["derive"] }
+
+# --- [SIGNAL_PROCESSING]
+
+apodize      = "1.0.0"
+biquad       = "0.6.0"
+ndarray-conv = { version = "0.6.1", features = ["rayon"] }
+realfft      = "3.5.1"
+rustdct      = "0.7.1"
+rustfft      = "6.4.1"
+
+# --- [SOLVERS]
+
+basin      = "4.2.0"
+clarabel   = { version = "0.11.1", features = ["blas-src", "lapack-src", "sdp"] }                                                                                       # Conic optimization supplies its native BLAS and LAPACK provider
+diffsol    = "0.20.3"
+diffsol-la = "0.3.1"                                                                                                                                                    # Defines diffsol types
+fmi        = { git = "https://github.com/jondo2010/rust-fmi", rev = "4bbde9eace170ab5a29d95a7d0c1e4c64697e1a4", default-features = false, features = ["fmi2", "fmi3"] } # Commit linking the catalog's zip ahead of any release; default `ls-bus` adds the FMI 3 bus layer and bytes, and fmi-sys runs bindgen on libclang whatever the features
+fmi-schema = { git = "https://github.com/jondo2010/rust-fmi", rev = "4bbde9eace170ab5a29d95a7d0c1e4c64697e1a4" }                                                        # Defines fmi types, at fmi's commit
+good_lp    = { version = "1.16.0", default-features = false, features = ["highs"] }                                                                                     # HiGHS builds with CMake and bindgen on libclang, so `rasm-optimization` gates it behind its default `linear` feature; default `coin_cbc` links CBC
+nlopt      = "0.8.1"                                                                                                                                                    # NLopt links static, its Luksan algorithms under LGPL
+
+# --- [STATISTICS]
+
+average      = { version = "0.17.0", default-features = false, features = ["serde", "std"] } # Default `libm` swaps std math for libm
+datasketches = { version = "0.7.1", features = ["tdigest"] }
+nuts-rs      = "0.19.1"
+rand         = { version = "0.10.5", features = ["chacha"] }
+rand_core    = "0.10.1"                                                                      # Defines rand types
+sobol_burley = "0.5.0"
+statrs       = "0.19.1"
+
+# --- [SYSTEM]
+
+block2                = "0.6.2"
+dirs                  = "7.0.0"
+libc                  = "1.0.0-alpha.5"
+libproc               = "0.15.0"
+netstat2              = "0.11.2"
+nix                   = { version = "0.32.0", features = ["resource", "user"] }
+objc2                 = "0.6.5"
+objc2-app-kit         = { version = "0.3.2", default-features = false, features = ["std"] }          # Framework bindings opt in to the classes each consumer uses
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std"] }
+objc2-foundation      = { version = "0.3.2", default-features = false, features = ["std"] }
+objc2-security        = { version = "0.3.2", default-features = false, features = ["std"] }
+object                = { version = "0.41.1", default-features = false, features = ["read", "std"] } # Default `compression` adds flate2 and ruzstd for compressed sections
+perf-event2           = "0.7.4"
+process-wrap          = { version = "11.1.0", features = ["tokio1"] }
+rustix                = { version = "1.1.7", features = ["fs", "process"] }
+socket2               = "0.6.7"
+which                 = "8.0.7"
+windows               = "0.101.0"
+
+# --- [TERMINAL]
+
+anstream          = "1.0.1"
+anstyle           = "1.0.15"
+clap              = { version = "4.6.10", features = ["cargo", "derive", "env"] }
+clap_builder      = "4.6.10"                                                                                   # Defines clap types
+clap_complete     = { version = "4.6.12", features = ["unstable-dynamic"] }                                    # `unstable-dynamic` gates `CompleteEnv` and turns on `clap/unstable-ext`
+clap_mangen       = { version = "0.3.4", features = ["env"] }
+colorchoice-clap  = "1.0.9"
+comfy-table       = "8.0.1"
+crossterm         = { version = "0.29.0", features = ["event-stream", "serde"] }
+inquire           = { version = "0.9.5", features = ["editor"] }
+minus             = { version = "5.8.0", features = ["search", "static_output"] }
+ratatui           = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache"] } # Default `all-widgets` adds `time` through its calendar, and `underline-color` a termwiz edge with older nix and thiserror
+ratatui-core      = { version = "0.1.2", features = ["anstyle", "std"] }
+tracing-indicatif = "0.3.14"
+tui-logger        = { version = "0.18.3", features = ["crossterm", "tracing-support"] }
+vt100             = "0.18.1"
+
+# --- [TESTING]
+
+approx                 = { version = "0.7.0", features = ["vec_impl"] }
+insta                  = { version = "1.49.0", features = ["filters", "json", "redactions"] }
+proptest               = { version = "1.12.0", features = ["attr-macro"] }
+proptest-state-machine = "0.9.0"
+rstest                 = "0.29.1"
+similar-asserts        = "2.0.0"
+tokio-test             = "0.4.6"
+tracing-test           = "0.2.6"
+wiremock               = "0.6.5"
+
+# --- [TEXT]
+
+bstr     = { version = "1.14.0", default-features = false }
+bytesize = { version = "2.9.0", features = ["serde"] }
+heck     = "0.5.0"
+memchr   = "2.8.4"
+regex    = "1.13.2"
+strsim   = "0.11.1"
+
+# --- [TIME]
+
+jiff = { version = "1.1.1", features = ["serde"] }
+
+# --- [TYPESETTING]
+
+comemo        = "0.5.1"
+ecow          = ">=0.2.6, <0.3"                                                            # Defines typst types, capped at the release typst links
+typst         = "0.15.1"                                                                   # typst-library adds `time` beside jiff, an older toml, syntect, and hayagriva with biblatex, and turns on image `gif` and `webp`
+typst-assets  = { version = "0.15.1", features = ["fonts"] }
+typst-bundle  = "0.15.1"
+typst-html    = "0.15.1"
+typst-kit     = { version = "0.15.1", features = ["emit-diagnostics", "system-packages"] } # `emit-diagnostics` uses codespan-reporting. Font embedding and scanning stay opt-in for consumers
+typst-layout  = "0.15.1"
+typst-library = "0.15.1"                                                                   # Defines typst types
+typst-pdf     = "0.15.1"
+typst-render  = "0.15.1"
+typst-svg     = "0.15.1"
+typst-syntax  = "0.15.1"                                                                   # Defines typst types
+typst-utils   = "0.15.1"                                                                   # Defines typst types
+
 # --- [TYPOGRAPHY]
 
-fontdb                     = { version = ">=0.23.0, <0.24", default-features = false, features = ["std"] } # Capped at the release krilla-svg and typst link; defaults `fs`, `memmap`, and `fontconfig` scan system fonts
+fontdb                     = { version = ">=0.23.0, <0.24", default-features = false, features = ["std"] } # Matches krilla-svg and Typst. Default `fs`, `memmap`, and `fontconfig` enable system-font discovery
 fontique                   = { version = "0.14.0", default-features = false, features = ["std"] }          # Release parley links; default `system` scans system fonts
 linebender_resource_handle = "0.1.1"
 parlance                   = "0.1.2"
@@ -354,117 +454,188 @@ read-fonts                 = "0.47.0"                                           
 skrifa                     = "0.50.0"
 ttf-parser                 = "0.25.1"                                                                      # Release typst links
 
-# --- [GRAPHICS]
-
-kurbo        = { version = "0.13.2", features = ["serde"] }
-linesweeper  = "0.5.0"
-usvg         = { version = ">=0.47.0, <0.48", default-features = false, features = ["text"] } # Capped at the release krilla-svg and typst link; defaults `system-fonts` and `memmap-fonts` scan system fonts
-vello_common = "0.5.0"
-
 # --- [VISUALIZATION]
 
-merman        = { version = "0.13.1", default-features = false, features = ["all-diagrams", "svg", "layout-cytoscape", "layout-dagre", "native-fonts"] } # Defaults add the ELK layout
+merman        = { version = "0.13.1", default-features = false, features = ["all-diagrams", "layout-cytoscape", "layout-dagre", "native-fonts", "svg"] } # Defaults add the ELK layout
 merman-export = "0.13.1"                                                                                                                                 # Defines merman types
 merman-model  = "0.13.1"                                                                                                                                 # Defines merman types
 
-# --- [DOCUMENTS]
+# --- [WORKBOOKS]
 
-calamine         = "0.40.0"                                                                                                    # `dates` adds chrono beside jiff; ODS writing waits on a spreadsheet-ods release linking the catalog's zip
-comemo           = "0.5.1"
-ecow             = ">=0.2.6, <0.3"                                                                                             # Defines typst types, capped at the release typst links
-hayro            = "0.10.0"
-hayro-interpret  = "0.10.0"
-hayro-svg        = "0.10.0"
-hayro-syntax     = "0.10.0"                                                                                                    # Sits beside krilla's older copy, so PDFs cross between them as bytes
-ironcalc         = "0.9.1"                                                                                                     # Adds chrono and chrono-tz beside jiff
-ironcalc_base    = "0.9.1"                                                                                                     # Defines ironcalc types
-krilla           = { version = "0.8.2", features = ["pdf", "rayon"] }                                                          # Defaults stay, as krilla-svg requests them
-krilla-svg       = "0.8.1"                                                                                                     # Turns on krilla defaults (rustybuzz) and usvg and fontdb defaults (system-font code)
-lopdf            = { version = "0.48.0", default-features = false, features = ["rayon"] }                                      # Default `chrono-clock` adds chrono beside jiff
-pdf-writer       = "0.16.0"
+calamine         = "0.40.0"                                                                                                  # `dates` adds chrono beside jiff; ODS writing waits on a spreadsheet-ods release linking the catalog's zip
+ironcalc         = "0.9.1"                                                                                                   # Adds chrono and chrono-tz beside jiff
+ironcalc_base    = "0.9.1"                                                                                                   # Defines ironcalc types
 msoffice-crypto  = { version = "0.1.1", features = ["legacy-binary"] }
-pdf_oxide        = { version = "0.3.78", default-features = false, features = ["icc", "signatures", "jpeg2000", "ocr-tract"] } # Default `legacy-crypto` stays off; adds chrono and env_logger beside jiff and tracing, and `icc` adds qcms beside moxcms
-rust_xlsxwriter  = "0.107.0"                                                                                                   # `jiff` dates go unchecked against the year range Excel holds
-rustc-hash       = "2.1.5"                                                                                                     # Defines typst types
-typst            = "0.15.1"                                                                                                    # typst-library adds `time` beside jiff, an older toml, syntect, and hayagriva with biblatex, and turns on image `gif` and `webp`
-typst-assets     = { version = "0.15.1", features = ["fonts"] }
-typst-bundle     = "0.15.1"
-typst-html       = "0.15.1"
-typst-kit        = { version = "0.15.1", features = ["system-packages", "emit-diagnostics"] }                                  # `emit-diagnostics` adds codespan-reporting with an older unicode-width beside ratatui's; `embedded-fonts` goes on the row of a crate passing `fonts::embedded()`, and `scan-fonts` scans system fonts
-typst-layout     = "0.15.1"
-typst-library    = "0.15.1"                                                                                                    # Defines typst types
-typst-pdf        = "0.15.1"
-typst-render     = "0.15.1"
-typst-svg        = "0.15.1"
-typst-syntax     = "0.15.1"                                                                                                    # Defines typst types
-typst-utils      = "0.15.1"                                                                                                    # Defines typst types
+rust_xlsxwriter  = "0.107.0"                                                                                                 # `jiff` dates go unchecked against the year range Excel holds
 umya-spreadsheet = { git = "https://github.com/MathNya/umya-spreadsheet", rev = "08ef4df65c9a05a4fa6a996bf5613f626e341a9e" }
 
-# --- [BUILD]
+# --- [XML]
 
-cargo_metadata = "0.23.1"
-
-# --- [LINTING]
-
-clippy_utils   = { git = "https://github.com/rust-lang/rust-clippy", rev = "2dd71153b54873bce06a89b65653f346fb528d13" }
-dylint_linting = "6.7.0"
-
-# --- [TESTING]
-
-approx                 = { version = "0.7.0", features = ["vec_impl"] }
-criterion              = { version = "0.8.2", features = ["async_tokio"] }
-gungraun               = "0.20.2"
-xxhash-rust            = { version = "0.8.21", features = ["xxh3"] }
-insta                  = { version = "1.49.0", features = ["json", "redactions", "filters"] }
-http-body-util         = "0.1.5"
-hyper                  = { version = "1.13.1", features = ["client", "http1", "http2"] }
-hyper-util             = { version = "0.1.22", features = ["client-legacy", "tokio", "http1", "http2"] }
-proptest               = { version = "1.12.0", features = ["attr-macro"] }
-proptest-state-machine = "0.9.0"
-rstest                 = "0.29.1"
-similar-asserts        = "2.0.0"
-tokio-test             = "0.4.6"
-tracing-test           = "0.2.6"
-vt100                  = "0.18.1"
-wiremock               = "0.6.5"
-
-# --- [MEMBERS]
-
-rasm-mcp                = { path = "libs/rust/ai/mcp", version = "0.1.0" }
-rasm-arrow              = { path = "libs/rust/data/arrow", version = "0.1.0" }
-rasm-pdf                = { path = "libs/rust/documents/pdf", version = "0.1.0" }
-rasm-typst              = { path = "libs/rust/documents/typst", version = "0.1.0" }
-rasm-workbooks          = { path = "libs/rust/documents/workbooks", version = "0.1.0" }
-rasm-form-finding       = { path = "libs/rust/geometry/form-finding", version = "0.1.0" }
-rasm-implicit-modeling  = { path = "libs/rust/geometry/implicit-modeling", version = "0.1.0" }
-rasm-mesh               = { path = "libs/rust/geometry/mesh", version = "0.1.0" }
-rasm-planar-geometry    = { path = "libs/rust/geometry/planar-geometry", version = "0.1.0" }
-rasm-proximity          = { path = "libs/rust/geometry/proximity", version = "0.1.0" }
-rasm-site               = { path = "libs/rust/geospatial/site", version = "0.1.0" }
-rasm-weather            = { path = "libs/rust/geospatial/weather", version = "0.1.0" }
-rasm-drafting           = { path = "libs/rust/graphics/drafting", version = "0.1.0" }
-rasm-drawing            = { path = "libs/rust/graphics/drawing", version = "0.1.0" }
-rasm-bcf                = { path = "libs/rust/interchange/bcf", version = "0.1.0" }
-rasm-dwg                = { path = "libs/rust/interchange/dwg", version = "0.1.0" }
-rasm-ifc                = { path = "libs/rust/interchange/ifc", version = "0.1.0" }
-rasm-dynamic-simulation = { path = "libs/rust/mathematics/dynamic-simulation", version = "0.1.0" }
-rasm-graphs             = { path = "libs/rust/mathematics/graphs", version = "0.1.0", default-features = false }
-rasm-numerical-analysis = { path = "libs/rust/mathematics/numerical-analysis", version = "0.1.0" }
-rasm-optimization       = { path = "libs/rust/mathematics/optimization", version = "0.1.0", default-features = false }
-rasm-signal-processing  = { path = "libs/rust/mathematics/signal-processing", version = "0.1.0" }
-rasm-stats              = { path = "libs/rust/mathematics/stats", version = "0.1.0" }
-rasm-telemetry          = { path = "libs/rust/observability/telemetry", version = "0.1.0" }
-rasm-cli                = { path = "libs/rust/terminal/cli", version = "0.1.0", default-features = false }
-taraz-auxiliary         = { path = "tests/products/developer/dylint/taraz/auxiliary" }
-rasm-bench              = { path = "tests/support/rust/bench" }
-rasm-testing            = { path = "tests/support/rust/testing" }
-mcp-muxer               = { path = "products/ai/muxer", artifact = "bin" }
-derang                  = { path = "products/ai/derang", artifact = "bin" }
+quick-xml = { version = "0.43.0", features = ["encoding", "serialize"] }
+roxmltree = "0.21.3"
+xot       = "0.31.2"
 
 # --- [LINTS] ----------------------------------------------------------------------------
 
-# Every level is `warn`: `build.warnings = "deny"` in `.cargo/config.toml` fails the command on any finding, and a crate with
-# findings still writes the rmeta its dependents check against, where a `deny` level drops it and hides them under `--keep-going`
+# Warnings keep compiler metadata available so `--keep-going` can check dependents.
+# Cargo's `build.warnings = "deny"` fails the command after collecting findings
+
+# --- [CARGO]
+
+[workspace.lints.cargo]
+default  = { level = "warn", priority = -1 } # Correctness, style, and suspicious, correctness lowered from `deny`
+pedantic = { level = "warn", priority = -1 } # Binary names off kebab case and `readme` keys restating the inferred file
+
+non_kebab_case_features = "warn"
+non_kebab_case_packages = "warn" # Package and installed binary share one spelling
+
+# --- [GROUPS]
+
+[workspace.lints.clippy]
+cargo    = { level = "warn", priority = -1 } # Package metadata, negative or redundant feature names, and wildcard requirements
+default  = { level = "warn", priority = -1 } # Style, complexity, performance, suspicious, and correctness, correctness lowered from `deny`
+nursery  = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+# --- [ATTRIBUTES]
+
+allow_attributes                = "warn" # `#[allow]`, where `#[expect]` reports once the lint stops firing
+allow_attributes_without_reason = "warn"
+cfg_not_test                    = "warn" # `#[cfg(not(test))]`, where tests run what the product runs
+redundant_test_prefix           = "warn"
+
+# --- [CASTS]
+
+as_pointer_underscore  = "warn"
+as_underscore          = "warn"
+fn_to_numeric_cast_any = "warn"
+
+# --- [CONCURRENCY]
+
+mutex_atomic  = "warn" # `Mutex` over a lone flag or pointer, which an atomic holds
+mutex_integer = "warn" # `Mutex` over a lone counter, which an atomic holds
+
+# --- [DECLARATIONS]
+
+empty_enum_variants_with_brackets = "warn"
+empty_structs_with_brackets       = "warn"
+inline_trait_bounds               = "warn" # Bounds inside `<..>`, where every bound sits in a `where` clause
+multiple_inherent_impl            = "warn"
+same_name_method                  = "warn" # Inherent methods sharing a trait method's name
+
+# --- [EXPRESSIONS]
+
+deref_by_slicing                     = "warn"
+if_then_some_else_none               = "warn" # `if` choosing `Some` or `None`, where `bool::then` is one expression
+map_with_unused_argument_over_ranges = "warn" # `(0..n).map(|_| x)`, where `repeat_n` states the count
+mixed_read_write_in_expression       = "warn" # Reads and writes of one variable ordered by operand evaluation
+pathbuf_init_then_push               = "warn"
+redundant_type_annotations           = "warn"
+semicolon_outside_block              = "warn" # `{ f(); }`, where `{ f() };` is the direct form
+verbose_file_reads                   = "warn"
+
+# --- [MODULES]
+
+alloc_instead_of_core    = "warn"
+inline_modules           = "warn" # Inline `mod` blocks outside tests, where each module takes its own file
+mod_module_files         = "warn" # `mod.rs` files, where each module file takes its module's name
+std_instead_of_core      = "warn"
+unnecessary_self_imports = "warn"
+unused_trait_names       = "warn" # `use Trait` imported for its methods alone, where `as _` states that purpose
+
+# --- [NAMING]
+
+error_impl_error           = "warn" # Error types named `Error`, where each names its raising package
+min_ident_chars            = "warn" # Single-character identifiers outside the `clippy.toml` allowance
+module_name_repetitions    = "warn"
+renamed_function_params    = "warn" # Trait impls renaming the trait's parameters
+shadow_unrelated           = "warn"
+single_char_lifetime_names = "warn" # Single-character lifetimes, where each lifetime names its purpose
+
+# --- [NUMERICS]
+
+float_cmp_const            = "warn" # `==` against nonzero float constants, where a comparison states its tolerance
+host_endian_bytes          = "warn" # `to_ne_bytes` and `from_ne_bytes`, where encodings name their endianness
+lossy_float_literal        = "warn"
+modulo_arithmetic          = "warn" # `%` over signed or float operands, which takes the dividend's sign where `rem_euclid` states the rule
+non_zero_suggestions       = "warn" # `NonZero` widened through a plain integer, where `NonZero::from` keeps the invariant
+precedence_bits            = "warn"
+suspicious_xor_used_as_pow = "warn"
+unseparated_literal_suffix = "warn" # `1u32`, where `1_u32` is the spelling Clippy suggestions write
+
+# --- [OUTPUT]
+
+dbg_macro      = "warn"
+pointer_format = "warn" # `{:p}` and `Debug` output of pointers, whose addresses vary per run and expose memory layout
+print_stderr   = "warn" # `eprint!` and `eprintln!`, which panic once a reader closes the stream
+print_stdout   = "warn" # `print!` and `println!`, which panic once a reader closes the stream
+use_debug      = "warn" # `{:?}` in format strings, where text people read renders through `Display`
+
+# --- [OWNERSHIP]
+
+empty_drop = "warn"
+mem_forget = "warn"
+rc_buffer  = "warn" # `Rc` or `Arc` over growable buffers, where shared values are `Arc<str>` or `Arc<[T]>`
+rc_mutex   = "warn"
+
+# --- [PARTIALITY]
+
+exit          = "warn" # `process::exit` outside `main`, where the entry point converts results into exit codes
+expect_used   = "warn"
+infinite_loop = "warn" # Endless loops in functions not returning `!`
+panic         = "warn" # `panic!` calls, where expected failures return the result type
+todo          = "warn"
+unimplemented = "warn"
+unreachable   = "warn" # `unreachable!` calls, where construction makes invalid states unrepresentable
+unwrap_used   = "warn"
+
+# --- [PATTERNS]
+
+ref_patterns             = "warn" # `ref` bindings, where matching a borrowed scrutinee is the direct form
+unnecessary_rest_pattern = "warn"
+
+# --- [RESULTS]
+
+assertions_on_result_states = "warn" # `assert!(r.is_ok())`, whose failure prints no `Result` contents
+unused_result_ok            = "warn" # `.ok()` discarding a `Result`
+
+# --- [STRINGS]
+
+needless_raw_strings = "warn"
+str_to_string        = "warn" # `str::to_string`, where `to_owned` names the conversion
+string_add           = "warn"
+string_lit_chars_any = "warn" # `"abc".chars().any(..)`, where `matches!` states the set
+string_slice         = "warn" # `&text[a..b]` panicking off a char boundary, where `str::get` returns absence
+
+# --- [VISIBILITY]
+
+pub_without_shorthand = "warn" # `pub(in super)`, where `pub(super)` is the direct form
+
+# --- [EXCEPTIONS]
+
+assigning_clones              = "allow" # Rewrites a reassigned local Dylint `STATEMENT_CONTROL_FLOW` refuses into `clone_from`, the same reassignment out of its sight
+cast_precision_loss           = "allow" # Flags `as f64` from 64-bit integers, the one std conversion, which rounds to nearest
+empty_enums                   = "allow" # Flags the kind markers `impl_typed_uuid_kinds!` declares
+future_not_send               = "allow" # Demands `Sync` on generic parameters an async fn borrows, where return-type notation binds `Send` at the spawning site
+manual_assert                 = "allow" # Rewrites `panic!` calls into assertions, where expected failures return the result type
+manual_let_else               = "allow" # Rewrites `match` into `let .. else { return }`, a `return` before the tail Dylint `STATEMENT_CONTROL_FLOW` refuses
+missing_errors_doc            = "allow" # Names and types state each contract in place of doc comments
+missing_panics_doc            = "allow" # Names and types state each contract in place of doc comments
+multiple_crate_versions       = "allow" # Upstream releases own each split, and the lint resolves the whole graph once per crate checked
+needless_for_each             = "allow" # Demands `for` over a `for_each` closure, where traversal stays one adapter chain
+option_if_let_else            = "allow" # Rewrites `match` and `if let` over `Option` into `map_or_else` closures
+option_map_unit_fn            = "allow" # Dylint `STATEMENT_CONTROL_FLOW` owns `map` run for its effect and states its rewrite
+or_fun_call                   = "allow" # Wraps a cheap eager value in a closure, one more level for Dylint `NESTED_LOGIC`
+redundant_field_names         = "allow" # rustfmt `use_field_init_shorthand` rewrites each `field: field`
+redundant_pub_crate           = "allow" # Demands `pub` in private modules, where rustc `unreachable_pub` demands `pub(crate)`
+result_map_unit_fn            = "allow" # Dylint `STATEMENT_CONTROL_FLOW` owns `map` run for its effect and states its rewrite
+semicolon_if_nothing_returned = "allow" # Demands `;` after unit expressions, turning closures rustfmt braces into statements
+significant_drop_tightening   = "allow" # Demands `drop` of lock guards before scope end, where acquisition and release pair in one scope
+single_match                  = "allow" # Dylint `STATEMENT_CONTROL_FLOW` owns a two-arm `match` with one empty arm and states its rewrite
+single_match_else             = "allow" # Rewrites a two-arm `match` into `if let .. else`, where `match` states the pattern and its other arm
+too_many_arguments            = "allow" # Pushes parameter records and wrappers with one caller
+too_many_lines                = "allow" # Pushes helpers with one caller, where data dependency decides composition
+type_complexity               = "allow" # Asks for an alias naming one instantiation, which Dylint `TYPE_ALIAS` refuses
 
 # --- [RUST]
 
@@ -492,169 +663,13 @@ unused_lifetimes              = "warn"
 unused_macro_rules            = "warn"
 unused_qualifications         = "warn"                                                             # Qualified paths to names in scope
 
-# --- [GROUPS]
-
-[workspace.lints.clippy]
-default  = { level = "warn", priority = -1 } # Style, complexity, performance, suspicious, and correctness, correctness lowered from `deny`
-cargo    = { level = "warn", priority = -1 } # Package metadata, negative or redundant feature names, and wildcard requirements
-nursery  = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
-
-# --- [PARTIALITY]
-
-exit          = "warn" # `process::exit` outside `main`, where the entry point converts results into exit codes
-expect_used   = "warn"
-infinite_loop = "warn" # Endless loops in functions not returning `!`
-panic         = "warn" # `panic!` calls, where expected failures return the result type
-todo          = "warn"
-unimplemented = "warn"
-unreachable   = "warn" # `unreachable!` calls, where construction makes invalid states unrepresentable
-unwrap_used   = "warn"
-
-# --- [OUTPUT]
-
-dbg_macro      = "warn"
-pointer_format = "warn" # `{:p}` and `Debug` output of pointers, whose addresses vary per run and expose memory layout
-print_stderr   = "warn" # `eprint!` and `eprintln!`, which panic once a reader closes the stream
-print_stdout   = "warn" # `print!` and `println!`, which panic once a reader closes the stream
-use_debug      = "warn" # `{:?}` in format strings, where text people read renders through `Display`
-
-# --- [ATTRIBUTES]
-
-allow_attributes                = "warn" # `#[allow]`, where `#[expect]` reports once the lint stops firing
-allow_attributes_without_reason = "warn"
-cfg_not_test                    = "warn" # `#[cfg(not(test))]`, where tests run what the product runs
-redundant_test_prefix           = "warn"
-
-# --- [RESULTS]
-
-assertions_on_result_states = "warn" # `assert!(r.is_ok())`, whose failure prints no `Result` contents
-unused_result_ok            = "warn" # `.ok()` discarding a `Result`
-
-# --- [EXPRESSIONS]
-
-deref_by_slicing                     = "warn"
-if_then_some_else_none               = "warn" # `if` choosing `Some` or `None`, where `bool::then` is one expression
-map_with_unused_argument_over_ranges = "warn" # `(0..n).map(|_| x)`, where `repeat_n` states the count
-mixed_read_write_in_expression       = "warn" # Reads and writes of one variable ordered by operand evaluation
-pathbuf_init_then_push               = "warn"
-redundant_type_annotations           = "warn"
-semicolon_outside_block              = "warn" # `{ f(); }`, where `{ f() };` is the direct form
-verbose_file_reads                   = "warn"
-
-# --- [PATTERNS]
-
-ref_patterns             = "warn" # `ref` bindings, where matching a borrowed scrutinee is the direct form
-unnecessary_rest_pattern = "warn"
-
-# --- [NUMERICS]
-
-float_cmp_const            = "warn" # `==` against nonzero float constants, where a comparison states its tolerance
-host_endian_bytes          = "warn" # `to_ne_bytes` and `from_ne_bytes`, where encodings name their endianness
-lossy_float_literal        = "warn"
-modulo_arithmetic          = "warn" # `%` over signed or float operands, which takes the dividend's sign where `rem_euclid` states the rule
-non_zero_suggestions       = "warn" # `NonZero` widened through a plain integer, where `NonZero::from` keeps the invariant
-precedence_bits            = "warn"
-suspicious_xor_used_as_pow = "warn"
-unseparated_literal_suffix = "warn" # `1u32`, where `1_u32` is the spelling Clippy suggestions write
-
-# --- [CASTS]
-
-as_pointer_underscore  = "warn"
-as_underscore          = "warn"
-fn_to_numeric_cast_any = "warn"
-
-# --- [STRINGS]
-
-needless_raw_strings = "warn"
-str_to_string        = "warn" # `str::to_string`, where `to_owned` names the conversion
-string_add           = "warn"
-string_lit_chars_any = "warn" # `"abc".chars().any(..)`, where `matches!` states the set
-string_slice         = "warn" # `&text[a..b]` panicking off a char boundary, where `str::get` returns absence
-
-# --- [OWNERSHIP]
-
-empty_drop = "warn"
-mem_forget = "warn"
-rc_buffer  = "warn" # `Rc` or `Arc` over growable buffers, where shared values are `Arc<str>` or `Arc<[T]>`
-rc_mutex   = "warn"
-
-# --- [CONCURRENCY]
-
-mutex_atomic  = "warn" # `Mutex` over a lone flag or pointer, which an atomic holds
-mutex_integer = "warn" # `Mutex` over a lone counter, which an atomic holds
-
-# --- [DECLARATIONS]
-
-empty_enum_variants_with_brackets = "warn"
-empty_structs_with_brackets       = "warn"
-inline_trait_bounds               = "warn" # Bounds inside `<..>`, where every bound sits in a `where` clause
-multiple_inherent_impl            = "warn"
-same_name_method                  = "warn" # Inherent methods sharing a trait method's name
-
-# --- [VISIBILITY]
-
-pub_without_shorthand = "warn" # `pub(in super)`, where `pub(super)` is the direct form
-
-# --- [MODULES]
-
-alloc_instead_of_core    = "warn"
-std_instead_of_core      = "warn"
-inline_modules           = "warn" # Inline `mod` blocks outside tests, where each module takes its own file
-mod_module_files         = "warn" # `mod.rs` files, where each module file takes its module's name
-unnecessary_self_imports = "warn"
-unused_trait_names       = "warn" # `use Trait` imported for its methods alone, where `as _` states that purpose
-
-# --- [NAMING]
-
-error_impl_error           = "warn" # Error types named `Error`, where each names its raising package
-min_ident_chars            = "warn" # Single-character identifiers outside the `clippy.toml` allowance
-module_name_repetitions    = "warn"
-renamed_function_params    = "warn" # Trait impls renaming the trait's parameters
-shadow_unrelated           = "warn"
-single_char_lifetime_names = "warn" # Single-character lifetimes, where each lifetime names its purpose
-
-# --- [ALLOWED]
-
-assigning_clones              = "allow" # Rewrites a reassigned local Dylint `STATEMENT_CONTROL_FLOW` refuses into `clone_from`, the same reassignment out of its sight
-cast_precision_loss           = "allow" # Flags `as f64` from 64-bit integers, the one std conversion, which rounds to nearest
-empty_enums                   = "allow" # Flags the kind markers `impl_typed_uuid_kinds!` declares
-future_not_send               = "allow" # Demands `Sync` on generic parameters an async fn borrows, where return-type notation binds `Send` at the spawning site
-manual_assert                 = "allow" # Rewrites `panic!` calls into assertions, where expected failures return the result type
-manual_let_else               = "allow" # Rewrites `match` into `let .. else { return }`, a `return` before the tail Dylint `STATEMENT_CONTROL_FLOW` refuses
-missing_errors_doc            = "allow" # Names and types state each contract in place of doc comments
-missing_panics_doc            = "allow" # Names and types state each contract in place of doc comments
-multiple_crate_versions       = "allow" # Upstream releases own each split, and the lint resolves the whole graph once per crate checked
-needless_for_each             = "allow" # Demands `for` over a `for_each` closure, where traversal stays one adapter chain
-option_if_let_else            = "allow" # Rewrites `match` and `if let` over `Option` into `map_or_else` closures
-option_map_unit_fn            = "allow" # Dylint `STATEMENT_CONTROL_FLOW` owns `map` run for its effect and states its rewrite
-or_fun_call                   = "allow" # Wraps a cheap eager value in a closure, one more level for Dylint `NESTED_LOGIC`
-redundant_field_names         = "allow" # rustfmt `use_field_init_shorthand` rewrites each `field: field`
-redundant_pub_crate           = "allow" # Demands `pub` in private modules, where rustc `unreachable_pub` demands `pub(crate)`
-result_map_unit_fn            = "allow" # Dylint `STATEMENT_CONTROL_FLOW` owns `map` run for its effect and states its rewrite
-semicolon_if_nothing_returned = "allow" # Demands `;` after unit expressions, turning closures rustfmt braces into statements
-single_match                  = "allow" # Dylint `STATEMENT_CONTROL_FLOW` owns a two-arm `match` with one empty arm and states its rewrite
-single_match_else             = "allow" # Rewrites a two-arm `match` into `if let .. else`, where `match` states the pattern and its other arm
-significant_drop_tightening   = "allow" # Demands `drop` of lock guards before scope end, where acquisition and release pair in one scope
-too_many_arguments            = "allow" # Pushes parameter records and wrappers with one caller
-too_many_lines                = "allow" # Pushes helpers with one caller, where data dependency decides composition
-type_complexity               = "allow" # Asks for an alias naming one instantiation, which Dylint `TYPE_ALIAS` refuses
-
-# --- [CARGO]
-
-[workspace.lints.cargo]
-default                 = { level = "warn", priority = -1 } # Correctness, style, and suspicious, correctness lowered from `deny`
-pedantic                = { level = "warn", priority = -1 } # Binary names off kebab case and `readme` keys restating the inferred file
-non_kebab_case_features = "warn"
-non_kebab_case_packages = "warn"                            # Package and installed binary share one spelling
-
 # --- [RUSTDOC]
 
 [workspace.lints.rustdoc]
 all                      = { level = "warn", priority = -1 } # Adds private doc tests and unescaped backticks to the default set
 missing_crate_level_docs = "allow"                           # Names and types state each contract in place of doc comments
 
-# --- [DYLINT]
+# --- [METADATA] -------------------------------------------------------------------------
 
 [workspace.metadata.dylint]
 libraries = [{ path = "products/developer/dylint/taraz" }]
@@ -662,25 +677,33 @@ libraries = [{ path = "products/developer/dylint/taraz" }]
 # --- [PATCHES] --------------------------------------------------------------------------
 
 [patch.crates-io]
-citationberg = { git = "https://github.com/typst/citationberg", rev = "ffb668014966f7c70cfdbb9ae1588b6b5f4d9ea4" } # hayagriva's CSL styles at a commit linking a newer quick-xml than the release
+citationberg = { git = "https://github.com/typst/citationberg", rev = "ffb668014966f7c70cfdbb9ae1588b6b5f4d9ea4" } # hayagriva uses this unreleased CSL parser revision to resolve a newer quick-xml
 
 # --- [PROFILES] -------------------------------------------------------------------------
 
+# --- [DEV]
+
 [profile.dev.package."*"]
-debug     = "line-tables-only" # Dependency frames keep file and line without variable or type info
-opt-level = 1                  # Unoptimized dependencies push the Typst test binary past Mach-O's 16 MiB compact unwind offset limit; set on `dev`, which `test` inherits, so check, build, and test share proc-macro, build-script, and dependency units
+debug     = "line-tables-only" # Dependency backtraces retain files and line numbers
+opt-level = 1                  # Keeps the Typst test binary within Mach-O compact unwind offsets. The test profile inherits this override
+
+# --- [RELEASE]
 
 [profile.release]
-debug = "line-tables-only" # Backtraces name file and line, read on macOS from the build folder's objects; skips LTO and serial CGUs so `cargo dylint` compiles lint libraries in parallel
+debug = "line-tables-only" # Retains backtrace locations for the release profile used by Dylint
 
 [profile.release.package.taraz]
 debug = "full"
+
+# --- [BENCH]
 
 [profile.bench]
 codegen-units = 1
 lto           = "thin"
 
+# --- [DIST]
+
 [profile.dist]
-inherits        = "bench" # Installs the codegen benchmarks measure, apart from `release`, where `cargo dylint` builds lint libraries with unwinding
-panic           = "abort" # The service manager restarts the process in place of tokio catching each task panic
-overflow-checks = true    # Overflow panics as a defect in place of wrapping to a wrong value
+inherits        = "bench" # Installed binaries use the code generation settings measured by benchmarks
+overflow-checks = true
+panic           = "abort" # The service manager restarts a process after a panic

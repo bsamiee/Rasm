@@ -12,99 +12,43 @@ packages:
 # --- [SETTINGS] -------------------------------------------------------------------------
 
 catalogMode: strict
-include:
-    ./.config/patches/pnpm/patches.yaml: [patchesDir, patchedDependencies]
-minimumReleaseAge: 0 # Admits the same-day prereleases the catalog pins, where pnpm's 1440-minute default refuses them
-pnpmfile: .config/pnpmfile.mjs # pnpm loads .mjs and .cjs pnpmfiles alone
+minimumReleaseAge: 0 # Allows pnpm to select same-day prereleases during resolution
+modulesCacheMaxAge: 0 # Reclaims orphaned packages from the modules directory on install
+pnpmfile: .config/pnpmfile.mjs
 saveExact: true
-modulesCacheMaxAge: 0 # Installs remove packages the lockfile dropped at once, in place of a week later
 
-# --- [PUBLISH] --------------------------------------------------------------------------
-
-access: public
-gitChecks: false
-
-# --- [CATALOG] --------------------------------------------------------------------------
+# --- [CATALOGS] -------------------------------------------------------------------------
 
 catalog:
-    # --- [CORE]
+    # --- [ADOBE_HOSTS]
 
-    '@effect/platform-browser': 4.2.1
-    '@effect/platform-cloudflare': 4.2.1
-    '@effect/platform-node': 4.2.1
-    effect: 4.2.1
-
-    # --- [SERIALIZATION]
-
-    '@bufbuild/protobuf': 2.17.0
-    '@bufbuild/protovalidate': 1.3.2
-    '@solana/codecs': 8.8.0-canary-20261222100250 # Bidirectional binary format declarations for Adobe palette exchange
-    avsc: 6.0.0-alpha.15
-
-    # --- [PARSING]
-
-    '@decimalturn/toml-patch': 3.3.6 # TOML edits keeping layout and comments
-    '@e2b/dockerfile-utils': 0.1.3 # BuildKit's Dockerfile parser and shell lexer ported to TypeScript
-    '@types/css-tree': 3.2.0
-    '@types/whatwg-mimetype': 5.0.0
+    '@adobe-uxp-types/uxp': 0.1.4
+    '@adobe/cc-ext-uxp-types': 7.3.1 # UXP module and globals the InDesign, Photoshop, and Premiere Pro declarations read
+    '@adobe/eslint-plugin-premierepro': 27.1.0-beta.68
+    '@adobe/premierepro': 27.1.0-beta.68
+    '@exodus/bytes': 1.16.0 # WHATWG TextEncoder and TextDecoder for hosts without them
+    '@types/photoshop': 27.11.0
     ag-psd: 34.2.8 # Photoshop action descriptor reader for settings files
-    acorn: 8.19.2 # JavaScript parser to ESTree syntax trees
-    acorn-loose: 8.5.2 # Error-tolerant JavaScript parser to ESTree syntax trees
-    acorn-walk: 8.3.5 # ESTree syntax tree walker
-    css-tree: 3.2.1
-    detect-indent: 8.0.0 # Indentation a text states, for edits inserting in its style
-    detect-newline: 4.0.1 # Line ending a text states, for edits inserting in its style
-    ipaddr.js: 2.5.0 # IANA special-purpose IPv4 and IPv6 address registry read as range names
-    jsonc-parser: 4.0.0-next.2 # JSON edits keeping layout
-    sh-syntax: 0.8.7 # mvdan/sh shell parser compiled to WebAssembly, typed syntax trees of POSIX, Bash, mksh, Bats, and Zsh
-    ssh-config: 5.3.3 # OpenSSH client configuration parser and writer
-    statuses: 3.0.0 # HTTP status codes and their reason phrases
-    whatwg-mimetype: 5.0.0 # WHATWG MIME type parser, the algorithm Node MIMEType implements, for runtimes with no node:util
-    yaml: 3.0.0-2
+    core-js: 3.52.0 # Web APIs UXP lacks, URL.canParse that Effect's URL schemas call
+    es5-shim: 4.6.7 # ECMAScript 5 built-ins for the ES3 ExtendScript engine that swc helpers call
+    indesign-uxp-types: 2.0.0
 
-    # --- [MARKUP]
+    # --- [BROWSER_EXTENSIONS]
 
-    '@types/aria-query': 5.0.4
-    aria-query: 5.3.2 # WAI-ARIA attribute value types, the IDREF and IDREFS attributes sprite symbols rewrite among them
-    parse5: 8.1.1 # HTML parser reading host-stated markup, InDesign tool hints among it, as plain text
+    '@types/chrome': 0.3.10 # Extension APIs, `scripting.executeScript` typing `func` against its `args` where `chrome-types` takes `() => void`
+    '@types/web': 0.0.369 # DOM types ahead of TypeScript's own `dom` lib, `ariaNotify` included
 
-    # --- [TEXT]
+    # --- [BUILD]
 
-    '@types/validator': 13.15.11
-    validator: 13.15.35
-
-    # --- [SEARCH]
-
-    '@leeoniya/ufuzzy': 1.0.19 # Typo-tolerant ranking of MCP completion values and missed-name candidates
-    '@orama/stopwords': 3.1.18 # English stopword list for zero-network prompt memory recall
-    porter2: 2.0.0 # Snowball English stemmer for zero-network prompt memory recall
-
-    # --- [FILES]
-
-    '@types/which': 3.0.5
-    npm-run-path: 6.0.0 # PATH with every node_modules/.bin from a folder up, as nx:run-commands builds it
-    which: 7.0.0 # Executable lookup over PATH and PATHEXT
-
-    # --- [AUTHENTICATION]
-
-    '@peculiar/ssh': 3.0.0 # OpenSSH keys, certificates, and RFC 4251 wire codecs over WebCrypto
-
-    # --- [TRANSFER]
-
-    '@aws-sdk/client-s3': 3.1196.0
-    '@aws-sdk/lib-storage': 3.1196.0
-    '@azure/storage-blob': 12.35.0-beta.1
-    '@google-cloud/storage': 9.1.0
-    aws4fetch: 1.0.20 # SigV4 signer over fetch and WebCrypto, presigning S3 requests in Workers and Node
-    google-auth-library: 11.4.1 # Pass-through credentials for loopback Cloud Storage tests
-    partial-content: 6.0.0
-
-    # --- [MESSAGING]
-
-    '@confluentinc/schemaregistry': 1.11.0 # Schema Registry client with Avro, Protobuf, and JSON Schema serializers
-    http-message-sig: 0.4.0 # RFC 9421 HTTP Message Signatures parser, signer, and verifier
-    standardwebhooks: 1.4.2 # Standard Webhooks signing and signature verification
-    structured-headers: 2.1.1 # RFC 9651 and RFC 8941 structured field values parser and serializer
+    '@vitejs/devtools': 0.9.2
+    '@vitejs/devtools-oxc': 0.9.2
+    '@vitejs/devtools-rolldown': 0.9.2
+    '@vitejs/devtools-vite': 0.9.2
+    lightningcss: 1.33.0 # Custom media lowering in stylesheets processed by ThemePlugin
+    postcss: 8.5.35
+    tsdown: 0.23.11
+    unplugin-macros: 0.23.4
+    vite: 8.4.5
 
     # --- [CHAT]
 
@@ -115,45 +59,27 @@ catalog:
     '@effect/chat-whatsapp': 4.2.1
     dfx: 1.1.2
 
-    # --- [OBSERVABILITY]
+    # --- [COLOR]
 
-    '@effect/opentelemetry': 4.2.1
-    '@opentelemetry/api': 1.10.0
-    '@opentelemetry/api-config': 0.303.0
-    '@opentelemetry/browser-api': 0.4.0
-    '@opentelemetry/browser-instrumentation': 0.15.0
-    '@opentelemetry/browser-sdk': 0.11.0
-    '@opentelemetry/core': 3.2.0
-    '@opentelemetry/instrumentation': 0.303.0
-    '@opentelemetry/otlp-exporter-base': 0.303.0
-    '@opentelemetry/propagator-env-carrier': 0.303.0 # Getter and setter carrying trace context and baggage through process environment variables
-    '@opentelemetry/resources': 3.2.0
-    '@opentelemetry/sdk-config': 0.303.0
-    '@opentelemetry/sdk-logs': 3.2.0
-    '@opentelemetry/sdk-node': 0.303.0 # Providers, exporters, propagators, and resource detectors built from `OTEL_*` variables
-    '@opentelemetry/sdk-trace': 3.2.0
-    '@opentelemetry/semantic-conventions': 1.45.0
+    '@texel/color': 1.1.11 # Cusp gamut mapping, Okhsl and Okhsv over RGB gamuts
+    '@types/culori': 4.0.1
+    color-space: 3.6.0 # Conformance vectors, CVD, CCT, wavelength, illuminant whitepoints, gamut primaries, ICC v2 profile writer
+    colorjs.io: 0.7.1
+    culori: 4.0.2 # Spline interpolators and hue fixups
+    jscolorengine: 1.7.3 # ICC profile decode, rendering intents, black point, proofing
+    ml-fcnnls: 3.2.0 # Non-negative least squares seeding pigment recipe concentrations
+    ml-levenberg-marquardt: 5.1.0 # Bounded refinement of pigment recipe concentrations on OKLab residuals
+    spectral.js: 3.0.0 # Reflectance upsampled from sRGB through seven base spectra, with its luminance and tinting strength
 
-    # --- [LANGUAGE_MODELS]
+    # --- [COMPILERS]
 
-    '@modelcontextprotocol/conformance': 0.2.0
+    '@effect/tsgo': 0.79.0 # Effect diagnostics for native TypeScript compiler and language server
+    '@swc/wasm': 1.16.32
+    '@types/node': 26.6.12
+    '@typescript/native': npm:typescript@7.2.0-dev.20261217.1 # Native TypeScript release `@effect/tsgo` supports
+    typescript: npm:@typescript/typescript6@6.0.2 # TypeScript 6.0 classic API for packages loading `typescript` by name (`@nx/eslint-plugin` through `@nx/oxlint`, `@typescript-eslint/*`, the `@pulumi/pulumi` peer `<7`, and `@nx/js` paths calling `requireClassicTypescript`), while Nx core reads `@typescript/native` >= 7.1 through its API backend
 
-    # --- [USER_INTERFACE]
-
-    '@effect/ui-devtools': 4.2.1
-    '@effect/ui-opentui': 4.2.1
-    '@opentui/core': 0.9.19
-    '@opentui/keymap': 0.9.19
-    motion-dom: 15.0.3 # Spring generators and their CSS linear() easing, solved once when a theme builds
-
-    # --- [ICONS]
-
-    '@material-symbols/svg-400': 0.51.0 # Material Symbols SVG masters, the glyph set Chrome's own UI draws
-    lucide: 1.95.0
-    resvg-napi: 0.15.2 # In-process resvg 0.50 and usvg native bindings for SVG theming, measurement, and rasterization
-    svgo: 4.1.0 # SVG icon optimization and sprite symbol ID prefixing
-
-    # --- [DATA_STORAGE]
+    # --- [DATABASES]
 
     '@effect/sql-clickhouse': 4.2.1
     '@effect/sql-d1': 4.2.1
@@ -172,10 +98,51 @@ catalog:
     pgsql-parser: 18.4.11
     sqlite3-parser: 0.7.1 # Pure TypeScript SQLite 3.53 DDL parser and tokenizer
 
-    # --- [STATISTICS]
+    # --- [DEBUGGING]
 
-    '@stdlib/stats-padjust': 0.2.3 # Benjamini-Hochberg, Holm, and Bonferroni p-value adjustment for multiple comparisons
-    simple-statistics: 8.0.1 # Non-parametric quantiles, MAD, error function, linear regression, and resampling
+    '@vscode/debugadapter': 1.68.0 # Debug Adapter Protocol session over stdio for adapters of hosts no published adapter reaches
+    '@vscode/debugprotocol': 1.68.0
+
+    # --- [DOCUMENTS]
+
+    '@libpdf/core': 0.5.4 # PDF encryption, PAdES signing, and page embedding for imposition
+    '@myriaddreamin/typst-ts-node-compiler': 0.8.0-rc4 # Typst 0.15.1 typesetting to tagged PDF, PDF/A, and PDF/UA-1 on Node
+    '@neslinesli93/qpdf-wasm': 0.3.1 # qpdf linearization and structural check on Node and in browsers
+    '@u1f992/gs-wasm': 0.5.0 # Ghostscript separations, trapping, and pdfwrite distilling on Node and in browsers
+    asn1js: 4.1.0 # ASN.1 structures used by the signature fixtures
+    kura-pdf: 1.4.1 # PDF/X and PDF/A conversion and preflight
+    kura-pdf-wasm: 1.4.1
+    mupdf: 1.28.6 # PDF painted object walk and bounds
+    onnxruntime-node: 1.33.0-dev.20261112-74f861c52 # ONNX Runtime on Node running the PaddleOCR models
+    onnxruntime-web: 1.33.0-dev.20261112-74f861c52 # ONNX Runtime on WebAssembly and WebGPU running the PaddleOCR models in browsers and workers
+    papersizes-guide: 1.1.1 # Named paper formats with their standards
+    pdfjs-dist: 6.5.438
+    pdfnative: 1.9.0 # PDF/X-4 check, page boxes, printer marks
+    pkijs: 4.0.1 # CMS signature and RFC 3161 timestamp verification with certificate path building
+    playwright-core: 1.67.0-alpha-2026-12-22 # Chromium printing HTML, SVG, and web pages to tagged PDF with an outline, at the @playwright/test release
+    ppu-paddle-ocr: 6.12.0 # PaddleOCR page orientation, layout, tables, formulas, and script readers recognizing scanned pages
+    printing-services: 1.7.0 # Cover dimensions and print service constants
+
+    # --- [EFFECT]
+
+    '@effect/platform-browser': 4.2.1
+    '@effect/platform-cloudflare': 4.2.1
+    '@effect/platform-node': 4.2.1
+    effect: 4.2.1
+
+    # --- [FILES]
+
+    '@types/which': 3.0.5
+    npm-run-path: 6.0.0 # PATH with every node_modules/.bin from a folder up, as nx:run-commands builds it
+    rimraf: 6.1.6 # Current glob under the rimraf 5 that @confluentinc/schemaregistry and @libpdf/core pull with a deprecated glob 10
+    which: 7.0.0 # Executable lookup over PATH and PATHEXT
+
+    # --- [FORMATTING]
+
+    dprint: 0.67.2
+    dprint-plugin-malva: 0.16.2
+    dprint-plugin-markup: 0.28.0
+    oxfmt: 0.84.0
 
     # --- [GEOMETRY]
 
@@ -196,17 +163,29 @@ catalog:
     '@google/model-viewer': 4.4.0
     three: 0.188.0
 
-    # --- [COLOR]
+    # --- [HOSTING]
 
-    '@texel/color': 1.1.11 # Cusp gamut mapping, Okhsl and Okhsv over RGB gamuts
-    '@types/culori': 4.0.1
-    color-space: 3.6.0 # Conformance vectors, CVD, CCT, wavelength, illuminant whitepoints, gamut primaries, ICC v2 profile writer
-    colorjs.io: 0.7.1
-    culori: 4.0.2 # Spline interpolators and hue fixups
-    jscolorengine: 1.7.3 # ICC profile decode, rendering intents, black point, proofing
-    ml-fcnnls: 3.2.0 # Non-negative least squares seeding pigment recipe concentrations
-    ml-levenberg-marquardt: 5.1.0 # Bounded refinement of pigment recipe concentrations on OKLab residuals
-    spectral.js: 3.0.0 # Reflectance upsampled from sRGB through seven base spectra, with its luminance and tinting strength
+    '@cloudflare/build-output-utils': 1.0.5 # Build Output tree reader for hosting programs
+    '@cloudflare/config': 1.3.1 # Worker configuration, binding types, and config import discovery
+    '@cloudflare/runtime-types': 1.0.8 # Generates workerd runtime declarations when a project does not depend on Workers types
+    '@cloudflare/vite-plugin': 2.2.3
+    '@cloudflare/workers-types': 5.20261217.1
+    '@types/web-app-manifest': 1.0.9
+    miniflare: 5.20261217.1 # Local Workers runtime the Vite plugin runs, its `CorePaths` naming each local service route
+
+    # --- [HTTP]
+
+    http-message-sig: 0.4.0 # RFC 9421 HTTP Message Signatures parser, signer, and verifier
+    ipaddr.js: 2.5.0 # IANA special-purpose IPv4 and IPv6 address registry read as range names
+    statuses: 3.0.0 # HTTP status codes and their reason phrases
+    structured-headers: 2.1.1 # RFC 9651 and RFC 8941 structured field values parser and serializer
+
+    # --- [ICONS]
+
+    '@material-symbols/svg-400': 0.51.0 # Material Symbols SVG masters, the glyph set Chrome's own UI draws
+    lucide: 1.95.0
+    resvg-napi: 0.15.2 # In-process resvg 0.50 and usvg native bindings for SVG theming, measurement, and rasterization
+    svgo: 4.1.0 # SVG icon optimization and sprite symbol ID prefixing
 
     # --- [IMAGING]
 
@@ -223,67 +202,6 @@ catalog:
     sharp: 0.35.6
     thumbhash: 0.1.1 # Image placeholders holding alpha and aspect ratio in about 25 bytes, decoded to a PNG data URL in plain JavaScript
 
-    # --- [PLAYBACK]
-
-    '@videojs/html': 10.10.0 # Video player custom elements whose skins wrap a slotted native video with controls, captions, and keyboard shortcuts
-    hls.js: 1.7.6-0.canary.12161 # HLS playback through Media Source Extensions where a browser's video element plays no HLS itself
-
-    # --- [TYPOGRAPHY]
-
-    '@fontsource-variable/google-sans-flex': 5.3.5
-    '@fontsource-variable/inter': 5.3.2 # Inter variable font files for renders identical on every host
-    '@fontsource-variable/noto-naskh-arabic': 5.3.1
-    '@fontsource-variable/noto-nastaliq-urdu': 5.3.1
-    '@fontsource-variable/source-serif-4': 5.3.2
-    '@quran.ws/tajwid-annotations': 0.1.0 # Tajweed spans pinned to a Mushaf edition
-    '@quran.ws/text': 0.1.0 # Mushaf text, marks, pages, lines, and words
-    '@types/emscripten': 1.41.6
-    '@types/opentype.js': 1.3.10
-    harfbuzzjs: 'workspace:@rasm/harfbuzz@*' # HarfBuzz text shaping and glyph extents compiled to WebAssembly, AAT and legacy kern included
-    icu: 'workspace:@rasm/icu@*' # ICU4X properties, segmenters, locales, and case mapping compiled to WebAssembly over baked data, Southeast Asian dictionaries left to LSTM models
-    justif: 0.10.0 # Justified total-fit line breaking with protrusion, expansion, and tracking
-    opentype.js: 2.0.2 # OpenType CFF font writing with COLRv0 layers, CPAL palettes, and GSUB ligatures
-    quran-meta: 7.1.0 # Quran divisions per riwayah
-    utopia-core: 1.6.0 # Fluid viewport type and space scales
-    woff-lib: 0.2.0 # WOFF and WOFF2 decoding to sfnt bytes over the platform's zlib and Brotli
-
-    # --- [DOCUMENTS]
-
-    '@libpdf/core': 0.5.4 # PDF encryption, PAdES signing, and page embedding for imposition
-    '@myriaddreamin/typst-ts-node-compiler': 0.8.0-rc4 # Typst 0.15.1 typesetting to tagged PDF, PDF/A, and PDF/UA-1 on Node
-    '@neslinesli93/qpdf-wasm': 0.3.1 # qpdf linearization and structural check on Node and in browsers
-    '@u1f992/gs-wasm': 0.5.0 # Ghostscript separations, trapping, and pdfwrite distilling on Node and in browsers
-    kura-pdf: 1.4.1 # PDF/X and PDF/A conversion and preflight
-    kura-pdf-wasm: 1.4.1
-    mupdf: 1.28.6 # PDF painted object walk and bounds
-    onnxruntime-node: 1.33.0-dev.20261112-74f861c52 # ONNX Runtime on Node running the PaddleOCR models
-    onnxruntime-web: 1.33.0-dev.20261112-74f861c52 # ONNX Runtime on WebAssembly and WebGPU running the PaddleOCR models in browsers and workers
-    papersizes-guide: 1.1.1 # Named paper formats with their standards
-    pdfjs-dist: 6.5.438
-    pdfnative: 1.9.0 # PDF/X-4 check, page boxes, printer marks
-    asn1js: 4.1.0 # ASN.1 structures used by the signature fixtures
-    pkijs: 4.0.1 # CMS signature and RFC 3161 timestamp verification with certificate path building
-    playwright-core: 1.67.0-alpha-2026-12-22 # Chromium printing HTML, SVG, and web pages to tagged PDF with an outline, at the @playwright/test release
-    ppu-paddle-ocr: 6.12.0 # PaddleOCR page orientation, layout, tables, formulas, and script readers recognizing scanned pages
-    printing-services: 1.7.0 # Cover dimensions and print service constants
-
-    # --- [ADOBE_HOSTS]
-
-    '@adobe-uxp-types/uxp': 0.1.4
-    '@adobe/cc-ext-uxp-types': 7.3.1 # UXP module and globals the InDesign, Photoshop, and Premiere Pro declarations read
-    '@adobe/eslint-plugin-premierepro': 27.1.0-beta.68
-    '@adobe/premierepro': 27.1.0-beta.68
-    '@exodus/bytes': 1.16.0 # WHATWG TextEncoder and TextDecoder for hosts without them
-    '@types/photoshop': 27.11.0
-    core-js: 3.52.0 # Web APIs UXP lacks, URL.canParse that Effect's URL schemas call
-    es5-shim: 4.6.7 # ECMAScript 5 built-ins for the ES3 ExtendScript engine that swc helpers call
-    indesign-uxp-types: 2.0.0
-
-    # --- [BROWSER_EXTENSIONS]
-
-    '@types/chrome': 0.3.10 # Extension APIs, `scripting.executeScript` typing `func` against its `args` where `chrome-types` takes `() => void`
-    '@types/web': 0.0.369 # DOM types ahead of TypeScript's own `dom` lib, `ariaNotify` included
-
     # --- [INFRASTRUCTURE]
 
     '@pulumi/cloudflare': '6.26.0-alpha.1797923122'
@@ -294,41 +212,6 @@ catalog:
     '@pulumi/pulumi': '3.284.0-alpha.x86a5f47'
     '@pulumi/tailscale': '1.0.0-alpha.1797923855'
     '@pulumi/tls': '5.7.0-alpha.1797924253'
-
-    # --- [COMPILERS]
-
-    '@effect/tsgo': 0.79.0 # Effect diagnostics for native TypeScript compiler and language server
-    '@swc/wasm': 1.16.32
-    '@types/node': 26.6.12
-    '@typescript/native': npm:typescript@7.2.0-dev.20261217.1 # Native TypeScript release `@effect/tsgo` supports
-    typescript: npm:@typescript/typescript6@6.0.2 # TypeScript 6.0 classic API for packages loading `typescript` by name (`@nx/eslint-plugin` through `@nx/oxlint`, `@typescript-eslint/*`, the `@pulumi/pulumi` peer `<7`, and `@nx/js` paths calling `requireClassicTypescript`), while Nx core reads `@typescript/native` >= 7.1 through its API backend
-
-    # --- [NX]
-
-    '@nx/conformance': 24.2.0-beta.8 # `nx conformance` rules over the project graph and files, npm `latest` holding the commercial line
-    '@nx/devkit': 24.2.0-beta.8
-    '@nx/js': 24.2.0-beta.8 # tsconfig `extends` chains the config-reading plugins hash
-    '@nx/oxlint': 24.2.0-beta.8 # Batch Oxlint executor and configuration utilities
-    nx: 24.2.0-beta.8
-
-    # --- [BUILD]
-
-    '@cloudflare/build-output-utils': 1.0.5 # Build Output tree reader for hosting programs
-    '@cloudflare/config': 1.3.1 # Worker configuration, binding types, and config import discovery
-    '@cloudflare/runtime-types': 1.0.8 # Generates workerd runtime declarations when a project does not depend on Workers types
-    '@cloudflare/vite-plugin': 2.2.3
-    '@cloudflare/workers-types': 5.20261217.1
-    '@types/web-app-manifest': 1.0.9
-    '@vitejs/devtools': 0.9.2
-    '@vitejs/devtools-oxc': 0.9.2
-    '@vitejs/devtools-rolldown': 0.9.2
-    '@vitejs/devtools-vite': 0.9.2
-    lightningcss: 1.33.0 # Custom media lowering in stylesheets processed by ThemePlugin
-    miniflare: 5.20261217.1 # Local Workers runtime the Vite plugin runs, its `CorePaths` naming each local service route
-    postcss: 8.5.35
-    tsdown: 0.23.11
-    unplugin-macros: 0.23.4
-    vite: 8.4.5
 
     # --- [LINTING]
 
@@ -348,14 +231,10 @@ catalog:
     '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown': 4.0.0
     '@oxlint/plugins': 1.98.0
     '@projectwallace/stylelint-plugin': 1.1.1
-    dprint: 0.67.2
-    dprint-plugin-malva: 0.16.2
-    dprint-plugin-markup: 0.28.0
     eslint: 10.17.0 # Peer of the oxlint jsPlugins
     eslint-plugin-playwright: 2.12.3
     eslint-plugin-regexp: 3.3.3
     knip: 6.57.0 # Unused files, internal exports, and dependencies per package, catalog rows never reported
-    oxfmt: 0.84.0
     oxlint: 1.98.0
     postcss-selector-parser: 7.2.1 # Spec-compliant CSS selector AST parser for Shadow DOM, :nth-child, and variant selectors
     publint: 0.3.25 # Published package layout checked over the tarball its package manager packs
@@ -369,21 +248,100 @@ catalog:
     stylelint-plugin-defensive-css: 3.0.0-rc.3
     tsrs: 7.1.0 # Type-aware oxlint backend, pinned to the newest release `@effect/tsgo` patches
 
-    # --- [VERSIONING]
+    # --- [MARKUP]
 
-    '@renovatebot/pep440': 6.0.1 # PEP 440 version comparison
-    '@types/npm-package-arg': 6.1.4
-    npm-package-arg: 14.0.0 # npm dependency specifier parser, `npm:` aliases included
+    '@types/aria-query': 5.0.4
+    aria-query: 5.3.2 # WAI-ARIA attribute value types, the IDREF and IDREFS attributes sprite symbols rewrite among them
+    parse5: 8.1.1 # HTML parser reading host-stated markup, InDesign tool hints among it, as plain text
 
-    # --- [DEBUGGING]
+    # --- [MESSAGING]
 
-    '@vscode/debugadapter': 1.68.0 # Debug Adapter Protocol session over stdio for adapters of hosts no published adapter reaches
-    '@vscode/debugprotocol': 1.68.0
+    '@confluentinc/schemaregistry': 1.11.0 # Schema Registry client with Avro, Protobuf, and JSON Schema serializers
+    standardwebhooks: 1.4.2 # Standard Webhooks signing and signature verification
+
+    # --- [NX]
+
+    '@nx/conformance': 24.2.0-beta.8 # `nx conformance` rules over the project graph and files, npm `latest` holding the commercial line
+    '@nx/devkit': 24.2.0-beta.8
+    '@nx/js': 24.2.0-beta.8 # tsconfig `extends` chains the config-reading plugins hash
+    '@nx/oxlint': 24.2.0-beta.8 # Batch Oxlint executor and configuration utilities
+    nx: 24.2.0-beta.8
+
+    # --- [OBSERVABILITY]
+
+    '@effect/opentelemetry': 4.2.1
+    '@opentelemetry/api': 1.10.0
+    '@opentelemetry/api-config': 0.303.0
+    '@opentelemetry/browser-api': 0.4.0
+    '@opentelemetry/browser-instrumentation': 0.15.0
+    '@opentelemetry/browser-sdk': 0.11.0
+    '@opentelemetry/core': 3.2.0
+    '@opentelemetry/instrumentation': 0.303.0
+    '@opentelemetry/propagator-env-carrier': 0.303.0 # Getter and setter carrying trace context and baggage through process environment variables
+    '@opentelemetry/resources': 3.2.0
+    '@opentelemetry/sdk-config': 0.303.0
+    '@opentelemetry/sdk-logs': 3.2.0
+    '@opentelemetry/sdk-node': 0.303.0 # Providers, exporters, propagators, and resource detectors built from `OTEL_*` variables
+    '@opentelemetry/sdk-trace': 3.2.0
+    '@opentelemetry/semantic-conventions': 1.45.0
+
+    # --- [PARSING]
+
+    '@decimalturn/toml-patch': 3.3.6 # TOML edits keeping layout and comments
+    '@e2b/dockerfile-utils': 0.1.3 # BuildKit's Dockerfile parser and shell lexer ported to TypeScript
+    '@types/css-tree': 3.2.0
+    '@types/whatwg-mimetype': 5.0.0
+    acorn: 8.19.2 # JavaScript parser to ESTree syntax trees
+    acorn-loose: 8.5.2 # Error-tolerant JavaScript parser to ESTree syntax trees
+    acorn-walk: 8.3.5 # ESTree syntax tree walker
+    css-tree: 3.2.1
+    detect-indent: 8.0.0 # Indentation a text states, for edits inserting in its style
+    detect-newline: 4.0.1 # Line ending a text states, for edits inserting in its style
+    jsonc-parser: 4.0.0-next.2 # JSON edits keeping layout
+    sh-syntax: 0.8.7 # mvdan/sh shell parser compiled to WebAssembly, typed syntax trees of POSIX, Bash, mksh, Bats, and Zsh
+    whatwg-mimetype: 5.0.0 # WHATWG MIME type parser, the algorithm Node MIMEType implements, for runtimes with no node:util
+    yaml: 3.0.0-2
+    yuku: 0.30.2 # One parser and analyzer package in place of the deprecated yuku-* 0.19 packages unplugin-macros depends on
+
+    # --- [PLAYBACK]
+
+    '@videojs/html': 10.10.0 # Video player custom elements whose skins wrap a slotted native video with controls, captions, and keyboard shortcuts
+    hls.js: 1.7.6-0.canary.12161 # HLS playback through Media Source Extensions where a browser's video element plays no HLS itself
+
+    # --- [QURAN]
+
+    '@quran.ws/tajwid-annotations': 0.1.0 # Tajweed spans pinned to a Mushaf edition
+    '@quran.ws/text': 0.1.0 # Mushaf text, marks, pages, lines, and words
+    quran-meta: 7.1.0 # Quran divisions per riwayah
+
+    # --- [SEARCH]
+
+    '@leeoniya/ufuzzy': 1.0.19 # Typo-tolerant ranking of MCP completion values and missed-name candidates
+    '@orama/stopwords': 3.1.18 # English stopword list for zero-network prompt memory recall
+    porter2: 2.0.0 # Snowball English stemmer for zero-network prompt memory recall
+
+    # --- [SERIALIZATION]
+
+    '@bufbuild/protobuf': 2.17.0
+    '@bufbuild/protovalidate': 1.3.2
+    '@solana/codecs': 8.8.0-canary-20261222100250 # Bidirectional binary format declarations for Adobe palette exchange
+    avsc: 6.0.0-alpha.15
+
+    # --- [SSH]
+
+    '@peculiar/ssh': 3.0.0 # OpenSSH keys, certificates, and RFC 4251 wire codecs over WebCrypto
+    ssh-config: 5.3.3 # OpenSSH client configuration parser and writer
+
+    # --- [STATISTICS]
+
+    '@stdlib/stats-padjust': 0.2.3 # Benjamini-Hochberg, Holm, and Bonferroni p-value adjustment for multiple comparisons
+    simple-statistics: 8.0.1 # Non-parametric quantiles, MAD, error function, linear regression, and resampling
 
     # --- [TESTING]
 
     '@cloudflare/vitest-plugin': 1.13.2
     '@effect/vitest': 4.2.1
+    '@modelcontextprotocol/conformance': 0.2.0
     '@playwright/test': 1.67.0-alpha-2026-12-22
     '@testcontainers/azurite': 12.2.3
     '@testcontainers/clickhouse': 12.2.3
@@ -397,17 +355,52 @@ catalog:
     tinybench: 6.2.6 # High-resolution hrtimeNow timing engine and timer-overhead calibration for custom Vitest benchmark providers
     vitest: 5.2.0-beta.3
 
-    # --- [TRANSITIVE]
+    # --- [TEXT]
 
-    rimraf: 6.1.6 # Current glob under the rimraf 5 that @confluentinc/schemaregistry and @libpdf/core pull with a deprecated glob 10
-    yuku: 0.30.2 # One parser and analyzer package in place of the deprecated yuku-* 0.19 packages unplugin-macros depends on
+    '@types/validator': 13.15.11
+    validator: 13.15.35
+
+    # --- [TRANSFER]
+
+    '@aws-sdk/client-s3': 3.1196.0
+    '@aws-sdk/lib-storage': 3.1196.0
+    '@azure/storage-blob': 12.35.0-beta.1
+    '@google-cloud/storage': 9.1.0
+    aws4fetch: 1.0.20 # SigV4 signer over fetch and WebCrypto, presigning S3 requests in Workers and Node
+    google-auth-library: 11.4.1 # Pass-through credentials for loopback Cloud Storage tests
+    partial-content: 6.0.0
+
+    # --- [TYPOGRAPHY]
+
+    '@fontsource-variable/google-sans-flex': 5.3.5
+    '@fontsource-variable/inter': 5.3.2 # Inter variable font files for renders identical on every host
+    '@fontsource-variable/noto-naskh-arabic': 5.3.1
+    '@fontsource-variable/noto-nastaliq-urdu': 5.3.1
+    '@fontsource-variable/source-serif-4': 5.3.2
+    '@types/emscripten': 1.41.6
+    '@types/opentype.js': 1.3.10
+    harfbuzzjs: 'workspace:@rasm/harfbuzz@*' # HarfBuzz text shaping and glyph extents compiled to WebAssembly, AAT and legacy kern included
+    icu: 'workspace:@rasm/icu@*' # ICU4X properties, segmenters, locales, and case mapping compiled to WebAssembly over baked data, Southeast Asian dictionaries left to LSTM models
+    justif: 0.10.0 # Justified total-fit line breaking with protrusion, expansion, and tracking
+    opentype.js: 2.0.2 # OpenType CFF font writing with COLRv0 layers, CPAL palettes, and GSUB ligatures
+    utopia-core: 1.6.0 # Fluid viewport type and space scales
+    woff-lib: 0.2.0 # WOFF and WOFF2 decoding to sfnt bytes over the platform's zlib and Brotli
+
+    # --- [USER_INTERFACE]
+
+    '@effect/ui-devtools': 4.2.1
+    '@effect/ui-opentui': 4.2.1
+    '@opentui/core': 0.9.19
+    '@opentui/keymap': 0.9.19
+    motion-dom: 15.0.3 # Spring generators and their CSS linear() easing, solved once when a theme builds
+
+    # --- [VERSIONING]
+
+    '@renovatebot/pep440': 6.0.1 # PEP 440 version comparison
+    '@types/npm-package-arg': 6.1.4
+    npm-package-arg: 14.0.0 # npm dependency specifier parser, `npm:` aliases included
 
 catalogs:
-    # --- [WORKERS]
-
-    workers:
-        vitest: ~5.1.2 # Keep the Cloudflare pool on the stable minor while the workspace follows prereleases
-
     # --- [PEERS]
 
     peers:
@@ -458,7 +451,6 @@ catalogs:
         '@opentelemetry/core': ^3.2.0
         '@opentelemetry/instrumentation': ^0.303.0
         '@opentelemetry/propagator-env-carrier': ^0.303.0
-        '@opentelemetry/resources': ^3.2.0
         '@opentelemetry/sdk-config': ^0.303.0
         '@opentelemetry/sdk-logs': ^3.0.0
         '@opentelemetry/sdk-node': ^0.303.0
@@ -499,11 +491,18 @@ catalogs:
         three: ^0.188.0
         tinybench: ^6.2.6
         tsrs: ^7.1.0
-        typescript: '^6.0.0 || ^7.0.0-0'
         vite: ^8.4.5
         vitest: ^5.1.2 || ^5.2.0-0
 
-# --- [OVERRIDES] ------------------------------------------------------------------------
+    # --- [WORKERS]
+
+    workers:
+        vitest: ~5.1.2 # Keep the Cloudflare pool on the stable minor while the workspace follows prereleases
+
+# --- [DEPENDENCY_RESOLUTION] ------------------------------------------------------------
+
+include:
+    ./.config/patches/pnpm/patches.yaml: [patchesDir, patchedDependencies]
 
 overrides:
     '@adobe/eslint-plugin-premierepro@27.1.0-beta.68>eslint:peer': '^9.0.0 || ^10.0.0' # Oxlint loads the plugin's syntactic rules through jsPlugins on ESLint 10
@@ -511,7 +510,7 @@ overrides:
     '@effect/opentelemetry>@opentelemetry/sdk-logs': 'catalog:'
     '@effect/sql-pglite>@electric-sql/pglite': 'catalog:' # An older nested PGlite server fails to load PL/pgSQL beside contrib extensions `@rasm/database` takes from the catalog build
     '@effect/sql-sqlite-wasm@4.2.1>@effect/wa-sqlite:peer': '>=0.1.2 <0.2.0 || ^0.2.1' # The package builds and tests on wa-sqlite 0.2.1
-    '@google/model-viewer@4.4.0>three:peer': '^0.183.0 || ^0.187.0' # Loads, renders, and captures glTF models on three 0.187
+    '@google/model-viewer@4.4.0>three:peer': '^0.183.0 || ^0.188.0' # Loads, renders, and captures glTF models on Three.js 0.188
     '@opentelemetry/api': 'catalog:' # `@pulumi/pulumi` and the OpenTelemetry packages under it hold an older API, and a second copy splits every `vitest` snapshot
     '@pulumi/pulumi': 'catalog:'
     '@types/node': 'catalog:' # Single patched Node 27 declaration copy across transitive deps (apache-arrow, @types/ssh2)
@@ -555,3 +554,8 @@ permissions:
 
 skills:
     dirs: [] # Keeps dependencies from linking agent skills into harness folders the plugin marketplace owns
+
+# --- [PUBLISH] --------------------------------------------------------------------------
+
+access: public
+gitChecks: false

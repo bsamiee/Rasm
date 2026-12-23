@@ -1005,7 +1005,7 @@ overrides:
   '@effect/opentelemetry>@opentelemetry/sdk-logs': 3.2.0
   '@effect/sql-pglite>@electric-sql/pglite': 0.6.4
   '@effect/sql-sqlite-wasm@4.2.1>@effect/wa-sqlite:peer': '>=0.1.2 <0.2.0 || ^0.2.1'
-  '@google/model-viewer@4.4.0>three:peer': ^0.183.0 || ^0.187.0
+  '@google/model-viewer@4.4.0>three:peer': ^0.183.0 || ^0.188.0
   '@opentelemetry/api': 1.10.0
   '@pulumi/pulumi': 3.284.0-alpha.x86a5f47
   '@types/node': 26.6.12
@@ -8694,7 +8694,7 @@ packages:
     resolution: {integrity: sha512-8z1SB5sPlzKoak5mdx/D31brBakPYm3Qi31EfAucHAUrtrHHCbabypkKvSwReYhUpPaxyJ46oT47uWE/hrs1Zw==}
     engines: {node: '>=6.0.0'}
     peerDependencies:
-      three: ^0.183.0 || ^0.187.0
+      three: ^0.183.0 || ^0.188.0
 
   '@grpc/grpc-js@1.14.7':
     resolution: {integrity: sha512-W4W/fcBMGRVtG6dW2c7cw2mnpS3hvbBd+oQXjh2iYFTZDk1JJmcNqkM5KSaPubQpamlUUurrlb7G1s9NJeERmQ==}
