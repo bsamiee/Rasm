@@ -50,7 +50,7 @@ const TAGS: Record.ReadonlyRecord<string, PlatformError.SystemErrorTag> = {
     errSecCSSignatureFailed: 'InvalidData',
     errSecCSReqFailed: 'InvalidData',
     NOTIFY_STATUS_NOT_AUTHORIZED: 'PermissionDenied',
-} satisfies Partial<Record.ReadonlyRecord<keyof typeof sdk.enumerations.kern_return_t, PlatformError.SystemErrorTag>>;
+} satisfies Partial<Record.ReadonlyRecord<keyof (typeof sdk.enumerations.kern_return_t & typeof sdk.enumerations.OSStatus & typeof sdk.enumerations.notify_status), PlatformError.SystemErrorTag>>;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
