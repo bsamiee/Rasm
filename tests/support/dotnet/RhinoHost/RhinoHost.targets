@@ -125,9 +125,10 @@
         </ItemGroup>
     </Target>
 
-    <Target Name="FilterRhinoReferenceCopies" AfterTargets="ResolveAssemblyReferences" DependsOnTargets="ResolveRhinoSuppliedFiles" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true'">
+    <Target Name="FilterRhinoReferenceCopies" AfterTargets="ResolveAssemblyReferences" DependsOnTargets="ResolveRhinoSuppliedFiles">
         <ItemGroup>
             <ReferenceCopyLocalPaths Remove="@(_RhinoSuppliedFile)" MatchOnMetadata="Filename;Extension" MatchOnMetadataOptions="CaseInsensitive" />
+            <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="'$(_IsHostTargetFramework)' == 'false'" />
         </ItemGroup>
     </Target>
 
