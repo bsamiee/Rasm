@@ -44,7 +44,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
     const { CMakeTree } = yield* Effect.promise(() => import('#/cmake-tree'));
     const tree = posix.dirname(file);
     const presets = yield* new CMakeTree({ workspaceRoot, tree }).presets;
-    const stated = CMakeLists.read(workspaceRoot, tree);
+    const stated = CMakeLists.read(workspaceRoot, posix.join(tree, CMakeLists.filename));
 
     // --- [PRESETS]
 
@@ -284,7 +284,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
                 inputs: ['default', ...treeInputs, ...toolchains(plans)],
                 options: { tree, presets: held.map((configure) => ({ configure })) },
                 configurations: Record.fromIterableWith(presets.planned, ({ name, configure }) => [name, { presets: [{ configure }] }] as const),
-                metadata: { ...describe(`Configures every CMake preset tree of ${title}, as each task does for its own`, 'cmake --help'), lineage: Record.fromIterableWith(held, (preset) => [preset, presets.lineage(preset)] as const) },
+                metadata: describe(`Configures every CMake preset tree of ${title}, as each task does for its own`, 'cmake --help'),
             }),
         ),
         ...when(manifests, (held) =>
