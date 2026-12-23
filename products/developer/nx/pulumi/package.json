@@ -17,6 +17,7 @@
         ".": "./plugin.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
+        "./sdks": "./sdks.ts",
         "./program": "./program.ts",
         "./package.json": "./package.json"
     },

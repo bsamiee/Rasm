@@ -1,4 +1,4 @@
-import { chmodSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { install } from '@rasm/nx/delivery/install';
 import { Runtime } from '@rasm/nx/runtime';
@@ -39,6 +39,19 @@ describe('install', () => {
         const failure = await run([[at('src/app'), at('dest/app')]]);
 
         expect([failure, read('dest/app')]).toStrictEqual([undefined, { 'added/one.txt': 'one', 'kept.txt': 'new' }]);
+    });
+
+    test('publishes a read-only tree with the links it holds, its folders writable', async ({ workspace, installed: { at, read, run }, onTestFinished }) => {
+        workspace.write({ 'src/app/lib/one.txt': 'one', 'dest/app/kept.txt': 'old' });
+        symlinkSync('lib/one.txt', at('src/app/current'));
+        symlinkSync('one.txt', at('src/app/lib/latest'));
+        const folders = ['src/app/lib', 'src/app'];
+        folders.forEach((folder) => chmodSync(at(folder), 0o555));
+        onTestFinished(() => folders.toReversed().forEach((folder) => chmodSync(at(folder), 0o755)));
+
+        const failure = await run([[at('src/app'), at('dest/app')]]);
+
+        expect([failure, read('dest/app'), ['current', 'lib/latest'].map((link) => readlinkSync(at(`dest/app/${link}`))), statSync(at('dest/app/lib')).mode & 0o777]).toStrictEqual([undefined, { 'lib/one.txt': 'one' }, ['lib/one.txt', 'one.txt'], 0o755]);
     });
 
     test('removes an install whose source is absent and leaves a missing one absent', async ({ workspace, installed: { at, read, run } }) => {

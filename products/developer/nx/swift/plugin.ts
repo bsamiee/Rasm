@@ -224,18 +224,6 @@ const plugin = Plugin({
             merge: verb === 'check',
             target: { executor: executor('run'), cache: true, ...target },
         });
-        const iconography = yield* UndefinedOr.match(NxWorkspace.findManifest('@rasm/iconography/platforms/apple.node', import.meta.url), {
-            onUndefined: () => Effect.succeed(Array.empty<string>()),
-            onDefined: (manifest) =>
-                fs.realPath(dirname(manifest)).pipe(
-                    Effect.map((real) => [relativize(real)].filter(NxWorkspace.isWorkspacePath)),
-                    Effect.orElseSucceed(Array.empty<string>),
-                ),
-        });
-        const iconographyInputs = iconography.flatMap((at) => [
-            { input: context.input(at), projects: [context.readProjectName(at)] },
-            { input: context.input(at), projects: [context.readProjectName(at)], dependencies: true as const },
-        ]);
         const xcodeCache = join(cacheRoot, 'xcode');
         const derivedData = join(xcodeCache, 'DerivedData');
         const sourcePackages = join(xcodeCache, 'SourcePackages');
@@ -264,8 +252,7 @@ const plugin = Plugin({
                     .map((at) => resolve(workspaceRoot, at)),
                 file: markerOf(path),
                 root,
-                documents,
-                masters: Array.isReadonlyArrayNonEmpty(documents) ? [join(root, 'icons')] : [],
+                codegen: Array.isReadonlyArrayNonEmpty(documents) ? [context.codegen({ root, technology: 'xcode', generators: [{ module: `${context.pluginName}/icons`, options: { documents } }] })] : [],
                 name: Predicate.isTupleOf(packaging, 1) ? packaging[0] : basename(path, extname(path)),
                 built: Predicate.isTupleOf(ownerWorkspaces, 1) ? ownerWorkspaces[0].path : path,
             };
@@ -614,12 +601,11 @@ const plugin = Plugin({
             ...analyzedContainers
                 .filter(({ packages }) => packages.every((at) => packagesByDir.has(at)))
                 .flatMap((container): readonly ProjectPart[] => {
-                    const { path, schemes, file, root, name, built, documents, masters } = container;
+                    const { path, schemes, file, root, name, built, codegen } = container;
                     const resolvedOutput = UndefinedOr.map(options.outputPath, (at) => resolveOutput(at, root, name));
                     const buildTarget = targetName('build');
                     const packTarget = targetName('pack');
                     const upgradeTarget = targetName('upgrade');
-                    const codegenTarget = targetName('codegen');
                     const isWorkspace = extname(built) === '.xcworkspace';
                     const released = extname(path) === '.xcodeproj';
                     const lead = built === path ? Array.head(schemes) : Option.none<AnalyzedScheme>();
@@ -739,20 +725,8 @@ const plugin = Plugin({
                     const maxTestResults = Record.reduce(plans, portableDefaults.length, (max, { length }) => Math.max(max, length));
                     const otherPackageNames = Array.dedupe(packages.map(Struct.get('name'))).filter((n) => n !== name);
                     const feeds = Array.dedupe(archived.flatMap(({ feed }) => Array.fromNullishOr(feed)));
-                    const codegen = masters.map((folder): TargetRow => ({
-                        name: codegenTarget,
-                        technology: 'xcode',
-                        target: {
-                            executor: executor('codegen'),
-                            cache: true,
-                            inputs: [NxWorkspace.fileset(folder, '**/*'), ...iconographyInputs],
-                            outputs: documents.map((document) => NxWorkspace.fileset(document)),
-                            options: { documents, masters: folder },
-                            metadata: { description: 'Writes each Icon Composer document the project builds from the master in its icons folder' },
-                        },
-                    }));
-                    const generating = masters.map(() => codegenTarget);
-                    const compiling = [...(released ? [`^${buildTarget}`, `^${codegenTarget}`] : []), ...generating];
+                    const generating = codegen.map(() => targetName('codegen'));
+                    const compiling = [...(released ? [`^${buildTarget}`, `^${targetName('codegen')}`] : []), ...generating];
                     const sparklePublish: readonly TargetRow[] =
                         released && Array.isReadonlyArrayNonEmpty(feeds)
                             ? [
@@ -789,7 +763,7 @@ const plugin = Plugin({
                     const lintInputs = Array.fromNullishOr(options.swiftlint).flatMap((config) => [NxWorkspace.fileset(config), { runtime: 'swiftlint version' }]);
                     const analyzed = (configuration: string, added: readonly string[] = []) => ({ runs: analyses(added), ...lint(configuration, appSources, { folders: [], rounds: [cleaned(added)] }) });
                     const targets: readonly TargetRow[] = [
-                        ...codegen,
+                        ...codegen.map(Struct.get('row')),
                         ...(schemes.length > 0
                             ? [
                                   runTarget('xcode', 'build', {
@@ -979,7 +953,7 @@ const plugin = Plugin({
             ...packageFailures,
             ...conflictGroups.map(([root, group]) => [group[0].file, new Cause.UnknownError(root, `${root} holds projects named ${group.map(Struct.get('name')).join(' and ')}`)] as const),
         ]);
-        const listedResources = Array.dedupe([...describedPackages.flatMap(({ targets }) => targets.flatMap(Struct.get('resources'))), ...analyzedContainers.flatMap(Struct.get('masters'))]).flatMap((at) => [escapeGlob(at), join(escapeGlob(at), '**/*')]);
+        const listedResources = Array.dedupe(describedPackages.flatMap(({ targets }) => targets.flatMap(Struct.get('resources')))).flatMap((at) => [escapeGlob(at), join(escapeGlob(at), '**/*')]);
         const symlinks = yield* Effect.filterMapEffect(
             (yield* listedResources.length > 0 ? glob(listedResources) : Effect.succeed(Array.empty<readonly string[]>())).flat(),
             (entry) =>
@@ -1056,13 +1030,12 @@ const plugin = Plugin({
         const hostedEdges = (file: string) => allParts.flatMap(({ file: owner, root, hosted }): readonly RawProjectGraphDependency[] => (owner === file && hosted !== undefined ? hosted.deps.map((target) => ({ source: root, target, type: DependencyType.implicit })) : []));
         const containerEdgesByFile = new Map(
             analyzedContainers.map(
-                ({ file, root, projects, products, masters }) =>
+                ({ file, root, projects, products }) =>
                     [
                         file,
                         Array.dedupeWith(
                             [
                                 ...hostedEdges(file),
-                                ...(Array.isReadonlyArrayNonEmpty(masters) ? iconography : []).map((target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.implicit })),
                                 ...projects
                                     .flatMap((at) => packageAt(at).map((local) => [local, products[at]] as const))
                                     .filter(([local]) => local.root !== root)
@@ -1095,7 +1068,7 @@ const plugin = Plugin({
             const containerGlobs = Array.dedupe([
                 escapeGlob(file),
                 WORKSPACE_SCHEME_GLOB,
-                ...(container === undefined ? [] : [posix.join(escapeGlob(container.path), 'xcshareddata', 'xcschemes', '*.xcscheme'), ...container.inputs.filter(NxWorkspace.isWorkspacePath).map(escapeGlob)]),
+                ...(container === undefined ? [] : [posix.join(escapeGlob(container.path), 'xcshareddata', 'xcschemes', '*.xcscheme'), ...container.inputs.filter(NxWorkspace.isWorkspacePath).map(escapeGlob), ...container.codegen.flatMap(Struct.get('sources'))]),
                 ...subProjects.flatMap((sub) => [escapeGlob(sub.file), posix.join(escapeGlob(sub.path), 'xcshareddata', 'xcschemes', '*.xcscheme'), ...sub.inputs.filter(NxWorkspace.isWorkspacePath).map(escapeGlob)]),
             ]);
             return entryOf(file, { available: allFiles.has(file), edges: containerEdgesByFile.get(file) ?? [], globs: containerGlobs, packages: packageClosure([...referred, ...(container?.projects ?? []), ...subProjects.flatMap(Struct.get('projects'))].flatMap(packageAt)) });

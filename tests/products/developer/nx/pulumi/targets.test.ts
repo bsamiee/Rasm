@@ -81,6 +81,7 @@ test('builds nothing before a program importing a package whose types condition 
 test('runs the hosted package after the codegen of its program and its own build, a preview included', async ({ workspace }) => {
     const graph = await workspace
         .write({ ...WORKSPACES, ...SITE, ...stacks('packages/infra', { ...INFRA, ...HOSTING }, undefined, { provider: { source: 'terraform-provider', version: '1.0.0' } }), 'packages/site/package.json': Formatter.formatJson({ name: 'site', nx: { targets: { build: { command: 'true' } } } }) })
+        .install(import.meta.resolve('@rasm/nx-pulumi/package.json'))
         .graph(pulumi);
 
     expect(['install', 'deploy', 'dry-run'].map((target) => before(workspace, { graph, project: 'site', target }))).toStrictEqual([

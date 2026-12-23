@@ -22,29 +22,5 @@
         "./dist/*.json": "./dist/*.json",
         "./dist/*.wasm": "./dist/*.wasm",
         "./package.json": "./package.json"
-    },
-    "nx": {
-        "targets": {
-            "codegen": {
-                "executor": "@rasm/nx:codegen",
-                "options": {
-                    "package": "packages.x86_64-linux.icu4x"
-                },
-                "cache": true,
-                "inputs": [
-                    "...",
-                    "{projectRoot}/icu4x{,-datagen}.nix",
-                    "{projectRoot}/bindings.yml",
-                    "{workspaceRoot}/flake.{nix,lock}",
-                    "{workspaceRoot}/rust-toolchain.toml"
-                ],
-                "outputs": [
-                    "{projectRoot}/dist"
-                ],
-                "metadata": {
-                    "description": "Publishes the icu4x flake package, which holds icu_capi compiled to WebAssembly with its bindings, the Burmese, Khmer, Lao, and Thai dictionaries, and the locales with word break overrides"
-                }
-            }
-        }
     }
 }

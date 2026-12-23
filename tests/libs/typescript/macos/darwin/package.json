@@ -21,12 +21,7 @@
             "test": {
                 "dependsOn": [
                     "...",
-                    {
-                        "projects": [
-                            "@rasm/darwin"
-                        ],
-                        "target": "codegen"
-                    }
+                    "^codegen"
                 ],
                 "inputs": [
                     "...",

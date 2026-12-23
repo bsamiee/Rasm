@@ -10,13 +10,13 @@
     ],
     "type": "module",
     "sideEffects": [
-        "./conformance/page-validation/*.js",
+        "./conformance/page-validation/dist/*.js",
         "./viewer/*.css",
         "./worker/runner.worker.ts",
         "./dist/worker/runner.worker.js"
     ],
     "imports": {
-        "#/conformance/page-validation": "./conformance/page-validation/index.js",
+        "#/conformance/page-validation": "./conformance/page-validation/dist/index.js",
         "#/*": "./*.ts"
     },
     "exports": {
@@ -162,48 +162,6 @@
         },
         "vite": {
             "optional": true
-        }
-    },
-    "nx": {
-        "targets": {
-            "codegen": {
-                "executor": "@rasm/nx:codegen",
-                "options": {
-                    "package": "packages.x86_64-linux.page-validation",
-                    "commands": [
-                        [
-                            "bash",
-                            "codegen.sh"
-                        ]
-                    ]
-                },
-                "cache": true,
-                "inputs": [
-                    "...",
-                    "{projectRoot}/codegen.sh",
-                    "{projectRoot}/page-validation.nix",
-                    "{workspaceRoot}/.config/patches/git/page-validation.patch",
-                    "{workspaceRoot}/flake.{nix,lock}",
-                    "{workspaceRoot}/rust-toolchain.toml",
-                    {
-                        "input": "production",
-                        "projects": [
-                            "@rasm/process"
-                        ]
-                    },
-                    {
-                        "externalDependencies": [
-                            "@typescript/native"
-                        ]
-                    }
-                ],
-                "outputs": [
-                    "{projectRoot}/conformance/page-validation"
-                ],
-                "metadata": {
-                    "description": "Compiles the Page validator TypeScript beside the WebAssembly bindings of the page-validation flake package"
-                }
-            }
         }
     }
 }

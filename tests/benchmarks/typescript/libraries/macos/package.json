@@ -21,12 +21,7 @@
             "bench": {
                 "dependsOn": [
                     "...",
-                    {
-                        "projects": [
-                            "@rasm/darwin"
-                        ],
-                        "target": "codegen"
-                    }
+                    "^codegen"
                 ]
             }
         }

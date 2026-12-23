@@ -50,9 +50,8 @@ Workspace configuration and operations for Nx plugins.
 - Only targets with a launch policy load and hash that module, so an edit to it reruns suites and leaves builds, packs and checks cached
 - Nx applies an exclusion to every fileset of its scope and merges the joins of each plugin, so a row states its own exclusions and a join drops them
 - Executor import closures follow static and dynamic imports, skip type-only imports and declarations, and hold only modules a task runs
-- `@rasm/nx:codegen` targets hash the generator, `flake.{nix,lock}`, the package file and its patches. Nix decides reuse of the package itself
-- Generators import nothing from `@rasm/nx`, as a manifest dependency keys each consumer of the generated package on the plugin SDK
-- Vitest, Vite and Playwright targets run `codegen` of each package with a declared output their modules import, directly or through other packages
+- Rows stating `modules` run `codegen` of each package with a generated output those modules import, directly or through other packages
+- Edits to an imported module repeat this walk and leave the inferred tool configuration cached
 - Runtime inputs hash stdout and stderr. Environment inputs hash the selected variable’s value
 - `{ fileset, includeIgnored: true }` hashes gitignored or symlinked paths on disk and affects `nx affected` only where it overlaps declared outputs
 - Projects owning no tracked file hold no file-map entry and fail hashing if reached through a graph edge
@@ -74,8 +73,6 @@ Workspace configuration and operations for Nx plugins.
 ## [04]-[EXECUTION]
 
 - Nx runs without its daemon (`useDaemonProcess: false`) on every machine and loads plugins in-process (`NX_ISOLATE_PLUGINS=false`)
-- `@rasm/nx:codegen` builds a flake package, passes a private folder and the store path to each command, and publishes all declared outputs at once
-- Portable packages name their builder (`packages.x86_64-linux.<name>`), and packages of the running system go by name alone
 - Run `nx sync` to write generated workspace configuration. Local tasks apply their own sync generators before Nx hashes the first task
 - `-c <configuration>` applies to each dependency declaring that configuration, and other dependencies run their default
 - Nx refuses task cycles and continuous dependencies with `parallelism: false` at either end
@@ -97,7 +94,47 @@ Workspace configuration and operations for Nx plugins.
 - Graph and plugin state stay per checkout in the ignored `.nx/workspace-data`
 - To isolate a run, set `NX_WORKSPACE_DATA_DIRECTORY="$dir/workspace-data"` and `NX_CACHE_DIRECTORY="$dir/cache"` under one scratch directory
 
-## [05]-[REMOTE_CACHE]
+## [05]-[CODE_GENERATION]
+
+`codegen.ts` at a package root default-exports a record of output paths to producers, and `@rasm/nx` derives the whole `codegen` target from it:
+
+```ts
+export default {
+    dist: '.#packages.x86_64-linux.icu4x',
+    types: ['./schema', ['tsc', '--project', 'types']],
+    tables: [{ data: '.#typography-data' }, ({ data }) => render(data)],
+};
+```
+
+| [INDEX] | [PRODUCER]                   | [WRITES]                                                            |
+| :-----: | :--------------------------- | :------------------------------------------------------------------ |
+|  [01]   | `source`                     | Output path inside a tree laid out like the project root            |
+|  [02]   | `[source, ...commands]`      | Same path after commands ran in a private copy of that tree         |
+|  [03]   | `make`                       | Text, bytes or a record of files `make` returns, or files it staged |
+|  [04]   | `[{ <name>: source }, make]` | Same, from located sources passed by name                           |
+
+| [INDEX] | [SOURCE]                     | [NAMES]                                        |
+| :-----: | :--------------------------- | :--------------------------------------------- |
+|  [01]   | `.#<attribute>`              | Flake package of the running system            |
+|  [02]   | `.#packages.<system>.<name>` | Flake package one system builds for every host |
+|  [03]   | `./<path>`                   | File or folder of the project                  |
+|  [04]   | `<project>:<target>`         | Single output of another task                  |
+|  [05]   | `<project>:<target>/<name>`  | Output of another task by file name            |
+|  [06]   | `<project>`                  | Files of another project                       |
+
+- `make(sources, stage)` returns an Effect, with `stage` a private folder standing for the project root
+- Generators name at least one output, or the graph fails
+- Outputs name one path each, from the project root or an Nx token (`{workspaceRoot}/.artifacts/<tool>/{projectName}`), and a glob fails the graph
+- Tasks publish all outputs together, or none once one fails
+- Batches build their flake packages in one evaluation, and each alone once one of them fails
+- Keys hold the imports and sources of a generator, and every path literal Nix's parser finds from `flake.nix` where it reads a flake package
+- Nix decides reuse of the flake package itself
+- Packages with an `os` field have a `codegen` target on those systems alone
+- Readers finding a generated file by path state `^codegen`, as no import shows it
+- Generators import nothing from `@rasm/nx`, as a manifest dependency keys each consumer of the generated package on the plugin SDK
+- Plugin modules (`@rasm/nx-pulumi/sdks`) export a function from options to the same record, and `context.codegen` derives their row
+
+## [06]-[REMOTE_CACHE]
 
 - Forge configures the workstation cache with `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`
 - GitHub Actions reads its cache server from repository variables
@@ -105,7 +142,7 @@ Workspace configuration and operations for Nx plugins.
 - Swift targets hash compiler version, SDK build, and platform rather than `swift --version` macOS build strings
 - Xcode targets add `xcodebuild -version`, `XCODE_XCCONFIG_FILE`, and only linked SwiftPM package targets
 
-## [06]-[RUN_RECORDS]
+## [07]-[RUN_RECORDS]
 
 `@rasm/nx-workspace` reads the results Nx passes its hook after a run:
 - `nx.tasks` counts tasks by target and outcome, `local_kept` naming a hit with outputs already in place

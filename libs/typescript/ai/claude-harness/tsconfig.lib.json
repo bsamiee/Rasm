@@ -1,7 +1,7 @@
 {
     "extends": "./tsconfig.base.json",
     "compilerOptions": { "emitDeclarationOnly": true, "lib": ["esnext", "webworker"] },
-    "exclude": ["dist", "errors.ts", "plugin/mod.ts", "**/*.node.ts"],
+    "exclude": ["dist", "codegen.ts", "errors.ts", "plugin/mod.ts", "**/*.node.ts"],
     "references": [{ "path": "../../system/shell/tsconfig.lib.json" }, { "path": "../../system/process" }, { "path": "../../data/errors" }, { "path": "./tsconfig.shared.json" }],
     "nx": { "sync": { "ignoredDependencies": ["@rasm/vite"] } }
 }

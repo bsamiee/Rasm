@@ -89,17 +89,11 @@ const plugin = Plugin({
                             targets: [
                                 ...(hasPackages
                                     ? [
-                                          {
-                                              verb: 'codegen',
-                                              target: {
-                                                  executor: context.executor('codegen'),
-                                                  options: { packages },
-                                                  cache: true,
-                                                  inputs: [PACKAGES_INPUT, { runtime: 'pulumi version' }, { externalDependencies: ['@pulumi/pulumi', '@types/node', ...compiler.pipe(Option.map(Struct.get('name')), Option.toArray)] }],
-                                                  outputs: [posix.join('{projectRoot}', PulumiProject.sdks)],
-                                                  metadata: { description: `Generates and compiles a Node SDK per ${PulumiProject.file} packages row into ${PulumiProject.sdks}/<name>/${PulumiProject.language}` },
-                                              } satisfies TargetConfiguration,
-                                          },
+                                          context.codegen({
+                                              root,
+                                              generators: [{ module: `${context.pluginName}/sdks`, options: { packages } }],
+                                              inputs: [PACKAGES_INPUT, { runtime: 'pulumi version' }, { externalDependencies: ['@pulumi/pulumi', '@types/node', ...compiler.pipe(Option.map(Struct.get('name')), Option.toArray)] }],
+                                          }).row,
                                           ...(inspected.needsSelfBuild ? [{ verb: 'build', technology: null, target: { dependsOn: ['...', codegen] } }] : []),
                                       ]
                                     : []),
