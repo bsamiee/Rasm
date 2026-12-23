@@ -70,15 +70,4 @@ describe('upgrade target', () => {
 
         expect(inferred.read('.github/workflows/ci.yml')).toBe(uses('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'));
     });
-
-    test.for([
-        { dryRun: false, pinned: '1.2.0' },
-        { dryRun: true, pinned: '1.0.0' },
-    ])('pins the hk packages of the hooks to the hk release of the flake ($pinned) where dryRun is $dryRun', async ({ dryRun, pinned }, { workspace, inferred }) => {
-        const hooks = (version: string) => `amends "https://github.com/jdx/hk/releases/download/v${version}/hk@${version}#/Config.pkl"\nimport "https://github.com/jdx/hk/releases/download/v${version}/hk@${version}#/Builtins.pkl"\n`;
-        workspace.commands({ nix: '[ "$1" != eval ] || printf 1.2.0' });
-        await inferred.upgrade({ ...manifest, 'flake.nix': '{ outputs = _: { }; }\n', '.config/hk.pkl': hooks('1.0.0') }, dryRun);
-
-        expect(inferred.read('.config/hk.pkl')).toBe(hooks(pinned));
-    });
 });

@@ -84,10 +84,11 @@ Sshd.describe('SshClient', (it) => {
         'reports a refused dial as unreachable with the client output trimmed',
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
-            const port = yield* sshd.unbound;
-            const { ssh, host } = yield* sshd.client('refused', { host: '127.0.0.1', port });
+            const vacant = yield* sshd.vacant;
+            const dial = { host: Host.formatHost(vacant.host), port: vacant.port };
+            const { ssh, host } = yield* sshd.client('refused', dial);
             const failed = yield* Effect.flip(ssh.run(host, ['true']));
-            assert.deepStrictEqual(Schema.is(SshError)(failed) && failed.reason, { _tag: 'Unreachable', output: `ssh: connect to host 127.0.0.1 port ${port}: Connection refused` });
+            assert.deepStrictEqual(Schema.is(SshError)(failed) && failed.reason, { _tag: 'Unreachable', output: `ssh: connect to host ${dial.host} port ${dial.port}: Connection refused` });
         }),
     );
 

@@ -4,9 +4,8 @@ import { Presigned } from '@rasm/object-storage/presigned';
 import { Azure } from '@rasm/object-storage/providers/azure.node';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { AzuriteContainer } from '@testcontainers/azurite';
-import { Array, Context, Effect, Layer } from 'effect';
-import { FetchHttpClient, HttpClient, HttpClientRequest, Url } from 'effect/http';
-import { getContainerRuntimeClient } from 'testcontainers';
+import { Context, Effect, Layer } from 'effect';
+import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
 import manifest from '#/package.json' with { type: 'json' };
 import { storageCases } from '#/storage-cases';
 
@@ -26,9 +25,7 @@ const azurite = Layer.effect(
     BlobService,
     Effect.gen(function* () {
         const container = yield* Effect.acquireDisposable(Effect.promise(() => new AzuriteContainer(manifest.nx.metadata.docker.images.azurite).withInMemoryPersistence().withSkipApiVersionCheck().start()));
-        const runtime = yield* Effect.promise(getContainerRuntimeClient);
-        const { address } = yield* Effect.fromOption(Array.findFirst(runtime.info.containerRuntime.hostIps, ({ family }) => family === 4));
-        return new BlobServiceClient(Url.setHostname(new URL(container.getBlobEndpoint()), address).href, new StorageSharedKeyCredential(container.getAccountName(), container.getAccountKey()));
+        return new BlobServiceClient(container.getBlobEndpoint(), new StorageSharedKeyCredential(container.getAccountName(), container.getAccountKey()));
     }),
 );
 const azure = Layer.unwrap(

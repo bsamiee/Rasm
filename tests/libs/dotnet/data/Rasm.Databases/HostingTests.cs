@@ -21,7 +21,7 @@ public sealed class HostingTests(PostgresCluster cluster) {
     [Fact]
     public async Task HostedValuesExpireExactlyWhenTheRegisteredClockReachesTheirDeadline() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string _, PostgresAddress address) = await cluster.DatabaseAsync(token);
+        (string _, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
         FakeTimeProvider clock = new();
         HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(settings: null);
         builder.Services.AddSingleton<TimeProvider>(clock).AddStore(address);
