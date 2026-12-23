@@ -5,7 +5,7 @@ import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Formatter, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '#/configured-tree';
+import { test } from '#/tree';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -16,8 +16,8 @@ const report = (counted: boolean, ...rows: readonly object[]) => ({
     }),
 });
 
-const it = test.extend('measured', { scope: 'file' }, async ({ fileWorkspace, fileConfigured }) => {
-    const graph = await fileConfigured(
+const it = test.extend('measured', { scope: 'file' }, async ({ fileWorkspace, fileGraphed }) => {
+    const graph = await fileGraphed(
         {
             '.gitignore': '.cache/\nbuild/\n',
             'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nadd_library(benchmark::benchmark INTERFACE IMPORTED)\nadd_subdirectory(benchmarks/kernels)\n',
@@ -52,7 +52,7 @@ int main(int count, char** words) {
         run: (files: Readonly<Record<string, string>> = {}) =>
             fileWorkspace
                 .write({ 'restored.txt': '', ...report(false, {}), ...report(true, {}), ...files })
-                .nested(task, `printf '%s\\n' "$*" >> '${log}'\ncase "$*" in *run-many*) exec cmake --build build/release ;; esac`)
+                .nested(task, `printf '%s\\n' "$*" >> '${log}'\ncase "$*" in *run-many*) cmake --preset release && exec cmake --build build/release ;; esac`)
                 .execute(runBench, task),
         restored: () =>
             readFileSync(log, 'utf-8')

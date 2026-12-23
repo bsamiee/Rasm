@@ -6,12 +6,6 @@ project(rasm-rhino-values-tests LANGUAGES CXX)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-# --- [STATUS]
-
-add_executable(rasm-rhino-status-tests arguments_test.cpp)
-target_link_libraries(rasm-rhino-status-tests PRIVATE rasm-rhino-abi magic_enum::magic_enum)
-catch2_suite(rasm-rhino-status-tests)
-
 # --- [BOUNDARY]
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")

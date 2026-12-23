@@ -18,6 +18,7 @@ include(GNUInstallDirs)
 # --- [PATHS]
 
 set(oidn_api OpenImageDenoise::OpenImageDenoise)
+set(oidn_runtime ${oidn_api} ${oidn_api}_core ${oidn_api}_device_metal)
 get_target_property(oidn_library ${oidn_api} LOCATION)
 get_target_property(oidn_include ${oidn_api} INTERFACE_INCLUDE_DIRECTORIES)
 cmake_path(GET oidn_include PARENT_PATH oidn_prefix)
@@ -46,9 +47,17 @@ if(NOT oidn_rpath STREQUAL ".")
     set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY INSTALL_RPATH "@loader_path/${oidn_rpath}")
 endif()
 
+list(TRANSFORM oidn_runtime REPLACE "^(.+)$" "$<TARGET_FILE:\\1>" OUTPUT_VARIABLE oidn_files)
+add_custom_command(
+    TARGET ${PROJECT_NAME}
+    POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${oidn_files} "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+    VERBATIM
+)
+
 # --- [INSTALL] --------------------------------------------------------------------------
 
-install(IMPORTED_RUNTIME_ARTIFACTS ${oidn_api} ${oidn_api}_core ${oidn_api}_device_metal LIBRARY DESTINATION "${oidn_libdir}")
+install(IMPORTED_RUNTIME_ARTIFACTS ${oidn_runtime} LIBRARY DESTINATION "${oidn_libdir}")
 install(DIRECTORY "${OpenImageDenoise_DIR}/" DESTINATION "${oidn_configdir}")
 install(DIRECTORY "${oidn_include}/OpenImageDenoise" DESTINATION "${oidn_includedir}")
 install(FILES "${oidn_prefix}/${oidn_licensedir}/copyright" DESTINATION "${oidn_licensedir}")
