@@ -15,7 +15,7 @@ Select Colab in T3, or run `pi-colab` from the project directory. The build is a
 - Pi sessions share one lease from `google serve`. With no G4 to reuse, it asks each funded account in turn, in four rounds 15 seconds apart
 - Pi runs project tools on its host and passes prompts, attachments and tool output over SSH to llama.cpp on the runtime
 - The service releases a runtime after 60 idle minutes. Closing Pi keeps it. A service restart leaves it billing with no idle timer until the next message reuses it
-- `GET http://127.0.0.1:7493/` lists live leases with their account and model. Release one with `google <account> colab stop -s <runtime>`
+- `GET http://127.0.0.1:7493/` lists live leases with their account and model. Release one with `DELETE http://127.0.0.1:7493/colab/leases/<id>?release=true` on the same host. Without a lease, use `<account>_delete_runtime`. `colab stop` returns 404 for these runtimes
 - `google <account> colab usage --json` gives the balance, hourly rate and assignment count. Look for an orphaned `pi-*` runtime before allocating
 
 ## [02]-[KERNELS]
