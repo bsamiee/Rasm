@@ -190,8 +190,8 @@ test('hashes the sources behind editable links and PEP 561 markers in the checks
     write({ 'proj/library/src/library/py.typed': '' });
     const marked = await hashes();
 
-    expect(nested).toStrictEqual(before);
-    expect([...[documented, edited, relinked].map((after, index) => after.map((hash, project) => hash !== [before, documented, edited][index]?.[project])), marked[0] !== relinked[0]]).toStrictEqual([[true, true, false], [true, true, false], [true, true, false], true]);
+    expect([nested, documented]).toStrictEqual([before, before]);
+    expect([...[edited, relinked].map((after, index) => after.map((hash, project) => hash !== [before, edited][index]?.[project])), marked[0] !== relinked[0]]).toStrictEqual([[true, true, false], [true, true, false], true]);
 });
 
 test('hashes the check of a uv root apart after a source edit in its nested member, and not after a README edit there', async ({ workspace, write, lock, member }) => {
