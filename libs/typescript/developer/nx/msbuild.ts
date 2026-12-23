@@ -1,7 +1,8 @@
 import { posix, relative, resolve } from 'node:path';
 import { escapeGlob, normalizePath } from '@nx/devkit';
-import { globWithWorkspaceContext } from '@nx/devkit/internal';
-import { Array, Effect, Match, Option, Record, Result, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
+import { globWithWorkspaceContext, isCI } from '@nx/devkit/internal';
+import { run } from '@rasm/process/child/run';
+import { Array, Config, Duration, Effect, Match, Option, Record, Result, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { NxError } from '#/errors';
 import { MsbuildAnalyzer } from '#/msbuild-analyzer';
@@ -21,7 +22,7 @@ const Report = Schema.fromJsonString(
                 ...Struct.Record(['file', 'name', 'language', 'platform', 'targetExt', 'testResults', 'artifacts', 'artifactsName'], Schema.String),
                 ...Struct.Record(['test', 'packable', 'publishable'], Schema.Boolean),
                 ...Struct.Record(['version', 'testHost', 'benchHost'], Schema.NullOr(Schema.String)),
-                ...Struct.Record(['frameworks', 'inputs', 'testInputs', 'supplied', 'assemblies', 'imports', 'bases', 'locks', 'restored', 'nativeAssets', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
+                ...Struct.Record(['inputs', 'testInputs', 'supplied', 'assemblies', 'imports', 'bases', 'locks', 'restored', 'nativeAssets', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
                 ...Struct.Record(
                     ['platforms', 'nativeRuntimes'],
                     Schema.Array(Schema.String).pipe(
@@ -49,23 +50,19 @@ const Report = Schema.fromJsonString(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const analyze = Effect.fnUntraced(function* (workspaceRoot: string, found: { readonly dotnet: string; readonly editable: boolean }, files: readonly string[]) {
-    const { execute, identity } = yield* MsbuildAnalyzer.launch(workspaceRoot, found);
-    const { stdout, binary } = yield* execute([workspaceRoot], { cwd: workspaceRoot, stdin: Stream.encodeText(Stream.make(files.join('\n'))) });
+const analyze = Effect.fnUntraced(function* (workspaceRoot: string, { dotnet, binary: launched, identity }: Result.Result.Success<Effect.Success<ReturnType<typeof MsbuildAnalyzer.locate>>>, files: readonly string[]) {
+    const limit = yield* Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_DOTNET_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
+    const { stdout, binary } = yield* launched.pipe(
+        Effect.flatMap((at) => run([dotnet, at, workspaceRoot], { cwd: workspaceRoot, env: MsbuildAnalyzer.environment, stdin: Stream.encodeText(Stream.make(files.join('\n'))) }).pipe(Effect.map(({ stdout: text }) => ({ stdout: text, binary: at })))),
+        Effect.timeoutOrElse({ duration: limit, orElse: () => NxError.of({ _tag: 'Refused', detail: `timed out after ${Duration.format(limit)}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds` }, 'MSBuild') }),
+    );
     const decoded = yield* NxWorkspace.decode(Report, NxWorkspace.relativize(workspaceRoot, binary))(stdout);
     const probed = Array.dedupe(decoded.probed.map((at) => NxWorkspace.relativize(workspaceRoot, at)).filter((at) => NxWorkspace.isContained(at) && at !== '.'));
     const candidates = Array.dedupe([...probed, ...decoded.nodes.flatMap(({ inputs, testInputs, supplied }) => [...inputs, ...testInputs, ...supplied]), ...Record.values(decoded.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade])]);
     const tracked = new Set(yield* Array.match(candidates, { onEmpty: () => Effect.succeed(Array.empty<string>()), onNonEmpty: (globs) => Effect.promise(() => globWithWorkspaceContext(workspaceRoot, globs.map(escapeGlob))) }));
     const track = (listed: readonly string[]) => listed.filter((at) => tracked.has(at));
-    return {
-        ...decoded,
-        nodes: decoded.nodes.map(Struct.evolve({ inputs: track, testInputs: track, supplied: track })),
-        solutions: Record.map(decoded.solutions, Struct.evolve({ inputs: track, upgrade: track })),
-        probed: probed.filter((at) => !tracked.has(at)),
-        identity: { ...identity, installed: Array.dedupe([...identity.installed, binary]) },
-        binary,
-    };
-}, Effect.scoped);
+    return { ...decoded, nodes: decoded.nodes.map(Struct.evolve({ inputs: track, testInputs: track, supplied: track })), solutions: Record.map(decoded.solutions, Struct.evolve({ inputs: track, upgrade: track })), probed: probed.filter((at) => !tracked.has(at)), identity, binary };
+});
 
 const makeStamp =
     (identity: { readonly sources: readonly string[]; readonly installed: readonly string[] }, unseen: readonly string[] = [], variables: readonly string[] = []) =>
@@ -74,7 +71,7 @@ const makeStamp =
         const ancestorSet = new Set(ancestors);
         return {
             sources: Array.dedupe([
-                ...ancestors.map((at) => posix.join(escapeGlob(at), `{*.props,*.targets,global.json,${MsbuildAnalyzer.nugetConfigs.join(',')}}`)),
+                ...ancestors.map((at) => posix.join(escapeGlob(at), `{*.props,*.targets,global.json,nuget.config,NuGet.config,NuGet.Config}`)),
                 ...[...files, ...unseen.filter((at) => NxWorkspace.isContained(posix.relative(root, at)) || ancestorSet.has(posix.dirname(at)))].map(escapeGlob),
                 ...identity.sources,
             ]),

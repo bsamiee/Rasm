@@ -36,7 +36,6 @@ internal sealed record Node(
     string Language,
     string Platform,
     string TargetExt,
-    ImmutableArray<string> Frameworks,
     bool Test,
     string? TestHost,
     string? BenchHost,
@@ -220,7 +219,6 @@ internal static partial class Workspace {
         string folder = Path.GetDirectoryName(path.AsSpan()).ToString();
         ProjectInstance outer = Load(path, Defaults, context, collection);
         string defaultConfiguration = outer.GetPropertyValue("Configuration");
-        Seq<string> frameworks = Listed(outer, "TargetFrameworks");
         Seq<ProjectInstance> Inner(ProjectInstance parent, ImmutableDictionary<string, string> properties)
             => Listed(parent, "TargetFrameworks") is { IsEmpty: false } listed && parent.GetPropertyValue("TargetFramework").Length is 0
                 ? listed.Map(framework => Load(path, properties.SetItem("TargetFramework", framework), context, collection))
@@ -327,7 +325,6 @@ internal static partial class Workspace {
                 primary.GetPropertyValue("Language"),
                 outer.GetPropertyValue("Platform"),
                 primary.GetPropertyValue("TargetExt"),
-                [.. frameworks.Distinct(StringComparer.OrdinalIgnoreCase)],
                 instances.Exists(IsTest),
                 testHost,
                 benchHost,

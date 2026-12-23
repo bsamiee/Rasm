@@ -121,7 +121,7 @@ describe('one MSBuild run per batch', () => {
         await expect(workspace.batch(build, { graph, projects: ['lib', 'bad'], target: 'build' })).resolves.toMatchObject({ 'lib:build': { success: true, terminalOutput: '' }, 'bad:build': { success: false, terminalOutput } });
     });
 
-    test('reports each project from binary log of run, failing one with its own compiler errors only', async ({ workspace }) => {
+    test('reports each project as it ends, failing one with its own compiler errors only', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 'lib/lib.csproj': project(''),
@@ -152,10 +152,10 @@ describe('one MSBuild run per batch', () => {
             .write({
                 'lib/lib.csproj': project(''),
                 'lib/Shapes.cs': 'namespace Lib;\n\npublic static class Shapes;\n',
-                'app/app.csproj': project('    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>\n    <RestoreLockedMode>true</RestoreLockedMode>\n', ['../lib/lib.csproj']),
+                'app/app.csproj': project('    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>\n    <RestoreLockedMode>true</RestoreLockedMode>\n').replace('</ItemGroup>', '<PackageReference Include="CliWrap" Version="3.10.1" /></ItemGroup>'),
                 'app/packages.lock.json': Formatter.formatJson({ version: 2, dependencies: { 'net10.0': {} } }),
                 'app/Views.cs': 'namespace App;\n\npublic static class Views;\n',
-                ...declared({ lib: [], app: ['lib'] }),
+                ...declared({ lib: [], app: [] }),
             })
             .graph({});
 
@@ -172,8 +172,8 @@ describe('one MSBuild run per batch', () => {
         await expect(workspace.execute(build, { graph, project: 'lib', target: 'build' }, { __unparsed__: ['--unknown'] })).resolves.toMatchObject({ success: false, result: { terminalOutput } });
     });
 
-    test('stamps each project with its own span from the binary log of the run, the referenced project ending before its referrer', async ({ workspace }) => {
-        const graph = await workspace.write({ 'lib/lib.csproj': project(''), 'lib/Shapes.cs': 'namespace Lib;\n\npublic static class Shapes;\n', 'app/app.csproj': project('', ['../lib/lib.csproj']), 'app/Views.cs': 'namespace App;\n\npublic static class Views;\n', ...declared({ lib: [], app: ['lib'] }) }).graph({});
+    test('stamps each project of a run with its own span', async ({ workspace }) => {
+        const graph = await workspace.write({ 'lib/lib.csproj': project(''), 'lib/Shapes.cs': 'namespace Lib;\n\npublic static class Shapes;\n', 'app/app.csproj': project(''), 'app/Views.cs': 'namespace App;\n\npublic static class Views;\n', ...declared({ lib: [], app: [] }) }).graph({});
         const before = vi.getRealSystemTime();
 
         const ran = await workspace.batch(build, { graph, projects: ['lib', 'app'], target: 'build' });
@@ -181,7 +181,6 @@ describe('one MSBuild run per batch', () => {
         const after = vi.getRealSystemTime();
 
         expect(Record.map(ran, ({ startTime = 0, endTime = 0 }) => [before, startTime, endTime, after].filter((at, index, times) => at < (times[index - 1] ?? at)))).toStrictEqual({ 'lib:build': [], 'app:build': [] });
-        expect((ran['app:build']?.endTime ?? 0) - (ran['lib:build']?.endTime ?? 0)).toBeGreaterThan(0);
     });
 });
 
@@ -189,17 +188,16 @@ describe('batch order', () => {
     test.for([
         { label: 'topological', order: ['c', 'b', 'a', 'd'] as const },
         { label: 'reverse', order: ['a', 'b', 'c', 'd'] as const },
-    ])('runs a batch only after the batches holding the tasks it depends on, in as many runs as the order needs ($label input)', async ({ order }, { workspace, analyzer }) => {
+    ])('runs together the projects waiting for no other task and leaves the rest to the next run ($label input)', async ({ order }, { workspace, analyzer }) => {
         const log = join(analyzer.folder, 'runs.log');
         const graph = await workspace.write(declared({ a: ['b'], b: ['c'], c: [], d: [] }, { b: 'Release' })).graph({});
         analyzer.command(`exec "${execPath}" --input-type=module -e '
-import { appendFileSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-const [, log, , subject, , binlog] = process.argv;
-const projects = (file) => readdirSync(dirname(file)).filter((name) => name.endsWith(".projects")).flatMap((name) => readFileSync(join(dirname(file), name), "utf-8").split("\\n"));
-subject === "results"
-  ? console.log(JSON.stringify({ projects: Object.fromEntries(projects(binlog).map((file) => [file, { success: true, terminalOutput: "", startTime: 0, endTime: 0 }])), batchErrors: "" }))
-  : appendFileSync(log, (basename(subject) === "batch.proj" ? projects(subject).map((file) => basename(file)).join(" ") : basename(subject)) + "\\n");' "${log}" "$@"`);
+const [, log, , subject] = process.argv;
+const listed = basename(subject) === "batch.proj" ? readFileSync(join(dirname(subject), "projects"), "utf-8").split("\\n") : [];
+appendFileSync(log, (listed.length > 0 ? listed : [subject]).map((file) => basename(file)).join(" ") + "\\n");
+listed.forEach((project) => console.error(JSON.stringify({ project, success: true, terminalOutput: "", startTime: 0, endTime: 0 })));' "${log}" "$@"`);
 
         const built = await workspace.batch(build, { graph, projects: order, target: 'build' });
 

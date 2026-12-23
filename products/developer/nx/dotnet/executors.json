@@ -5,7 +5,7 @@
             "batchImplementation": "./dist/executors/build/executor#build",
             "preferBatch": true,
             "schema": "./executors/build/schema.json",
-            "description": "Runs a dotnet verb, or the MSBuild target -t names, over batched projects of one command in one MSBuild run ordered by their dependencies, each decided by the binary log."
+            "description": "Runs a dotnet verb, or the MSBuild target -t names, over the batched projects of one command that wait for no other task of the batch, in one MSBuild run reporting each project as it ends. Nx looks the others up again once their dependencies are built"
         },
         "test": { "implementation": "./dist/executors/test/executor#runTests", "schema": "./executors/test/schema.json", "description": "Runs the project's Microsoft.Testing.Platform suites seeded from the task, replacing the dumps of the previous run" },
         "bench": { "implementation": "./dist/executors/bench/executor#bench", "schema": "./executors/bench/schema.json", "description": "Runs BenchmarkDotNet with full reports and iteration samples, comparing the default profile with the merge base in interleaved rounds" }

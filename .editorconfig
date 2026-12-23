@@ -109,6 +109,10 @@ dotnet_naming_symbols.type_parameters.applicable_kinds = type_parameter
 dotnet_diagnostic.CA1515.severity = none
 dotnet_diagnostic.MA0004.severity = none
 
+[libs/typescript/developer/nx/msbuild/Program.cs]
+# MSBuild loads public logger classes alone
+dotnet_diagnostic.CA1515.severity = none
+
 [tests/benchmarks/dotnet/**.cs]
 # BenchmarkDotNet derives generated runner types from benchmark classes
 MA0053.public_class_should_be_sealed = false

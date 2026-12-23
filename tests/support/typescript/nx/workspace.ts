@@ -24,6 +24,7 @@ import { buildProjectGraphUsingProjectFileMap } from 'nx/src/project-graph/build
 import { createProjectRootMappings } from 'nx/src/project-graph/utils/find-project-for-path';
 import { retrieveWorkspaceFiles } from 'nx/src/project-graph/utils/retrieve-workspace-files';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
+import { removeTasksFromTaskGraph } from 'nx/src/tasks-runner/utils';
 import { getMetadataFromPackageJson } from 'nx/src/utils/package-json';
 import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 import { type RunnerTestCase, test, TestRunner, vi } from 'vitest';
@@ -52,7 +53,7 @@ class Workspace {
         using held = new DisposableStack();
         this.root = held.use(mkdtempDisposableSync(join(TEMP_ROOT, 'nx-workspace-'))).path;
         const temporary = held.use(mkdtempDisposableSync(join(TEMP_ROOT, 'nx-temporary-'))).path;
-        this.#environment = { NX_DAEMON: 'false', ...NxWorkspace.isolatedDirectories(join(this.root, '.cache', 'nx')), NUGET_PACKAGES, SCCACHE_BASEDIRS: [this.root, temporary].join(delimiter), BASH_ENV: undefined, XDG_CONFIG_HOME: temporary, TMPDIR: temporary, TMP: temporary, TEMP: temporary };
+        this.#environment = { NX_DAEMON: 'false', ...NxWorkspace.isolatedDirectories(join(this.root, '.cache', 'nx')), NUGET_PACKAGES, DOTNET_CLI_USE_MSBUILD_SERVER: '0', SCCACHE_BASEDIRS: [this.root, temporary].join(delimiter), BASH_ENV: undefined, XDG_CONFIG_HOME: temporary, TMPDIR: temporary, TMP: temporary, TEMP: temporary };
         held.use(this.#enter());
         this.#held = held.move();
     }
@@ -279,9 +280,16 @@ class Workspace {
     }
     batch<R>(executor: (...args: Parameters<TaskGraphExecutor<object>>) => AsyncIterable<{ readonly task: string; readonly result: R }>, { graph, projects, target }: { readonly graph: ProjectGraph; readonly projects: Array.NonEmptyReadonlyArray<string>; readonly target: string }, overrides: object = {}) {
         const context = this.context({ graph, project: Array.headNonEmpty(projects), target });
-        const tasks = createTaskGraph(graph, {}, [...projects], [target], undefined, {});
-        const options = Record.map(tasks.tasks, (each) => ({ ...readTargetOptions<object>(each.target, context), ...overrides }));
-        return globalThis.Array.fromAsync(executor(tasks, options, {}, context), ({ task, result }): readonly [string, R] => [task, result]).then(Record.fromEntries);
+        const run = async (tasks: ReturnType<typeof createTaskGraph>): Promise<readonly (readonly [string, R])[]> => {
+            const options = Record.map(tasks.tasks, (each) => ({ ...readTargetOptions<object>(each.target, context), ...overrides }));
+            const results = await globalThis.Array.fromAsync(executor(tasks, options, {}, context), ({ task, result }): readonly [string, R] => [task, result]);
+            const left = removeTasksFromTaskGraph(
+                tasks,
+                results.map(([task]) => task),
+            );
+            return results.length === 0 || Record.isEmptyRecord(left.tasks) ? results : [...results, ...(await run(left))];
+        };
+        return run(createTaskGraph(graph, {}, [...projects], [target], undefined, {})).then(Record.fromEntries);
     }
 
     // --- [RELEASE]
