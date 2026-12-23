@@ -102,5 +102,5 @@ Workspace configuration and operations for Nx plugins.
 - `nx.run.duration` times runs by outcome
 - `nx.task.duration` times each target a run executed, counting overlapping tasks and batch members once. Restored tasks add no time
 - Failed tasks write one log each. `nx.task.hash` names their output in `terminalOutputs` of the Nx cache on `host.name`
-- Signals export where `OTEL_METRICS_EXPORTER` or `OTEL_LOGS_EXPORTER` is `otlp`. Metrics are deltas, which `sum_over_time` totals
+- Metrics and failure logs export where `OTEL_EXPORTER_OTLP_ENDPOINT` states a collector, within 500 ms at the end of a run. Metrics are deltas, which `sum_over_time` totals
 - `NX_TASK_RECORD` names a file that receives the run's `TaskRecord` by rename. Runs nested in a task write none

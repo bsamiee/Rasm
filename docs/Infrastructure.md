@@ -40,6 +40,8 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 
 [Forge](https://github.com/bsamiee/Parametric_Forge) owns installation, activation, enrollment and runtime credentials. Its typed listeners describe the address, port and transport. Public routes select a DNS owner. The HTTPS record at that host advertises its actual protocols and port. Atuin, Nx Cache and the niks3 API are public through Traefik, niks3 behind Cloudflare's proxy. niks3 clients upload archives to R2 with presigned URLs. Grafana and telemetry use tailnet Services.
 
+Each host runs an OpenTelemetry Collector on loopback, the one endpoint `OTEL_EXPORTER_OTLP_ENDPOINT` states to its programs. The collector names the host, queues on disk while Derby is out of reach, and stores the metrics a Grafana panel reads. A new metric needs its panel in Forge first.
+
 - `nix run .#install -- <host>` provisions a new identity. Connection errors on existing hosts stop the install. Replacement with `--force-wipe` erases the disk, including Atuin records. No backup is made
 - To recover Derby without its builder, check out the Forge revision containing its final SSH identities
 - Run `nix eval --raw .#hydraJobs.x86_64-linux.recovery` there. The last part of the printed path names the recovery archive
