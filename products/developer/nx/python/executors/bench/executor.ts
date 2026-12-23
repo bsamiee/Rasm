@@ -6,6 +6,7 @@ import { checkouts } from '@rasm/nx/checkouts';
 import { ExecutorCommand } from '@rasm/nx/command';
 import { executor } from '@rasm/nx/executor';
 import { Array, Effect, FileSystem, Schema } from 'effect';
+import { Environment } from '#/environment';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -16,9 +17,8 @@ const TIMED = ['--benchmark-only', '--benchmark-warmup=on', '--benchmark-disable
 
 const bench = executor(
     Schema.Struct({
-        cwd: executor.cwd,
-        uvArgs: Schema.NonEmptyArray(Schema.NonEmptyString).annotate({ description: 'Locked uv run prefix arguments up to pytest' }),
-        targets: Schema.NonEmptyArray(Schema.NonEmptyString).annotate({ description: 'Target directories relative to cwd holding benchmark suites' }),
+        ...Environment.fields,
+        targets: Schema.NonEmptyArray(Schema.NonEmptyString).annotate({ description: 'Folders holding benchmark suites, relative to the uv workspace' }),
         cacheDir: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Pytest cache directory relative to the workspace root' }),
         timeoutPlugin: executor.defaulted(Schema.Boolean, false, 'Keep registered pytest-timeout ini options and set the native timeout to zero when the project config declares a deadline'),
         env: executor.env,
@@ -27,10 +27,11 @@ const bench = executor(
         ...checkouts.options,
         ...BenchGate.options({ alpha: 0.002, minDeltaRatio: 0.05, noiseFloorNs: 500, tailRatio: 0.1, allocTolerance: 0.05 }),
     }).annotate({ description: 'Runs pytest-benchmark suites of the workspace and of its merge base in interleaved rounds under deterministic thread pinning and judges every metric statistically' }),
-    function* ({ cwd, uvArgs, targets, cacheDir, timeoutPlugin, env, outputDir, suite, base, __unparsed__: words, ...thresholds }, context) {
+    function* ({ project: cwd, selection, environment: kept, locked, targets, cacheDir, timeoutPlugin, env, outputDir, suite, base, __unparsed__: words, ...thresholds }, context) {
         const { root, project } = context;
         const fs = yield* FileSystem.FileSystem;
         const suiteName = suite ?? project.name;
+        const uv = Environment.run({ project: cwd, selection, environment: kept, locked }, cwd);
         const rounds = yield* fs.makeTempDirectoryScoped({ prefix: 'pytest-benchmark-' });
         const gate = yield* BenchGate.open({ ecosystem: 'python', suite: suiteName, artifact: join(resolve(root, outputDir), `${suiteName}.suite.json`), ...thresholds });
         yield* gate.paired({
@@ -39,7 +40,7 @@ const bench = executor(
                 const json = join(rounds, `${label}.json`);
                 return ExecutorCommand.run(
                     {
-                        command: Array.appendAll(uvArgs, [
+                        command: Array.appendAll(uv.command, [
                             'pytest',
                             '-p',
                             'no:randomly',
@@ -58,7 +59,7 @@ const bench = executor(
                         ]),
                         cwd,
                     },
-                    { root: tree, cwd, __unparsed__: words, env: { ...environment, ...BENCHMARK_ENVIRONMENT, ...env } },
+                    { root: tree, cwd, __unparsed__: words, env: { ...environment, ...BENCHMARK_ENVIRONMENT, ...env, ...uv.env } },
                 ).pipe(
                     Effect.andThen(fs.readFileString(json).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(BenchmarkError.of({ _tag: 'Missing', expected: json }, suiteName, cause))))),
                     Effect.flatMap((text) => Pytest.decode(text, suiteName, json)),

@@ -275,12 +275,12 @@ class Workspace {
                 : executor(options, context);
             return Symbol.asyncIterator in ran ? getLastValueFromAsyncIterableIterator(ran) : ran;
         });
-        return Promise.all(running).then(Array.lastNonEmpty);
+        return Promise.all(running).then((ended) => ended.find((each) => Predicate.hasProperty(each, 'success') && !each.success) ?? Array.lastNonEmpty(ended));
     }
     batch<R>(executor: (...args: Parameters<TaskGraphExecutor<object>>) => AsyncIterable<{ readonly task: string; readonly result: R }>, { graph, projects, target }: { readonly graph: ProjectGraph; readonly projects: Array.NonEmptyReadonlyArray<string>; readonly target: string }, overrides: object = {}) {
-        const context = this.context({ graph, project: Array.headNonEmpty(projects), target });
+        const context = Struct.omit(this.context({ graph, project: Array.headNonEmpty(projects), target }), ['projectName', 'targetName']);
         const tasks = createTaskGraph(graph, {}, [...projects], [target], undefined, {});
-        const options = Record.map(tasks.tasks, (each) => ({ ...readTargetOptions<object>(each.target, context), ...overrides }));
+        const options = Record.map(tasks.tasks, (each) => ({ ...readTargetOptions<object>(each.target, { ...context, projectName: each.target.project }), ...overrides }));
         return globalThis.Array.fromAsync(executor(tasks, options, {}, context), ({ task, result }): readonly [string, R] => [task, result]).then(Record.fromEntries);
     }
 
