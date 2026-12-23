@@ -12,7 +12,6 @@ using Rasm.RhinoCommon.Widgets;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
-using Rhino.Input.Custom;
 
 namespace Rasm.Grasshopper.Parameters;
 
