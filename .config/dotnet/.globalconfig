@@ -23,7 +23,6 @@ dotnet_diagnostic.CA1502.severity = none # Cyclomatic complexity scores push met
 dotnet_diagnostic.CA1505.severity = none # Maintainability index scores push method extraction and type splits
 dotnet_diagnostic.CA1506.severity = none # Class coupling scores push method extraction and type splits
 dotnet_diagnostic.CA1516.severity = error
-dotnet_diagnostic.CA1517.severity = none # Originally disabled because the analyzer treated writable `foreach (ref …)` loops as reads
 dotnet_diagnostic.CA1715.severity = none # `IDE1006` owns interface and type parameter prefixes
 dotnet_diagnostic.CA1716.severity = none # C# domain names may be keywords in other .NET languages
 dotnet_diagnostic.CA1720.severity = none # Reports correct code, as a member named for the domain term a type keyword spells keeps that term
@@ -64,7 +63,6 @@ dotnet_code_quality.CA2241.try_determine_additional_string_formatting_methods_au
 dotnet_diagnostic.IDE0001.severity = error # Owns qualified and `global::` names, and type arguments inference supplies
 dotnet_diagnostic.IDE0002.severity = error # Owns qualified member access
 dotnet_diagnostic.IDE0043.severity = none # `CA2241` owns format string arguments
-dotnet_diagnostic.IDE0055.severity = error
 dotnet_diagnostic.IDE0058.severity = none # Keep expression statements with unused values free of discard assignments
 dotnet_diagnostic.IDE0072.severity = none # `TNET0201` and `TNET0202` own discard arms of enum switches, and the rule asks for every member such an arm covers
 dotnet_diagnostic.IDE0100.severity = none # `RCS1033` and `RCS1049` own comparisons with `bool` literals
@@ -72,8 +70,6 @@ dotnet_diagnostic.IDE0100.severity = none # `RCS1033` and `RCS1049` own comparis
 # `RCS1077` owns LINQ chains that can use one call
 dotnet_diagnostic.IDE0120.severity = none
 dotnet_diagnostic.IDE0121.severity = none
-
-dotnet_diagnostic.IDE1006.severity = error
 
 # --- [LOGGING_GENERATOR] ----------------------------------------------------------------
 
