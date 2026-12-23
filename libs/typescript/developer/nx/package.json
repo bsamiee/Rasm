@@ -33,6 +33,7 @@
         "./generators/*/generator": "./generators/*/generator.ts",
         "./launch": "./launch.ts",
         "./msbuild": "./msbuild.ts",
+        "./msbuild-analyzer": "./msbuild-analyzer.ts",
         "./plugin": "./plugin.ts",
         "./reach": "./reach.ts",
         "./release": "./release.ts",

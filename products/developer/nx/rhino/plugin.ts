@@ -22,9 +22,9 @@ const plugin = Plugin({
     technology: 'rhino',
     versionActions: true,
     nodes: Effect.fnUntraced(function* (missed, context) {
-        const { options, workspaceRoot } = context;
+        const { options } = context;
         const { MSBuild } = yield* Effect.promise(() => import('@rasm/nx/msbuild'));
-        return Result.match(yield* MSBuild.evaluate(workspaceRoot, missed), {
+        return Result.match(yield* MSBuild.evaluate(context, missed), {
             onFailure:
                 ({ stamp }) =>
                 (file: string) =>

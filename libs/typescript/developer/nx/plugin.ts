@@ -56,6 +56,7 @@ import type { clean } from '#/executors/clean/executor';
 import type { releasePublish } from '#/executors/release-publish/executor';
 import type { upgrade } from '#/executors/upgrade/executor';
 import type { Launch } from '#/launch';
+import type { MSBuild } from '#/msbuild';
 import { Reach } from '#/reach';
 import type { Runtime } from '#/runtime';
 import { NxWorkspace, WorkspaceDependencies } from '#/workspace';
@@ -129,8 +130,9 @@ const decodeTsconfig = Schema.decodeUnknownOption(
 
 // --- [GRAPH_MEMORY]
 
-const createGraphMemory = () => ({
+const createGraphMemory = (evaluations: Parameters<typeof MSBuild.evaluate>[0]['evaluations'] = new Map()) => ({
     cores: availableParallelism(),
+    evaluations,
     hashes: new Map<string, string | null>(),
     realpaths: new Map<string, string>(),
     listings: new Map<string, Promise<readonly string[]>>(),
@@ -428,7 +430,7 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
     const leads = (manifest: string) => leading.getOrInsertComputed(manifest, () => Reach.from([manifest], linked).some((at) => Option.isSome(generatorOf(at))));
     return {
         ...context,
-        cores: memory().cores,
+        ...Struct.pick(memory(), ['cores', 'evaluations']),
         configFiles: files,
         pluginName,
         isProject,
@@ -786,7 +788,7 @@ const Plugin = Object.assign(
                 return Array.match(isPluginDisabled(pluginName) ? [] : files, {
                     onEmpty: () => Promise.resolve(Array.empty<readonly [string, CreateNodesResult]>()),
                     onNonEmpty: (matched) => {
-                        const graph = graphs.getOrInsertComputed(context.nxJsonConfiguration, () => new Map()).getOrInsertComputed(context.workspaceRoot, createGraphMemory);
+                        const graph = graphs.getOrInsertComputed(context.nxJsonConfiguration, () => new Map()).getOrInsertComputed(context.workspaceRoot, () => createGraphMemory());
                         return activeGraph.run(graph, () => Effect.runPromise(runNodes(matched, raw, context)));
                     },
                 });

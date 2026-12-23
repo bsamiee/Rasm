@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { join, parse, posix } from 'node:path';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record, Struct } from 'effect';
@@ -19,15 +20,14 @@ const test = Workspace.it
         const files = '.stub/dotnet';
         const folder = join(workspace.root, files);
         const report = posix.join(files, 'report.json');
+        const dotnet = execFileSync(...workspace.spawned('sh', ['-c', 'command -v dotnet'], { encoding: 'utf-8' })).trim();
         const print = (file: string) => `IFS= read -r line < "${file}"; printf '%s\\n' "$line"`;
         const command = (body = print(join(workspace.root, report))) =>
             workspace.commands(
                 {
-                    dotnet: `case "$1" in
+                    dotnet: `case "$*" in
   --version) ${print(join(folder, 'version'))}; exit ;;
-  publish)
-    while [ "$#" -gt 2 ] && [ "$1" != --output ]; do shift; done
-    : > "$2/MsbuildAnalyzer.dll"; exit ;;
+  *MsbuildAnalyzer.csproj*) exec "${dotnet}" "$@" ;;
 esac
 ${body}`,
                 },
@@ -52,7 +52,7 @@ ${body}`,
                 ...Struct.Record(['test', 'packable', 'publishable'], false),
                 ...Struct.Record(['testHost', 'benchHost', 'version', 'releases'], null),
                 ...Struct.Record(['testResults', 'artifactsName'], ''),
-                ...Struct.Record(['frameworks', 'benchmarks', 'declared', 'references', 'inputs', 'imports', 'testInputs', 'bases', 'packages', 'locks', 'restored', 'solutions', 'platforms', 'implicit', 'nativeAssets', 'nativeRuntimes', 'testPackages', 'environment', 'runtime', 'checks'], []),
+                ...Struct.Record(['frameworks', 'benchmarks', 'declared', 'references', 'inputs', 'imports', 'testInputs', 'supplied', 'assemblies', 'bases', 'packages', 'locks', 'restored', 'platforms', 'implicit', 'nativeAssets', 'nativeRuntimes', 'testPackages', 'environment', 'runtime', 'checks'], []),
                 ...node,
             })),
             solutions: {},

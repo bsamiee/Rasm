@@ -30,10 +30,13 @@ internal static class Program {
                 from code in Catalog.Upgrade(root, path, options is ["--workloads", var rollback, ..] ? Some(Path.GetFullPath(rollback)) : None, dry: options is [.., "--dry-run"])
                 select code,
             ["results", var root, var log] => Registered(Path.GetFullPath(root)) >> IO.lift(() => Write(Results(Path.GetFullPath(log)))),
-            [var root, .. var cachedSolutions] when root is not ("upgrade" or "results") => IO.lift(static () => Environment.SetEnvironmentVariable("MsBuildLogPropertyTracking", EvaluationPropertyReads.ToString(CultureInfo.InvariantCulture)))
-                >> Registered(Path.GetFullPath(root))
-                >> IO.lift(() => Write(Workspace.Analyze(Path.GetFullPath(root), toSeq(Console.In.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)), toSeq(cachedSolutions)))),
-            _ => IO.fail<int>(Error.New("Usage: MsbuildAnalyzer <workspace-root> [cached-solutions...], with workspace-relative files on stdin, one per line, or MsbuildAnalyzer upgrade <solution> [--workloads <rollback file>] [--dry-run], or MsbuildAnalyzer results <workspace-root> <binlog>")),
+            [var root] when root is not ("upgrade" or "results") =>
+                from inherited in IO.lift(static () => Environment.GetEnvironmentVariables().Keys.Cast<string>().ToLookup(static name => name, StringComparer.OrdinalIgnoreCase))
+                from tracked in IO.lift(static () => Environment.SetEnvironmentVariable("MsBuildLogPropertyTracking", EvaluationPropertyReads.ToString(CultureInfo.InvariantCulture)))
+                from _ in Registered(Path.GetFullPath(root))
+                from code in IO.lift(() => Write(Workspace.Analyze(Path.GetFullPath(root), inherited, toSeq(Console.In.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)))))
+                select code,
+            _ => IO.fail<int>(Error.New("Usage: MsbuildAnalyzer <workspace-root>, with workspace-relative files on stdin, one per line, or MsbuildAnalyzer upgrade <solution> [--workloads <rollback file>] [--dry-run], or MsbuildAnalyzer results <workspace-root> <binlog>")),
         }).Catch(static error => IO.lift(() => Console.Error.WriteLine(error.Message)).Map(static _ => 1)).Run();
 
     private static IO<Unit> Registered(string root)
@@ -104,9 +107,8 @@ internal static class Program {
                  .GroupBy(static finished => finished.File, StringComparer.Ordinal)
              let said = project.SelectMany(finished => lines[finished.ProjectContextId]).ToImmutableArray()
              let failed = said.Any(static line => line.Error)
-             where failed || project.All(static finished => finished.Succeeded)
              select (project.Key, Outcome: new Outcome(
-                 !failed,
+                 !failed && project.All(static finished => finished.Succeeded),
                  string.Join('\n', said.Select(static line => line.Text).Distinct(StringComparer.Ordinal)),
                  new DateTimeOffset(project.Min(finished => started.GetValueOrDefault(finished.ProjectContextId)?.Timestamp ?? finished.Timestamp)).ToUnixTimeMilliseconds(),
                  new DateTimeOffset(project.Max(static finished => finished.Timestamp)).ToUnixTimeMilliseconds())))
