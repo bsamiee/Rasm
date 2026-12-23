@@ -331,10 +331,10 @@ public closed record Primitive {
 
         internal Option<Rhino.Display.PointStyle> Point
             => Marker.Map(static shape => shape switch {
-                GripUserInterfaceObjectShape.Circle => Rhino.Display.PointStyle.RoundControlPoint,
-                GripUserInterfaceObjectShape.Square => Rhino.Display.PointStyle.ControlPoint,
-                GripUserInterfaceObjectShape.Triangle => Rhino.Display.PointStyle.Triangle,
-                GripUserInterfaceObjectShape.X => Rhino.Display.PointStyle.X,
+                GripUserInterfaceObjectShape.Circle => PointStyle.RoundControlPoint,
+                GripUserInterfaceObjectShape.Square => PointStyle.ControlPoint,
+                GripUserInterfaceObjectShape.Triangle => PointStyle.Triangle,
+                GripUserInterfaceObjectShape.X => PointStyle.X,
             });
     }
 

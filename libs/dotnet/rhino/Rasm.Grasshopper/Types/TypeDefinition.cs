@@ -51,16 +51,18 @@ public abstract record TypeDefinition(Guid Id) {
     internal sealed record Installation(Type Host, Seq<(object Subject, Func<Fin<Unit>> Add)> Steps);
 
     internal static class Binding<TMarker> where TMarker : IDefined<TypeDefinition> {
-        private static Installation? s_plan;
-        private static int s_done;
+        private static readonly Atom<Option<Installation>> s_plan = Atom(Option<Installation>.None);
+        private static readonly Atom<int> s_done = Atom(0);
         internal static TypeDefinition Definition { get; } = TMarker.Definition;
 
         internal static Fin<(Type Host, Guid Id)> Register() {
             lock (s_registration) {
-                return (s_plan is { } ready ? ready : Definition.Prepare<TMarker>())
-                    .Bind(static plan => (s_plan = plan).Steps.Skip(s_done).FoldM(unit, (_, step) => Try.lift(step.Add).Run()
-                        .MapFail(error => Fault.Of(RhinoReason.Declined, (step.Subject, Installed: plan.Steps.Take(s_done).Map(static item => item.Subject).Strict()), inner: error))
-                        .Map(static _ => ignore(++s_done))).As()
+                return s_plan.Value.Match<Fin<Installation>>(
+                        Some: static ready => ready,
+                        None: static () => Definition.Prepare<TMarker>().Map(static prepared => ignore(s_plan.Swap(_ => Some(prepared))).Return(prepared)))
+                    .Bind(static plan => plan.Steps.Skip(s_done.Value).FoldM(s_done.Value, (done, step) => Try.lift(step.Add).Run()
+                        .MapFail(error => Fault.Of(RhinoReason.Declined, (step.Subject, Installed: plan.Steps.Take(done).Map(static item => item.Subject).Strict()), inner: error))
+                        .Map(static _ => s_done.Swap(static count => count + 1))).As()
                         .Map(_ => (plan.Host, Definition.Id)));
             }
         }
@@ -146,21 +148,20 @@ public sealed record TextForm<T>(Func<T, string> Format, Func<string, string, Op
 
     internal Fin<Seq<string>> Named
         => from names in Conversions.Unique(Constructors switch {
-               { IsEmpty: true } => [typeof(T).Name.Split('`', 2)[0].ToLowerInvariant()],
+               { IsEmpty: true } => [typeof(T).Name.Split('`', 2)[0]],
             var declared => declared,
         }, static name => name, StringComparer.OrdinalIgnoreCase)
-           from valid in names.Traverse(static name => name.ToLowerInvariant().IsVariableName(out string invalid)
+           from valid in names.Traverse(static name => name.IsVariableName(out string invalid)
                ? Fault.Unless(TypeAssistantServer.FindConstructor(name) is null, RhinoReason.Taken, name)
                : Fault.Of(RhinoReason.Invalid, name, inner: Error.New(invalid))).As()
            select names;
 
     internal static Result<T> Failed(Error refusal, string text)
-        => refusal.Filter<Fault<RhinoReason>>().Head switch {
-            Fault<RhinoReason> { Subject: ValueTuple<string, int, int>(_, var start, var after) } spanned
-                => Result<T>.Fail((spanned.Inner.Map(static cause => cause.Message) || spanned.Reason.Map(static reason => reason.Message)).IfNone(refusal.Message),
-                    text, start, after),
-            _ => Result<T>.Fail(refusal.Message, text, 0, text.Length),
-        };
+        => refusal.FoldM(static leaf => leaf is Fault<RhinoReason> { Subject: ValueTuple<string, int, int>(_, var start, var after) } spanned
+                ? Seq((Message: spanned.Inner.Map(static cause => cause.Message) || spanned.Reason.Map(static reason => reason.Message), Start: start, After: after))
+                : []).As().Head
+            .Map(spanned => Result<T>.Fail(spanned.Message.IfNone(refusal.Message), text, spanned.Start, spanned.After))
+            .IfNone(() => Result<T>.Fail(refusal.Message, text, 0, text.Length));
 }
 
 public sealed record GeometryRole<T>(Func<T, Seq<GeometryBase>> Parts, Func<T, Transform, T> Transformed, Func<T, SpaceMorph, Fin<T>> Morphed) {
@@ -226,7 +227,7 @@ internal static class DerivedDefaults<T> where T : notnull {
                 value => KeyAssistant.Bind(key => keyed.Key(value).ToOption().Map(key.Format)).IfNone(() => Worded(value)),
                 (constructor, text, existing) => KeyAssistant.ToFin(Fault.Of(RhinoReason.Missing, keyed.KeyType))
                     .Bind(key => key.Parse(
-                        key.Constructors.Contains(constructor, StringComparer.Ordinal) ? constructor : null,
+                        key.Constructors.Contains(constructor, StringComparer.OrdinalIgnoreCase) ? constructor : null,
                         text,
                         existing.Bind(value => keyed.Key(value).ToOption()).Map(static held => Garden.IPear(held)).ValueUnsafe()) switch {
                         { Success: true, Value: { } parsed } accepted => keyed.FromKey(parsed)
@@ -271,23 +272,24 @@ internal static class DerivedDefaults<T> where T : notnull {
             { IsEmpty: true } => Seq(limits.Value),
                 var current => current,
             });
-        slider.SliderValueChanged += (_, change) => ignore(Session.Run(ParameterValue.Apply(parameter, tree =>
-            toSeq(change.Slider.Values.AllValues).Strict() switch {
-                [] when tree.ItemCount is 0 => tree,
-                [] => tree.ConvertPears<T>(static _ => null),
-                [var shared] when tree.ItemCount > 0 && tree.NonNullItems.All(item => Stepped(change.Slider.Limits, item).Exists(number => number == shared)) => tree,
-                [var shared] when tree.ItemCount > 0 => tree.MapItems(item => Numbered(Some(item), shared)),
-                var picked => Reconciled(tree, change.Slider.Limits, picked),
-            }, new VerbNoun("Set", parameter.Nomen.Name), gesture.Value)));
+        slider.SliderValueChanged += (_, change) => ignore(Session.Run(IO.env.Bind(environment => ParameterValue.Apply(parameter,
+            tree => Reconciled(tree, change.Slider.Limits, toSeq(change.Slider.Values.AllValues).Strict(), environment.Token),
+            new VerbNoun("Set", parameter.Nomen.Name), gesture.Value))));
         slider.MouseUp += (_, _) => ignore(gesture.Swap(static _ => Guid.NewGuid()));
         return slider;
     }
 
-    private static Fin<Tree<T>> Reconciled(Tree<T> tree, UiNumber limits, Seq<decimal> picked)
-        => Reconciled(tree,
-            toSeq(toSeq(tree.EnumerateLeaves()).Choose(leaf => Optional(leaf.Pear).Bind(pear => Stepped(limits, pear.Item)).Map(number => (Leaf: leaf, Number: number)))
-                .IndexBy(static row => row.Number)).Map(static row => (row.item.Leaf, Key: (row.index, row.item.Number))).Strict(),
-            toSeq(picked.IndexBy(static number => number)).Strict());
+    private static Fin<Tree<T>> Reconciled(Tree<T> tree, UiNumber limits, Seq<decimal> picked, CancellationToken cancellationToken)
+        => picked switch {
+            [] when tree.ItemCount is 0 => tree,
+            [] => tree.ConvertPears<T>(static _ => null, token: cancellationToken),
+            [var shared] when tree.ItemCount > 0 && tree.NonNullItems.All(item => Stepped(limits, item).Exists(number => number == shared)) => tree,
+            [var shared] when tree.ItemCount > 0 => tree.MapItems(item => Numbered(Some(item), shared), cancellationToken),
+            _ => Reconciled(tree,
+                toSeq(toSeq(tree.EnumerateLeaves()).Choose(leaf => Optional(leaf.Pear).Bind(pear => Stepped(limits, pear.Item)).Map(number => (Leaf: leaf, Number: number)))
+                    .IndexBy(static row => row.Number)).Map(static row => (row.item.Leaf, Key: (row.index, row.item.Number))).Strict(),
+                toSeq(picked.IndexBy(static number => number)).Strict()),
+        };
 
     private static Fin<Tree<T>> Reconciled(Tree<T> tree, Seq<(Leaf<T> Leaf, (int Index, decimal Number) Key)> prior, Seq<(int Index, decimal Number)> next)
         => Placed(tree, toSeq(prior.ExceptBy(next, static row => row.Key)).Map(static row => row.Leaf).Strict(), toSeq(next.Except(prior.Map(static row => row.Key))));

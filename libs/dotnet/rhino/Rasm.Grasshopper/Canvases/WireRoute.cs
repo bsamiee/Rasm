@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Runtime.Versioning;
+using CoreGraphics;
 using Eto.Drawing;
 using Grasshopper2.Doc;
 using Grasshopper2.Eto.Drawing;
@@ -74,23 +76,17 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
         Polyline path = points is { Count: >= 2 } && points[0] == first && points[^1] == last && points.All(static point => point.IsValid && point.Z is 0d)
             ? [.. points.Where((point, index) => index is 0 || point != points[index - 1])]
             : [first, last];
-        Polyline drawn = (path.Count, Radius) switch {
-            ( > 2, > 0f and < float.PositiveInfinity) => Rounded(path),
-            _ => path,
-        };
+        using Curve? rounded = (path.Count, Radius) is ( > 2, > 0f and < float.PositiveInfinity)
+            ? path.FilletCorners([Arc.Unset, .. path.CornerFillets(Radius).Skip(1)])
+            : null;
+        using PolylineCurve? flattened = rounded?.ToPolyline(tolerance: Deviation, angleTolerance: 0d, minimumLength: 0d, maximumLength: 0d);
+        Polyline drawn = flattened?.ToPolyline() is { Count: >= 2 } line ? line : path;
         return (drawn, ReferenceEquals(Opacity, s_opaque) ? 1f : Opacity(sockets, (float)drawn.Length) switch {
             > 0f and < 1f and var alpha => alpha,
             >= 1f => 1f,
             _ => 0f,
         });
     }
-
-    private Polyline Rounded(Polyline path)
-        => Optional(path.FilletCorners(path.CornerFillets(Radius))).Bind(curve => {
-            using Curve rounded = curve;
-            using PolylineCurve? flattened = rounded.ToPolyline(tolerance: Deviation, angleTolerance: 0d, minimumLength: 0d, maximumLength: 0d);
-            return Optional(flattened?.ToPolyline()).Filter(static line => line.Count >= 2);
-        }).IfNone(path);
 
     // --- [INSTALLATION]
 
@@ -169,13 +165,6 @@ internal sealed class RoutedWire : WireShape {
 
     // --- [DRAWING]
 
-    private PointF[][] Runs(Pen ink)
-        => (_opacity, _line.SegmentCount, ink.DashStyle) switch {
-            ( <= 0f, _, _) or (_, <= 0, _) => [],
-            (_, _, { IsSolid: false }) => Dashed,
-            _ => [Solid],
-        };
-
     public override void Draw(Graphics graphics, Pen edge) {
         using Pen? faded = (_opacity, edge.Brush) switch {
             ( > 0f and < 1f, SolidBrush solid) => new(solid.Color.WithA(solid.Color.A * _opacity), edge.Thickness) {
@@ -184,6 +173,18 @@ internal sealed class RoutedWire : WireShape {
             _ => null,
         };
         Pen ink = faded ?? edge;
-        _ = toSeq(Runs(ink)).Iter(run => graphics.DrawLines(ink, run));
+        PointF[][] runs = (_opacity, _line.SegmentCount, ink.DashStyle) switch {
+            ( <= 0f, _, _) or (_, <= 0, _) => [],
+            (_, _, { IsSolid: false }) => Dashed,
+            _ => [Solid],
+        };
+        if (OperatingSystem.IsMacOS())
+            Blend(graphics, faded is null ? _opacity : 1f);
+        _ = toSeq(runs).Iter(run => graphics.DrawLines(ink, run));
+        if (OperatingSystem.IsMacOS())
+            Blend(graphics, 1f);
     }
+
+    [SupportedOSPlatform("macos")]
+    private static void Blend(Graphics graphics, float alpha) => (graphics.ControlObject as CGContext)?.SetAlpha(alpha);
 }

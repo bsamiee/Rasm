@@ -185,11 +185,12 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                 .Traverse(key => Fault.Unless(dictionary.Remove(key), RhinoReason.Declined, key)).As().Map(static _ => unit);
 
         return this switch {
-            RhinoDoc document => IO.lift(() => Conversions.Required(document.Objects.FindId(id), subject: id).Bind(held => {
-                using ObjectAttributes? copy = held.Attributes.Duplicate();
-                return Conversions.Required(copy, subject: id)
-                    .Bind(attributes => Clear(attributes.UserDictionary).Bind(_ => Fault.Unless(document.Objects.ModifyAttributes(held, attributes, quiet: true), RhinoReason.Declined, id)));
-            })),
+            RhinoDoc document => (
+                from found in IO.lift(() => Conversions.Required(document.Objects.FindId(id), subject: id))
+                from attributes in Scopes.Acquired(IO.lift(() => Conversions.Required(found.Attributes.Duplicate(), subject: id)))
+                from cleared in IO.lift(() => Clear(attributes.UserDictionary))
+                from committed in IO.lift(() => Fault.Unless(document.Objects.ModifyAttributes(found, attributes, quiet: true), RhinoReason.Declined, id))
+                select unit).Bracket(),
             File3dm file =>
                 from found in IO.lift(() => Conversions.Required(file.Objects.FindId(id), subject: id))
                 let dictionary = found.Attributes.UserDictionary
@@ -321,13 +322,16 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
             from placed in pending.IsEmpty ? IO.pure(Seq<Guid>()) :
                 from styled in Prepared(target, baseline, pear, assistant, staging)
                 from grouped in when(parts.Count > 1, target.Group(styled, staging)).As()
-                from written in pending.MapM(part =>
-                    (ReferenceEquals(part.Shape, pear.Item) || part.Shape.IsDocumentControlled
-                        ? Scopes.Acquired(IO.lift(() => Conversions.Required(part.Shape.Duplicate(), subject: part.Key)))
-                        : IO.pure(part.Shape))
-                    .Bind(shape => target.Write(part.Key, site, part.Part, shape, styled, part.Prior, staging)).Bracket())
+                from written in pending.MapM(part => Placed(target, pear, site, part, styled, staging))
                 select written
             select placed).Bracket();
+
+    private static IO<Guid> Placed(BakeTarget target, IPear pear, Site site, (GeometryBase Shape, BakeKey Key, Option<Guid> Part, Option<Guid> Prior) part,
+        ObjectAttributes styled, EditTransaction staging)
+        => (ReferenceEquals(part.Shape, pear.Item) || part.Shape.IsDocumentControlled
+                ? Scopes.Acquired(IO.lift(() => Conversions.Required(part.Shape.Duplicate(), subject: part.Key)))
+                : IO.pure(part.Shape))
+            .Bind(shape => target.Write(part.Key, site, part.Part, shape, styled, part.Prior, staging)).Bracket();
 
     private IO<ObjectAttributes> Prepared(BakeTarget target, ObjectAttributes baseline, IPear pear, ITypeAssistant assistant, EditTransaction staging)
         => from metadata in IO.lift(() => Optional(pear.TryMeta()))

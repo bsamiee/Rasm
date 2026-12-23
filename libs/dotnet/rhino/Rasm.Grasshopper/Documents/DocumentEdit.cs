@@ -161,23 +161,26 @@ public closed record DocumentEdit {
             from result in body
             select result).Bracket();
 
-    private static IO<Applied> Attempted(Document document, VerbNoun name, Seq<DocumentEdit> edits, EnvIO environment)
-        => IO.lift(static () => ActionList.Empty).Transferring(actions =>
-            edits.ChooseM(edit => IO.lift(() => edit.Perform(document, actions)).Flatten().OnMainThread).Scoped(Some(environment))
-            .Bind(merges => IO.lift(() =>
-                from active in environment.Token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled) : unit
-                from record in Try.lift(() => Optional(actions.ToRecord(name))).Run()
-                from published in record.Match(
-                    Some: entry => Publish(document, entry, actions),
-                    None: static () => new Applied([], None))
-                select published with { Merges = merges, ActionCount = actions.Count }).OnMainThread), actions => Rollback(document, actions));
+    private static IO<Applied> Attempted(Document document, VerbNoun name, Seq<DocumentEdit> edits, EnvIO environment) {
+        Fin<Applied> Recorded(ActionList actions, Seq<HashMap<Guid, Guid>> merges)
+            => from active in environment.Token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled) : unit
+               from record in Try.lift(() => Optional(actions.ToRecord(name))).Run()
+               from published in record.Match(
+                   Some: entry => Publish(document, entry, actions),
+                   None: static () => new Applied([], None))
+               select published with { Merges = merges, ActionCount = actions.Count };
 
-    private static IO<Unit> Rollback(Document document, ActionList actions)
-        => IO.lift(() => toSeq(actions.Actions.Reverse()).Map(action => Try.lift<Unit>(() =>
-                Fault.Unless(action.PrepareUndo(document) && action.PerformUndo(document), RhinoReason.Unfinished, action))
-                .Run()).Strict().Traverse(identity).As().Map(static _ => unit))
-            .Ensuring(IO.lift(() => Respond(document, actions, modified: false)))
-            .OnMainThread;
+        IO<Unit> Reverted(ActionList actions)
+            => IO.lift(() => toSeq(actions.Actions.Reverse()).Map(action => Try.lift<Unit>(() =>
+                    Fault.Unless(action.PrepareUndo(document) & action.PerformUndo(document), RhinoReason.Unfinished, action))
+                    .Run()).Strict().Traverse(identity).As().Map(static _ => unit))
+                .Ensuring(IO.lift(() => Respond(document, actions, modified: false)))
+                .OnMainThread;
+
+        return IO.lift(static () => ActionList.Empty).Transferring(actions =>
+            edits.ChooseM(edit => IO.lift(() => edit.Perform(document, actions)).Flatten().OnMainThread).Scoped(Some(environment))
+                .Bind(merges => IO.lift(() => Recorded(actions, merges)).OnMainThread), Reverted);
+    }
 
     private static Fin<Applied> Publish(Document document, Record record, ActionList actions) {
         History history = document.Undo;

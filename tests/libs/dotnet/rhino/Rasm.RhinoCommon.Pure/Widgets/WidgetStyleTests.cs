@@ -26,7 +26,7 @@ public sealed class WidgetStyleTests {
             Assert.Equal(Some((double)gap), combined.Styles[specific].Gap);
             Assert.Equal(Some(dash), combined.Styles[specific].Dash);
             Assert.Equal(Some(DashPattern.Solid), combined.Styles[specific].OccludedDash);
-            Assert.Equal(Seq((double)width, (double)gap, (double)halo, width, gap, halo), dash.Cycle);
+            Assert.Equal(Seq<double>(width, gap, halo, width, gap, halo), dash.Cycle);
             WidgetStyle focused = combined.Styles[specific].States[hover];
             Assert.Equal(Some((double)width), focused.WidthFactor);
             Assert.Equal(Some((double)halo), focused.HaloWidth);

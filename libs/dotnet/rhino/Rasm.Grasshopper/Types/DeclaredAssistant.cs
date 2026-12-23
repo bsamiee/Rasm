@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Collections.Generic;
 using Grasshopper2;
 using Grasshopper2.Data;
@@ -75,13 +74,10 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
     public override bool Write(IWriter writer, Name location, T instance)
         => definition.Storage.Write(writer, location, instance).Match(Succ: static _ => true, Fail: static error => Session.Failed(error).Return(anything: false));
 
-    public override bool Read(IReader reader, Name location, [MaybeNullWhen(false)] out T instance) {
-        Option<T> stored = definition.Storage.Read(reader, location).Match(
-            Succ: static held => Some(held),
-            Fail: static error => Session.Failed(error).Return(Option<T>.None));
-        instance = stored.ValueUnsafe();
-        return stored.IsSome;
-    }
+    public override bool Read(IReader reader, Name location, out T instance)
+        => Answered(definition.Storage.Read(reader, location).Match<(bool, T)>(
+            Succ: static held => (true, held),
+            Fail: error => (Session.Failed(error).Return(anything: false), Result<T>.Fail(error.Message, location.ToString()).Value)), out instance);
 
     // --- [HOST]
 

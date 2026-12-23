@@ -98,7 +98,7 @@ Start with the preamble. Keep shebangs, file metadata, module documentation, fil
 |  [06]   | `[TESTS]`        | Suites and cases grouped by behavior                                       |
 |  [07]   | `[BENCHMARKS]`   | Workloads and measurements grouped by operation                            |
 |  [08]   | `[COMPOSITION]`  | Dependency assembly, registrations and application configuration           |
-|  [09]   | `[ENTRY_POINTS]` | Program execution, host entry types and functions, shader entry points           |
+|  [09]   | `[ENTRY_POINTS]` | Program execution, host entry types and functions, shader entry points     |
 |  [10]   | `[EXPORTS]`      | Separate lists of public names                                             |
 
 Classify declarations by role. A function bound with `const`, a function object and a class grouping static functions are operations. A view declared as a type belongs to types. A class containing test cases belongs to tests. Put registrations in `[COMPOSITION]` and entries a host discovers by name or attribute in `[ENTRY_POINTS]`. Linkage alone leaves a function in `[OPERATIONS]`.
@@ -166,7 +166,7 @@ Keep visibility on declarations. Use a closing section for a separate export lis
 |  [04]   | C++ modules                    | Group imports and re-exports after the module declaration. Mark public declarations         |
 |  [05]   | C, Objective-C and C++ headers | Declare the API in headers. Keep linkage, symbol visibility and module map exports distinct |
 |  [06]   | Swift, C# and Java             | Apply access modifiers to declarations. Java exports packages in its module descriptor      |
-|  [07]   | Metal                          | End with stage, visible and stitchable functions. Follow each template with its instantiations |
+|  [07]   | Metal                          | End with stage, visible and stitchable functions. Keep instantiations with their templates  |
 
 Preserve evaluation order for imports, re-exports and default expressions. Keep textual includes in the global module fragment of a C++ module.
 

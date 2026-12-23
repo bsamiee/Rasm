@@ -214,7 +214,7 @@ internal sealed record WidgetPreview(
 
     private static bool IsPoint(Primitive primitive)
         => primitive is Primitive.Grip or Primitive.Path { Through: [_] } or Primitive.Samples { Values: [_] }
-            or Primitive.Geometry { Value: Rhino.Geometry.Point or Rhino.Geometry.PointCloud };
+            or Primitive.Geometry { Value: Rhino.Geometry.Point or PointCloud };
 
     private static Option<CurveKind> EdgeKind(Primitive primitive) => primitive switch {
         Primitive.Geometry { Value: BrepEdge edge } => edge.Valence switch {
@@ -224,7 +224,7 @@ internal sealed record WidgetPreview(
         },
         Primitive.Shape { Form: WidgetShape.Box or WidgetShape.Cylinder or WidgetShape.Ellipsoid } => CurveKind.InnerEdge,
         Primitive.Path { Through.Count: > 1 } or Primitive.Samples { Values.Count: > 1 } or Primitive.Sector or Primitive.Shape
-            or Primitive.Geometry { Value: not (Rhino.Geometry.Point or Rhino.Geometry.PointCloud) } => CurveKind.Curve,
+            or Primitive.Geometry { Value: not (Rhino.Geometry.Point or PointCloud) } => CurveKind.Curve,
         CameraPicture or Primitive.Geometry or Primitive.Built or Primitive.Path or Primitive.Samples or Primitive.Ruler or Primitive.Label
             or Primitive.Field or Primitive.Burst or Primitive.Inset or Primitive.Painting or Primitive.Image or Primitive.Object or Primitive.Grip => None,
     };

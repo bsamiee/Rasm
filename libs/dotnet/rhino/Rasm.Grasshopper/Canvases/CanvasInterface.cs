@@ -71,6 +71,7 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document do
     private static readonly Key s_region = new Key.Named(nameof(Canvas));
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
     private readonly Ref<Option<Owned<Unit>>> _motion = Ref(Option<Owned<Unit>>.None);
+    private readonly Ref<Option<Stage>> _staged = Ref(Option<Stage>.None);
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
     private bool OwnsDocument => ReferenceEquals(canvas.Document, document);
     private bool Interacting => canvas.FocusObject is PanInteraction or ZoomInteraction;
@@ -103,20 +104,16 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document do
     public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer) => IO.lift(() => { _answer = answer; });
 
     internal IO<Unit> Watch
-        => from prior in IO.lift(static () => Ref(Option<Stage>.None))
-           let measure = fun((Stage next) => when(OwnsDocument && prior.Value != Some(next),
-               prior.Exchange(_ => Some(next)).Bind(last => _answer(new HostSignal.Staged(next)).Map(unit)
-                   .Catch(error => prior.Exchange(current => current == Some(next) ? last : current).Bind(_ => IO.fail<Unit>(error))).As())).As())
-           let restage = Stage.Bind(measure)
+        => from forwarded in docked.Hosted.Listen(signal => signal switch {
+            HostSignal.Staged staged => IO.lift(() => Staged(staged.Stage)).Bind(Answered).Map(static _ => false),
+            HostSignal.Appeared appeared => OwnsDocument ? _answer(new HostSignal.Appeared(Appeared(appeared.Appearance))) : IO.pure(value: false),
+            HostSignal.Received or HostSignal.Pointed or HostSignal.Ticked or HostSignal.Closed or HostSignal.Animating => OwnsDocument ? _answer(signal) : IO.pure(value: false),
+        })
+           let restage = Stage.Bind(Answered)
            let settle = IO.lift(() => Interacting).Bind(held => unless(held, Scopes.Clear(_motion)
-               >> IO.lift(() => prior.Value.Exists(stage => stage.Moving != Moving)).Bind(changed => when(changed, restage).As())).As())
+               >> IO.lift(() => _staged.Value.Exists(stage => stage.Moving != Moving)).Bind(changed => when(changed, restage).As())).As())
            let moved = IO.lift(() => _motion.Value.IsNone)
                .Bind(resting => when(resting, Scopes.Replace(_motion, MainLoop.Idle.Within(_ => settle)).Scoped(Some(_scope))).As()) >> restage
-           from forwarded in docked.Hosted.Listen(signal => signal switch {
-               HostSignal.Staged staged => IO.lift(() => Staged(staged.Stage)).Bind(measure).Map(static _ => false),
-               HostSignal.Appeared appeared => OwnsDocument ? _answer(new HostSignal.Appeared(Appeared(appeared.Appearance))) : IO.pure(value: false),
-               HostSignal.Received or HostSignal.Pointed or HostSignal.Ticked or HostSignal.Closed or HostSignal.Animating => OwnsDocument ? _answer(signal) : IO.pure(value: false),
-           })
            from watched in (
                from appeared in CanvasAppearance.Watch(canvas).Within(_ => when(OwnsDocument,
                    Appearance.Bind(appearance => _answer(new HostSignal.Appeared(appearance))).Map(unit) >> restage).As())
@@ -128,6 +125,11 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document do
                select unit).Scoped(Some(_scope))
            from measured in restage
            select unit;
+
+    private IO<Unit> Answered(Stage next)
+        => when(OwnsDocument && _staged.Value != Some(next),
+            _staged.Exchange(_ => Some(next)).Bind(last => _answer(new HostSignal.Staged(next)).Map(unit)
+                .Catch(error => _staged.Exchange(current => current == Some(next) ? last : current).Map(unit) >> IO.fail<Unit>(error)).As())).As();
 
     private IO<Unit> Windowed
         => (HostEvent.Of<EventArgs>(handler => canvas.SizeChanged += handler, handler => canvas.SizeChanged -= handler).Signal()

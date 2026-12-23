@@ -218,7 +218,7 @@ public sealed class SkinBody {
         => new(
             PhysicalAxis.Vertical,
             [
-                .. Rasm.Skia.Media.Icon.Embedded(_assembly, IconResource.Mark).ToOption().Map(static mark => (View)new View.Glyph(mark)).ToSeq(),
+                .. Skia.Media.Icon.Embedded(_assembly, IconResource.Mark).ToOption().Map(static mark => (View)new View.Glyph(mark)).ToSeq(),
                 new View.Text(new Span(ApplicationName)) { Role = TypeRole.Heading },
                 detail,
             ]) { Align = UnitPoint.Center };
@@ -227,7 +227,7 @@ public sealed class SkinBody {
         => from control in use(() => new InterfaceControl(_definition.Clock))
            let name = nameof(SkinBody)
            from appearance in control.Host.Hosted.Appearance
-           from store in use(Rasm.Skia.Editing.Store.Open(_load, appearance.Format))
+           from store in use(Skia.Editing.Store.Open(_load, appearance.Format))
            from session in control.Show(
                store,
                StateSource.Held(new SessionLayout(new Key.Named(name))),

@@ -37,11 +37,13 @@ public closed record ObjectPlacement {
     public sealed record Frame(RectangleF Bounds) : ObjectPlacement;
 
     public sealed record Grid(SnapSpace Snaps) : ObjectPlacement {
-        public Option<double> Cutoff { get; init; }
+        public Option<double> Cutoff {
+            get;
+            init => field = value.ForAll(static cutoff => cutoff >= 0d) ? value : throw new ArgumentOutOfRangeException(nameof(value), value, message: null);
+        }
 
         public (PointF Point, Option<string> Description) Snap(PointF pivot) {
             double cutoff = Cutoff.IfNone(double.MaxValue);
-            ArgumentOutOfRangeException.ThrowIfNegative(cutoff);
             Snaps.Snap(pivot.X, pivot.Y, cutoff, out double x, out double y, out string description);
             return double.Hypot(x - pivot.X, y - pivot.Y) <= cutoff
                 ? (new PointF((float)x, (float)y), Optional(description))
@@ -101,11 +103,12 @@ public closed record ObjectPlacement {
     public static Seq<(IDocumentObject Object, PointF Pivot)> Arranged(Document document, Seq<IDocumentObject> objects, Seq<ObjectPlacement> placements, SnappingSettings settings) {
         Seq<IDocumentObject> rows = Movable(document, objects).Filter(static row => row.Attributes.Snappable).Strict();
         Seq<(PointF Pivot, RectangleF Bounds)> boxes = rows.Map(static row => (row.Attributes.Pivot, row.Attributes.AggregateBounds)).Strict();
-        Seq<PointF> pivots = (placements, boxes.IsEmpty) switch {
-            ([], _) or (_, true) => [],
+        Seq<PointF> pivots = (placements, boxes.Count) switch {
+            ([], _) or (_, 0) => [],
             ([Grid grid], _) => boxes.Map(box => grid.Snap(box.Pivot).Point),
             ([Align align], _) => Aligned(align, boxes),
-            ([Space space], _) => Spaced(space, boxes),
+            ([Space], 1) or ([Space { Gap.IsNone: true }], 2) => boxes.Map(static box => box.Pivot),
+            ([Space space], _) => Distributed(space, boxes),
             ([Frame frame], _) => boxes.Map(box => InFrame(frame.Bounds, box.Pivot, box.Bounds)),
             _ => new Arrangement(document, rows, boxes, settings).Solve(placements),
         };
@@ -123,16 +126,12 @@ public closed record ObjectPlacement {
         return boxes.Map(box => align.Axis.Landed(box.Pivot, box.Bounds, align.Edge, coordinate));
     }
 
-    private static Seq<PointF> Spaced(Space space, Seq<(PointF Pivot, RectangleF Bounds)> boxes)
-        => (boxes.Count, space.Gap.IsSome) switch {
-            ( <= 1, _) or ( <= 2, false) => boxes.Map(static box => box.Pivot),
-            _ => Distributed(space.Axis, space.Gap, toSeq(boxes.Map(static (box, index) => (Index: index, box.Pivot, box.Bounds))
-                .OrderBy(box => space.Axis.Edge(box.Bounds, 0f))).Strict()),
-        };
-
-    private static Seq<PointF> Distributed(Orientation axis, Option<int> gap, Seq<(int Index, PointF Pivot, RectangleF Bounds)> ordered) {
+    private static Seq<PointF> Distributed(Space space, Seq<(PointF Pivot, RectangleF Bounds)> boxes) {
+        Orientation axis = space.Axis;
+        Seq<(int Index, PointF Pivot, RectangleF Bounds)> ordered = toSeq(boxes.Map(static (box, index) => (Index: index, box.Pivot, box.Bounds))
+            .OrderBy(box => axis.Edge(box.Bounds, 0f))).Strict();
         double start = axis.Edge(ordered[0].Bounds, 0f);
-        double spacing = gap.Match(static exact => exact,
+        double spacing = space.Gap.Match(static exact => exact,
             () => (axis.Edge(ordered[^1].Bounds, 1f) - start - ordered.Sum(row => (double)axis.Span(row.Bounds))) / (ordered.Count - 1));
         return toSeq(ordered.Zip(ordered.Scan(start, (edge, row) => edge + axis.Span(row.Bounds) + spacing))
             .OrderBy(static row => row.First.Index)
@@ -225,10 +224,15 @@ public closed record ObjectPlacement {
                 _ => Response.Ignored,
             };
 
-        private Response Up(KeyEventArgs args)
-            => _gesture.Value.Filter(nudge => nudge.Pressed.Contains(args.Key)).Map(nudge => nudge with { Pressed = nudge.Pressed.Remove(args.Key) }).Match(
-                Some: rest => rest.Pressed.IsEmpty ? Finish(End(restore: false)) : ignore(atomic(() => _gesture.Swap(_ => Some(rest)))).Return(Response.Handled),
-                None: static () => Response.Ignored);
+        private Response Up(KeyEventArgs args) {
+            (Option<Nudge> held, Option<Nudge> rest) = atomic(() => (_gesture.Value,
+                _gesture.Swap(gesture => gesture.Map(nudge => nudge with { Pressed = nudge.Pressed.Remove(args.Key) }))));
+            return (held.Exists(nudge => nudge.Pressed.Contains(args.Key)), rest.Exists(static nudge => !nudge.Pressed.IsEmpty)) switch {
+                (false, _) => Response.Ignored,
+                (true, true) => Response.Handled,
+                (true, false) => Finish(End(restore: false)),
+            };
+        }
 
         private IO<Unit> Moved(KeyEventArgs args)
             => from allowed in _enabled

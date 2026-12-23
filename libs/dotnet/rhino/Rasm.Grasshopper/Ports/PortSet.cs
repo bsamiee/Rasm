@@ -135,10 +135,9 @@ public sealed record PortSet {
                             foreach ((Setter<TArgumentState, object?> set, object? value) in values)
                                 set(ref arguments, value);
                             TFunction target = (TFunction)(object)function;
-                            Fin<TResult> result = functionShape.IsAsync
-                                ? Session.Run(LanguageExt.IO.liftVAsync(() => invoke(ref target, ref arguments)).Scoped(Some(at.Environment)))
-                                : invoke(ref target, ref arguments).Result;
-                            return result.Bind(value => outlet.Write(at, value));
+                            IO<TResult> invocation = LanguageExt.IO.liftVAsync(() => invoke(ref target, ref arguments));
+                            return (functionShape.IsAsync ? Session.Run(invocation.Scoped(Some(at.Environment))) : invocation.RunSafe(at.Environment))
+                                .Bind(value => outlet.Write(at, value));
                         } finally {
                             arguments.Return();
                         }

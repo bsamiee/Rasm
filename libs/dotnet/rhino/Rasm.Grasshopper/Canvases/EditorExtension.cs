@@ -82,11 +82,13 @@ public closed record EditorExtension {
            from added in target.Traverse(canvas =>
                from hit in IO.lift(() => CanvasEvents.Pick(owner, canvas.Map(Mouse.Position, CoordinateSystem.Screen, CoordinateSystem.Content)))
                from registrations in IO.lift(() => s_panels.GetValue(canvas, static _ => Atom(Seq<PanelCommands>())))
-               from appended in registrations.Value.Bind(batch => batch.Items.Choose(command => Placed(command, place => Matches(place, hit)))
-                       .Map(command => command with { Enabled = held => registrations.Value.Exists(live => ReferenceEquals(live, batch)) && command.Enabled(held) }))
-                   .MapM(command => Appended(canvas, panel, command, hit))
+               from appended in Contributed(registrations, hit).MapM(command => Appended(canvas, panel, command, hit))
                select unit).As()
            select unit;
+
+    private static Seq<CanvasCommand> Contributed(Atom<Seq<PanelCommands>> registrations, SelectionResult pick)
+        => registrations.Value.Bind(batch => batch.Items.Choose(command => Placed(command, place => Matches(place, pick)))
+            .Map(command => command with { Enabled = held => registrations.Value.Exists(live => ReferenceEquals(live, batch)) && command.Enabled(held) }));
 
     private static IO<Unit> Appended(Canvas canvas, InputPanel panel, CanvasCommand command, SelectionResult pick)
         => command.Action switch {
@@ -193,7 +195,8 @@ public closed record EditorExtension {
         => (command.Action, command.Places.Exists(static place => place is CommandPlace.Context)) switch {
             (_, true) => hovered.Value.Filter(hit => command.Places.Exists(place => Matches(place, hit))).Map(static hit => Some(hit)),
             (CanvasAction.Picked, false) => Some(hovered.Value.Filter(static hit => hit.Kind is not Pick.None)),
-            _ => Some(Option<SelectionResult>.None),
+            (CanvasAction.Run or CanvasAction.Edit or CanvasAction.Toggle or CanvasAction.Number or CanvasAction.Choice or CanvasAction.Group, false)
+                => Some(Option<SelectionResult>.None),
         };
 
     private static Option<SelectionResult> Hovered(Canvas canvas) {
@@ -214,7 +217,8 @@ public closed record EditorExtension {
                 [] => None,
                 var children => Some(command with { Action = new CanvasAction.Group(children) }),
             },
-            _ => Conversions.Present(present, command),
+            CanvasAction.Run or CanvasAction.Picked or CanvasAction.Edit or CanvasAction.Toggle or CanvasAction.Number or CanvasAction.Choice
+                => Conversions.Present(present, command),
         };
     }
 

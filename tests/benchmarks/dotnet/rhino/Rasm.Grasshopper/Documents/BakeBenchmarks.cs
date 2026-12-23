@@ -34,7 +34,7 @@ public class BakeBenchmarks {
         _last = null;
         (_case, _scope) = RhinoBenchHost.OpenSession(
             from document in GrasshopperHost.Loaded >> RhinoBenchHost.HeadlessDocument
-            from populated in IO.lift(() => DeterministicFixtures.PopulateScene(document, new SceneSpec(CurveCount: UnrelatedCurves))).OnMainThread
+            from populated in IO.lift(environment => DeterministicFixtures.PopulateScene(document, new SceneSpec(CurveCount: UnrelatedCurves), environment.Token)).OnMainThread
             let revisions = Revisions(document)
             from original in revisions.Initial.Write
             let fixture = new BakeCase(document, original, revisions.Initial, revisions.Shifted)
@@ -44,6 +44,18 @@ public class BakeBenchmarks {
             from checkedRestore in Validated(fixture, revisions.Initial, restored)
             select fixture,
             cancellationToken: Cancellation);
+    }
+
+    private (Revision Initial, Revision Shifted) Revisions(RhinoDoc document) {
+        const int Bays = 64;
+        ImmutableArray<Point3d> anchors = new DeterministicLcg(361u).Generate(Anchors, static (rng, index) => {
+            (double inset, DeterministicLcg next) = rng.NextRange(-0.02d, 0.02d);
+            return (new Point3d(index % Bays * 1.5d, inset, index / Bays * 3.6d), next);
+        }).Items;
+        ImmutableArray<Point3d> shifted = [.. anchors.Select(static point => point + Vector3d.YAxis)];
+        Bake initial = Bake.Named(nameof(Anchors), Garden.TreeFromList(anchors));
+        Bake moved = initial with { Values = Garden.TreeFromList(shifted) };
+        return (new(anchors, initial.Into(document)), new(shifted, moved.Into(document)));
     }
 
     [Benchmark]
@@ -62,18 +74,6 @@ public class BakeBenchmarks {
 
     [GlobalCleanup]
     public void Close() => RhinoBenchHost.CloseSession(ref _scope);
-
-    private (Revision Initial, Revision Shifted) Revisions(RhinoDoc document) {
-        const int Bays = 64;
-        ImmutableArray<Point3d> anchors = new DeterministicLcg(361u).Generate(Anchors, static (rng, index) => {
-            (double inset, DeterministicLcg next) = rng.NextRange(-0.02d, 0.02d);
-            return (new Point3d(index % Bays * 1.5d, inset, index / Bays * 3.6d), next);
-        }).Items;
-        ImmutableArray<Point3d> shifted = [.. anchors.Select(static point => point + Vector3d.YAxis)];
-        Bake initial = Bake.Named(nameof(Anchors), Garden.TreeFromList(anchors));
-        Bake moved = initial with { Values = Garden.TreeFromList(shifted) };
-        return (new(anchors, initial.Into(document)), new(shifted, moved.Into(document)));
-    }
 
     private static IO<Unit> Validated(BakeCase fixture, Revision revision, Seq<Guid> ids)
         => IO.lift(() => {

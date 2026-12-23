@@ -37,7 +37,6 @@ SWIFT_WARNINGS_AS_ERRORS_GROUPS = $(inherited) ExplicitSendable NoUseUnstructure
 
 GCC_OPTIMIZATION_LEVEL[config=Debug] = 0
 SWIFT_OPTIMIZATION_LEVEL[config=Debug] = -Onone
-SWIFT_COMPILATION_MODE[config=Release] = wholemodule
 SWIFT_CROSS_MODULE_OPTIMIZATION[config=Release] = YES
 
 // --- [LINKING]

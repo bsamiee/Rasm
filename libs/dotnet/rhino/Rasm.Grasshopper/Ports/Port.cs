@@ -181,11 +181,13 @@ public sealed record Port<T> : Port where T : notnull {
         Seq<Preset<T>> presets = Wire is Wire<T> { Presets.IsEmpty: false } typed
             ? typed.Presets
             : TypeDefinition.Declared<T>().Map(static defined => defined.Presets).IfNone([]);
-        return current switch {
-            bool state => Some(Barred(Toggled(value => (bool)(object)Changed((T)(object)value, Guid.NewGuid()), state))),
-            _ when !presets.IsEmpty => Some(Barred(Chosen(value => Changed(value, Guid.NewGuid()), current, presets))),
-            _ => Slid(Read, Changed, current) || Typed(Read, (value, matches) => Write(value, matches, Guid.NewGuid()), current).Map(Barred),
-        };
+        return (current switch {
+            bool state => Some<BarItem>(Toggled(value => (bool)(object)Changed((T)(object)value, Guid.NewGuid()), state)),
+            _ when !presets.IsEmpty => Some<BarItem>(Chosen(value => Changed(value, Guid.NewGuid()), current, presets)),
+            _ => None,
+        }).Map(Barred)
+            || Slid(Read, Changed, current)
+            || Typed(Read, (value, matches) => Write(value, matches, Guid.NewGuid()), current).Map(Barred);
     }
 
     private static BarControl Barred(BarItem row) => new(new Bar(row) { Style = BarStyle.Default.WithoutCategories() });
@@ -239,7 +241,7 @@ public sealed record Port<T> : Port where T : notnull {
                })();
     }
 
-    private T Accepted(Func<Fin<T>> read, Func<T, Guid, T> write, decimal offered, Option<Guid> gesture, T current)
+    private static T Accepted(Func<Fin<T>> read, Func<T, Guid, T> write, decimal offered, Option<Guid> gesture, T current)
         => read().Bind(prior => Domain.Numbered(Some(prior), (double)offered).IfNone(() => Fault.Of(RhinoReason.OutOfRange, offered)))
             .Match(
                 Succ: next => write(next, gesture.IfNone(Guid.NewGuid)),

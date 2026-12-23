@@ -1,9 +1,9 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
-using Rhino;
-using Rasm.Skia.Styling;
 using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Styling;
+using Rhino;
 
 namespace Rasm.RhinoCommon.Viewport.Cameras;
 
@@ -38,6 +38,8 @@ public sealed class CameraTrack {
     public Seq<(CameraCue Cue, int Frame)> Cues { get; }
 
     public Seq<int> CutFrames { get; }
+
+    // --- [SAMPLING]
 
     public Fin<CameraView> At(double progress)
         => (progress, IsClosed) switch {
@@ -103,13 +105,15 @@ public sealed class CameraTrack {
         Option<Easing> pacing) {
         CameraView start = keys[index];
         CameraView end = keys[index + 1];
-        Func<double, Fin<CameraView>> path = interpolation switch {
-            CameraInterpolation.RelativePose => start.Toward(end),
-            CameraInterpolation.Spline => Spline(keys, stations, index),
-        };
-        return share => pacing.Match(
-            Some: ease => path(ease.At(Fraction.Clamped((float)share)).Map(static point => double.Clamp(point.Progress, 0d, 1d)).IfNone(share)),
-            None: () => share >= 1d ? end : start);
+        return pacing.Match<Func<double, Fin<CameraView>>>(
+            Some: ease => {
+                Func<double, Fin<CameraView>> path = interpolation switch {
+                    CameraInterpolation.RelativePose => start.Toward(end),
+                    CameraInterpolation.Spline => Spline(keys, stations, index),
+                };
+                return share => path(ease.At(Fraction.Clamped((float)share)).Map(static point => double.Clamp(point.Progress, 0d, 1d)).IfNone(share));
+            },
+            None: () => share => share >= 1d ? end : start);
     }
 
     private static Func<double, Fin<CameraView>> Spline(CameraView[] keys, int[] stations, int index) {

@@ -34,7 +34,7 @@ public closed record CanvasView {
 
     public sealed record Current : CanvasView;
 
-    private static readonly ConditionalWeakTable<Canvas, Atom<long>> s_navigation = [];
+    private static readonly ConditionalWeakTable<Canvas, Projection> s_navigation = [];
 
     // --- [VIEWING]
 
@@ -53,22 +53,21 @@ public closed record CanvasView {
             from present in IO.lift(Fault.Unless(ReferenceEquals(document, canvas.Document), RhinoReason.Mismatched, document?.Identity))
             let start = canvas.Projection
             let destination = start.SetFrame(viewport, frame, limits.Min, limits.Max)
-            from counter in IO.lift(() => s_navigation.GetValue(canvas, static _ => Atom(0L)))
-            from revision in counter.SwapIO(static value => value + 1)
-            let flight = new Flight(clock, canvas, document, canvas.Size, start, destination, span, motion, counter, revision)
+            from tracked in IO.lift(() => s_navigation.AddOrUpdate(canvas, destination))
+            let flight = new Flight(clock, canvas, document, canvas.Size, start, destination, span, motion)
             from shown in span == TimeSpan.Zero || !Grasshopper2.Settings.Animations.Value
                 ? IO.lift(() => Projected(canvas, destination)).Map(unit)
                 : flight.Navigate
             select unit).OnMainThread;
 
-    private sealed record Flight(TimeProvider Clock, Canvas Canvas, Document? Document, Size Size, Projection Start, Projection Destination, TimeSpan Span, Motion Motion,
-        Atom<long> Counter, long Revision) {
+    private sealed record Flight(TimeProvider Clock, Canvas Canvas, Document? Document, Size Size, Projection Start, Projection Destination, TimeSpan Span, Motion Motion) {
         internal IO<Unit> Navigate
             => IO.lift(Clock.GetTimestamp).Bind(began =>
                 Monad.recur(Start, written => MainLoop.Turn >> IO.lift(() => Stepped(written, began)).OnMainThread).As());
 
         private Fin<Next<Projection, Unit>> Stepped(Projection written, long began)
-            => (Counter.Value == Revision && ReferenceEquals(Canvas.Document, Document) && Canvas.Size == Size && ReferenceEquals(Canvas.Projection, written),
+            => (s_navigation.TryGetValue(Canvas, out Projection? latest) && ReferenceEquals(latest, Destination)
+                && ReferenceEquals(Canvas.Document, Document) && Canvas.Size == Size && ReferenceEquals(Canvas.Projection, written),
                 Clock.GetElapsedTime(began) / Span) switch {
                     (false, _) => Errors.Cancelled,
                     (true, >= 1d) => ignore(Projected(Canvas, Destination)).Return(Next.Done<Projection, Unit>(unit)),
@@ -126,36 +125,40 @@ public closed record CanvasView {
         => Edit(canvas, frame, owner, Garden.Pear(current), next => Fin.Succ(edits(next.Item)));
 
     public static IO<Unit> Edit<T>(Canvas canvas, RectangleF frame, IDocumentObject owner, Pear<T> initial, Func<Pear<T>, Fin<Seq<DocumentEdit>>> edits,
-        string? constructor = null) where T : notnull
-        => (from assistant in IO.lift(static () => Conversions.Required(TypeAssistantServer.Find<T>(), subject: typeof(T).Name))
-            from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.Nomen.Name))
-            let active = IO.lift(() => Fault.Unless(ReferenceEquals(document, canvas.Document), RhinoReason.Mismatched, document.Identity))
-            let attached = IO.lift(() => Fault.Unless(ReferenceEquals(document, owner.Document)
-                && ReferenceEquals(document.Objects.Find(owner.InstanceId), owner), RhinoReason.Mismatched, owner.InstanceId))
-            from matched in active >> attached
-            from sized in IO.lift(Fault.Unless(HasArea(frame), RhinoReason.OutOfRange, frame))
-            from shown in IO.lift(() => {
-                T current = initial.Item;
-                Atom<(T Value, Option<Applied> Preview)> state = Atom((current, Option<Applied>.None));
-                IO<Unit> Change(Pear<T> value)
-                    => (from editsAtValue in assistant.Same(current, value.Item) ? IO.pure(Seq<DocumentEdit>()) : IO.lift(() => edits(value))
-                        from present in active >> attached
-                        from preview in DocumentEdit.Preview(document, ("Edit", owner.Nomen.Name), state.Value.Preview, editsAtValue.Strict())
-                        from kept in state.SwapIO(_ => (value.Item, preview))
-                        select unit).Uninterrupted;
+        string? constructor = null) where T : notnull {
+        return (from assistant in IO.lift(static () => Conversions.Required(TypeAssistantServer.Find<T>(), subject: typeof(T).Name))
+                from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.Nomen.Name))
+                let present = IO.lift(() => Fault.Unless(ReferenceEquals(document, canvas.Document), RhinoReason.Mismatched, document.Identity))
+                    >> IO.lift(() => Fault.Unless(ReferenceEquals(document, owner.Document)
+                        && ReferenceEquals(document.Objects.Find(owner.InstanceId), owner), RhinoReason.Mismatched, owner.InstanceId))
+                from matched in present
+                from sized in IO.lift(Fault.Unless(HasArea(frame), RhinoReason.OutOfRange, frame))
+                from shown in IO.lift(() => Open(assistant, document, present))
+                select unit).OnMainThread;
 
-                IResult Accept(string text)
-                    => Session.Run(
-                        from present in active >> attached
-                        from parsed in IO.lift(() => ParameterValue.Parse(assistant, text, initial, constructor))
-                        from updated in when(!assistant.Same(parsed.Item, state.Value.Value), Change(parsed)).As()
-                        select Result<T>.Succeed(parsed.Item, text)).IfFail(error => Result<T>.Fail(
-                            string.Join(Environment.NewLine, error.FoldM(static leaf => Seq(leaf.Inner.IfNone(leaf).Message)).As()), text));
-                canvas.ShowInlineEditor(frame, assistant.Format(current), Accept,
-                    () => ignore(Session.Run(state.Value.Preview.Traverse(held => held.Withdraw.Bind(undone =>
-                        IO.lift(Fault.Unless(undone, RhinoReason.Mismatched, owner.InstanceId)))).As())));
-            })
-            select unit).OnMainThread;
+        void Open(ITypeAssistant<T> assistant, Document document, IO<Unit> present) {
+            T current = initial.Item;
+            Atom<(T Value, Option<Applied> Preview)> state = Atom((current, Option<Applied>.None));
+            canvas.ShowInlineEditor(frame, assistant.Format(current), Accept,
+                () => ignore(Session.Run(state.Value.Preview.Traverse(held => held.Withdraw.Bind(undone =>
+                    IO.lift(Fault.Unless(undone, RhinoReason.Mismatched, owner.InstanceId)))).As())));
+
+            IO<Unit> Change(Pear<T> value)
+                => (from editsAtValue in assistant.Same(current, value.Item) ? IO.pure(Seq<DocumentEdit>()) : IO.lift(() => edits(value))
+                    from matched in present
+                    from preview in DocumentEdit.Preview(document, ("Edit", owner.Nomen.Name), state.Value.Preview, editsAtValue.Strict())
+                    from kept in state.SwapIO(_ => (value.Item, preview))
+                    select unit).Uninterrupted;
+
+            IResult Accept(string text)
+                => Session.Run(
+                    from matched in present
+                    from parsed in IO.lift(() => ParameterValue.Parse(assistant, text, initial, constructor))
+                    from updated in when(!assistant.Same(parsed.Item, state.Value.Value), Change(parsed)).As()
+                    select Result<T>.Succeed(parsed.Item, text)).IfFail(error => Result<T>.Fail(
+                        string.Join(Environment.NewLine, error.FoldM(static leaf => Seq(leaf.Inner.IfNone(leaf).Message)).As()), text));
+        }
+    }
 }
 
 public sealed record CanvasCapture(Size Size) {

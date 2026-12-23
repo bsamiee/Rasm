@@ -56,10 +56,11 @@ public sealed class GraphTests {
             let graph = WireGraph.Of(document.Objects.Connectivity)
             let shortcut = new SEquatableEdge<Guid>(start.InstanceId, end.InstanceId)
             from observed in IO.lift(() => {
+                CancellationToken token = TestContext.Current.CancellationToken;
                 Assert.Equal(shortcut, Assert.Single(graph.Redundant()));
-                Assert.Equal(shortcut, Assert.Single(Assert.Single(graph.Path(start.InstanceId, end.InstanceId).ToSeq())));
-                Assert.True(graph.Path(second.InstanceId, start.InstanceId).IsNone);
-                Assert.True(graph.Path(start.InstanceId, Guid.NewGuid()).IsNone);
+                Assert.Equal(shortcut, Assert.Single(Assert.Single(graph.Path(start.InstanceId, end.InstanceId, token).ToSeq())));
+                Assert.True(graph.Path(second.InstanceId, start.InstanceId, token).IsNone);
+                Assert.True(graph.Path(start.InstanceId, Guid.NewGuid(), token).IsNone);
             })
             select unit).Bracket().OnMainThread);
 

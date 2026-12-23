@@ -13,7 +13,6 @@ using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Styling;
 using Xunit;
@@ -43,6 +42,9 @@ internal sealed class WidgetProbe : IDefined<ObjectDefinition> {
 
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class WidgetTests(Fixtures fixtures) {
+
+    // --- [DISPLAY]
+
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task DisplayRulesHideAndRestoreAWidgetByItsOwnMetadataWhenAnotherInputComesFirst() {
@@ -67,6 +69,24 @@ public sealed class WidgetTests(Fixtures fixtures) {
             from observed in IO.lift(() => Assert.True(animation.CanAnimate))
             select unit));
     }
+
+    [Fact]
+    public Task WireframeAndBoundingBoxStylesDropWidgetFacesWhileOtherStylesFollowTheDocument()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<WidgetProbe>(Garden.TreeFromList([2]), Garden.TreeFromList<WidgetState>([new(2)]))
+            from observed in IO.lift(() => {
+                graph.Document.Display.DrawMeshes = true;
+                Assert.All(Enum.GetValues<ObjectDisplayStyle>(), style => {
+                    graph.Component.DisplayStyle = style;
+                    WidgetPreview preview = WidgetPreview.Of(graph.Component, graph.Document.Display, DisplayRules.Empty);
+                    Assert.Equal(style is not (ObjectDisplayStyle.Wireframe or ObjectDisplayStyle.BoundingBox or ObjectDisplayStyle.BoundingBoxCorners), preview.Meshes);
+                    Assert.Equal(graph.Document.Display.DrawWires, preview.Wires);
+                    Assert.Equal(style, preview.Style);
+                });
+            }).OnMainThread
+            select unit).Bracket());
+
+    // --- [ASSIGNMENTS]
 
     [Fact]
     public Task AReopenedWidgetMatchesNativePathsAndFallsBackAtMissingSites()
@@ -114,21 +134,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
             from observed in IO.lift(() => Assert.Equal([34d, 14d], Definition.Output<double>(graph.Component).AllItems))
             select unit).Bracket());
 
-    [Fact]
-    public Task WireframeAndBoundingBoxStylesDropWidgetFacesWhileOtherStylesFollowTheDocument()
-        => RhinoHost.RunAsync((
-            from graph in Definition.With<WidgetProbe>(Garden.TreeFromList([2]), Garden.TreeFromList<WidgetState>([new(2)]))
-            from observed in IO.lift(() => {
-                graph.Document.Display.DrawMeshes = true;
-                Assert.All(Enum.GetValues<ObjectDisplayStyle>(), style => {
-                    graph.Component.DisplayStyle = style;
-                    WidgetPreview preview = WidgetPreview.Of(graph.Component, graph.Document.Display, DisplayRules.Empty);
-                    Assert.Equal(style is not (ObjectDisplayStyle.Wireframe or ObjectDisplayStyle.BoundingBox or ObjectDisplayStyle.BoundingBoxCorners), preview.Meshes);
-                    Assert.Equal(graph.Document.Display.DrawWires, preview.Wires);
-                    Assert.Equal(style, preview.Style);
-                });
-            }).OnMainThread
-            select unit).Bracket());
+    // --- [POSES]
 
     [Fact]
     public void AStoredPoseRestoresEachKnobBySiteWhateverItsOrdinal() {

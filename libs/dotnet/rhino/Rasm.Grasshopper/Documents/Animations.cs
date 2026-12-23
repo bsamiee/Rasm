@@ -88,7 +88,7 @@ public sealed class AnimationEvaluation {
             IObjectState? rawOriginal = target.GetCurrentState(out IObjectState? low, out IObjectState? high);
             return from original in Conversions.Required(rawOriginal, subject: binding.ObjectId)
                    from leading in explicitKeys.Head.Exists(static key => key.Index is 0)
-                       ? Fin.Succ(explicitKeys)
+                       ? explicitKeys
                        : Conversions.Required(binding.Start ?? low, subject: binding.ObjectId).Map(start => (Index: 0, State: start).Cons(explicitKeys))
                    from ordered in leading.Last.Exists(key => key.Index == last)
                        ? leading

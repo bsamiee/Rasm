@@ -166,7 +166,7 @@ Package, build, and test settings in force:
 |  [05]   | `CLANG_DISABLE_CXX_MODULES = NO`                  | `xcode.xcconfig`          | Clang modules in Objective-C++ as in C and Objective-C |
 |  [06]   | `ARCHS = arm64`                                   | `xcode.xcconfig`          | Apple silicon alone, where `ARCHS_STANDARD` adds Intel |
 |  [07]   | `SWIFT_OPTIMIZATION_LEVEL[config=Release]`        | `xcode.xcconfig`          | Size-optimized Release builds of every target          |
-|  [08]   | `SWIFT_COMPILATION_MODE`, `SWIFT_CROSS_MODULE_*`  | `app.xcconfig`            | Whole-module and cross-module Release app builds       |
+|  [08]   | `SWIFT_COMPILATION_MODE`, `SWIFT_CROSS_MODULE_*`  | `xcode` and `app` configs | Whole modules, cross-module builds for Release apps    |
 |  [09]   | `MTL_ENABLE_DEBUG_INFO[config=Debug]`             | `xcode.xcconfig`          | Line tables and sources in Debug metallibs alone       |
 |  [10]   | `ENABLE_ENHANCED_SECURITY`, `app.entitlements`    | `app.xcconfig`            | Hardened heap, read-only dyld, platform restrictions   |
 |  [11]   | `ENABLE_POINTER_AUTHENTICATION = NO`              | `app.xcconfig`            | Plain `arm64`, as arm64e stays closed to outside apps  |

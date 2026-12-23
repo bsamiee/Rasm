@@ -342,7 +342,7 @@ public sealed class FrameSource : IRenderedFrame {
                .IfNone(static () => use(static () => new RenderSettings()).Map(static settings => settings.ImageDpi).Bracket())
            from fields in IO.lift(Seq(
                Encoded(nameof(CameraView), Some(camera with { Pixels = Light.Window.Size })), Encoded(nameof(GuideRole), Some(Roles)),
-               Encoded(nameof(RenderSession.DataWindow), Some(Window)), Encoded(nameof(FrameSource.CapturedOwnerIds), Some(CapturedOwnerIds.Strict())),
+               Encoded(nameof(RenderSession.DataWindow), Some(Window)), Encoded(nameof(CapturedOwnerIds), Some(CapturedOwnerIds.Strict())),
                Encoded(nameof(DocumentStamp), stamp), Encoded(nameof(StackRun.PreviousCamera), run.PreviousCamera), Encoded(nameof(StackRun.Time), run.Time))
                .Traverse(identity).As().Map(static entries => toMap(entries.Somes())))
            let metadata = new FileMetadata(software, clock.GetUtcNow(), density, fields)

@@ -68,10 +68,8 @@ public static class DocumentValues {
             from encoded in format.Changed(edit)
             let values = document.CustomValues
             let changed = encoded.Match(Some: text => !StringComparer.Ordinal.Equals(format.Raw, text), None: () => values.IsDefined(format.Address))
-            select Conversions.Present(changed, encoded).Iter(next => {
-                _ = next.Match(Some: text => values.Set(format.Address, text), None: () => values.Delete(format.Address));
-                document.Modify();
-            })).OnMainThread;
+            select Conversions.Present(changed, encoded).Iter(next =>
+                next.Match(Some: text => values.Set(format.Address, text), None: () => values.Delete(format.Address)))).OnMainThread;
 }
 
 public static class DocumentMetadata {
@@ -80,12 +78,11 @@ public static class DocumentMetadata {
 
     public static IO<Guid> Hash(Document document) => IO.lift(() => document.Hash).OnMainThread;
 
-    public static IO<string> Notes(Document document) => IO.lift(() => document.Notes ?? "").OnMainThread;
+    public static IO<Option<string>> Notes(Document document) => IO.lift(() => Conversions.Present(document.Notes)).OnMainThread;
 
-    public static IO<Unit> SetNotes(Document document, string notes)
+    public static IO<Unit> SetNotes(Document document, Option<string> notes)
         => IO.lift(() => {
-            document.Notes = notes;
-            document.Modify();
+            document.Notes = Conversions.Unset(notes);
         }).OnMainThread;
 
     // --- [DEPENDENCIES]

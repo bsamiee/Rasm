@@ -155,9 +155,9 @@ public sealed class SceneFeed : ChangeQueue {
     private static Fin<Unit> WorldLight(Rhino.Geometry.Light light, ViewInfo view)
         => from placed in Fault.Unless(light.Transform(view.Viewport.GetXform(CoordinateSystem.Camera, CoordinateSystem.World)), RhinoReason.Declined, light.Id)
            from styled in Try.lift(() => light.LightStyle = light.LightStyle switch {
-               Rhino.Geometry.LightStyle.CameraDirectional => Rhino.Geometry.LightStyle.WorldDirectional,
-               Rhino.Geometry.LightStyle.CameraPoint => Rhino.Geometry.LightStyle.WorldPoint,
-               Rhino.Geometry.LightStyle.CameraSpot => Rhino.Geometry.LightStyle.WorldSpot,
+               LightStyle.CameraDirectional => LightStyle.WorldDirectional,
+               LightStyle.CameraPoint => LightStyle.WorldPoint,
+               LightStyle.CameraSpot => LightStyle.WorldSpot,
                var style => style,
            }).Run()
            select unit;

@@ -261,7 +261,7 @@ public closed record GrasshopperTarget {
             Copy copy => IO.lift(() => Conversions.Known(copy.Backup)).Map(unit)
                 >> Written(io => io.SaveCopy(copy.Path.To(), contents, copy.Backup, copy.Stamp.ValueUnsafe())),
             Export export => Written(io => io.Export(export.Path.To(), contents)),
-            Content { Stream: var stream } => ((
+            Content { Stream: var stream } => (
                 from buffer in stream is MemoryStream memory ? IO.pure(memory) : use(static () => new MemoryStream())
                 from encoded in DocumentEdit.Exclusive(document, IO.lift(() => {
                     Node node = Node.Create(nameof(Document));
@@ -270,7 +270,7 @@ public closed record GrasshopperTarget {
                 }).OnMainThread)
                 from written in ReferenceEquals(stream, buffer) ? unitIO
                     : IO.liftAsync(environment => stream.WriteAsync(buffer.GetBuffer().AsMemory(0, checked((int)buffer.Length)), environment.Token).AsTask().ToUnit())
-                select unit).Bracket())
+                select unit).Bracket()
                 | @catch(GrasshopperSource.IoFailure, error => IO.fail<Unit>(Fault.Of(RhinoReason.Unwritable, this, inner: error))),
             Clipboard { Objects: var objects, Kind: var kind } => (
                 from supported in IO.lift(() => Conversions.Known(kind)

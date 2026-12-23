@@ -157,7 +157,7 @@ internal sealed class ParameterLayout {
         Unit Update() {
             FrozenDictionary<string, int> indices = choices.ToFrozenDictionary(static preset => preset.Name, static preset => preset.Value, StringComparer.Ordinal);
             Fin<int> Remap(int value) => presets.FindByValue(value) is { } prior ? indices.GetValueOrDefault(prior.Name, -1) : value;
-            Tree<int> selected = parameter.PersistentData.MapItems(Remap).ThrowIfFail();
+            Tree<int> selected = parameter.PersistentData.MapItems(Remap, CancellationToken.None).ThrowIfFail();
             presets.Clear();
             _ = choices.Iter(choice => presets.Add(choice));
             parameter.PersistentData = selected;

@@ -152,7 +152,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             : Occurrence.Bind(static at => at.Part.Viewport);
 
     internal int OrdinalIn(WidgetPart part, int primitive)
-        => part.Primitives.Take(primitive).Count(prior => prior is CameraPicture other && object.Equals(other.Identity, Identity));
+        => part.Primitives.Take(primitive).Count(prior => prior is CameraPicture other && Equals(other.Identity, Identity));
 
     internal Option<(object Identity, int Primitive)> Site => Occurrence.Map(at => (
         DisplayIdentity.Target(at.Part).Map(static target => (object)target)

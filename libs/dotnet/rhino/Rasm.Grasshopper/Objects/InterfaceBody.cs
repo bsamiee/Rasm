@@ -78,8 +78,6 @@ public static class InterfaceBody {
 
         public Responses Responder => this;
 
-        internal static (SizeF Minimum, SizeF Maximum) Measure() => (new SizeF(StandardLayout.LargeObjectWidth, StandardLayout.LargeObjectHeight), new SizeF(float.MaxValue, float.MaxValue));
-
         // --- [LIFECYCLE]
 
         private IO<Canvas> Canvas => IO.lift(() => Conversions.Required(_canvas, subject: nameof(Editor.Canvas)));
@@ -99,7 +97,8 @@ public static class InterfaceBody {
                    from themed in CanvasAppearance.Watch(canvas, owner).Within(shade => Styled(canvas, shade).Bind(Appeared))
                    from focus in HostEvent.Of<EventHandler, Unit>(handler => LostFocus += handler, handler => LostFocus -= handler,
                        static deliver => (_, _) => deliver(unit)).Within(_ => IO.lift(Cleared))
-                   from swapped in CanvasEvents.DocumentChanged(canvas).Within(_ => IO.lift(() => Detached(canvas)), Delivery.Posted)
+                   from swapped in CanvasEvents.DocumentChanged(canvas).Within(_ => IO.lift(() =>
+                       ReferenceEquals(canvas, _canvas) && canvas.Document != owner.Document ? Close() : unit), Delivery.Posted)
                    select unit;
         }
 
@@ -146,8 +145,6 @@ public static class InterfaceBody {
 
         private IO<Unit> Redrawn => IO.lift(() => _canvas?.ScheduleRedraw());
 
-        private bool Retrying => _opened is null && _error.IsSome && !ReferenceEquals(_openedAt, owner.State);
-
         private bool Attached => !_disposed && _canvas?.Document is { } document && ReferenceEquals(owner.Document, document);
 
         private Unit Open(Canvas canvas, Stage stage) {
@@ -175,9 +172,6 @@ public static class InterfaceBody {
             MouseLeave();
         }
 
-        private Unit Detached(Canvas canvas)
-            => ReferenceEquals(canvas, _canvas) && canvas.Document != owner.Document ? Close() : unit;
-
         // --- [DRAWING]
 
         internal void Draw(Context context, Skin skin, Shade shade, RectangleF box) {
@@ -186,7 +180,8 @@ public static class InterfaceBody {
             Canvas? canvas = context.Control as Canvas ?? _canvas ?? Editor.Instance?.Canvas;
             Stage stage = new(SKRect.Create(box.Width, box.Height), context.Zoom * (exported ? 1f : canvas?.ParentWindow?.LogicalPixelSize ?? 1f));
             _ = canvas switch {
-                { Document: { } document } live when !_disposed && ReferenceEquals(document, owner.Document) && (live != _canvas || Retrying) => Open(live, stage),
+                { Document: { } document } live when !_disposed && ReferenceEquals(document, owner.Document)
+                    && (live != _canvas || (_opened is null && _error.IsSome && !ReferenceEquals(_openedAt, owner.State))) => Open(live, stage),
                 _ => unit,
             };
             _ = (Attached ? _opened : null) switch {
@@ -365,137 +360,6 @@ public static class InterfaceBody {
         public override Response KeyUp(KeyEventArgs e) => RasterPaneHost.Keyed(e).Map(held => Keyboard(new InputEvent.Released(held.Key) { Modifiers = held.Modifiers })).IfNone(Response.Ignored);
     }
 
-    private static readonly Key s_input = new Key.Named(nameof(Solved<,>.Input));
-    private static readonly Seq<Key> s_results = [
-        new Key.Named(nameof(Solved<,>.Output)), new Key.Named(nameof(Solved<,>.Progress)), new Key.Named(nameof(Solved<,>.Notices)),
-    ];
-
-    public static Body Of<TInput, TOutput>(TimeProvider clock, params Seq<Group<Solved<TInput, TOutput>>> groups) where TInput : notnull where TOutput : notnull
-        => Of(clock, static owner => State<TInput, TOutput>(owner), groups);
-
-    public static Body Of<TInput, TOutput>(TimeProvider clock, Interface<Solved<TInput, TOutput>> declaration) where TInput : notnull where TOutput : notnull
-        => Of(clock, declaration, static owner => State<TInput, TOutput>(owner));
-
-    public static Body Of<TState>(TimeProvider clock, params Seq<Group<TState>> groups) where TState : notnull
-        => Of(clock, State<TState>, groups);
-
-    public static Body Of<TState>(TimeProvider clock, Interface<TState> declaration) where TState : notnull
-        => Of(clock, declaration, State<TState>);
-
-    public static Body Of<TState>(TimeProvider clock, Interface<TState> declaration, Func<IDocumentObject, Fin<StateSource<TState>>> state) where TState : notnull
-        => new(owner => Faced(clock, owner, () => state(owner), declaration));
-
-    private static Body Of<TState>(TimeProvider clock, Func<IDocumentObject, Fin<StateSource<TState>>> state, Seq<Group<TState>> groups) where TState : notnull
-        => new(owner => Faced(clock, owner, () => state(owner), Declared(owner, groups)));
-
-    internal static BodyFace Faced<TState>(TimeProvider clock, IDocumentObject owner, Fin<StateSource<TState>> source, Seq<Group<TState>> groups) where TState : notnull
-        => Faced(clock, owner, () => source, Declared(owner, groups));
-
-    private static Interface<TState> Declared<TState>(IDocumentObject owner, Seq<Group<TState>> groups) where TState : notnull
-        => new(new Tool<TState>(owner.Nomen.Name, groups)) { Collapses = false };
-
-    private static BodyFace Faced<TState>(TimeProvider clock, IDocumentObject owner, Func<Fin<StateSource<TState>>> source, Interface<TState> declaration) where TState : notnull {
-        BodyPaneHost<TState> host = new(clock, owner, source, declaration);
-        return new BodyFace(BodyPaneHost<TState>.Measure, (_, context, skin, shade, box) => host.Draw(context, skin, shade, box)) {
-            Responder = Some<IResponsive>(host),
-            CursorAt = host.CursorAt,
-            ShowTooltipAt = host.ShowTooltipAt,
-            Released = IO.lift(host.Dispose),
-        };
-    }
-
-    public static Fin<StateSource<Solved<TInput, TOutput>>> State<TInput, TOutput>(IDocumentObject owner, Func<Port, Option<Site>>? focus = null)
-        where TInput : notnull where TOutput : notnull
-        => Conversions.Cast<IDeclaredHost>(owner, owner.InstanceId).Map(host => Solving<TInput, TOutput>(host.Host, focus));
-
-    public static Fin<StateSource<TState>> State<TState>(IDocumentObject owner) where TState : notnull
-        => owner switch {
-            IStateHost host => host.State<TState>(),
-            IParameter<TState> parameter => Persisted(parameter),
-            _ => Fault.Of(RhinoReason.Mismatched, (owner.Nomen.Name, typeof(TState))),
-        };
-
-    private static StateSource<T> Persisted<T>(IParameter<T> parameter) where T : notnull
-        => new(
-            IO.lift(() => toSeq(parameter.PersistentData.NonNullItems).Strict()).OnMainThread,
-            Changes(parameter),
-            commit => (from document in IO.lift(() => Conversions.Required(parameter.Document, subject: parameter.InstanceId))
-                       from environment in IO.env
-                       from applied in DocumentEdit.Apply(document, (commit.Name, parameter.Nomen.Name), () =>
-                           DocumentEdit.Assign.Updated(parameter, before => before.NonNullPears.Any(static pear => pear.Meta.HasReferenceId())
-                               ? Fault.Of(RhinoReason.Unwritable, parameter.InstanceId) : before.MapItems(commit.Change, environment.Token)))
-                       select unit).OnMainThread) { Atomic = true };
-
-    private static StateSource<Solved<TInput, TOutput>> Solving<TInput, TOutput>(ComponentHost host, Func<Port, Option<Site>>? focus)
-        where TInput : notnull where TOutput : notnull {
-        Component owner = host.Owner;
-        Field input = Field.Of(StateShape.Of<TInput>(), host.Ports.Inputs, Grasshopper2.Components.Side.Input);
-        Field output = Field.Of(StateShape.Of<TOutput>(), host.Ports.Outputs, Grasshopper2.Components.Side.Output);
-        Seq<Field> members = input.Leaves;
-        Seq<Field> outputs = output.Leaves;
-        Atom<(Option<TInput> Input, Option<TOutput> Output)> kept = Atom((Option<TInput>.None, Option<TOutput>.None));
-        IO<ParameterLayout> layout = IO.lift(() => new ParameterLayout(owner, host.Ports));
-        HashMap<Key, Bound> Bindings(ParameterLayout ports, Seq<Field> fields)
-            => toHashMap(fields.Choose(field => field.Port.Bind(port => {
-                Option<Site> site = focus?.Invoke(port) ?? Option<Site>.None;
-                Seq<Target> attached = ports.Attached(port, field.Side)
-                    .Map(parameter => Target.Of(parameter, field.Side, port.Placement is Placement.Repeated ? Access.Item : port.Access, site)).Strict();
-                return Conversions.Present(!attached.IsEmpty || port.Placement is Placement.Repeated or Placement.Panel or Placement.Pinned,
-                    (field.Path, new Bound(owner, field, port, attached)));
-            })));
-
-        IO<(Solved<TInput, TOutput> Shown, HashMap<Key, Bound> Inputs)> read =
-            from ports in layout
-            let inputs = Bindings(ports, members)
-            let state = owner.State
-            let progress = state.Phase switch {
-                Grasshopper2.Doc.Phase.Completed => (Progress)new Progress.Done(),
-                Grasshopper2.Doc.Phase.Computing => new Progress.Running(None),
-                Grasshopper2.Doc.Phase.Expired or Grasshopper2.Doc.Phase.Irrelevant => new Progress.Waiting(),
-                Grasshopper2.Doc.Phase.Cancelled => new Progress.Failed(Errors.Cancelled),
-                Grasshopper2.Doc.Phase.Faulted => new Progress.Failed(Error.New(state.FaultException)),
-            }
-            let current = input.Value<TInput>(inputs)
-            let result = output.Value<TOutput>(Bindings(ports, outputs))
-            from held in kept.SwapIO(prior => (current.ToOption() || prior.Input, progress is Progress.Done ? result.ToOption() : prior.Output || result.ToOption()))
-            let notices = toSeq(owner.IterateOverAllMessages()).Strict()
-            let errors = notices.Filter(static message => message.Level is MessageLevel.Error)
-                .Map(static Error (message) => Fault.Of(RhinoReason.Unfinished, message.Text,
-                    inner: Conversions.Present(message.Info).Map(static info => Error.New(info))))
-                .Strict()
-            let status = current.Match(
-                Succ: _ => progress switch {
-                    Progress.Done when !errors.IsEmpty => new Progress.Failed(Error.Many(errors)),
-                    Progress.Done => result.Match(Succ: _ => progress, Fail: static error => new Progress.Failed(error)),
-                    Progress.Waiting or Progress.Running or Progress.Failed => progress,
-                },
-                Fail: static error => new Progress.Failed(error))
-            from shown in IO.lift(held.Input.Match(Some: static value => value, None: () => current))
-            select (Shown: new Solved<TInput, TOutput>(shown, held.Output) { Progress = status, Notices = notices }, Inputs: inputs);
-
-        return new(
-            read.Map(static current => Seq(current.Shown)).OnMainThread,
-            Changes(owner),
-            commit => (from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.InstanceId))
-                       from applied in DocumentEdit.Apply(document, (commit.Name, owner.Nomen.Name),
-                       from current in read
-                       from next in IO.lift(commit.Change(current.Shown))
-                       from edits in IO.lift(Assigned(members, current.Inputs, current.Shown.Input, next.Input))
-                       select edits)
-                       select unit).OnMainThread) {
-            Atomic = true,
-            Locked = layout.Map(ports => Bindings(ports, members)).Map(inputs => toHashSet(s_results + members.Filter(member => inputs.Find(member.Path).ForAll(static bound => bound.Locked))
-                .Map(static member => member.Path))).OnMainThread,
-        };
-    }
-
-    private static Fin<Seq<DocumentEdit>> Assigned(Seq<Field> members, HashMap<Key, Bound> bindings, object held, object next)
-        => members.Choose(member => {
-            Option<object> value = member.Held(next);
-            return value == member.Held(held) ? None : Some((Key: member.Path, Value: value));
-        }).Traverse(change => bindings.Find(change.Key).ToFin(Fault.Of(RhinoReason.Missing, change.Key)).Bind(bound => bound.Assign(change.Value))).As()
-            .Map(static edits => edits.Flatten().Strict());
-
     private sealed record Field(Grasshopper2.Components.Side Side, StateShape Shape, Seq<StateMember> Members, Option<Port> Port, Seq<Field> Children) {
         internal Key Path { get; } = Members.Fold(s_input, static (outer, member) => member.Key.Under(outer));
         internal bool Compact { get; } = Shape is StateShape.Sequence { Element: not StateShape.Maybe } && Slot.Element(Shape.Type).IsNone;
@@ -589,12 +453,145 @@ public static class InterfaceBody {
         };
 
         internal DocumentEdit.Assign Assign(ITree data, int index, bool preserve, bool compact)
-            => new DocumentEdit.Assign(Parameter, Mode switch {
+            => new(Parameter, Mode switch {
                 Access.Item => Tree.WithPear(Site, index < data.LeafCount ? data.Pears[index] : null, preserve),
                 Access.Twig => Tree.WithBranch(Site.Path, data.PathCount is 0 ? Garden.ITwigEmpty() : data.Twigs[0], preserve, compact),
                 Access.Tree => compact ? Tree.WithValues(data) : data,
             }) { Expected = Some(Tree) };
     }
+
+    private static readonly Key s_input = new Key.Named(nameof(Solved<,>.Input));
+    private static readonly Seq<Key> s_results = [
+        new Key.Named(nameof(Solved<,>.Output)), new Key.Named(nameof(Solved<,>.Progress)), new Key.Named(nameof(Solved<,>.Notices)),
+    ];
+
+    public static Body Of<TInput, TOutput>(TimeProvider clock, params Seq<Group<Solved<TInput, TOutput>>> groups) where TInput : notnull where TOutput : notnull
+        => Of(clock, static owner => State<TInput, TOutput>(owner), groups);
+
+    public static Body Of<TInput, TOutput>(TimeProvider clock, Interface<Solved<TInput, TOutput>> declaration) where TInput : notnull where TOutput : notnull
+        => Of(clock, declaration, static owner => State<TInput, TOutput>(owner));
+
+    public static Body Of<TState>(TimeProvider clock, params Seq<Group<TState>> groups) where TState : notnull
+        => Of(clock, State<TState>, groups);
+
+    public static Body Of<TState>(TimeProvider clock, Interface<TState> declaration) where TState : notnull
+        => Of(clock, declaration, State<TState>);
+
+    public static Body Of<TState>(TimeProvider clock, Interface<TState> declaration, Func<IDocumentObject, Fin<StateSource<TState>>> state) where TState : notnull
+        => new(owner => Faced(clock, owner, () => state(owner), declaration));
+
+    private static Body Of<TState>(TimeProvider clock, Func<IDocumentObject, Fin<StateSource<TState>>> state, Seq<Group<TState>> groups) where TState : notnull
+        => new(owner => Faced(clock, owner, () => state(owner), Declared(owner, groups)));
+
+    internal static BodyFace Faced<TState>(TimeProvider clock, IDocumentObject owner, Fin<StateSource<TState>> source, Seq<Group<TState>> groups) where TState : notnull
+        => Faced(clock, owner, () => source, Declared(owner, groups));
+
+    private static Interface<TState> Declared<TState>(IDocumentObject owner, Seq<Group<TState>> groups) where TState : notnull
+        => new(new Tool<TState>(owner.Nomen.Name, groups)) { Collapses = false };
+
+    private static BodyFace Faced<TState>(TimeProvider clock, IDocumentObject owner, Func<Fin<StateSource<TState>>> source, Interface<TState> declaration) where TState : notnull
+        => Session.Run(Scopes.Transfer(
+            () => new BodyPaneHost<TState>(clock, owner, source, declaration),
+            static host => IO.pure(new BodyFace(
+                static () => (new SizeF(StandardLayout.LargeObjectWidth, StandardLayout.LargeObjectHeight), new SizeF(float.MaxValue, float.MaxValue)),
+                (_, context, skin, shade, box) => host.Draw(context, skin, shade, box)) {
+                Responder = host,
+                CursorAt = host.CursorAt,
+                ShowTooltipAt = host.ShowTooltipAt,
+                Released = IO.lift(host.Dispose),
+            }))).ThrowIfFail();
+
+    public static Fin<StateSource<Solved<TInput, TOutput>>> State<TInput, TOutput>(IDocumentObject owner, Func<Port, Option<Site>>? focus = null)
+        where TInput : notnull where TOutput : notnull
+        => Conversions.Cast<IDeclaredHost>(owner, owner.InstanceId).Map(host => Solving<TInput, TOutput>(host.Host, focus));
+
+    public static Fin<StateSource<TState>> State<TState>(IDocumentObject owner) where TState : notnull
+        => owner switch {
+            IStateHost host => host.State<TState>(),
+            IParameter<TState> parameter => Persisted(parameter),
+            _ => Fault.Of(RhinoReason.Mismatched, (owner.Nomen.Name, typeof(TState))),
+        };
+
+    private static StateSource<T> Persisted<T>(IParameter<T> parameter) where T : notnull
+        => new(
+            IO.lift(() => toSeq(parameter.PersistentData.NonNullItems).Strict()).OnMainThread,
+            Changes(parameter),
+            commit => (from document in IO.lift(() => Conversions.Required(parameter.Document, subject: parameter.InstanceId))
+                       from environment in IO.env
+                       from applied in DocumentEdit.Apply(document, (commit.Name, parameter.Nomen.Name), () =>
+                           DocumentEdit.Assign.Updated(parameter, before => before.NonNullPears.Any(static pear => pear.Meta.HasReferenceId())
+                               ? Fault.Of(RhinoReason.Unwritable, parameter.InstanceId) : before.MapItems(commit.Change, environment.Token)))
+                       select unit).OnMainThread) { Atomic = true };
+
+    private static StateSource<Solved<TInput, TOutput>> Solving<TInput, TOutput>(ComponentHost host, Func<Port, Option<Site>>? focus)
+        where TInput : notnull where TOutput : notnull {
+        Component owner = host.Owner;
+        Field input = Field.Of(StateShape.Of<TInput>(), host.Ports.Inputs, Grasshopper2.Components.Side.Input);
+        Field output = Field.Of(StateShape.Of<TOutput>(), host.Ports.Outputs, Grasshopper2.Components.Side.Output);
+        Seq<Field> members = input.Leaves;
+        Seq<Field> outputs = output.Leaves;
+        Atom<(Option<TInput> Input, Option<TOutput> Output)> kept = Atom((Option<TInput>.None, Option<TOutput>.None));
+        IO<ParameterLayout> layout = IO.lift(() => new ParameterLayout(owner, host.Ports));
+        HashMap<Key, Bound> Bindings(ParameterLayout ports, Seq<Field> fields)
+            => toHashMap(fields.Choose(field => field.Port.Bind(port => {
+                Option<Site> site = focus?.Invoke(port) ?? Option<Site>.None;
+                Seq<Target> attached = ports.Attached(port, field.Side)
+                    .Map(parameter => Target.Of(parameter, field.Side, port.Placement is Placement.Repeated ? Access.Item : port.Access, site)).Strict();
+                return Conversions.Present(!attached.IsEmpty || port.Placement is Placement.Repeated or Placement.Panel or Placement.Pinned,
+                    (field.Path, new Bound(owner, field, port, attached)));
+            })));
+
+        IO<(Solved<TInput, TOutput> Shown, HashMap<Key, Bound> Inputs)> read =
+            from ports in layout
+            let inputs = Bindings(ports, members)
+            let state = owner.State
+            let progress = state.Phase switch {
+                Grasshopper2.Doc.Phase.Completed => (Progress)new Progress.Done(),
+                Grasshopper2.Doc.Phase.Computing => new Progress.Running(None),
+                Grasshopper2.Doc.Phase.Expired or Grasshopper2.Doc.Phase.Irrelevant => new Progress.Waiting(),
+                Grasshopper2.Doc.Phase.Cancelled => new Progress.Failed(Errors.Cancelled),
+                Grasshopper2.Doc.Phase.Faulted => new Progress.Failed(Error.New(state.FaultException)),
+            }
+            let current = input.Value<TInput>(inputs)
+            let result = output.Value<TOutput>(Bindings(ports, outputs))
+            from held in kept.SwapIO(prior => (current.ToOption() || prior.Input, progress is Progress.Done ? result.ToOption() : prior.Output || result.ToOption()))
+            let notices = toSeq(owner.IterateOverAllMessages()).Strict()
+            let errors = notices.Filter(static message => message.Level is MessageLevel.Error)
+                .Map(static Error (message) => Fault.Of(RhinoReason.Unfinished, message.Text,
+                    inner: Conversions.Present(message.Info).Map(static info => Error.New(info))))
+                .Strict()
+            let status = current.Match(
+                Succ: _ => progress switch {
+                    Progress.Done when !errors.IsEmpty => new Progress.Failed(Error.Many(errors)),
+                    Progress.Done => result.Match(Succ: _ => progress, Fail: static error => new Progress.Failed(error)),
+                    Progress.Waiting or Progress.Running or Progress.Failed => progress,
+                },
+                Fail: static error => new Progress.Failed(error))
+            from shown in IO.lift(held.Input.Match(Some: static value => value, None: () => current))
+            select (Shown: new Solved<TInput, TOutput>(shown, held.Output) { Progress = status, Notices = notices }, Inputs: inputs);
+
+        return new(
+            read.Map(static current => Seq(current.Shown)).OnMainThread,
+            Changes(owner),
+            commit => (from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.InstanceId))
+                       from applied in DocumentEdit.Apply(document, (commit.Name, owner.Nomen.Name),
+                       from current in read
+                       from next in IO.lift(commit.Change(current.Shown))
+                       from edits in IO.lift(Assigned(members, current.Inputs, current.Shown.Input, next.Input))
+                       select edits)
+                       select unit).OnMainThread) {
+            Atomic = true,
+            Locked = layout.Map(ports => Bindings(ports, members)).Map(inputs => toHashSet(s_results + members.Filter(member => inputs.Find(member.Path).ForAll(static bound => bound.Locked))
+                .Map(static member => member.Path))).OnMainThread,
+        };
+    }
+
+    private static Fin<Seq<DocumentEdit>> Assigned(Seq<Field> members, HashMap<Key, Bound> bindings, object held, object next)
+        => members.Choose(member => {
+            Option<object> value = member.Held(next);
+            return value == member.Held(held) ? None : Some((Key: member.Path, Value: value));
+        }).Traverse(change => bindings.Find(change.Key).ToFin(Fault.Of(RhinoReason.Missing, change.Key)).Bind(bound => bound.Assign(change.Value))).As()
+            .Map(static edits => edits.Flatten().Strict());
 
     private static Source<Unit> Changes(IDocumentObject owner)
         => Optional(owner.Document)

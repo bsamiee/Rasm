@@ -6,14 +6,12 @@ using Grasshopper2.Eto.Drawing;
 using Grasshopper2.Extensions;
 using Grasshopper2.UI.Animation;
 using Grasshopper2.UI.Icon;
-using Grasshopper2.UI.Icon.Vector;
 using Grasshopper2.UI.Skinning;
 using Rasm.Grasshopper.Styling;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Hosting;
-using Rasm.Skia.Styling;
 using Rasm.Skia.Typography;
 using Wacton.Unicolour;
 using Xunit;
@@ -60,22 +58,24 @@ public sealed class ThemeTests {
 
     [Fact]
     public Task FreezeSnapshotsInheritedValuesBeforeLaterSourceEditsAndDiffRoundTripsDefinitions()
-        => RhinoHost.RunAsync(IO.lift(static () => {
-            const PropertyId Face = PropertyId.Lit | PropertyId.Shade | PropertyId.Apex;
-            const PropertyId Side = PropertyId.Lit | PropertyId.Shade | PropertyId.Slab;
-            SkinDefinition basis = SkinDefinition.Default;
-            SkinDefinition edited = SkinEdit.Apply(basis, [
-                SkinEdit.Colour(Face, Colors.Red),
-                SkinEdit.Inherit(Side, Face),
-                new SkinEdit.Freeze(Side),
-                SkinEdit.Colour(Face, Colors.Blue),
-            ]).ThrowIfFail();
-            Assert.False(edited[Side].IsInherited);
-            Assert.Equal(Colors.Red, edited.Resolve(Side).ToEto());
-            Assert.Equal(Colors.Blue, edited.Resolve(Face).ToEto());
-            SkinDefinition replayed = SkinEdit.Apply(basis, SkinEdit.Diff(basis, edited)).ThrowIfFail();
-            Assert.Equal(edited.ToText(), replayed.ToText());
-        }).OnMainThread);
+        => RhinoHost.RunAsync((
+            from basis in IO.lift(static () => SkinDefinition.Default)
+            let face = PropertyId.Lit | PropertyId.Shade | PropertyId.Apex
+            let side = PropertyId.Lit | PropertyId.Shade | PropertyId.Slab
+            from edited in IO.lift(() => SkinEdit.Apply(basis, [
+                SkinEdit.Colour(face, Colors.Red),
+                SkinEdit.Inherit(side, face),
+                new SkinEdit.Freeze(side),
+                SkinEdit.Colour(face, Colors.Blue),
+            ]))
+            from frozen in IO.lift(() => {
+                Assert.False(edited[side].IsInherited);
+                Assert.Equal(Colors.Red, edited.Resolve(side).ToEto());
+                Assert.Equal(Colors.Blue, edited.Resolve(face).ToEto());
+            })
+            from replayed in IO.lift(() => SkinEdit.Apply(basis, SkinEdit.Diff(basis, edited)))
+            from observed in IO.lift(() => Assert.Equal(edited.ToText(), replayed.ToText()))
+            select unit).OnMainThread);
 
     [Fact]
     public Task InModeRetargetsPropertyInheritanceAndModifierReferencesTogether()
@@ -93,26 +93,30 @@ public sealed class ThemeTests {
 
     [Fact]
     public Task ComposeChainsSkinEditsAcrossIntermediateDefinitionsAndCompilesModes()
-        => RhinoHost.RunAsync(IO.lift(static () => {
-            const PropertyId Face = PropertyId.Lit | PropertyId.Shade | PropertyId.Apex;
-            const PropertyId Side = PropertyId.Lit | PropertyId.Shade | PropertyId.Slab;
-            GrasshopperTheme first = new("Base") {
-                Layers = [static _ => [SkinEdit.Colour(Face, Colors.Green)]],
-                Preview = Some<Func<Guises, Guises>>(static guises => guises.WithStandard(guises.Standard.WithColour(Colors.Red))),
-            };
-            GrasshopperTheme second = new("Overlay") {
-                Layers = [static basis => [SkinEdit.Colour(Side, basis.Resolve(Face).ToEto())]],
-                Preview = Some<Func<Guises, Guises>>(static guises => guises.WithSelected(guises.Selected.WithColour(Colors.Blue))),
-            };
-            GrasshopperTheme composed = first.Compose(second);
-            Skin lit = composed.Compile(PropertyId.Lit).ThrowIfFail();
-            Assert.Equal(Colors.Green, lit.Shades[ShadeKind.Normal].Apex);
-            Assert.Equal(Colors.Green, lit.Shades[ShadeKind.Normal].Slab);
-            _ = Expect.FailedReason(composed.Compile(PropertyId.None), RhinoReason.Invalid);
-            Guises preview = composed.Preview.IfNone(static () => static guises => guises)(Defaults.GrasshopperDefault);
-            Assert.Equal(Colors.Red, preview.Standard.Points.Colour);
-            Assert.Equal(Colors.Blue, preview.Selected.Points.Colour);
-        }).OnMainThread);
+        => RhinoHost.RunAsync((
+            from composed in IO.lift(static () => {
+                const PropertyId Face = PropertyId.Lit | PropertyId.Shade | PropertyId.Apex;
+                const PropertyId Side = PropertyId.Lit | PropertyId.Shade | PropertyId.Slab;
+                GrasshopperTheme first = new("Base") {
+                    Layers = [static _ => [SkinEdit.Colour(Face, Colors.Green)]],
+                    Preview = Some<Func<Guises, Guises>>(static guises => guises.WithStandard(guises.Standard.WithColour(Colors.Red))),
+                };
+                GrasshopperTheme second = new("Overlay") {
+                    Layers = [static basis => [SkinEdit.Colour(Side, basis.Resolve(Face).ToEto())]],
+                    Preview = Some<Func<Guises, Guises>>(static guises => guises.WithSelected(guises.Selected.WithColour(Colors.Blue))),
+                };
+                return first.Compose(second);
+            })
+            from lit in IO.lift(() => composed.Compile(PropertyId.Lit))
+            from observed in IO.lift(() => {
+                Assert.Equal(Colors.Green, lit.Shades[ShadeKind.Normal].Apex);
+                Assert.Equal(Colors.Green, lit.Shades[ShadeKind.Normal].Slab);
+                _ = Expect.FailedReason(composed.Compile(PropertyId.None), RhinoReason.Invalid);
+                Guises preview = composed.Preview.IfNone(static () => static guises => guises)(Defaults.GrasshopperDefault);
+                Assert.Equal(Colors.Red, preview.Standard.Points.Colour);
+                Assert.Equal(Colors.Blue, preview.Selected.Points.Colour);
+            })
+            select unit).OnMainThread);
 
     [Fact]
     public Task ShadeStateResolvesEffectiveSelectionFocusHoverAndIconTreatment()
@@ -133,7 +137,7 @@ public sealed class ThemeTests {
         => RhinoHost.RunAsync(IO.lift(static () => {
             using Shaping shaping = CanvasAppearance.Typography();
             HostAppearance platform = new(
-                new Palette(new Unicolour(ColourSpace.Rgb, 0, 0, 0), new Unicolour(ColourSpace.Rgb, 1, 1, 1), new Unicolour(ColourSpace.Rgb, 0, 0, 1)),
+                new(new Unicolour(ColourSpace.Rgb, 0, 0, 0), new Unicolour(ColourSpace.Rgb, 1, 1, 1), new Unicolour(ColourSpace.Rgb, 0, 0, 1)),
                 TextFace.Empty, 12f, 20f, 0.25f, default, new QuantityFormat(CultureInfo.InvariantCulture), shaping);
             HostAppearance normal = CanvasAppearance.Of(platform, Skin.DefaultDim, ShadeState.Normal);
             HostAppearance disabled = CanvasAppearance.Of(platform, Skin.DefaultDim, new ShadeState(Disabled: true));
@@ -144,13 +148,13 @@ public sealed class ThemeTests {
 
     [Fact]
     public Task ComponentIconsSvgAndEmbeddedDistinguishMissingAndInvalidInputs()
-        => RhinoHost.RunAsync(IO.lift(static () => {
-            VectorIcon parsed = ComponentIcons.Svg("""<svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" fill="gh:Input" /></svg>""").ThrowIfFail();
-            Assert.Equal(new Size(24, 24), parsed.Size);
-            _ = Expect.FailedReason(ComponentIcons.Svg(""), RhinoReason.Invalid);
-            _ = Expect.FailedReason(ComponentIcons.Svg("<svg"), RhinoReason.Invalid);
-            _ = Expect.FailedReason(ComponentIcons.Embedded(typeof(ThemeTests).Assembly, "missing/icon.svg"), RhinoReason.Missing);
-        }).OnMainThread);
+        => RhinoHost.RunAsync(
+            IO.lift(static () => ComponentIcons.Svg("""<svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" fill="gh:Input" /></svg>""")).Bind(static parsed => IO.lift(() => {
+                Assert.Equal(new Size(24, 24), parsed.Size);
+                _ = Expect.FailedReason(ComponentIcons.Svg(""), RhinoReason.Invalid);
+                _ = Expect.FailedReason(ComponentIcons.Svg("<svg"), RhinoReason.Invalid);
+                _ = Expect.FailedReason(ComponentIcons.Embedded(typeof(ThemeTests).Assembly, "missing/icon.svg"), RhinoReason.Missing);
+            })).OnMainThread);
 
     [Fact]
     public Task ComponentIconsTransitionHonoursMotionAndRejectsInvalidOrMissingStates()
@@ -163,7 +167,8 @@ public sealed class ThemeTests {
             from observed in IO.lift(() => {
                 _ = Expect.FailedReason(invalid, RhinoReason.Invalid);
                 _ = Expect.FailedReason(missing, RhinoReason.Missing);
-                IconState state = icon.FindState("open");
+                IconState? state = icon.FindState("open");
+                Assert.NotNull(state);
                 Assert.Equal(0.25, state.ValueUx.Value1);
                 Assert.Equal(Motion.EaseOut, state.ValueUx.Motion);
             })

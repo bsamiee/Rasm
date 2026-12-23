@@ -703,7 +703,7 @@ const plugin = Plugin({
                                       : [],
                               );
                           const [defaults, others] = Array.partition(tests, (row) => (row.default ? Result.succeed(row) : Result.fail(row)));
-                          const builds = schemes.map(({ name: scheme }) => invoke('build', scheme, ...destination, 'ENABLE_CODE_COVERAGE=NO'));
+                          const builds = schemes.map(({ name: scheme }) => invoke('build', scheme, ...destination));
                           const plans = Record.filter(
                               Record.map(
                                   Array.groupBy(others, ({ plan }) => plan.join('').toLowerCase()),

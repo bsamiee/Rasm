@@ -26,15 +26,15 @@ public static class ImageDecoding {
         => ImageFile.Metadata(path) | @catch(Unknown, _ => FromSource(path, source =>
             from properties in use(IO.lift(() => Optional(source.CopyProperties(dict: null, (int)source.GetPrimaryImageIndex()))
                 .ToFin(Fault.Of(ImagingReason.Unreadable, path))))
-            let tiff = properties[ImageIO.CGImageProperties.TIFFDictionary] as NSDictionary
-            let exif = properties[ImageIO.CGImageProperties.ExifDictionary] as NSDictionary
-            let captured = Stamped(exif?[ImageIO.CGImageProperties.ExifDateTimeOriginal], exif?[ImageIO.CGImageProperties.ExifOffsetTimeOriginal])
-            let modified = Stamped(tiff?[ImageIO.CGImageProperties.TIFFDateTime], exif?[ImageIO.CGImageProperties.ExifOffsetTime])
+            let tiff = properties[CGImageProperties.TIFFDictionary] as NSDictionary
+            let exif = properties[CGImageProperties.ExifDictionary] as NSDictionary
+            let captured = Stamped(exif?[CGImageProperties.ExifDateTimeOriginal], exif?[CGImageProperties.ExifOffsetTimeOriginal])
+            let modified = Stamped(tiff?[CGImageProperties.TIFFDateTime], exif?[CGImageProperties.ExifOffsetTime])
             select new FileMetadata(
-                Optional(tiff?[ImageIO.CGImageProperties.TIFFSoftware]?.ToString()),
+                Optional(tiff?[CGImageProperties.TIFFSoftware]?.ToString()),
                 captured || modified,
-                Optional(properties[ImageIO.CGImageProperties.DPIWidth] as NSNumber).Map(static width => width.DoubleValue),
-                Map<string, string>().AddOrUpdateRange(Optional(tiff?[ImageIO.CGImageProperties.TIFFImageDescription]?.ToString()).ToSeq().Bind(FileMetadata.Fielded)))));
+                Optional(properties[CGImageProperties.DPIWidth] as NSNumber).Map(static width => width.DoubleValue),
+                Map<string, string>().AddOrUpdateRange(Optional(tiff?[CGImageProperties.TIFFImageDescription]?.ToString()).ToSeq().Bind(FileMetadata.Fielded)))));
 
     private static Option<DateTimeOffset> Stamped(NSObject? stamp, NSObject? zone)
         => from local in Optional(stamp?.ToString())

@@ -28,7 +28,7 @@ internal sealed class Doubled : IDefined<ObjectDefinition> {
         Collected = static tree => IO.lift(environment => tree.ConvertItems(static value => value * 2, token: environment.Token)),
         Grip = new Grip<double, Part>(
             static value => [new GripPoint<Part>(Part.Value, new Point3d(value, 0, 0))],
-            static (_, _, point) => Fin.Succ(point.X)),
+            static (_, _, point) => point.X),
         Attached = static owner =>
             from events in IO.lift(() => Lifetimes.GetValue(owner, static _ => Atom(Seq<bool>())))
             from attached in IO.lift(() => events.Swap(static rows => rows.Add(true)))

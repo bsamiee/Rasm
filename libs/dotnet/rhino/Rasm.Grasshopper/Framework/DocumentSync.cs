@@ -59,8 +59,7 @@ public sealed record SynchronizedFrame<T>(ArchiveFrame<T> RhinoFrame, DocumentVa
         => ReadRhino(rhino).Bind(value => WriteGrasshopper(grasshopper, value));
 
     public IO<Unit> PullFromGrasshopper(RhinoDoc rhino, Document grasshopper)
-        => DocumentValues.Read(grasshopper, GrasshopperKey)
-            .Bind(stored => stored.Match(Some: value => WriteRhino(rhino, value), None: static () => unitIO));
+        => ReadGrasshopper(grasshopper, value => WriteRhino(rhino, value));
 
     private IO<Unit> WriteGrasshopper(Document grasshopper, T value, Updates? changes = null)
         => DocumentValues.Read(grasshopper, GrasshopperKey).Bind(current =>
@@ -90,12 +89,14 @@ public sealed record SynchronizedFrame<T>(ArchiveFrame<T> RhinoFrame, DocumentVa
                 .Choose(static args => Conversions.Present(args.NewState is DocumentState.Closing or DocumentState.Closed, unit))
             from detached in closing.Within(_ => changes.Close >> Scopes.Clear(slot))
             from push in rhinoChanged.Within(_ => ReadRhino(rhino).Bind(value => changes.Queue(rhino, value)))
-            from pull in DocumentValues.Changed(grasshopper, GrasshopperKey).Within(_ => DocumentValues.Read(grasshopper, GrasshopperKey)
-                .Bind(stored => stored.Match(Some: value => changes.Queue(grasshopper, value), None: static () => unitIO)))
+            from pull in DocumentValues.Changed(grasshopper, GrasshopperKey).Within(_ => ReadGrasshopper(grasshopper, value => changes.Queue(grasshopper, value)))
             select unit)).OnMainThread;
 
     private IO<T> ReadRhino(RhinoDoc rhino)
         => use(static () => new FileWriteOptions()).Bind(options => RhinoFrame.Held(rhino, options)).Bracket().OnMainThread;
+
+    private IO<Unit> ReadGrasshopper(Document grasshopper, Func<T, IO<Unit>> react)
+        => DocumentValues.Read(grasshopper, GrasshopperKey).Bind(stored => stored.Match(Some: react, None: static () => unitIO));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -280,7 +280,7 @@ internal sealed class GripHost : CustomObjectGrips {
     private static bool Stock(RhinoObject owner)
         => owner.GetType().Assembly == typeof(RhinoObject).Assembly
             && owner is not (CustomBrepObject or CustomCurveObject or CustomMeshObject or CustomPointObject)
-            && owner.Geometry is Curve or Brep or Surface or Rhino.Geometry.Point or PointCloud or Mesh;
+            && owner.Geometry is Curve or Brep or Surface or Point or PointCloud or Mesh;
 
     private IO<GeometryBase> Offered(Attachment held, RhinoObject owner, Candidate candidate)
         => Scopes.Transfer(() => new GeometryPublication(owner.Document.RuntimeSerialNumber, new ObjectRevision(owner.Id, owner.RuntimeSerialNumber),

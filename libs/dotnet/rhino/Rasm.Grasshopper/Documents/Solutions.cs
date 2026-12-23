@@ -9,6 +9,7 @@ using Grasshopper2.Parameters.Special;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rhino;
 
 namespace Rasm.Grasshopper.Documents;
@@ -227,10 +228,8 @@ public static class Solutions {
 
     public static IO<Unit> EvaluateMany(Document document, IEnumerable<Map<string, ITree>> inputs,
         Func<int, Map<string, ITree>, SolutionReport, IO<Unit>> consume, RhinoDoc? model = null)
-        => WithEvaluation(document, evaluation => use(inputs.GetEnumerator).Bind(rows => Monad.recur(0, index =>
-            IO.lift(rows.MoveNext).Bind(next => next ? evaluation.Evaluate(rows.Current, model)
-                .Bind(frame => consume(index, frame.Outputs, frame.Report))
-                .Map(_ => Next.Loop<int, Unit>(index + 1)) : IO.pure(Next.Done<int, Unit>(unit)))).As()).Bracket());
+        => WithEvaluation(document, evaluation => inputs.Index().IterM(row => evaluation.Evaluate(row.Item, model)
+            .Bind(frame => consume(row.Index, frame.Outputs, frame.Report))).Bracket());
 
     public static IO<T> WithEvaluation<T>(Document document, Func<DocumentEvaluation, IO<T>> evaluate) {
         static Fin<Seq<(string Name, IParameter Parameter)>> Ports(IDocumentObject?[] members, Func<int, IParameter> parameter)

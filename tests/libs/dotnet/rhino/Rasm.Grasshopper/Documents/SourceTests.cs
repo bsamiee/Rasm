@@ -8,11 +8,11 @@ using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.Undo;
-using Rasm.Storage.Files;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Tests.Components;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Storage.Files;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Documents;
@@ -26,7 +26,7 @@ public sealed class SourceTests(Fixtures fixtures) {
 
     [Fact]
     public Task StartupReportsUnloadedPluginsAndEveryManagedFailureWithItsCause()
-        => RhinoHost.RunAsync(IO.lift(static () => {
+        => RhinoHost.RunAsync(IO.lift(static environment => {
             const string FailedLocation = "Geometry.gh2";
             const string PendingLocation = "ModelChecks.gh2";
             ReflectionTypeLoadException dependency = new([null, null], [new FileNotFoundException("GeometryData.dll"), new MissingMethodException("ReadShape")]);
@@ -37,20 +37,25 @@ public sealed class SourceTests(Fixtures fixtures) {
                 new Hosted.Data(typeof(PlaneSurface), IO.fail<(Type Host, Guid Id)>(Error.New(declaration))),
                 new Hosted.Data(typeof(NurbsSurface), IO.fail<(Type Host, Guid Id)>(Error.New("The definition has no serialization identity"))),
             ]);
-            Fin<Unit> startup = IO.lift(() => GrasshopperHost.Startup(Fin.Succ(unit), plugins, LoadState.Core, Fin.Succ(registrations))).RunSafe();
+            Fin<Unit> startup = IO.lift(() => GrasshopperHost.Startup(unit, plugins, LoadState.Core, registrations)).RunSafe(environment);
 
             InvalidOperationException startupFailure = Assert.Throws<InvalidOperationException>(() => startup.ThrowIfFail());
             Assert.Same(startupFailure, startup.RequireFailure().ToException());
-            AggregateException failure = Assert.IsType<AggregateException>(startupFailure.InnerException);
-            Assert.Equal(4, failure.InnerExceptions.Count);
-            Exception failedPlugin = Assert.Single(failure.InnerExceptions, static item => item.Message.Contains(FailedLocation, StringComparison.Ordinal));
-            Assert.Contains(nameof(FailureKind.VersioningMismatch), failedPlugin.Message, StringComparison.Ordinal);
-            Assert.Same(dependency, failedPlugin.InnerException?.InnerException);
-            Assert.Single(failure.InnerExceptions, static item => item.Message.Contains(PendingLocation, StringComparison.Ordinal));
-            Exception malformed = Assert.Single(failure.InnerExceptions, static item => item.Message.Contains(nameof(PlaneSurface), StringComparison.Ordinal));
-            Assert.Same(declaration, malformed.InnerException);
-            Exception unidentified = Assert.Single(failure.InnerExceptions, static item => item.Message.Contains(nameof(NurbsSurface), StringComparison.Ordinal));
-            Assert.Equal("The definition has no serialization identity", unidentified.InnerException?.Message);
+            Assert.Collection(Assert.IsType<AggregateException>(startupFailure.InnerException).InnerExceptions,
+                failed => {
+                    Assert.Equal($"({FailedLocation}, {nameof(FailureKind.VersioningMismatch)}) {RhinoReason.Failed.Message}", failed.Message);
+                    Assert.Same(dependency, failed.InnerException?.InnerException);
+                },
+                static pending => Assert.Equal($"{PendingLocation} {RhinoReason.Unfinished.Message}", pending.Message),
+                malformed => {
+                    Assert.Equal($"{typeof(PlaneSurface)} {RhinoReason.Declined.Message}", malformed.Message);
+                    Assert.Same(declaration, malformed.InnerException);
+                },
+                static unidentified => {
+                    Assert.Equal($"{typeof(NurbsSurface)} {RhinoReason.Declined.Message}", unidentified.Message);
+                    Assert.Equal("The definition has no serialization identity", unidentified.InnerException?.Message);
+                });
+            return unit;
         }).OnMainThread);
 
     [Fact]

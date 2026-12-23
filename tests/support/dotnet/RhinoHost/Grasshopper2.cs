@@ -19,12 +19,12 @@ public static class GrasshopperHost {
             static document => IO.lift(document.Close).OnMainThread);
 
     internal static IO<Unit> Loaded { get; } =
-        (InstalledPlugIns.Load(Grasshopper2.Folders.GrasshopperPluginId, new LoadOptions())
-         >> IO.lift(static () => {
-             Fin<Unit> loaded = Try.lift(PluginServer.LoadAllScopedPlugins).Run().Map(unit);
-             LoadState stage = PluginServer.LoadState;
-             return Startup(loaded, PluginServer.State, stage, stage >= LoadState.Core ? s_registered.Value : Fin.Succ(Seq<Fin<Type>>()));
-         })).OnMainThread;
+        InstalledPlugIns.Load(Grasshopper2.Folders.GrasshopperPluginId, new LoadOptions())
+            .Bind(static _ => IO.lift(static () => {
+                Fin<Unit> loaded = Try.lift(PluginServer.LoadAllScopedPlugins).Run().Map(static _ => unit);
+                LoadState stage = PluginServer.LoadState;
+                return Startup(loaded, PluginServer.State, stage, stage >= LoadState.Core ? s_registered.Value : Seq<Fin<Type>>());
+            })).OnMainThread;
 
     internal static Fin<Unit> Startup(Fin<Unit> loaded, Plugins plugins, LoadState stage, Fin<Seq<Fin<Type>>> registered) {
         Seq<Error> failures = [
@@ -45,7 +45,7 @@ public static class GrasshopperHost {
     private static Exception StartupException(Error error)
         => error switch {
             ManyErrors multiple => new AggregateException(multiple.Errors.Map(StartupException)),
-            { IsExpected: true, Inner: { IsSome: true } inner } => new InvalidOperationException(error.Message, StartupException(inner.ValueUnsafe())),
+            { IsExpected: true } => error.Inner.Match(Some: inner => new InvalidOperationException(error.Message, StartupException(inner)), None: error.ToException),
             _ => error.ToException(),
         };
 }

@@ -11,7 +11,7 @@ namespace Rasm.RhinoCommon.Host;
 public sealed class Grasshopper2PlugIn : ICollectionFixture<Grasshopper2PlugIn>, INotifyTestLifecycleAsync {
     private readonly AsyncLazy<Unit> _startup = new(StartAsync);
 
-    public ValueTask OnTestStartingAsync(IXunitTest test) => new(_startup.GetValueAsync());
+    public ValueTask OnTestStartingAsync(IXunitTest test) => new(_startup.GetValueAsync(CancellationToken.None));
 
     public ValueTask OnTestFinishedAsync(IXunitTest test) => ValueTask.CompletedTask;
 

@@ -155,7 +155,7 @@ public static class RhinoAppearance {
         => Inputs(None, doc).Map(inputs => inputs.ToHostAppearance(shaping));
 
     public static IO<SolvedTheme> SolvedEarly(Shaping shaping, Option<RhinoDoc> doc = default)
-        => Early(shaping, doc).Bind(static host => IO.lift(Rasm.Skia.Styling.Theme.Of(host).Solved(host)));
+        => Early(shaping, doc).Bind(static host => IO.lift(Skia.Styling.Theme.Of(host).Solved(host)));
 
     public static IO<HostAppearance> Over(HostAppearance platform, Option<RhinoDoc> doc = default)
         => Inputs(None, doc).Map(inputs => inputs.ToHostAppearance(platform.Shaping, Some(platform)));
@@ -166,7 +166,7 @@ public static class RhinoAppearance {
                 from platform in EtoAppearance.Read(main, shaping)
                 from inputs in Inputs(Some<Control>(main), Some(doc))
                 let host = inputs.ToHostAppearance(shaping, Some(platform))
-                from solved in IO.lift(Rasm.Skia.Styling.Theme.Of(host).Solved(host))
+                from solved in IO.lift(Skia.Styling.Theme.Of(host).Solved(host))
                 select solved).As())
             .OnMainThread;
 

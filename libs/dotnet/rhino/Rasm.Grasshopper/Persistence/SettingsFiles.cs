@@ -46,9 +46,9 @@ public sealed class SettingsStore : IDisposable {
         }
     }
 
-    public SettingsFile File => _shared.File;
+    public SettingsFile SettingsFile => _shared.File;
 
-    public string Location => File.File;
+    public string Location => SettingsFile.File;
 
     public static SettingsStore InDefaultFolder(string name)
         => new(Path.Join(Folders.SettingsFolder, name + SettingsFile.Extension), () => SettingsFile.InDefaultFolder(name));
@@ -150,18 +150,18 @@ public sealed class SettingsStore : IDisposable {
     public static IO<Unit> RegisterSoftReloadAll(string name = "gh2.settings") => PlugInReload.RegisterSoft(new SoftReloadStep(name, ReloadAll()));
 
     private IO<T> Serialized<T>(Func<SettingsFile, Fin<T>> action)
-        => IO.lift(() => _shared.Use<Fin<T>>(file => s_open.TryGetValue(this, out _) ? action(file) : Fault.Of(RhinoReason.Unavailable, Location)));
+        => IO.lift(() => _shared.Use(file => s_open.TryGetValue(this, out _) ? action(file) : Fault.Of(RhinoReason.Unavailable, Location)));
 
     private static Fin<Unit> Save(SettingsFile file)
         => Fault.Unless(file.TrySaveSettingsToFile() || Settings.SandBox, RhinoReason.Unwritable, file.File);
 
     private static Fin<Unit> Reload(SettingsFile file)
-        => Fault.Unless(Loaded(file) || !System.IO.File.Exists(file.File), RhinoReason.Unreadable, file.File);
+        => Fault.Unless(Loaded(file) || !File.Exists(file.File), RhinoReason.Unreadable, file.File);
 
     private static bool Loaded(SettingsFile file) {
         Node prior = file.Node;
         return file.TryLoadSettingsFromFile() switch {
-            false when System.IO.File.Exists(file.File) => Restored(prior, file.Node).Return(anything: false),
+            false when File.Exists(file.File) => Restored(prior, file.Node).Return(anything: false),
             var loaded => loaded,
         };
     }

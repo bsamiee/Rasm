@@ -39,7 +39,7 @@ public struct Aperture: Hashable, Sendable {
         self.squeeze = min(max(squeeze, 0.125), 8)
     }
 
-    internal var circumradius: Double {
+    private var circumradius: Double {
         let count = Double(blades)
         let round = Double(roundness)
         let arc = 2 * asin(round * sin(.pi / count))
@@ -318,8 +318,8 @@ public enum OpticsEffect: DrawnEffect {
                 let reducedColor = colors[level]
                 let reducedRadius = radii[level]
                 var scaled = settings
-                scaled.cap *= Float(reducedColor.height) / Float(height)
-                scaled.cap = level < reduction ? min(scaled.cap, 5 / reach) : scaled.cap
+                let cap = settings.cap * (Float(reducedColor.height) / Float(height))
+                scaled.cap = level < reduction ? min(cap, 5 / settings.iris.maximumRadius) : cap
                 return try ImageOptics.bokeh(reducedColor, radius: reducedRadius, settings: scaled, into: result, signedRadii: false)
             }
             let resolved = Pass(

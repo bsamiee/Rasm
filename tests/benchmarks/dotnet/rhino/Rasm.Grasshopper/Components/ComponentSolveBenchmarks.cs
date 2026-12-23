@@ -70,9 +70,7 @@ public class ComponentSolveBenchmarks {
     public void Prepare() {
         _last = null;
         (_case, _scope) = RhinoBenchHost.OpenSession(
-            from document in GrasshopperHost.Loaded >> GrasshopperHost.Inert
-            from fixture in IO.lift(() => Configured(document)).OnMainThread
-            select fixture,
+            GrasshopperHost.Loaded >> GrasshopperHost.Inert.Bind(document => IO.lift(() => Configured(document)).OnMainThread),
             (fixture, token) => _ = RhinoBenchHost.Run(
                 from primary in fixture.Primary.Solve
                 from checkedPrimary in Validated(fixture.Component, fixture.Primary, primary)
@@ -128,8 +126,7 @@ public class ComponentSolveBenchmarks {
             select unit);
 
     private IO<Unit> Validated(ModularComponent component, LoadCase load, SolutionReport report)
-        => IO.lift(environment => {
-            _ = report.Valid.ThrowIfFail();
+        => (IO.lift(() => report.Valid.Map(static _ => unit)) >> IO.lift(environment => {
             SolutionData data = DigestValidator.Required(component.State.Data);
             DigestValidator.Require("Component output belongs to the reported solution", data.Id == report.Id);
             (string Name, Func<BayForces, double> Read)[] ports = [
@@ -145,7 +142,7 @@ public class ComponentSolveBenchmarks {
                 DigestValidator.Require($"{port.Item.Name} matched the current load", tree.NonNullItems.SequenceEqual(load.Expected.Select(port.Item.Read)));
             });
             return unit;
-        }).OnMainThread;
+        })).OnMainThread;
 
     private Tree<double> TreeOf(ImmutableArray<StructuralBay> bays, Func<StructuralBay, double> select)
         => Garden.TreeFromArrays(bays.Select(select).Chunk(bays.Length / Branches).ToArray());

@@ -100,13 +100,22 @@ Traversals name their result through the `std::ranges` or `std::views` member li
 
 ## [05]-[FAILURE]
 
-Absence is `std::optional`, an expected failure `std::expected`, a fold or a search stops at a refusal, and one function converts exceptions:
+Use `std::optional` for absence and `std::expected` for a result that can fail. Stop at the first failure. Convert exceptions at the boundary.
 
 ```cpp
 template <std::ranges::input_range Rows, typename Step, typename Out = std::remove_cvref_t<std::invoke_result_t<Step&, std::ranges::range_reference_t<Rows>>>>
 constexpr auto each(Rows&& rows, Step step) -> Out {
-    return std::ranges::fold_left(
-        std::forward<Rows>(rows), Out{}, [&step](Out held, auto&& row) { return std::move(held).and_then([&] { return std::invoke(step, std::forward<decltype(row)>(row)); }); });
+    auto&& source = std::forward<Rows>(rows);
+    auto row = std::ranges::begin(source);
+    const auto last = std::ranges::end(source);
+    Out outcome{};
+    while (outcome && row != last) {
+        outcome = std::invoke(step, *row).and_then([&row](auto&&...) {
+            std::ranges::advance(row, 1);
+            return Out{};
+        });
+    }
+    return outcome;
 }
 
 auto first_refusal(std::span<const Row> rows) -> std::optional<Refusal> {
@@ -126,8 +135,8 @@ auto contain(Refuse refuse, Work work) noexcept -> decltype(std::expected<void, 
 ```
 
 - `each(std::array{parts...}, std::identity{})` returns the first refusal of its parts, and an empty success where each one holds
-- `each` invokes each step once in row order, none after a refusal `fold_left` carries, so a step can consume its row or call a host setter
-- `each` still advances and dereferences rows after a refusal, so rows whose reads run I/O or costly projections, or never end, take a search
+- Advance only after a successful step. A failed step must leave even a single-pass range at the failed row
+- Use `fold_left` when consuming every row is intentional. Skipping the step on failure still reads the remaining input
 - `refusal_for` returns `std::optional<Refusal>`, `join` holds the active prvalue, and `std::move(*first)` extracts it before `refusals` expires
 - `contain` lifts `void` and valued work alike through `transform`, and `refuse` names a cause by overload, one `catch` arm per type it tells apart
 - Foreign entry points convert exceptions through `contain`, with a `refuse` that allocates nothing where failure can mean exhausted memory
