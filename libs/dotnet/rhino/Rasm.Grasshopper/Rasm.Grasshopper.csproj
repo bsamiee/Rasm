@@ -15,10 +15,10 @@
         <PackageReference Include="Kiwi" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />
+        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="NodaTime" />
-        <PackageReference Include="PolySharp" />
         <PackageReference Include="PolyType" />
         <PackageReference Include="QuikGraph" />
         <PackageReference Include="QuikGraph.Graphviz" />
