@@ -57,7 +57,9 @@ const syntheticFont = (outlines: Uint8Array | Parameters<typeof drawn>[0] = {}, 
     const held = Array.makeBy(source.readUInt16BE(4), (index) => {
         const at = 12 + index * 16;
         const offset = source.readUInt32BE(at + 8);
-        return [source.toString('latin1', at, at + 4), source.subarray(offset, offset + source.readUInt32BE(at + 12))] as const;
+        const tag = source.toString('latin1', at, at + 4);
+        const data = source.subarray(offset, offset + source.readUInt32BE(at + 12));
+        return [tag, tag === 'head' && !(outlines instanceof Uint8Array) ? Buffer.concat([data.subarray(0, 28), data.subarray(20, 28), data.subarray(36)]) : data] as const;
     });
     const placed = Array.sortWith(Record.toEntries({ ...Record.fromEntries(held), ...Record.map(names === undefined ? tables : { name: named(names), ...tables }, encoded) }), ([tag]) => tag, Order.String).map(([tag, data]) => ({
         tag,

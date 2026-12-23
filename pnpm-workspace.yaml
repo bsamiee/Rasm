@@ -136,7 +136,7 @@ catalog:
 
     '@types/which': 3.0.5
     npm-run-path: 6.0.0 # PATH with every node_modules/.bin from a folder up, as nx:run-commands builds it
-    rimraf: 6.1.6 # Current glob under the rimraf 5 that @confluentinc/schemaregistry and @libpdf/core pull with a deprecated glob 10
+    rimraf: 6.1.6 # Current glob in place of the deprecated glob 10 under rimraf 5, which gaxios and google-gax pull
     which: 7.0.0 # Executable lookup over PATH and PATHEXT
 
     # --- [FORMATTING]
@@ -281,7 +281,6 @@ catalog:
     '@opentelemetry/core': 3.2.0
     '@opentelemetry/instrumentation': 0.303.0
     '@opentelemetry/propagator-env-carrier': 0.303.0 # Getter and setter carrying trace context and baggage through process environment variables
-    '@opentelemetry/resources': 3.2.0
     '@opentelemetry/sdk-config': 0.303.0
     '@opentelemetry/sdk-logs': 3.2.0
     '@opentelemetry/sdk-node': 0.303.0 # Providers, exporters, propagators, and resource detectors built from `OTEL_*` variables
@@ -386,7 +385,8 @@ catalog:
     justif: 0.10.0 # Justified total-fit line breaking with protrusion, expansion, and tracking
     opentype.js: 2.0.2 # OpenType CFF font writing with COLRv0 layers, CPAL palettes, and GSUB ligatures
     utopia-core: 1.6.0 # Fluid viewport type and space scales
-    woff-lib: 0.2.0 # WOFF and WOFF2 decoding to sfnt bytes over the platform's zlib and Brotli
+    woff-lib: 0.2.0 # WOFF and WOFF2 decoding to sfnt bytes over the platform's zlib and Brotli, collections included
+    woff2-codec: 0.3.2 # Google's WOFF2 encoder compiled to WebAssembly
 
     # --- [USER_INTERFACE]
 
@@ -512,8 +512,6 @@ include:
 
 overrides:
     '@adobe/eslint-plugin-premierepro@27.1.0-beta.68>eslint:peer': '^9.0.0 || ^10.0.0' # Oxlint loads the plugin's syntactic rules through jsPlugins on ESLint 10
-    '@effect/opentelemetry>@opentelemetry/resources': 'catalog:'
-    '@effect/opentelemetry>@opentelemetry/sdk-logs': 'catalog:'
     '@effect/sql-pglite>@electric-sql/pglite': 'catalog:' # An older nested PGlite server fails to load PL/pgSQL beside contrib extensions `@rasm/database` takes from the catalog build
     '@effect/sql-sqlite-wasm@4.2.1>@effect/wa-sqlite:peer': '>=0.1.2 <0.2.0 || ^0.2.1' # The package builds and tests on wa-sqlite 0.2.1
     '@google/model-viewer@4.4.0>three:peer': '^0.183.0 || ^0.188.0' # Loads, renders, and captures glTF models on Three.js 0.188
@@ -522,11 +520,7 @@ overrides:
     '@types/node': 'catalog:' # Single patched Node 27 declaration copy across transitive deps (apache-arrow, @types/ssh2)
     'bun-ffi-structs@0.3.1>typescript:peer': '^5 || ^6' # Its declarations type-check with the catalog's TypeScript 6 compiler alias
     colorjs.io: 'catalog:' # Single patched colorjs.io copy across transitive deps (stylelint-gamut)
-    'html-validate@11.30.0>vitest:peer': '^3.2.0 || ^4.0.1 || ^5.0.0 || ^5.2.0-0' # Admit the Vitest 5.2 beta used by the validator tests
-    'ppu-paddle-ocr@6.12.0>onnxruntime-node:peer': '^1.23.2 || ^1.33.0-0' # Admit the catalog's ONNX Runtime dev build
-    'ppu-paddle-ocr@6.12.0>onnxruntime-web:peer': '^1.23.2 || ^1.33.0-0'
     rimraf@5: 'catalog:'
-    vite>yaml: 'catalog:'
     # Workers runners hold no browser or UI projects, so the workspace's beta plugins stay out of their dependency graph
     'vitest@~5.1.2>@vitest/browser-playwright:peer': '-'
     'vitest@~5.1.2>@vitest/ui:peer': '-'

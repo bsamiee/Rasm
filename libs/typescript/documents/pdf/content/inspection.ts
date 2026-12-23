@@ -60,6 +60,15 @@ const ANNOTATIONS = {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+declare module 'mupdf' {
+    interface Path {
+        getBounds(strokeState: null, transform: Matrix): Rect;
+    }
+    interface Text {
+        getBounds(strokeState: null, transform: Matrix): Rect;
+    }
+}
+
 type Mark = Data.TaggedEnum<{
     Paint: { readonly bounds: Box; readonly space: Option.Option<typeof Space.Type>; readonly alpha: number; readonly width: Option.Option<number> };
     Image: { readonly bounds: Box; readonly alpha: number; readonly image: Image; readonly facts: typeof ImageFacts.Type; readonly resolution: InspectionInventory['images'][number]['resolution'] };
