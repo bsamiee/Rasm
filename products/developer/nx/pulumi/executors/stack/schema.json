@@ -1,0 +1,18 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "cwd": { "type": "string", "description": "Working directory relative to the workspace root", "default": "." },
+        "scope": { "type": "string", "enum": ["local", "cloud"], "description": "Where the program places its stack" },
+        "hosted": { "type": "array", "description": "App configs of every project the program hosts", "default": [], "items": { "type": "string" } },
+        "app": { "type": "object", "properties": { "config": { "type": "string", "minLength": 1 }, "build": { "type": "string", "minLength": 1 } }, "required": ["config", "build"], "additionalProperties": true, "description": "App config of the hosted project to run and the target building it" },
+        "operation": { "type": "string", "enum": ["up", "destroy"], "description": "Pulumi operation", "default": "up" },
+        "exclude": { "type": "array", "description": "Resource URNs the operation leaves alone", "default": [], "items": { "type": "string" } },
+        "dryRun": { "type": "boolean", "description": "Default from NX_DRY_RUN" },
+        "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
+    },
+    "required": ["scope"],
+    "additionalProperties": true,
+    "description": "Applies, destroys, or previews the stack a Pulumi Automation API program returns"
+}
