@@ -341,10 +341,10 @@ const plugin = Plugin({
         });
         const oxlintRows = (
             data: { readonly options: Record.ReadonlyRecord<string, unknown>; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly help: ReturnType<typeof help> },
-            spec: { readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']>; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly fixDescription: string },
+            spec: { readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']>; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly fixDescription: string; readonly fixesShared: boolean },
         ): readonly Plugin['TargetRow'][] => [
             { verb: 'check', merge: true, technology: 'oxlint', target: { executor: '@nx/oxlint:lint', weight: context.cores, options: data.options, dependsOn: spec.dependsOn, cache: true, inputs: spec.inputs, metadata: { description: 'Checks Oxlint rules', help: data.help } } },
-            { verb: 'fix', merge: true, technology: 'oxlint', target: { executor: '@nx/oxlint:lint', weight: context.cores, options: { fix: true, ...data.options }, dependsOn: spec.dependsOn, inputs: spec.inputs, metadata: { description: spec.fixDescription, help: data.help } } },
+            { verb: 'fix', merge: spec.fixesShared, technology: 'oxlint', target: { executor: '@nx/oxlint:lint', weight: context.cores, options: { fix: true, ...data.options }, dependsOn: spec.dependsOn, inputs: spec.inputs, metadata: { description: spec.fixDescription, help: data.help } } },
         ];
 
         const tarball = (root: string, { name = posix.basename(root) }: Partial<PackageJson>) => posix.join(context.options.outputPath === undefined ? root : resolveOutput(context.options.outputPath, root), `${NxWorkspace.slug(name)}.tgz`);
@@ -418,7 +418,9 @@ const plugin = Plugin({
                         : []),
                     ...(emitting && published ? [{ verb: 'pack', target: { dependsOn: ['...', emitTarget(root)] } } satisfies Plugin['TargetRow']] : []),
                     ...(activeSub && !emitting ? [tscCheckRow(root, program)] : []),
-                    ...Option.toArray(linted).flatMap((data) => oxlintRows(data, { dependsOn: compiled.dependsOn, inputs: Plugin.joinInputs([...compilation(root, program).inputs, ...program.configs, ...data.inputs]), fixDescription: 'Applies oxlint fixes to files of the project folder' })),
+                    ...Option.toArray(linted).flatMap((data) =>
+                        oxlintRows(data, { dependsOn: compiled.dependsOn, inputs: Plugin.joinInputs([...compilation(root, program).inputs, ...program.configs, ...data.inputs]), fixDescription: 'Applies oxlint fixes to files of the project folder', fixesShared: Option.isSome(stylelint.fix) }),
+                    ),
                     ...(publint !== undefined && manifest !== undefined ? [publintRow(root, manifest)] : []),
                     ...Option.toArray(stylelint.check),
                     ...Option.toArray(stylelint.fix),
@@ -561,7 +563,7 @@ const plugin = Plugin({
                                     Option.map((program) => tscCheckRow('.', program)),
                                     Option.toArray,
                                 ),
-                                ...Option.toArray(rootOxlint).flatMap((data) => oxlintRows(data, { dependsOn: rootCompilation.dependsOn, inputs: Plugin.joinInputs([...rootCompilation.inputs, ...data.inputs]), fixDescription: 'Applies oxlint fixes to files outside every other TypeScript project' })),
+                                ...Option.toArray(rootOxlint).flatMap((data) => oxlintRows(data, { dependsOn: rootCompilation.dependsOn, inputs: Plugin.joinInputs([...rootCompilation.inputs, ...data.inputs]), fixDescription: 'Applies oxlint fixes to files outside every other TypeScript project', fixesShared: true })),
                                 ...Option.match(knip, { onNone: Array.empty, onSome: ({ row }) => [row] }),
                                 ...Option.toArray(jscpd),
                                 context.upgrade({

@@ -187,7 +187,7 @@ Owners in order: compiler warnings of `.config/cmake/package.cmake`, clang-tidy 
 - `CustomChecks` matchers run as `custom-*` checks, naming included, and hold each shape whose test reads a type
 - `ast-grep` keeps what a matcher cannot see (macros, Metal) and shapes one syntax tree shows (alias, loop, generic arm beside named ones)
 - Lists end without a trailing comma, which pins one element per line: `EnumTrailingComma` clears enums, `ast-grep` `no-trailing-comma` braced lists
-- Metal shaders take the compiler, its analyzer, and a search of AIR for recursion through `nx check <project>`, alone under `-c metal`
+- Metal shaders take the compiler, its analyzer, and a search of AIR for recursion through `nx check <project>`
 
 ### [04.8]-[CROSS_LANGUAGE]
 

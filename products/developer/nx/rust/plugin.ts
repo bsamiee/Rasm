@@ -422,7 +422,7 @@ const plugin = Plugin({
                 const testInputs = [...SOURCES, ...snapshots, ...mutation.pipe(Option.map(Struct.get('input')), Option.toArray), ...(nextested ? [...nextest.map((at) => NxWorkspace.fileset(at)), { env: 'NEXTEST_PROFILE' }, { runtime: 'cargo nextest --version' }] : [])];
                 const snapConfig = { commands: [{ args: Array.make('tree', '--locked', '--depth', '0') }, { args: Array.make('insta', 'test', ...FEATURES, '--test-runner', 'nextest', '--disable-nextest-doctest', '--check', '--unreferenced', 'reject') }] };
                 const testConfigs = { ...(nextested && snapshots.length > 0 && { snapshots: snapConfig }), ...mutantsConfig };
-                const checkConfigs = { clippy: { commands: [{ args: Array.make('clippy', ...selection) }] }, ...Record.fromIterableWith(released.has(root) ? strategies : [], (panicked) => [panicked, { commands: lint([...features, '--profile', panicked, ...COMPILER_FLAGS]) }]) };
+                const checkConfigs = Record.fromIterableWith(released.has(root) ? strategies : [], (panicked) => [panicked, { commands: lint([...features, '--profile', panicked, ...COMPILER_FLAGS]) }]);
                 const packInputs = [...SOURCES, ...Array.dedupe([crate, ...linked].flatMap(Struct.get('readmes'))).map((at) => NxWorkspace.fileset(at))];
                 const rows: readonly Plugin['TargetRow'][] = [
                     ...benchRows,

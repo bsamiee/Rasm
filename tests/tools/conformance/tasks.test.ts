@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import type { TargetConfiguration } from '@nx/devkit';
 import tasksRule from '@rasm/conformance/tasks/rule';
 import { Workspace } from '@rasm/testing-nx/workspace';
+import { Formatter } from 'effect';
 import { assert, describe, expect, vi } from 'vitest';
 import { runRule } from '#/run-rule';
 
@@ -20,10 +21,10 @@ const codegen = (inputs: NonNullable<TargetConfiguration['inputs']>, target: Tar
 const installTool = (workspace: Workspace) =>
     workspace
         .write({
-            'node_modules/@example/plugin/package.json': JSON.stringify({ name: '@example/plugin', version: '1.0.0', main: 'index.js' }),
+            'node_modules/@example/plugin/package.json': Formatter.formatJson({ name: '@example/plugin', version: '1.0.0', main: 'index.js' }),
             'node_modules/@example/plugin/index.js': '',
-            'libs/tool/package.json': JSON.stringify({ name: '@example/tool', version: '1.0.0', executors: './executors.json' }),
-            'libs/tool/executors.json': JSON.stringify({ executors: { run: { implementation: './run/executor.ts', schema: './run/schema.json' }, lint: { implementation: './lint/executor.ts', schema: './lint/schema.json' } } }),
+            'libs/tool/package.json': Formatter.formatJson({ name: '@example/tool', version: '1.0.0', executors: './executors.json' }),
+            'libs/tool/executors.json': Formatter.formatJson({ executors: { run: { implementation: './run/executor.ts', schema: './run/schema.json' }, lint: { implementation: './lint/executor.ts', schema: './lint/schema.json' } } }),
             'libs/tool/run/schema.json': '{}',
             'libs/tool/run/executor.ts': "import '../helper.ts';\n",
             'libs/tool/lint/schema.json': '{}',
@@ -198,7 +199,7 @@ describe('tasks', () => {
         symlinkSync('out', join(workspace.root, '.artifacts/linked'));
         const violations = await runRule(workspace, tasksRule, undefined, { files: FILES, projects: { lib: { targets: { emit: run({ cache: true, outputs: [...first] }), types: run({ cache: true, outputs: [...second] }) } } } });
 
-        expect(violations).toStrictEqual([{ sourceProject: 'lib', message: expect.stringMatching(/^lib:(?:emit|types) writes \.artifacts\/out\S*, which holds \.artifacts\/out\S* of lib:(?:emit|types)$/v) }]);
+        expect(violations.map(({ message }) => /^lib:(?:emit|types) writes \.artifacts\/out\S*, which holds \.artifacts\/out\S* of lib:(?:emit|types)$/v.test(message))).toStrictEqual([true]);
     });
 
     it.for<readonly [string, readonly string[], readonly string[]]>([

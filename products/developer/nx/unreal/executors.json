@@ -1,5 +1,10 @@
 {
     "executors": {
+        "test": {
+            "implementation": "./dist/executors/test/executor#runTests",
+            "schema": "./executors/test/schema.json",
+            "description": "Installs CMake prefixes of native packages and runs Unreal Engine builds, clang database generation, static analysis, Fab checks, automation tests, packaging, and installation across each host engine"
+        },
         "unreal": {
             "implementation": "./dist/executors/unreal/executor#unreal",
             "schema": "./executors/unreal/schema.json",
