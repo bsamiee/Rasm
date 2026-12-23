@@ -34,8 +34,3 @@ dev-mode-dirs              = ["../../../../../.config/python/rasm-image-data"]
 exclude                    = ["*", "!*.py", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/image_data" }
-
-# --- [RUFF] -----------------------------------------------------------------------------
-
-[tool.ruff]
-extend = "../../../../../pyproject.toml"

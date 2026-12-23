@@ -1,22 +1,22 @@
-import { runMain } from '@effect/platform-node/NodeRuntime';
-import { layer } from '@effect/platform-node/NodeServices';
-import { install } from '@rasm/nx/delivery/install';
+import { basename, dirname, join } from 'node:path';
 import { run } from '@rasm/process/child/run';
-import { Effect, FileSystem, Path, Schema, Stdio } from 'effect';
+import { Effect, FileSystem, Record } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeArguments = Schema.decodeUnknownEffect(Schema.Tuple([Schema.NonEmptyString]));
+const sdk = Effect.fnUntraced(function* ({ headers, library }: Readonly<Record<'headers' | 'library', string>>, stage: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const stripped = join(stage, 'sdk', basename(library));
+    yield* fs.makeDirectory(dirname(stripped));
+    yield* run(['strip', '-x', '-o', stripped, library]);
+    yield* run(['codesign', '--force', '--sign', '-', stripped]);
+    const included = yield* Effect.flatMap(
+        fs.glob('*.{h,modulemap}', { root: headers }),
+        Effect.forEach((name) => Effect.map(fs.readFile(join(headers, name)), (bytes) => [`include/${name}`, bytes] as const)),
+    );
+    return Record.fromEntries(included);
+});
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [EXPORTS] -------------------------------------------------------------------------
 
-runMain(
-    Effect.gen(function* () {
-        const [fs, path, [release]] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Stdio.Stdio.use(({ args }) => Effect.flatMap(args, decodeArguments))]);
-        const sdk = yield* fs.makeTempDirectoryScoped();
-        const library = path.join(sdk, path.basename(release));
-        yield* run(['strip', '-x', '-o', library, release]);
-        yield* run(['codesign', '--force', '--sign', '-', library]);
-        yield* install([[sdk, 'sdk']]);
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-);
+export default { sdk: { sources: { headers: { project: 'DarwinExportsABI' }, library: { project: 'DarwinExports', target: 'build', output: 'libDarwinExports.dylib' } }, make: sdk } };

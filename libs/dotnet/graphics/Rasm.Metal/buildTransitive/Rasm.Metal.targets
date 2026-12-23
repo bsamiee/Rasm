@@ -23,8 +23,9 @@
         <MetalSource Include="**/*.metal" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(MetalSource)" Condition="'$(EnableDefaultItems)' == 'true'" />
         <MetalSource Update="@(MetalSource)" Air="$(_MetalObjects)$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', '%(FullPath)').Replace('../', '_/')).air" />
         <Metal Remove="@(MetalSource)" />
-        <MetalHeader Include="$(_NativeIncludeRoot)graphics/**/*.h" Exclude="$(_NativeIncludeRoot)graphics/denoising/**;$(_NativeIncludeRoot)graphics/vector/**;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(MetalHeader)" Condition="'@(MetalSource)' != ''" />
+        <MetalHeader Include="$(MSBuildThisFileDirectory)../include/**/*.h" Condition="'@(MetalSource)' != ''" />
         <MetalHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(MetalHeader)" Condition="'@(MetalSource)' != '' and '$(EnableDefaultItems)' == 'true'" />
+        <UpToDateCheckInput Include="@(MetalSource);@(MetalHeader)" /> <!-- Header lists of each object exist during a build alone, so task caches read these -->
         <EmbeddedResource Include="$(_MetalLibrary)" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'" />
         <FileWrites Include="$(_MetalLibrary);@(MetalSource->'%(Air)');@(MetalSource->'%(Air).headers');$(_MetalObjects)compile.inputs;$(_MetalObjects)link.inputs" Condition="'@(MetalSource)' != ''" />
         <NxRuntimeInput Include="$(_MetalVersion)" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'" />

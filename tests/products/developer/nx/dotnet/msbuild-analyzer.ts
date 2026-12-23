@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { join, parse, posix } from 'node:path';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record, Struct } from 'effect';
@@ -20,14 +19,12 @@ const test = Workspace.it
         const files = '.stub/dotnet';
         const folder = join(workspace.root, files);
         const report = posix.join(files, 'report.json');
-        const dotnet = execFileSync(...workspace.spawned('sh', ['-c', 'command -v dotnet'], { encoding: 'utf-8' })).trim();
         const print = (file: string) => `IFS= read -r line < "${file}"; printf '%s\\n' "$line"`;
         const command = (body = print(join(workspace.root, report))) =>
             workspace.commands(
                 {
                     dotnet: `case "$*" in
   --version) ${print(join(folder, 'version'))}; exit ;;
-  *MsbuildAnalyzer.csproj*) exec "${dotnet}" "$@" ;;
 esac
 ${body}`,
                 },
@@ -49,10 +46,10 @@ ${body}`,
                 targetExt: '.dll',
                 evaluated: { configuration: 'Debug', outputs: [], published: [], documents: [], packed: '', ...evaluated },
                 artifacts: '.artifacts/dotnet',
-                ...Struct.Record(['test', 'packable', 'publishable'], false),
+                ...Struct.Record(['test', 'packable', 'publishable', 'portable'], false),
                 ...Struct.Record(['testHost', 'benchHost', 'version', 'releases'], null),
                 ...Struct.Record(['testResults', 'artifactsName'], ''),
-                ...Struct.Record(['frameworks', 'benchmarks', 'declared', 'references', 'inputs', 'imports', 'testInputs', 'supplied', 'assemblies', 'bases', 'packages', 'locks', 'restored', 'platforms', 'implicit', 'nativeAssets', 'nativeRuntimes', 'testPackages', 'environment', 'runtime', 'checks'], []),
+                ...Struct.Record(['benchmarks', 'declared', 'references', 'inputs', 'imports', 'testInputs', 'supplied', 'assemblies', 'bases', 'packages', 'locks', 'restored', 'platforms', 'implicit', 'nativeAssets', 'nativeRuntimes', 'testPackages', 'environment', 'runtime', 'checks'], []),
                 ...node,
             })),
             solutions: {},

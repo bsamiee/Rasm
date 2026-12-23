@@ -82,7 +82,6 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
     return {
         repository: fullName,
         preview: Record.collect({ PREVIEW_CERTIFICATE: certificate.certPem, PREVIEW_PRIVATE_KEY: leaf.privateKeyPem }, (key, value) => new doppler.Secret(`${project}-dev-${key}`, { project: dopplerProject, config: configs.dev.config, name: key, value }).name),
-        pendingReceiver: webhook.endpointUrl.apply((url) => (url === receiver.url ? '' : receiver.name)),
         webhooks: secret({ [receiver.variable]: webhook.secret }),
         nixCache: buildCaches.nixCacheDomain.domain,
         nixCacheRules: buildCaches.nixCacheRules.id,

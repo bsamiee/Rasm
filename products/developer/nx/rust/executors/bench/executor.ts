@@ -5,7 +5,6 @@ import { BenchGate } from '@rasm/benchmark/gate';
 import { Suite } from '@rasm/benchmark/suite';
 import { checkouts } from '@rasm/nx/checkouts';
 import { executor } from '@rasm/nx/executor';
-import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Match, Number, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 
@@ -93,7 +92,7 @@ const bench = Object.assign(
             );
             const { build_directory } = yield* run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: directory }).pipe(Effect.flatMap(({ stdout }) => BenchmarkError.decode(CargoMetadata, directory)(stdout)));
             const { base: prior, head } = yield* checkouts(context, { base });
-            const sides = { base: { ...prior, environment: { ...prior.environment, CARGO_BUILD_BUILD_DIR: build_directory, ...NxWorkspace.sccacheBasedirs(prior.root) } }, head };
+            const sides = { base: { ...prior, environment: { ...prior.environment, CARGO_BUILD_BUILD_DIR: build_directory } }, head };
             yield* fs.remove(reports, { recursive: true, force: true });
 
             const runSuite = Effect.fnUntraced(function* ({ name, targetProfile, suite, folder, gate }: (typeof suites)[number]) {

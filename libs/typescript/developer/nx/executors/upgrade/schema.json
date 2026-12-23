@@ -16,6 +16,7 @@
                             "properties": {
                                 "apply": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
                                 "preview": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
+                                "environment": { "type": "array", "minItems": 1, "allOf": [{ "description": "Command run after apply, printing NUL-separated variables the following commands run with" }], "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
                                 "env": { "type": "object", "additionalProperties": { "type": "string" } },
                                 "cwd": { "type": "string" }
                             },
@@ -33,6 +34,7 @@
                         "properties": {
                             "apply": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
                             "preview": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
+                            "environment": { "type": "array", "minItems": 1, "allOf": [{ "description": "Command run after apply, printing NUL-separated variables the following commands run with" }], "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
                             "env": { "type": "object", "additionalProperties": { "type": "string" } },
                             "cwd": { "type": "string" }
                         },

@@ -110,9 +110,9 @@ nix run .#setup
 nix develop
 ```
 
-- Forge-managed shells use `flakenv` for directory activation
-- `flakenv exec -- <command>` runs one command in the directory’s development environment without changing the current shell
-- `devEnvs.routes` in `flake.nix` sends Blender lock members to shell `blender` and every other path to `default`
+- Machines with `flakenv` enter the environment of each directory, `blender` for the Blender root and its members and `default` elsewhere
+- `flakenv exec -- <command>` runs one command in a directory's environment without changing the current shell, `nix develop -c <command>` without `flakenv`
+- Machines supply `flakenv` and `sccache`. Without them builds run uncached, and `nix develop` enters every shell
 - `nix run .#<shell>-setup` prepares another shell (`blender`), and `dev-setup <step>` inside a shell reruns one setup step
 - `nix build .#rustc-source --no-link --print-out-paths` prints Rust tool sources beside the toolchain's compiler and library sources
 - Name a checkout `git+file://$PWD` in flake references and `builtins.getFlake`, as a bare path copies ignored files into the Nix store
@@ -158,7 +158,7 @@ Nx plugins infer every target from project manifests, projects hold no `project.
 - `test` runs portable suites, `test-host` runs suites inside a host application, and `bench` runs benchmarks
 - `explore` runs generated tests uncached and prints a fresh seed. `--seed=<number>` on `test` or `test-host` replays it on runners taking seeds
 - `configure` writes CMake preset trees and compile databases, `restore` resolves .NET packages once per solution, and `resolve` digests Cargo's units
-- `typegen` writes declarations, and `codegen` generates SDKs, bindings, and Icon Composer documents
+- `codegen` generates declarations, SDKs, bindings, WebAssembly packages, and Icon Composer documents
 - `serve` and `preview` run local servers and DevTools workbenches
 - `upgrade` moves dependency pins and lockfiles forward
 - `clean` removes declared outputs, `-c cache` also tool caches of the project, and on root `rasm` the checkout's Nx graph data
@@ -206,7 +206,7 @@ Run `nx install <project>` to install a local build or start local services.
 
 Run `nx deploy <project>` to apply cloud infrastructure or update a Chrome Web Store listing. Use `nx dry-run <project>` to preview. See [Infrastructure](docs/Infrastructure.md) and [Chrome Extensions](docs/ChromeExtensions.md).
 
-Use the [Release workflow](docs/Workflows.md#02-release) for tagged distribution. Select projects and supply an exact version or derive versions from conventional commits. Mac apps and packages holding native Apple code release [from a Mac](docs/Workflows.md#021-apple).
+Tagged distribution takes two commands on any system, which the [Release workflow](docs/Workflows.md#02-release) runs for everything Linux packs. Mac apps, packages holding native Apple code and Unreal plugins release from [a machine with their toolchain](docs/Workflows.md#022-other_systems).
 
 - New `release` projects start at `0.1.0` in their manifest, which `nx release` reads until a tag exists. Below `1.0.0`, `feat` bumps the patch
 - First publishes to crates.io, NuGet, npm, PyPI, and dashboard-only stores run once by hand

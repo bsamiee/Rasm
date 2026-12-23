@@ -45,8 +45,3 @@ dev-mode-dirs              = ["../../../.config/python/rasm-foundry"]
 exclude                    = ["*", "!*.py", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/foundry" }
-
-# --- [RUFF] -----------------------------------------------------------------------------
-
-[tool.ruff]
-extend = "../../../pyproject.toml"

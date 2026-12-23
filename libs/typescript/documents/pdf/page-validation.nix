@@ -47,8 +47,9 @@ stdenv.mkDerivation (final: {
 
   installPhase = ''
     runHook preInstall
-    mkdir "$out"
-    cp -r --parents tsconfig.base.json "$crate"/{dist,package.json,src,tsconfig.json} "$out"
+    mkdir -p "$out/conformance/page-validation"
+    cp tsconfig.base.json "$out"
+    cp -r "$crate"/{dist,package.json,src,tsconfig.json} "$out/conformance/page-validation"
     runHook postInstall
   '';
 })

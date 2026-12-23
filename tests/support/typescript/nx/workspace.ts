@@ -24,6 +24,7 @@ import { buildProjectGraphUsingProjectFileMap } from 'nx/src/project-graph/build
 import { createProjectRootMappings } from 'nx/src/project-graph/utils/find-project-for-path';
 import { retrieveWorkspaceFiles } from 'nx/src/project-graph/utils/retrieve-workspace-files';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
+import { removeTasksFromTaskGraph } from 'nx/src/tasks-runner/utils';
 import { getMetadataFromPackageJson } from 'nx/src/utils/package-json';
 import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 import { type RunnerTestCase, test, TestRunner, vi } from 'vitest';
@@ -275,13 +276,20 @@ class Workspace {
                 : executor(options, context);
             return Symbol.asyncIterator in ran ? getLastValueFromAsyncIterableIterator(ran) : ran;
         });
-        return Promise.all(running).then(Array.lastNonEmpty);
+        return Promise.all(running).then((ended) => ended.find((each) => Predicate.hasProperty(each, 'success') && !each.success) ?? Array.lastNonEmpty(ended));
     }
     batch<R>(executor: (...args: Parameters<TaskGraphExecutor<object>>) => AsyncIterable<{ readonly task: string; readonly result: R }>, { graph, projects, target }: { readonly graph: ProjectGraph; readonly projects: Array.NonEmptyReadonlyArray<string>; readonly target: string }, overrides: object = {}) {
-        const context = this.context({ graph, project: Array.headNonEmpty(projects), target });
-        const tasks = createTaskGraph(graph, {}, [...projects], [target], undefined, {});
-        const options = Record.map(tasks.tasks, (each) => ({ ...readTargetOptions<object>(each.target, context), ...overrides }));
-        return globalThis.Array.fromAsync(executor(tasks, options, {}, context), ({ task, result }): readonly [string, R] => [task, result]).then(Record.fromEntries);
+        const context = Struct.omit(this.context({ graph, project: Array.headNonEmpty(projects), target }), ['projectName', 'targetName']);
+        const run = async (tasks: ReturnType<typeof createTaskGraph>): Promise<readonly (readonly [string, R])[]> => {
+            const options = Record.map(tasks.tasks, (each) => ({ ...readTargetOptions<object>(each.target, { ...context, projectName: each.target.project }), ...overrides }));
+            const results = await globalThis.Array.fromAsync(executor(tasks, options, {}, context), ({ task, result }): readonly [string, R] => [task, result]);
+            const left = removeTasksFromTaskGraph(
+                tasks,
+                results.map(([task]) => task),
+            );
+            return results.length === 0 || Record.isEmptyRecord(left.tasks) ? results : [...results, ...(await run(left))];
+        };
+        return run(createTaskGraph(graph, {}, [...projects], [target], undefined, {})).then(Record.fromEntries);
     }
 
     // --- [RELEASE]

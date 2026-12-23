@@ -18,10 +18,21 @@
     "nx": {
         "targets": {
             "test": {
+                "dependsOn": [
+                    "...",
+                    {
+                        "projects": [
+                            "MsbuildAnalyzer"
+                        ],
+                        "target": "build"
+                    }
+                ],
                 "inputs": [
                     "...",
                     "{workspaceRoot}/{Directory.Build.props,Directory.Build.targets,Directory.Packages.props,NuGet.config,global.json}",
-                    "{workspaceRoot}/libs/typescript/developer/nx/msbuild/{*.cs,MsbuildAnalyzer.csproj,packages.lock.json}",
+                    {
+                        "dependentTasksOutputFiles": "libs/typescript/developer/nx/msbuild/dist/**"
+                    },
                     {
                         "runtime": "dotnet --version"
                     },

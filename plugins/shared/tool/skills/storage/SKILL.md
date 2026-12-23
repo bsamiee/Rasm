@@ -61,7 +61,7 @@ findings:
 `scripts/usage.py` walks one local target without writing to it, and one Read of its whole report answers every local question:
 
 ```bash
-uv run --locked --script scripts/usage.py <target> [floor] > <scratchpad>/usage-<session>-<target>.txt
+uv run --no-config --locked --script scripts/usage.py <target> [floor] > <scratchpad>/usage-<session>-<target>.txt
 ```
 
 - Target `/System/Volumes/Data` stands for the whole Mac
@@ -81,7 +81,7 @@ uv run --locked --script scripts/usage.py <target> [floor] > <scratchpad>/usage-
 - `EACCES` paths take the `rerun` call printed on their line
 - `EPERM` paths sit under SIP or TCC, which lifts for the process `ps -o ppid=,comm=` shows at the top of the shell's parent chain
 - TCC reads Full Disk Access of that harness launcher, never of its app bundle
-- Run `uv sync --locked --script scripts/usage.py` after a uv cache clean, which deletes the script's environment
+- Run `uv sync --no-config --locked --script scripts/usage.py` after a uv cache clean, which deletes the script's environment
 
 ## [02]-[LITTER]
 

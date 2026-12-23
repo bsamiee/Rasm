@@ -21,7 +21,7 @@ Shared tools and package selection belong to the workspace root.
 - Keep shared versions in `pnpm-workspace.yaml` and project targets under `nx` in `package.json`
 - Root `devDependencies` hold shared tools, workspace Nx plugins, and `types` packages root config files load
 - Root `package.json` sets `"nx": { "includedScripts": [] }` so `prepare` never becomes an Nx target
-- Upstream artifact aggregates (`build`, `codegen`, `typegen`) omit `params: 'forward'` so heterogeneous tools never leak CLI flags
+- Upstream artifact aggregates (`build`, `codegen`) omit `params: 'forward'` so heterogeneous tools never leak CLI flags
 
 | [INDEX] | [SPECIFIER]       | [PUBLISHED_AS]        | [USE]                                                         |
 | :-----: | :---------------- | :-------------------- | :------------------------------------------------------------ |
@@ -86,7 +86,7 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 |  [05]   | Package program                | Extends the workspace base and selects runtime options, file boundaries and dependencies      |
 |  [06]   | Package solution               | Extends the workspace base and lists child programs in `references` with `files: []`          |
 |  [07]   | `@rasm/uxp/tsconfig.base.json` | Published options for the UXP runtime, extended after the workspace base                      |
-|  [08]   | Hook `tsconfig.base.json`      | Extends the workspace base and lists the declarations `@rasm/claude-harness:typegen` writes   |
+|  [08]   | Hook `tsconfig.base.json`      | Extends the workspace base and lists the declarations `@rasm/claude-harness:codegen` writes   |
 |  [09]   | Test `tsconfig.base.json`      | Extends the workspace base with `noEmit` and Node types for every suite and benchmark program |
 
 - Use `tsconfig.json` for a package with one program, or as the solution for packages with per-runtime `tsconfig.<runtime>.json` programs
@@ -114,9 +114,9 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 - Defaults stay omitted (`strict`, `moduleResolution`, `isolatedModules`, `esModuleInterop`, `moduleDetection`, `declarationMap`)
 - Keep `composite` enabled and resolve packages through their manifests. UXP apps inherit `@adobe-uxp-types/uxp/with-protocol` from the runtime base
 - ExtendScript programs use `lib: ["es5"]` over ES3 with `es5-shim` and `es5-sham`; Vite and swc targets derive from `UxpManifest.engine`
-- Worker configs import constructors from `@cloudflare/config/public`. Run `nx typegen <project>` to write `.cloudflare/types/index.d.ts`
+- Worker configs import constructors from `@cloudflare/config/public`. Run `nx codegen <project>` to write `.cloudflare/types/index.d.ts`
 - Claude Code hook programs extend the harness base by relative path, which Rolldown and Vitest resolve
-- Hook programs list the `.artifacts/claude-code/@rasm/claude-harness` declarations of `@rasm/claude-harness:typegen` in `files`
+- Hook programs list the `.artifacts/claude-code/@rasm/claude-harness` declarations of `@rasm/claude-harness:codegen` in `files`
 - Declare `@types/node` in `devDependencies` when a program requests Node globals or code generation runs `node` or `tsdown`
 - `nx sync` writes the references of `tsconfig.json` and each runtime config listed under `runtimeTsConfigFileNames` in `nx.json`
 - Generator programs set `composite: false` with `noEmit`, as no program can reference them (TS6310)

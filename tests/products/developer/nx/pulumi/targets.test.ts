@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { execPath } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -7,12 +7,12 @@ import pulumi from '@rasm/nx-pulumi';
 import { stack } from '@rasm/nx-pulumi/executors/stack/executor';
 import type { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Schema } from 'effect';
-import { expect, vi } from 'vitest';
+import { expect } from 'vitest';
 import { test } from '#/import-closure';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeRecord = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ operation: Schema.String, result: Schema.String, outputs: Schema.Unknown })));
+const decodeCheckpoint = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ checkpoint: Schema.Struct({ latest: Schema.Struct({ resources: Schema.Array(Schema.Struct({ outputs: Schema.Unknown })) }) }) })));
 
 const before = (workspace: Workspace, task: Parameters<Workspace['context']>[0]) =>
     workspace
@@ -38,26 +38,23 @@ const stacks = (root: string, manifest: { readonly name: string; readonly main: 
 test.for([
     { run: 'a program', project: 'infra', received: (root: string) => ({ scope: 'cloud', hosted: [join(root, 'packages/site/hosting.config.ts')] }) },
     { run: 'a package a program hosts', project: 'site', received: (root: string) => ({ scope: 'cloud', hosted: [], app: { config: join(root, 'packages/site/hosting.config.ts'), outputs: [join(root, 'packages/site/dist')] } }) },
-])('applies, previews, and destroys the stack the program returns for $run, recording each for the workflow job', async ({ project, received }, { workspace }) => {
+])('applies, previews, and destroys the stack the program returns for $run', async ({ project, received }, { workspace }) => {
     const backend = join(workspace.root, 'state');
+    const checkpoint = join(backend, '.pulumi/stacks/infra/dev.json');
     mkdirSync(backend);
-    vi.stubEnv('RUNNER_TEMP', workspace.root);
     const env = { PULUMI_BACKEND_URL: pathToFileURL(backend).href, PULUMI_CONFIG_PASSPHRASE: '' };
     const program = `import { Effect } from ${Formatter.formatJson(import.meta.resolve('effect'))};\nexport const program = (run) => Effect.succeed({ name: 'dev', env: ${Formatter.formatJson(env)}, resources: Effect.succeed({ run }) });\n`;
     const site = Formatter.formatJson({ name: 'site', nx: { targets: { build: { command: 'true', outputs: ['{projectRoot}/dist'] } } } });
     const graph = await workspace.write({ ...WORKSPACES, ...stacks('packages/infra', { ...INFRA, main: 'my stacks.mjs', ...HOSTING }, program), ...SITE, 'packages/site/package.json': site }).graph(pulumi);
 
     await workspace.execute(stack, { graph, project, target: 'deploy' });
+    const applied = readFileSync(checkpoint, 'utf-8');
     await workspace.execute(stack, { graph, project, target: 'dry-run' });
+    const previewed = readFileSync(checkpoint, 'utf-8');
     await workspace.execute(stack, { graph, project, target: 'deploy' }, { operation: 'destroy' });
 
-    const records = readFileSync(join(workspace.root, 'stacks/dev.ndjson'), 'utf-8')
-        .trim()
-        .split('\n')
-        .map((line) => decodeRecord(line));
-
-    expect(records.map(({ operation, result }) => [operation, result])).toStrictEqual(['up', 'preview', 'destroy'].map((operation) => [operation, 'succeeded']));
-    expect(records[0]?.outputs).toStrictEqual({ run: { value: received(workspace.root), secret: false } });
+    expect(decodeCheckpoint(applied).checkpoint.latest.resources.map(({ outputs }) => outputs)).toStrictEqual([{ run: received(workspace.root) }]);
+    expect([previewed, existsSync(checkpoint)]).toStrictEqual([applied, false]);
 });
 
 test.for([
@@ -81,6 +78,7 @@ test('builds nothing before a program importing a package whose types condition 
 test('runs the hosted package after the codegen of its program and its own build, a preview included', async ({ workspace }) => {
     const graph = await workspace
         .write({ ...WORKSPACES, ...SITE, ...stacks('packages/infra', { ...INFRA, ...HOSTING }, undefined, { provider: { source: 'terraform-provider', version: '1.0.0' } }), 'packages/site/package.json': Formatter.formatJson({ name: 'site', nx: { targets: { build: { command: 'true' } } } }) })
+        .install(import.meta.resolve('@rasm/nx-pulumi/package.json'))
         .graph(pulumi);
 
     expect(['install', 'deploy', 'dry-run'].map((target) => before(workspace, { graph, project: 'site', target }))).toStrictEqual([

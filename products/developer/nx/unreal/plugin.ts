@@ -181,7 +181,7 @@ const plugin = Plugin({
                                         ],
                                         options: { ...compiling, arguments: ['Development'] },
                                     }),
-                                    row('typegen', `Runs typegen of ${base} through UnrealBuildTool -Mode=GenerateClangDatabase`, {
+                                    row('configure', `Runs configure of ${base} through UnrealBuildTool -Mode=GenerateClangDatabase`, {
                                         ...compiled,
                                         outputs: Array.dedupe([
                                             NxWorkspace.fileset(root, 'compile_commands.json'),

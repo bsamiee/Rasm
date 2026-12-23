@@ -21,6 +21,7 @@
         "./executors/*/executor": "./executors/*/executor.ts",
         "./generators.json": "./generators.json",
         "./generators/*/generator": "./generators/*/generator.ts",
+        "./icons": "./icons.ts",
         "./version-actions": "./version-actions.ts",
         "./swift-package": "./swift-package.ts",
         "./xcode-project": "./xcode-project.ts",
@@ -28,7 +29,6 @@
     },
     "dependencies": {
         "@rasm/benchmark": "workspace:*",
-        "@rasm/color": "workspace:*",
         "@rasm/iconography": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",

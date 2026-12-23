@@ -1,7 +1,6 @@
 version = 1
 revision = 5
 requires-python = ">=3.15"
-requires-preview-features = ["lock-without-metadata"]
 
 [options]
 prerelease-mode = "allow"
@@ -16,14 +15,19 @@ requirements = [
     { name = "pillow" },
 ]
 
-[[manifest.dependency-metadata]]
-name = "honeybee-radiance-postprocess"
-requires-dist = ["cupy-cuda12x ; sys_platform != 'darwin'", "honeybee-radiance", "numpy"]
-
 [[package]]
 name = "imaging-stubs"
 version = "0.1.0"
 source = { directory = "../../../../../libs/python/stubs/imaging-stubs" }
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "hatchling" },
+    { name = "packaging" },
+    { name = "pybind11-stubgen" },
+]
 
 [[package]]
 name = "msgspec"

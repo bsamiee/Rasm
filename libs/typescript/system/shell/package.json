@@ -37,56 +37,10 @@
         "sh-syntax": "catalog:"
     },
     "devDependencies": {
-        "@effect/platform-node": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
         "effect": "catalog:peers"
-    },
-    "nx": {
-        "targets": {
-            "codegen": {
-                "executor": "@rasm/nx:codegen",
-                "options": {
-                    "package": "carapace-exports",
-                    "commands": [
-                        [
-                            "node",
-                            "codegen.ts"
-                        ]
-                    ]
-                },
-                "cache": true,
-                "inputs": [
-                    "...",
-                    "{projectRoot}/codegen.ts",
-                    "{projectRoot}/errors.ts",
-                    "{projectRoot}/programs/carapace.{nix,ts}",
-                    "{projectRoot}/programs/usage.ts",
-                    "{workspaceRoot}/flake.{nix,lock}",
-                    {
-                        "input": "production",
-                        "projects": [
-                            "@rasm/errors",
-                            "@rasm/process"
-                        ]
-                    },
-                    "platform",
-                    {
-                        "externalDependencies": [
-                            "@effect/platform-node",
-                            "effect"
-                        ]
-                    }
-                ],
-                "outputs": [
-                    "{projectRoot}/programs/catalog"
-                ],
-                "metadata": {
-                    "description": "Encodes the program exports of the carapace-exports flake package as JSON chunks in programs/catalog, with a manifest mapping each program to its chunk"
-                }
-            }
-        }
     }
 }
