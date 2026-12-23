@@ -115,7 +115,9 @@ def instrumented(
 
 
 def _addressed(signal: str, /) -> list[str]:
-    stated = os.environ.get
+    def stated(name: str) -> str:
+        return os.environ.get(name, "")
+
     if stated(f"OTEL_{signal}_EXPORTER") or not (stated(f"OTEL_EXPORTER_OTLP_{signal}_ENDPOINT") or stated("OTEL_EXPORTER_OTLP_ENDPOINT")):
         return []
     name = "otlp_proto_grpc" if (stated(f"OTEL_EXPORTER_OTLP_{signal}_PROTOCOL") or stated("OTEL_EXPORTER_OTLP_PROTOCOL")) == "grpc" else "otlp_proto_http"

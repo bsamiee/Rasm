@@ -130,7 +130,7 @@ Read the public paths in the suite's imports and generated API alongside the man
 |  [07]   | `unreachable_pub`               | `pub` items with no accessible path            | `[workspace.lints.rust]`                   |
 |  [08]   | `unnameable_types`              | Public types consumers cannot name             | `[workspace.lints.rust]`                   |
 |  [09]   | `dead_code_pub_in_binary`       | `pub` items of binary crates nothing reads     | `[workspace.lints.rust]`                   |
-|  [10]   | `exported_private_dependencies` | Signatures naming a non-`public` dependency    | `.cargo/config.toml` `public-dependency`   |
+|  [10]   | `exported_private_dependencies` | Signatures naming a non-`public` dependency    | Manifest `cargo-features`                  |
 |  [11]   | `non_kebab_case_packages`       | Package names off kebab case                   | `[workspace.lints.cargo]`                  |
 |  [12]   | `non_kebab_case_features`       | Feature names off kebab case                   | `[workspace.lints.cargo]`                  |
 |  [13]   | `non_kebab_case_bins`           | Binary names off kebab case                    | `[workspace.lints.cargo]` `pedantic` group |

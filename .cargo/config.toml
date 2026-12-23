@@ -10,14 +10,6 @@ warnings    = "deny"    # Any warn-level lint, replayed ones included, stops the
 
 # --- [TARGET] ---------------------------------------------------------------------------
 
-# Every matching target table adds its rustflags, and `build.rustflags` applies only where no target table sets any
-
-[target."cfg(true)"]
-rustflags = ["-Zunstable-options", "--jobs-frontend=0"] # Parallel frontend drawing Cargo jobserver tokens
-
-[target.'cfg(all(target_os = "linux", target_env = "gnu"))']
-rustflags = ["-Zdebuginfo-compression=zstd"] # Objects hold their DWARF, as sccache restores an rlib without its `.dwo` files
-
 [target.'cfg(target_env = "msvc")']
 linker = "rust-lld"
 
@@ -45,10 +37,7 @@ checksum-freshness         = true           # Cargo reads `build.fingerprint` on
 feature-unification        = true           # Cargo ignores `resolver.feature-unification` without it
 git                        = "shallow-deps"
 gitoxide                   = true
-hint-min-opt-level         = true           # Applies `[hints] min-opt-level` dependency hints
 profile-hint-mostly-unused = true           # Cargo applies a dependency's `[hints] mostly-unused` (rustix, windows) only under this gate
-public-dependency          = true           # Passes `public = true` rows to `exported_private_dependencies`, set here as `cargo metadata` callers (nextest, cargo-mutants) pass no `-Z`
-rustc-unicode              = true
 rustdoc-depinfo            = true
 rustdoc-mergeable-info     = true           # `cargo doc` runs rustdoc per crate in parallel and merges the shared search and source indexes
 section-timings            = true           # `--timings` adds rustc compilation sections per unit

@@ -1,14 +1,20 @@
 import { assert, it } from '@effect/vitest';
 import { logs } from '@opentelemetry/api';
 import { LoggerProvider } from '@opentelemetry/sdk-logs';
-import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
+import { BrowserTelemetry } from '@rasm/telemetry/sdk/browser';
 import { Array, Deferred, Effect, Exit, Fiber, Function, Layer, Logger, Queue, Scope } from 'effect';
 import { TestClock } from 'effect/testing';
+import { vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const configure = (shutdown: () => Promise<void> = () => Promise.resolve()) =>
-    NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [], metrics: false, sdk: { spanProcessors: [], logRecordProcessors: [{ onEmit: Function.constVoid, forceFlush: () => Promise.resolve(), shutdown }] }, shutdownTimeout: '3 seconds' });
+    Layer.effectContext(
+        Effect.suspend(() => {
+            vi.stubGlobal('document', Object.assign(new EventTarget(), { baseURI: 'https://shop.test/' }));
+            return BrowserTelemetry.install({ resource: { serviceName: 'shop' }, sinks: [], session: false, document: false, instrumentations: false, traces: false, metrics: false, logs: { processors: [{ onEmit: Function.constVoid, forceFlush: () => Promise.resolve(), shutdown }] }, shutdownTimeout: '3 seconds' });
+        }),
+    );
 const telemetry = Layer.suspend(configure);
 
 const registered = Effect.acquireRelease(
@@ -90,13 +96,13 @@ it.effect(
         );
         yield* Deferred.await(started);
         yield* TestClock.adjust('3 seconds');
-        assert.deepStrictEqual(yield* Fiber.join(stops), [['Warn', 'OpenTelemetry SDK shutdown timed out']]);
+        assert.deepStrictEqual(yield* Fiber.join(stops), [['Warn', 'browser logs telemetry shutdown timed out']]);
     }),
 );
 
 it.effect(
     'closes with a warning when a processor refuses to shut down',
     Effect.fnUntraced(function* () {
-        assert.deepStrictEqual(yield* stopping(() => Promise.reject(new Error('export closed'))), [['Warn', 'OpenTelemetry SDK shutdown failed']]);
+        assert.deepStrictEqual(yield* stopping(() => Promise.reject(new Error('export closed'))), [['Warn', 'browser logs telemetry shutdown failed']]);
     }),
 );
