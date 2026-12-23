@@ -28,7 +28,7 @@ const BenchGate = {
         const fs = yield* FileSystem.FileSystem;
         const sha = (yield* run(['git', 'merge-base', '--', 'HEAD', ref], { cwd: root })).stdout.trim();
         const held = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-base-' });
-        const tree = join(yield* fs.realPath(held), 'tree');
+        const tree = join(yield* fs.realPath(held), basename(root));
         yield* run(['git', 'clone', '--quiet', '--shared', '--no-tags', '--revision', sha, '--', root, tree], { cwd: root });
         yield* UndefinedOr.match(prepare, { onUndefined: () => Effect.void, onDefined: (step) => Effect.asVoid(step(tree)) });
         return { sha, tree };
