@@ -70,6 +70,36 @@
         @media (prefers-contrast: more), (forced-colors: active) { --scrim-blur: none; --ring: Highlight; --ink: CanvasText; --ink-muted: CanvasText; --scrim-ink: CanvasText; --scrim-ink-muted: CanvasText; --hairline: CanvasText; --scrim-tint: Canvas; --sweep-bg: Highlight; }
     }
 
+    .monolith {
+        display: flex;
+        flex-direction: column;
+        overflow: clip;
+
+        &[data-mode='popup'] {
+            --scrim-ink: var(--ink);
+            --scrim-ink-muted: var(--ink-muted);
+            --scrim-layers: none;
+            --scrim-pad: 0;
+            --shadow-key: transparent;
+
+            inline-size: 440px;
+            max-block-size: 600px;
+            background: var(--glass-opaque);
+
+            .strip-wrap { flex: 1; block-size: auto; overflow-block: auto; overscroll-behavior: contain; }
+
+            .cards { display: grid; gap: 4px; padding: 8px; }
+
+            :is(.card, .shot, .badge-audio, .scrim) { position: static; }
+
+            .card { display: flex; gap: 8px; align-items: center; inline-size: auto; block-size: auto; padding: 6px; border-radius: 12px; }
+
+            .shot { flex: none; inline-size: 60px; block-size: 38px; background: var(--tint); border-radius: 6px; }
+        }
+
+        @media (prefers-contrast: more), (forced-colors: active) { background: Canvas; }
+    }
+
     /* --- [STRIP] */
 
     .strip-wrap { position: relative; display: grid; flex: none; block-size: 164px; overflow: clip; }
@@ -246,38 +276,6 @@
     }
 
     @media (hover: hover) { :is(.kbd-chip, .action-item):hover { background: var(--accent-soft); } }
-
-    /* --- [LAYOUT] */
-
-    .monolith {
-        display: flex;
-        flex-direction: column;
-        overflow: clip;
-
-        &[data-mode='popup'] {
-            --scrim-ink: var(--ink);
-            --scrim-ink-muted: var(--ink-muted);
-            --scrim-layers: none;
-            --scrim-pad: 0;
-            --shadow-key: transparent;
-
-            inline-size: 440px;
-            max-block-size: 600px;
-            background: var(--glass-opaque);
-
-            .strip-wrap { flex: 1; block-size: auto; overflow-block: auto; overscroll-behavior: contain; }
-
-            .cards { display: grid; gap: 4px; padding: 8px; }
-
-            :is(.card, .shot, .badge-audio, .scrim) { position: static; }
-
-            .card { display: flex; gap: 8px; align-items: center; inline-size: auto; block-size: auto; padding: 6px; border-radius: 12px; }
-
-            .shot { flex: none; inline-size: 60px; block-size: 38px; background: var(--tint); border-radius: 6px; }
-        }
-
-        @media (prefers-contrast: more), (forced-colors: active) { background: Canvas; }
-    }
 }
 
 /* --- [MOTION] ----------------------------------------------------------------------- */
