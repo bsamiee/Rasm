@@ -23,7 +23,7 @@ const SCRIPT = /\.[cm]?ts$/v;
 
 const decodePackageManifest = Schema.decodeEffect(Schema.fromJsonString(WorkspaceDependencies));
 const decodePnpmWorkspace = Schema.decodeUnknownEffect(Schema.Struct({ pnpmfile: Schema.optionalKey(Schema.String) }));
-const decodeEmit = Schema.decodeUnknownOption(Schema.Struct({ outDir: Schema.String }));
+const decodePublished = Schema.decodeUnknownOption(Schema.Struct({ outDir: Schema.String, emitDeclarationOnly: Schema.optionalKey(Schema.Literal(false)) }));
 const decodeGenerators = Schema.decodeUnknownOption(Schema.Struct({ executor: Schema.Literal(`${NxWorkspace.library.name}:codegen`), options: Schema.Struct({ commands: Schema.String.pipe(Schema.Array, Schema.Array) }) }));
 const decodeTypescriptOptions = Schema.decodeUnknownEffect(Schema.UndefinedOr(Schema.Struct(Struct.Record(['compiler', 'oxlintConfig', 'stylelintConfig'], Schema.optionalKey(Schema.String)))));
 
@@ -116,7 +116,7 @@ const configuration = Effect.gen(function* () {
         ([workspace, nodes]) => {
             const targets = nodes.flatMap(({ data }) => Record.values(data.targets ?? {}).map((target) => ({ target, typed: data.metadata?.technologies?.includes('typescript') === true })));
             const consumed = targets.filter(({ target, typed }) => !typed || Option.isSome(decodeGenerators(target))).flatMap(({ target: { inputs = [] } }) => inputs.flatMap((input) => (Predicate.isString(input) || !('externalDependencies' in input) ? [] : input.externalDependencies)));
-            const emitted = targets.flatMap(({ target }) => Option.toArray(decodeEmit(target.options)).map(({ outDir }) => join(workspaceRoot, outDir)));
+            const emitted = targets.flatMap(({ target }) => Option.toArray(decodePublished(target.options)).map(({ outDir }) => join(workspaceRoot, outDir)));
             return Effect.all({
                 named: Effect.forEach(emitted, (folder) =>
                     Effect.map(
@@ -162,8 +162,13 @@ const configuration = Effect.gen(function* () {
 
         workspaces: Record.union(
             {
-                '.': { entry: vitestConfigs.filter((file) => !workspaces.has(dirname(file))), ignoreDependencies: ['@rasm/extendscript', 'dprint', 'dprint-plugin-malva', 'dprint-plugin-markup', 'oxfmt', ...Array.fromNullishOr(compiler), ...(nxConfig.conformance === undefined ? [] : ['@nx/conformance'])], project: [] },
+                '.': {
+                    entry: vitestConfigs.filter((file) => !workspaces.has(dirname(file))),
+                    ignoreDependencies: ['@adobe-uxp-types/uxp', '@rasm/extendscript', 'dprint', 'dprint-plugin-malva', 'dprint-plugin-markup', 'oxfmt', ...Array.fromNullishOr(compiler), ...(nxConfig.conformance === undefined ? [] : ['@nx/conformance'])],
+                    project: [],
+                },
                 'products/apps/adobe/atelier/server': { ignoreDependencies: ['es5-shim'] },
+                'tests/libs/typescript/adobe/platform/object-model': { entry: ['press/index.d.ts'] },
                 'tests/support/typescript/bench': { entry: ['browser-provider.ts', 'provider.config.ts'] },
             },
             Record.map(

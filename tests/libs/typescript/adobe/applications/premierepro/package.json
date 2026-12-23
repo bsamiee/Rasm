@@ -13,7 +13,6 @@
         "@rasm/premierepro": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/testing": "workspace:*",
-        "@rasm/uxp": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"

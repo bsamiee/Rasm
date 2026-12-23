@@ -32,7 +32,6 @@
         "@aws-sdk/client-s3": "catalog:",
         "@aws-sdk/lib-storage": "catalog:",
         "@azure/storage-blob": "catalog:",
-        "@cloudflare/workers-types": "catalog:",
         "@effect/platform-node": "catalog:",
         "@google-cloud/storage": "catalog:",
         "@types/node": "catalog:",

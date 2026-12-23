@@ -37,7 +37,6 @@
         "@rasm/iconography": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/vite": "workspace:*",
-        "@types/chrome": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vite": "catalog:"

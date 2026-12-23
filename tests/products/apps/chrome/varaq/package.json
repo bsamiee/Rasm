@@ -13,7 +13,6 @@
         "@rasm/color": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/varaq": "workspace:*",
-        "@types/chrome": "catalog:",
         "@types/node": "catalog:",
         "axe-core": "catalog:",
         "effect": "catalog:",

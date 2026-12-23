@@ -35,7 +35,6 @@
     "devDependencies": {
         "@nx/devkit": "catalog:",
         "@playwright/test": "catalog:",
-        "@types/chrome": "catalog:",
         "@types/node": "catalog:",
         "@types/opentype.js": "catalog:",
         "@vitest/browser-playwright": "catalog:",

@@ -5,6 +5,7 @@
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
+        "!dist/codegen",
         "hyphenation/tables/*.json"
     ],
     "type": "module",

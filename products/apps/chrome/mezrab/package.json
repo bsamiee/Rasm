@@ -19,7 +19,6 @@
     },
     "devDependencies": {
         "@types/chrome": "catalog:",
-        "@types/web": "catalog:",
         "vite": "catalog:"
     },
     "config": {
