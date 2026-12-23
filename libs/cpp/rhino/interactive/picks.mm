@@ -227,21 +227,28 @@ auto Pick_filters::release(rhino_handle handle) noexcept -> std::expected<void, 
 
 auto Pick_filters::close() noexcept -> void { open_->store(false, std::memory_order_release); }
 
+// --- [CLIPPING]
+
 auto set_clipping(CRhinoPickContext& context, const CRhinoViewport& viewport) -> void {
-    std::ranges::for_each(values::borrowed(context.m_bSetClippingPlanes ? &context : nullptr), [&viewport](CRhinoPickContext& unclipped) {
+    const auto clip = [&] {
         CRhinoSnapContext snap;
         snap.UpdateClippingPlanes(&viewport);
         const ON_ClippingRegion& source = snap.m_snap_region;
-        ON_ClippingRegion& aperture = unclipped.m_pick_region;
         const auto planes = std::span{source.m_clip_plane}.first(static_cast<std::size_t>(source.m_clip_plane_count));
-        const auto inverse = unclipped.m_bModelXformIsIdentity || planes.empty() ? std::nullopt : std::optional{unclipped.m_model_xform.Inverse()};
+        const auto inverse = context.m_bModelXformIsIdentity || planes.empty() ? std::nullopt : std::optional{context.m_model_xform.Inverse()};
+        ON_ClippingRegion aperture = context.m_pick_region;
         std::ranges::transform(planes, std::ranges::begin(aperture.m_clip_plane), [&](ON_PlaneEquation plane) {
             std::ranges::for_each(inverse, [&](const ON_Xform& model) { plane.Transform(model); });
             return plane;
         });
         aperture.m_clip_plane_count = source.m_clip_plane_count;
         aperture.SetClipPlaneTolerance(source.ClipPlaneTolerance());
-        unclipped.m_bSetClippingPlanes = false;
+        return aperture;
+    };
+    const auto clipped = context.m_bSetClippingPlanes ? std::optional{clip()} : std::nullopt;
+    std::ranges::for_each(clipped, [&context](const ON_ClippingRegion& region) {
+        context.m_pick_region = region;
+        context.m_bSetClippingPlanes = false;
     });
 }
 

@@ -3,7 +3,6 @@
 #include <stdckdint.h>
 
 #include <atomic>
-#include <bit>
 #include <bitset>
 #include <chrono>
 #include <cmath>
@@ -110,8 +109,6 @@ struct Gpu_commit::Report {
     }
 
 private:
-    friend class Compute_harness;
-
     auto delivered() const [[clang::lifetimebound]] -> std::optional<const std::expected<Commit_timing, Compute_error>&> {
         return published_.load(std::memory_order::acquire) ? std::optional<const std::expected<Commit_timing, Compute_error>&>{*outcome_} : std::nullopt;
     }
@@ -503,24 +500,11 @@ auto required_bindings(NSArray<id<MTLBinding>>* _Nonnull bindings,
 
 // --- [PIPELINES]
 
-auto Function_constant::operator<=>(const Function_constant& other) const noexcept -> std::strong_ordering {
-    const auto key = [](const Function_constant& constant) static noexcept {
-        constexpr Overloaded encode{
-            [](bool flag) static noexcept { return static_cast<std::uint32_t>(flag); }, []<typename Scalar>(Scalar number) static noexcept { return std::bit_cast<std::uint32_t>(number); }
-        };
-        const auto bits = constant.value.valueless_by_exception() ? 0U : constant.value.visit(encode);
-        return std::tuple{constant.index, constant.value.index(), bits};
-    };
-    return key(*this) <=> key(other);
-}
-
 namespace {
 
 auto specialized(MTL4LibraryFunctionDescriptor* _Nonnull base, std::span<const Function_constant> constants) -> MTL4FunctionDescriptor* _Nonnull {
     MTLFunctionConstantValues* const values = [MTLFunctionConstantValues new];
-    std::ranges::for_each(constants, [values](const Function_constant& constant) {
-        constant.value.visit([values, &constant]<typename Value>(const Value& value) { [values setConstantValue:&value type:scalar_type<Value>() atIndex:constant.index]; });
-    });
+    std::ranges::for_each(constants, [values](const Function_constant& constant) { [values setConstantValue:constant.value.bytes.data() type:constant.value.type atIndex:constant.index]; });
     MTL4SpecializedFunctionDescriptor* const function = [MTL4SpecializedFunctionDescriptor new];
     function.functionDescriptor = base;
     function.constantValues = values;
@@ -592,7 +576,8 @@ auto stitching_graph(const Stitched_graph& stitched) -> MTLFunctionStitchingGrap
             const auto next = call(stitched.next_step, @[ held.second ]);
             [nodes addObject:held.first];
             [nodes addObject:next];
-            return std::pair { call(step, @[ held.first, position, extent, next ]), static_cast<id<MTLFunctionStitchingNode>>(next) }
+            const auto output = call(step, @[ held.first, position, extent, next ]);
+            return std::pair{output, static_cast<id<MTLFunctionStitchingNode>>(next)};
         });
     return [[MTLFunctionStitchingGraph alloc] initWithFunctionName:ns_string(stitched.function_name) nodes:nodes outputNode:advanced.first attributes:@[]];
 }
@@ -1121,9 +1106,7 @@ auto Compute_harness::commit(std::span<const Compiled_command> cycle,
             .and_then([&](NSUInteger counters) {
                 const id<MTL4CommandBuffer> command_buffer = slot.command;
                 const auto encode_start = clock();
-                auto report = std::make_shared<Gpu_commit::Report>(
-                    Gpu_commit::Report::Resources{.residency = residency, .allocator = slot.allocator, .command = slot.command, .timeline = {.heap = slot.counters, .mode = mode}});
-                auto& resources = *report->resources_;
+                Gpu_commit::Report::Resources resources{.residency = residency, .allocator = slot.allocator, .command = slot.command, .timeline = {.heap = slot.counters, .mode = mode}};
                 [resources.allocator reset];
                 [command_buffer beginCommandBufferWithAllocator:resources.allocator];
                 const auto encoded = recording(
@@ -1144,6 +1127,7 @@ auto Compute_harness::commit(std::span<const Compiled_command> cycle,
                     },
                     [command_buffer] { [command_buffer endCommandBuffer]; });
                 return encoded.transform([&] {
+                    const auto report = std::make_shared<Gpu_commit::Report>(std::move(resources));
                     const auto device = held.device;
                     const std::uint64_t mark = held.submitted + 1U;
                     MTL4CommitOptions* const options = [MTL4CommitOptions new];

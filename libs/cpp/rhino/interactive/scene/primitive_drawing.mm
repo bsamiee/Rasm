@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <iterator>
@@ -195,6 +196,27 @@ auto draw_fill(CRhinoDisplayPipeline& pipeline, Primitive_cache& built, std::opt
     ramp && ramp->stops.Count() > 1 ? gradient(*ramp) : solid();
 }
 
+auto pattern_lines(const ON_HatchPattern& pattern, const ON_Hatch& hatch) -> std::optional<ON_SimpleArray<ON_Line>> {
+    ON_SimpleArray<ON_NurbsCurve*> boundaries;
+    ON_SimpleArray<ON_Line> lines;
+    ON_Brep* surface = nullptr;
+    const boost::scope::scope_exit release{[&boundaries, &surface] noexcept {
+        const std::unique_ptr<ON_Brep> plate{surface};
+        std::ranges::for_each(boundaries, [](ON_NurbsCurve* boundary) static { const std::unique_ptr<ON_NurbsCurve> owned{boundary}; });
+    }};
+    const bool displayed = CRhinoHatchPattern::CreateDisplay(&pattern, &hatch, boundaries, lines, surface);
+    return displayed && lines.Count() > 0 ? std::optional{std::move(lines)} : std::nullopt;
+}
+
+auto hatch_at(Primitive_cache& built [[clang::lifetimebound]], double pitch) -> const ON_Hatch& {
+    const auto rescaled = [&] -> const ON_Hatch& {
+        built.filled.Reset();
+        built.fill->SetPatternScale(pitch);
+        return *built.fill;
+    };
+    return ON_IsValidPositiveNumber(pitch) && !equal(pitch, built.fill->PatternScale()) ? rescaled() : *built.fill;
+}
+
 auto draw_hatch(CRhinoDisplayPipeline& pipeline, Primitive_cache& built, const Primitive& row, std::optional<const Primitive_cache::Gradient&> ramp, const Look& look, const View& view) -> void {
     const ON_Plane& plane = built.fill->Plane();
     const ON_Xform device = view.device * pipeline.ModelTransform();
@@ -208,32 +230,20 @@ auto draw_hatch(CRhinoDisplayPipeline& pipeline, Primitive_cache& built, const P
         const double scale = std::abs(normal * across);
         return ON_IsValidPositiveNumber(scale) ? std::optional{row.hatch_pitch * look.dpi / scale} : std::nullopt;
     };
-    const auto graded = [&](const Primitive_cache::Gradient& paint) {
-        ON_SimpleArray<ON_NurbsCurve*> boundaries;
-        ON_SimpleArray<ON_Line> lines;
-        ON_Brep* surface = nullptr;
-        const boost::scope::scope_exit release{[&boundaries, &surface] noexcept {
-            const std::unique_ptr<ON_Brep> plate{surface};
-            std::ranges::for_each(boundaries, [](ON_NurbsCurve* boundary) static { const std::unique_ptr<ON_NurbsCurve> owned{boundary}; });
-        }};
-        const bool displayed = CRhinoHatchPattern::CreateDisplay(built.hatch.get(), built.fill.get(), boundaries, lines, surface);
-        const auto hatching = displayed && lines.Count() > 0 ? std::optional{std::span{lines}} : std::nullopt;
-        std::ranges::for_each(hatching, [&](std::span<const ON_Line> drawn) { draw_gradient_lines(pipeline, drawn, width, paint, faded(paint.stops, look.opacity)); });
+    const auto graded = [&](const ON_Hatch& hatch, const Primitive_cache::Gradient& paint) {
+        std::ranges::for_each(
+            pattern_lines(*built.hatch, hatch), [&](const ON_SimpleArray<ON_Line>& lines) { draw_gradient_lines(pipeline, std::span{lines}, width, paint, faded(paint.stops, look.opacity)); });
     };
-    const auto plain = [&] {
+    const auto plain = [&](const ON_Hatch& hatch) {
         const auto ink = ramp.transform([&](const Primitive_cache::Gradient& paint) { return with_opacity(paint.stops[0].m_color, look.opacity); })
                              .or_else([&] { return painted(look.fill, look.opacity); })
                              .or_else([&] { return painted(look.stroke, look.opacity); });
-        std::ranges::for_each(ink, [&](const ON_Color& color) { pipeline.Engine()->DrawHatch(*built.fill, built.hatch.get(), width, color, ON_Color::UnsetColor, &built.filled); });
+        std::ranges::for_each(ink, [&](const ON_Color& color) { pipeline.Engine()->DrawHatch(hatch, built.hatch.get(), width, color, ON_Color::UnsetColor, &built.filled); });
     };
     const auto spacing = width > 0.0F ? projected(device, plane.origin).and_then(pitch_at) : std::nullopt;
     std::ranges::for_each(spacing, [&](double pitch) {
-        const auto rescaled = ON_IsValidPositiveNumber(pitch) && !equal(pitch, built.fill->PatternScale()) ? std::optional{pitch} : std::nullopt;
-        std::ranges::for_each(rescaled, [&](double scale) {
-            built.filled.Reset();
-            built.fill->SetPatternScale(scale);
-        });
-        draw_translucent(pipeline, [&] { ramp && ramp->stops.Count() > 1 ? graded(*ramp) : plain(); });
+        const ON_Hatch& hatch = hatch_at(built, pitch);
+        draw_translucent(pipeline, [&] { ramp && ramp->stops.Count() > 1 ? graded(hatch, *ramp) : plain(hatch); });
     });
 }
 
@@ -267,41 +277,38 @@ auto draw_curve(CRhinoDisplayPipeline& pipeline, const ON_Curve& curve, const In
         .pattern_world_lengths = false,
         .reserved = {}
     };
-    auto* const handle = cache ? &*cache : nullptr;
-    const auto paint = [&](CRhinoDisplayEngine& engine) {
-        const auto pen_of = [&](std::span<const float> lengths, float offset) {
-            rhino_pen request = stated;
-            request.pattern = lengths.empty() ? nullptr : lengths.data();
-            request.pattern_count = lengths.size();
-            request.pattern_offset = offset;
-            auto pen = viewport::make_pen(request);
-            return pen && *pen ? std::optional{std::move(*pen)} : std::nullopt;
-        };
-        const auto draw_pens = [&](auto&& pens, CRhinoCacheHandle* held) {
-            const bool shown = !std::ranges::empty(pens);
-            std::ranges::for_each(pens, [&](const auto& pen) { engine.DrawCurve(curve, *pen, held); });
-            return shown;
-        };
-        constexpr std::size_t pen_capacity = 8U;
-        const auto multiple = [&] {
-            const auto pairs = std::views::zip(pattern | std::views::stride(2), pattern | std::views::drop(1) | std::views::stride(2));
-            std::vector<float> starts(pairs.size());
-            std::transform_exclusive_scan(pairs.begin(), pairs.end(), starts.begin(), 0.0F, std::plus{}, [](const auto& pair) {
-                const auto [dash, gap] = pair;
-                return dash + gap;
-            });
-            const auto pens = std::views::zip_transform([&](float dash, float at) { return pen_of(std::array{dash, cycle - dash}, -at); }, pattern | std::views::stride(2), starts)
-                              | std::views::join
-                              | std::views::as_rvalue
-                              | std::ranges::to<std::vector>();
-            return draw_pens(pens, nullptr);
-        };
-        return dashed && pattern.size() > pen_capacity ? multiple() : draw_pens(pen_of(dashed ? std::span<const float>{pattern} : std::span<const float>{}, 0.0F), handle);
+    const auto pen_of = [&](std::span<const float> lengths, float offset) {
+        rhino_pen request = stated;
+        request.pattern = lengths.empty() ? nullptr : lengths.data();
+        request.pattern_count = lengths.size();
+        request.pattern_offset = offset;
+        auto pen = viewport::make_pen(request);
+        return pen && *pen ? std::optional{std::move(*pen)} : std::nullopt;
     };
+    const auto whole_pen = [&] { return pen_of(dashed ? std::span<const float>{pattern} : std::span<const float>{}, 0.0F) | std::views::as_rvalue | std::ranges::to<std::vector>(); };
+    const auto dash_pens = [&] {
+        const auto pairs = std::views::zip(pattern | std::views::stride(2), pattern | std::views::drop(1) | std::views::stride(2));
+        std::vector<float> starts(pairs.size());
+        std::transform_exclusive_scan(pairs.begin(), pairs.end(), starts.begin(), 0.0F, std::plus{}, [](const auto& pair) {
+            const auto [dash, gap] = pair;
+            return dash + gap;
+        });
+        return std::views::zip_transform([&](float dash, float at) { return pen_of(std::array{dash, cycle - dash}, -at); }, pattern | std::views::stride(2), starts)
+               | std::views::join
+               | std::views::as_rvalue
+               | std::ranges::to<std::vector>();
+    };
+    constexpr std::size_t pen_capacity = 8U;
+    const bool divided = dashed && pattern.size() > pen_capacity;
+    const auto styled_pens = [&] { return divided ? dash_pens() : whole_pen(); };
     const auto engine = values::borrowed(pipeline.Engine());
-    const bool styled = (dashed || ink.halo || tapered) && engine && paint(*engine);
-    const auto plain = styled ? std::nullopt : std::optional{ink.color};
-    std::ranges::for_each(plain, [&](const ON_Color& color) { pipeline.DrawCurve(curve, color, thickness, handle); });
+    const auto pens = engine && (dashed || ink.halo || tapered) ? styled_pens() : decltype(styled_pens()){};
+    auto* const handle = cache ? &*cache : nullptr;
+    const auto draw_styled = [&] {
+        std::ranges::for_each(engine, [&](CRhinoDisplayEngine& held) { std::ranges::for_each(pens, [&](const auto& pen) { held.DrawCurve(curve, *pen, divided ? nullptr : handle); }); });
+    };
+    const auto draw_plain = [&] { pipeline.DrawCurve(curve, ink.color, thickness, handle); };
+    pens.empty() ? draw_plain() : draw_styled();
 }
 
 auto draw_span(const Stroke& stroke, const ON_Interval& span, std::invocable<const ON_Curve&> auto draw) -> void {
@@ -314,8 +321,7 @@ auto draw_gradient(CRhinoDisplayPipeline& pipeline, Stroke& stroke, const Shaft_
     const float thickness = pixel_length(look, look.width) + ink.spread;
     const auto stops = faded(gradient.stops, look.opacity);
     const auto draw_lines = [&](std::span<const ON_Line> lines, const ON_3dPoint& from, const ON_3dPoint& to, CRhinoCacheHandle* cache) {
-        pipeline.DrawLines(
-            static_cast<int>(lines.size()), lines.data(), thickness, stops.Count(), stops.Array(), from, to, gradient.type, static_cast<float>(gradient.repeat), cache ? &*cache : nullptr);
+        pipeline.DrawLines(static_cast<int>(lines.size()), lines.data(), thickness, stops.Count(), stops.Array(), from, to, gradient.type, static_cast<float>(gradient.repeat), cache);
     };
     const auto draw_flat = [&] {
         draw_span(stroke, shaft.span, [&](const ON_Curve& curve) { pipeline.DrawCurve(curve, stops[0].m_color, thickness, nullptr); });
@@ -350,11 +356,11 @@ auto draw_outline(Scene& state, Stroke& stroke, const Shaft_span& shaft, const I
     const bool comparative = occlusion == Occlusion::hidden && magic_enum::enum_flags_test(look.row.get().flags, rhino_style_flags_xray);
     const bool additive = magic_enum::enum_flags_test(look.row.get().flags, rhino_style_flags_add);
     const bool styled = !look.dash.lengths.empty() || !look.dash.previous.empty() || magic_enum::enum_flags_test(look.row.get().flags, rhino_style_flags_taper);
-    const auto host = [&](Stroke& held) {
-        const bool cached = shaft.span == held.curve->Domain();
-        draw_span(held, shaft.span, [&](const ON_Curve& curve) { draw_curve(pipeline, curve, ink, look, cached ? values::borrowed(&held.cache) : std::nullopt); });
+    const auto host = [&](const ON_Interval& span) {
+        const bool cached = span == stroke.curve->Domain();
+        draw_span(stroke, span, [&](const ON_Curve& curve) { draw_curve(pipeline, curve, ink, look, cached ? values::borrowed(&stroke.cache) : std::nullopt); });
     };
-    const auto composited = [&] {
+    const auto unpainted = [&] -> std::optional<ON_Interval> {
         const bool haloed = ink.spread > 0.0F;
         const Trace trace{
             .lines = stroke.lines(shaft.span),
@@ -365,10 +371,10 @@ auto draw_outline(Scene& state, Stroke& stroke, const Shaft_span& shaft, const I
         };
         const bool rendered = !trace.lines.empty() && draw_stroke(state, trace, look, occlusion, view, pipeline);
         const auto graded = [&] { return !trace.lines.empty() && trace.gradient && !styled && draw_gradient(pipeline, stroke, shaft, ink, trace, look); };
-        const auto unrendered = rendered || comparative || graded() ? std::nullopt : std::optional<Stroke&>{stroke};
-        std::ranges::for_each(unrendered, host);
+        return rendered || comparative || graded() ? std::nullopt : std::optional{shaft.span};
     };
-    const auto uniform = [&] { host(stroke); };
+    const auto composited = [&] { std::ranges::for_each(unpainted(), host); };
+    const auto uniform = [&] { host(shaft.span); };
     const auto plain = [&] { ink.color.Alpha() > 0 ? draw_translucent(pipeline, uniform) : uniform(); };
     comparative || additive || styled || ink.gradient || ink.halo ? draw_translucent(pipeline, composited) : plain();
 }

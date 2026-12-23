@@ -61,6 +61,11 @@ struct Subjects {
     std::vector<Styled<std::uint32_t>> geometry;
 };
 
+struct Defined_subjects {
+    std::uint64_t key;
+    std::optional<Subjects> stated;
+};
+
 struct Exposure {
     std::reference_wrapper<const CRhinoViewport> source;
     std::reference_wrapper<const CRhinoDoc> document;
@@ -110,8 +115,7 @@ public:
 struct Capture {
     struct Renderer {
         viewport::Offscreen target{};
-        std::weak_ptr<const Rows> rows{};
-        std::optional<Subjects> subjects{};
+        std::optional<Defined_subjects> subjects{};
         std::map<std::uint32_t, Shot> shots{};
 
         auto raster(const Exposure& exposure, id<MTLDevice> device, Shot& shot) -> std::expected<void, values::Rhino_error>;
@@ -120,7 +124,7 @@ struct Capture {
     };
 
     std::unique_ptr<Renderer> renderer{};
-    std::weak_ptr<const Rows> rows{};
+    std::uint64_t defined{};
     double extent{};
     id<MTLBuffer> contour{};
     rhino_handle image{};
@@ -436,12 +440,12 @@ auto Capture::outline(const Reader& reader, const ON_Curve& curve, double diamet
         const auto vertices = curved                             ? packed(std::views::indices(quadratics.SpanCount()) | std::views::transform(span))
                               : converted && polyline.IsClosed() ? packed(polyline.m_pline | std::views::pairwise_transform(edge))
                                                                  : std::vector<std::uint32_t>{};
-        rows = reader.list().rows;
+        defined = reader.list().defined;
         extent = exact ? std::numeric_limits<double>::infinity() : resolution;
         contour = vertices.empty() ? nil : [device newBufferWithBytes:vertices.data() length:std::span{vertices}.size_bytes() options:MTLResourceStorageModeShared];
         return contour;
     };
-    return contour.device == device && extent >= diameter && rows.lock() == reader.list().rows ? contour : tessellate();
+    return contour.device == device && extent >= diameter && defined == reader.list().defined ? contour : tessellate();
 }
 
 auto Capture::picture(rhino_handle handle, const viewport::Bitmap& source, id<MTLDevice> device) -> id<MTLTexture> {
@@ -552,13 +556,9 @@ auto Capture::Renderer::raster(const Exposure& exposure, id<MTLDevice> device, S
 }
 
 auto Capture::Renderer::render(const Reader& reader, const rhino_inset& inset, const Candidate& candidate, CRhinoDisplayPipeline& parent, id<MTLDevice> device) -> std::optional<Inset_image> {
-    const auto authored = reader.list().rows;
-    std::ranges::for_each(values::borrowed(rows.lock() != authored ? authored.get() : nullptr), [&](const Rows& defined) {
-        subjects = subjects_of(defined, inset);
-        rows = authored;
-    });
+    const auto& authored = current(subjects, reader.list().defined, [&](std::uint64_t) { return subjects_of(reader.rows(), inset); }).stated;
     shots.erase(shots.lower_bound(reader.placement().copies), shots.end());
-    return subjects.and_then([&](const Subjects& stated) { return exposure_of(reader, inset, candidate, parent, stated); }).and_then([&](const Exposure& exposure) -> std::optional<Inset_image> {
+    return authored.and_then([&](const Subjects& stated) { return exposure_of(reader, inset, candidate, parent, stated); }).and_then([&](const Exposure& exposure) -> std::optional<Inset_image> {
         const Frame frame = *reader.evaluation().frame;
         const ON_SHA1_Hash content = content_of(exposure);
         const auto slot = shots.find(candidate.run);

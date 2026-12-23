@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -258,6 +257,8 @@ public:
         });
     }
 
+    auto idle_pointer() const -> std::optional<Pointer_position> { return stage_of(gesture) == Stage::idle && !entry && !navigated() ? pointer : std::nullopt; }
+
     auto part_of(Part part) const -> std::optional<Held_part> { return Held_part::at(list_of(part.list), part.part); }
 
     auto part_of(const Part_reference& part) const -> std::optional<Held_part> {
@@ -270,15 +271,15 @@ public:
     auto blur(scene::Clock::time_point now) -> void;
 
     auto has_secondary(const std::optional<Pointer_hit>& hit) const -> bool {
-        const auto part = hit ? part_of(hit->target) : std::nullopt;
-        return part && part->row().secondary.count != 0U;
+        return hit.and_then([this](const Pointer_hit& at) { return part_of(at.target); }).transform([](const Held_part& part) static { return part.row().secondary.count != 0U; }).value_or(false);
     }
 
     auto fields(Part part, unsigned int viewport = 0U) const -> std::vector<scene::Field>;
 
-    auto with_list(rhino_handle list, std::invocable<scene::List&> auto work) const -> void {
-        const auto member = [snapshot = attached](const scene::List_access& held) { return snapshot && std::ranges::contains(*snapshot, held.list, &Attached::list); };
-        std::ranges::for_each(scene::access_of(display, list) | std::views::filter(member), [&](const scene::List_access& held) { std::invoke(std::move(work), *held.list); });
+    auto access_to(rhino_handle list) const -> std::optional<scene::List_access> {
+        return scene::access_of(display, list).and_then([this](scene::List_access held) {
+            return attached && std::ranges::contains(*attached, held.list, &Attached::list) ? std::optional{std::move(held)} : std::nullopt;
+        });
     }
 
     const std::weak_ptr<scene::Scene> display;
@@ -297,7 +298,9 @@ public:
     unsigned int focus_viewport{};
 
 private:
-    auto focused_part() const -> std::optional<Held_part> { return focus ? part_of(*focus) : std::nullopt; }
+    auto focused_part() const -> std::optional<Held_part> {
+        return focus.and_then([this](const Part_reference& part) { return part_of(part); });
+    }
 };
 
 class Attachment final : public scene::Host {

@@ -518,8 +518,7 @@ public:
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) -> bool override {
         return values::contain(true, [&] {
-            const auto* const viewport = pipeline.GetRhinoVP();
-            const auto available = values::borrowed(viewport != nullptr && eligible(*viewport) ? viewport : nullptr);
+            auto available = values::borrowed(pipeline.GetRhinoVP()) | std::views::filter([this](const CRhinoViewport& port) { return eligible(port); });
             std::ranges::for_each(available, [&](const CRhinoViewport& port) {
                 const auto serial = port.RuntimeSerialNumber();
                 const bool active = press_ && press_->viewport == serial;
@@ -548,9 +547,9 @@ public:
     }
 
     auto on_draw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint&, scene::Clock::time_point) -> void override {
-        const auto* const viewport = pipeline.GetRhinoVP();
-        const bool active = press_ && press_->handle && viewport != nullptr && viewport->RuntimeSerialNumber() == press_->viewport;
-        std::ranges::for_each(values::borrowed(active ? &pipeline : nullptr), [this](CRhinoDisplayPipeline& shown) { feedback_.draw(shown); });
+        auto pressed =
+            values::borrowed(pipeline.GetRhinoVP()) | std::views::filter([this](const CRhinoViewport& port) { return press_ && press_->handle && port.RuntimeSerialNumber() == press_->viewport; });
+        std::ranges::for_each(pressed, [&](const CRhinoViewport&) { feedback_.draw(pipeline); });
     }
 
     auto prompt() const -> ON_wString override { return options_.prompt; }
@@ -562,7 +561,7 @@ public:
     }
 
     auto on_press(gestures::Defined_drag& getter, CRhinoViewport& viewport, const gestures::Pointer& pointer) -> void override {
-        std::ranges::for_each(values::borrowed(resume_ ? nullptr : &getter), [&](gestures::Defined_drag& fresh) {
+        const auto start = [&] {
             const auto hit = eligible(viewport) ? picked(gumball_, viewport, pointer) : std::nullopt;
             const bool snappy = steps_.style == rhino_gumball_drag_style_host ? CRhinoGumballAppearance::default_bSnappy : steps_.style == rhino_gumball_drag_style_snappy;
             auto pressed = hit.transform([&](const CRhinoGumballPickResult& pick) {
@@ -574,7 +573,7 @@ public:
                 return held;
             });
             const bool menu = pressed && pressed->pick.m_gumball_mode == gb_mode_menu;
-            const bool ready = pressed && pressed->handle && fresh.configure(settings_for(*pressed));
+            const bool ready = pressed && pressed->handle && getter.configure(settings_for(*pressed));
             accepted_.reset();
             press_ = menu || ready ? std::move(pressed) : std::nullopt;
             const auto announce = [&] {
@@ -582,15 +581,16 @@ public:
                 auto rest = result_of(held.baseline, Pose{.frame = held.baseline}, prior_, held, subjects_, drag_settings().m_bRelocateGumball, false);
                 rest.action = rhino_gumball_action_rest;
                 rest.edits = rhino_gumball_edit_flags_none;
-                return feedback_.update(rest);
+                return feedback_.update(rest).transform_error([&](values::Rhino_error error) {
+                    press_.reset();
+                    getter.ClearConstraints();
+                    return error;
+                });
             };
-            const bool accepted = ready && announce();
-            fresh.AcceptNumber(accepted);
-            std::ranges::for_each(values::borrowed(ready && !accepted ? &fresh : nullptr), [this](gestures::Defined_drag& refused) {
-                press_.reset();
-                refused.ClearConstraints();
-            });
-        });
+            return ready && announce();
+        };
+        const auto started = resume_ ? std::nullopt : std::optional{start()};
+        std::ranges::for_each(started, [&getter](bool numeric) { getter.AcceptNumber(numeric); });
     }
 
     auto on_move(CRhinoViewport& viewport, const gestures::Pointer& pointer) -> std::expected<std::optional<gestures::Movement>, values::Rhino_error> override {
@@ -624,14 +624,16 @@ public:
 
     auto option(bool down) -> void {
         const bool changed = !publishing_ && press_ && tapped(*press_, down);
-        std::ranges::for_each(values::borrowed(changed && accepted_ ? &*accepted_ : nullptr), [&](Accepted& held) {
+        const auto revise = [this](const Accepted& held) {
             auto result = held.result;
             result.edits = result.action == rhino_gumball_action_rest ? rhino_gumball_edit_flags_none : edits_of(*press_, result.action, held.modifiers, subjects_);
-            const auto updated = feedback_.update(result);
-            held.result = updated ? result : held.result;
-            std::ranges::for_each(
-                viewport::viewport_of(press_->viewport).and_then([](const CRhinoViewport& shown) { return values::borrowed(shown.ParentView()); }), [](CRhinoView& view) { view.Redraw(); });
-        });
+            return result;
+        };
+        const auto revised = changed ? accepted_.transform(revise) : std::nullopt;
+        const auto published = revised.and_then([this](const rhino_gumball_drag& result) { return feedback_.update(result) ? std::optional{result} : std::nullopt; });
+        std::ranges::for_each(published, [this](const rhino_gumball_drag& result) { accepted_->result = result; });
+        const auto stale = revised ? viewport::viewport_of(press_->viewport).and_then([](const CRhinoViewport& shown) { return values::borrowed(shown.ParentView()); }) : std::nullopt;
+        std::ranges::for_each(stale, [](CRhinoView& view) { view.Redraw(); });
     }
 
     auto finish(const gestures::Drag_result& answer, const CRhinoDoc& document, std::optional<ON_wString>& command) -> std::expected<std::optional<rhino_gumball_drag>, values::Rhino_error> {
@@ -789,14 +791,16 @@ private:
                    : item == gb_menu_drag_ratio || item == gb_menu_drag_ratio_popup || item == gb_menu_autoreset ? host()
                                                                                                                  : std::expected<void, values::Rhino_error>{};
         };
+        const auto scripted = [] static {
+            ON_wString label;
+            return CRhinoGumballPopUpMenu::GetCommandLineString(label) ? std::optional{std::move(label)} : std::nullopt;
+        };
         const auto admitted = [&] {
             const auto live = viewport::viewport_of(serial).and_then([&](CRhinoViewport& shown) { return values::borrowed(shown.ViewportId() == id ? &shown : nullptr); });
             return values::present(live, values::Rhino_error::declined).and_then(apply).transform([&] {
                 relocating_ = item == gb_menu_relocate;
                 menu_viewport_ = id;
-                ON_wString label;
-                const bool scripted = CRhinoGumballPopUpMenu::GetCommandLineString(label);
-                std::ranges::for_each(values::borrowed(scripted ? &label : nullptr), [&command](ON_wString& text) { command.emplace(std::move(text)); });
+                std::ranges::for_each(scripted(), [&command](ON_wString& text) { command.emplace(std::move(text)); });
             });
         };
         const auto choice = static_cast<std::uint32_t>(item);
@@ -870,8 +874,7 @@ public:
 
     auto DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void override {
         values::contain([&] {
-            const auto* const viewport = pipeline.GetRhinoVP();
-            const auto available = values::borrowed(viewport != nullptr && eligible(*viewport) ? viewport : nullptr);
+            auto available = values::borrowed(pipeline.GetRhinoVP()) | std::views::filter([this](const CRhinoViewport& port) { return eligible(port); });
             std::ranges::for_each(available, [&](const CRhinoViewport&) {
                 CRhinoGumballDragger::DynamicDraw(pipeline, point);
                 std::ranges::for_each(press_, [&](const Press&) {
@@ -889,13 +892,12 @@ public:
 
     auto option(bool down) -> void {
         const bool changed = !sampling_ && press_ && tapped(*press_, down);
-        std::ranges::for_each(values::borrowed(changed && accepted_ ? &*accepted_ : nullptr), [&](Native_sample& held) {
-            sampling_ = true;
-            const auto sampled = boost::scope::scope_exit{[this] noexcept { sampling_ = false; }};
-            const auto result = reading();
-            const bool updated = feedback_.update(result).has_value();
-            held.result = updated ? result : held.result;
-            press_->copy = press_->copy == updated;
+        const boost::scope::scope_exit sampled{[this, prior = std::exchange(sampling_, true)] noexcept { sampling_ = prior; }};
+        const auto revised = changed && accepted_ ? std::optional{reading()} : std::nullopt;
+        std::ranges::for_each(revised, [this](const rhino_gumball_drag& result) {
+            const auto commit = [&] { accepted_->result = result; };
+            const auto revert = [this] { press_->copy = !press_->copy; };
+            feedback_.update(result) ? commit() : revert();
         });
     }
 

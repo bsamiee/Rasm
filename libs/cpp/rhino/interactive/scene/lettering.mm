@@ -152,7 +152,7 @@ auto bitmap_box(const CRhinoDisplayPipeline& pipeline, const ON_BoundingBox& box
     return positioned && box.IsValid() ? clipped() : std::nullopt;
 }
 
-auto rasterize(CRhinoDisplayEngine& engine, const ON_4iRect& region, std::invocable<CGContextRef> auto draw) -> void {
+auto rasterized(const ON_4iRect& region, std::invocable<CGContextRef> auto draw) -> std::optional<std::vector<std::uint8_t>> {
     constexpr std::size_t channels = sizeof(std::uint32_t);
     constexpr std::size_t bits = std::numeric_limits<std::uint8_t>::digits;
     const auto width = static_cast<std::size_t>(region.Width());
@@ -164,7 +164,7 @@ auto rasterize(CRhinoDisplayEngine& engine, const ON_4iRect& region, std::invoca
     const std::unique_ptr<CGContext, std::constant_wrapper<CGContextRelease>> context{
         space ? CGBitmapContextCreate(pixels.data(), width, height, bits, width * channels, space.get(), format) : nullptr
     };
-    const auto submit = [&](CGContextRef page) {
+    const auto render = [&](CGContextRef page) {
         CGContextSetShouldSmoothFonts(page, false);
         std::invoke(draw, page);
         CGContextFlush(page);
@@ -174,9 +174,9 @@ auto rasterize(CRhinoDisplayEngine& engine, const ON_4iRect& region, std::invoca
             const auto straight = [alpha](unsigned int channel) { return static_cast<std::uint8_t>(std::min(255U, (channel * 255U + alpha / 2U) / alpha)); };
             std::ranges::transform(pixel | std::views::take(alpha > 0U && alpha < 255U ? channels - 1U : 0U), pixel.begin(), straight);
         });
-        engine.DrawBitmap(pixels.data(), region.Width(), region.Height(), CRhinoDisplayEngine::PixelFormat::RGBA8, region.left, region.top, region.Width(), region.Height());
+        return std::move(storage);
     };
-    std::ranges::for_each(context ? std::optional{context.get()} : std::nullopt, submit);
+    return context ? std::optional{render(context.get())} : std::nullopt;
 }
 
 }
@@ -243,8 +243,8 @@ auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
         const ON_Color accent = painted(look.stroke, look.opacity).value_or(ink);
         const auto at = [&](ON_2dPoint point) { return shifted(anchor.at, anchor.angle, ON_2dVector{point}); };
         const auto draw = [&](const ON_4iRect& region, CGContextRef context) {
-            auto placed = anchor.glyphs.begin();
-            const auto paint = [&](Placed_glyph glyph, const ON_Color& color, const std::invocable auto& text) {
+            const auto paint = [&](const Placed_glyph& glyph, const Line& line, const std::invocable auto& text) {
+                const ON_Color& color = line.accent ? accent : ink;
                 CGContextSaveGState(context);
                 CGContextSetRGBFillColor(context, color.FractionRed(), color.FractionGreen(), color.FractionBlue(), 1.0);
                 CGContextSetAlpha(context, 1.0 - color.FractionAlpha());
@@ -254,28 +254,27 @@ auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
                 std::invoke(text);
                 CGContextRestoreGState(context);
             };
-            std::ranges::for_each(run.lines, [&](const Line& line) {
-                const ON_Color& color = line.accent ? accent : ink;
-                const auto line_at = [&] { return anchor.glyphs.empty() ? Placed_glyph{.at = at(ON_2dPoint{line.origin}), .angle = anchor.angle} : *placed++; };
-                const auto whole = [&] {
-                    const Placed_glyph glyph = line_at();
-                    std::ranges::for_each(line.shape ? std::optional{line.shape.get()} : std::nullopt, [&](CTLineRef shape) {
-                        paint(glyph, color, [&] {
-                            CGContextSetTextPosition(context, 0.0, 0.0);
-                            CTLineDraw(shape, context);
-                        });
+            const auto straight = [&] {
+                std::ranges::for_each(run.lines | std::views::filter([](const Line& line) static { return line.shape != nullptr; }), [&](const Line& line) {
+                    paint({.at = at(ON_2dPoint{line.origin}), .angle = anchor.angle}, line, [&] {
+                        CGContextSetTextPosition(context, 0.0, 0.0);
+                        CTLineDraw(line.shape.get(), context);
                     });
-                };
-                const auto spread = [&] {
+                });
+            };
+            const auto along_rail = [&] {
+                auto placed = anchor.glyphs.begin();
+                std::ranges::for_each(run.lines, [&](const Line& line) {
                     std::ranges::for_each(line.glyphs, [&](const Glyph& glyph) {
-                        paint(*placed++, color, [&] {
+                        paint(*placed++, line, [&] {
                             CGContextSetTextPosition(context, -glyph.position.x, -glyph.position.y);
                             CTRunDraw(glyph.run, context, glyph.range);
                         });
                     });
-                };
-                line.glyphs.empty() || anchor.glyphs.empty() ? whole() : spread();
-            });
+                    placed += line.glyphs.empty() ? 1 : 0;
+                });
+            };
+            anchor.glyphs.empty() ? straight() : along_rail();
         };
         const auto plain_underline = [&](const Line& line) {
             const double below = line.box.m_min.y + look.dpi;
@@ -287,7 +286,11 @@ auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
             const ON_2fPoint to{line.to};
             pipeline.Draw2dLine(from.x, from.y, to.x, to.y, accent, pixel_length(look, 2.0), RhinoDashStyle::Solid, false);
         };
-        std::ranges::for_each(bitmap_box(pipeline, anchor.box), [&](const ON_4iRect& region) { rasterize(engine, region, [&](CGContextRef context) { draw(region, context); }); });
+        std::ranges::for_each(bitmap_box(pipeline, anchor.box), [&](const ON_4iRect& region) {
+            std::ranges::for_each(rasterized(region, std::bind_front(draw, std::cref(region))), [&](const std::vector<std::uint8_t>& pixels) {
+                engine.DrawBitmap(pixels.data(), region.Width(), region.Height(), CRhinoDisplayEngine::PixelFormat::RGBA8, region.left, region.top, region.Width(), region.Height());
+            });
+        });
         anchor.glyphs.empty() ? static_cast<void>(std::ranges::for_each(underlines, underline)) : static_cast<void>(std::ranges::for_each(anchor.underlines, underline));
     };
     std::ranges::for_each(painted(look.ink, look.opacity), [&](const ON_Color& ink) { std::ranges::for_each(values::borrowed(pipeline.Engine()), std::bind_front(written, std::cref(ink))); });

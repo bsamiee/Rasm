@@ -6,13 +6,13 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstdint>
 #include <expected>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <utility>
 
 #include "rhino/interactive/gestures/constraints.hpp"
@@ -143,10 +143,12 @@ auto owns_input(const std::shared_ptr<Authority>& authority) -> bool { return au
 auto owns_input(const Subject& subject) -> bool { return owns_input(subject.authority()); }
 
 auto attach(std::optional<boost::scope::scope_exit<Unbind_getter>>& binding, const std::shared_ptr<Authority>& authority, CRhinoGet& getter) -> void {
-    std::ranges::for_each(values::borrowed(binding ? nullptr : authority.get()), [&](Authority& held) {
+    const auto bind = [&] {
         binding.emplace(bind_getter(authority, getter));
-        held.announce();
-    });
+        return std::optional<Authority&>{*authority};
+    };
+    const auto bound = authority && !binding ? bind() : std::nullopt;
+    std::ranges::for_each(bound, &Authority::announce);
 }
 
 auto valid_movement(const std::optional<Movement>& moved) -> bool {
@@ -307,13 +309,15 @@ auto Defined_drag::OnMouseDown(CRhinoViewport& viewport, UINT, const ON_3dPoint&
 auto Defined_drag::OnMouseMove(CRhinoViewport& viewport, UINT flags, const ON_3dPoint& point, const ON_2iPoint* window) -> void {
     const auto move = [&] {
         event_viewport_ = viewport.RuntimeSerialNumber();
-        const auto next = sample(viewport, point, values::borrowed(window), scene::Clock::now());
-        const bool repeated = sampled_ && next && sampled_->viewport == next->viewport && sampled_->pointer.same_input(next->pointer);
-        std::ranges::for_each(values::borrowed(repeated ? nullptr : &next), [this](const std::expected<Sampled, values::Rhino_error>& taken) { sampled_ = taken; });
+        sampled_ = sample(viewport, point, values::borrowed(window), scene::Clock::now()).transform([this](const Sampled& next) {
+            const bool repeated = sampled_ && sampled_->viewport == next.viewport && sampled_->pointer.same_input(next.pointer);
+            return Sampled{.pointer = next.pointer, .viewport = next.viewport, .motion = repeated ? sampled_->motion : std::nullopt};
+        });
         CRhinoGetXform::OnMouseMove(viewport, flags, point, window);
-        std::ranges::for_each(owns_input(subject_) ? subject_.pane() : std::nullopt, &Pane::show);
+        return values::require(owns_input(subject_), values::Rhino_error::declined);
     };
-    values::contain([&] { return values::require(!resolving_ && owns_input(subject_), values::Rhino_error::declined).transform(move); });
+    values::contain(
+        [&] { return values::require(!resolving_ && owns_input(subject_), values::Rhino_error::declined).and_then(move).transform([this] { std::ranges::for_each(subject_.pane(), &Pane::show); }); });
 }
 
 auto Defined_drag::DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void {

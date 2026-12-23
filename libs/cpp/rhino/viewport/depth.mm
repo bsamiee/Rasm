@@ -161,7 +161,7 @@ namespace {
 
 auto full_region(ON_2iSize size) noexcept -> rhino_region { return {.x = 0, .y = 0, .width = size.cx, .height = size.cy}; }
 
-auto read_snapshot(CRhinoDisplayPipeline& pipeline, std::uint32_t document, rhino_uuid viewport, const rhino_depth_view& request, CRhinoDib* _Nullable color = nullptr)
+auto read_snapshot(CRhinoDisplayPipeline& pipeline, std::uint32_t document, rhino_uuid viewport, const rhino_depth_view& request, std::optional<CRhinoDib&> color = std::nullopt)
     -> std::expected<Depth_snapshot, values::Rhino_error> {
     const bool captured = request.width != 0 || request.height != 0;
     const Frame_pass active{pipeline};
@@ -182,7 +182,7 @@ auto read_snapshot(CRhinoDisplayPipeline& pipeline, std::uint32_t document, rhin
         return values::build_from(
             [&](Depth_area crop, const ON_Xform& pixel_to_world) {
                 return crop.samples(pipeline).and_then([&](ON_SimpleArray<float> depths) {
-                    return values::require((color == nullptr || pipeline.CopyBackBufferTo(*color)) && ready(), values::Rhino_error::declined).transform([&] {
+                    return values::require((!color || pipeline.CopyBackBufferTo(*color)) && ready(), values::Rhino_error::declined).transform([&] {
                         return Depth_snapshot{
                             .metadata =
                                 {.samples =
@@ -205,7 +205,7 @@ auto read_snapshot(CRhinoDisplayPipeline& pipeline, std::uint32_t document, rhin
     });
 }
 
-auto deliver(const Depth_snapshot& snapshot, const CRhinoDib* _Nullable color, const rhino_depth_view& request, auto&& receive) -> std::expected<void, values::Rhino_error> {
+auto deliver(const Depth_snapshot& snapshot, const CRhinoDib& color, const rhino_depth_view& request, auto&& receive) -> std::expected<void, values::Rhino_error> {
     auto data = snapshot.metadata;
     data.samples.bottom_up = snapshot.depths.Array();
     const auto publish = [&](const rhino_pixels* _Nullable picture) {
@@ -249,7 +249,7 @@ auto deliver(const Depth_snapshot& snapshot, const CRhinoDib* _Nullable color, c
             return request.crops_color ? cropped() : publish(&picture);
         });
     };
-    return request.color && color != nullptr ? values::read_dib_pixels(*color, transfer, rhino_pixel_format_bgra8) : publish(nullptr);
+    return request.color ? values::read_dib_pixels(color, transfer, rhino_pixel_format_bgra8) : publish(nullptr);
 }
 
 auto capture_snapshot(CRhinoDoc& doc, const CRhinoViewport& source, rhino_uuid viewport, const rhino_depth_view& request, const auto& receive) -> std::expected<void, values::Rhino_error> {
@@ -266,7 +266,7 @@ auto capture_snapshot(CRhinoDoc& doc, const CRhinoViewport& source, rhino_uuid v
                 return values::require(ON_UuidIsNil(attributes.RealtimeDisplayId()) && attributes.Id() != CRhinoDisplayAttrsMgr::RaytracedModeId(), values::Rhino_error::unsupported)
                     .and_then([&] { return target.draw(doc, source, camera, attributes, std::nullopt, {}, std::nullopt, take); })
                     .and_then([&](const CRhinoDib& picture) {
-                        return held ? deliver(*held, &picture, request, receive) : std::expected<void, values::Rhino_error>{std::unexpected{values::Rhino_error::missing}};
+                        return held ? deliver(*held, picture, request, receive) : std::expected<void, values::Rhino_error>{std::unexpected{values::Rhino_error::missing}};
                     });
             },
             buffer_projection(source.VP(), port).and_then([&](ON_Viewport camera) {
@@ -282,8 +282,8 @@ auto view_snapshot(std::uint32_t document, rhino_uuid viewport, const rhino_dept
             const auto live = [&] {
                 return frame_pipeline(shown).and_then([&](CRhinoDisplayPipeline& pipeline) {
                     CRhinoDib color;
-                    return read_snapshot(pipeline, document, viewport, request, request.color ? &color : nullptr).and_then([&](const Depth_snapshot& snapshot) {
-                        return deliver(snapshot, &color, request, receive);
+                    return read_snapshot(pipeline, document, viewport, request, request.color ? std::optional<CRhinoDib&>{color} : std::nullopt).and_then([&](const Depth_snapshot& snapshot) {
+                        return deliver(snapshot, color, request, receive);
                     });
                 });
             };

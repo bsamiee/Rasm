@@ -588,13 +588,13 @@ auto create_control(
 auto read_control(const ON_MorphControl& control, std::optional<ON_SimpleArray<ON_Geometry*>&> guides, std::optional<ON_SimpleArray<std::uint8_t>&> retained)
     -> std::expected<rhino_control_state, values::Rhino_error> {
     const auto kind = static_cast<rhino_control_kind>(control.m_varient);
-    ON_SimpleArray<ON_Geometry*> geometry;
-    std::array<std::unique_ptr<ON_Geometry>, 2> copies{};
-    const auto pair = [&]<typename Geometry>(const Geometry& origin, const Geometry& target, rhino_control_reference reference) {
-        return values::each(guides, [&](const ON_SimpleArray<ON_Geometry*>&) {
-            copies = {std::make_unique<Geometry>(origin), std::make_unique<Geometry>(target)};
-            return values::assign_range(geometry, copies, &std::unique_ptr<ON_Geometry>::get);
-        }).transform([&] { return reference; });
+    std::vector<std::unique_ptr<ON_Geometry>> copies;
+    const auto pair = [&]<typename Geometry>(const Geometry& origin, const Geometry& target, rhino_control_reference reference) -> std::expected<rhino_control_reference, values::Rhino_error> {
+        std::ranges::for_each(guides, [&](const ON_SimpleArray<ON_Geometry*>&) {
+            copies.emplace_back(std::make_unique<Geometry>(origin));
+            copies.emplace_back(std::make_unique<Geometry>(target));
+        });
+        return reference;
     };
     return visit_control(control,
         kind,
@@ -610,21 +610,25 @@ auto read_control(const ON_MorphControl& control, std::optional<ON_SimpleArray<O
             }
         })
         .and_then([&](rhino_control_reference reference) {
-            return values::each(retained, [&](ON_SimpleArray<std::uint8_t>& out) {
-                return write_localizers(control.m_localizers).transform([&out](ON_SimpleArray<std::uint8_t> bytes) { out = std::move(bytes); });
-            }).transform([&] {
-                std::ranges::for_each(guides, [&](ON_SimpleArray<ON_Geometry*>& out) {
-                    out = std::move(geometry);
-                    std::ranges::for_each(copies, &std::unique_ptr<ON_Geometry>::release);
+            return values::decode_optional(guides, [&](const ON_SimpleArray<ON_Geometry*>&) {
+                return values::simple_array_of(copies, &std::unique_ptr<ON_Geometry>::get);
+            }).and_then([&](std::optional<ON_SimpleArray<ON_Geometry*>> geometry) {
+                return values::each(retained, [&](ON_SimpleArray<std::uint8_t>& out) {
+                    return write_localizers(control.m_localizers).transform([&out](ON_SimpleArray<std::uint8_t> bytes) { out = std::move(bytes); });
+                }).transform([&] {
+                    std::ranges::for_each(geometry, [&](ON_SimpleArray<ON_Geometry*>& staged) {
+                        *guides = std::move(staged);
+                        std::ranges::for_each(copies, &std::unique_ptr<ON_Geometry>::release);
+                    });
+                    return rhino_control_state{
+                        .kind = kind,
+                        .archive_version = ON_BinaryArchive::CurrentArchiveVersion(),
+                        .archive_opennurbs = ON::Version(),
+                        .reserved = 0U,
+                        .settings = {.tolerance = control.m_sporh_tolerance, .preserve_structure = control.m_sporh_bPreserveStructure, .quick_preview = control.m_sporh_bQuickPreview, .reserved = {}},
+                        .reference = reference
+                    };
                 });
-                return rhino_control_state{
-                    .kind = kind,
-                    .archive_version = ON_BinaryArchive::CurrentArchiveVersion(),
-                    .archive_opennurbs = ON::Version(),
-                    .reserved = 0U,
-                    .settings = {.tolerance = control.m_sporh_tolerance, .preserve_structure = control.m_sporh_bPreserveStructure, .quick_preview = control.m_sporh_bQuickPreview, .reserved = {}},
-                    .reference = reference
-                };
             });
         });
 }

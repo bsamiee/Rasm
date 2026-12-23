@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <optional>
 #include <span>
@@ -119,10 +120,13 @@ auto Shaders::program(Vertex vertex, id<MTLFunction> fragment, const Render_pass
         color.destinationRGBBlendFactor = destination;
         color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
         NSError* error = nil;
-        const id<MTLRenderPipelineState> state = [device newRenderPipelineStateWithDescriptor:description error:&error];
-        const auto failure = state == nil && found == pipelines.end() ? std::optional{error} : std::nullopt;
-        std::ranges::for_each(
-            failure, [&](NSError* cause) { os_log_error(OS_LOG_DEFAULT, "viewport Metal pipeline %{public}@, channel %u: %{public}@", fragment.name, pass.metadata.get().channel, cause); });
+        const id<MTLRenderPipelineState> compiled = [device newRenderPipelineStateWithDescriptor:description error:&error];
+        const auto outcome = compiled != nil ? std::expected<id<MTLRenderPipelineState>, NSError*>{compiled} : std::unexpected{error};
+        const auto report = [&](NSError* cause) {
+            os_log_error(OS_LOG_DEFAULT, "viewport Metal pipeline %{public}@, channel %u: %{public}@", fragment.name, pass.metadata.get().channel, cause);
+            return cause;
+        };
+        const id<MTLRenderPipelineState> state = (found == pipelines.end() ? outcome.transform_error(report) : outcome).value_or(nil);
         Pipeline next{.fragment = fragment, .destination = destination, .state = state, .format = format, .attempted = serial, .vertex = vertex};
         const auto stored = found == pipelines.end() ? pipelines.emplace_back(std::move(next)).state : (*found = std::move(next)).state;
         std::erase_if(pipelines, [](const Pipeline& held) static { return held.fragment == nil; });
@@ -191,9 +195,12 @@ auto library_of(id<MTLDevice> device) -> id<MTLLibrary> {
     const dispatch_data_t data = dispatch_data_create(archive.data(), archive.size(), nullptr, ^{});
     NSError* error = nil;
     const id<MTLLibrary> library = data != nil ? [device newLibraryWithData:data error:&error] : nil;
-    const auto failure = library == nil ? std::optional{error} : std::nullopt;
-    std::ranges::for_each(failure, [](NSError* cause) static { os_log_error(OS_LOG_DEFAULT, "viewport Metal library: %{public}@", cause); });
-    return library;
+    const auto outcome = library != nil ? std::expected<id<MTLLibrary>, NSError*>{library} : std::unexpected{error};
+    const auto report = [](NSError* cause) static {
+        os_log_error(OS_LOG_DEFAULT, "viewport Metal library: %{public}@", cause);
+        return cause;
+    };
+    return outcome.transform_error(report).value_or(nil);
 }
 
 }
@@ -209,7 +216,7 @@ auto draw_in_pass(Scene& state, CRhinoDisplayPipeline& pipeline, const std::func
         const auto& target = *static_cast<const Drawing*>(context);
         return values::contain(rhino_status_failed, [&] {
             auto& shaders = target.state.get().shaders;
-            const __unsafe_unretained id<MTLRenderCommandEncoder> encoder = (__bridge id<MTLRenderCommandEncoder>)frame->render_encoder;
+            const __unsafe_unretained auto encoder = (__bridge id<MTLRenderCommandEncoder>)frame->render_encoder;
             const auto device = encoder.device;
             const auto submit = [&] {
                 const Render_pass borrowed{shaders && shaders->device == device ? shaders : (shaders = std::make_shared<Shaders>(device, library_of(device))), *frame, *pass};
@@ -223,14 +230,21 @@ auto draw_in_pass(Scene& state, CRhinoDisplayPipeline& pipeline, const std::func
 
 // --- [ENCODING]
 
-auto bind_rows(id<MTLRenderCommandEncoder> encoder, std::span<const std::byte> bytes, NSUInteger index) -> std::optional<id<MTLRenderCommandEncoder>> {
+namespace {
+
+auto spilled(id<MTLRenderCommandEncoder> encoder, std::span<const std::byte> bytes) -> std::optional<id<MTLBuffer>> {
     const bool inlined = bytes.size() <= inline_buffer_limit;
     const id<MTLBuffer> buffer = inlined ? nil : [encoder.device newBufferWithBytes:bytes.data() length:bytes.size() options:MTLResourceStorageModeShared];
-    const auto bind = [&] {
-        inlined && !bytes.empty() ? [encoder setFragmentBytes:bytes.data() length:bytes.size() atIndex:index] : [encoder setFragmentBuffer:buffer offset:0U atIndex:index];
+    return inlined || buffer != nil ? std::optional{buffer} : std::nullopt;
+}
+
+}
+
+auto bind_rows(id<MTLRenderCommandEncoder> encoder, std::span<const std::byte> bytes, NSUInteger index) -> std::optional<id<MTLRenderCommandEncoder>> {
+    return spilled(encoder, bytes).transform([&](id<MTLBuffer> buffer) {
+        buffer == nil && !bytes.empty() ? [encoder setFragmentBytes:bytes.data() length:bytes.size() atIndex:index] : [encoder setFragmentBuffer:buffer offset:0U atIndex:index];
         return encoder;
-    };
-    return inlined || buffer != nil ? std::optional{bind()} : std::nullopt;
+    });
 }
 
 auto draw_surface(id<MTLRenderCommandEncoder> encoder, const std::array<Surface_vertex, 4>& corners) -> void {
@@ -240,14 +254,12 @@ auto draw_surface(id<MTLRenderCommandEncoder> encoder, const std::array<Surface_
 
 auto draw_surface(id<MTLRenderCommandEncoder> encoder, std::span<const Surface_vertex> triangles) -> bool {
     const auto bytes = std::as_bytes(triangles);
-    const bool inlined = bytes.size() <= inline_buffer_limit;
-    const id<MTLBuffer> buffer = inlined ? nil : [encoder.device newBufferWithBytes:bytes.data() length:bytes.size() options:MTLResourceStorageModeShared];
-    const auto draw = [&] {
-        inlined ? [encoder setVertexBytes:bytes.data() length:bytes.size() atIndex:0U] : [encoder setVertexBuffer:buffer offset:0U atIndex:0U];
+    const auto draw = [&](id<MTLBuffer> buffer) {
+        buffer == nil ? [encoder setVertexBytes:bytes.data() length:bytes.size() atIndex:0U] : [encoder setVertexBuffer:buffer offset:0U atIndex:0U];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0U vertexCount:triangles.size()];
         return true;
     };
-    return triangles.empty() || ((inlined || buffer != nil) && draw());
+    return triangles.empty() || spilled(encoder, bytes).transform(draw).value_or(false);
 }
 
 // --- [SHADER_VALUES]

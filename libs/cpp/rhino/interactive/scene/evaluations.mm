@@ -48,6 +48,17 @@ constexpr auto channel_stages = values::Correspondence{
 
 }
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+namespace {
+
+struct Decisions {
+    decltype(Evaluation::chosen) chosen{};
+    decltype(Evaluation::taken) taken{};
+};
+
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [EVALUATIONS]
@@ -133,6 +144,28 @@ auto resolve(const List& list, Evaluation& evaluation, const View& view, const R
     return evaluation;
 }
 
+auto decisions_for(List& list, const Evaluation& evaluation, const View& view, bool different_view) -> std::optional<Decisions> {
+    const auto shown = !evaluation.complete && !evaluation.measuring && evaluation.read_level == 0U ? list.evaluation(view.serial) : std::nullopt;
+    const bool shared = shown && &*shown != &evaluation && shown->view.id == view.id && shown->view.document == view.document;
+    return shared ? std::optional{Decisions{.chosen = shown->choices(), .taken = shown->taken}} : different_view ? std::optional{Decisions{}} : std::nullopt;
+}
+
+auto interaction_in(const Interaction& shared, unsigned int viewport) -> Interaction {
+    const auto elsewhere = [viewport](unsigned int stated) { return stated != 0U && stated != viewport; };
+    const bool hovers_elsewhere = elsewhere(shared.hover_viewport);
+    const bool focuses_elsewhere = elsewhere(shared.focus_viewport);
+    return {
+        .pointer = shared.pointer,
+        .station = hovers_elsewhere ? std::nullopt : shared.station,
+        .modifiers = shared.modifiers,
+        .hovered = hovers_elsewhere ? std::nullopt : shared.hovered,
+        .hover_viewport = hovers_elsewhere ? 0U : shared.hover_viewport,
+        .focused = focuses_elsewhere ? std::nullopt : shared.focused,
+        .focus_viewport = focuses_elsewhere ? 0U : shared.focus_viewport,
+        .pressed = shared.pressed
+    };
+}
+
 auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_point now, bool advances) -> Evaluation& {
     const auto failed = boost::scope::make_scope_fail([&evaluation] noexcept {
         evaluation.refreshed.reset();
@@ -158,43 +191,14 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
     const auto prior = std::exchange(evaluation.refreshed, key);
     const bool redefined = !prior || prior->lettering.defined != list.defined || different_view;
     const bool revaluing = redefined || *prior != key;
-    std::ranges::for_each(values::borrowed(revaluing || viewed ? &evaluation : nullptr), [&](Evaluation& stale) {
-        stale.prepared.reset();
-        std::ranges::for_each(values::borrowed(different_view ? &stale : nullptr), [](Evaluation& moved) static {
-            moved.chosen.clear();
-            moved.taken.clear();
-            moved.candidates.clear();
-        });
-        const auto shown = !stale.complete && !stale.measuring && stale.read_level == 0U ? list.evaluation(view.serial) : std::nullopt;
-        const auto peer =
-            shown.and_then([&](Evaluation& held) { return &held != &stale && held.view.id == view.id && held.view.document == view.document ? std::optional<const Evaluation&>{held} : std::nullopt; });
-        std::ranges::for_each(peer, [&stale](const Evaluation& held) {
-            stale.chosen = held.choices();
-            stale.taken = held.taken;
-            stale.candidates.clear();
-        });
-    });
-    Interaction interaction = evaluation.complete ? Interaction{} : list.interaction;
-    const auto elsewhere = [&](unsigned int Interaction::* viewport) {
-        const unsigned int serial = std::invoke(viewport, interaction);
-        return values::borrowed(serial != 0U && serial != view.serial ? &interaction : nullptr);
-    };
-    std::ranges::for_each(elsewhere(&Interaction::focus_viewport), [](Interaction& held) static {
-        held.focused.reset();
-        held.focus_viewport = 0U;
-    });
-    std::ranges::for_each(elsewhere(&Interaction::hover_viewport), [](Interaction& held) static {
-        held.hovered.reset();
-        held.hover_viewport = 0U;
-        held.station.reset();
-    });
+    const Interaction interaction = evaluation.complete ? Interaction{} : interaction_in(list.interaction, view.serial);
     const auto resolved = [&](const Refresh_rows& due) -> Evaluation& {
-        const auto freezing = values::borrowed(view.viewport ? &evaluation : nullptr);
-        std::ranges::for_each(freezing, [&](Evaluation& working) {
+        const auto frozen = [&] {
             List_snapshot snapshot = list.snapshot();
             snapshot.interaction = interaction;
-            working.prepared = std::make_shared<const List_snapshot>(std::move(snapshot));
-        });
+            return std::make_shared<const List_snapshot>(std::move(snapshot));
+        };
+        evaluation.prepared = view.viewport ? frozen() : nullptr;
         evaluation.revision += 1U;
         std::ranges::for_each(due.frames, [&](std::uint32_t part) {
             Part_frame& frame = evaluation.placements[part].frame;
@@ -232,7 +236,16 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
         std::erase_if(evaluation.taken, [&](const auto& place) { return !rows.places.contains(place); });
         return revalued(rows.defined);
     };
-    return redefined ? defined() : revaluing ? revalued(rows.valued) : viewed ? resolved(rows.viewed) : evaluation;
+    const auto renewed = [&] -> Evaluation& {
+        evaluation.prepared.reset();
+        std::ranges::for_each(decisions_for(list, evaluation, view, different_view), [&evaluation](Decisions& held) {
+            evaluation.chosen = std::move(held.chosen);
+            evaluation.taken = std::move(held.taken);
+            evaluation.candidates.clear();
+        });
+        return redefined ? defined() : revaluing ? revalued(rows.valued) : resolved(rows.viewed);
+    };
+    return revaluing || viewed ? renewed() : evaluation;
 }
 
 auto evaluations_of(List& list, bool measuring) -> std::list<Evaluation>& { return list.read_depth() > 1U ? list.nested_evaluations : measuring ? list.measurements : list.evaluations; }
@@ -289,7 +302,8 @@ auto in_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_poi
             auto batches = std::exchange(prior->apertures, {});
             const bool same_view = prior->frame && prior->frame->pipeline == frame.pipeline && prior->view.matches(view) && prior->prepared && prior->prepared->defined == list.defined;
             const bool same_buffer = same_view && prior->frame->serial == frame.serial;
-            std::erase_if(batches, [&](const Aperture_batch& batch) { return !(same_buffer || (same_view && retained && batch.stage != rhino_pipeline_stage_flags_overlays)); });
+            const bool carries = same_view && retained;
+            std::erase_if(batches, [=](const Aperture_batch& batch) { return !same_buffer && (!carries || batch.stage == rhino_pipeline_stage_flags_overlays); });
             return batches;
         };
         const auto advanced = [&] -> Evaluation& {
@@ -485,8 +499,8 @@ auto set_apertures(Scene& state,
     CRhinoDisplayPipeline& pipeline,
     rhino_pipeline_stage_flags stage,
     std::span<const rhino_display_aperture> apertures,
-    std::span<const rhino_display_aperture_vertex> vertices) -> std::expected<void, values::Rhino_error> {
-    const auto now = Clock::now();
+    std::span<const rhino_display_aperture_vertex> vertices,
+    Clock::time_point now) -> std::expected<void, values::Rhino_error> {
     const auto channel = values::borrowed(pipeline.ChannelAttrs()).transform(&CChannelAttributes::m_nActiveChannel).value_or(0U);
     const bool live = !output_pass(pipeline) && !pipeline.InQuickDrawSurface() && !pipeline.IsCloned();
     return values::require(live && channel_stages.decode(channel) == stage, values::Rhino_error::declined).and_then([&] { return state.lists.find(handle); }).and_then([&](std::shared_ptr<List> list) {

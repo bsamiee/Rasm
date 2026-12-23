@@ -486,21 +486,21 @@ struct Evaluation {
     bool fading{};
     bool measuring{};
 
-    auto choices() const -> decltype(chosen) {
-        const auto latest = [&] {
+    auto accepted_choices() const -> std::optional<decltype(chosen)> {
+        const auto accepted = [&] {
             decltype(chosen) options;
             std::ranges::for_each(candidates | std::views::filter([](const Candidate& candidate) static { return candidate.verdict == Verdict::accepted; }),
                 [&](const Candidate& candidate) { std::ranges::for_each(candidate.chosen, [&](std::uint32_t option) { options.insert_or_assign(candidate_key_of(candidate), option); }); });
             return options;
         };
-        return candidates.empty() ? chosen : latest();
+        return candidates.empty() ? std::nullopt : std::optional{accepted()};
     }
 
+    auto choices() const -> decltype(chosen) { return accepted_choices().value_or(chosen); }
+
     auto remember() -> void {
-        std::ranges::for_each(values::borrowed(candidates.empty() ? nullptr : this), [](Evaluation& held) static {
-            held.chosen = held.choices();
-            held.candidates.clear();
-        });
+        std::ranges::for_each(accepted_choices(), [this](decltype(chosen)& options) { chosen = std::move(options); });
+        candidates.clear();
     }
 };
 

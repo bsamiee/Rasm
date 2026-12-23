@@ -34,6 +34,11 @@ struct Calibration {
     double baseline;
 };
 
+struct Caption {
+    Run run;
+    Anchor anchor;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto calibration_of(const Lens& lens, const Look& look, double scale) -> std::optional<Calibration> {
@@ -60,31 +65,30 @@ auto calibration_of(const Lens& lens, const Look& look, double scale) -> std::op
     return ON_IsValidPositiveNumber(unrounded) ? measure() : std::nullopt;
 }
 
-auto draw_leader(const Lens& lens, const Candidate& candidate, const Look& look, const ON_Color& rim, CRhinoDisplayPipeline& pipeline) -> void {
-    const double width = look.width * look.dpi;
-    const double spread = look.halo_width * look.dpi;
-    const auto segment = candidate.origin.and_then([&](const ON_2dPoint& origin) {
-        return width > 0.0 ? lens.rim_toward(origin).transform([&](const ON_2dPoint& tip) { return std::pair{ON_2fPoint{origin}, ON_2fPoint{tip}}; }) : std::nullopt;
-    });
-    std::ranges::for_each(segment, [&](const auto& endpoints) {
-        const auto& [from, to] = endpoints;
-        const auto lead = [&](const ON_Color& color, double thickness) {
-            pipeline.Draw2dLine(from.x, from.y, to.x, to.y, with_opacity(color, look.opacity), static_cast<float>(thickness), RhinoDashStyle::Solid, false);
-        };
-        std::ranges::for_each(painted(look.halo, spread > 0.0 ? 1.0 : 0.0), [&](const ON_Color& halo) { lead(halo, width + 2.0 * spread); });
-        lead(rim, width);
-    });
+auto leader_of(const Lens& lens, const Candidate& candidate, const Look& look) -> std::optional<ON_Line> {
+    const auto from_origin = [&lens](const ON_2dPoint& origin) { return lens.rim_toward(origin).transform([&origin](const ON_2dPoint& tip) { return ON_Line{origin, tip}; }); };
+    return look.width * look.dpi > 0.0 ? candidate.origin.and_then(from_origin) : std::nullopt;
 }
 
-auto draw_caption(const Lens& lens, const Reader& reader, const Calibration& ruler, const Look& look, const ON_Color& ink, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
-    const rhino_style& style = look.row;
-    const Rows& rows = reader.rows();
-    const auto text = [&] -> std::optional<ON_wString> {
-        const rhino_format distance{.factor = 1.0, .items = {}, .pieces = {}, .suffix = {}, .unset = {}, .digits = -1, .dimension = 1, .kind = rhino_format_kind_length, .angle = {}, .reserved = {}};
-        return format(rows, distance, ruler.length, document_of(view), format_space(view.serial));
+auto draw_leader(const ON_Line& leader, const Look& look, const ON_Color& rim, CRhinoDisplayPipeline& pipeline) -> void {
+    const double width = look.width * look.dpi;
+    const double spread = look.halo_width * look.dpi;
+    const ON_2fPoint from{leader.from};
+    const ON_2fPoint to{leader.to};
+    const auto lead = [&](const ON_Color& color, double thickness) {
+        pipeline.Draw2dLine(from.x, from.y, to.x, to.y, with_opacity(color, look.opacity), static_cast<float>(thickness), RhinoDashStyle::Solid, false);
     };
-    const auto drawn = [&](const ON_wString& caption_text) {
-        const Run run = measure(std::array{Word{.text = caption_text, .font = font_of(style, reader.placement().state), .tabular = true}}, rows, style, look.font_size, look.dpi);
+    std::ranges::for_each(painted(look.halo, spread > 0.0 ? 1.0 : 0.0), [&](const ON_Color& halo) { lead(halo, width + 2.0 * spread); });
+    lead(rim, width);
+}
+
+auto caption_of(const Lens& lens, const Reader& reader, const Calibration& ruler, const Look& look, const View& view) -> std::optional<Caption> {
+    const auto lettered = [&] {
+        const rhino_style& style = look.row;
+        const Rows& rows = reader.rows();
+        const rhino_format distance{.factor = 1.0, .items = {}, .pieces = {}, .suffix = {}, .unset = {}, .digits = -1, .dimension = 1, .kind = rhino_format_kind_length, .angle = {}, .reserved = {}};
+        const ON_wString text = format(rows, distance, ruler.length, document_of(view), format_space(view.serial));
+        Run run = measure(std::array{Word{.text = text, .font = font_of(style, reader.placement().state), .tabular = true}}, rows, style, look.font_size, look.dpi);
         const ON_BoundingBox plate = plate_of(run, style, look.dpi);
         const double gap = std::max(style.gap * look.dpi, 3.0 * look.dpi);
         const auto at = [&](double side) -> std::optional<Anchor> {
@@ -94,13 +98,17 @@ auto draw_caption(const Lens& lens, const Reader& reader, const Calibration& rul
             return lens.holds(anchor.box, (look.halo_width + 0.5 * look.width) * look.dpi) ? std::optional{std::move(anchor)} : std::nullopt;
         };
         const double toward = ruler.baseline < 0.0 ? 1.0 : -1.0;
-        Look caption = look;
-        caption.ink = ink;
-        caption.fill = look.halo;
-        caption.width = 0.0;
-        std::ranges::for_each(at(toward).or_else([&] { return at(-toward); }), [&](const Anchor& placed) { label(pipeline, run, placed, caption, false, std::nullopt); });
+        return at(toward).or_else([&] { return at(-toward); }).transform([&run](Anchor anchor) { return Caption{.run = std::move(run), .anchor = std::move(anchor)}; });
     };
-    std::ranges::for_each(look.font_size > 0.0 ? text() : std::nullopt, drawn);
+    return look.font_size > 0.0 ? lettered() : std::nullopt;
+}
+
+auto draw_caption(const Caption& caption, const Look& look, const ON_Color& ink, CRhinoDisplayPipeline& pipeline) -> void {
+    Look plain = look;
+    plain.ink = ink;
+    plain.fill = look.halo;
+    plain.width = 0.0;
+    label(pipeline, caption.run, caption.anchor, plain, false, std::nullopt);
 }
 
 }
@@ -151,10 +159,10 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
                 return true;
             };
             const bool drawn = draw_in_pass(state, pipeline, [&](const Render_pass& pass) { return pass.bound(Fragment::magnified).transform(paint).value_or(false); });
-            std::ranges::for_each(drawn ? std::optional{rim} : std::nullopt, [&](const ON_Color& edge) {
-                draw_leader(lens, candidate, look, edge, pipeline);
-                std::ranges::for_each(ruler, [&](const Calibration& placed) { draw_caption(lens, reader, placed, look, ink, view, pipeline); });
-            });
+            const auto leader = drawn ? leader_of(lens, candidate, look) : std::nullopt;
+            std::ranges::for_each(leader, [&](const ON_Line& line) { draw_leader(line, look, rim, pipeline); });
+            const auto caption = drawn ? ruler.and_then([&](const Calibration& placed) { return caption_of(lens, reader, placed, look, view); }) : std::nullopt;
+            std::ranges::for_each(caption, [&](const Caption& placed) { draw_caption(placed, look, ink, pipeline); });
             return drawn;
         })
         .value_or(false);

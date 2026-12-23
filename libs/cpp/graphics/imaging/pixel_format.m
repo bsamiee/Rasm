@@ -43,15 +43,6 @@ static MTLPixelFormat transfer_format(MTLPixelFormat format, MTLBlitOption optio
         TEXEL(Int, int32_t, Count); \
     case MTLPixelFormat##Format##32##Float: \
         TEXEL(Float, float, Count)
-#define COMPRESSED(Format, Bytes) \
-    case MTLPixelFormat##Format: \
-        BLOCK(Bytes, 4, 4); \
-    case MTLPixelFormat##Format##_sRGB: \
-        BLOCK(Bytes, 4, 4, true)
-#define COMPRESSED_NORMALIZED(Format, Bytes) \
-    case MTLPixelFormat##Format##Unorm: \
-    case MTLPixelFormat##Format##Snorm: \
-        BLOCK(Bytes, 4, 4)
 #define ASTC(Width, Height) \
     case MTLPixelFormatASTC_##Width##x##Height##_sRGB: \
         BLOCK(16, Width, Height, true); \
@@ -103,21 +94,37 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
     case MTLPixelFormatGBGR422:
     case MTLPixelFormatBGRG422:
         BLOCK(4, 2, 1);
-        COMPRESSED(BC1_RGBA, 8);
-        COMPRESSED(BC2_RGBA, 16);
-        COMPRESSED(BC3_RGBA, 16);
-        COMPRESSED_NORMALIZED(BC4_R, 8);
-        COMPRESSED_NORMALIZED(BC5_RG, 16);
+    case MTLPixelFormatBC1_RGBA:
+    case MTLPixelFormatBC4_RUnorm:
+    case MTLPixelFormatBC4_RSnorm:
+    case MTLPixelFormatEAC_R11Unorm:
+    case MTLPixelFormatEAC_R11Snorm:
+    case MTLPixelFormatETC2_RGB8:
+    case MTLPixelFormatETC2_RGB8A1:
+        BLOCK(8, 4, 4);
+    case MTLPixelFormatBC1_RGBA_sRGB:
+    case MTLPixelFormatETC2_RGB8_sRGB:
+    case MTLPixelFormatETC2_RGB8A1_sRGB:
+        BLOCK(8, 4, 4, true);
+    case MTLPixelFormatBC2_RGBA:
+    case MTLPixelFormatBC3_RGBA:
+    case MTLPixelFormatBC5_RGUnorm:
+    case MTLPixelFormatBC5_RGSnorm:
     case MTLPixelFormatBC6H_RGBFloat:
     case MTLPixelFormatBC6H_RGBUfloat:
+    case MTLPixelFormatBC7_RGBAUnorm:
+    case MTLPixelFormatEAC_RG11Unorm:
+    case MTLPixelFormatEAC_RG11Snorm:
+    case MTLPixelFormatEAC_RGBA8:
+    case MTLPixelFormatASTC_4x4_LDR:
+    case MTLPixelFormatASTC_4x4_HDR:
         BLOCK(16, 4, 4);
-        COMPRESSED(BC7_RGBAUnorm, 16);
-        COMPRESSED_NORMALIZED(EAC_R11, 8);
-        COMPRESSED_NORMALIZED(EAC_RG11, 16);
-        COMPRESSED(EAC_RGBA8, 16);
-        COMPRESSED(ETC2_RGB8, 8);
-        COMPRESSED(ETC2_RGB8A1, 8);
-        ASTC(4, 4);
+    case MTLPixelFormatBC2_RGBA_sRGB:
+    case MTLPixelFormatBC3_RGBA_sRGB:
+    case MTLPixelFormatBC7_RGBAUnorm_sRGB:
+    case MTLPixelFormatEAC_RGBA8_sRGB:
+    case MTLPixelFormatASTC_4x4_sRGB:
+        BLOCK(16, 4, 4, true);
         ASTC(5, 4);
         ASTC(5, 5);
         ASTC(6, 5);
@@ -137,8 +144,6 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
 }
 
 #undef ASTC
-#undef COMPRESSED_NORMALIZED
-#undef COMPRESSED
 #undef CHANNELS
 #undef NORMAL
 #undef BLOCK

@@ -605,6 +605,10 @@ inline auto frame_of(const rhino_plane& plane) -> ON_Plane {
 
 constexpr auto rides(const rhino_motion& motion) noexcept -> bool { return motion.kind == rhino_motion_kind_along || motion.kind == rhino_motion_kind_outward; }
 
+inline auto rail_of(const Rows& rows [[clang::lifetimebound]], const rhino_motion& motion) -> std::optional<const rhino_rail&> {
+    return values::borrowed(rides(motion) ? &rows.rails[motion.rail] : nullptr);
+}
+
 constexpr auto moves_plane(const rhino_motion& motion) noexcept -> bool { return !rides(motion) && motion.components.count >= plane_components; }
 
 auto plane_at(std::invocable<std::size_t> auto component) -> ON_Plane {
@@ -655,10 +659,7 @@ struct Scalar_walk {
 
     auto operator()(const rhino_rail& rail) const -> void { (*this)(rail.from, rail.to, rail.places, slice(rows_.get().rail_maps, rail.mappings)); }
 
-    auto operator()(const rhino_motion& motion) const -> void {
-        const auto rail = values::borrowed(rides(motion) ? &rows_.get().rails[motion.rail] : nullptr);
-        (*this)(motion.origin, motion.spans, rail);
-    }
+    auto operator()(const rhino_motion& motion) const -> void { (*this)(motion.origin, motion.spans, rail_of(rows_.get(), motion)); }
 
     auto operator()(const rhino_paint& paint) const -> void { (*this)(paint.at, paint.color_components, slice(rows_.get().stops, paint.stops)); }
 
@@ -682,9 +683,9 @@ struct Scalar_walk {
 private:
     template <typename... Nested>
     auto fields_of(const auto& row) const -> void {
-        const auto& [... fields] = row;
+        const auto& [... fields, last] = row;
         const values::Overloaded descend{[this](const values::One_of<rhino_scalar, Nested...> auto& field) { (*this)(field); }, [](const auto&) static {}};
-        (descend(fields), ...);
+        (descend(fields), ..., descend(last));
     }
 
     std::reference_wrapper<const Rows> rows_;
@@ -764,7 +765,8 @@ auto set_apertures(Scene& state,
     CRhinoDisplayPipeline& pipeline,
     rhino_pipeline_stage_flags stage,
     std::span<const rhino_display_aperture> apertures,
-    std::span<const rhino_display_aperture_vertex> vertices) -> std::expected<void, values::Rhino_error>;
+    std::span<const rhino_display_aperture_vertex> vertices,
+    Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
 auto read_list_bounds(Scene& state, rhino_handle handle, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error>;
 

@@ -198,17 +198,15 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
     const auto logging =
         observer.and_then([](const rhino_mesh_boolean_observer& held) static { return values::borrowed(held.log).and_then([](const rhino_rows& rows) static { return values::receiver_of(rows); }); });
     ON_wString message;
-    std::optional<ON_TextLog> log;
-    std::optional<ON_ProgressReporter> progress;
-    std::ranges::for_each(logging, [&](const rhino_rows&) { log.emplace(message); });
-    std::ranges::for_each(observer && observer->progress != nullptr ? observer : std::nullopt, [&progress](const rhino_mesh_boolean_observer& watching) {
-        progress.emplace().SetSynchronousProgressCallbackFunction(
-            [](ON__UINT_PTR context, double fraction) static noexcept {
-                const auto& receiver = *std::bit_cast<const rhino_mesh_boolean_observer*>(context);
-                values::contain([&] { receiver.progress(receiver.context, fraction); });
-            },
-            std::bit_cast<ON__UINT_PTR>(&watching));
-    });
+    auto log = logging ? std::optional<ON_TextLog>{std::in_place, message} : std::nullopt;
+    ON_ProgressReporter progress;
+    progress.SetSynchronousProgressCallbackFunction(
+        [](ON__UINT_PTR context, double fraction) static noexcept {
+            const auto& receiver = *std::bit_cast<const rhino_mesh_boolean_observer*>(context);
+            values::contain([&] { receiver.progress(receiver.context, fraction); });
+        },
+        std::bit_cast<ON__UINT_PTR>(observer ? &*observer : nullptr));
+    auto* const reporter = observer && observer->progress != nullptr ? &progress : nullptr;
     const auto self_union = [&](double tolerance) {
         return values::require(first.Count() == 1 && (!second || second->Count() == 0), values::Rhino_error::mismatched)
             .and_then([&] { return values::present(first[0], values::Rhino_error::invalid); })
@@ -217,7 +215,7 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
                 std::unique_ptr<ON_Mesh> resolved{MX_MeshBooleanSelfUnion(source, tolerance, cancel, &changed)};
                 const auto transfer = [&] {
                     return values::require(made.items.Reserve(1U) && (!facts || sources.Reserve(1U)), values::Rhino_error::out_of_memory)
-                        .and_then([&] { return values::each(facts, [&](const rhino_rows&) { return values::assign_range(sources.AppendNew(), std::array{0}); }); })
+                        .and_then([&] { return facts ? values::assign_range(sources.AppendNew(), std::array{0}) : std::expected<void, values::Rhino_error>{}; })
                         .transform([&] {
                             made.items.Append(resolved.release());
                             changed = true;
@@ -249,7 +247,7 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
     };
     const auto operate = [&](double tolerance, double overlap) {
         return values::require(!asked.requested(), values::Rhino_error::declined).and_then([&] {
-            return run(tolerance, overlap, &changed, std::ref(made.items), nullptr, nullptr, log ? &*log : nullptr, cancel, progress ? &*progress : nullptr, facts ? &sources : nullptr, &options);
+            return run(tolerance, overlap, &changed, std::ref(made.items), nullptr, nullptr, log ? &*log : nullptr, cancel, reporter, facts ? &sources : nullptr, &options);
         });
     };
     const auto publish = [&](bool accepted) {

@@ -379,6 +379,7 @@ auto press(const std::shared_ptr<scene::List>& list,
 auto press(const std::shared_ptr<scene::List>& list,
     std::span<const std::uint32_t> components,
     std::uint32_t document,
+    scene::Clock::time_point now,
     std::optional<std::uint32_t> part = std::nullopt,
     const std::shared_ptr<Authority>& authority = {}) -> std::expected<Hold, values::Rhino_error>;
 

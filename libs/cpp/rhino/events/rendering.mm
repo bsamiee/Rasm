@@ -339,6 +339,13 @@ private:
             });
         }
 
+        auto take_all() noexcept -> std::multimap<Text_key, ON_wString> {
+            return gate.run([this] noexcept {
+                ++generation;
+                return std::exchange(entries, {});
+            });
+        }
+
         auto erase(auto matches) -> void {
             gate.run([&] { std::erase_if(entries, [&matches](const auto& entry) { return std::invoke(matches, entry.first); }); });
         }
@@ -352,12 +359,7 @@ private:
 
     auto unobserved(std::uint64_t kinds) noexcept -> void override {
         const bool stopped = (kinds & bit_for(rhino_event_kind_content_text_changed)) != 0U;
-        std::ranges::for_each(values::borrowed(stopped ? prior_texts_.get() : nullptr), [](Prior_texts& texts) static noexcept {
-            texts.gate.run([&texts] noexcept {
-                ++texts.generation;
-                texts.entries.clear();
-            });
-        });
+        const auto discarded = stopped ? prior_texts_->take_all() : std::multimap<Text_key, ON_wString>{};
     }
 
     auto attach() -> std::expected<void, values::Rhino_error> override {
@@ -383,11 +385,11 @@ private:
             constexpr auto read = *content_texts.decode(Field);
             const auto generation = prior_texts_->gate.run([this] noexcept { return interested(rhino_event_kind_content_text_changed) ? std::optional{prior_texts_->generation} : std::nullopt; });
             std::ranges::for_each(generation, [&](std::uint64_t started) {
-                const Text_key key{content, Field};
-                auto text = std::invoke(read, content);
+                std::multimap<Text_key, ON_wString> staged{};
+                staged.emplace(Text_key{content, Field}, std::invoke(read, content));
                 prior_texts_->gate.run([&] {
                     const bool current = prior_texts_->generation == started && interested(rhino_event_kind_content_text_changed);
-                    std::ranges::for_each(values::borrowed(current ? prior_texts_.get() : nullptr), [&](Prior_texts& texts) { texts.entries.emplace(key, std::move(text)); });
+                    prior_texts_->entries.insert(current ? staged.extract(staged.begin()) : decltype(staged)::node_type{});
                 });
             });
         });

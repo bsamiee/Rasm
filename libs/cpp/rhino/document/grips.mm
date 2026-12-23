@@ -11,7 +11,6 @@
 #include <functional>
 #include <iterator>
 #include <memory>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -181,16 +180,11 @@ auto edit_grips(auto&& targets, auto find, auto ready, auto edit) -> std::expect
 
 auto with_indices(const rhino_object& owner, std::span<const std::int32_t> indices, auto use) -> std::expected<void, values::Rhino_error> {
     return object_at(owner).and_then(grips_of).and_then([&](const CRhinoObjectGrips& grips) {
-        std::vector<std::uint32_t> serials;
-        ankerl::unordered_dense::set<std::uint32_t> seen;
+        ankerl::unordered_dense::set<std::uint32_t> serials;
         serials.reserve(indices.size());
-        seen.reserve(indices.size());
         return values::each(indices, [&](std::int32_t index) {
-            return grip_at(grips, index).transform([&](const CRhinoGripObject& grip) {
-                const auto serial = grip.RuntimeSerialNumber();
-                serials.append_range(seen.insert(serial).second ? std::optional{serial} : std::nullopt);
-            });
-        }).and_then([&] { return std::invoke(use, serials); });
+            return grip_at(grips, index).transform([&serials](const CRhinoGripObject& grip) { serials.insert(grip.RuntimeSerialNumber()); });
+        }).and_then([&] { return std::invoke(use, serials.values()); });
     });
 }
 
@@ -266,14 +260,15 @@ auto delete_grips(const CRhinoObject& owner, std::span<const std::int32_t> indic
                     live.SetCopyHistoryOnReplace(true);
                     return values::require(live.Document()->ReplaceObject(CRhinoObjRef{&live}, staged.get()), values::Rhino_error::declined).and_then([&] {
                         auto* const installed = staged.release();
-                        return live_owner(document, revision)
-                            .and_then([&](const CRhinoObject& current) {
-                                return values::require(&current == installed && current.ModelObjectId() == id, values::Rhino_error::mismatched).transform([&] {
-                                    std::ranges::for_each(values::borrowed(current.GripsOn() == 0 ? installed : nullptr),
-                                        [enabler](CRhinoObject& bare) { enabler != nullptr ? enabler->TurnOnGrips(&bare) : bare.EnableGrips(true); });
-                                });
-                            })
-                            .and_then([&] { return values::all(live_owner(document, revision)); });
+                        const auto enable_grips = [&] {
+                            enabler != nullptr ? enabler->TurnOnGrips(installed) : installed->EnableGrips(true);
+                            return values::all(live_owner(document, revision));
+                        };
+                        return live_owner(document, revision).and_then([&](const CRhinoObject& current) {
+                            return values::require(&current == installed && current.ModelObjectId() == id, values::Rhino_error::mismatched).and_then([&] {
+                                return current.GripsOn() == 0 ? enable_grips() : std::expected<void, values::Rhino_error>{};
+                            });
+                        });
                     });
                 });
             };

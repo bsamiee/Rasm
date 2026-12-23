@@ -6,12 +6,10 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <cstddef>
 #include <functional>
 #include <limits>
 #include <optional>
 #include <ranges>
-#include <span>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -132,23 +130,33 @@ auto region_of(const ON_4fRect& rectangle) -> rhino_region {
 }
 
 auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, std::optional<double> spread, const Look& look, std::optional<ON_Color> fill = std::nullopt) -> void {
+    struct Paint {
+        std::optional<ON_Color> border;
+        std::optional<ON_Color> face{};
+        float width{};
+        float margin{};
+    };
+
     const float width = pixel_length(look, look.width);
     const float halo = pixel_length(look, look.halo_width);
-    const auto draw = [&](std::optional<ON_Color> border, float breadth, float extra, std::optional<ON_Color> face = std::nullopt) {
-        std::ranges::for_each(border || face ? spread : std::nullopt, [&](double amount) {
-            const float outset = pixel_length(look, amount) + extra;
+    const auto stroke = width > 0.0F ? painted(look.stroke, look.opacity) : std::nullopt;
+    const std::array paints{
+        (halo > 0.0F ? painted(look.halo, look.opacity) : std::nullopt).transform([&](const ON_Color& color) { return Paint{.border = color, .width = width + (2.0F * halo), .margin = halo}; }),
+        stroke || fill ? std::optional{Paint{.border = stroke, .face = fill, .width = stroke ? width : 0.0F}} : std::nullopt
+    };
+    std::ranges::for_each(spread, [&](double amount) {
+        std::ranges::for_each(paints | std::views::join, [&](const Paint& paint) {
+            const float outset = pixel_length(look, amount) + paint.margin;
             const auto radius = [&](double corner) { return std::max(0.0F, pixel_length(look, corner) + outset); };
             ON_4fRect box = rectangle;
             box.InflateRect(outset, outset);
             const auto rounded = [&](auto... corners) {
                 pipeline.DrawRoundedRectangle(
-                    box.CenterPoint(), box.Width(), box.Height(), radius(corners)..., border.value_or(ON_Color::UnsetColor), border ? breadth : 0.0F, face.value_or(ON_Color::UnsetColor));
+                    box.CenterPoint(), box.Width(), box.Height(), radius(corners)..., paint.border.value_or(ON_Color::UnsetColor), paint.width, paint.face.value_or(ON_Color::UnsetColor));
             };
             std::apply(rounded, look.corners);
         });
-    };
-    draw(halo > 0.0F ? painted(look.halo, look.opacity) : std::nullopt, width + (2.0F * halo), halo);
-    draw(width > 0.0F ? painted(look.stroke, look.opacity) : std::nullopt, width, 0.0F, fill);
+    });
 }
 
 }

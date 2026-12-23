@@ -141,12 +141,15 @@ auto apply_guide(CRhinoGet& getter, const rhino_getter_guide& guide) -> std::exp
     constexpr auto immediate = std::to_underlying(rhino_guide_flags_immediate_timeout);
     constexpr auto points = std::ranges::fold_left(constraint_flags, immediate, [](std::uint32_t mask, const auto& row) { return mask | std::to_underlying(row.encoded); });
     constexpr auto objects = immediate | std::to_underlying(rhino_guide_flags_ignores_history_dependents);
-    const auto fits = [&guide](bool supported, std::uint32_t permitted) { return values::require(supported && (std::to_underlying(guide.flags) & ~permitted) == 0U, values::Rhino_error::mismatched); };
+    const auto fits = [&guide](auto prompt, std::uint32_t permitted) {
+        return values::require((std::to_underlying(guide.flags) & ~permitted) == 0U, values::Rhino_error::mismatched).and_then([&] {
+            return values::present(prompt, values::Rhino_error::mismatched);
+        });
+    };
     return values::visit_enumerator(guide.kind,
         values::Overloaded{
             [&](magic_enum::enum_constant<rhino_getter_kind_point>) {
-                return fits(getter.IsGetPoint(), points).and_then([&] {
-                    auto& point = static_cast<CRhinoGetPoint&>(getter);
+                return fits(getter.IsGetPoint() ? std::optional<CRhinoGetPoint&>{static_cast<CRhinoGetPoint&>(getter)} : std::nullopt, points).and_then([&](CRhinoGetPoint& point) {
                     return values::build_from([&](const Settings& settings, const ON_wString& preview) { return aid(settings, point).transform([&] { point.SetStringPreview(preview); }); },
                         settings_of(guide),
                         values::terminated_text(guide.preview));
@@ -155,8 +158,8 @@ auto apply_guide(CRhinoGet& getter, const rhino_getter_guide& guide) -> std::exp
             [&](magic_enum::enum_constant<rhino_getter_kind_object>) {
                 const bool geometry = guide.geometry != nullptr || guide.constraint != nullptr || guide.base_object != nullptr || guide.excluded != nullptr || guide.draw_bounds != nullptr
                                       || guide.preview.units != nullptr || guide.preview.count != 0U;
-                return fits(getter.IsGetObject() && !geometry, objects).transform([&] {
-                    static_cast<CRhinoGetObject&>(getter).EnableIgnoreHistoryDependents(magic_enum::enum_flags_test(guide.flags, rhino_guide_flags_ignores_history_dependents));
+                return fits(getter.IsGetObject() && !geometry ? std::optional<CRhinoGetObject&>{static_cast<CRhinoGetObject&>(getter)} : std::nullopt, objects).transform([&](CRhinoGetObject& object) {
+                    object.EnableIgnoreHistoryDependents(magic_enum::enum_flags_test(guide.flags, rhino_guide_flags_ignores_history_dependents));
                 });
             }
         });

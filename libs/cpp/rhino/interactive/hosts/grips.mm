@@ -45,10 +45,6 @@ namespace rhino::interactive::hosts {
 
 namespace {
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constinit std::atomic<std::uint64_t> grip_requests{};
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Grip_input {
@@ -235,9 +231,11 @@ private:
     std::optional<Grip_ray> drag_{};
 };
 
-auto next_grip_token() noexcept -> std::uint64_t { return grip_requests.fetch_add(1U, std::memory_order_relaxed) + 1U; }
-
 class Defined_grips final : public CRhinoObjectGrips {
+    static inline constinit std::atomic<std::uint64_t> issued{};
+
+    static auto next_token() noexcept -> std::uint64_t { return issued.fetch_add(1U, std::memory_order_relaxed) + 1U; }
+
     static auto holds_of(const scene::Rows& rows) {
         return scene::indices_of(rows.parts) | std::views::filter([&rows](std::uint32_t part) { return holds(rows, part); });
     }
@@ -254,7 +252,7 @@ class Defined_grips final : public CRhinoObjectGrips {
     const std::shared_ptr<Grip_edit> edit_{std::make_shared<Grip_edit>()};
     rhino_object owner_;
     unsigned int serial_;
-    std::uint64_t generation_{next_grip_token()};
+    std::uint64_t generation_{next_token()};
     std::uint64_t defined_{};
     std::uint64_t revision_{};
     bool renewing_{};
@@ -291,9 +289,10 @@ public:
         auto grips = std::make_unique<Defined_grips>(object, id, std::move(binding), now);
         const auto registration = grips->binding_.registration.lock();
         std::ranges::for_each(values::borrowed(registration.get()), [&](Grips& state) { state.register_grips(*grips, grips->binding_.token); });
-        auto& target = const_cast<CRhinoObject&>(object);
-        std::ranges::for_each(values::borrowed(target.m_grips), [&target](const CRhinoObjectGrips&) { target.EnableGrips(false); });
-        return values::require(target.m_grips == nullptr && target.EnableCustomGrips(grips.get()), values::Rhino_error::declined).transform([&grips] { return std::ref(*grips.release()); });
+        std::ranges::for_each(values::borrowed(object.m_grips), [&object](const CRhinoObjectGrips&) { const_cast<CRhinoObject&>(object).EnableGrips(false); });
+        return values::require(object.m_grips == nullptr && const_cast<CRhinoObject&>(object).EnableCustomGrips(grips.get()), values::Rhino_error::declined).transform([&grips] {
+            return std::ref(*grips.release());
+        });
     }
 
     // --- [PARTS]
@@ -659,13 +658,13 @@ private:
             return values::present(captured == gesture.holds.end() ? nullptr : captured->second.get(), values::Rhino_error::missing).and_then(move);
         };
         const auto sample_all = [&] {
-            std::ranges::for_each(gesture.primary(), [&](const gestures::Holding& primary) {
-                const auto part = primary.part();
-                gestures::interact(*list, now, [&](scene::Interaction& next) {
-                    const auto hold = primary.authority->contact.hold;
-                    const bool displaced = primary.authority->active() && next.held(hold) != part;
-                    next.pressed = displaced ? part.transform([hold](std::uint32_t at) { return scene::Press{.part = at, .faulted = false, .hold = hold}; }) : next.pressed;
-                });
+            const auto displaced = gesture.primary().and_then([&list](const gestures::Holding& primary) {
+                const auto& authority = *primary.authority;
+                return values::borrowed(authority.active() && list->interaction.held(authority.contact.hold) != primary.part() ? &primary : nullptr);
+            });
+            std::ranges::for_each(displaced, [&](const gestures::Holding& primary) {
+                const auto pressed = primary.part().transform([hold = primary.authority->contact.hold](std::uint32_t at) { return scene::Press{.part = at, .faulted = false, .hold = hold}; });
+                gestures::interact(*list, now, [&pressed](scene::Interaction& next) { next.pressed = pressed; });
             });
             return values::each(moved, drag);
         };
@@ -694,7 +693,7 @@ private:
         return values::contain(std::unique_ptr<CRhinoObject>{}, [this, deleted, now] -> std::unique_ptr<CRhinoObject> {
             const values::Protected_region region;
             const auto refuse = [&] {
-                refuse_off_thread(now);
+                std::ranges::for_each(refusal(), [now](Grip_replacement& refused) { values::post(std::bind_front(&Grip_replacement::complete, std::move(refused), now)); });
                 return std::unique_ptr<CRhinoObject>{};
             };
             const auto perform = [&] {
@@ -730,13 +729,13 @@ private:
         const auto pending = std::make_shared<Grip_replacement>(Grip_replacement{
             .list = list,
             .registration = binding.registration.lock(),
-            .result = {.request = next_grip_token(), .source_serial = serial_, .replacement_serial = {}, .installed = {}, .status = rhino_status_declined},
+            .result = {.request = next_token(), .source_serial = serial_, .replacement_serial = {}, .installed = {}, .status = rhino_status_declined},
             .gesture = std::exchange(edit_->gesture, {}),
             .contact = contact,
             .viewport = deleted.empty() ? held.transform(&gestures::Holding::viewport).value_or(ON_nil_uuid) : ON_nil_uuid,
             .source = owner_
         });
-        when_idle(product, [state = edit_, pending, prior = status(), host = binding.host, token = binding.token, copy = !binding.shell](scene::Clock::time_point now) {
+        when_idle(product, [state = edit_, pending, prior = status(), token = binding.token, host = binding.host, copy = !binding.shell](scene::Clock::time_point now) {
             const auto restore = [&](const CRhinoObject& object) {
                 const auto current = installed(object, pending->registration, token).and_then([&](Defined_grips& grips) { return values::borrowed(grips.binding_.host == host ? &grips : nullptr); });
                 std::ranges::for_each(current, [&prior](Defined_grips& grips) { grips.inherit(prior); });
@@ -811,20 +810,16 @@ private:
         return offered ? std::move(candidate) : nullptr;
     }
 
-    auto refuse_off_thread(scene::Clock::time_point now) const -> void {
-        const auto receipt = receipt_list_.lock();
-        std::ranges::for_each(receipt ? std::optional{receipt} : std::nullopt, [&](const std::shared_ptr<scene::List>& list) {
-            values::post([list, registration = binding_.registration.lock(), source = owner_, serial = serial_, request = next_grip_token(), now] {
-                Grip_replacement pending{
-                    .list = list,
-                    .registration = registration,
-                    .result = {.request = request, .source_serial = serial, .replacement_serial = {}, .installed = {}, .status = rhino_status_unsupported},
-                    .viewport = ON_nil_uuid,
-                    .source = source
-                };
-                pending.complete(now);
-            });
-        });
+    auto refusal() const -> std::optional<Grip_replacement> {
+        auto list = receipt_list_.lock();
+        return list ? std::optional{Grip_replacement{
+                          .list = std::move(list),
+                          .registration = binding_.registration.lock(),
+                          .result = {.request = next_token(), .source_serial = serial_, .replacement_serial = {}, .installed = {}, .status = rhino_status_unsupported},
+                          .viewport = ON_nil_uuid,
+                          .source = owner_
+                      }}
+                    : std::nullopt;
     }
 };
 

@@ -117,7 +117,8 @@ auto attract(const scene::Reader& reader, const scene::Reader& base, Drag& drag,
                 const auto motion = calibration_of(base, ruler, component);
                 const auto available = cache.marks.key && cache.marks.key->ruler == cache.key ? std::span{cache.marks.stations} : std::span<const scene::Ruler_station>{};
                 return available | std::views::transform([&, motion, primitive](const scene::Ruler_station& station) {
-                    const auto value = motion ? motion_input_of(base, *motion, component - motion->components.first, station.value) : std::optional{station.value};
+                    const auto value = motion.transform([&](const rhino_motion& placed) { return motion_input_of(base, placed, component - placed.components.first, station.value); })
+                                           .value_or(std::optional{station.value});
                     return value.transform([primitive](double target) { return Candidate{.value = target, .ruler = primitive}; });
                 }) | std::views::join;
             };

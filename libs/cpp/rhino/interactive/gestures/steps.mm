@@ -37,7 +37,9 @@ struct Measured_ruler {
         return motion.transform([&](const rhino_motion& placed) { return scene::motion_value_of(reader, placed, offset, value); }).value_or(value);
     }
 
-    auto value_at(double station) const -> std::optional<double> { return motion ? motion_input_of(reader, *motion, offset, station) : std::optional{station}; }
+    auto value_at(double station) const -> std::optional<double> {
+        return motion.transform([&](const rhino_motion& placed) { return motion_input_of(reader, placed, offset, station); }).value_or(std::optional{station});
+    }
 };
 
 }

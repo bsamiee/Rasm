@@ -37,10 +37,7 @@ public:
     auto values() const&& = delete;
 
     auto zip(std::ranges::borrowed_range auto&&... inputs [[clang::lifetimebound]]) const& [[clang::lifetimebound]] {
-        std::array<std::span<const Output>, Cases.size()> rows{};
-        std::ranges::transform(std::views::indices(rows.size()), rows.begin(), [this](std::size_t at) { return column(at); });
-        const auto& [... columns] = rows;
-        return std::views::zip(std::forward<decltype(inputs)>(inputs)..., columns...);
+        return [&]<std::size_t... At>(std::index_sequence<At...>) { return std::views::zip(std::forward<decltype(inputs)>(inputs)..., column(At)...); }(std::make_index_sequence<Cases.size()>{});
     }
 
     auto zip(std::ranges::borrowed_range auto&&...) const&& = delete;

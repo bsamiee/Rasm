@@ -151,14 +151,17 @@ auto ensure_slot(std::vector<Element, Allocator>& items) -> void {
 
 template <std::ranges::input_range Rows, typename Step, typename Out = std::remove_cvref_t<std::invoke_result_t<Step&, std::ranges::range_reference_t<Rows>>>>
 constexpr auto each(Rows&& rows, Step step) -> Out {
-    auto source = std::views::all(std::forward<Rows>(rows));
+    auto&& source = std::forward<Rows>(rows);
     auto row = std::ranges::begin(source);
     const auto last = std::ranges::end(source);
     Out outcome{};
-    while (row != last && (outcome = std::invoke(step, *row))) {
-        std::ranges::advance(row, 1);
+    while (outcome && row != last) {
+        outcome = std::invoke(step, *row).and_then([&row](auto&&...) {
+            std::ranges::advance(row, 1);
+            return Out{};
+        });
     }
-    return outcome ? Out{} : std::move(outcome);
+    return outcome;
 }
 
 template <typename Held, std::invocable<Held&> Next>

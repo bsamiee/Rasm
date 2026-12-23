@@ -246,8 +246,7 @@ auto stops_of(const Overlay& overlay, const ON_UUID& viewport) -> std::vector<Pa
 
 template <std::ranges::bidirectional_range Stops, typename Projection = std::identity>
     requires std::ranges::common_range<Stops>
-auto next_of(Stops&& source, std::optional<std::iter_value_t<std::projected<std::ranges::iterator_t<Stops>, Projection>>> current, Direction direction, Projection projection = {}, bool wrap = false) {
-    auto stops = std::views::all(std::forward<Stops>(source));
+auto next_of(Stops stops, std::optional<std::iter_value_t<std::projected<std::ranges::iterator_t<Stops>, Projection>>> current, Direction direction, Projection projection = {}, bool wrap = false) {
     const auto first = std::ranges::begin(stops);
     const auto last = std::ranges::end(stops);
     const auto step = [&](const auto& at) { return direction == Direction::forward ? (at == last ? first : std::ranges::next(at)) : (at == first ? last : std::ranges::prev(at)); };

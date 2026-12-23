@@ -116,24 +116,19 @@ auto write_file(const CRhinoFileWriteOptions& options, const ON_wString& target,
         const auto previous = properties.IOSettings();
         const bool textures_changed = previous.SaveTextures() != staged.IncludeTextures();
         const bool compression_changed = previous.UseCompression() != staged.UseCompression();
-        const auto restore = boost::scope::make_scope_exit(
-            [&, serial = found.RuntimeSerialNumber()] noexcept {
-                values::contain([&] {
-                    auto open = values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)) | std::views::filter([](const CRhinoDoc& doc) static { return !doc.IsClosing(); });
-                    std::ranges::for_each(open, [&](CRhinoDoc& doc) {
-                        auto current = doc.Properties().IOSettings();
-                        const bool textures = textures_changed ? previous.SaveTextures() : current.SaveTextures();
-                        const bool compression = compression_changed ? previous.UseCompression() : current.UseCompression();
-                        const bool drifted = current.SaveTextures() != textures || current.UseCompression() != compression;
-                        std::ranges::for_each(values::borrowed(drifted ? &doc : nullptr), [&](CRhinoDoc& live) {
-                            current.SetSaveTextures(textures);
-                            current.SetUseCompression(compression);
-                            live.Properties().SetIOSettings(current);
-                        });
-                    });
+        CRhinoFileWriteOptions restored;
+        const auto restore = boost::scope::make_scope_exit([&, serial = found.RuntimeSerialNumber()] noexcept {
+            values::contain([&] {
+                auto open = values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)) | std::views::filter([](const CRhinoDoc& doc) static { return !doc.IsClosing(); });
+                std::ranges::for_each(open, [&](CRhinoDoc& doc) {
+                    auto& live = doc.Properties();
+                    const auto current = live.IOSettings();
+                    restored.SetIncludeTextures(textures_changed ? previous.SaveTextures() : current.SaveTextures());
+                    restored.SetUseCompression(compression_changed ? previous.UseCompression() : current.UseCompression());
+                    live.UpdateIOSettingsFromFileWriteOptions(restored);
                 });
-            },
-            [textures_changed, compression_changed] noexcept { return textures_changed || compression_changed; });
+            });
+        });
         properties.UpdateIOSettingsFromFileWriteOptions(staged);
         CRhinoFileWriteOptions actual;
         const bool accepted = found.WriteFile(std::move(staged), actual);

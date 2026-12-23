@@ -196,8 +196,8 @@ auto read_image(CRhinoDisplayPipeline& pipeline, const rhino_frame_image& image,
                 return values::require(!pipeline.GeneratingSelectionMap(), values::Rhino_error::declined)
                     .and_then([&] { return values::present(pipeline.GetSelectionMap(), values::Rhino_error::declined); })
                     .and_then([&](const CRhinoDib& map) {
-                        CRhinoDib snapshot{map};
-                        return deliver_image(snapshot, receiver);
+                        drawn = map;
+                        return deliver_image(drawn, receiver);
                     });
             },
             [&](auto mask) {

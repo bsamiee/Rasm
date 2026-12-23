@@ -74,12 +74,6 @@ auto evaluation_at(scene::List& list, const CRhinoViewport& viewport, scene::Clo
 
 }
 
-auto measured(std::optional<Caption>& held, const Caption_key& caption) -> const scene::Run& {
-    return scene::current(held, caption, [](const Caption_key& key) {
-        return scene::measure(std::array{scene::Word{.text = key.text, .font = key.style->font}}, *key.rows, *key.style, key.measures[0], key.measures[1]);
-    }).run;
-}
-
 // --- [PRESSING]
 
 namespace {
@@ -243,8 +237,12 @@ auto press(const std::shared_ptr<scene::List>& list,
         });
 }
 
-auto press(const std::shared_ptr<scene::List>& list, std::span<const std::uint32_t> components, std::uint32_t document, std::optional<std::uint32_t> part, const std::shared_ptr<Authority>& authority)
-    -> std::expected<Hold, values::Rhino_error> {
+auto press(const std::shared_ptr<scene::List>& list,
+    std::span<const std::uint32_t> components,
+    std::uint32_t document,
+    scene::Clock::time_point now,
+    std::optional<std::uint32_t> part,
+    const std::shared_ptr<Authority>& authority) -> std::expected<Hold, values::Rhino_error> {
     const scene::Rows& rows = *list->rows;
     return values::require(
         (!part || *part < rows.parts.size()) && std::ranges::all_of(components, [&rows](std::uint32_t component) { return component < rows.components.size(); }), values::Rhino_error::out_of_range)
@@ -254,7 +252,7 @@ auto press(const std::shared_ptr<scene::List>& list, std::span<const std::uint32
             std::flat_map<std::uint32_t, double> increments = components
                                                               | std::views::transform([&rows](std::uint32_t component) { return std::pair{component, rows.components[component].increment}; })
                                                               | std::ranges::to<std::flat_map<std::uint32_t, double>>();
-            const auto capture = authority ? authority : acquire(list, part, document, scene::Clock::now());
+            const auto capture = authority ? authority : acquire(list, part, document, now);
             std::ranges::for_each(part, [&](std::uint32_t index) { capture->retarget(index); });
             const auto origin = part.transform([&](std::uint32_t index) { return Part_origin{.rows = list->rows, .part = index}; });
             Hold held{new Holding{
@@ -606,6 +604,14 @@ auto apply_move(Holding& held, rhino_range columns, std::span<const double> requ
                     return apply_resolution(scene::Reader{*held.list, scene::viewless(*held.list, now), part}, held, primary, std::move(resolution), now);
                 });
         });
+}
+
+// --- [FEEDBACK]
+
+auto measured(std::optional<Caption>& held, const Caption_key& caption) -> const scene::Run& {
+    return scene::current(held, caption, [](const Caption_key& key) {
+        return scene::measure(std::array{scene::Word{.text = key.text, .font = key.style->font}}, *key.rows, *key.style, key.measures[0], key.measures[1]);
+    }).run;
 }
 
 }

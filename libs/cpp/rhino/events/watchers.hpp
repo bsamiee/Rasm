@@ -81,7 +81,7 @@ struct Event {
     std::int32_t index{};
     bool flag{};
 
-    auto encode(rhino_event_kind kind) const noexcept -> rhino_event;
+    auto encode(rhino_event_kind kind) const -> rhino_event;
 };
 
 // --- [WATCHES]

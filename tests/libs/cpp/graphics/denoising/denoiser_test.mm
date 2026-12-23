@@ -186,7 +186,6 @@ constexpr auto noisy = [](std::size_t index) static -> std::array<float, 4> {
 constexpr auto image_of = [](std::size_t count, auto sample) static { return std::views::indices(count) | std::views::transform(sample) | std::ranges::to<std::vector>(); };
 
 struct Denoiser {
-
     id<MTLDevice> device = checked(select_device());
     id<MTLCommandQueue> queue = [device newCommandQueue];
     std::unique_ptr<metal_denoiser, std::constant_wrapper<metal_denoiser_destroy>> denoiser;
@@ -255,7 +254,7 @@ auto reference_denoise(oidn::DeviceRef& device, const Denoiser& fixture, const m
         const auto& [_, parameter, enabled] = setting;
         filter.set(parameter, enabled);
     });
-    const auto input = [](metal_denoise_kind kind) static -> std::string_view {
+    const auto input = [](metal_denoise_kind kind) static -> std::string {
         switch (kind) {
         case metal_denoise_kind_beauty:
         case metal_denoise_kind_lightmap:
@@ -270,16 +269,16 @@ auto reference_denoise(oidn::DeviceRef& device, const Denoiser& fixture, const m
     const auto format = request.output.buffer == nullptr ? request.image.format : request.output.format;
     const std::array images{
         std::pair{input, request.image},
-        std::pair{std::string_view{"albedo"}, request.albedo},
-        std::pair{std::string_view{"normal"}, request.normal},
-        std::pair{std::string_view{"output"}, metal_denoise_plane{.buffer = (__bridge void*)output, .byte_offset = 0U, .row_bytes = 0U, .format = format}}
+        std::pair{std::string{"albedo"}, request.albedo},
+        std::pair{std::string{"normal"}, request.normal},
+        std::pair{std::string{"output"}, metal_denoise_plane{.buffer = (__bridge void*)output, .byte_offset = 0U, .row_bytes = 0U, .format = format}}
     };
     std::ranges::for_each(images | std::views::filter([](const auto& entry) static { return entry.second.buffer != nullptr; }), [&](const auto& entry) {
         const auto& [name, plane] = entry;
         const auto mapped = device.newBuffer((__bridge id<MTLBuffer>)plane.buffer);
         REQUIRE(mapped);
         const bool half = plane.format == metal_pixel_format_half4;
-        filter.setImage(name.data(),
+        filter.setImage(name.c_str(),
             mapped,
             half ? oidn::Format::Half3 : oidn::Format::Float3,
             request.width,

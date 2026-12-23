@@ -84,9 +84,9 @@ auto write_texts(std::uint32_t document, CRhinoDocProperties& properties, const 
     std::map<ON_wString, Text_edit, decltype(by_key)> edits{by_key};
     std::ranges::for_each(previous, [&](const ON_UserString& row) { edits.try_emplace(row.m_key, Text_edit{.previous = row.m_string_value, .requested = std::nullopt}); });
     std::ranges::for_each(stated, [&](const ON_UserString& row) { edits[row.m_key].requested = row.m_string_value; });
-    auto changed = edits | std::views::filter([replaces](const auto& row) { return row.second.before().CompareOrdinal(row.second.after(replaces), false) != 0; });
-    const auto writes = changed | std::views::transform([replaces](const auto& row) { return user_string(row.first, row.second.after(replaces)); }) | std::ranges::to<std::vector>();
-    const auto rollback = changed | std::views::transform([](const auto& row) static { return user_string(row.first, row.second.before()); }) | std::ranges::to<std::vector>();
+    std::erase_if(edits, [replaces](const auto& row) { return row.second.before().CompareOrdinal(row.second.after(replaces), false) == 0; });
+    const auto writes = edits | std::views::transform([replaces](const auto& row) { return user_string(row.first, row.second.after(replaces)); }) | std::ranges::to<std::vector>();
+    const auto rollback = edits | std::views::transform([](const auto& row) static { return user_string(row.first, row.second.before()); }) | std::ranges::to<std::vector>();
     const auto apply = [&](int count) {
         auto restore = boost::scope::make_scope_exit([&] noexcept {
             values::contain([&] {

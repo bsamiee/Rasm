@@ -391,7 +391,7 @@ private:
                 const Pose pose = pose_of(object);
                 const auto motion = values::borrowed(pose.visible && pose.motion ? pipeline.GetObjectTransform(index) : nullptr);
                 return motion.and_then([&](const ON_Xform& installed) {
-                    auto box = object.BoundingBox(viewport.transform([](const CRhinoViewport& port) static { return &port; }).value_or(nullptr));
+                    auto box = object.BoundingBox(viewport ? &*viewport : nullptr);
                     return box.IsValid() && box.Transform(installed) ? std::optional{box} : std::nullopt;
                 });
             });
@@ -425,8 +425,8 @@ public:
         return values::contain(true, [&] {
             const values::Protected_region region;
             const auto owner = state_.lock();
-            std::ranges::for_each(values::borrowed(owner.get()),
-                [&](scene::Scene& state) { return channel == CSupportChannels::SC_DRAWFOREGROUND ? print(state, pipeline, now) : bound(state, pipeline, channel, now); });
+            std::ranges::for_each(
+                values::borrowed(owner.get()), [&](scene::Scene& state) { channel == CSupportChannels::SC_DRAWFOREGROUND ? print(state, pipeline, now) : bound(state, pipeline, channel, now); });
             return true;
         });
     }

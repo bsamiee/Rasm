@@ -46,6 +46,8 @@ struct Gesture {
     std::function<void(Hold held, scene::Clock::time_point now)> ended;
     std::shared_ptr<Tracking> tracking{};
     bool attached{true};
+
+    auto take(std::uint64_t hold) -> std::shared_ptr<Tracking> { return tracking && tracking->held->authority->contact.hold == hold ? std::exchange(tracking, nullptr) : nullptr; }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -103,30 +105,29 @@ auto advance_gesture(Gesture& gesture, const std::shared_ptr<Gesture::Tracking>&
     const NSEventPhase phase = event.phase;
     const NSEventMask kind = NSEventMaskFromType(event.type);
     const bool ended = (phase & NSEventPhaseEnded) != 0U;
-    const auto settle = [&](NSEventMask phases) {
-        tracking->phases = phases;
-        gesture.tracking = gesture.tracking == tracking && phases == 0U ? nullptr : gesture.tracking;
-    };
+    const std::uint64_t hold = held.authority->contact.hold;
     const auto abandon = [&] {
-        settle(NSEventMask{});
+        gesture.take(hold).reset();
         return true;
     };
-    const auto follow = [&](const rhino_motion& motion) {
+    const auto follow = [&](const rhino_motion& motion) -> std::optional<Hold> {
         const auto outcome = pointer_over(*viewport, event, now).and_then([&](const Pointer& pointer) {
             record(held, *viewport, pointer);
             return steer(held, motion, *viewport, event, now);
         });
         const bool live = gesture.tracking == tracking && held.authority->active();
-        settle(!live ? NSEventMask{} : ended ? tracking->phases & ~kind : phase == NSEventPhaseNone ? tracking->phases : tracking->phases | kind);
+        const NSEventMask open = ended ? tracking->phases & ~kind : tracking->phases | (phase == NSEventPhaseNone ? NSEventMask{} : kind);
+        tracking->phases = live ? open : NSEventMask{};
+        const auto released = tracking->phases == 0U ? gesture.take(hold) : nullptr;
         const auto changed = [&] {
             return std::ranges::any_of(held.increments.keys(), [&](std::uint32_t column) { return !scene::identical(captured.initials[column], held.list->values[column].current); });
         };
-        auto completed = live && tracking->phases == 0U && outcome && changed() ? std::optional{std::move(tracking->held)} : std::nullopt;
-        std::ranges::for_each(completed, [&](Hold& hold) { std::invoke(gesture.ended, std::move(hold), now); });
+        return live && released && outcome && changed() ? std::optional{std::move(released->held)} : std::nullopt;
     };
     const auto advance = [&] {
         const auto motion = !ended || (tracking->phases & kind) != 0U ? motion_for(*captured.base.snapshot.rows, captured.part, event) : std::nullopt;
-        std::ranges::for_each(motion, follow);
+        auto completed = motion.and_then(follow);
+        std::ranges::for_each(completed, [&](Hold& edit) { std::invoke(gesture.ended, std::move(edit), now); });
         return motion.has_value();
     };
     return !scoped || (phase & NSEventPhaseCancelled) != 0U ? abandon() : advance();
@@ -191,10 +192,7 @@ Gestures::~Gestures() {
     gesture_->tracking.reset();
 }
 
-auto Gestures::interrupt(std::uint64_t hold) -> void {
-    const auto& tracking = gesture_->tracking;
-    gesture_->tracking = tracking && tracking->held->authority->contact.hold == hold ? nullptr : tracking;
-}
+auto Gestures::interrupt(std::uint64_t hold) -> void { gesture_->take(hold).reset(); }
 
 auto monitor_of(NSEventMask mask, std::function<bool(NSEvent* _Nonnull, scene::Clock::time_point)> consumes) -> boost::scope::unique_resource<id, Remove_monitor> {
     const id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask

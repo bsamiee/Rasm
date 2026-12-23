@@ -21,7 +21,6 @@ struct Lens {
     auto includes(const ON_2dPoint& point) const -> bool { return clip ? RhinoPointInPlanarClosedCurve(local(point), *clip, ON_xy_plane, ON_ZERO_TOLERANCE) > 0 : point.DistanceTo(at) <= radius; }
 
     auto rim_toward(const ON_2dPoint& origin) const -> std::optional<ON_2dPoint> {
-        const ON_2dVector away = origin - at;
         const auto on_curve = [&](const ON_Curve& curve) {
             const ON_3dPoint point = local(origin);
             double parameter{};
@@ -32,7 +31,11 @@ struct Lens {
             };
             return outside ? std::optional{located()} : std::nullopt;
         };
-        return clip ? on_curve(*clip) : away.Length() > radius ? std::optional{at + radius * away.UnitVector()} : std::nullopt;
+        const auto on_circle = [&] {
+            const ON_2dVector away = origin - at;
+            return away.Length() > radius ? std::optional{at + radius * away.UnitVector()} : std::nullopt;
+        };
+        return clip ? on_curve(*clip) : on_circle();
     }
 
     auto holds(const ON_BoundingBox& box, double margin) const -> bool {

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <compare>
 #include <concepts>
@@ -31,6 +32,30 @@
 #include "metal/buffer.hpp"
 
 namespace test::metal {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+template <typename Scalar>
+inline constexpr auto scalar_type = [] consteval {
+    struct Scalar_row {
+        bool match;
+        MTLDataType type;
+    };
+
+    constexpr std::array scalars{
+        Scalar_row{.match = std::same_as<Scalar, bool>, .type = MTLDataTypeBool},
+        Scalar_row{.match = std::same_as<Scalar, std::int8_t>, .type = MTLDataTypeChar},
+        Scalar_row{.match = std::same_as<Scalar, std::uint8_t>, .type = MTLDataTypeUChar},
+        Scalar_row{.match = std::same_as<Scalar, std::int16_t>, .type = MTLDataTypeShort},
+        Scalar_row{.match = std::same_as<Scalar, std::uint16_t>, .type = MTLDataTypeUShort},
+        Scalar_row{.match = std::same_as<Scalar, std::int32_t>, .type = MTLDataTypeInt},
+        Scalar_row{.match = std::same_as<Scalar, std::uint32_t>, .type = MTLDataTypeUInt},
+        Scalar_row{.match = std::same_as<Scalar, _Float16>, .type = MTLDataTypeHalf},
+        Scalar_row{.match = std::same_as<Scalar, float>, .type = MTLDataTypeFloat}
+    };
+    const auto match = std::ranges::find(scalars, true, &Scalar_row::match);
+    return match != scalars.end() ? match->type : MTLDataTypeNone;
+}();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -79,12 +104,24 @@ struct Texture_layout {
 };
 
 struct Function_constant {
+    struct Value {
+        MTLDataType type;
+        alignas(std::uint32_t) std::array<std::byte, sizeof(std::uint32_t)> bytes{};
+
+        template <typename Scalar>
+            requires(scalar_type<Scalar> != MTLDataTypeNone)
+        constexpr explicit(false) Value(Scalar scalar) noexcept
+            : type{scalar_type<Scalar>} {
+            std::ranges::copy(std::bit_cast<std::array<std::byte, sizeof(Scalar)>>(scalar), bytes.begin());
+        }
+
+        auto operator<=>(const Value&) const = default;
+    };
+
     NSUInteger index{};
-    std::variant<bool, std::uint32_t, std::int32_t, float> value{};
+    Value value{false};
 
-    auto operator<=>(const Function_constant& other) const noexcept -> std::strong_ordering;
-
-    auto operator==(const Function_constant& other) const noexcept -> bool { return (*this <=> other) == 0; }
+    auto operator<=>(const Function_constant&) const = default;
 };
 
 struct Stitched_graph {
@@ -325,28 +362,6 @@ auto collected(Outcomes&& outcomes) {
     return collected(std::forward<Outcomes>(outcomes), std::identity{});
 }
 
-template <typename Scalar>
-consteval auto scalar_type() -> MTLDataType {
-    struct Scalar_row {
-        bool match;
-        MTLDataType type;
-    };
-
-    constexpr std::array scalars{
-        Scalar_row{.match = std::same_as<Scalar, bool>, .type = MTLDataTypeBool},
-        Scalar_row{.match = std::same_as<Scalar, std::int8_t>, .type = MTLDataTypeChar},
-        Scalar_row{.match = std::same_as<Scalar, std::uint8_t>, .type = MTLDataTypeUChar},
-        Scalar_row{.match = std::same_as<Scalar, std::int16_t>, .type = MTLDataTypeShort},
-        Scalar_row{.match = std::same_as<Scalar, std::uint16_t>, .type = MTLDataTypeUShort},
-        Scalar_row{.match = std::same_as<Scalar, std::int32_t>, .type = MTLDataTypeInt},
-        Scalar_row{.match = std::same_as<Scalar, std::uint32_t>, .type = MTLDataTypeUInt},
-        Scalar_row{.match = std::same_as<Scalar, _Float16>, .type = MTLDataTypeHalf},
-        Scalar_row{.match = std::same_as<Scalar, float>, .type = MTLDataTypeFloat}
-    };
-    const auto match = std::ranges::find(scalars, true, &Scalar_row::match);
-    return match != scalars.end() ? match->type : MTLDataTypeNone;
-}
-
 auto ns_string(std::string_view text) -> NSString* _Nonnull;
 
 auto failure(Compute_failure kind, std::string_view detail, NSError* _Nullable error = nil) -> std::unexpected<Compute_error>;
@@ -483,13 +498,13 @@ private:
 
     template <typename T>
     static constexpr auto pixel_matches(std::type_identity<T>, const Texture_readback& layout) -> bool {
-        constexpr auto component = scalar_type<T>();
+        constexpr auto component = scalar_type<T>;
         return component != MTLDataTypeNone && layout.component == component && layout.channels == 1 && layout.block_bytes == sizeof(T);
     }
 
     template <typename T, std::size_t N>
     static constexpr auto pixel_matches(std::type_identity<std::array<T, N>>, const Texture_readback& layout) -> bool {
-        constexpr auto component = scalar_type<T>();
+        constexpr auto component = scalar_type<T>;
         return component != MTLDataTypeNone && layout.component == component && layout.channels == N && layout.block_bytes == sizeof(std::array<T, N>);
     }
 

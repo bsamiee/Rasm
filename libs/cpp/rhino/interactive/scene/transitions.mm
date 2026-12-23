@@ -144,9 +144,9 @@ auto rest(List& list, double Value::* at) noexcept -> void {
     edit ? rest(list, at, edit->components) : rest(list, at, indices_of(list.values));
 }
 
-auto changed(List& list, Clock::time_point now, double duration) -> void {
+auto changed(List& list, Clock::time_point until) -> void {
     list.revision += 1U;
-    list.settled = std::max(list.settled, Clock::after(now, std::max(list.rows->longest_transition, duration)));
+    list.settled = std::max(list.settled, until);
     values::contain([&] { redraw(list); });
 }
 
@@ -192,8 +192,8 @@ auto sample(List& list, const rhino_value_samples& input, Clock::time_point now)
         values::enumerator_of(input.kind),
         values::elements_of(input.rows, input.count))
         .transform([&](bool updated) {
-            const auto accepted = updated ? std::optional{now} : std::nullopt;
-            std::ranges::for_each(accepted, [&list](Clock::time_point at) { changed(list, at, 0.0); });
+            const auto until = updated ? std::optional{Clock::after(now, list.rows->longest_transition)} : std::nullopt;
+            std::ranges::for_each(until, [&list](Clock::time_point end) { changed(list, end); });
         });
 }
 
@@ -225,7 +225,7 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
                                 ? value.accepted(target)
                                 : Value{.current = travel > 0.0 ? from : target, .initial = target, .requested = target, .from = from, .changed = now, .transition = transition, .duration = travel};
                 });
-                changed(list, now, duration);
+                changed(list, Clock::after(now, std::max(list.rows->longest_transition, duration)));
             });
         });
 }

@@ -193,6 +193,11 @@ private:
     }
 };
 
+struct Redraw {
+    std::reference_wrapper<CRhinoView> window;
+    Animation_request request;
+};
+
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -265,10 +270,18 @@ auto paint_departures(List& list, Scene& state, CRhinoDisplayPipeline& pipeline,
     return paint_all(list.departures, departing);
 }
 
-auto animated_window(const List& list, const Evaluation& evaluation, const CRhinoDisplayPipeline& pipeline) -> std::optional<CRhinoView&> {
+auto next_redraw(const Scene& state, const List& list, const Evaluation& evaluation, const CRhinoDisplayPipeline& pipeline) -> std::optional<Redraw> {
     const Frame& frame = *evaluation.frame;
     const bool continues = !evaluation.complete && (is_animating(list, evaluation, frame.at) || !list.departures.empty());
-    return continues ? values::borrowed(pipeline.GetRhinoView()) : std::nullopt;
+    const auto animated = continues ? values::borrowed(pipeline.GetRhinoView()) : std::nullopt;
+    return animated.and_then([&](CRhinoView& window) {
+        const auto hint = viewport::active_viewport_of(pipeline).and_then([&](const CRhinoViewport& port) { return redraw_hint(state, list, port); });
+        const Animation_request next{.parent = window.RuntimeSerialNumber(), .frame = frame.serial, .hint = hint.value_or(CRhinoView::regenerate_display_hint)};
+        const auto covers = [&next](const Animation_request& prior) {
+            return prior.parent == next.parent && prior.frame == next.frame && (prior.hint == next.hint || next.hint != CRhinoView::regenerate_display_hint);
+        };
+        return state.animated.transform(covers).value_or(false) ? std::nullopt : std::optional{Redraw{.window = window, .request = next}};
+    });
 }
 
 }
@@ -296,22 +309,11 @@ auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selec
                     state, list, evaluation, evaluation.view, frame.at, pipeline, indices_of(parts_of(list, selection)), selection, values::borrowed(interactive || output ? &list : nullptr));
                 const auto result = departed ? painted : departed;
                 with_depth(pipeline, Occlusion::front, [&] { draw_labels(list, evaluation, pipeline, selection, frame.at); });
-                const auto shown = result.transform([&] {
-                    const auto visible = values::borrowed(interactive ? &evaluation : nullptr);
-                    std::ranges::for_each(visible, [&](Evaluation& drawn) { publish(list, drawn); });
-                });
-                const auto animation = interactive ? animated_window(list, evaluation, pipeline) : std::nullopt;
-                std::ranges::for_each(animation, [&](CRhinoView& window) {
-                    const auto requested = viewport::active_viewport_of(pipeline).and_then([&](const CRhinoViewport& port) { return redraw_hint(state, list, port); });
-                    const Animation_request next{.parent = window.RuntimeSerialNumber(), .frame = frame.serial, .hint = requested.value_or(CRhinoView::regenerate_display_hint)};
-                    const auto queued = [&next](const Animation_request& prior) {
-                        return prior.parent == next.parent && prior.frame == next.frame && (prior.hint == next.hint || next.hint != CRhinoView::regenerate_display_hint);
-                    };
-                    const auto pending = state.animated.transform(queued).value_or(false) ? std::nullopt : std::optional{next};
-                    std::ranges::for_each(pending, [&](const Animation_request& request) {
-                        state.animated = request;
-                        window.Redraw(request.hint);
-                    });
+                const auto shown = interactive ? result.transform([&] { publish(list, evaluation); }) : result;
+                const auto animation = interactive ? next_redraw(state, list, evaluation, pipeline) : std::nullopt;
+                std::ranges::for_each(animation, [&state](const Redraw& next) {
+                    state.animated = next.request;
+                    next.window.get().Redraw(next.request.hint);
                 });
                 return shown;
             })

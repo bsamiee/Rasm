@@ -167,9 +167,15 @@ auto drawn_of(const Rows& rows, const Programs& programs, const rhino_part& part
     const auto form = [&](const auto& row) { digest = std::ranges::fold_left(words_of(row), digest, mixed); };
     const auto geometry = [&](std::uint32_t index) { add(rows.geometries[index].content()); };
     const auto rail = [&](const rhino_rail& track) {
-        add(track.degree, track.flags, track.path_flags, track.curve.kind, track.curve.parameter, track.places.count, track.mappings.count);
+        add(track.degree,
+            track.flags,
+            track.path_flags,
+            track.curve.kind,
+            track.curve.parameter,
+            track.mappings.count,
+            track.places.count,
+            track.places.count == 0U ? rows.geometries[track.geometry].content() : 0U);
         std::ranges::for_each(slice(rows.rail_maps, track.mappings), [&](const rhino_rail_map& map) { add(map.curve.kind, map.curve.parameter, map.domain.t0, map.domain.t1); });
-        std::ranges::for_each(track.places.count == 0U ? std::optional{track.geometry} : std::nullopt, geometry);
     };
     const Scalar_walk walk{rows, [&](const rhino_scalar& scalar) { add(scalar.constant, programs.reads.at(std::bit_cast<std::uint64_t>(scalar.program)).digest); }};
     const auto text = [&](rhino_range range) { add(text_of(rows, range).DataCRC(0U)); };
@@ -234,7 +240,7 @@ auto drawn_of(const Rows& rows, const Programs& programs, const rhino_part& part
             form(shape.viewport);
             form(shape.mode);
             placements(shape.places);
-            std::ranges::for_each(shape.clip != 0U ? std::optional{shape.clip - 1U} : std::nullopt, geometry);
+            add(shape.clip != 0U, shape.clip == 0U ? 0U : rows.geometries[shape.clip - 1U].content());
             sources(shape.objects, shape.geometry);
             std::ranges::for_each(slice(rows.inset_layers, shape.layers), [&](const rhino_inset_layer& layer) {
                 form(layer.mode);
@@ -254,8 +260,7 @@ auto drawn_of(const Rows& rows, const Programs& programs, const rhino_part& part
             const auto id = rows.components[index].id;
             add(id != 0U, id == 0U ? index : id);
         });
-        const auto track = values::borrowed(rides(motion) ? &rows.rails[motion.rail] : nullptr);
-        std::ranges::for_each(track, rail);
+        std::ranges::for_each(rail_of(rows, motion), rail);
     });
     std::ranges::for_each(slice(rows.primitives, part.primitives), [&](const Primitive& primitive) {
         add(primitive.shape.index(), primitive.hatch_pitch, primitive.hatch_angle);

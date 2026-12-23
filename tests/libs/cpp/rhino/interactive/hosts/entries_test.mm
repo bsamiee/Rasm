@@ -63,23 +63,22 @@ TEST_CASE("A typed percentage is a share of the stated whole, else a point in th
                 return rhino_status_done;
             },
         .released = [](void*) static noexcept {},
-        .context = &cancellations, .paint = nullptr
+        .context = &cancellations,
+        .paint = nullptr
     };
     constexpr unsigned list_pool = 1U + viewport::Displays::pool_count;
     const auto state = std::make_shared<scene::Scene>(std::make_shared<viewport::Displays>(1U), list_pool, list_pool + 1U);
-    const auto list = std::make_shared<scene::List>(values::Registration{callbacks}, state, rhino_handle{}, std::make_shared<const scene::Rows>());
-    const auto installed = state->lists.add([&](rhino_handle key) {
-        list->handle = key;
-        return list;
-    });
+    const auto installed = state->lists.add([&](rhino_handle key) { return std::make_shared<scene::List>(values::Registration{callbacks}, state, key, std::make_shared<const scene::Rows>()); })
+                               .and_then([&](rhino_handle key) { return state->lists.find(key); });
     REQUIRE(installed.has_value());
+    const auto& list = installed->get();
     scene::define(*list, *std::move(prepared), at);
     const auto overlay = std::make_shared<Overlay>(state, std::weak_ptr<const Overlays>{}, Binding{.owner = {}, .document = document, .viewport = contact.viewport_serial}, at);
     const auto attachment = state->hosts.add([&](rhino_handle key) { return std::make_unique<Attachment>(list, overlay, key); });
     REQUIRE(attachment.has_value());
     const auto target = overlay->part_of(Part{.list = list->handle, .part = part});
     const auto authority = gestures::acquire(list, part, document, at, contact);
-    auto held = gestures::press(list, std::array{column}, document, part, authority);
+    auto held = gestures::press(list, std::array{column}, document, at, part, authority);
     REQUIRE((held && target));
 
     const auto entry = std::make_shared<Entry>(overlay, *target, *std::move(held), scene::Field{.component = column, .format = 0U, .box = {}}, contact, std::shared_ptr<Pointer_drag>{});

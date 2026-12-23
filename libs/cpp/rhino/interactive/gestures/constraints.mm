@@ -453,7 +453,7 @@ auto projected_point(const Settings& settings, const CRhinoViewport& viewport, c
                 const int count = ON_Intersect(constraint, reach, hits[0], hits[1]);
                 return near_of(sight, std::span{hits}.first(static_cast<std::size_t>(count)), point);
             };
-            return sphere.and_then(limited).or_else([&]() -> std::optional<ON_3dPoint> { return sphere ? std::nullopt : std::optional{point}; });
+            return sphere.transform(limited).value_or(std::optional{point});
         });
     };
     const auto plane = [&](const ON_Plane& constraint) -> std::optional<ON_3dPoint> {

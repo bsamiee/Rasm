@@ -38,10 +38,7 @@ public:
         std::optional<std::uint32_t> document;
         std::atomic<bool> active{true};
 
-        auto notify(CRhinoDoc& doc, std::uint32_t serial) const noexcept -> void {
-            const bool listening = document.value_or(serial) == serial && active.load(std::memory_order_acquire);
-            std::ranges::for_each(values::borrowed(listening ? &callback : nullptr), [&doc](const auto& held) { values::contain(std::bind_front(std::cref(held), std::ref(doc))); });
-        }
+        auto observes(std::uint32_t serial) const noexcept -> bool { return document.value_or(serial) == serial && active.load(std::memory_order_acquire); }
     };
 
     Close_registration(std::shared_ptr<Observer> observer, std::shared_ptr<Watcher> source) noexcept
@@ -146,11 +143,12 @@ private:
     auto notify_closing(CRhinoDoc& doc) const -> void {
         const auto observers = close_gate_.run([this] noexcept { return close_entries_; });
         std::ranges::for_each(values::borrowed(observers.get()), [&doc](const auto& entries) {
-            const auto serial = doc.RuntimeSerialNumber();
-            std::ranges::for_each(entries, [&doc, serial](const auto& weak) {
-                const auto listener = weak.lock();
-                std::ranges::for_each(values::borrowed(listener.get()), [&doc, serial](const auto& held) { held.notify(doc, serial); });
-            });
+            const auto listener_of = [serial = doc.RuntimeSerialNumber()](const std::weak_ptr<Close_registration::Observer>& entry) {
+                auto listener = entry.lock();
+                return listener && listener->observes(serial) ? std::optional{std::move(listener)} : std::nullopt;
+            };
+            std::ranges::for_each(
+                entries | std::views::transform(listener_of) | std::views::join, [&doc](const auto& listener) { values::contain(std::bind_front(std::cref(listener->callback), std::ref(doc))); });
         });
     }
 

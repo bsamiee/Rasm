@@ -167,10 +167,11 @@ public:
     }
 
     auto leave() noexcept -> void {
-        gate_.run([this] noexcept {
+        const auto claimed = gate_.run([this] noexcept {
             --depth_;
-            schedule();
+            return schedule();
         });
+        std::ranges::for_each(claimed, &Drain::dispatch);
     }
 
     auto post(Notice&& notice) -> const Notice& {
@@ -179,23 +180,29 @@ public:
     }
 
 private:
-    auto schedule() noexcept -> void {
-        const bool ready = !scheduled_ && depth_ == 0UZ && !pending_.empty();
-        std::ranges::for_each(values::borrowed(ready ? this : nullptr), [](Queue& queue) static noexcept {
-            queue.scheduled_ = true;
-            dispatch_async_f(dispatch_get_main_queue(), &queue, [](void* _Nullable context) static noexcept { static_cast<Queue*>(context)->drain(); });
-        });
+    struct Drain {
+        std::reference_wrapper<Queue> queue;
+
+        auto dispatch() const noexcept -> void {
+            dispatch_async_f(dispatch_get_main_queue(), &queue.get(), [](void* _Nullable context) static noexcept { static_cast<Queue*>(context)->drain(); });
+        }
+    };
+
+    auto schedule() noexcept -> std::optional<Drain> {
+        const bool due = !scheduled_ && depth_ == 0UZ && !pending_.empty();
+        scheduled_ = scheduled_ || due;
+        return due ? std::optional{Drain{.queue = *this}} : std::nullopt;
     }
 
     auto drain() noexcept -> void {
         const values::Protected_region region;
-        std::list<Notice> batch;
-        gate_.run([&] noexcept { std::ranges::for_each(values::borrowed(depth_ == 0UZ ? &pending_ : nullptr), [&batch](std::list<Notice>& ready) noexcept { batch.splice(batch.end(), ready); }); });
+        const auto batch = gate_.run([this] noexcept { return depth_ == 0UZ ? std::exchange(pending_, {}) : std::list<Notice>{}; });
         std::ranges::for_each(batch, [](const Notice& notice) static noexcept { values::contain([&notice] { notice.send(false); }); });
-        gate_.run([this] noexcept {
+        const auto claimed = gate_.run([this] noexcept {
             scheduled_ = false;
-            schedule();
+            return schedule();
         });
+        std::ranges::for_each(claimed, &Drain::dispatch);
     }
 
     std::size_t depth_{};
@@ -242,7 +249,7 @@ auto Event_text::from(const ON_wString& first, const ON_wString& second) -> std:
     return encoded ? std::optional{std::move(*encoded)} : std::nullopt;
 }
 
-auto Event::encode(rhino_event_kind kind) const noexcept -> rhino_event {
+auto Event::encode(rhino_event_kind kind) const -> rhino_event {
     const auto build = [&](std::span<const rhino_uuid> ids, std::span<const std::uint32_t> serials, std::span<const std::uint16_t> units, std::size_t split) noexcept {
         return rhino_event{
             .ids = ids.data(),
@@ -322,8 +329,7 @@ auto Watcher::deliver_to(const std::shared_ptr<const Listeners>& listeners, rhin
     Notice notice{.listeners = listeners, .event = std::move(event), .kind = kind, .headless_application = RhinoApp().IsHeadless(), .main = values::on_main_thread()};
     const auto post = [&] -> const Notice& { return Queue::instance.post(std::move(notice)); };
     const auto& held = std::ranges::any_of(notice.recipients(false, notice.event.document.headless.value_or(false)), &Subscription::active) ? values::contain(std::cref(notice), post) : notice;
-    const bool phase = (phase_kinds & bit_for(kind)) != 0U;
-    std::ranges::for_each(values::borrowed(phase ? &held : nullptr), [](const Notice& observed) static { observed.send(true); });
+    held.send(true);
 }
 
 auto Watcher::vote(const CRhinoDoc& document, std::span<std::int32_t> layers, bool quiet) -> std::optional<int> {
@@ -352,8 +358,15 @@ auto Watcher::vote(const CRhinoDoc& document, std::span<std::int32_t> layers, bo
                 enum class Layer_decision : std::uint8_t { deny, allow, partial };
                 const auto count = std::ranges::count_if(kept, [](std::int32_t layer) static { return layer >= 0; });
                 const auto decision = count == 0 ? Layer_decision::deny : count == std::ranges::ssize(kept) ? Layer_decision::allow : Layer_decision::partial;
-                std::ranges::for_each(values::borrowed(decision == Layer_decision::partial ? &kept : nullptr), [layers](const auto& retaining) { std::ranges::copy(retaining, layers.begin()); });
-                return static_cast<int>(decision);
+                switch (decision) {
+                case Layer_decision::deny:
+                case Layer_decision::allow:
+                    return static_cast<int>(decision);
+                case Layer_decision::partial:
+                    std::ranges::copy(kept, layers.begin());
+                    return static_cast<int>(decision);
+                }
+                __builtin_verbose_trap("events", "layer decision outside Layer_decision");
             });
         };
         return voters.empty() ? std::nullopt : tally();

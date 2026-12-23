@@ -317,18 +317,24 @@ auto announce(List& list, Clock::time_point now, bool observed = false) -> void 
         const auto due = [&](const std::optional<gestures::Event>& event [[clang::lifetimebound]], const std::optional<std::uint32_t>& part) {
             return event && !part && registered() ? std::optional<const gestures::Event&>{*event} : std::nullopt;
         };
-        std::ranges::for_each(values::borrowed(current() ? &list : nullptr), [&](List& live) {
-            const auto notify = [&live](const gestures::Event& event) { gestures::notify(live, event); };
-            notify({.kind = rhino_display_event_kind_adopted, .definition = generation});
-            std::ranges::for_each(due(hover, interaction.hovered), notify);
-            std::ranges::for_each(due(focus, interaction.focused), notify);
-            const auto attached = current() ? hosts_of(*state, list.handle) | std::views::keys | std::ranges::to<std::vector>() : std::vector<rhino_handle>{};
-            std::ranges::for_each(attached | std::views::take_while([&](rhino_handle) { return current(); }), [&](rhino_handle handle) {
-                const auto retained = state->hosts.find(handle).transform([](const std::shared_ptr<Host>& host) static { return host; }).value_or(nullptr);
-                std::ranges::for_each(values::borrowed(retained.get()), [now](Host& host) { host.redefined(now); });
-            });
-            std::ranges::for_each(values::borrowed(!attached.empty() && current() ? &live : nullptr), [](const List& drawn) static { redraw(drawn); });
-        });
+        const auto standing = [&] { return values::require(current(), values::Rhino_error::mismatched); };
+        const auto notify = [&list](const gestures::Event& event) { gestures::notify(list, event); };
+        return standing()
+            .transform([&] {
+                notify({.kind = rhino_display_event_kind_adopted, .definition = generation});
+                std::ranges::for_each(due(hover, interaction.hovered), notify);
+                std::ranges::for_each(due(focus, interaction.focused), notify);
+            })
+            .and_then(standing)
+            .transform([&] { return hosts_of(*state, list.handle) | std::views::keys | std::ranges::to<std::vector>(); })
+            .and_then([&](const std::vector<rhino_handle>& attached) {
+                std::ranges::for_each(attached | std::views::take_while([&](rhino_handle) { return current(); }), [&](rhino_handle handle) {
+                    const auto retained = state->hosts.find(handle).transform([](const std::shared_ptr<Host>& host) static { return host; }).value_or(nullptr);
+                    std::ranges::for_each(values::borrowed(retained.get()), [now](Host& host) { host.redefined(now); });
+                });
+                return values::require(!attached.empty() && current(), values::Rhino_error::missing);
+            })
+            .transform([&list] { redraw(list); });
     });
 }
 
@@ -422,20 +428,20 @@ auto adopt(List& list, List_snapshot next, Clock::time_point now) -> void {
     list.evaluations.swap(entering);
     std::ranges::for_each(departure, [&](Departure& held) { list.departures.push_back(std::move(held)); });
     list.measurements.clear();
-    const bool redefined = list.defined != 0U;
     const bool observed = magic_enum::enum_flags_test(prior.presence, rhino_presence_flags_observe);
     std::ranges::for_each(values::borrowed(edit.get()), [&](Active_edit& active) { active.parts.swap(parts); });
     edit.reset();
     list.pending.reset();
     static_cast<List_snapshot&>(list) = std::move(next);
-    std::ranges::for_each(values::borrowed(redefined ? &list : nullptr), [now, observed](List& live) { announce(live, now, observed); });
+    announce(list, now, observed);
 }
 
 }
 
 auto settle(List& list, Clock::time_point now) -> void {
     const auto next = list.pending;
-    std::ranges::for_each(values::borrowed(next && keeps(list, *next) ? &list : nullptr), [&](List& live) { adopt(live, successor_of(live, next), now); });
+    auto successor = next && keeps(list, *next) ? std::optional{successor_of(list, next)} : std::nullopt;
+    std::ranges::for_each(successor, [&list, now](List_snapshot& snapshot) { adopt(list, std::move(snapshot), now); });
 }
 
 auto define(List& list, Rows rows, Clock::time_point now) -> void {
@@ -445,22 +451,23 @@ auto define(List& list, Rows rows, Clock::time_point now) -> void {
 }
 
 auto List::finish_read(Clock::time_point now) noexcept -> void {
-    const auto outer = values::borrowed(--readers.depth_ == 0U ? this : nullptr);
-    std::ranges::for_each(outer, [now](List& list) noexcept {
-        list.nested_evaluations.clear();
-        const auto queued = values::borrowed(list.pending && !list.readers.adoption_queued_ ? &list : nullptr);
-        std::ranges::for_each(queued, [now](List& held) {
-            values::contain([&] {
-                values::post([owner = held.state, key = held.handle, now] {
-                    const auto dispatched = Clock::now();
-                    const values::Protected_region region;
-                    std::ranges::for_each(access_of(owner, key), [&](const List_access& target) {
-                        target.list->readers.adoption_queued_ = false;
-                        settle(*target.list, std::max(now, dispatched));
-                    });
-                });
-                held.readers.adoption_queued_ = true;
+    const auto conclude = [&] {
+        nested_evaluations.clear();
+        const auto adopt_pending = [owner = state, key = handle, now, clock = Clock::now] {
+            const auto dispatched = std::invoke(clock);
+            const values::Protected_region region;
+            std::ranges::for_each(access_of(owner, key), [&](const List_access& target) {
+                target.list->readers.adoption_queued_ = false;
+                settle(*target.list, std::max(now, dispatched));
             });
+        };
+        return pending && !readers.adoption_queued_ ? std::optional{adopt_pending} : std::nullopt;
+    };
+    const auto due = --readers.depth_ == 0U ? conclude() : std::nullopt;
+    std::ranges::for_each(due, [this](const auto& work) {
+        values::contain([&] {
+            values::post(work);
+            readers.adoption_queued_ = true;
         });
     });
 }

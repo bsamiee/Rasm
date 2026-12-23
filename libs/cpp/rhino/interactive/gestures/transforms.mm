@@ -50,9 +50,13 @@ struct Lowering::Loop final {
         std::weak_ptr<Authority> capture;
         std::uint64_t version;
         scene::Clock::time_point at;
+
+        auto target() const -> std::shared_ptr<scene::List> {
+            const auto held = capture.lock();
+            return held && held->active() && held->sample_version == version ? held->list.lock() : nullptr;
+        }
     };
 
-    std::weak_ptr<scene::List> list;
     std::flat_set<std::uint32_t> components;
     std::shared_ptr<scene::Active_edit> edit;
     std::optional<std::uint32_t> part;
@@ -60,20 +64,24 @@ struct Lowering::Loop final {
 
     auto lower() -> void {
         const auto marked = std::exchange(pending, std::nullopt);
-        const auto source = list.lock();
-        std::ranges::for_each(marked, [&](const Feedback& feedback) {
+        std::ranges::for_each(marked, [](const Feedback& feedback) static {
             const auto capture = feedback.capture.lock();
-            const auto owns = [&] { return capture && capture->active() && capture->sample_version == feedback.version; };
-            const auto delivery = source && owns() && magic_enum::enum_flags_test(source->rows->presence, rhino_presence_flags_follows) ? values::borrowed(source.get()) : std::nullopt;
+            const auto source = feedback.target();
+            const auto delivery = source && magic_enum::enum_flags_test(source->rows->presence, rhino_presence_flags_follows) ? values::borrowed(source.get()) : std::nullopt;
             std::ranges::for_each(delivery, [&](scene::List& held) {
                 const Event event{.object = {.document = capture->document, .id = {}}, .kind = rhino_display_event_kind_moved};
                 const auto outcome = raise(held, event, feedback.sample);
                 const auto disposition = outcome ? std::optional{false} : outcome.error() == values::Rhino_error::declined ? std::optional{true} : std::nullopt;
-                const auto& contact = feedback.sample.contact;
-                const auto current = owns() && !capture->superseded_press && contact && disposition ? held.interaction.held(contact->hold) : std::nullopt;
-                const auto settled = current && (held.current(contact->definition) ? *current == contact->part : held.rows->part_index(contact->editing_part) == current) ? disposition : std::nullopt;
-                std::ranges::for_each(settled, [&](bool faulted) { interact(held, feedback.at, [faulted](scene::Interaction& next) { next.pressed->faulted = faulted; }); });
-                std::ranges::for_each(values::borrowed(owns() ? &held : nullptr), [](const scene::List& shown) static { scene::redraw(shown); });
+                const auto settled = disposition.and_then([&](bool faulted) -> std::optional<scene::Press> {
+                    const auto& contact = feedback.sample.contact;
+                    const auto current = feedback.target() && !capture->superseded_press && contact ? held.interaction.held(contact->hold) : std::nullopt;
+                    const bool same = current && (held.current(contact->definition) ? *current == contact->part : held.rows->part_index(contact->editing_part) == current);
+                    return same ? held.interaction.pressed.transform([faulted](const scene::Press& pressed) { return scene::Press{.part = pressed.part, .faulted = faulted, .hold = pressed.hold}; })
+                                : std::nullopt;
+                });
+                std::ranges::for_each(settled, [&](const scene::Press& pressed) { interact(held, feedback.at, [&pressed](scene::Interaction& next) { next.pressed = pressed; }); });
+                const auto shown = feedback.target();
+                std::ranges::for_each(values::borrowed(shown.get()), [](const scene::List& live) static { scene::redraw(live); });
             });
         });
     }
@@ -87,6 +95,11 @@ auto fallback_of(const scene::List& list) -> std::optional<std::uint32_t> {
         const auto first = std::ranges::begin(holds);
         return first != std::ranges::end(holds) && std::ranges::next(first) == std::ranges::end(holds) ? std::optional{*first} : std::nullopt;
     });
+}
+
+auto tooltip_of(const scene::Rows& rows [[clang::lifetimebound]], std::uint32_t part) -> std::optional<const ON_wString&> {
+    const rhino_range tooltip = rows.parts[part].tooltip;
+    return tooltip.count == 0U ? std::nullopt : std::optional<const ON_wString&>{scene::text_of(rows, tooltip)};
 }
 
 auto guide(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& from, const ON_3dPoint& to, const ON_Color& color) -> void {
@@ -221,9 +234,7 @@ public:
 
     auto prompt() const -> ON_wString override {
         const auto part = state_ && owns() ? state_->part() : std::nullopt;
-        return part.or_else([this] { return fallback_of(*list_); })
-            .transform([this](std::uint32_t active) { return scene::text_of(*list_->rows, list_->rows->parts[active].tooltip); })
-            .value_or(ON_wString::EmptyString);
+        return part.or_else([this] { return fallback_of(*list_); }).and_then([this](std::uint32_t active) { return tooltip_of(*list_->rows, active); }).value_or(ON_wString::EmptyString);
     }
 
 private:
@@ -392,7 +403,7 @@ auto edit_of(scene::List& list) -> std::shared_ptr<scene::Active_edit> {
 }
 
 Lowering::Lowering(const std::shared_ptr<scene::List>& list, std::span<const std::uint32_t> components, std::optional<std::uint32_t> part)
-    : loop_{std::make_shared<Loop>(Loop{.list = list, .components = components | std::ranges::to<std::flat_set<std::uint32_t>>(), .edit = edit_of(*list), .part = part})},
+    : loop_{std::make_shared<Loop>(Loop{.components = components | std::ranges::to<std::flat_set<std::uint32_t>>(), .edit = edit_of(*list), .part = part})},
       source_{dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_OR, 0U, 0U, dispatch_get_main_queue())} {
     auto active = *loop_->edit;
     active.parts.insert_range(part);
@@ -448,17 +459,23 @@ auto accepts(CRhinoGet::result result) noexcept -> bool { return std::ranges::co
 
 auto retire(scene::List& list, Authority& authority, scene::Clock::time_point at) -> bool {
     const bool finished = authority.finish();
-    const auto pressed = finished && !authority.superseded_press ? list.interaction.held(authority.contact.hold) : std::nullopt;
-    std::ranges::for_each(pressed, [&](std::uint32_t) { interact(list, at, [](scene::Interaction& next) { next.pressed.reset(); }); });
+    const auto released = [&] {
+        auto next = list.interaction;
+        next.pressed.reset();
+        return finished && !authority.superseded_press && list.interaction.held(authority.contact.hold) ? std::optional{next} : std::nullopt;
+    };
+    std::ranges::for_each(released(), [&](const scene::Interaction& next) { interact(list, at, [&next](scene::Interaction& current) { current = next; }); });
     return finished;
 }
 
+auto cancellation(scene::List& list, Authority& authority, scene::Clock::time_point at) -> std::optional<Event> {
+    const bool retired = authority.list.lock().get() == &list && retire(list, authority, at);
+    return retired && authority.announced ? std::optional{Event{.object = {.document = authority.document, .id = {}}, .kind = rhino_display_event_kind_canceled, .contact = authority.contact}}
+                                          : std::nullopt;
+}
+
 auto cancel_modal(scene::List& list, Authority& authority, scene::Clock::time_point at) -> void {
-    std::ranges::for_each(values::borrowed(authority.list.lock().get() == &list ? &authority : nullptr), [&](Authority& owned) {
-        const bool retired = retire(list, owned, at);
-        std::ranges::for_each(values::borrowed(retired && owned.announced ? &owned : nullptr),
-            [&](const Authority& announced) { notify(list, Event{.object = {.document = announced.document, .id = {}}, .kind = rhino_display_event_kind_canceled, .contact = announced.contact}); });
-    });
+    std::ranges::for_each(cancellation(list, authority, at), [&list](const Event& canceled) { notify(list, canceled); });
 }
 
 auto hold(const std::shared_ptr<scene::List>& list,
@@ -507,8 +524,7 @@ auto carry(scene::Scene& state,
     const auto rows = list->rows;
     Carry_getter getter{state, list, document, part, viewport.RuntimeSerialNumber(), *authority};
     getter.SetDocument(document.RuntimeSerialNumber());
-    const auto tooltip = rows->parts[part].tooltip;
-    std::ranges::for_each(values::borrowed(tooltip.count != 0U ? &scene::text_of(*rows, tooltip) : nullptr), [&](const ON_wString& text) { getter.SetCommandPrompt(text); });
+    std::ranges::for_each(tooltip_of(*rows, part), [&getter](const ON_wString& text) { getter.SetCommandPrompt(text); });
     getter.PermitObjectSnap(FALSE);
     authority->claim({});
     interact(*list, now, [part, hold = authority->contact.hold](scene::Interaction& next) { next.pressed = scene::Press{.part = part, .faulted = false, .hold = hold}; });
@@ -538,10 +554,14 @@ auto carry(scene::Scene& state,
     });
     const auto empty = !authority->active() ? CRhinoCommand::cancel : result == CRhinoGet::point ? CRhinoCommand::nothing : getter.CommandResult();
     return list->read(ended, [&] {
-        const auto accepted = event.transform([&](const Event& ran) { return retire(*list, *authority, ended) ? result_of(raise(*list, ran)) : empty; });
-        std::ranges::for_each(values::borrowed(accepted ? nullptr : authority.get()), [&](Authority& refused) { cancel_modal(*list, refused, ended); });
+        const auto accept = [&](const Event& ran) { return retire(*list, *authority, ended) ? result_of(raise(*list, ran)) : empty; };
+        const auto refuse = [&] {
+            cancel_modal(*list, *authority, ended);
+            return empty;
+        };
+        const auto finished = event ? accept(*event) : refuse();
         scene::settle(*list, ended);
-        return accepted.value_or(empty);
+        return finished;
     });
 }
 
@@ -612,7 +632,7 @@ auto enclose(const std::shared_ptr<scene::List>& list,
         authority->retarget(active);
         authority->contact.sampled = pointer_contact(port);
         const auto contact = authority->contact;
-        auto places = places_of(reader, input.places);
+        const auto places = places_of(reader, input.places);
         std::flat_map<std::uint32_t, double> selected;
         const auto writable = [&](const auto& entry) { return !scene::is_locked(reader.rows(), std::get<1>(entry).component); };
         std::ranges::for_each(std::views::zip(places, members) | std::views::filter(writable), [&](const auto& entry) {
@@ -624,7 +644,7 @@ auto enclose(const std::shared_ptr<scene::List>& list,
             selected.insert_or_assign(join.component, chooses(before, inside) ? 1.0 : 0.0);
         });
         const auto apply = [&] {
-            return press(list, selected.keys(), document.RuntimeSerialNumber(), active, authority).and_then([&](Hold held) {
+            return press(list, selected.keys(), document.RuntimeSerialNumber(), at, active, authority).and_then([&](Hold held) {
                 auto accepted = std::views::zip_transform(
                                     [&](std::uint32_t column, double value) {
                                         const auto limit = scene::scale_of(reader.rows().components[column]).side_of(value);
@@ -642,10 +662,9 @@ auto enclose(const std::shared_ptr<scene::List>& list,
                 });
             });
         };
+        const auto finish = [&] { return values::require(retire(*list, *authority, at), values::Rhino_error::declined); };
         const auto cancel = [&] {
-            std::ranges::for_each(values::borrowed(selected.empty() ? list.get() : nullptr),
-                [&](const scene::List& held) { notify(held, Event{.object = {.document = authority->document, .id = {}}, .kind = rhino_display_event_kind_canceled, .contact = contact}); });
-            return std::expected<void, values::Rhino_error>{};
+            return finish().transform([&] { notify(*list, Event{.object = {.document = authority->document, .id = {}}, .kind = rhino_display_event_kind_canceled, .contact = contact}); });
         };
         const auto publish = [&] {
             auto event = Event::in(rhino_display_event_kind_ran, port, ON_3dPoint::Origin, edit, active);
@@ -655,8 +674,9 @@ auto enclose(const std::shared_ptr<scene::List>& list,
                 return list->current(defined) ? raise(*list, event) : std::expected<void, values::Rhino_error>{};
             });
         };
-        const auto finished = selected.empty() ? values::require(retire(*list, *authority, at), values::Rhino_error::declined) : apply();
-        return result_of(finished.and_then([&] { return edit == std::numeric_limits<std::uint32_t>::max() ? cancel() : publish(); }));
+        const bool publishes = edit != std::numeric_limits<std::uint32_t>::max();
+        const auto finished = !selected.empty() ? apply() : publishes ? finish() : cancel();
+        return result_of(finished.and_then([&] { return publishes ? publish() : std::expected<void, values::Rhino_error>{}; }));
     };
     const auto selected = [&](std::uint32_t active) {
         const auto* const port = drawn ? CRhinoViewport::FromRuntimeSerialNumber(captured) : nullptr;
@@ -681,7 +701,7 @@ auto enter_number(const std::shared_ptr<scene::List>& list, double number, std::
                 const auto* const shown = CRhinoViewport::FromRuntimeSerialNumber(viewport);
                 const auto view = values::borrowed(shown != nullptr && shown->DocumentRuntimeSerialNumber() == document ? shown : nullptr);
                 const auto authority = acquire(list, part, document, now, pointer_contact(view));
-                return press(list, std::array{selected}, document, part, authority).and_then([&](Hold held) {
+                return press(list, std::array{selected}, document, now, part, authority).and_then([&](Hold held) {
                     const auto id = list->rows->components[selected].id;
                     authority->announce();
                     return apply_move(*held, selected, number / scene::scale_of(format_of(*list, selected)), now).and_then([&] {
@@ -733,9 +753,9 @@ auto step_gizmo(scene::Scene& state,
     std::ranges::for_each(values::borrowed(held.get()), [&](const Holding& active) {
         std::ranges::for_each(active.lowering.components(), [&](std::uint32_t column) {
             const auto id = list->rows->components[column].id;
-            const auto kept = active.authority->superseded_columns.contains(column) ? std::nullopt : std::optional{list->values[column].current};
-            adjusted.erase(id);
-            std::ranges::for_each(kept, [&](double value) { adjusted.emplace(id, value); });
+            const auto forget = [&] { adjusted.erase(id); };
+            const auto remember = [&] { adjusted.insert_or_assign(id, list->values[column].current); };
+            active.authority->superseded_columns.contains(column) ? forget() : remember();
         });
     });
     const auto* const shown = answer ? CRhinoViewport::FromRuntimeSerialNumber(answer->viewport) : nullptr;

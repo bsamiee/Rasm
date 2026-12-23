@@ -27,27 +27,24 @@ struct Protected_region::Queue {
     std::optional<CFRunLoopSourceRef> source{};
     Unfair_lock gate{};
 
-    auto enqueue(std::shared_ptr<Retire_node> object) noexcept -> void {
-        gate.run([&] noexcept {
-            auto* const next = object.get();
-            std::ranges::for_each(link_for(*next), [&](std::shared_ptr<Retire_node>& link) {
-                link = std::move(object);
-                tail.store(next, std::memory_order::relaxed);
-            });
+    auto enqueue(std::shared_ptr<Retire_node> object) noexcept -> std::shared_ptr<Retire_node> {
+        return gate.run([&] noexcept {
+            const auto append = [&] {
+                auto* const last = tail.exchange(object.get(), std::memory_order::relaxed);
+                return std::exchange(last == nullptr ? head : last->next_, std::move(object));
+            };
+            const bool declined = !object || object.get() == tail.load(std::memory_order::relaxed) || object->next_;
+            return declined ? std::move(object) : append();
         });
-    }
-
-    auto link_for(const Retire_node& object) noexcept [[clang::lifetimebound]] -> std::optional<std::shared_ptr<Retire_node>&> {
-        auto* const last = tail.load(std::memory_order::relaxed);
-        return &object == last || object.next_ ? std::nullopt : std::optional<std::shared_ptr<Retire_node>&>{last == nullptr ? head : last->next_};
     }
 
     auto pop() noexcept -> std::shared_ptr<Retire_node> {
         return gate.run([this] noexcept {
             auto retired = head && active.load(std::memory_order::seq_cst) == 1UZ ? std::move(head) : std::shared_ptr<Retire_node>{};
             std::ranges::for_each(borrowed(retired.get()), [this](Retire_node& node) {
+                auto* last = &node;
                 head = std::move(node.next_);
-                tail.store(head ? tail.load(std::memory_order::relaxed) : nullptr, std::memory_order::relaxed);
+                tail.compare_exchange_strong(last, nullptr, std::memory_order::relaxed);
             });
             return retired;
         });
@@ -95,10 +92,10 @@ Protected_region::~Protected_region() noexcept {
 }
 
 auto Protected_region::end(std::shared_ptr<Retire_node> object) noexcept -> void {
-    std::ranges::for_each(borrowed(object.get()), [&object](const Retire_node&) {
-        const Protected_region region;
-        pending.active.load(std::memory_order::seq_cst) == 1UZ && pthread_main_np() != 0 ? contain([&] { object.reset(); }) : pending.enqueue(std::move(object));
-    });
+    const Protected_region region;
+    const bool immediate = pending.active.load(std::memory_order::seq_cst) == 1UZ && pthread_main_np() != 0;
+    auto released = immediate ? std::move(object) : pending.enqueue(std::move(object));
+    contain([&] { released.reset(); });
 }
 
 }
