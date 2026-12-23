@@ -316,7 +316,7 @@ const plugin = Plugin({
                 { apply: ['cargo', 'upgrade', '--incompatible', 'allow', '--ignore-rust-version', '--recursive=false'] as const, preview: ['cargo', 'upgrade', '--incompatible', 'allow', '--ignore-rust-version', '--recursive=false', '--dry-run'] as const },
                 { apply: ['cargo', 'update'] as const, preview: ['cargo', 'update', '--dry-run'] as const },
             ] as const;
-            const upgradeCommands = linted ? ([{ apply: ['cargo', 'dylint', 'upgrade', '--quiet', '--auto-correct'] as const }, ...baseUpgrade] as const) : baseUpgrade;
+            const upgradeCommands = linted ? ([{ apply: ['cargo', 'dylint', 'upgrade', '--auto-correct'] as const }, ...baseUpgrade] as const) : baseUpgrade;
             const workspaceTargets: readonly Plugin['TargetRow'][] = [
                 ...(sheared
                     ? [
