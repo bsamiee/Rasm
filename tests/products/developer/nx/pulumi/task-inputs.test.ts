@@ -85,7 +85,7 @@ test.for([
             'packages/infra/node_modules/@typescript/native/package.json': '{ "name": "typescript", "version": "7.0.0", "exports": "./index.js", "bin": { "tsc": "./bin/tsc" } }',
             'packages/infra/node_modules/@typescript/native/index.js': 'export {};\n',
         })
-        .install(import.meta.resolve('@types/node/package.json'))
+        .install(import.meta.resolve('@types/node/package.json'), import.meta.resolve('@rasm/nx-pulumi/package.json'))
         .graph(pulumi);
 
     const [held, moving] = await Promise.all([RELEASED, { ...RELEASED, [moved]: '8.0.0' }].map((versions) => workspace.hashed({ graph: released(graph, versions), project: 'infra', target: 'codegen' }, {})));

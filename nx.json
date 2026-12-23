@@ -82,7 +82,8 @@
             "{workspaceRoot}/.config/patches/pnpm/playwright-core@*.patch",
             { "runtime": "node -p \"process.env.NIX_LD_LIBRARY_PATH?.split(require('node:path').delimiter).map(p=>require('node:fs').realpathSync(p))??require('node:os').release()\"" }
         ],
-        "xcode": [{ "runtime": "xcodebuild -version" }, { "runtime": "xcrun --sdk macosx --show-sdk-build-version" }]
+        "xcode": [{ "runtime": "xcodebuild -version" }, { "runtime": "xcrun --sdk macosx --show-sdk-build-version" }],
+        "darwin": ["xcode", { "runtime": "uname -v" }]
     },
     "targetDefaults": {
         "@rasm/nx-blender:pack": { "options": { "hostDistributions": "constraints" } },

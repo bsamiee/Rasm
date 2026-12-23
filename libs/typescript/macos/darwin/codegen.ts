@@ -1,35 +1,30 @@
-import { runMain } from '@effect/platform-node/NodeRuntime';
-import { layer } from '@effect/platform-node/NodeServices';
-import { install } from '@rasm/nx/delivery/install';
+import { basename, dirname, join } from 'node:path';
 import { run } from '@rasm/process/child/run';
-import { Effect, FileSystem, Path, Record, Schema, Stdio } from 'effect';
+import { Effect, FileSystem, Record } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const FRAMEWORKS = ['CoreFoundation', 'CoreGraphics', 'IOKit', 'Security'] as const;
 const SANITIZED = { env: Record.fromIterableWith(['CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS', 'CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT'], (name) => [name, undefined] as const) };
-const INHERITED = { ...SANITIZED, stdout: 'inherit', stderr: 'inherit' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeArguments = Schema.decodeUnknownEffect(Schema.Tuple([Schema.NonEmptyString]));
+const sdk = Effect.fnUntraced(function* ({ flags, headers, library, probe }: Readonly<Record<'flags' | 'headers' | 'library' | 'probe', string>>, stage: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const program = join(stage, 'probe');
+    const stripped = join(stage, 'sdk', basename(library));
+    yield* run(['xcrun', '--sdk', 'macosx', 'clang++', `@${flags}`, ...FRAMEWORKS.flatMap((name) => ['-framework', name]), library, `-Wl,-rpath,${dirname(library)}`, '-o', program, probe], { ...SANITIZED, cwd: dirname(flags) });
+    const { stdout } = yield* run([program], SANITIZED);
+    yield* fs.makeDirectory(dirname(stripped));
+    yield* run(['strip', '-x', '-o', stripped, library], SANITIZED);
+    yield* run(['codesign', '--force', '--sign', '-', stripped], SANITIZED);
+    const included = yield* Effect.flatMap(
+        fs.glob('*.{h,modulemap}', { root: headers }),
+        Effect.forEach((name) => Effect.map(fs.readFile(join(headers, name)), (bytes) => [`include/${name}`, bytes] as const)),
+    );
+    return { 'bindings.ts': stdout, ...Record.fromEntries(included) };
+});
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [EXPORTS] -------------------------------------------------------------------------
 
-runMain(
-    Effect.gen(function* () {
-        const [fs, path, [release]] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Stdio.Stdio.use(({ args }) => Effect.flatMap(args, decodeArguments))]);
-        const scratch = yield* fs.makeTempDirectoryScoped();
-        const probe = path.join(scratch, 'probe');
-        const sdk = path.join(scratch, 'sdk');
-        const library = path.join(sdk, path.basename(release));
-        yield* fs.makeDirectory(sdk);
-        yield* run(['xcrun', '--sdk', 'macosx', 'clang++', '@compile_flags.txt', ...FRAMEWORKS.flatMap((name) => ['-framework', name]), release, `-Wl,-rpath,${path.dirname(release)}`, '-o', probe, 'sdk.cpp'], INHERITED);
-        const { stdout } = yield* run([probe], SANITIZED);
-        yield* fs.writeFileString(path.join(sdk, 'bindings.ts'), stdout);
-        yield* fs.copyFile(release, library);
-        yield* run(['strip', '-x', library], INHERITED);
-        yield* run(['codesign', '--force', '--sign', '-', library], INHERITED);
-        yield* install([[sdk, 'sdk']]);
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-);
+export default { sdk: [{ flags: './compile_flags.txt', headers: 'DarwinExportsABI', library: 'DarwinExports:build/libDarwinExports.dylib', probe: './sdk.cpp' }, sdk] };

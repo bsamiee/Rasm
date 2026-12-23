@@ -5,7 +5,8 @@
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
-        "sdk/*.dylib"
+        "sdk/*.dylib",
+        "sdk/include"
     ],
     "os": [
         "darwin"
@@ -37,9 +38,7 @@
         "@rasm/vector": "workspace:*"
     },
     "devDependencies": {
-        "@effect/platform-node": "catalog:",
         "@rasm/metrics": "workspace:*",
-        "@rasm/nx": "workspace:*",
         "@rasm/pdf": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "@types/node": "catalog:",
@@ -113,89 +112,6 @@
                     ],
                     "description": "Checks sdk.cpp with clang-tidy under the arguments of compile_flags.txt"
                 }
-            },
-            "codegen": {
-                "executor": "@rasm/nx:run",
-                "options": {
-                    "commands": [
-                        [
-                            "node",
-                            "codegen.ts",
-                            "{args.file}"
-                        ]
-                    ],
-                    "cwd": "{projectRoot}"
-                },
-                "dependsOn": [
-                    {
-                        "projects": [
-                            "DarwinExports"
-                        ],
-                        "target": "build"
-                    }
-                ],
-                "cache": true,
-                "inputs": [
-                    "...",
-                    "{projectRoot}/codegen.ts",
-                    "{projectRoot}/sdk.cpp",
-                    "{projectRoot}/compile_flags.txt",
-                    {
-                        "dependentTasksOutputFiles": "**/Release/libDarwinExports.dylib"
-                    },
-                    "{workspaceRoot}/libs/typescript/developer/nx/delivery/install.ts",
-                    {
-                        "input": "production",
-                        "projects": [
-                            "@rasm/process"
-                        ]
-                    },
-                    {
-                        "input": "default",
-                        "projects": [
-                            "DarwinExportsABI"
-                        ]
-                    },
-                    {
-                        "runtime": "node --version"
-                    },
-                    {
-                        "runtime": "xcrun clang --version"
-                    },
-                    {
-                        "runtime": "uname -v"
-                    },
-                    "xcode",
-                    "platform",
-                    {
-                        "externalDependencies": [
-                            "@effect/platform-node",
-                            "effect"
-                        ]
-                    }
-                ],
-                "outputs": [
-                    "{projectRoot}/sdk"
-                ],
-                "metadata": {
-                    "description": "Compiles sdk.cpp against the macOS SDK and the release DarwinExports library, then replaces the sdk folder with the layouts, constants, names, node:ffi signatures, and image install names it prints and the stripped, ad hoc signed library"
-                }
-            },
-            "pack": {
-                "options": {
-                    "assets": {
-                        "include": "libs/swift/macos/DarwinExports/include"
-                    }
-                },
-                "inputs": [
-                    "...",
-                    {
-                        "input": "default",
-                        "projects": [
-                            "DarwinExportsABI"
-                        ]
-                    }
-                ]
             }
         }
     }
