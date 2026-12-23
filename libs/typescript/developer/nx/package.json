@@ -27,6 +27,7 @@
         "./executor": "./executor.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
+        "./executors/remote/record": "./executors/remote/record.ts",
         "./generators.json": "./generators.json",
         "./generators/*/generator": "./generators/*/generator.ts",
         "./msbuild": "./msbuild.ts",

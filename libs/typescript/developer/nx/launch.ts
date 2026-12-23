@@ -2,16 +2,18 @@ import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import process, { platform } from 'node:process';
 import { type ExecutorContext, hashArray, type ProjectGraphProjectNode } from '@nx/devkit';
-import { Array, Cause, Console, Effect, FileSystem, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { ExitError } from '@rasm/process/errors';
+import { Array, Cause, Clock, Config, Console, Effect, Fiber, FileSystem, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { ChildProcess, ChildProcessSpawner } from 'effect/process';
+import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const CHANNELS = { containers: /^(?:docker|testcontainers)_/iv, display: /^(?:dbus_session_bus_address|display|wayland_display|xauthority)$/iv, gpu: /^(?:metal|mtl)_/iv };
 const HOST_CHANNELS: Record.ReadonlyRecord<string, readonly (typeof Channel.Type)[]> = { appkit: ['display'], blender: ['gpu'], metal: ['gpu', 'display'], rhino: ['profile', 'display'], vision: ['gpu'], wpf: ['display'] };
 const PRIVATE =
-    /^(?:appdata$|bash_env$|browser$|cffixed_user_home$|chrome_(?:config_home|user_data_dir)|dbus_|dotnet_cli_home$|env$|firefox_profile|git_(?:askpass|ssh)|gnupghome$|gpg|home$|homedrive$|homepath$|host_(?:application_support|user_home)$|launchd_|localappdata$|moz_profile|npm_config_userconfig$|onepassword_|op_|pythonuserbase$|securitysessionid$|ssh_|temp$|tmp$|tmpdir$|userprofile$|vscode_|xdg_|zdotdir$|__cf_user_text_encoding)/iv;
+    /^(?:appdata$|baggage$|bash_env$|browser$|cffixed_user_home$|chrome_(?:config_home|user_data_dir)|dbus_|dotnet_cli_home$|env$|firefox_profile|git_(?:askpass|ssh)|gnupghome$|gpg|home$|homedrive$|homepath$|host_(?:application_support|user_home)$|launchd_|localappdata$|moz_profile|npm_config_userconfig$|nx_run_directory$|onepassword_|op_|pythonuserbase$|securitysessionid$|ssh_|temp$|tmp$|tmpdir$|trace(?:parent|state)$|userprofile$|vscode_|xdg_|zdotdir$|__cf_user_text_encoding)/iv;
+const RUN = { variable: 'NX_RUN_DIRECTORY', intervals: 'intervals' } as const;
 // Keep the shared seed in the nonnegative signed 32-bit range supported by every runner
 const SEED_BITS = 31;
 
@@ -20,6 +22,10 @@ const SEED_BITS = 31;
 const Channel = Schema.Literals(['containers', 'display', 'gpu', 'profile']);
 const Sampling = Schema.Struct({ environment: Schema.optionalKey(Schema.NonEmptyString), flags: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) });
 const Toolchain = Schema.Struct({ variable: Schema.NonEmptyString, links: Schema.NonEmptyArray(Schema.NonEmptyString), copies: Schema.NonEmptyArray(Schema.NonEmptyString) });
+const Interval = Schema.TaggedUnion({
+    Batch: { id: Schema.NonEmptyString, tasks: Schema.Array(Schema.String), startTime: Schema.Finite, endTime: Schema.optionalKey(Schema.Finite) },
+    Process: { id: Schema.NonEmptyString, task: Schema.String, command: Schema.String, startTime: Schema.Finite, endTime: Schema.Finite, exit: Schema.optionalKey(ExitError.fields.reason) },
+});
 const Policy = Schema.Struct({ suite: Schema.optionalKey(Schema.NonEmptyString), sampling: Schema.optionalKey(Sampling), toolchain: Schema.optionalKey(Toolchain), fresh: Schema.optionalKey(Schema.Literal(true)) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -28,6 +34,37 @@ const decodePolicy = Schema.decodeUnknownEffect(Policy);
 const decodeChannels = Schema.decodeUnknownEffect(Schema.Array(Channel));
 const decodeSeed = Schema.decodeUnknownEffect(Schema.Union([Schema.Int, Schema.FiniteFromString]).check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 2 ** SEED_BITS - 1 })));
 const decodeHash = Schema.decodeUnknownEffect(Schema.BigIntFromString);
+const encodeInterval = Schema.encodeEffect(Schema.fromJsonString(Interval));
+
+const record = Effect.fnUntraced(
+    function* (interval: typeof Interval.Type) {
+        const [fs, directory] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.NonEmptyString(RUN.variable))]);
+        yield* Option.match(directory, { onNone: () => Effect.void, onSome: (run) => Effect.flatMap(encodeInterval(interval), (text) => fs.writeFileString(join(run, RUN.intervals, `${interval.id}.json`), text)) });
+    },
+    Effect.catchCause((cause) => Effect.logWarning('interval not recorded', cause)),
+);
+
+const words = (command: ChildProcess.Command): readonly CommandLine.Word[] => (ChildProcess.isPipedCommand(command) ? [...words(command.left), '|', ...words(command.right)] : [command.command, ...command.args]);
+
+const observed = Effect.fnUntraced(function* (task: string) {
+    const [inherited, services] = yield* Effect.all([ChildProcessSpawner.ChildProcessSpawner, Effect.context<FileSystem.FileSystem | SecureRandom.SecureRandom>()]);
+    return ChildProcessSpawner.make(
+        Effect.fnUntraced(function* (command) {
+            const startTime = yield* Clock.currentTimeMillis;
+            const handle = yield* inherited.spawn(command);
+            const exited = yield* Effect.forkScoped(Effect.all([Effect.option(handle.exitStatus), Clock.currentTimeMillis]));
+            yield* Effect.addFinalizer(
+                Effect.fnUntraced(function* () {
+                    const running = yield* Effect.orElseSucceed(handle.isRunning, () => true);
+                    const [exit, endTime] = yield* running ? Effect.all([Effect.succeedNone, Clock.currentTimeMillis]) : Fiber.join(exited);
+                    const id = yield* SecureRandom.SecureRandom.use(({ uuidV7 }) => uuidV7());
+                    yield* record({ _tag: 'Process', id, task, command: command.pipe(words, CommandLine.display), startTime, endTime, ...Record.getSomes({ exit }) });
+                }, Effect.provideContext(services)),
+            );
+            return handle;
+        }),
+    );
+});
 
 const freshSeed = (id: string) => SecureRandom.SecureRandom.use((random) => random.intBetween(0, 2 ** SEED_BITS, { halfOpen: true })).pipe(Effect.tap((value) => Console.log(`${id} seed ${value}`)));
 
@@ -37,8 +74,8 @@ const taskSeed = Effect.fnUntraced(function* (id: string, context: ExecutorConte
     return yield* UndefinedOr.match(task.hash, { onDefined: (hash) => Effect.map(decodeHash(hashArray([hash])), (value) => Number(BigInt.asUintN(SEED_BITS, value))), onUndefined: () => freshSeed(id) });
 });
 
-const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.Type)[], seeded: Record.ReadonlyRecord<string, string>, toolchain: typeof Toolchain.Type | undefined) {
-    const [fs, inherited] = yield* Effect.all([FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner]);
+const spawner = Effect.fnUntraced(function* (inherited: ChildProcessSpawner.ChildProcessSpawner['Service'], channels: readonly (typeof Channel.Type)[], seeded: Record.ReadonlyRecord<string, string>, toolchain: typeof Toolchain.Type | undefined) {
+    const fs = yield* FileSystem.FileSystem;
     const tmp = yield* fs.makeTempDirectoryScoped();
     const home = join(tmp, 'home');
     yield* Effect.forEach(platform === 'darwin' ? ['Library/Application Support', 'Documents', 'Downloads'] : ['.'], (folder) => fs.makeDirectory(join(home, folder), { recursive: true }), { discard: true });
@@ -71,12 +108,19 @@ const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.
 
 const Launch = {
     Channel,
+    Interval,
+    RUN,
     Sampling,
     Toolchain,
+    batch: Effect.fnUntraced(function* (tasks: readonly string[]) {
+        const [id, startTime] = yield* Effect.all([SecureRandom.SecureRandom.use(({ uuidV7 }) => uuidV7()), Clock.currentTimeMillis]);
+        const opened = Interval.cases.Batch.make({ id, tasks, startTime });
+        yield* Effect.acquireRelease(record(opened), () => Effect.flatMap(Clock.currentTimeMillis, (endTime) => record({ ...opened, endTime })));
+    }),
     prepare: Effect.fnUntraced(function* (context: ExecutorContext, project: ProjectGraphProjectNode, target: string, id: string, override: unknown) {
         const declared = project.data.targets?.[target];
         const raw: unknown = declared?.metadata?.['launch'];
-        const inherited = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const inherited = yield* observed(id);
         return yield* raw === undefined
             ? Effect.succeed({ spawner: inherited, seed: undefined, flags: [], channels: undefined })
             : Effect.gen(function* () {
@@ -89,11 +133,11 @@ const Launch = {
                   const extra = yield* Effect.forEach(sources, (source) => (Predicate.hasProperty(source, 'channels') ? decodeChannels(source.channels) : Effect.succeed([])));
                   const channels = Array.dedupe([...extra.flat(), ...(Predicate.isString(host) ? Option.getOrElse(Record.get(HOST_CHANNELS, host), () => []) : [])]);
                   return yield* UndefinedOr.match(policy.sampling, {
-                      onUndefined: () => Effect.map(spawner(channels, {}, policy.toolchain), (made) => ({ spawner: made, seed: undefined, flags: [], channels })),
+                      onUndefined: () => Effect.map(spawner(inherited, channels, {}, policy.toolchain), (made) => ({ spawner: made, seed: undefined, flags: [], channels })),
                       onDefined: Effect.fnUntraced(function* ({ flags = [], environment }) {
                           const seed = yield* policy.fresh === true ? freshSeed(id) : UndefinedOr.match(override, { onUndefined: () => taskSeed(id, context), onDefined: decodeSeed });
                           const seeded = UndefinedOr.match(environment, { onUndefined: Record.empty<string, string>, onDefined: (name) => ({ [name]: String(seed) }) });
-                          return { spawner: yield* spawner(channels, seeded, policy.toolchain), seed, flags: flags.map((flag) => `${flag}=${seed}`), channels };
+                          return { spawner: yield* spawner(inherited, channels, seeded, policy.toolchain), seed, flags: flags.map((flag) => `${flag}=${seed}`), channels };
                       }),
                   });
               });

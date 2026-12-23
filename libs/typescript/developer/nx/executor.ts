@@ -223,8 +223,9 @@ const executor = Object.assign(
                             return { id, target, ...(yield* decode(raw, context, name, target, id)) };
                         }),
                     );
-                    return tasksEffect
+                    return (singleTask ? Effect.void : Launch.batch(stated.map(([id]) => id)))
                         .pipe(
+                            Effect.andThen(tasksEffect),
                             Effect.map((tasks) => {
                                 const results = body(tasks, context);
                                 return Predicate.isTupleOf(tasks, 1) ? Stream.provideService(results, ChildProcessSpawner.ChildProcessSpawner, tasks[0].launch.spawner) : results;
