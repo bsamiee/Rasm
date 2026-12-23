@@ -462,15 +462,9 @@
                 };
               };
 
-              codegen.packages = lib.optionals isLinux [
-                pkgs.carapace
-                pkgs.claude-code
-              ];
-
               ts = {
                 requires = [
                   "base"
-                  "codegen"
                   "pulumi"
                 ];
                 packages = [
@@ -503,7 +497,6 @@
                   "python"
                   "dotnet"
                   "cpp"
-                  "codegen"
                 ];
                 packages = lib.optional isDarwin pkgs.local.sparkle-tools;
               };
@@ -591,6 +584,7 @@
                 toolchain = ./rust-toolchain.toml;
                 hash = "sha256-TSjsDysM35eCnMcddOQunzxeZDrGzdF+tYB1ZOmIdRE=";
               };
+              inherit (pkgs) claude-code;
               carapace-exports = product ./libs/typescript/system/shell/programs/carapace.nix {
                 specs = [
                   { name = "google"; }
