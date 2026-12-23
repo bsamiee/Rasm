@@ -70,7 +70,7 @@ Published libraries expose their source modules directly in the workspace.
 - `@rasm/vite/checks` resolves queries such as `#/style.css?inline`. Oxlint enforces internal import spelling and Knip flags unused mappings
 - Use `sideEffects: false` for pure modules. List registration files (`host.*`) and asset globs (`./styles/*.css`) when importing them has effects
 - `os` states the systems a package runs on, where its suites, generated files and tarball belong. Every system compiles and lints it
-- Programs reading sources one system alone can write read a tracked copy, which `nx upgrade <project>` rewrites there (`libs/typescript/macos/darwin/sdk.ts`)
+- Programs reading sources one system alone writes read a tracked copy `nx upgrade <project>` rewrites there (`libs/typescript/macos/darwin/sdk.ts`)
 - Keep `nx` for metadata and target options that Nx cannot infer
 
 ## [03]-[TSCONFIG]
@@ -96,6 +96,7 @@ Each check compiles the files one project owns under each runtime listing them:
 - Files take their runtime from their folder or suffix. A file more than one runtime lists is checked under each
 - Runtimes list in `references` those holding files their own files import. An import of a file in any other runtime of the package fails with TS6307
 - Projects receive the ambient declarations (`*.d.ts`) of the packages they depend on, and of no other package
+- Generators (`codegen.ts`) run in Node, are checked with their project and stay out of its output and tarball
 - New folders of a runtime other than their parent's take an `include` line there and an `exclude` line in the config listing the parent
 - Nx hashes the first of a root `tsconfig.base.json` and `tsconfig.json` into every task of every language, so options sit outside both
 - Editors and Oxlint pick a file's program through the references of `tsconfig.json`, which requires `composite` in each runtime
@@ -120,6 +121,7 @@ Each check compiles the files one project owns under each runtime listing them:
 - Worker configs import constructors from `@cloudflare/config/public`. Run `nx codegen <project>` to write `.cloudflare/types/index.d.ts`
 - `@rasm/claude-harness:codegen` writes the Claude Code declarations its dependents read to `claude-code/` in the package
 - Dependencies leaking a runtime's types through a reference directive are patched in `.config/patches/pnpm/`
+- Type packages an imported declaration needs and no runtime loads go in an ambient `*.d.ts` of the package importing it (`emscripten.d.ts`)
 
 ## [04]-[TESTING]
 
@@ -153,7 +155,8 @@ Each check compiles the files one project owns under each runtime listing them:
 - Package `files` allowlists include JavaScript, declarations and any required assets, schemas or executables
 - `.config/pnpmfile.mjs` rewrites `exports` and `imports` targets at pack time, including conditional targets (`./a/b.ts` to `./dist/a/b.js`)
 - Declaration and asset paths stay intact
-- `pack` writes one `<name>.tgz`, keyed by the package folder, the products of its dependencies, sibling versions, catalogs and the pack hook. `publint` and releases alone depend on it
+- `pack` writes one `<name>.tgz`, keyed by the package folder, its dependencies' products, sibling versions, catalogs and the pack hook
+- `publint` and releases alone depend on `pack`
 - Pack hook copies `license` and `repository` from the root manifest and derives `repository.directory` from the package path
 - Taraz plugins derive rule links from their source repository fields
 - `pnpm-workspace.yaml` sets public access. Keep `publishConfig` for package-specific behavior such as `executableFiles` on the Swift analyzer
