@@ -1,13 +1,16 @@
+import { symlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { getOutputs, interpolate } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Effect, FileSystem, Predicate, Record, Schema, Stream } from 'effect';
+import { Array, Cause, Effect, Exit, FileSystem, Match, Predicate, Record, Schema, Stream } from 'effect';
 import { ExecutorCommand } from '#/command';
 import { install } from '#/delivery/install';
 import { executor } from '#/executor';
 import { Generator } from '#/generator';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const attributeOf = ({ package: name, system }: Extract<typeof Generator.Source.Type, { readonly package: string }>) => (system === undefined ? name : `packages.${system}.${name}`);
 
 const realize = Effect.fnUntraced(function* (root: string, attributes: readonly string[]) {
     const fs = yield* FileSystem.FileSystem;
@@ -38,52 +41,70 @@ const codegen = executor.batch(
     }),
     (tasks, { root, projectGraph, taskGraph }) =>
         Effect.gen(function* () {
-            const loaded = tasks.map(({ id, project, options: { generators } }) => ({ id, project, outputs: Generator.load(root, generators) }));
-            const packages = yield* realize(root, Array.dedupe(loaded.flatMap(({ outputs }) => Generator.sources(outputs).flatMap(Generator.Source.match({ Package: ({ attribute }) => [attribute], File: () => [], Task: () => [], Project: () => [] })))));
-            const generate = Effect.fnUntraced(function* ({ project, outputs }: (typeof loaded)[number]) {
+            const loaded = yield* Effect.forEach(tasks, ({ id, project, options: { generators } }) =>
+                Generator.load(root, generators).pipe(
+                    Effect.exit,
+                    Effect.map((producers) => ({ id, project, producers })),
+                ),
+            );
+            const packages = yield* realize(root, Array.dedupe(loaded.flatMap(({ producers }) => Exit.match(producers, { onFailure: Array.empty<string>, onSuccess: (held) => Generator.sources(held).flatMap((source) => ('package' in source ? [attributeOf(source)] : [])) }))));
+            const generate = Effect.fnUntraced(function* ({ project, producers }: (typeof loaded)[number]) {
                 const fs = yield* FileSystem.FileSystem;
-                const home = join(root, project.data.root);
+                const home = project.data.root;
                 const node = (name: string) => Effect.fromNullishOr(projectGraph.nodes[name]).pipe(Effect.mapError(() => new Cause.NoSuchElementError(`project ${name}`)));
-                const locate = Generator.Source.match({
-                    Package: ({ attribute }) => packages[attribute] ?? Effect.die(attribute),
-                    File: ({ path }) => Effect.succeed(join(home, path)),
-                    Project: ({ name }) => Effect.map(node(name), ({ data }) => join(root, data.root)),
-                    Task: ({ project: name, target, output }) =>
+                const locate = Match.type<typeof Generator.Source.Type>().pipe(
+                    Match.when({ package: Match.string }, (source) => packages[attributeOf(source)] ?? Effect.die(source)),
+                    Match.when({ file: Match.string }, ({ file }) => Effect.succeed(join(root, home, file))),
+                    Match.when({ target: Match.string }, ({ project: name, target, output }) =>
                         Effect.flatMap(node(name), ({ data }) => {
                             const configuration = data.targets?.[target]?.defaultConfiguration;
                             const written = getOutputs(projectGraph.nodes, { project: name, target, ...(configuration !== undefined && { configuration }) }, {}).filter((at) => output === undefined || basename(at) === output);
                             return Predicate.isTupleOf(written, 1) ? Effect.succeed(join(root, written[0])) : new Cause.NoSuchElementError(`one output ${output ?? ''} of ${name}:${target} in ${written.join(', ')}`);
                         }),
-                });
+                    ),
+                    Match.orElse(({ project: name }) => Effect.map(node(name), ({ data }) => join(root, data.root))),
+                );
+                const installed = yield* Effect.filter(Array.dedupe(Array.scan(home.split('/'), '.', (at, name) => join(at, name)).map((at) => join(at, 'node_modules'))), (at) => fs.exists(join(root, at)));
                 const placed = yield* Effect.forEach(
-                    Record.toEntries(outputs),
+                    Record.toEntries(yield* producers),
                     ([output, producer]) =>
                         Effect.gen(function* () {
-                            const stage = join(yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath), 'project');
-                            const folder = yield* Generator.Output.match(producer, {
-                                Tree: Effect.fnUntraced(function* ({ source, tools }) {
-                                    const tree = yield* locate(source);
-                                    yield* tools.length === 0 ? Effect.void : install([[tree, stage]]).pipe(Effect.andThen(fs.symlink(join(home, 'node_modules'), join(stage, 'node_modules'))));
-                                    yield* Effect.forEach(tools, (command) => ExecutorCommand.run(ExecutorCommand.make({ command }), { root: stage, cwd: '.', __unparsed__: [] }), { discard: true });
-                                    return tools.length === 0 ? tree : stage;
-                                }),
-                                Made: Effect.fnUntraced(function* ({ sources, make }) {
-                                    const located = yield* Effect.all(Record.map(sources, locate));
-                                    yield* fs.makeDirectory(stage).pipe(Effect.andThen(fs.symlink(join(home, 'node_modules'), join(stage, 'node_modules'))));
-                                    const made = yield* make(located, stage);
-                                    const files = Predicate.isString(made) || made instanceof Uint8Array ? { '.': made } : (made ?? {});
-                                    yield* Effect.forEach(
-                                        Record.toEntries<string, string | Uint8Array>(files),
-                                        ([name, contents]) => {
-                                            const at = join(stage, output, name);
-                                            return Effect.andThen(fs.makeDirectory(dirname(at), { recursive: true }), Predicate.isString(contents) ? fs.writeFileString(at, contents) : fs.writeFile(at, contents));
-                                        },
-                                        { concurrency: 'unbounded', discard: true },
-                                    );
-                                    return stage;
-                                }),
-                            });
-                            return [join(folder, output), resolve(root, interpolate(Generator.template(output), { projectRoot: project.data.root, projectName: project.name }))] as const;
+                            const at = interpolate(Generator.template(output), { projectRoot: home, projectName: project.name });
+                            const workspace = join(yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath), 'workspace');
+                            const stage = join(workspace, home);
+                            const link = Effect.forEach(
+                                installed,
+                                (held) =>
+                                    Effect.andThen(
+                                        fs.makeDirectory(dirname(join(workspace, held)), { recursive: true }),
+                                        Effect.promise(() => symlink(join(root, held), join(workspace, held), 'junction')),
+                                    ),
+                                { discard: true },
+                            );
+                            const made = yield* 'source' in producer
+                                ? Effect.flatMap(locate(producer.source), (tree) =>
+                                      Array.match(producer.commands, {
+                                          onEmpty: () => Effect.succeed(join(tree, output)),
+                                          onNonEmpty: (commands) =>
+                                              install([[tree, stage]]).pipe(Effect.andThen(link), Effect.andThen(Effect.forEach(commands, (command) => ExecutorCommand.run(ExecutorCommand.make({ command }), { root: stage, cwd: '.', __unparsed__: [] }), { discard: true })), Effect.as(join(workspace, at))),
+                                      }),
+                                  )
+                                : Effect.gen(function* () {
+                                      const located = yield* Effect.all(Record.map(producer.sources, locate));
+                                      yield* Effect.andThen(fs.makeDirectory(stage, { recursive: true }), link);
+                                      const contents = yield* producer.make(located, stage);
+                                      const files = Predicate.isString(contents) || contents instanceof Uint8Array ? { '.': contents } : (contents ?? {});
+                                      yield* Effect.forEach(
+                                          Record.toEntries<string, string | Uint8Array>(files),
+                                          ([name, held]) => {
+                                              const file = join(workspace, at, name);
+                                              return Effect.andThen(fs.makeDirectory(dirname(file), { recursive: true }), Predicate.isString(held) ? fs.writeFileString(file, held) : fs.writeFile(file, held));
+                                          },
+                                          { concurrency: 'unbounded', discard: true },
+                                      );
+                                      return join(workspace, at);
+                                  });
+                            return [made, resolve(root, at)] as const;
                         }),
                     { concurrency: 'unbounded' },
                 );

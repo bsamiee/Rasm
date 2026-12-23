@@ -153,7 +153,7 @@ const configuration = Effect.gen(function* () {
         treatConfigHintsAsErrors: true,
         treatTagHintsAsErrors: true,
 
-        ignoreBinaries: ['lsappinfo', 'nix-instantiate', 'osacompile', 'uv', 'xcode-select'],
+        ignoreBinaries: ['lsappinfo', 'osacompile', 'uv', 'xcode-select'],
         ignoreDependencies: ['@effect/language-service', 'adobe', Mod.module],
         ignoreIssues: { 'products/apps/chrome/{mezrab,varaq}/package.json': ['subpaths'] },
 

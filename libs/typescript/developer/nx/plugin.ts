@@ -1,5 +1,4 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire, isBuiltin } from 'node:module';
 import { availableParallelism } from 'node:os';
@@ -70,6 +69,7 @@ const CLEAN_TARGET_FIELDS = ['configurations', 'dependsOn', 'parallelism', 'meta
 const DECLARATION_FILE = /\.d\.[cm]?ts$/v;
 const FLAKE = ['flake.nix', 'flake.lock'] as const;
 const graphs = new WeakMap<CreateNodesContext['nxJsonConfiguration'], Map<string, ReturnType<typeof createGraphMemory>>>();
+const NIX_PATH = /(?<![\w.\/~])\.{1,2}\/(?:[\w+\-.\/]+|(?=\$\{))/gv;
 const NX_RUN = 'nx:run-commands';
 const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as const;
 const PROJECT_MANIFESTS = ['project.json', 'package.json'] as const;
@@ -414,14 +414,17 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
             ...Option.match(readJson(posix.join(NxWorkspace.normalizeRoot(root), 'project.json'), DeclaredTargets), { onNone: Record.empty, onSome: Struct.get('targets') }),
         }),
         generatorAt: (root: string) => Option.liftPredicate(`./${posix.join(root, Generator.file)}`, (at) => existsSync(join(workspaceRoot, at)) && NxWorkspace.platforms(limitsOf(root).os).some((system) => system === process.platform)).pipe(Option.map((module) => ({ module }))),
-        codegen: ({ root, technology, generators, inputs = [] }: Pick<TargetRow, 'technology'> & { readonly root: string; readonly generators: Parameters<typeof Generator.load>[1]; readonly inputs?: NonNullable<TargetConfiguration['inputs']> }): { readonly row: TargetRow; readonly sources: readonly string[] } => {
+        codegen: Effect.fnUntraced(function* ({
+            root,
+            technology,
+            inputs = [],
+            ...generator
+        }: Pick<TargetRow, 'technology'> & typeof Generator.Module.Type & { readonly root: string; readonly inputs?: NonNullable<TargetConfiguration['inputs']> }): Effect.fn.Return<{ readonly row: TargetRow; readonly sources: readonly string[] }, Error> {
             const home = NxWorkspace.normalizeRoot(root);
-            const manifest = posix.join(home, 'package.json');
-            const made = Generator.load(workspaceRoot, generators);
-            const { guards } = Generator.Source;
-            const sources = Generator.sources(made);
-            const packages = sources.filter(guards.Package);
-            const tasks = sources.filter(guards.Task);
+            const manifest = join(workspaceRoot, home, 'package.json');
+            const { outputs, sources, runs } = yield* evaluate({ worker: import.meta.resolve('#/generator'), reply: Generator.Description, source: { workspaceRoot, file: NxWorkspace.relativize(workspaceRoot, Generator.resolve(workspaceRoot, generator.module)) }, task: { generators: [generator] } });
+            const packages = sources.filter((source) => 'package' in source);
+            const tasks = sources.filter((source) => 'target' in source);
             const { os, declared } = limitsOf(home);
             const isFolder = (at: string) => statSync(join(workspaceRoot, at), { throwIfNoEntry: false })?.isDirectory() === true;
             const glob = (at: string) => (isFolder(at) ? posix.join(escapeGlob(at), '**/*') : escapeGlob(at));
@@ -430,25 +433,29 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
                     ? []
                     : memory().flakes.getOrInsertComputed(workspaceRoot, () =>
                           Reach.from<string>(FLAKE, (at) =>
-                              Array.match(
-                                  (isFolder(at) ? readdirSync(join(workspaceRoot, at)).map((name) => join(at, name)) : [at]).filter((file) => file.endsWith('.nix')),
-                                  {
-                                      onEmpty: Array.empty<string>,
-                                      onNonEmpty: (recipes) =>
-                                          Array.fromIterable(execFileSync('nix-instantiate', ['--parse', ...recipes.map((recipe) => join(realRoot, recipe))], { encoding: 'utf-8' }).matchAll(new RegExp(`${RegExp.escape(realRoot)}[\\w+\\-.\\/]*`, 'gv')))
-                                              .map(([path]) => NxWorkspace.relativize(realRoot, path))
-                                              .filter(NxWorkspace.isWorkspacePath),
-                                  },
-                              ),
+                              (isFolder(at) ? readdirSync(join(workspaceRoot, at), { recursive: true, encoding: 'utf-8' }).map((name) => posix.join(at, normalizePath(name))) : [at])
+                                  .filter((file) => file.endsWith('.nix'))
+                                  .flatMap((recipe) => Array.fromIterable(readFileSync(join(workspaceRoot, recipe), 'utf-8').matchAll(NIX_PATH)).map(([literal]) => NxWorkspace.normalizeRoot(posix.join(posix.dirname(recipe), literal))))
+                                  .filter((to) => NxWorkspace.isWorkspacePath(to) && existsSync(join(workspaceRoot, to))),
                           ).map(glob),
                       );
             const [folders, modules] = Array.partition(
-                sources.filter(guards.File).map(({ path }) => posix.join(home, path)),
+                sources.flatMap((source) => ('file' in source ? [posix.join(home, source.file)] : [])),
                 Filter.fromPredicate(isFolder),
             );
             const links = folders.flatMap((at) => readdirSync(join(workspaceRoot, at), { recursive: true, withFileTypes: true }).flatMap((entry) => (entry.isSymbolicLink() ? [escapeGlob(NxWorkspace.relativize(realRoot, realpathMemo(join(entry.parentPath, entry.name))))] : [])));
             const read = imports({ workspaceRoot, files: modules, follow: true });
-            const installed = Record.values(made).some((output) => output._tag === 'Tree' && output.tools.length > 0) ? imports({ workspaceRoot, file: manifest, specifiers: declared }).packages : [];
+            const installed = runs
+                ? imports({
+                      workspaceRoot,
+                      file: manifest,
+                      specifiers: declared.filter((name) =>
+                          realpathMemo(manifestFor(name, manifest) ?? '')
+                              .split(sep)
+                              .includes('node_modules'),
+                      ),
+                  }).packages
+                : [];
             const tracked = [...flake, ...folders.map(glob), ...links, ...read.files.map((at) => NxWorkspace.relativize(workspaceRoot, at))];
             return {
                 row: {
@@ -457,23 +464,23 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
                     target: {
                         executor: `${NxWorkspace.library.name}:codegen`,
                         cache: true,
-                        options: { generators },
+                        options: { generators: [generator] },
                         dependsOn: [`^${codegen}`, ...Array.dedupe(tasks.map(({ project, target }) => ({ projects: [project], target })))],
                         inputs: joinInputs([
                             ...inputs,
                             ...tracked.map((at) => posix.join('{workspaceRoot}', at)),
                             ...(os.length > 0 || packages.some(({ system }) => system === undefined) ? [platformInput] : []),
-                            ...sources.filter(guards.Project).map(({ name }) => ({ input: 'default', projects: [name] })),
+                            ...sources.flatMap((source) => ('project' in source && !('target' in source) ? [{ input: 'default', projects: [source.project] }] : [])),
                             ...tasks.map(({ output = '*' }) => ({ dependentTasksOutputFiles: `**/${output}` })),
                             { externalDependencies: [...read.packages, ...installed] },
                         ]),
-                        outputs: Record.keys(made).map(Generator.template),
-                        metadata: { description: `Generates ${Record.keys(made).join(', ')}` },
+                        outputs: outputs.map(Generator.template),
+                        metadata: { description: `Generates ${outputs.join(', ')}` },
                     },
                 },
                 sources: tracked,
             };
-        },
+        }),
         env: (n: string) => Option.liftPredicate(process.env[n] ?? '', String.isNonEmpty),
         cacheRoot: NxWorkspace.relativize(workspaceRoot, resolve(workspaceRoot, process.env['CACHE_DIR'] ?? '.cache')),
         unregistered: (root: string, extraSources: readonly string[] = []): NodeResult => ({ sources: Array.dedupe([...PROJECT_MANIFESTS.map((n) => escapeGlob(posix.join(NxWorkspace.normalizeRoot(root), n))), ...NxWorkspace.MANIFESTS, ...extraSources]) }),

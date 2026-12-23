@@ -19,4 +19,4 @@ const sdk = Effect.fnUntraced(function* ({ headers, library }: Readonly<Record<'
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export default { sdk: [{ headers: 'DarwinExportsABI', library: 'DarwinExports:build/libDarwinExports.dylib' }, sdk] };
+export default { sdk: { sources: { headers: { project: 'DarwinExportsABI' }, library: { project: 'DarwinExports', target: 'build', output: 'libDarwinExports.dylib' } }, make: sdk } };

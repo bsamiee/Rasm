@@ -235,7 +235,7 @@ const plugin = Plugin({
         );
         const [xcconfigOverride, xcconfigInstalled] = Array.partition(xcconfigLayers.flat(), ({ path }) => Result.liftPredicate(relativize(path), NxWorkspace.isWorkspacePath, () => path));
         const xcodeCacheable = Array.isReadonlyArrayEmpty(xcconfigInstalled);
-        const analyzedContainers = xcodeReport.containers.map((container) => {
+        const containers = xcodeReport.containers.map((container) => {
             const { path, schemes } = container;
             const isWs = extname(path) === '.xcworkspace';
             const packaging = Array.dedupe(schemes.filter((s) => isWs && s.containers.some(isPackagePath)).map(Struct.get('name')));
@@ -252,11 +252,12 @@ const plugin = Plugin({
                     .map((at) => resolve(workspaceRoot, at)),
                 file: markerOf(path),
                 root,
-                codegen: Array.isReadonlyArrayNonEmpty(documents) ? [context.codegen({ root, technology: 'xcode', generators: [{ module: `${context.pluginName}/icons`, options: { documents } }] })] : [],
+                codegen: Array.isReadonlyArrayNonEmpty(documents) ? [context.codegen({ root, technology: 'xcode', module: `${context.pluginName}/icons`, options: { documents } })] : [],
                 name: Predicate.isTupleOf(packaging, 1) ? packaging[0] : basename(path, extname(path)),
                 built: Predicate.isTupleOf(ownerWorkspaces, 1) ? ownerWorkspaces[0].path : path,
             };
         });
+        const analyzedContainers = yield* Effect.forEach(containers, (container) => Effect.map(Effect.all(container.codegen), (codegen) => ({ ...container, codegen })));
         const builtPaths = Array.dedupe(analyzedContainers.flatMap(Struct.get('buildFiles'))).filter(NxWorkspace.isWorkspacePath);
         const nativeGlobs = builtPaths.map((at) => join(escapeGlob(at), `**/*{${[...C_FAMILY_EXTENSIONS].join(',')}}`));
         const nativeFiles = yield* nativeGlobs.length > 0 ? glob(nativeGlobs) : Effect.succeed(Array.empty<readonly string[]>());

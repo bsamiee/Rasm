@@ -41,7 +41,7 @@ test('publishes text, bytes, a folder in place of its earlier files, and what a 
     const module = `import { Effect, FileSystem } from 'effect';
 const read = ({ names }) => FileSystem.FileSystem.use((fs) => Effect.map(fs.readFileString(names), (text) => Object.fromEntries(text.trim().split(' ').map((name) => ['tables/' + name + '.txt', name]))));
 const stage = (_, folder) => FileSystem.FileSystem.use((fs) => Effect.andThen(fs.makeDirectory(folder + '/staged'), fs.writeFileString(folder + '/staged/tool.txt', 'tool')));
-export default { 'note.txt': () => Effect.succeed('note'), 'mask.bin': () => Effect.succeed(new Uint8Array([0, 255, 10])), languages: [{ names: './names.txt' }, read], staged: stage };
+export default { 'note.txt': { make: () => Effect.succeed('note') }, 'mask.bin': { make: () => Effect.succeed(new Uint8Array([0, 255, 10])) }, languages: { sources: { names: { file: 'names.txt' } }, make: read }, staged: { make: stage } };
 `;
 
     const results = await generated({ lib: { module, outputs: ['note.txt', 'mask.bin', 'languages', 'staged'] } }, { 'libs/lib/names.txt': 'fa de\n', 'libs/lib/languages/tables/retired.txt': 'retired' });
@@ -58,11 +58,12 @@ export default { 'note.txt': () => Effect.succeed('note'), 'mask.bin': () => Eff
 test.for([
     { fault: 'fails', second: "Effect.fail(new Cause.UnknownError(undefined, 'no layout of second'))", message: 'no layout of second' },
     { fault: 'stages no file', second: 'Effect.void', message: 'second.txt' },
+    { fault: 'does not load', second: 'missing(', message: 'Unexpected' },
 ])('leaves every output of a task as it was once a generator $fault, and publishes the task beside it', async ({ second, message }, { workspace, generated }) => {
     const results = await generated(
         {
-            broken: { module: `import { Cause, Effect } from 'effect';\nexport default { 'first.txt': () => Effect.succeed('new'), 'second.txt': () => ${second} };\n`, outputs: ['first.txt', 'second.txt'] },
-            whole: { module: "import { Effect } from 'effect';\nexport default { 'first.txt': () => Effect.succeed('new') };\n", outputs: ['first.txt'] },
+            broken: { module: `import { Cause, Effect } from 'effect';\nexport default { 'first.txt': { make: () => Effect.succeed('new') }, 'second.txt': { make: () => ${second} } };\n`, outputs: ['first.txt', 'second.txt'] },
+            whole: { module: "import { Effect } from 'effect';\nexport default { 'first.txt': { make: () => Effect.succeed('new') } };\n", outputs: ['first.txt'] },
         },
         { 'libs/broken/first.txt': 'old', 'libs/whole/first.txt': 'old' },
     );
@@ -78,7 +79,7 @@ test('builds the flake packages of a batch in one evaluation', async ({ workspac
     workspace.commands({ nix: NIX });
 
     const results = await generated(
-        { ada: { module: "export default { dist: '.#tables' };\n", outputs: ['dist'] }, bo: { module: "export default { dist: '.#packages.x86_64-linux.glyphs', copy: '.#tables' };\n", outputs: ['dist', 'copy'] } },
+        { ada: { module: "export default { dist: { source: { package: 'tables' } } };\n", outputs: ['dist'] }, bo: { module: "export default { dist: { source: { package: 'glyphs', system: 'x86_64-linux' } }, copy: { source: { package: 'tables' } } };\n", outputs: ['dist', 'copy'] } },
         { 'store/tables/dist/a.txt': 'tables', 'store/tables/copy/a.txt': 'copied', 'store/packages.x86_64-linux.glyphs/dist/a.txt': 'glyphs' },
     );
 
@@ -90,7 +91,7 @@ test('builds the flake packages of a batch in one evaluation', async ({ workspac
 test('fails the tasks of a broken package alone, with the message of its build', async ({ workspace, generated }) => {
     workspace.commands({ nix: NIX });
 
-    const results = await generated({ ada: { module: "export default { dist: '.#tables' };\n", outputs: ['dist'] }, bo: { module: "export default { dist: '.#broken' };\n", outputs: ['dist'] } }, { 'store/tables/dist/a.txt': 'tables' });
+    const results = await generated({ ada: { module: "export default { dist: { source: { package: 'tables' } } };\n", outputs: ['dist'] }, bo: { module: "export default { dist: { source: { package: 'broken' } } };\n", outputs: ['dist'] } }, { 'store/tables/dist/a.txt': 'tables' });
 
     const reported: unknown = expect.stringContaining('recipe of broken failed');
 
@@ -98,12 +99,12 @@ test('fails the tasks of a broken package alone, with the message of its build',
     expect(readFileSync(join(workspace.root, 'libs/ada/dist/a.txt'), 'utf-8')).toBe('tables');
 });
 
-test('runs tools on a private copy of their tree, with the packages of the project beside it', async ({ workspace, generated }) => {
+test.for(['libs/lib/node_modules', 'node_modules'])('runs tools on a private copy of their tree, with the packages of %s beside it', async (packages, { workspace, generated }) => {
     const results = await generated(
-        { lib: { module: "export default { dist: ['./tree', ['node', 'build.mjs', 'a'], ['node', 'build.mjs', 'b']] };\n", outputs: ['dist'] } },
+        { lib: { module: "export default { dist: { source: { file: 'tree' }, commands: [['node', 'build.mjs', 'a'], ['node', 'build.mjs', 'b']] } };\n", outputs: ['dist'] } },
         {
-            'libs/lib/node_modules/dep/package.json': '{ "name": "dep", "type": "module", "exports": "./index.js" }',
-            'libs/lib/node_modules/dep/index.js': "export const dep = 'dep';\n",
+            [`${packages}/dep/package.json`]: '{ "name": "dep", "type": "module", "exports": "./index.js" }',
+            [`${packages}/dep/index.js`]: "export const dep = 'dep';\n",
             'libs/lib/tree/build.mjs': "import { appendFileSync, mkdirSync } from 'node:fs';\nimport { dep } from 'dep';\nmkdirSync('dist', { recursive: true });\nappendFileSync('dist/index.js', process.argv[2] + dep);\n",
         },
     );
@@ -114,13 +115,13 @@ test('runs tools on a private copy of their tree, with the packages of the proje
 });
 
 test.for([
-    { made: 'maker:codegen', written: ['made.txt'] },
-    { made: 'maker:codegen/made.txt', written: ['made.txt', 'notes.txt'] },
+    { made: { project: 'maker', target: 'codegen' }, written: ['made.txt'] },
+    { made: { project: 'maker', target: 'codegen', output: 'made.txt' }, written: ['made.txt', 'notes.txt'] },
 ])('reads $made of $written in the same batch once it is published', async ({ made, written }, { workspace, generated }) => {
     await generated(
         {
-            reader: { module: `import { Effect, FileSystem } from 'effect';\nexport default { 'copy.txt': [{ made: '${made}' }, ({ made }) => FileSystem.FileSystem.use((fs) => fs.readFileString(made))] };\n`, outputs: ['copy.txt'], after: 'maker' },
-            maker: { module: `import { Effect } from 'effect';\nexport default { 'made.txt': () => Effect.delay(Effect.succeed('new'), '100 millis'), ...(${written.length > 1} && { 'notes.txt': () => Effect.succeed('notes') }) };\n`, outputs: written },
+            reader: { module: `import { Effect, FileSystem } from 'effect';\nexport default { 'copy.txt': { sources: { made: ${Formatter.formatJson(made)} }, make: ({ made }) => FileSystem.FileSystem.use((fs) => fs.readFileString(made)) } };\n`, outputs: ['copy.txt'], after: 'maker' },
+            maker: { module: `import { Effect } from 'effect';\nexport default { 'made.txt': { make: () => Effect.delay(Effect.succeed('new'), '100 millis') }, ...(${written.length > 1} && { 'notes.txt': { make: () => Effect.succeed('notes') } }) };\n`, outputs: written },
         },
         { 'libs/maker/made.txt': 'old' },
     );

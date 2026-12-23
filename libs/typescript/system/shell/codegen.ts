@@ -44,4 +44,4 @@ const catalog = Effect.fnUntraced(function* ({ exports }: { readonly exports: st
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export default { 'programs/catalog': [{ exports: '.#carapace-exports' }, catalog] };
+export default { 'programs/catalog': { sources: { exports: { package: 'carapace-exports' } }, make: catalog } };

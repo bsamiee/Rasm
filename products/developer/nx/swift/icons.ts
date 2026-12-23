@@ -5,7 +5,7 @@ import { Effect, Record, Schema } from 'effect';
 
 const Options = Schema.Struct({
     documents: Schema.Array(Schema.String),
-    masters: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('./icons'))),
+    masters: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('icons'))),
     stem: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('mark'))),
     ...IconComposer.Options.fields,
     extent: IconComposer.Options.fields.extent.pipe(Schema.withDecodingDefaultKey(Effect.succeed(528))),
@@ -22,6 +22,6 @@ export default (stated: unknown) => {
     const { documents, masters, stem, ...options } = decodeOptions(stated);
     return Record.fromIterableWith(documents, (document) => [
         `{workspaceRoot}/${document}`,
-        [{ folder: masters }, ({ folder }: { readonly folder: string }) => Effect.promise(() => import('@rasm/iconography/platforms/apple.node')).pipe(Effect.flatMap(({ AppleIcons }) => AppleIcons.files({ iconsDir: folder, stem, ...options })))],
+        { sources: { folder: { file: masters } }, make: ({ folder }: { readonly folder: string }) => Effect.promise(() => import('@rasm/iconography/platforms/apple.node')).pipe(Effect.flatMap(({ AppleIcons }) => AppleIcons.files({ iconsDir: folder, stem, ...options }))) },
     ]);
 };

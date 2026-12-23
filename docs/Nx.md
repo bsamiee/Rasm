@@ -99,34 +99,33 @@ Workspace configuration and operations for Nx plugins.
 
 ```ts
 export default {
-    dist: '.#packages.x86_64-linux.icu4x',
-    types: ['./schema', ['tsc', '--project', 'types']],
-    tables: [{ data: '.#typography-data' }, ({ data }) => render(data)],
+    dist: { source: { package: 'icu4x', system: 'x86_64-linux' } },
+    types: { source: { file: 'schema' }, commands: [['tsc', '--project', 'types']] },
+    tables: { sources: { data: { package: 'typography-data' } }, make: ({ data }) => render(data) },
 };
 ```
 
-| [INDEX] | [PRODUCER]                   | [WRITES]                                                            |
-| :-----: | :--------------------------- | :------------------------------------------------------------------ |
-|  [01]   | `source`                     | Output path inside a tree laid out like the project root            |
-|  [02]   | `[source, ...commands]`      | Same path after commands ran in a private copy of that tree         |
-|  [03]   | `make`                       | Text, bytes or a record of files `make` returns, or files it staged |
-|  [04]   | `[{ <name>: source }, make]` | Same, from located sources passed by name                           |
+| [INDEX] | [PRODUCER]             | [WRITES]                                                                         |
+| :-----: | :--------------------- | :------------------------------------------------------------------------------- |
+|  [01]   | `{ source }`           | Output path inside a tree laid out like the project root                         |
+|  [02]   | `{ source, commands }` | Same path after commands ran in a private copy of that tree                      |
+|  [03]   | `{ sources, make }`    | Text, bytes or a record of files `make` returns, or files it staged              |
 
-| [INDEX] | [SOURCE]                     | [NAMES]                                        |
-| :-----: | :--------------------------- | :--------------------------------------------- |
-|  [01]   | `.#<attribute>`              | Flake package of the running system            |
-|  [02]   | `.#packages.<system>.<name>` | Flake package one system builds for every host |
-|  [03]   | `./<path>`                   | File or folder of the project                  |
-|  [04]   | `<project>:<target>`         | Single output of another task                  |
-|  [05]   | `<project>:<target>/<name>`  | Output of another task by file name            |
-|  [06]   | `<project>`                  | Files of another project                       |
+| [INDEX] | [SOURCE]                      | [NAMES]                                                            |
+| :-----: | :---------------------------- | :----------------------------------------------------------------- |
+|  [01]   | `{ package }`                 | Flake package of the running system                                |
+|  [02]   | `{ package, system }`         | Flake package one system builds for every host                     |
+|  [03]   | `{ file }`                    | File or folder of the project                                      |
+|  [04]   | `{ project, target, output }` | Output of another task, `output` its file name where it writes more |
+|  [05]   | `{ project }`                 | Files of another project                                           |
 
-- `make(sources, stage)` returns an Effect, with `stage` a private folder standing for the project root
+- `make(sources, stage)` returns an Effect. Private folder `stage` stands for the project root, with the packages the project resolves beside it
 - Generators name at least one output, or the graph fails
 - Outputs name one path each, from the project root or an Nx token (`{workspaceRoot}/.artifacts/<tool>/{projectName}`), and a glob fails the graph
 - Tasks publish all outputs together, or none once one fails
 - Batches build their flake packages in one evaluation, and each alone once one of them fails
-- Keys hold the imports and sources of a generator, and every path literal Nix's parser finds from `flake.nix` where it reads a flake package
+- Keys hold the imports and sources of a generator, and with `commands` the npm packages the project declares
+- Keys of flake packages hold every file recipes name by a path literal from `flake.nix`, read without Nix. Recipes name no file through `self`, which no key follows
 - Nix decides reuse of the flake package itself
 - Packages with an `os` field have a `codegen` target on those systems alone
 - Generators import nothing from `@rasm/nx`, as a manifest dependency keys each consumer of the generated package on the plugin SDK

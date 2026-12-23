@@ -8,7 +8,6 @@ import { type DefaultTreeAdapterTypes, defaultTreeAdapter, parseFragment } from 
 
 const HYPHENATION = { folders: { patterns: 'hyph-utf8/tex/generic/hyph-utf8/patterns/txt', headers: 'hyph-utf8/tex/generic/hyph-utf8/patterns/tex', mappings: 'collaboration/source/conversion-to-xml/org/tug/texhyphen' }, headerEnds: [String.raw`\patterns`, '='.repeat(42)] } as const;
 const OPERATOR_PROPERTIES = ['stretchy', 'symmetric', 'largeop', 'movablelimits'] as const;
-const SOURCES = { data: '.#typography-data' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -236,4 +235,4 @@ const macEncodings = Effect.fnUntraced(function* ({ data }: { readonly data: str
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export default { hyphenation: [SOURCES, hyphenation], 'composition/operator-dictionary.ts': [SOURCES, operatorDictionary], 'font/mac-encodings.ts': [SOURCES, macEncodings], 'text/italic-mappings.ts': [SOURCES, italicMappings] };
+export default Record.map({ hyphenation, 'composition/operator-dictionary.ts': operatorDictionary, 'font/mac-encodings.ts': macEncodings, 'text/italic-mappings.ts': italicMappings }, (make) => ({ sources: { data: { package: 'typography-data' } }, make }));

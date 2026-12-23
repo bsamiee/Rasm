@@ -74,4 +74,4 @@ const declarations = Effect.fnUntraced(function* ({ program }: { readonly progra
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export default { '{workspaceRoot}/.artifacts/claude-code/{projectName}': [{ program: '.#claude-code' }, declarations] };
+export default { '{workspaceRoot}/.artifacts/claude-code/{projectName}': { sources: { program: { package: 'claude-code' } }, make: declarations } };

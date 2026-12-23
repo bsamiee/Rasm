@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync, utimesSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, posix, resolve } from 'node:path';
 import process, { execPath } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DependencyType, type NxPlugin, parseJson, type TargetConfiguration } from '@nx/devkit';
@@ -463,21 +463,29 @@ describe('codegen target', () => {
         module: import.meta.url,
         glob: 'libs/*/package.json',
         options: Schema.Struct({}),
-        nodes: (_missed, context) => (file) => {
-            const root = dirname(file);
-            const { row, sources } = context.codegen({ root, generators: Option.toArray(context.generatorAt(root)) });
-            const read = { name: 'read', target: { executor: 'nx:noop', dependsOn: ['codegen', '^codegen'], inputs: ['default'] } };
-            return { sources, projects: { [root]: { targets: [read, ...(Option.isSome(context.generatorAt(root)) ? [row] : [])] } } };
-        },
+        nodes: (_missed, context) =>
+            Effect.fnUntraced(function* (file: string) {
+                const root = dirname(file);
+                const generated = yield* context.generatorAt(root).pipe(
+                    Option.toArray,
+                    Effect.forEach((generator) => context.codegen({ root, ...generator })),
+                );
+                const read = { name: 'read', target: { executor: 'nx:noop', dependsOn: ['codegen', '^codegen'], inputs: ['default'] } };
+                return { sources: [file, posix.join(root, 'codegen.ts'), ...generated.flatMap(({ sources }) => sources)], projects: { [root]: { targets: [read, ...generated.map(({ row }) => row)] } } };
+            }),
     });
     const flake = {
         'package.json': '{ "name": "repo", "private": true, "type": "module", "workspaces": ["libs/*"] }',
         'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }',
         'flake.lock': '{}',
-        'flake.nix': '{ outputs = { self }: { tables = import ./nix/tables.nix { source = ./data; site = "https://example.org/x"; }; }; }\n',
-        'nix/tables.nix': '{ source, site }: { patch = ../patches/tables.patch; script = "cat ./unread.nix"; }\n',
+        'flake.nix': '{ inputs.glyphs.url = "path:./glyphs"; outputs = { self, glyphs }: { tables = import ./nix/tables.nix { source = ./data; site = "https://example.org/x"; }; pinned = name: ./pins/${name}.json; }; }\n',
+        'glyphs/flake.nix': '{ }\n',
+        'nix/tables.nix': '{ source, site }: { patch = ../patches/tables.patch; recipes = ./recipes; }\n',
+        'nix/recipes/letters/default.nix': '{ }: ../../../letters/latin.txt\n',
         'nix/unread.nix': '{ }\n',
+        'letters/latin.txt': 'a\n',
         'patches/tables.patch': '--- a\n',
+        'pins/tables.json': '{}',
         'data/list.txt': 'a\n',
         'libs/lib/package.json': '{ "name": "lib" }',
         'libs/lib/names.ts': 'export const names = 1;\n',
@@ -485,16 +493,21 @@ describe('codegen target', () => {
         'libs/lib/format.ts': 'export const format = String;\n',
         'libs/lib/unread.ts': 'export const unread = 1;\n',
     };
-    const generator = (sources: string) => `import { Effect } from 'effect';\nimport { format } from './format.ts';\nexport default { generated: [${sources}, () => Effect.succeed({ 'a.ts': format(1) })] };\n`;
+    const writing = (output: string) => `import { Effect } from 'effect';\nexport default { '${output}': { make: () => Effect.succeed('a') } };\n`;
 
     it.for([
-        { source: 'a module and what it imports', sources: "{ config: './config.ts' }", read: ['libs/lib/config.ts', 'libs/lib/names.ts'] },
-        { source: 'every file a flake reaches', sources: "{ tables: '.#tables' }", read: ['data/list.txt', 'flake.lock', 'flake.nix', 'nix/tables.nix', 'patches/tables.patch'] },
-        { source: 'the files of another project', sources: "{ other: 'other' }", read: ['libs/other/notes.md', 'libs/other/package.json'] },
+        { source: 'a module and what it imports', sources: "{ config: { file: 'config.ts' } }", read: ['libs/lib/config.ts', 'libs/lib/names.ts'] },
+        { source: 'every file a flake reaches', sources: "{ tables: { package: 'tables' } }", read: ['data/list.txt', 'flake.lock', 'flake.nix', 'glyphs/flake.nix', 'letters/latin.txt', 'nix/recipes/letters/default.nix', 'nix/tables.nix', 'patches/tables.patch', 'pins/tables.json'] },
+        { source: 'the files of another project', sources: "{ other: { project: 'other' } }", read: ['libs/other/notes.md', 'libs/other/package.json'] },
     ])('hashes its module closure and $source, and no file neither reads', async ({ sources, read }, { workspace }) => {
         const graph = await workspace
             .install(import.meta.resolve('effect/package.json'))
-            .write({ ...flake, 'libs/lib/codegen.ts': generator(sources), 'libs/other/package.json': '{ "name": "other" }', 'libs/other/notes.md': '# other\n' })
+            .write({
+                ...flake,
+                'libs/lib/codegen.ts': `import { Effect } from 'effect';\nimport { format } from './format.ts';\nexport default { generated: { sources: ${sources}, make: () => Effect.succeed({ 'a.ts': format(1) }) } };\n`,
+                'libs/other/package.json': '{ "name": "other" }',
+                'libs/other/notes.md': '# other\n',
+            })
             .graph(generating);
 
         const { files, external } = await workspace.planned({ graph, project: 'lib', target: 'codegen' });
@@ -504,35 +517,53 @@ describe('codegen target', () => {
         expect(Workspace.outputs({ graph, project: 'lib', target: 'codegen' })).toStrictEqual(['libs/lib/generated']);
     });
 
-    const writing = (output: string) => ({ ...flake, 'libs/lib/codegen.ts': `import { Effect } from 'effect';\nexport default { '${output}': () => Effect.succeed('a') };\n` });
-
     it('writes an output opening with an Nx token at the path it names', async ({ workspace }) => {
         const graph = await workspace
             .install(import.meta.resolve('effect/package.json'))
-            .write(writing('{workspaceRoot}/out/{projectName}/a.txt'))
+            .write({ ...flake, 'libs/lib/codegen.ts': writing('{workspaceRoot}/out/{projectName}/a.txt') })
             .graph(generating);
 
         expect(Workspace.outputs({ graph, project: 'lib', target: 'codegen' })).toStrictEqual(['out/lib/a.txt']);
     });
 
+    it('names the outputs of an edited generator within one process', async ({ workspace }) => {
+        const first = await workspace
+            .install(import.meta.resolve('effect/package.json'))
+            .write({ ...flake, 'libs/lib/codegen.ts': writing('a.txt') })
+            .graph(generating);
+        const second = await workspace.write({ 'libs/lib/codegen.ts': writing('b.txt') }).graph(generating);
+
+        expect([first, second].map((graph) => Workspace.outputs({ graph, project: 'lib', target: 'codegen' }))).toStrictEqual([['libs/lib/a.txt'], ['libs/lib/b.txt']]);
+    });
+
     it.for([
         { stated: 'an output that is a glob', module: writing('logs/*.log'), message: 'in place of logs/*.log' },
-        { stated: 'no output', module: { ...flake, 'libs/lib/codegen.ts': 'export default {};\n' }, message: 'at least one output' },
+        { stated: 'no output', module: 'export default {};\n', message: 'at least one output' },
+        { stated: 'a source of no kind', module: "export default { dist: { source: { packge: 'tables' } } };\n", message: 'packge' },
     ])('refuses the graph where a generator names $stated', async ({ module, message }, { workspace }) => {
-        workspace.install(import.meta.resolve('effect/package.json')).write(module);
+        workspace.install(import.meta.resolve('effect/package.json')).write({ ...flake, 'libs/lib/codegen.ts': module });
 
         await expect(workspace.graph(generating)).rejects.toThrow(message);
     });
 
     it.for([
-        { os: [process.platform], ran: ['lib:codegen', 'lib:read'] },
-        { os: [`!${process.platform}`], ran: ['lib:read'] },
-    ])('generates before the readers of its output where the package runs on $os: $ran', async ({ os, ran }, { workspace }) => {
+        { os: [process.platform], ran: ['far:codegen', 'lib:codegen', 'near:read'] },
+        { os: [`!${process.platform}`], ran: ['far:codegen', 'near:read'] },
+    ])('runs each generator behind a reader, the nearer on $os alone: $ran', async ({ os, ran }, { workspace }) => {
         const graph = await workspace
             .install(import.meta.resolve('effect/package.json'))
-            .write({ ...flake, 'libs/lib/package.json': Formatter.formatJson({ name: 'lib', os }), 'libs/lib/codegen.ts': generator("{ config: './config.ts' }") })
+            .write({
+                ...flake,
+                'libs/near/project.json': '{ "name": "near", "implicitDependencies": ["lib"] }',
+                'libs/near/package.json': '{ "name": "near" }',
+                'libs/lib/project.json': '{ "name": "lib", "implicitDependencies": ["far"] }',
+                'libs/lib/package.json': Formatter.formatJson({ name: 'lib', os }),
+                'libs/lib/codegen.ts': writing('a.txt'),
+                'libs/far/package.json': '{ "name": "far" }',
+                'libs/far/codegen.ts': writing('b.txt'),
+            })
             .graph(generating);
 
-        expect(Object.keys(workspace.context({ graph, project: 'lib', target: 'read' }).taskGraph?.tasks ?? {}).toSorted()).toStrictEqual(ran);
+        expect(Object.keys(workspace.context({ graph, project: 'near', target: 'read' }).taskGraph?.tasks ?? {}).toSorted()).toStrictEqual(ran);
     });
 });

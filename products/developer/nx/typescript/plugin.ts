@@ -593,10 +593,10 @@ const plugin = Plugin({
                 const cloudflare = posix.join(root, 'cloudflare.config.ts');
                 const config = join(workspaceRoot, cloudflare);
                 const serverless = existsSync(config);
-                const generated = [
-                    ...Option.toArray(context.generatorAt(root)).map((generator) => context.codegen({ root, generators: [generator] })),
-                    ...(serverless ? [context.codegen({ root, technology: 'cloudflare', generators: [{ module: `${context.pluginName}/worker-types`, options: { includeRuntime: NxWorkspace.findManifest('@cloudflare/workers-types', config) === undefined } }] })] : []),
-                ];
+                const generated = yield* Effect.all([
+                    ...Option.toArray(context.generatorAt(root)).map((generator) => context.codegen({ root, ...generator })),
+                    ...(serverless ? [context.codegen({ root, technology: 'cloudflare', module: `${context.pluginName}/worker-types`, options: { includeRuntime: NxWorkspace.findManifest('@cloudflare/workers-types', config) === undefined } })] : []),
+                ]);
                 const archive = tarball(root, manifest ?? {});
                 const targets: readonly Plugin['TargetRow'][] = [
                     ...(publishable
