@@ -317,8 +317,7 @@ where R: Request {
 
 fn decode_response<R>(response: Response) -> Result<R::Response, DerangError>
 where R: Request {
-    let Response { success, command, body, message, .. } = response;
-    (command == R::COMMAND).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("answer names {command} for a pending {} request", R::COMMAND)))?;
+    let Response { success, body, message, .. } = response;
     let unreadable = |source| DerangError::from(Fault::Answer { command: R::COMMAND, source });
     match (success, body) {
         (true, Some(body)) => serde_path_to_error::deserialize::<_, Payload>(body).and_then(serde_path_to_error::deserialize).map_err(unreadable),
