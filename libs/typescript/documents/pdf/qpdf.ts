@@ -1,54 +1,64 @@
-import { Array, Effect, Option, Record, Schema } from 'effect';
+import { Array, Effect, flow, Option, Predicate, Record, Schema, String } from 'effect';
 import { PdfError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const FILES = { input: 'input.pdf', output: 'output.pdf' } as const;
+const STREAMS = { stdout: { descriptor: 1, file: '/stdout' }, stderr: { descriptor: 2, file: '/stderr' } } as const;
 const EXIT = { Clean: 0, Warnings: 3, Errors: 2 } as const;
 const ARGV = { Write: (options: readonly string[]) => [FILES.input, ...options, FILES.output], Inspect: (options: readonly string[]) => [FILES.input, ...options] } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const callable = <Call extends (...args: never) => unknown>() => Schema.declare((value): value is Call => Predicate.isFunction(value));
+
+const Package = Schema.Struct({ default: callable<() => Promise<unknown>>() });
+const Engine = Schema.Struct({
+    callMain: callable<(args: readonly string[]) => number>(),
+    FS: Schema.Struct({
+        streams: Schema.Array(Schema.Unknown),
+        close: callable<(stream: unknown) => void>(),
+        open: callable<(path: string, flags: string) => unknown>(),
+        readdir: callable<(path: string) => readonly string[]>(),
+        readFile: callable<(path: string) => Uint8Array>(),
+        writeFile: callable<(path: string, data: Uint8Array) => void>(),
+    }),
+});
 const Dump = Schema.fromJsonString(Schema.Struct({ qpdf: Schema.Tuple([Schema.Unknown, Schema.Record(Schema.String, Schema.Unknown)]) }));
 const Linearization = Schema.Struct({ value: Schema.Struct({ '/Linearized': Schema.Finite, '/L': Schema.Int }) });
-const ExitStatus = Schema.Struct({ name: Schema.Literal('ExitStatus'), status: Schema.Int });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeExitStatus = Schema.decodeUnknownOption(ExitStatus);
+const decodePackage = Schema.decodeUnknownEffect(Package);
+const decodeEngine = Schema.decodeUnknownEffect(Engine);
 const decodeDump = Schema.decodeEffect(Dump);
 const decodeLinearization = Schema.decodeUnknownOption(Linearization);
 
 const run = Effect.fn('Qpdf.run')(function* (job: { readonly mode: keyof typeof ARGV; readonly arguments: readonly string[]; readonly input: Uint8Array }) {
     const argv = ARGV[job.mode](job.arguments);
     const subject = job.arguments.join(' ');
-    const lines = { stdout: Array.empty<string>(), stderr: Array.empty<string>() };
-    const { default: factory } = yield* Effect.tryPromise({ try: () => import('@neslinesli93/qpdf-wasm'), catch: PdfError.from({ _tag: 'Unavailable' }, '@neslinesli93/qpdf-wasm') });
-    const qpdf = yield* Effect.tryPromise({
-        try: () =>
-            factory({
-                print: (line) => {
-                    lines.stdout.push(line);
-                },
-                printErr: (line) => {
-                    lines.stderr.push(line);
-                },
-                quit: (_, exit) => {
-                    throw exit;
-                },
-                thisProgram: 'qpdf',
-            }),
-        catch: PdfError.from({ _tag: 'Unavailable' }, 'qpdf.wasm'),
-    });
+    const unavailable = PdfError.from({ _tag: 'Unavailable' }, '@neslinesli93/qpdf-wasm');
+    const { FS, callMain } = yield* Effect.tryPromise({ try: () => import('@neslinesli93/qpdf-wasm'), catch: unavailable }).pipe(
+        Effect.flatMap(flow(decodePackage, Effect.mapError(unavailable))),
+        Effect.flatMap(({ default: create }) => Effect.tryPromise({ try: () => create(), catch: unavailable })),
+        Effect.flatMap(flow(decodeEngine, Effect.mapError(unavailable))),
+    );
+    const host: unknown = Reflect.get(globalThis, 'process');
+    const held = Predicate.hasProperty(host, 'exitCode') ? Option.some({ host, exitCode: host.exitCode }) : Option.none();
     return yield* Effect.try({
         try: () => {
-            qpdf.FS.writeFile(FILES.input, job.input);
-            const code = qpdf.callMain(argv);
-            const output = Array.findFirst(qpdf.FS.readdir('/'), (name) => name === FILES.output).pipe(Option.map((name) => qpdf.FS.readFile(name)));
-            return { output, stdout: lines.stdout, stderr: lines.stderr, code };
+            Record.values(STREAMS).forEach(({ descriptor, file }) => {
+                FS.close(FS.streams[descriptor]);
+                FS.open(file, 'w');
+            });
+            FS.writeFile(FILES.input, job.input);
+            const code = callMain(argv);
+            const lines = Record.map(STREAMS, ({ file }) => Array.fromIterable(String.linesIterator(new TextDecoder().decode(FS.readFile(file)))));
+            const output = Array.findFirst(FS.readdir('/'), (name) => name === FILES.output).pipe(Option.map((name) => FS.readFile(name)));
+            return { output, ...lines, code };
         },
-        catch: (cause) => Option.match(decodeExitStatus(cause), { onNone: () => PdfError.of({ _tag: 'Engine', engine: 'qpdf' }, subject, cause), onSome: ({ status }) => PdfError.of({ _tag: 'Exit', engine: 'qpdf', code: status }, subject, lines.stderr) }),
-    });
+        catch: PdfError.from({ _tag: 'Engine', engine: 'qpdf' }, subject),
+    }).pipe(Effect.ensuring(Effect.sync(() => Option.map(held, ({ host: process, exitCode }) => Reflect.set(process, 'exitCode', exitCode)))));
 });
 
 const Qpdf = {

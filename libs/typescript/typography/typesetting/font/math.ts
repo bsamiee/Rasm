@@ -1,7 +1,7 @@
 import { Array, Data, Function, Number, Option, Order, Record, Result, Struct } from 'effect';
 import type { GlyphExtents } from 'harfbuzzjs';
 import { Direction } from 'harfbuzzjs/engine/buffer';
-import { MathConstant, MathKernCorner } from 'harfbuzzjs/font';
+import { Font } from 'harfbuzzjs/font';
 import type { Face } from '#/font/face';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -13,11 +13,11 @@ const AXES = {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class MathTable extends Data.Class<{ readonly face: Face; readonly constants: Record.ReadonlyRecord<keyof typeof MathConstant, number> }> {
+class MathTable extends Data.Class<{ readonly face: Face; readonly constants: Record.ReadonlyRecord<keyof typeof Font.MathConstant, number> }> {
     static readonly of = (face: Face) =>
         Option.liftPredicate(face, ({ font }) => font.face.hasMath()).pipe(
             Option.map((math) => {
-                const stated = Record.map(MathConstant, (constant) => math.font.mathConstant(constant));
+                const stated = Record.map(Font.MathConstant, (constant) => math.font.mathConstant(constant));
                 return new MathTable({
                     face: math,
                     constants: {
@@ -36,8 +36,8 @@ class MathTable extends Data.Class<{ readonly face: Face; readonly constants: Re
     topAccent(glyph: number) {
         return this.face.em(this.face.font.mathTopAccentAttachment(glyph));
     }
-    kern(glyph: number, corner: keyof typeof MathKernCorner, height: number) {
-        return this.face.em(this.face.font.mathKerning(glyph, MathKernCorner[corner], Number.clamp(Math.floor(height * this.face.unitsPerEm), { minimum: -(2 ** 31), maximum: 2 ** 31 - 1 })));
+    kern(glyph: number, corner: keyof typeof Font.MathKernCorner, height: number) {
+        return this.face.em(this.face.font.mathKerning(glyph, Font.MathKernCorner[corner], Number.clamp(Math.floor(height * this.face.unitsPerEm), { minimum: -(2 ** 31), maximum: 2 ** 31 - 1 })));
     }
     stretch(glyph: number, axis: keyof typeof AXES, size: number) {
         const { face } = this;

@@ -14,7 +14,7 @@ import type { Transform } from '#/primitives/transform';
 
 const DEGREE = Math.PI / 180;
 
-const DRAWN_ON = /z(?=\s*[achlqstvz])/giv;
+const CLOSING = /z[\sz]*(?<drawn>[achlqstv]?)/giv;
 
 const ROUND_TRIP_DIGITS = Math.ceil(1 + Math.log10(2 / Number.Number.EPSILON));
 
@@ -69,7 +69,8 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         Schema.decodeTo(
             Path,
             SchemaTransformation.transformEffect({
-                decode: (data, options) => Result.try({ try: () => ({ contours: fromPathArray(parsePathString(data.replaceAll(DRAWN_ON, '$&m0 0'))).contours }), catch: () => new SchemaIssue.InvalidValue({ expected: 'SVG path data grammar' }, data, options) }).pipe(Effect.fromResult),
+                decode: (data, options) =>
+                    Result.try({ try: () => ({ contours: fromPathArray(parsePathString(data.replaceAll(CLOSING, (_, drawn: string) => (drawn === '' ? 'z' : `zm0 0${drawn}`)))).contours }), catch: () => new SchemaIssue.InvalidValue({ expected: 'SVG path data grammar' }, data, options) }).pipe(Effect.fromResult),
                 encode: (encoded) => Effect.succeed(pathToString(toPathArray(encoded), 'off')),
             }),
         ),

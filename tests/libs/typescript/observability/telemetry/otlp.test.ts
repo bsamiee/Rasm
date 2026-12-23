@@ -79,8 +79,8 @@ it.effect.each([
     { when: 'a metrics endpoint overrides the shared endpoint', env: { OTEL_METRICS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://metrics.test/custom', OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' }, expected: ['https://metrics.test/custom'] },
     { when: 'OTLP metrics have no endpoint', env: { OTEL_METRICS_EXPORTER: 'otlp' }, expected: [] },
     { when: 'the SDK is disabled', env: { OTEL_SDK_DISABLED: 'true', OTEL_METRICS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' }, expected: [] },
-    { when: 'only a metrics endpoint is set', env: { OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' }, expected: [] },
-    { when: 'only the shared OTLP endpoint is set', env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' }, expected: [] },
+    { when: 'only a metrics endpoint is set', env: { OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' }, expected: ['https://collector.test/v1/metrics'] },
+    { when: 'only the shared OTLP endpoint is set', env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' }, expected: ['https://collector.test/v1/metrics'] },
     { when: 'OTEL_METRICS_EXPORTER is none', env: { OTEL_METRICS_EXPORTER: 'none', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' }, expected: [] },
 ])(
     'sends metrics to $expected when $when',

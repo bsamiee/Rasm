@@ -57,6 +57,11 @@
         <_InterfaceHeader Include="@(BindingHeader->HasMetadata('LibraryPath'))" Condition="'@(InterfaceHeader)' == ''" />
     </ItemGroup>
 
+    <ItemGroup Label="Generated Sources" Condition="'@(BindingHeader)' != ''">
+        <NxOutput Include="@(BindingHeader->'$(_BindingOutputDir)%(MethodClassName).g.cs');@(BindingHeader->'$(_BindingOutputDir)%(MethodClassName).Widths.g.cs')" /> <!-- Design-time compiles read the sources a build generated -->
+        <NxOutput Include="@(BindingHeader->HasMetadata('LibraryPath')->'$(_BindingOutputDir)%(MethodClassName).InterfaceDigest.g.cs')" />
+    </ItemGroup>
+
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <!-- [BINDING_SETS] -->

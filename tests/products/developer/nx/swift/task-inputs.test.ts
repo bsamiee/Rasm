@@ -40,8 +40,9 @@ describe('inputs of Xcode targets', () => {
     it('hashes each Info.plist and entitlements file xcodebuild resolves for an application in every configuration of its build', async ({ graph, fileWorkspace }) => {
         const { runs } = await fileWorkspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'build' });
         const located = runs
-            .filter(([tool]) => tool === 'xcodebuild')
-            .flatMap(([tool, ...words]) =>
+            .filter((argv) => argv.includes('xcodebuild'))
+            .map((argv): readonly string[] => argv.slice(argv.indexOf('xcodebuild')))
+            .flatMap(([tool = '', ...words]) =>
                 ['Debug', 'Release'].flatMap((configuration) => Schema.decodeSync(Settings)(execFileSync(...fileWorkspace.spawned(tool, ['-showBuildSettings', '-json', ...words.with(words.indexOf('-configuration') + 1, configuration)], { encoding: 'utf-8', env: { CFFIXED_USER_HOME: fileWorkspace.root } })))),
             )
             .flatMap(({ buildSettings: { SRCROOT, INFOPLIST_FILE, CODE_SIGN_ENTITLEMENTS } }) => [resolve(SRCROOT, INFOPLIST_FILE), resolve(SRCROOT, CODE_SIGN_ENTITLEMENTS)])

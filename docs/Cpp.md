@@ -74,7 +74,7 @@ Sources of each tool and variable:
 |  [03]   | Flake slice `native-build`      | Forge `cpp` and `compilerCache` rows: CMake, Ninja, pkg-config, `SDKROOT`, sccache  |
 |  [04]   | Flake slice `cpp-llvm`          | Forge LLVM sysroot (clang, lld, libc++, compiler-rt, OpenMP, libunwind), LLVM tools |
 |  [05]   | Flake slice `cpp`               | Forge vcpkg and its variables, `CMAKE_SYSTEM_ENVIRONMENT_*`, Rhino C++ SDK on macOS |
-|  [06]   | Flake slice `cpp-format`        | `gersemi`, `clang-format`, `clang-tidy`, `clangd`, `CATCH2_CMAKE`                   |
+|  [06]   | Flake slice `cpp-format`        | `gersemi`, `CATCH2_CMAKE`                                                           |
 |  [07]   | Flake slice `derang`            | `lldb`, CodeLLDB                                                                    |
 |  [08]   | Flake slice `unreal`            | CMake, Ninja and vcpkg of Unreal plug-in builds                                     |
 |  [09]   | Shell `default` `editorTools`   | Every executable of the default shell, `clangd` included, run with its environment  |
@@ -101,7 +101,6 @@ Environment variables the flake sets:
 - `VCPKG_ABI_ENVIRONMENT_ID` includes CMake alongside the compiler and sysroot, since forced system tools report version `0` to vcpkg
 - `CMAKE_<LANG>_COMPILER_LAUNCHER` routes C-family and vcpkg port compiles through sccache without changing `VCPKG_ENV_PASSTHROUGH` ABI hashes
 - Compiler launchers unset under `CI` without a remote sccache backend, and macOS universal builds (`unreal`) cache under `SCCACHE_CACHE_MULTIARCH`
-- `CLANG_NO_DEFAULT_CONFIG` keeps clang configuration files from adding search paths to every call
 - `RHINO_SDK_CPP_ROOT` names Forge's Rhino C++ headers, Xcode settings, and framework stubs on macOS, which `Findrhino_sdk_cpp.cmake` imports
 
 Each configure preset belongs to one family, a vcpkg triplet chainloading `.config/cmake/toolchains/<family>.cmake`, which includes `clang.cmake` last:
@@ -116,8 +115,8 @@ Family toolchains:
 - `llvm.cmake` takes the first `clang++` on `PATH` and resolves both drivers through `-print-prog-name`
 - `llvm.cmake` links libc++ and libc++experimental static and hidden, through `-load_hidden` on macOS and `--exclude-libs` on Linux
 - LLD links LLVM bitcode on macOS, and AddressSanitizer presets link through Apple `ld` so C++ exceptions unwind to their handlers
-- `llvm.cmake` selects LLD by default on Linux, and `CMAKE_LINKER_TYPE` selects another installed linker
-- Linux targets use compiler-rt, libunwind, PIC and `-glldb`
+- On Linux, the sysroot's configuration file beside `clang++` names libc++, compiler-rt, libunwind and LLD for clang, clang-tidy and clangd, and `CMAKE_LINKER_TYPE` selects another installed linker
+- Linux targets build with PIC and `-glldb`
 - Lint and fix presets pass `-p .` to clang-tidy, which reads each file's compiler and libc++ headers from the compilation database
 - `llvm` on Windows compiles against Microsoft's STL, and its ports build Debug and Release
 - `xcode.cmake` includes `llvm.cmake` and links the macOS libc++ in place of a hidden copy, as Rhino passes C++ types across its SDK
@@ -137,7 +136,8 @@ Family toolchains:
 - Hidden preset `llvm` and preset `xcode` select features through `VCPKG_MANIFEST_FEATURES`, and `xcode-tsan` restates the `xcode` list without `oidn`
 - Features no preset selects install nowhere, and a member reading one adds it to the presets of its family
 - `configuration` names the overlay roots, and root `CMakeLists.txt` reads both keys and makes every overlay file a configure input
-- Overlay port `oidn` builds Open Image Denoise's Metal device alone, dynamic and unversioned as `liboidn-metal`, through its patches
+- Overlay port `oidn` builds Open Image Denoise's Metal device alone, dynamic and unversioned as `liboidn-metal`
+- `oidn` patches stream the Metal network in row strips, as the unpatched device takes several times its `maxMemoryMB`
 - Overlay port `sqlite-vec` builds `vec0.dll` for Windows ARM64. The registry port supplies only a static library
 - Overlay port `benchmark` lets [all-skipped complexity families](https://github.com/google/benchmark/pull/2365) report errors in place of crashing
 
