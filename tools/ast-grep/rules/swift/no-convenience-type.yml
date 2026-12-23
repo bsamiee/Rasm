@@ -1,4 +1,4 @@
-language: swiftlang
+language: swift
 severity: error
 utils:
     static: { any: [{ has: { kind: modifiers, has: { kind: property_modifier, regex: '^(static|class)$' } } }, { has: { regex: '^class$' } }] }
