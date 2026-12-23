@@ -1,16 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-readonly CRATE=$2/crates/page_wasm
-readonly MODULE=$1/conformance/page-validation
-
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
-mkdir -p "${MODULE%/*}"
-cp -R -- "${CRATE}/dist" "${MODULE}"
-chmod -R u+w "${MODULE}"
-node_modules/.bin/tsc --project "${CRATE}" --declarationMap false --outDir "${MODULE}"
-entry=$(<"${MODULE}/index.js")
-printf '%s\n' "${entry//..\/dist\//./}" >"${MODULE}/index.js"
+rsync --recursive --chmod=u+w --mkpath "$2/crates/page_wasm/dist/" "$1/conformance/page-validation"
+node_modules/.bin/tsc --project "$2/crates/page_wasm" --outDir "$1/conformance/page-validation"

@@ -80,7 +80,7 @@ Sources of each tool and variable:
 |  [09]   | Shell `default` `editorTools`   | Every executable of the default shell, `clangd` included, run with its environment  |
 
 Shells and setup steps:
-- Shell `default` composes every C++ slice except `unreal`, which shell `ci-unreal` composes, and `derang`, which shell `debug` adds
+- Shell `default` composes every C++ slice except `unreal`, which shell `ci-unreal` composes, and `derang`, which `derang` enters itself
 - Shell `ci-cpp` composes `native-build`, `cpp-llvm`, and `cpp`, adding `cpp-format` on Linux
 - Setup step `vcpkg` creates the vcpkg cache folders under `$CACHE_DIR/vcpkg`, since vcpkg refuses a missing one
 - Shell `default` links its `editorTools`, `clangd` included, at `.cache/editor-tools` on activation, where editors outside any shell run them

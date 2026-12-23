@@ -44,3 +44,27 @@ index de7908a..43be619 100644
  #[cfg(test)]
  fn inspect_hex_strings(
      bytes: &[u8],
+diff --git a/crates/page_wasm/src/index.ts b/crates/page_wasm/src/index.ts
+--- a/crates/page_wasm/src/index.ts
++++ b/crates/page_wasm/src/index.ts
+@@ -1,4 +1,4 @@
+-import * as wasm from "../dist/page_validation.js";
++import * as wasm from "./page_validation.js";
+ import { createApi } from "./api.js";
+ 
+ export { SafetyLimits, PageError, ValidationProfile, ValidationReport } from "./api.js";
+diff --git a/crates/page_wasm/tsconfig.json b/crates/page_wasm/tsconfig.json
+--- a/crates/page_wasm/tsconfig.json
++++ b/crates/page_wasm/tsconfig.json
+@@ -1,8 +1,10 @@
+ {
+   "extends": "../../tsconfig.base.json",
+   "compilerOptions": {
++    "declarationMap": false,
+     "outDir": "dist",
+-    "rootDir": "src"
++    "rootDir": "src",
++    "rootDirs": ["src", "dist"]
+   },
+   "include": ["src/**/*.ts"]
+ }
