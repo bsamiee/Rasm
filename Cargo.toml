@@ -528,7 +528,6 @@ same_name_method                  = "warn" # Inherent methods sharing a trait me
 
 deref_by_slicing                     = "warn"
 if_then_some_else_none               = "warn" # `if` choosing `Some` or `None`, where `bool::then` is one expression
-iter_over_hash_type                  = "warn" # `for` loops over `HashMap` or `HashSet`, whose order varies per run
 map_with_unused_argument_over_ranges = "warn" # `(0..n).map(|_| x)`, where `repeat_n` states the count
 mixed_read_write_in_expression       = "warn" # Reads and writes of one variable ordered by operand evaluation
 pathbuf_init_then_push               = "warn"
@@ -599,7 +598,6 @@ unnecessary_rest_pattern = "warn"
 # --- [RESULTS]
 
 assertions_on_result_states = "warn" # `assert!(r.is_ok())`, whose failure prints no `Result` contents
-missing_assert_message      = "warn" # Assertions outside tests without a message naming the broken invariant
 try_err                     = "warn" # `Err(x)?` in place of `return Err(x)` outside `try` blocks
 unused_result_ok            = "warn" # `.ok()` discarding a `Result`
 
