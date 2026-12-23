@@ -1,6 +1,5 @@
 public import CoreGraphics
 public import Effects
-internal import Foundation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------

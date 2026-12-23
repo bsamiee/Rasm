@@ -118,8 +118,7 @@ const configuration = Effect.gen(function* () {
         Record.toEntries(Array.groupBy(projects, ({ data }) => workspaceOf(data.root))),
         ([workspace, nodes]) => {
             const consumed = nodes
-                .filter(({ data }) => !tsconfigRoots.has(data.root))
-                .flatMap(({ data }) => Record.values(data.targets ?? {}))
+                .flatMap(({ data }) => Record.values(data.targets ?? {}).filter((target) => !tsconfigRoots.has(data.root) || Option.isSome(decodeGenerators(target))))
                 .flatMap(({ inputs = [] }) => inputs.flatMap((input) => (Predicate.isString(input) || !('externalDependencies' in input) ? [] : input.externalDependencies)));
             const compiled = nodes.filter(({ data }) => data.root === workspace && tsconfigRoots.has(data.root));
             const written = compiled.flatMap((node) => Record.keys(node.data.targets ?? {}).flatMap((target) => getOutputsForTargetAndConfiguration({ project: node.name, target }, {}, node))).filter((file) => !NxWorkspace.isContained(relative(workspace, file)));

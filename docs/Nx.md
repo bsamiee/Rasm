@@ -81,7 +81,7 @@ Workspace configuration and operations for Nx plugins.
 - Batched Vitest suites share the CPUs, each suite running on as many workers as its weight. `fileParallelism: false` orders files of one suite alone
 - Vitest projects with a browser provider run in a task apart from their Node siblings under one `test`
 - Playwright targets set `parallelism: false` where Playwright starts the `webServer` itself, as its address belongs to the whole machine
-- SwiftPM owns its scratch directory. Xcode builds and runs its test schemes through `xcodebuild test`
+- SwiftPM locks its scratch directory, and Swift executors lock the DerivedData of each `xcodebuild` run
 - `clean` removes outputs of every configuration and patterns a plugin states, tracked files excepted. Other files in shared folders stay
 - After `nx clean rasm -c cache` succeeds, `nx reset` clears this checkout's workspace data and daemon state
 - Task results, package stores and compiler servers serve every checkout and stay, as Forge maintains them
