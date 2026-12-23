@@ -30,7 +30,7 @@ public sealed class RegistrationTests {
 
     [Fact]
     public void TemplatesCompileUnderTheirOwnImports() {
-        Compilation templates = new TemplateRows(new(Referenced(), new([]), [])).Rows.Compilation;
+        Compilation templates = TemplateRows.Compile(new(Referenced(), new([]), [])).Compilation;
 
         Assert.DoesNotContain(templates.GetDiagnostics(TestContext.Current.CancellationToken), static diagnostic => diagnostic.Severity is DiagnosticSeverity.Error);
     }
