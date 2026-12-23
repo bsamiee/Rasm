@@ -23,18 +23,8 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@effect/opentelemetry": "catalog:",
         "@effect/platform-node": "catalog:",
         "@effect/sql-sqlite-node": "catalog:",
-        "@opentelemetry/api": "catalog:",
-        "@opentelemetry/api-config": "catalog:",
-        "@opentelemetry/core": "catalog:",
-        "@opentelemetry/instrumentation": "catalog:",
-        "@opentelemetry/propagator-env-carrier": "catalog:",
-        "@opentelemetry/sdk-config": "catalog:",
-        "@opentelemetry/sdk-logs": "catalog:",
-        "@opentelemetry/sdk-node": "catalog:",
-        "@opentelemetry/sdk-trace": "catalog:",
         "@opentelemetry/semantic-conventions": "catalog:",
         "@rasm/database": "workspace:*",
         "@rasm/http": "workspace:*",

@@ -24,7 +24,6 @@ SWIFT_OPTIMIZATION_LEVEL[config=Release] = -Osize
 
 MTL_ENABLE_DEBUG_INFO[config=Debug] = INCLUDE_SOURCE
 MTL_MATH_FP32_FUNCTIONS = UseLanguageDefault
-MTL_MATH_FP32_FUNCTIONS[target=*_Effects] = PRECISE
 MTL_MATH_MODE = UseLanguageDefault
 MTL_OPTIMIZATION_LEVEL[target=*_Effects] = s
 

@@ -66,7 +66,7 @@ Suites group workloads by domain. Graph dependencies, layout and network analysi
 - Merge-base builds share the workspace's Cargo build directory, so registry crates compile once
 - `instructions` need Linux and Valgrind. Each tree runs the `gungraun-runner` its `Cargo.lock` holds, which Cargo installs into its build folder
 - `counters` need a host with hardware counters, with `kernel.perf_event_paranoid` at 2 or below on Linux
-- `derang` and `muxer` cases run their product as a child process, which counters and Callgrind leave out, so `wall_ns` alone moves
+- Counters and Callgrind leave child processes out (`--trace-children=no`), so `derang` and `muxer` cases move `wall_ns` alone
 
 ## [05]-[SUITES]
 

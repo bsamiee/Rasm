@@ -1,3 +1,5 @@
+cargo-features = ["public-dependency"]
+
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 [package]
@@ -8,9 +10,6 @@ license.workspace    = true
 repository.workspace = true
 publish              = false
 description          = "Planar polylines with arcs and regions: offsets, booleans, clipping, and triangulation"
-
-[package.metadata.cargo-shear]
-ignored = ["num-complex"] # nalgebra::Similarity2 exposes Complex through UnitComplex in the public API
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -35,7 +34,6 @@ static_aabb2d_index  = { workspace = true, public = true }
 spade                = { workspace = true, public = true }
 geo-types            = { workspace = true, public = true }
 either               = { workspace = true, public = true }
-num-complex          = { workspace = true, public = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

@@ -321,23 +321,25 @@ internal static partial class QueueRun {
         => from settings in Settings
            from now in Clock
            from worker in WorkerId.Current
-           from found in QueueStore.Use<Seq<WorkItem<QueueJob, QueueProgress>>>(settings, store =>
-               from leased in store.Run(QueueStore.Summaries(new WorkFilter(Statuses: [WorkStatus.Leased])))
-               from reclaimed in leased.Filter(item => item.Owner.Exists(owner => string.Equals(owner.Host, worker.Host, StringComparison.OrdinalIgnoreCase)))
-                   .MapM(item => item.Owner.Traverse(static owner => owner.IsLocalAlive()).As()
-                       .Bind(alive => when(!alive.Exists(static current => current),
-                           store.Run(Work.Release(QueueStore.Name, item.Id, new ReleaseAction.Reclaim(None))).Map(unit)).As()))
-               from all in store.Run(QueueStore.Summaries())
-               let latest = all.AsEnumerable().GroupBy(static item => item.Partition, StringComparer.Ordinal)
-                   .ToFrozenDictionary(static partition => partition.Key, static partition => partition.Max(static item => item.UpdatedAt), StringComparer.Ordinal)
-               let resumable = all.Filter(static item => item.Status is WorkStatus.Ready or WorkStatus.DeadLettered || (item.Status is WorkStatus.Cancelled && item.HasCheckpoint))
-                   .Filter(item => latest[item.Partition] == item.UpdatedAt)
-               from current in resumable.MapM(item => store.Run(QueueStore.Items(new WorkFilter(Id: Some(item.Id))))).Map(static rows => rows.Flatten().Strict())
-               select current)
+           from found in QueueStore.Use(settings, store => Resumable(store, worker))
            from posted in found.MapM(item => NoticeSender.Default.Notify(settings.Notices with { Here = true, Phone = false },
                QueueNotice.Stopped.Of(item.Data, item.Checkpoint.IfNone(() => new QueueProgress(now, new BatchProgress([])))),
                Some((Caption: DarkroomWords.Write(LocalText.Culture, "Run.Resume"), Run: QueueWorker.Resume(item.Id, item.Partition, settings)))))
            select unit;
+
+    private static IO<Seq<WorkItem<QueueJob, QueueProgress>>> Resumable(Store store, WorkerId worker)
+        => from leased in store.Run(QueueStore.Summaries(new WorkFilter(Statuses: [WorkStatus.Leased])))
+           from reclaimed in leased.Filter(item => item.Owner.Exists(owner => string.Equals(owner.Host, worker.Host, StringComparison.OrdinalIgnoreCase)))
+               .MapM(item => item.Owner.Traverse(static owner => owner.IsLocalAlive()).As()
+                   .Bind(alive => when(!alive.Exists(static current => current),
+                       store.Run(Work.Release(QueueStore.Name, item.Id, new ReleaseAction.Reclaim(None))).Map(unit)).As()))
+           from all in store.Run(QueueStore.Summaries())
+           let latest = all.AsEnumerable().GroupBy(static item => item.Partition, StringComparer.Ordinal)
+               .ToFrozenDictionary(static partition => partition.Key, static partition => partition.Max(static item => item.UpdatedAt), StringComparer.Ordinal)
+           let resumable = all.Filter(static item => item.Status is WorkStatus.Ready or WorkStatus.DeadLettered || (item.Status is WorkStatus.Cancelled && item.HasCheckpoint))
+               .Filter(item => latest[item.Partition] == item.UpdatedAt)
+           from current in resumable.MapM(item => store.Run(QueueStore.Items(new WorkFilter(Id: Some(item.Id))))).Map(static rows => rows.Flatten().Strict())
+           select current;
 
     internal static Option<NodaTime.Duration> Delay(Option<LocalTime> at, Instant now)
         => at.Bind(time => {

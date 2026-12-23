@@ -1,5 +1,6 @@
 """Cryptomatte EXR finishing and layered document assembly."""
 
+from collections.abc import Callable
 import functools
 import itertools
 from pathlib import Path
@@ -80,23 +81,19 @@ def document(_identity: Identity, scene: bpy.types.Scene, frame: Multilayer, dep
         spec = matte.file.parts[matte.ranks[0].part]
         part_size = (spec.height, spec.width)
 
-        def covered(layer: bpy.types.ViewLayer, entity: CryptomatteKind) -> Outcome[tuple[tuple[str, tuple[float, float, float], NDArray[numpy.float32]], ...]]:
-            return matte.sampler().map(
-                lambda coverage: tuple(
-                    (name, (shown.r, shown.g, shown.b), coverage(frozenset({name})))
-                    for name, _, color in named_entities(layer, entity)
-                    for shown in (mathutils.Color(color).from_scene_linear_to_srgb(),)
-                )
-            )
-
         def layered(name: str, color: tuple[float, float, float], plane: NDArray[numpy.float32]) -> Outcome[PixelLayer]:
             return combined(
                 lambda coded, alpha: PixelLayer(name=name, color=coded, alpha=alpha), depth.coded(numpy.broadcast_to(numpy.asarray(color, dtype=numpy.float32), (*part_size, 3))), depth.coded(plane)
             )
 
-        return located_matte(scene, matte).bind(
-            lambda pair: covered(*pair).bind(
-                lambda rows: accumulated(itertools.starmap(layered, rows)).map(
+        def covered(layer: bpy.types.ViewLayer, entity: CryptomatteKind) -> Outcome[tuple[LayerGroup, Option[NDArray[numpy.float32]]]]:
+            def assembled(coverage: Callable[[frozenset[str]], NDArray[numpy.float32]]) -> Outcome[tuple[LayerGroup, Option[NDArray[numpy.float32]]]]:
+                rows = tuple(
+                    (name, (shown.r, shown.g, shown.b), coverage(frozenset({name})))
+                    for name, _, color in named_entities(layer, entity)
+                    for shown in (mathutils.Color(color).from_scene_linear_to_srgb(),)
+                )
+                return accumulated(itertools.starmap(layered, rows)).map(
                     lambda layers: (
                         LayerGroup(name=matte.view.map(lambda view: f"{matte.name} ({view})").default_value(matte.name), visible=index == 0, layers=layers),
                         Some(sum((plane[..., None] * numpy.asarray((*color, 1.0), dtype=numpy.float32) for _, color, plane in rows), start=numpy.zeros((*part_size, 4), numpy.float32)))
@@ -104,8 +101,10 @@ def document(_identity: Identity, scene: bpy.types.Scene, frame: Multilayer, dep
                         else NOTHING,
                     )
                 )
-            )
-        )
+
+            return matte.sampler().bind(assembled)
+
+        return located_matte(scene, matte).bind(lambda pair: covered(*pair))
 
     return Matte.found(frame, header=first).bind(
         lambda mattes: accumulated(itertools.starmap(grouped, enumerate(mattes))).bind(

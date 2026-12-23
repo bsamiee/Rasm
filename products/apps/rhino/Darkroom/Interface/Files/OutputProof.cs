@@ -152,7 +152,7 @@ internal closed record OutputProof(FilePath Path) {
                Enum.TryParse(text, out UnitSystem held) ? Some(held) : None)
            from sheets in ProofImages.Read(path, metadata.Fields.ContainsKey(nameof(OutputExport.StMap)), culture)
            from stable in stamp.Check(path)
-           select new OutputProof.Inspection(stamp, camera, metadata.Density, units.IfNone(UnitSystem.Inches),
+           select new Inspection(stamp, camera, metadata.Density, units.IfNone(UnitSystem.Inches),
                sheets.Map(sheet => sheet with {
                    Image = stamp.Held(path, sheet.Image),
                    Components = sheet.Components.Map(component => (component.Name, stamp.Held(path, component.Image))).Strict(),
@@ -178,7 +178,7 @@ internal closed record OutputProof(FilePath Path) {
         } : view);
 
     internal static IO<Unit> SetFocus(RhinoDoc doc, Read proof, Func<Option<Detail>, Option<Detail>> change)
-        => DarkroomState.Write(doc, view => view.OutputProof.Map<OutputProof>(current => current is Read live && live.Request == proof.Request
+        => DarkroomState.Write(doc, view => view.OutputProof.Map(current => current is Read live && live.Request == proof.Request
             ? live with { Focus = change(live.Focus) } : current).Map(next => view with { OutputProof = Some(next) }).IfNone(view));
 
     internal static IO<Unit> Close(RhinoDoc doc)
@@ -187,9 +187,9 @@ internal closed record OutputProof(FilePath Path) {
     internal static IO<Unit> Back(Func<Func<DarkroomView, DarkroomView>, IO<Unit>> write)
         => write(static view => view with {
             OutputProof = view.OutputProof.Bind(static proof => proof switch {
-                OutputProof.Planned { Focus.IsSome: true } plan => Some<OutputProof>(plan with { Focus = None }),
-                OutputProof.Read { Focus.IsSome: true } opened => Some<OutputProof>(opened with { Focus = None }),
-                OutputProof.Planned or OutputProof.Read or OutputProof.Reading => None,
+                Planned { Focus.IsSome: true } plan => Some<OutputProof>(plan with { Focus = None }),
+                Read { Focus.IsSome: true } opened => Some<OutputProof>(opened with { Focus = None }),
+                Planned or Read or Reading => None,
             })
         });
 }

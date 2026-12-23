@@ -139,6 +139,7 @@
                   FOUNDRY_OUTPUT_DIR = "@root@/.artifacts/foundry";
                   HK_CACHE_DIR = "@root@/.cache/.build/hk";
                   HYPOTHESIS_STORAGE_DIRECTORY = "@root@/.cache/.build/hypothesis";
+                  NODE_OPTIONS = "--disable-warning=ExperimentalWarning";
                   NX_ISOLATE_PLUGINS = "false";
                   NX_PARALLEL = "50%";
                   SHELLCHECK_OPTS = "--enable=all --exclude=SC2249 --external-sources --shell=bash";
@@ -364,10 +365,7 @@
               swift = {
                 requires = [ "base" ];
                 swift = { };
-                variables = {
-                  NX_SWIFT_REQUIRE_PROJECT_GRAPH = "true";
-                }
-                // lib.optionalAttrs isDarwin {
+                variables = lib.optionalAttrs isDarwin {
                   NODE_SEA_EXECUTABLE = lib.getExe pkgs.local.nodejs-standalone;
                 };
               };

@@ -25,7 +25,7 @@ internal static class PrintRows {
         return new CollectionView<Seq<PlannedFile.Print>>(Bound.ReadOnly(key, label, rows),
             series => Face(room, plan, series, Representative(series, selected)), Identity) {
             Arrangement = PanelLayout.Thumbnails(54f, 36f), Hover = form.State.Hovered, Pictures = form.Pictures, Ordered = false, Removable = false,
-            Activated = Some<Func<Seq<PlannedFile.Print>, IO<Unit>>>(Activate),
+            Activated = Some(Activate),
         }.WithSelection(chosen, Activate);
     }
 
@@ -44,7 +44,7 @@ internal static class PrintRows {
         OutputTarget target = file.Output;
         Fin<EffectChain> grade = plan.Grade(file);
         Option<EffectChain> preview = grade.ToOption();
-        Option<(FilePath Path, Error Error)> failure = status.Failure || grade.Match<Option<Error>>(Succ: static _ => None, Fail: Some)
+        Option<(FilePath Path, Error Error)> failure = status.Failure || grade.Match(Succ: static _ => None, Fail: Some)
             .Map(error => (Path: file.Destination, Error: error));
         Option<Error> error = failure.Map(static held => held.Error);
         Seq<LayerKey> layers = preview.Map(stack => target.IncludedLayers(stack, Some(file.Channels.IfNone([])))).IfNone([]);

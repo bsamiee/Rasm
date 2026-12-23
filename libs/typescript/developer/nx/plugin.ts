@@ -108,6 +108,7 @@ const ProjectName = Schema.Struct({ name: Schema.NonEmptyString });
 const PackageName = Schema.Union([Schema.Struct({ nx: ProjectName }), ProjectName]);
 const DeclaredTargets = Schema.Struct({ targets: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
 const PackageTargets = Schema.Struct({ nx: DeclaredTargets.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ targets: {} }))) });
+const Limits = Schema.Struct({ os: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) });
 const Words = Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^(?!.*\{args)/sv)));
 const Surroundings = Schema.Struct({ cwd: Schema.optionalKey(Schema.String), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) });
 const DigestEntry = Schema.Struct({ files: Schema.Array(Schema.String), hashes: Schema.String.pipe(Schema.NullOr, Schema.Array), manifest: Schema.optionalKey(Schema.String), manifestHash: Schema.String, code: Schema.String });
@@ -405,7 +406,8 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
     const generatorOf = (manifest: string) =>
         generators.getOrInsertComputed(manifest, () => {
             const root = rootOf(manifest);
-            return Record.get(readDeclaredTargets(root), codegen).pipe(Option.map((target) => Option.match(decodeStatedOutputs(target), { onNone: Array.empty<string>, onSome: ({ outputs }) => outputs.filter(Predicate.isString).map((template) => resolveOutput(template, root)) })));
+            const generates = readJson(manifest, Limits).pipe(Option.exists(({ os }) => NxWorkspace.platforms(os).some((system) => system === process.platform)));
+            return generates ? Record.get(readDeclaredTargets(root), codegen).pipe(Option.map((target) => Option.match(decodeStatedOutputs(target), { onNone: Array.empty<string>, onSome: ({ outputs }) => outputs.filter(Predicate.isString).map((template) => resolveOutput(template, root)) }))) : Option.none();
         });
     const leading = new Map<string, boolean>();
     const leads = (manifest: string) => leading.getOrInsertComputed(manifest, () => Reach.from([manifest], linked).some((at) => Option.isSome(generatorOf(at))));
@@ -791,14 +793,14 @@ const Plugin = Object.assign(
         outputPath: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('{projectRoot}'))),
         help: (command: string, ...args: readonly string[]) => ({ command, example: Array.match(args, { onEmpty: () => ({}), onNonEmpty: (held) => ({ args: [...held] }) }) }),
         config: Effect.fnUntraced(function* <S extends Schema.Decoder<object>>(
-            spec: Pick<Parameters<typeof evaluate<S>>[0], 'worker' | 'reply' | 'task' | 'fresh'> &
+            spec: Pick<Parameters<typeof evaluate<S>>[0], 'worker' | 'reply' | 'task'> &
                 Pick<Parameters<typeof imports>[0], 'specifiers' | 'generated'> &
                 Pick<Parameters<typeof configInputs>[0], 'folders' | 'codegen'> & { readonly context: Pick<PluginContext<unknown>, 'workspaceRoot' | 'input'>; readonly file: string; readonly extraSources?: readonly string[] },
         ) {
-            const { context, file, worker, reply, specifiers = [], task = { file }, fresh, folders, codegen, generated, extraSources = [] } = spec;
+            const { context, file, worker, reply, specifiers = [], task = { file }, folders, codegen, generated, extraSources = [] } = spec;
             const root = NxWorkspace.normalizeRoot(posix.dirname(file));
             const { workspaceRoot } = context;
-            const evaluated = yield* evaluate({ worker, reply, task, ...(fresh !== undefined && { fresh }), source: { workspaceRoot, file } });
+            const evaluated = yield* evaluate({ worker, reply, task, source: { workspaceRoot, file } });
             const deps = imports({ workspaceRoot, file, files: evaluated.loaded, specifiers, ...(generated !== undefined && { generated }) });
             const inputs = configInputs({ workspaceRoot, root, input: context.input(root), loaded: evaluated.loaded, packages: deps.packages, folders: folders ?? [root], ...(codegen !== undefined && { codegen }) });
             return { root, evaluated, ...deps, ...inputs, sources: Array.dedupe([...evaluated.loaded, ...inputs.tsconfigs, ...extraSources].map(escapeGlob)) };

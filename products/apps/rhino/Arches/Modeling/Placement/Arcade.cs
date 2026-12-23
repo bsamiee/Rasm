@@ -10,7 +10,7 @@ internal sealed record Arcade(int Bays = 1) {
         => from valid in Fault.Unless(Bays > 0, ArchReason.NoArch, Bays)
            from bounded in Fault.Unless(Bays <= arch.RowCapacity, ArchReason.TooManyBays, Bays)
            from pier in Fault.Unless(arch.Pier is >= 0d and < double.PositiveInfinity, ArchReason.Degenerate, arch.Pier)
-           from spans in Rail.Match<Fin<Seq<ArchSpan>>>(
+           from spans in Rail.Match(
                Some: rail => rail.Bays(arch.Pier, Bays, arch.Length)
                    .Bind(bays => bays.Traverse(arch.Span.Along).As()),
                None: () => toSeq(Enumerable.Range(0, Bays)).Map(bay => arch.Span.Frame.XAxis * (bay * (arch.Length + arch.Pier)))
