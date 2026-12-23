@@ -13,12 +13,13 @@ Nx plugins infer `bench` without caching or parallelism, and CI runs none of the
 
 - Runner arguments after `--` reach both builds alike, so a filtered run compares the cases it selects
 - Configurations hold a runner's profiles (traces, stacks, analysis), which run without a verdict
-- Base side is one detached Git worktree of the merge base in scoped temporary storage, which Git removes when the run ends or Nx cancels it
-- Worktrees keep the checkout's folder name and repository identity, so Nx picks the cache and database every checkout shares
-- Paths below the workspace in inherited variables (`CACHE_DIR`, `ARTIFACTS_DIR`) point into the worktree on the base side
-- `@rasm/nx/restore` runs the base's locked install and its Nx prerequisites outside the private `HOME` of timed rounds
-- Prerequisites sharing a target and configuration run in one `nx run-many`
-- The base tree gets each root link Git does not hold (`assets`), so both sides read the same files outside Git
+- Base side is one detached Git worktree per repository, kept at `~/.cache/merge-base/<repository>` by `@rasm/nx/checkouts`
+- Worktrees sit outside every checkout, as Cargo and Node read the folders above a package
+- Runs move that worktree to their merge base, keep what earlier runs installed and built there, and check it out again where it is broken
+- Runs hold its lock to their end, so comparisons of every checkout on a host take turns
+- Its locked install and the tasks its own graph names before `bench` run outside the private `HOME` of timed rounds
+- Files Git ignores at the workspace root (the `assets` link) are linked into it, so both sides read the same bytes
+- Paths below the workspace in inherited variables (`CACHE_DIR`, `ARTIFACTS_DIR`) point into it on the base side
 - Executors launch the built output of each tree, and runners generating their own harness compile it inside each tree
 - Pairs alternate which build runs first, starting with the base, and the first pair's metrics with `alpha` decide the pair count
 - Executors with a round floor option raise the pair count to that floor, and a case erroring in the first pair ends the run there

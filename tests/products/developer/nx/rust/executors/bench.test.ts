@@ -6,7 +6,7 @@ import { Suite } from '@rasm/benchmark/suite';
 import rust from '@rasm/nx-rust';
 import { bench } from '@rasm/nx-rust/executors/bench/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
-import { Formatter, Record, Schema } from 'effect';
+import { Formatter, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/cargo-workspace';
 
@@ -33,13 +33,10 @@ const SOURCES = {
 const it = test.extend('measured', async ({ workspace, cargo }) => {
     const sysroot = execFileSync(...workspace.spawned('rustc', ['--print', 'sysroot'], { encoding: 'utf-8' })).trim();
     vi.stubEnv('RUSTC', join(sysroot, 'bin', platform === 'win32' ? 'rustc.exe' : 'rustc'));
-    const graph = await workspace
-        .write(SOURCES)
-        .commands(Record.fromIterableWith(['npm', 'npx', 'pnpm'], (name) => [name, 'exit 0'] as const))
-        .graph(rust);
+    const graph = await workspace.write(SOURCES).graph(rust);
     cargo('generate-lockfile');
-    const git = workspace.committed();
     const task = { graph, project: 'kernels', target: 'bench' };
+    const git = workspace.nested(task).committed();
     const { outputDir } = await workspace.targetOptions(bench.options, task);
     const reports = join(workspace.root, outputDir);
     return {

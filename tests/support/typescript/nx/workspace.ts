@@ -10,7 +10,7 @@ import { type FileMapCache, getExecutorNameForTask, getLastValueFromAsyncIterabl
 import { Release } from '@rasm/nx/release';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { ExitError } from '@rasm/process/errors';
-import { Array, Cause, DateTime, Duration, Effect, Option, Predicate, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, DateTime, Duration, Effect, Formatter, Option, Predicate, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Zip } from 'effect/encoding';
 import type { VersionActions } from 'nx/release';
 import { daemonClient } from 'nx/src/daemon/client/client';
@@ -143,6 +143,11 @@ class Workspace {
                 .join(delimiter),
         );
         return this;
+    }
+    nested({ graph, project, target, configuration }: Task, run = 'exit 0') {
+        const plan = join(this.root, '.bin', 'plan.json');
+        const answer = `case "$*" in *--graph=stdout) exec cat '${plan}' ;; esac\n${run}`;
+        return this.write({ '.bin/plan.json': Formatter.formatJson({ tasks: createTaskGraph(graph, {}, [project], [target], configuration, {}) }) }).commands({ npm: answer, npx: answer, pnpm: answer });
     }
     environment(set: NodeJS.ProcessEnv = {}) {
         const inherited = Record.filter(process.env, (value, name): value is string => Predicate.isString(value) && !['NX_', 'VITEST', 'npm_'].some((prefix) => name.startsWith(prefix)) && !['NODE_ENV', 'NO_COLOR', 'VIRTUAL_ENV', 'GITHUB_ACTIONS'].includes(name));

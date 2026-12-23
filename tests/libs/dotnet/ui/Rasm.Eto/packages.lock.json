@@ -25,9 +25,9 @@
       },
       "LanguageExt.Core": {
         "type": "Direct",
-        "requested": "[5.0.0-beta-78.2, )",
-        "resolved": "5.0.0-beta-78.2",
-        "contentHash": "j3bR5rT5n5P7KwrdmhxA4mpVBBiJkz7lI8SjA6CiieSxg5kzncXrHMAUh5KhVb6mbiVaQATCcVYbFgCrjNkU9g=="
+        "requested": "[5.0.0-beta-78.p14f2b57d, )",
+        "resolved": "5.0.0-beta-78.p14f2b57d",
+        "contentHash": "UsSGgODFxmnn+7XM4VnoLj/aK+bkGXjA50tLwgsAp+/6BFPlHtzH5djdBjneYK46stewOusSXOsZrOuC+4Wo8g=="
       },
       "Meziantou.Analyzer": {
         "type": "Direct",
@@ -239,7 +239,7 @@
       "rasm.diagnostics": {
         "type": "Project",
         "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78.2, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p14f2b57d, )",
           "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
@@ -247,7 +247,7 @@
       "rasm.eto": {
         "type": "Project",
         "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78.2, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p14f2b57d, )",
           "Microsoft.Win32.SystemEvents": "[10.0.16, )",
           "NodaTime": "[3.3.7, )",
           "Rasm.Diagnostics": "[0.1.0, )",
@@ -270,7 +270,7 @@
           "HarfBuzzSharp.NativeAssets.Linux": "[15.0.0.100, )",
           "ICU4N": "[60.1.0-alpha.440, )",
           "IconPacks.Lucide": "[1.0.9768.17-build, )",
-          "LanguageExt.Core": "[5.0.0-beta-78.2, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p14f2b57d, )",
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
           "Markdig": "[1.8.0, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
@@ -310,7 +310,7 @@
       "rasm.testing": {
         "type": "Project",
         "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78.2, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p14f2b57d, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "xunit.v3.assert": "[4.0.4, )",
           "xunit.v3.common": "[4.0.4, )",
@@ -320,7 +320,7 @@
       "rasm.traversals": {
         "type": "Project",
         "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78.2, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p14f2b57d, )",
           "QuikGraph": "[2.5.0, )"
         }
       },
