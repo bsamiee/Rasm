@@ -68,9 +68,10 @@ describe('build', () => {
         const { success } = await running('install--unreal-5.6', native('second'), 'native_lib');
 
         expect(success).toBe(true);
-        expect(readdirSync(join(workspace.root, prefix), { recursive: true }).toSorted()).toStrictEqual(['.gitignore', 'lib', 'lib/second.a']);
+        expect(readdirSync(join(workspace.root, prefix), { encoding: 'utf-8', recursive: true }).toSorted()).toStrictEqual(['.gitignore', 'lib', 'lib/second.a']);
         expect(readFileSync(join(workspace.root, prefix, 'lib/second.a'), 'utf-8')).toBe(Formatter.formatJson(ENGINE));
     });
+
     it('packages the plug-in per engine release after staging each prefix under the engine host folder, its logs in a folder of that release', async ({ workspace, running }) => {
         const log = join(workspace.root, 'commands.log');
         workspace.commands({ 'RunUAT.sh': `printf '%s\n' "$uebp_LogFolder" "$*" >> '${log}'` }, { folder: 'Engine/Engine/Build/BatchFiles' });
