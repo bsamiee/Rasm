@@ -195,28 +195,33 @@
 
               # --- [TEXT]
 
-              fonts.variables.FONTCONFIG_FILE = "${
-                (pkgs.makeFontsConf {
-                  fontDirectories = [
-                    pkgs.dejavu_fonts
-                    pkgs.freefont_ttf
-                    pkgs.gyre-fonts
-                    pkgs.liberation_ttf
-                    pkgs.noto-fonts-cjk-sans
-                    pkgs.noto-fonts-color-emoji
-                    pkgs.unifont
-                  ];
-                  impureFontDirectories = [ ];
-                }).overrideAttrs
-                  (previous: {
-                    buildCommand = ''
-                      shopt -s extglob
-                      includes=$(echo ${pkgs.fontconfig.out}/etc/fonts/conf.d/!(50-user|51-local).conf)
-                      ${previous.buildCommand}
-                      sed -i '/<dir prefix="xdg">/d' "$out"
-                    '';
-                  })
-              }";
+              fonts.variables.FONTCONFIG_FILE =
+                let
+                  portable = inputs.nixpkgs.legacyPackages.x86_64-linux;
+                  fonts = pkgs.makeFontsConf.override { inherit (portable) dejavu_fonts; } {
+                    fontDirectories = lib.attrValues {
+                      inherit (portable)
+                        dejavu_fonts
+                        freefont_ttf
+                        gyre-fonts
+                        liberation_ttf
+                        noto-fonts-cjk-sans
+                        noto-fonts-color-emoji
+                        unifont
+                        ;
+                    };
+                    impureFontDirectories = [ ];
+                  };
+                in
+                "${fonts.overrideAttrs (previous: {
+                  buildCommand = ''
+                    shopt -s extglob
+                    includes=$(echo ${pkgs.fontconfig.out}/etc/fonts/conf.d/!(05-macos|50-user|51-local).conf)
+                    ${previous.buildCommand}
+                    conf=$(sed '/<dir prefix="xdg">/d' "$out")
+                    echo "$conf" >"$out"
+                  '';
+                })}";
 
               # --- [JAVA]
 
