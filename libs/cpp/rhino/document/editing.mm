@@ -198,8 +198,9 @@ extern "C" rhino_status rhino_undo_cull(uint32_t document, uint32_t minimum, siz
     return values::boundary(values::borrowed(result), [document, minimum, budget] {
         return values::build_from(
             [budget](int kept, CRhinoDoc& found) {
-                const int removed = found.CullUndoRecords(kept, budget);
-                return rhino_undo_result{.remaining_bytes = found.UndoRecordMemorySize(), .records_removed = removed, .reserved = 0U};
+                const int before = found.UndoRecordCount();
+                found.CullUndoRecords(kept, budget);
+                return rhino_undo_result{.remaining_bytes = found.UndoRecordMemorySize(), .records_removed = before - found.UndoRecordCount(), .reserved = 0U};
             },
             values::bounded_count<int>(minimum),
             document_at(document));

@@ -1,15 +1,14 @@
-import { hash } from 'node:crypto';
 import { dirname, extname, join, parse, posix, resolve } from 'node:path';
-import { escapeGlob, normalizePath } from '@nx/devkit';
+import { escapeGlob, normalizePath, type ProjectGraphProjectNode } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
+import { CMakeTree } from '@rasm/nx-cpp/cmake-tree';
 import { install } from '@rasm/nx/delivery/install';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Config, Console, Effect, FileSystem, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Array, Console, Effect, FileSystem, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Ini } from 'effect/encoding';
 import { Engine } from '#/engine';
 import { Manifest } from '#/manifest';
@@ -26,7 +25,7 @@ const Report = Schema.fromJsonString(Schema.Struct({ tests: Schema.NonEmptyArray
 const decodeFilter = Schema.decodeEffect(Schema.Struct({ FilterPlugin: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }));
 const Strings = Schema.Array(Schema.String);
 const Package = Schema.Struct(Struct.Record(['folder', 'log'], Schema.String));
-const Prefix = Schema.Struct(Struct.Record(['tree', 'member', 'configuration', 'folder'], Schema.String));
+const Prefix = Schema.Struct(Struct.Record(['tree', 'configuration', 'folder'], Schema.String));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -50,17 +49,11 @@ const runUbt = Effect.fnUntraced(function* ({ root, dir, shell }: Context, edito
     );
 });
 
-const installPrefix = Effect.fnUntraced(function* ({ root, shell }: Context, { tree, member, configuration, folder }: typeof Prefix.Type, engine: Engine) {
+const installPrefix = Effect.fnUntraced(function* (root: string, project: ProjectGraphProjectNode, { tree, configuration, folder }: typeof Prefix.Type, engine: Engine) {
     const fs = yield* FileSystem.FileSystem;
-    const build = resolve(root, yield* Config.NonEmptyString('CACHE_DIR').pipe(Config.withDefault('.cache')), 'cmake', `${configuration}-${hash('sha256', [tree, engine.digest].join('\n'))}`);
-    yield* Runtime.hold(join(build, '.lock'));
-    const staged = join(build, 'prefix');
-    const cmake = { ...shell, cwd: join(root, tree), env: { UNREAL_ENGINE_ROOT: engine.root } };
-    yield* fs.remove(staged, { recursive: true, force: true });
-    yield* run(['cmake', '--fresh', '--preset', configuration, '-B', build, '-U', 'CMAKE_*_OUTPUT_DIRECTORY', '--install-prefix', staged], cmake);
-    yield* run(['cmake', '--build', build, '--preset', configuration, '--target', posix.join(member, 'install')], cmake);
+    const { prefix, staged } = yield* new CMakeTree({ workspaceRoot: root, tree, environment: { UNREAL_ENGINE_ROOT: engine.root } }).stage(project, { configure: configuration, build: ['--preset', configuration] }, ['--prefix', resolve(root, folder, engine.version)]);
     yield* fs.writeFileString(join(staged, '.gitignore'), '*\n');
-    yield* install([[staged, resolve(root, folder, engine.version)]]);
+    yield* install([[staged, prefix]]);
 }, Effect.scoped);
 
 const stagePackages = (root: string, packages: Record.ReadonlyRecord<string, string>, { version, host }: Engine) => install(Record.collect(packages, (destination, prefix) => [resolve(root, prefix, version), resolve(root, destination, host)] as const));
@@ -176,7 +169,7 @@ const unreal = executor(
         dependencies: executor.defaulted(Strings, [], 'Plug-ins passed to BuildPlugin as -Dependencies'),
         arguments: executor.defaulted(Strings, [], 'Build configuration, then UnrealBuildTool arguments, for the editor target of each host, none building no editor'),
         databases: executor.defaulted(Strings, [], 'Plug-in folders relative to the .uproject, those outside it receiving a copy of its compile_commands.json, none writing no database'),
-        prefix: Schema.optionalKey(Prefix).annotate({ description: 'CMake tree, member folder and preset installed for the engine of the hosts, and the folder receiving a prefix per engine release, absent installing none' }),
+        prefix: Schema.optionalKey(Prefix).annotate({ description: 'CMake tree and preset the project installs from for the engine of the hosts, and the folder receiving a prefix per engine release, absent installing none' }),
         packages: executor.defaulted(Schema.Record(Schema.String, Schema.String), {}, 'Folders of plug-in sources, each receiving under its host platform the prefix installed for the engine in its value before a compile'),
         package: Schema.optionalKey(Package).annotate({ description: 'Folder BuildPlugin writes a package per engine release into, and the folder receiving the AutomationTool logs of each release, absent packaging nothing' }),
         report: Schema.optionalKey(Schema.String).annotate({ description: 'Folder receiving the automation report and editor log of each host, absent running no tests' }),
@@ -186,7 +179,7 @@ const unreal = executor(
         users: executor.defaulted(Strings, [], '.uproject files enabling a plug-in from elsewhere, each receiving the package of its engine'),
         engineIdentity: Schema.optionalKey(Schema.String).annotate({ description: 'Graph-stamped digest of engine Build.version and compiler identity for cache keying' }),
     }).annotate({ description: 'Installs CMake prefixes of native packages and runs Unreal Engine builds, clang database generation, static analysis, Fab checks, automation tests, packaging, and installation across each host engine' }),
-    function* ({ descriptor, hosts, dependencies, databases, prefix, packages, report, checkFab, archive, builds, users, __unparsed__, ...options }, { root }) {
+    function* ({ descriptor, hosts, dependencies, databases, prefix, packages, report, checkFab, archive, builds, users, __unparsed__, ...options }, { root, project }) {
         const fs = yield* FileSystem.FileSystem;
         const plugin = resolve(root, descriptor);
         const { dir, base, name } = parse(plugin);
@@ -194,7 +187,7 @@ const unreal = executor(
         const manifest = yield* NxWorkspace.decode(Manifest.Json, descriptor)(text);
         const ctx: Context = { root, plugin, dir, base, name, descriptor, text, manifest, shell: { cwd: root, stdout: 'inherit', stderr: 'inherit' } };
         const { editors, engines, skips } = yield* resolveEditors(root, hosts);
-        yield* prefix === undefined ? Effect.void : Effect.forEach(Array.take(engines, 1), (engine) => installPrefix(ctx, prefix, engine), { discard: true });
+        yield* prefix === undefined ? Effect.void : Effect.forEach(Array.take(engines, 1), (engine) => installPrefix(root, project, prefix, engine), { discard: true });
         yield* Array.isReadonlyArrayNonEmpty(options.arguments) ? runUbt(ctx, editors, packages, options.arguments, databases, report === undefined ? __unparsed__ : []) : Effect.void;
         yield* options.package === undefined ? Effect.void : buildPlugins(ctx, options.package, packages, engines, dependencies, __unparsed__);
         yield* report === undefined ? Effect.void : runAutomation(ctx, report, editors, __unparsed__);

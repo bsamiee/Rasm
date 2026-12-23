@@ -111,9 +111,10 @@ constexpr auto collecting_rows(std::vector<Value>& output [[clang::lifetimebound
             }};
 }
 
+inline constexpr std::array<std::uint16_t, 3> nul_split_units{u'a', 0U, u'b'};
+
 consteval auto nul_split_text(std::size_t count) noexcept -> rhino_text {
-    static constexpr std::array<std::uint16_t, 3> units{u'a', 0U, u'b'};
-    const auto prefix = std::span{units}.first(count);
+    const auto prefix = std::span{nul_split_units}.first(count);
     return {.units = prefix.data(), .count = prefix.size()};
 }
 

@@ -79,14 +79,14 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
         return condition.some((word) => LOOSENING.has(word)) || condition.every((word, index) => SYSTEMS[word]?.some((system) => system === platform) !== NEGATING.has(condition[index - 1] ?? ''));
     }
 
-    static read(workspaceRoot: string, tree: string) {
+    static read(workspaceRoot: string, lists: string) {
+        const tree = posix.dirname(lists);
         const read = UndefinedOr.liftThrowable((file: string) => new CMakeLists({ text: readFileSync(join(workspaceRoot, file), 'utf-8'), file }).commands);
         const resolve = (word: string, at: string, { folder, project, source }: Scope) => {
             const folders = { CMAKE_SOURCE_DIR: tree, PROJECT_SOURCE_DIR: source, CMAKE_CURRENT_SOURCE_DIR: folder, CMAKE_CURRENT_LIST_DIR: at, CMAKE_CURRENT_FUNCTION_LIST_DIR: at };
-            const values: Record.ReadonlyRecord<string, string> = { PROJECT_NAME: project, ...Record.map(folders, (held) => posix.join(ROOT, held)) };
+            const values: Record.ReadonlyRecord<string, string> = { PROJECT_NAME: project, ...Record.map(folders, (held) => `${ROOT}/${held}`) };
             return word.replaceAll(/\$\{(?<name>\w+)\}/gv, (reference, name: string) => values[name] ?? reference);
         };
-        const lists = posix.join(tree, CMakeLists.filename);
         const top: Scope = { folder: tree, binary: '.', project: '', source: tree, conditions: [], active: [] };
         const naming = (variable: string) =>
             (read(lists) ?? []).flatMap(({ words }) =>

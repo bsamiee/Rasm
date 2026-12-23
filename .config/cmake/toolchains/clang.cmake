@@ -75,11 +75,6 @@ endif()
 
 foreach(language IN ITEMS C CXX)
     string(APPEND CMAKE_${language}_FLAGS_RELEASE_INIT " -g")
-    if(NOT toolchain_system STREQUAL "Windows")
-        foreach(config IN ITEMS RELEASE RELWITHDEBINFO)
-            string(APPEND CMAKE_${language}_FLAGS_${config}_INIT " -gkey-instructions")
-        endforeach()
-    endif()
 endforeach()
 
 # --- [OBJECTIVE_C]

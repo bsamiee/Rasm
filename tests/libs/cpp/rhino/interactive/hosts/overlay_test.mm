@@ -174,7 +174,7 @@ TEST_CASE("Entry positions count only editable fields on accepted labels and fol
     CHECK(positions().empty());
 }
 
-TEST_CASE_METHOD(test::Headless_document, "An overlay with keyboard focus owns navigation keys without claiming text entry", "[isolated][rhino][overlay]") {
+TEST_CASE_METHOD(test::Headless_document, "An overlay with keyboard focus owns navigation keys without claiming text entry", test::Headless_document::tags) {
     REQUIRE(ready());
     CRhinoViewport viewport;
     const auto list = grips_at(viewport, std::array{test::Placed_primitive{.input = test::Placed_primitive::command(rhino_input_kind_press)}});

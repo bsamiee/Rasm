@@ -43,17 +43,15 @@ Generated paths, which Git ignores:
 |  [02]   | `.artifacts/cmake/<preset>/prefix/`                      | Default destination of `cmake --install`         |
 |  [03]   | `.artifacts/cmake/projects/<project>/`                   | `bench/` results and `cpack/` archives           |
 |  [04]   | `.artifacts/crashes/`                                    | Crash inputs of fuzzers                          |
-|  [05]   | `.cache/.build/cmake/<preset>/`                          | Ninja files, objects, File API replies and lock  |
-|  [06]   | `.cache/.build/cmake/<preset>-<digest>/`                 | Build of Unreal prefixes for one engine          |
-|  [07]   | `.cache/.build/cmake/<preset>/<member>/fixes/`           | `clang-tidy` replacements for one member         |
-|  [08]   | `.cache/.build/cmake/<preset>/vcpkg_installed/`          | Installed ports for one preset                   |
-|  [09]   | `.cache/.build/cmake/llvm/vcpkg_installed/`              | Ports shared by `default` and `release`          |
-|  [10]   | `$XDG_CACHE_HOME/vcpkg/{archives,downloads,registries}/` | Binary cache, sources, and registries of vcpkg   |
-|  [11]   | `$XDG_CACHE_HOME/sccache/`                               | Compiler cache (64 GiB cap), one server per user |
-|  [12]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`    | Port staging of one preset                       |
-|  [13]   | `$XDG_CACHE_HOME/llvm/lto/`                              | ThinLTO cache of `release` and `xcode` links     |
-|  [14]   | `.nx/workspace-data/cpp/`                                | Configure records of `@rasm/nx-cpp`              |
-|  [15]   | `CMakeUserPresets.json`                                  | Local presets one machine adds                   |
+|  [05]   | `.cache/.build/cmake/<preset>/`                          | Ninja files, objects, and state of the configure |
+|  [06]   | `.cache/.build/cmake/<preset>/<member>/fixes/`           | `clang-tidy` replacements for one member         |
+|  [07]   | `.cache/.build/cmake/<preset>/vcpkg_installed/`          | Installed ports for one preset                   |
+|  [08]   | `.cache/.build/cmake/llvm/vcpkg_installed/`              | Ports shared by `default` and `release`          |
+|  [09]   | `$XDG_CACHE_HOME/vcpkg/{archives,downloads,registries}/` | Binary cache, sources, and registries of vcpkg   |
+|  [10]   | `$XDG_CACHE_HOME/sccache/`                               | Compiler cache (64 GiB cap), one server per user |
+|  [11]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`    | Port staging of one preset                       |
+|  [12]   | `$XDG_CACHE_HOME/llvm/lto/`                              | ThinLTO cache of `release` and `xcode` links     |
+|  [13]   | `CMakeUserPresets.json`                                  | Local presets one machine adds                   |
 
 Layout rules:
 - Preset `unreal` appends the engine root to its preset name in the build tree and output paths
@@ -170,7 +168,7 @@ Root `CMakeLists.txt` calls `add_subdirectory` in dependency order for libraries
 
 ## [04]-[SETTINGS]
 
-CMake publishes C23 and C++26 feature requirements. Member builds select `-std=c2y` for C and Objective-C. Clang 23 adds `-std=c++2d` for C++ and Objective-C++. The compilers bundled with Unreal use the newest C++ standard they support.
+CMake publishes C23 and C++26 feature requirements. Member builds select `-std=c2y` for C and Objective-C from Clang 19. Clang 23 adds `-std=c++2d` for C++ and Objective-C++. The compilers bundled with Unreal use the newest C++ standard they support.
 
 Settings in force beyond tool defaults:
 
@@ -188,7 +186,7 @@ Settings in force beyond tool defaults:
 |  [10]   | `-fstrict-flex-arrays=3`                         | `clang.cmake`                | Bounded trailing arrays                                |
 |  [11]   | `-ffp-contract=off`, `-ftrap-function=abort`     | `clang.cmake`                | No fused multiply-add, traps abort                     |
 |  [12]   | `_FORTIFY_SOURCE=3`                              | `clang.cmake`                | Checked glibc calls in optimized Linux builds          |
-|  [13]   | `-g`, `-gkey-instructions`                       | `clang.cmake`                | Release debug info, statement stepping                 |
+|  [13]   | `-g`                                             | `clang.cmake`                | Release debug info                                     |
 |  [14]   | `-ffile-prefix-map`, `-ffile-compilation-dir`    | `clang.cmake`                | Relative paths, and dSYMs bind on any machine          |
 |  [15]   | `-Wl,-dead_strip`, `-Wl,-dead_strip_dylibs`      | `clang.cmake`                | Apple links drop unused code and load commands         |
 |  [16]   | `TOOLCHAIN_SANITIZERS`                           | `CMakePresets.json`          | Sanitizer set per preset, each report ending the run   |
@@ -196,7 +194,7 @@ Settings in force beyond tool defaults:
 |  [18]   | `-Weverything`, `-ferror-limit=0`                | `package.cmake`              | Every clang warning, every error of a unit reported    |
 |  [19]   | `CMAKE_LINK_LIBRARIES_ONLY_TARGETS`              | Root `CMakeLists.txt`        | Link items name a target or file, never a library name |
 |  [20]   | `CMAKE_VISIBILITY_INLINES_HIDDEN`                | Root `CMakeLists.txt`        | Inline functions stay out of library exports           |
-|  [21]   | `errors` (author, unusedCli, nonTarget, absDest) | `CMakePresets.json` `tree`   | Those CMake diagnostics fail a configure               |
+|  [21]   | `errors` (author, unusedCli)                     | `CMakePresets.json` `tree`   | Author findings and unread variables fail a configure  |
 |  [22]   | `CMD_UNINITIALIZED` as `SEND_ERROR`              | `package.cmake`              | Unset-variable reads fail the deferred member pass     |
 |  [23]   | `install(PACKAGE_INFO)`, `install(SBOM)`         | `package.cmake`              | CPS packages of shared C ABIs, an SBOM per member      |
 |  [24]   | Symbol-graph export lists                        | `package.cmake`              | Shared libraries export public C functions alone       |
@@ -212,6 +210,7 @@ Presets:
 - Test preset `report` prints output on failure, runs tests on every processor, and fails a run finding no tests
 - Test preset `asan` alone sets `LSAN_OPTIONS` `detect_leaks`, which Apple's ASan aborts under, and `xcode-tsan` inherits test preset `tsan`
 - Package preset `release` packs members on Linux and Windows, and `xcode` on macOS
+- macOS sanitizer presets build with `-O0`, so `xcode-asan` is the build to debug native code in there, and `default` elsewhere
 - `lint` and `xcode-lint` inherit `tidy`, which builds `Debug` without precompiled headers, and `fix` and `xcode-fix` inherit `tidy-fix`
 - Both lint presets build in `.cache/.build/cmake/lint`, and both fix presets in `.cache/.build/cmake/fix`, as one host runs one family
 - `tidy-fix` turns findings into warnings. CMake resolves `fixes` relative to each target’s binary directory
@@ -226,6 +225,7 @@ Member options from `package.cmake`:
 - LLVM clang takes `-Wno-lifetime-safety-lifetimebound-violation`, since it reports borrows through `std::expected` and range adaptors falsely
 - Lint trees compile each header a member's folder holds as its own unit once, `.h` as C and the rest in the target's language
 - Header units skip file sets `msl_headers` and `clang_module`, which no C-family compiler reads
+- Shared libraries assembled from object libraries hold no unit. Their headers join a set of the object library compiling their folder, and their own `INTERFACE` set, as CMake compiles no file a `HEADERS` set of another target there lists
 - Every unit depends on the clang-tidy program and its config file, and a config change lints every unit again
 - Apple shared libraries write a fresh dSYM after each link outside lint trees
 
@@ -273,7 +273,8 @@ Tasks configure what they need, with no step before them:
 - Each configure that runs ends with `ninja -t cleandead`, removing every output no rule of the new build file writes, and drops trees of undeclared presets
 - Nx groups compatible tasks by tree, preset and arguments. Each group locks its binary directory through configure, build and follow-up steps
 - Builds without follow-up steps report each project once its last Ninja step ends, and Nx caches it then
-- Failed groups give each project the output of its own steps, or the whole output where no failed step is its own
+- Failed steps belong to the project holding their output. Projects such a step stops end as `skipped` beside it, and fail with its output alone
+- Groups of more than one project keep building past a failure
 - Steps without a build or follow-up command always run CMake
 - Configure steps run `cmake --fresh` after a failed run or a change to a preset's lineage, environment, or toolchain files
 - Every other change configures in place and keeps the cache, earlier `-D` arguments included
@@ -288,8 +289,8 @@ Executables are classified by the words their targets and the targets they link 
 | :-----: | :---------- | :---------------------------- | :--------------------------------------------------------------------------- |
 |  [01]   | `configure` | `rasm`                        | Every configure preset at once, for editors, `-c <preset>` one               |
 |  [02]   | `build`     | Member, port                  | `cmake --build --preset <preset> --target <own targets>`                     |
-|  [03]   | `check`     | Member                        | Build in `lint` or `xcode-lint`, `-c <preset>` the other                     |
-|  [04]   | `fix`       | Member                        | Build in `fix` or `xcode-fix`, then `clang-apply-replacements --format`      |
+|  [03]   | `check`     | Member                        | Own units alone in `lint` or `xcode-lint`, linking nothing                   |
+|  [04]   | `fix`       | Member                        | Own units in `fix` or `xcode-fix`, then `clang-apply-replacements --format`  |
 |  [05]   | `test`      | Member with CTest tests       | `ctest --preset <preset> --test-dir <member folder>` after builds            |
 |  [06]   | `test-host` | Member with hosted tests      | `test` uncached, with `metadata.host` `metal`                                |
 |  [07]   | `bench`     | Member with benchmarks        | `Release` Google Benchmark executables after `build`, against the merge base |
@@ -321,7 +322,8 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` under `project(<member>-tes
 - Test registration `(<target> [GPU] [TIMEOUT <seconds>] [SPEC <tests>])` adds each Catch2 case at test time as `<target>::<case>`, tags as labels
 - Registered cases that assert nothing fail
 - Test registration runs each Catch2 case as its own CTest process in the suite's source folder, and `SKIP_IS_FAILURE` fails a skipped case
-- Rhino suites run their cases in one process. Tag a case `[isolated]` where it opens a document or can crash the host
+- Rhino suites run their cases in one process. Cases on `test::Headless_document` take its `tags`, which give each a process of its own
+- Tag any other case `[isolated]` where it can crash the host
 - Suites running GPU work take `GPU`, which runs them one at a time under Metal API and shader validation, where a validation error ends the case
 - Shader library compilation writes `<target>.metallib` beside `<target>` through `.config/metal.cfg`
 - `INCLUDE_TARGETS` adds member header roots and compiles their `kernels` file sets when `SOURCES` names no file
@@ -361,8 +363,7 @@ CMake’s File API lists binaries for dependents under `artifacts`. The separate
 - Each `.uplugin` entry in `nx.packages` maps a `Source/ThirdParty/` folder to the `root` of a C++ project and a `configuration` preset
 - Omitted presets default to `unreal`
 - `@rasm/nx-unreal` adds cached target `install--<preset>-<engine release>` to that project, and plug-ins stating the project share its prefix
-- That target configures the preset with `--fresh` in one kept tree per engine, so a changed source recompiles alone
-- Installs cover the project folder alone, and `-U` keeps its outputs inside the tree
+- That target runs the install of `@rasm/nx-cpp` with `UNREAL_ENGINE_ROOT` set to its engine, in the preset's own tree
 - Compiles copy each prefix into the plug-in under the engine's host folder first
 
 ## [08]-[CHANGES]
@@ -407,6 +408,7 @@ Add a suite or benchmark:
 ## [09]-[TRAPS]
 
 Cases that cost sessions time:
+- Test text or table reading as zeros -> hold its array at namespace scope, as Clang 23 writes a `static constexpr` array of a `consteval` function out as zeros
 - `nx test <project>` finds no target -> run `nx test-host <project>`, where a hosted executable moves its suite
 - Task ending as `skipped` -> the preset it names leaves the member out, by a condition of root `CMakeLists.txt` other than a system
 - Target or edge missing from a project -> name it in the project's list file or a function the tree defines, as the graph reads those

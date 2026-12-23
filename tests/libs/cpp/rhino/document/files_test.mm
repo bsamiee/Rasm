@@ -8,7 +8,7 @@
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(test::Headless_document, "Closing a headless document retires only its runtime serial", "[isolated][rhino][document]") {
+TEST_CASE_METHOD(test::Headless_document, "Closing a headless document retires only its runtime serial", test::Headless_document::tags) {
     REQUIRE(ready());
     const auto* const live = &*document();
     const auto retired = [&] {
@@ -27,7 +27,7 @@ TEST_CASE_METHOD(test::Headless_document, "Closing a headless document retires o
     REQUIRE(still_live->AddPointObject(ON_3dPoint{1.0, 0.0, 0.0}) != nullptr);
 }
 
-TEST_CASE_METHOD(test::Headless_document, "A headless fixture observes a native close and worker creation leaves the live document intact", "[isolated][rhino][document]") {
+TEST_CASE_METHOD(test::Headless_document, "A headless fixture observes a native close and worker creation leaves the live document intact", test::Headless_document::tags) {
     REQUIRE(ready());
     const test::Headless_document closed;
     REQUIRE(closed.ready());
@@ -43,7 +43,7 @@ TEST_CASE_METHOD(test::Headless_document, "A headless fixture observes a native 
     CHECK(CRhinoDoc::FromRuntimeSerialNumber(serial()) == &*document());
 }
 
-TEST_CASE_METHOD(test::Headless_document, "The save in progress is read only on Rhino's main thread", "[isolated][rhino][document]") {
+TEST_CASE_METHOD(test::Headless_document, "The save in progress is read only on Rhino's main thread", test::Headless_document::tags) {
     REQUIRE(ready());
     unsigned deliveries{};
     CHECK(test::worker_then_caller(rhino_document_write_read, serial(), test::counting_rows(deliveries)) == std::array{rhino_status_declined, rhino_status_missing});

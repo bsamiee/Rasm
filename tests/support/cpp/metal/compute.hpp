@@ -500,14 +500,12 @@ private:
 
     template <typename T>
     static constexpr auto pixel_matches(std::type_identity<T>, const Texture_readback& layout) -> bool {
-        constexpr auto component = scalar_type<T>;
-        return component != MTLDataTypeNone && layout.component == component && layout.channels == 1 && layout.block_bytes == sizeof(T);
+        return scalar_type<T> != MTLDataTypeNone && layout.component == scalar_type<T> && layout.channels == 1 && layout.block_bytes == sizeof(T);
     }
 
     template <typename T, std::size_t N>
     static constexpr auto pixel_matches(std::type_identity<std::array<T, N>>, const Texture_readback& layout) -> bool {
-        constexpr auto component = scalar_type<T>;
-        return component != MTLDataTypeNone && layout.component == component && layout.channels == N && layout.block_bytes == sizeof(std::array<T, N>);
+        return scalar_type<T> != MTLDataTypeNone && layout.component == scalar_type<T> && layout.channels == N && layout.block_bytes == sizeof(std::array<T, N>);
     }
 
     explicit Compute_harness(std::shared_ptr<State> state) noexcept

@@ -12,7 +12,7 @@
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(test::Headless_document, "A focused text box reserves keys only in its own document until focus leaves", "[isolated][rhino][input]") {
+TEST_CASE_METHOD(test::Headless_document, "A focused text box reserves keys only in its own document until focus leaves", test::Headless_document::tags) {
     REQUIRE(ready());
     const test::Headless_document other;
     REQUIRE(other.ready());
@@ -44,7 +44,7 @@ TEST_CASE_METHOD(test::Headless_document, "A focused text box reserves keys only
     CHECK(focus(serial()) == 0U);
 }
 
-TEST_CASE_METHOD(test::Headless_document, "Input entries refuse workers before reading their arguments and reset what they publish", "[isolated][rhino][input]") {
+TEST_CASE_METHOD(test::Headless_document, "Input entries refuse workers before reading their arguments and reset what they publish", test::Headless_document::tags) {
     REQUIRE(ready());
     CRhinoGetPoint getter;
     rhino_getter_guide guide{};

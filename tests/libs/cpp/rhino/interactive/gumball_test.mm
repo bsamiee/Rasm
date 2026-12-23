@@ -20,7 +20,7 @@
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_PERSISTENT_FIXTURE(test::Headless_document, "An invalid gumball fails before the headless drag refusal and publishes no transform", "[isolated][abi][rhino][gumball][host]") {
+TEST_CASE_PERSISTENT_FIXTURE(test::Headless_document, "An invalid gumball fails before the headless drag refusal and publishes no transform", test::Headless_document::tags) {
     REQUIRE(ready());
     constexpr auto direction = [](double x, double y) static { return rhino_vector{.x = x, .y = y, .z = 0.0}; };
     static constexpr std::array partial_compass{direction(1.0, 0.0), direction(-1.0, 0.0), direction(0.0, 1.0), direction(0.0, -1.0)};

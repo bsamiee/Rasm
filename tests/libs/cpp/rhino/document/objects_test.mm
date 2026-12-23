@@ -35,7 +35,7 @@ auto remove_default(const ON_Object& object, rhino_rows receiver, std::optional<
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(test::Headless_document, "Captive enumeration returns the original control id even when the receiver purges it", "[isolated][rhino][document]") {
+TEST_CASE_METHOD(test::Headless_document, "Captive enumeration returns the original control id even when the receiver purges it", test::Headless_document::tags) {
     REQUIRE(ready());
     ON_MorphControl shape;
     shape.m_varient = 1;

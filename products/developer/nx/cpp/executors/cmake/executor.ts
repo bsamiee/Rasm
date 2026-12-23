@@ -1,11 +1,10 @@
-import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { Reach } from '@rasm/nx/reach';
 import { run } from '@rasm/process/child/run';
 import { ExitError } from '@rasm/process/errors';
-import { Array, Cause, Console, Deferred, Effect, Equal, Exit, FileSystem, Function, identity, Option, Ref, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Console, Deferred, Effect, Equal, Exit, FileSystem, identity, Option, Result, Schema, Stream, String, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { CMakeTree } from '#/cmake-tree';
 
@@ -57,61 +56,28 @@ const runCmake = executor.batch(
             const owed = (later: boolean) => (later ? [] : words);
             const configured = yield* source.configure(configure, build === undefined && !group.some(follows) ? words : undefined);
             const [members, absent] = Array.partition(
-                yield* Effect.forEach(
-                    group,
-                    (unit) =>
-                        configured.member(unit.task.project).pipe(
-                            Effect.flatMap((member) => Effect.map(group.length > 1 && member.targets.length > 0 ? configured.planned(member.targets) : Effect.succeedNone, (plan) => Result.succeed({ ...unit, ...member, later: follows(unit) || member.fixesDirs.length > 0, plan }))),
-                            Effect.catchReason('NxError', 'Unsupported', (_, error) => Effect.succeed(Result.fail({ exit: unit.exit, error }))),
-                        ),
-                    { concurrency: availableParallelism() },
+                yield* Effect.forEach(group, (unit) =>
+                    configured.member(unit.task.project).pipe(
+                        Effect.map((member) => Result.succeed({ ...unit, ...member, later: follows(unit) || member.fixesDirs.length > 0 })),
+                        Effect.catchReason('NxError', 'Unsupported', (_, error) => Effect.succeed(Result.fail({ exit: unit.exit, error }))),
+                    ),
                 ),
                 identity,
             );
             yield* Effect.forEach(absent, ({ exit, error }) => Effect.andThen(Console.log(error.message), Deferred.fail(exit, error)), { discard: true });
-            const named = Array.dedupe(members.flatMap(Struct.get('targets')));
-            const later = members.some(Struct.get('later'));
-            const printed = ({ plan }: (typeof members)[number], ended: ReturnType<typeof CMakeTree.steps>) => ended.filter(({ name, text }) => text.trim().includes('\n') && Option.match(plan, { onNone: Function.constTrue, onSome: Array.contains(name) }));
-            const told = (ended: ReturnType<typeof CMakeTree.steps>) => ended.map(Struct.get('text')).join('');
-            const output = yield* Ref.make('');
-            const observe = Effect.fnUntraced(function* (chunk: string) {
-                const ended = CMakeTree.steps(yield* Ref.updateAndGet(output, (text) => text + chunk)).slice(0, -1);
-                const done = new Set(ended.flatMap(({ name, failed }) => (failed ? [] : [name])));
-                yield* Effect.forEach(
-                    members,
-                    (member) =>
-                        !member.later &&
-                        Option.exists(
-                            member.plan,
-                            Array.every((name) => done.has(name)),
-                        )
-                            ? Deferred.succeed(member.exit, told(printed(member, ended)))
-                            : Effect.void,
-                    { discard: true },
-                );
-            });
-            const built = yield* build === undefined || !Array.isReadonlyArrayNonEmpty(named) ? Effect.succeed(Exit.succeed('')) : configured.build(build, named, owed(later), observe).pipe(Effect.map(Struct.get('stdout')), Effect.exit);
+            const compiling = members.filter(({ units }) => build !== undefined && units.length > 0);
+            const compiled = Array.isReadonlyArrayNonEmpty(compiling) ? yield* configured.build(build ?? [], compiling, owed(members.some(Struct.get('later'))), ({ later, exit }, ended) => (later ? Effect.void : Deferred.done(exit, ended))) : [];
             yield* Effect.forEach(
                 members,
                 (member) => {
-                    const { task, exit, targets, fixesDirs } = member;
+                    const { task, exit, fixesDirs } = member;
                     const { options, project, launch } = task;
                     const commands = options.commands ?? [];
-                    const own = Effect.fnUntraced(function* (error: ExitError, names: readonly string[]) {
-                        const mine = printed(member, CMakeTree.steps(error.stdout));
-                        return yield* Option.exists(yield* configured.planned(names), Array.isReadonlyArrayEmpty) ? Effect.succeed(error.stdout) : Effect.fail(mine.some(Struct.get('failed')) ? ExitError.of({ ...error, stdout: told(mine) }) : error);
-                    });
-                    const compile =
-                        build === undefined || targets.length === 0
-                            ? Effect.succeed('')
-                            : (members.length === 1 ? built : Effect.catchTag(built, 'ExitError', (error) => own(error, targets))).pipe(
-                                  Effect.tap(() =>
-                                      Effect.filter(fixesDirs, (dir) => fs.exists(dir), UNBOUNDED).pipe(Effect.flatMap((dirs) => Effect.forEach(dirs, (dir) => run(['clang-apply-replacements', '--format', '--style=file', dir, ...owed(commands.length > 0)], { cwd: join(root, project.data.root) }), { discard: true }))),
-                                  ),
-                                  Effect.map((stdout) => told(printed(member, CMakeTree.steps(stdout)))),
-                              );
                     const invoke = (argv: readonly string[], index: number) => Array.match(argv, { onEmpty: () => Effect.succeed(''), onNonEmpty: ([program, ...args]) => Effect.map(run([program, ...args, ...owed(index < commands.length - 1)], { cwd }), ({ stdout, stderr }) => stdout + stderr) });
-                    return compile.pipe(
+                    return (compiled.find((each) => each.member === member)?.exit ?? Exit.succeed('')).pipe(
+                        Effect.tap(() =>
+                            Effect.filter(fixesDirs, (dir) => fs.exists(dir), UNBOUNDED).pipe(Effect.flatMap((dirs) => Effect.forEach(dirs, (dir) => run(['clang-apply-replacements', '--format', '--style=file', dir, ...owed(commands.length > 0)], { cwd: join(root, project.data.root) }), { discard: true }))),
+                        ),
                         Effect.flatMap((diagnostics) => (launch.channels === undefined ? Effect.forEach(commands, invoke).pipe(Effect.mapError(Array.of)) : Effect.validate(commands, invoke)).pipe(Effect.map((outputs) => [diagnostics, ...outputs].join('')))),
                         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner),
                         Effect.exit,

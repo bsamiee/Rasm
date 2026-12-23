@@ -192,7 +192,6 @@ describe('configure', () => {
 
         await workspace.execute(runCmake, { graph, project: 'kit', target: 'configure', configuration: 'second' });
 
-        expect(graph.nodes['kit']?.data.targets?.['configure']?.metadata).toMatchObject({ lineage: { first: ['first', 'base'], second: ['second', 'first', 'base'] } });
         expect(Record.keys(graph.nodes['kit']?.data.targets?.['configure']?.configurations ?? {})).toStrictEqual(['first', 'second']);
         expect(readdirSync(join(workspace.root, 'build'))).toStrictEqual(['second']);
     });

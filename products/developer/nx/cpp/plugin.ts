@@ -44,7 +44,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
     const { CMakeTree } = yield* Effect.promise(() => import('#/cmake-tree'));
     const tree = posix.dirname(file);
     const presets = yield* new CMakeTree({ workspaceRoot, tree }).presets;
-    const stated = CMakeLists.read(workspaceRoot, tree);
+    const stated = CMakeLists.read(workspaceRoot, posix.join(tree, CMakeLists.filename));
 
     // --- [PRESETS]
 
@@ -237,7 +237,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
                     executor: context.executor('install'),
                     weight: 1,
                     cache: false,
-                    ...configured(held, ({ configure, folder }) => ({ tree, preset: { configure }, directory: locate(tree, directory(folder)) })),
+                    ...configured(held, ({ configure }) => ({ tree, preset: { configure } })),
                     dependsOn: [...(buildable ? [targetName('build')] : []), ...(prerequisites.length > 0 ? [{ projects: prerequisites, target: targetName('install'), params: 'forward' as const }] : [])],
                     inputs,
                     metadata: describe(`Installs ${name} under the install prefix of its configure preset or a --prefix argument`, 'cmake --install', '--prefix', 'stage'),
@@ -284,7 +284,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
                 inputs: ['default', ...treeInputs, ...toolchains(plans)],
                 options: { tree, presets: held.map((configure) => ({ configure })) },
                 configurations: Record.fromIterableWith(presets.planned, ({ name, configure }) => [name, { presets: [{ configure }] }] as const),
-                metadata: { ...describe(`Configures every CMake preset tree of ${title}, as each task does for its own`, 'cmake --help'), lineage: Record.fromIterableWith(held, (preset) => [preset, presets.lineage(preset)] as const) },
+                metadata: describe(`Configures every CMake preset tree of ${title}, as each task does for its own`, 'cmake --help'),
             }),
         ),
         ...when(manifests, (held) =>

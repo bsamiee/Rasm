@@ -46,7 +46,9 @@ endif()
 # --- [LANGUAGE_MODES] -------------------------------------------------------------------
 
 foreach(language IN ITEMS C OBJC)
-    set(CMAKE_${language}23_STANDARD_COMPILE_OPTION -std=c2y)
+    if(CMAKE_${language}_COMPILER_VERSION VERSION_GREATER_EQUAL 19)
+        set(CMAKE_${language}23_STANDARD_COMPILE_OPTION -std=c2y)
+    endif()
     if(CMAKE_${language}XX_COMPILER_VERSION VERSION_GREATER_EQUAL 23)
         set(CMAKE_${language}XX26_STANDARD_COMPILE_OPTION -std=c++2d)
     endif()
@@ -96,6 +98,7 @@ function(set_member_options)
         -Wno-switch-default
         "$<$<AND:$<CXX_COMPILER_ID:Clang>,$<VERSION_GREATER_EQUAL:$<CXX_COMPILER_VERSION>,23>>:-Wno-lifetime-safety-lifetimebound-violation>"
         -ferror-limit=0
+        "$<$<AND:$<BOOL:${TOOLCHAIN_SANITIZERS}>,$<PLATFORM_ID:Darwin>>:-O0>"
         "$<$<COMPILE_LANGUAGE:OBJC,OBJCXX>:-fobjc-arc>"
     )
 
@@ -198,6 +201,9 @@ function(set_member_options)
             continue()
         endif()
         get_property(sources TARGET ${target} PROPERTY SOURCES)
+        if(NOT sources AND NOT type STREQUAL INTERFACE_LIBRARY)
+            continue()
+        endif()
         set(native CXX)
         foreach(source IN LISTS sources)
             get_property(language SOURCE "${source}" PROPERTY LANGUAGE)
@@ -331,7 +337,7 @@ function(set_member_options)
         )
         target_compile_features(${target} PUBLIC c_std_${CMAKE_C_STANDARD})
         if(NOT tidy)
-            set_property(SOURCE ${interface} PROPERTY LANGUAGE C)
+            set_source_files_properties(${interface} PROPERTIES LANGUAGE C SKIP_PRECOMPILE_HEADERS ON)
             set_target_properties(${target} PROPERTIES VERIFY_INTERFACE_HEADER_SETS ON INTERFACE_HEADER_SETS_TO_VERIFY HEADERS)
         endif()
 
@@ -348,7 +354,7 @@ function(set_member_options)
         set(api_target ${target}_interface)
         add_library(${api_target} OBJECT EXCLUDE_FROM_ALL "${unit}")
         set_target_properties(${api_target} PROPERTIES SKIP_LINTING ON)
-        target_include_directories(${api_target} PRIVATE "$<TARGET_PROPERTY:${target},INCLUDE_DIRECTORIES>")
+        target_include_directories(${api_target} PRIVATE "$<TARGET_PROPERTY:${target},INCLUDE_DIRECTORIES>" "$<TARGET_PROPERTY:${target},INTERFACE_INCLUDE_DIRECTORIES>")
         target_compile_definitions(${api_target} PRIVATE "$<TARGET_PROPERTY:${target},COMPILE_DEFINITIONS>")
         target_compile_features(${api_target} PRIVATE "$<TARGET_PROPERTY:${target},COMPILE_FEATURES>")
         target_compile_options(

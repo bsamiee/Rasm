@@ -90,7 +90,7 @@ Checks:
     - -bugprone-bitwise-pointer-cast
     # Binary numeric functions can require matching operand types
     - -bugprone-easily-swappable-parameters
-    # Reports a flag combination cast into an unfixed enumeration, a value the enumeration's range holds
+    # Reports a flag combination cast into an unfixed enumeration, a value the enumeration's range holds, as Catch2's `REQUIRE_FALSE` does
     - -clang-analyzer-optin.core.EnumCastOutOfRange
     # Reports each literal an AppKit label or title receives, while no target loads a strings table to localize one
     - -clang-analyzer-optin.osx.cocoa.localizability.NonLocalizedStringChecker

@@ -22,7 +22,7 @@ TEST_CASE("Replacing a grip registration revokes the old token", "[unit][rhino][
     CHECK_FALSE(state.owns_grips(grips, second));
 }
 
-TEST_CASE_METHOD(test::Headless_document, "A registered grip enabler remains usable after the owning state is destroyed", "[isolated][unit][rhino][grips][host]") {
+TEST_CASE_METHOD(test::Headless_document, "A registered grip enabler remains usable after the owning state is destroyed", test::Headless_document::tags) {
     REQUIRE(ready());
     const auto id = ON_CreateId();
     const auto registered = [&id] {

@@ -160,7 +160,7 @@ TEST_CASE("Sexagesimal tick precision follows degree, minute and second graduati
     REQUIRE(values::view_of(actual) == values::view_of(expected));
 }
 
-TEST_CASE_METHOD(test::Headless_document, "Fractional labels retain the denominator of a binary step in displayed units", "[isolated][rhino][format]") {
+TEST_CASE_METHOD(test::Headless_document, "Fractional labels retain the denominator of a binary step in displayed units", test::Headless_document::tags) {
     REQUIRE(ready());
     const auto [mode, model, step, value, rounded, fraction] = GENERATE(table<ON::OBSOLETE_DistanceDisplayMode, ON::LengthUnitSystem, double, double, double, const wchar_t*>(
         {{ON::OBSOLETE_DistanceDisplayMode::Fractional, ON::LengthUnitSystem::Inches, 1.0 / 8.0, 11.0 / 8.0, 11.0 / 8.0, L"1 3/8"},

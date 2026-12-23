@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
+import { Record } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/tree';
 
@@ -12,6 +13,40 @@ const LAUNCHER = 'clang-tidy;--checks=-*,modernize-use-nullptr;--warnings-as-err
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('cmake executor', () => {
+    describe('in one batch', () => {
+        const member = (name: string, source: string, ...links: readonly string[]) => ({
+            [`${name}/CMakeLists.txt`]: `project(${name} LANGUAGES CXX)\nfile(GLOB sources CONFIGURE_DEPENDS *.cpp)\nadd_library(${name} SHARED \${sources})\ntarget_link_libraries(${name} PRIVATE ${links.join(' ')})\nadd_custom_command(TARGET ${name} POST_BUILD COMMAND \${CMAKE_COMMAND} -E true COMMENT "Stamping")\n`,
+            [`${name}/${name}.cpp`]: source,
+        });
+        const files = {
+            'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nadd_subdirectory(base)\nadd_subdirectory(user)\nadd_subdirectory(apart)\n',
+            ...member('base', 'int *none() { return 0; }\n'),
+            ...member('user', 'int one() { return 1; }\n', 'base'),
+            ...member('apart', 'int two() { return 2; }\n'),
+        };
+        const projects = ['base', 'user', 'apart'] as const;
+
+        const outcomes = (results: Readonly<Record<string, { readonly success: boolean; readonly status?: string; readonly terminalOutput: string }>>, finding: string) => Record.map(results, ({ success, status, terminalOutput }) => [status ?? success, terminalOutput.includes(finding)]);
+
+        test('checks the units of each project alone, so a finding shows at the project holding it', async ({ workspace, graphed }) => {
+            const graph = await graphed(files, { presets: { lint: { CMAKE_CXX_CLANG_TIDY: 'clang-tidy;--checks=-*,modernize-use-nullptr;--warnings-as-errors=*' } } });
+
+            const together = await workspace.batch(runCmake, { graph, projects, target: 'check' });
+            const alone = await workspace.batch(runCmake, { graph, projects: ['user'], target: 'check' });
+
+            expect(outcomes(together, 'modernize-use-nullptr')).toStrictEqual({ 'base:check:lint': [false, true], 'user:check:lint': [true, false], 'apart:check:lint': [true, false] });
+            expect(outcomes(alone, 'modernize-use-nullptr')).toStrictEqual({ 'user:check:lint': [true, false] });
+        });
+
+        test('fails the project whose step failed, skips the one it stops and builds the rest', async ({ workspace, graphed }) => {
+            const graph = await graphed({ ...files, 'base/base.cpp': 'int broken = missing;\n' });
+
+            const results = await workspace.batch(runCmake, { graph, projects, target: 'build' });
+
+            expect(outcomes(results, 'missing')).toStrictEqual({ 'base:build:default': [false, true], 'user:build:default': ['skipped', false], 'apart:build:default': [true, false] });
+        });
+    });
+
     test.for([
         { case: 'a list file dropped a target since', extra: false, files: { 'core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\n' } },
         { case: 'the build folder is gone, as a restored graph leaves it', extra: true, change: (root: string) => rmSync(join(root, 'build'), { recursive: true }), files: {} },
