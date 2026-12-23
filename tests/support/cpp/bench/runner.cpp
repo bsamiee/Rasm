@@ -51,22 +51,17 @@ enum class Defect : std::uint8_t { efficiency_core, host_stopped_counting, therm
 class Hosting {
 public:
     explicit Hosting(const Host& host) noexcept
-        : previous_{std::exchange(active(), &host)} {}
+        : previous_{std::exchange(active, &host)} {}
 
     Hosting(const Hosting&) = delete;
     auto operator=(const Hosting&) -> Hosting& = delete;
-    ~Hosting() { active() = previous_; }
 
-    static auto thermal() -> std::optional<Thermal> {
-        const auto* host = active();
-        return host != nullptr && host->thermal ? host->thermal() : std::nullopt;
-    }
+    ~Hosting() { active = previous_; }
+
+    static auto thermal() -> std::optional<Thermal> { return active != nullptr && active->thermal ? active->thermal() : std::nullopt; }
 
 private:
-    static auto active() noexcept -> const Host*& {
-        static constinit const Host* host{};
-        return host;
-    }
+    static inline constinit const Host* active{};
 
     const Host* previous_;
 };
