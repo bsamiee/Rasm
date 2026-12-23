@@ -245,7 +245,6 @@
                 ++ lib.optional isLinux pkgs.valgrind;
                 variables = {
                   CLANG_PATH = lib.getExe' sysroot "clang";
-                  # The driver's rpath names the toolchain store path, and Dylint rebuilds only a driver older than itself
                   DYLINT_HOME.command = ''printf %s "''${XDG_CACHE_HOME:-$HOME/.cache}/dylint/${pkgs.local.cargo-dylint.version}-''${RUSTUP_HOME##*/}"'';
                   LIBCLANG_PATH = "${sysroot}/lib";
                 };
