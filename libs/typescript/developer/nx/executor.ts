@@ -35,7 +35,6 @@ const decodeOptions = <S extends ExecutorOptions>(options: S) => {
     return Effect.fnUntraced(function* (raw: unknown, context: TaskContext, { id, name, target }: { readonly id: string; readonly name: string; readonly target: string }) {
         const [stated, base, project, spawner] = yield* Effect.all([decode(raw), decodeRun(raw), Effect.fromNullishOr(context.projectGraph.nodes[name]), ChildProcessSpawner.ChildProcessSpawner]);
         const inherited = { spawner, seed: undefined, channels: undefined, ...context.launch, words: base.__unparsed__ };
-        // Policies name the module applying them, so a target without one neither loads nor hashes it
         const { words, ...launch } = yield* Option.match(context.launch === undefined ? decodePolicy(project.data.targets?.[target]?.metadata?.['launch']) : Option.none(), {
             onNone: () => Effect.succeed(inherited),
             onSome: ({ module }) => Effect.promise((): Promise<{ readonly Launch: typeof Launch }> => import(module)).pipe(Effect.flatMap((loaded) => loaded.Launch.prepare({ id, target, project, context, words: base.__unparsed__, seed: Predicate.hasProperty(raw, 'seed') ? raw.seed : undefined }))),
@@ -132,7 +131,6 @@ const executor = Object.assign(
             );
         },
         defaulted,
-        // Preview of an executor whose effect reaches past its outputs, as a cached task would store the preview as its result
         dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.withDecodingDefaultKey(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false), Effect.orDie))),
         cwd: defaulted(Schema.String, '.', 'Working directory relative to the workspace root'),
         outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Paths declared as task outputs via {options.outputs.<n>}' }),

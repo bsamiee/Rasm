@@ -106,7 +106,7 @@
         </ItemGroup>
     </Target>
 
-    <Target Name="WriteIconTones" Condition="'@(_IconTone)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="$(MSBuildAllProjects)" Outputs="@(_IconTone)">
+    <Target Name="WriteIconTones" Condition="'@(_IconTone)' != '' and '$(DesignTimeBuild)' != 'true'">
         <PropertyGroup>
             <_IconParts>@(RhinoIconPart->'.%(Identity) { fill: %(Fill)%3B stroke: %(Stroke) }', ' ')</_IconParts>
         </PropertyGroup>
@@ -374,9 +374,9 @@
 
     <Target Name="PreparePlugInShellInputs" DependsOnTargets="BuildPlugInIcon;ListPlugInShells" Condition="'$(_IsRhinoShellOutput)' == 'true' and '$(DesignTimeBuild)' != 'true'">
         <Hash ItemsToHash="@(PlugInShell->'%(FullPath)|%(Sources)|%(References)|%(Resources)');
-                           @(ReferencePath->'%(FullPath)|%(Aliases)|%(EmbedInteropTypes)');@(AdditionalFiles->'AdditionalFiles:%(FullPath)');
-                           @(Analyzer->'Analyzer:%(FullPath)');@(EditorConfigFiles->'EditorConfigFiles:%(FullPath)');
-                           $(TargetFrameworkMonikerAssemblyAttributesPath);$(ResolvedCodeAnalysisRuleSet);$(KeyOriginatorFile);$(_SkipAnalyzers)">
+            @(ReferencePath->'%(FullPath)|%(Aliases)|%(EmbedInteropTypes)');@(AdditionalFiles->'AdditionalFiles:%(FullPath)');
+            @(Analyzer->'Analyzer:%(FullPath)');@(EditorConfigFiles->'EditorConfigFiles:%(FullPath)');
+            $(TargetFrameworkMonikerAssemblyAttributesPath);$(ResolvedCodeAnalysisRuleSet);$(KeyOriginatorFile);$(_SkipAnalyzers)">
             <Output TaskParameter="HashResult" PropertyName="_PlugInShellInputHash" />
         </Hash>
         <MakeDir Directories="$(_PlugInAssetDir);@(PlugInShell->'%(RootDir)%(Directory)')" />

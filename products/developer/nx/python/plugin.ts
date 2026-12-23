@@ -363,7 +363,7 @@ const plugin = Plugin({
                             };
                         });
                     const hosted = context.options.hostedManifests.some((m) => files.has(posix.join(member.root, m))) || [...locked.reach([member.id])].some((id) => id !== member.id && hosts.has(id));
-                    const pytest = { cwd: root, strict: true, caches: [cachePath('pytest')], folders: hosted ? [] : leaves, inputGlobs: ['*'], excludeGlobs: ['*.md'], configs: [...Record.keys(PYTEST), 'conftest.py'], variables: ['PYTEST_ADDOPTS', 'PYTEST_PLUGINS', 'PYTEST_DISABLE_PLUGIN_AUTOLOAD'] };
+                    const pytest = { cwd: root, strict: true, caches: [cachePath('pytest')], folders: hosted ? [] : leaves, inputGlobs: ['*'], excludeGlobs: ['*.md'], configs: [...Record.keys(PYTEST), 'conftest.py'], variables: ['FONTCONFIG_FILE', 'PYTEST_ADDOPTS', 'PYTEST_PLUGINS', 'PYTEST_DISABLE_PLUGIN_AUTOLOAD'] };
                     const tyFolders = owner ? [root, ...outermostRoots(projects.map(Struct.get('root')).filter((at) => !NxWorkspace.isContained(posix.relative(root, at))))] : [];
                     const steps = Array.getSomes([
                         ...Array.match(platforms, { onEmpty: () => [{ technology: 'ty', targeted: Array.empty<string>() }], onNonEmpty: Array.map((platform) => ({ technology: `ty-${platform}`, targeted: ['--python-platform', platform] })) }).map(({ technology, targeted }) =>

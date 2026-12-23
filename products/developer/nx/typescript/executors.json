@@ -1,6 +1,6 @@
 {
     "executors": {
-        "build": { "implementation": "./dist/executors/build/executor#build", "schema": "./executors/build/schema.json", "description": "Compiles TypeScript programs from their retained build information, then removes each file only an earlier build emitted" },
+        "build": { "implementation": "./dist/executors/build/executor#build", "schema": "./executors/build/schema.json", "description": "Compiles TypeScript programs on one thread each from their build information, then removes each file only an earlier build emitted" },
         "pack": { "implementation": "./dist/executors/pack/executor#pack", "schema": "./executors/pack/schema.json", "description": "Packs a workspace package into a tarball using the workspace package manager" },
         "typegen": { "implementation": "./dist/executors/typegen/executor#typegen", "schema": "./executors/typegen/schema.json", "description": "Generates Cloudflare Worker binding declarations and optional workerd runtime types" },
         "upgrade": {

@@ -16,14 +16,12 @@ runCommand "carapace-exports-${carapace.version}.json"
     env = {
       CARAPACE_BRIDGES = "";
       XDG_CONFIG_HOME = linkFarm "carapace-config" (
-        lib.listToAttrs (
-          map (
-            spec:
-            lib.nameValuePair "carapace/specs/${spec.name}.yaml" (
-              writeText "${spec.name}.yaml" (builtins.toJSON spec)
-            )
-          ) specs
-        )
+        lib.mapAttrs' (
+          name: spec:
+          lib.nameValuePair "carapace/specs/${name}.yaml" (
+            writeText "${name}.yaml" (builtins.toJSON (spec // { inherit name; }))
+          )
+        ) specs
       );
     };
   }

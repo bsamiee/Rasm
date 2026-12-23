@@ -250,7 +250,7 @@
 
     <ItemGroup Label="Compiler">
         <PackageVersion Include="Krafs.Publicizer"                                        Version="2.3.2" />                             <!-- Compiles calls to internal and private members of a referenced assembly -->
-        <PackageVersion Include="PolySharp"                                               Version="1.17.1" />                            <!-- Compiler types for closed hierarchies, unions, and Roslyn components targeting older frameworks -->
+        <PackageVersion Include="Meziantou.Polyfill"                                      Version="1.0.177" />                           <!-- Compiler types for closed hierarchies, unions, and Roslyn components targeting older frameworks -->
         <PackageVersion Include="UltimateOrb.Private.IgnoresAccessChecksTo"               Version="1.0.1" />                             <!-- Compiled CoreCLR assembly attribute for the Object Manager callbacks -->
     </ItemGroup>
 
@@ -817,7 +817,6 @@
         <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing"               Version="11.1.0" />                            <!-- Fake time provider for deterministic time-dependent tests -->
         <PackageVersion Include="Microsoft.Testing.Extensions.CrashDump"                  Version="2.5.3" />                             <!-- Saves a dump when a test process crashes -->
         <PackageVersion Include="Microsoft.Testing.Extensions.HangDump"                   Version="2.5.3" />                             <!-- Saves a dump when a test run hangs -->
-        <PackageVersion Include="Microsoft.Testing.Extensions.TrxReport"                  Version="2.5.3" />                             <!-- Writes TRX results for CI -->
         <PackageVersion Include="Microsoft.Testing.Platform"                              Version="2.5.3" />                             <!-- Runs a test project as its own executable -->
         <PackageVersion Include="NodaTime.Testing"                                        Version="3.3.7" />                             <!-- Fake clocks and time zone providers for date-time tests -->
         <PackageVersion Include="NSubstitute"                                             Version="6.2.0" />                             <!-- Typed substitutes, call arguments, and received-call inspection -->

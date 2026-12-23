@@ -2,7 +2,7 @@ import { createRequire, findPackageJSON } from 'node:module';
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, win32 } from 'node:path';
 import process from 'node:process';
 import { escapeGlob, normalizePath } from '@nx/devkit';
-import { FileLock, getDaemonClientEnvGeneration, hashObject, type PackageJsonDependencySection, PluginCache } from '@nx/devkit/internal';
+import { getDaemonClientEnvGeneration, hashObject, type PackageJsonDependencySection, PluginCache } from '@nx/devkit/internal';
 import detectIndent from 'detect-indent';
 import { detectNewlineGraceful } from 'detect-newline';
 import { Array, Effect, FileSystem, Function, flow, Option, Record, Result, Schema, type SchemaAST, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
@@ -115,18 +115,6 @@ const NxWorkspace = {
             Effect.asSome,
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Option.none<string>())),
         ),
-    // Nx's lock of a file, held until the scope closes
-    hold: Effect.fnUntraced(function* (path: string) {
-        yield* FileSystem.FileSystem.use((fs) => fs.makeDirectory(dirname(path), { recursive: true }));
-        const lock = new FileLock(path);
-        yield* Effect.uninterruptibleMask((restore) =>
-            Effect.sync(() => lock.tryLock()).pipe(
-                Effect.tap((held) => (held ? Effect.void : restore(Effect.promise(() => lock.wait())))),
-                Effect.repeat({ until: (held) => held }),
-                Effect.andThen(Effect.addFinalizer(() => Effect.sync(() => lock.unlock()))),
-            ),
-        );
-    }),
     list: (at: string) => FileSystem.FileSystem.use((fs) => fs.readDirectory(at)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>()))),
     decodeFile: <S extends Schema.Top>(schema: S, file: string, { root = '', ...decoding }: Parameters<typeof decode<S, string>>[2] & { readonly root?: string } = {}) => FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, file))).pipe(Effect.flatMap(decode<S, string>(schema, file, decoding))),
     decodeOptionalFile: <S extends Schema.Top>(schema: S, file: string, { root = '', ...decoding }: Parameters<typeof decode<S, string>>[2] & { readonly root?: string } = {}) => NxWorkspace.read(join(root, file)).pipe(Effect.flatMap(flow(Option.map(decode<S, string>(schema, file, decoding)), Effect.transposeOption))),

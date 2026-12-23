@@ -91,6 +91,16 @@ Workspace configuration and operations for Nx plugins.
 
 - Forge configures the workstation cache with `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`
 - GitHub Actions reads its cache server from repository variables
-- Vitest, Playwright, Cargo and Python targets hash platform. Browser runs also hash Playwright’s package, patch and native runtime
+- Vitest, Playwright, Cargo and Python targets hash platform. Browser runs also hash fonts and Playwright’s package, patch and native runtime
 - Swift targets hash compiler version, SDK build, and platform rather than `swift --version` macOS build strings
 - Xcode targets add `xcodebuild -version`, `XCODE_XCCONFIG_FILE`, and only linked SwiftPM package targets
+
+## [06]-[RUN_RECORDS]
+
+`@rasm/nx-workspace` reads the results Nx passes its hook after a run:
+- `nx.tasks` counts tasks by project, target and outcome, `local_kept` naming a hit with outputs already in place
+- `nx.run.duration` times runs by outcome
+- `nx.task.duration` times each target a run executed, counting overlapping tasks and batch members once. Restored tasks add no time
+- Failed tasks write one log each. `nx.task.hash` names their output in `terminalOutputs` of the Nx cache on `host.name`
+- Signals export where `OTEL_METRICS_EXPORTER` or `OTEL_LOGS_EXPORTER` is `otlp`. Metrics are deltas, which `sum_over_time` totals
+- `NX_TASK_RECORD` names a file that receives the run's `TaskRecord` by rename. Runs nested in a task write none

@@ -1,4 +1,1 @@
-{
-    "executors": {
-        "analyze": { "implementation": "./dist/executors/analyze/executor#analyze", "schema": "./executors/analyze/schema.json", "description": "Runs Metal static analysis and LLVM AIR recursion checks over shader groups" }    }
-}
+{ "executors": { "analyze": { "implementation": "./dist/executors/analyze/executor#analyze", "schema": "./executors/analyze/schema.json", "description": "Runs Metal static analysis and LLVM AIR recursion checks over shader groups" } } }
