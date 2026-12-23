@@ -1,4 +1,7 @@
 module ShadingLayout {
+
+    // --- [HEADERS] ---------------------------------------------------------------------
+
     header "aperture.h"
     header "brdf.h"
     header "color.h"
@@ -18,5 +21,8 @@ module ShadingLayout {
     header "scatter.h"
     header "stars.h"
     header "varying.h"
+
+    // --- [EXPORTS] ---------------------------------------------------------------------
+
     export *
 }

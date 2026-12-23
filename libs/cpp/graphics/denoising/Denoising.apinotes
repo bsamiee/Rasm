@@ -1,38 +1,63 @@
 ---
 Name: Denoising
+
+# --- [TAGS] -----------------------------------------------------------------------------
+
 Tags:
-- {Name: metal_pixel_format, SwiftName: DenoisePixelFormat, EnumKind: CFClosedEnum}
-- {Name: metal_denoise_kind, SwiftName: DenoiseKind, EnumKind: CFClosedEnum}
-- {Name: metal_denoise_quality, SwiftName: DenoiseQuality, EnumKind: CFClosedEnum}
-- {Name: metal_denoise_flags, SwiftName: DenoiseFlags}
-- {Name: metal_status, SwiftName: DenoiseStatus, EnumKind: CFClosedEnum}
-- Name: metal_denoise_plane
-  SwiftName: DenoisePlane
-  Fields:
-  - {Name: byte_offset, SwiftName: byteOffset}
-  - {Name: row_bytes, SwiftName: rowBytes}
-- Name: metal_denoise_request
-  SwiftName: DenoiseRequest
-  Fields:
-  - {Name: input_scale, SwiftName: inputScale}
-  - {Name: memory_budget_mib, SwiftName: memoryBudgetMiB}
+    # --- [ENUMERATIONS]
+
+    - { Name: metal_pixel_format, SwiftName: DenoisePixelFormat, EnumKind: CFClosedEnum }
+    - { Name: metal_denoise_kind, SwiftName: DenoiseKind, EnumKind: CFClosedEnum }
+    - { Name: metal_denoise_quality, SwiftName: DenoiseQuality, EnumKind: CFClosedEnum }
+    - { Name: metal_denoise_flags, SwiftName: DenoiseFlags }
+    - { Name: metal_status, SwiftName: DenoiseStatus, EnumKind: CFClosedEnum }
+
+    # --- [STRUCTURES]
+
+    - Name: metal_denoise_plane
+      SwiftName: DenoisePlane
+      Fields:
+          - { Name: byte_offset, SwiftName: byteOffset }
+          - { Name: row_bytes, SwiftName: rowBytes }
+    - Name: metal_denoise_request
+      SwiftName: DenoiseRequest
+      Fields:
+          - { Name: input_scale, SwiftName: inputScale }
+          - { Name: memory_budget_mib, SwiftName: memoryBudgetMiB }
+
+# --- [ENUMERATORS] ----------------------------------------------------------------------
+
 Enumerators:
-- {Name: metal_pixel_format_float4, SwiftName: float4}
-- {Name: metal_pixel_format_half4, SwiftName: half4}
-- {Name: metal_denoise_kind_beauty, SwiftName: beauty}
-- {Name: metal_denoise_kind_lightmap, SwiftName: lightmap}
-- {Name: metal_denoise_kind_albedo, SwiftName: albedo}
-- {Name: metal_denoise_kind_normal, SwiftName: normal}
-- {Name: metal_denoise_quality_fast, SwiftName: fast}
-- {Name: metal_denoise_quality_balanced, SwiftName: balanced}
-- {Name: metal_denoise_quality_high, SwiftName: high}
-- {Name: metal_denoise_flags_none, SwiftName: none}
-- {Name: metal_denoise_flags_clean_aux, SwiftName: cleanAux}
-- {Name: metal_denoise_flags_directional, SwiftName: directional}
-- {Name: metal_denoise_flags_ldr_srgb, SwiftName: ldrSRGB}
-- {Name: metal_denoise_flags_ldr_linear, SwiftName: ldrLinear}
-- {Name: metal_status_done, SwiftName: done}
-- {Name: metal_status_failed, SwiftName: failed}
-- {Name: metal_status_invalid, SwiftName: invalid}
-- {Name: metal_status_unsupported, SwiftName: unsupported}
-- {Name: metal_status_out_of_memory, SwiftName: outOfMemory}
+    # --- [PIXEL_FORMATS]
+
+    - { Name: metal_pixel_format_float4, SwiftName: float4 }
+    - { Name: metal_pixel_format_half4, SwiftName: half4 }
+
+    # --- [INPUT_KINDS]
+
+    - { Name: metal_denoise_kind_beauty, SwiftName: beauty }
+    - { Name: metal_denoise_kind_lightmap, SwiftName: lightmap }
+    - { Name: metal_denoise_kind_albedo, SwiftName: albedo }
+    - { Name: metal_denoise_kind_normal, SwiftName: normal }
+
+    # --- [QUALITY]
+
+    - { Name: metal_denoise_quality_fast, SwiftName: fast }
+    - { Name: metal_denoise_quality_balanced, SwiftName: balanced }
+    - { Name: metal_denoise_quality_high, SwiftName: high }
+
+    # --- [FLAGS]
+
+    - { Name: metal_denoise_flags_none, SwiftName: none }
+    - { Name: metal_denoise_flags_clean_aux, SwiftName: cleanAux }
+    - { Name: metal_denoise_flags_directional, SwiftName: directional }
+    - { Name: metal_denoise_flags_ldr_srgb, SwiftName: ldrSRGB }
+    - { Name: metal_denoise_flags_ldr_linear, SwiftName: ldrLinear }
+
+    # --- [STATUS]
+
+    - { Name: metal_status_done, SwiftName: done }
+    - { Name: metal_status_failed, SwiftName: failed }
+    - { Name: metal_status_invalid, SwiftName: invalid }
+    - { Name: metal_status_unsupported, SwiftName: unsupported }
+    - { Name: metal_status_out_of_memory, SwiftName: outOfMemory }

@@ -1,184 +1,220 @@
 ---
 Name: ShadingLayout
-Tags:
-# --- [SHARED_LAYOUTS] -------------------------------------------------------------------
 
-- {Name: packed_float3, SwiftName: PackedFloat3}
-- {Name: metal_packed_float3x2, SwiftName: PackedFloat3x2}
-- {Name: metal_packed_float3x3, SwiftName: PackedFloat3x3}
-- {Name: metal_packed_float4x4, SwiftName: PackedFloat4x4}
-- {Name: metal_table_texture, SwiftName: TextureTableHandle}
-- {Name: metal_step_header, SwiftName: ImageStepHeader}
-- {Name: metal_grid_origin, SwiftName: GridOrigin}
-- {Name: metal_step_window, SwiftName: ImageStepWindow}
-- {Name: metal_seed_stream, SwiftName: SeedStream, EnumKind: CFClosedEnum}
-- {Name: metal_seed_parameters, SwiftName: SeedParameters}
-- {Name: metal_varying_parameters, SwiftName: VaryingParameters}
-- {Name: metal_scatter_parameters, SwiftName: ScatterParameters}
-- {Name: metal_scatter_coverage_parameters, SwiftName: ScatterCoverageParameters}
-- {Name: metal_star_parameters, SwiftName: StarParameters}
-- {Name: metal_wrap_mode_code, SwiftName: TextureWrapMode, EnumKind: CFClosedEnum}
-- {Name: metal_sampling_code, SwiftName: TextureSampling, EnumKind: CFClosedEnum}
-- {Name: metal_projection_code, SwiftName: ProjectionKind, EnumKind: CFClosedEnum}
-- Name: metal_print_projection
-  SwiftName: PrintProjectionRecord
-  Fields:
-  - {Name: minimum_aspect, SwiftName: minimumAspect}
-- Name: metal_projection_parameters
-  SwiftName: ProjectionParameters
-  Fields:
-  - {Name: has_distortion, SwiftName: hasDistortion}
-  - {Name: focal_ratio, SwiftName: focalRatio}
-- Name: metal_camera_parameters
-  SwiftName: CameraParameters
-  Fields:
-  - {Name: view_to_world, SwiftName: viewToWorld}
-- {Name: metal_iris_parameters, SwiftName: IrisParameters}
-- {Name: metal_lens_distortion_parameters, SwiftName: LensDistortionParameters}
-- {Name: metal_light_leak_parameters, SwiftName: LightLeakParameters}
-- {Name: metal_optical_material, SwiftName: OpticalMaterial, EnumKind: CFClosedEnum}
-
-# --- [FIELDS_AND_PATTERNS] --------------------------------------------------------------
-
-- {Name: metal_distance_field_code, SwiftName: DistanceFieldOperation, EnumKind: CFClosedEnum}
-- {Name: metal_field_limit, SwiftName: DistanceFieldLimit, EnumKind: CFClosedEnum}
-- {Name: metal_spot_function_code, SwiftName: HalftoneSpot, EnumKind: CFClosedEnum}
-- {Name: metal_field_program_parameters, SwiftName: DistanceFieldHeader}
-- Name: metal_field_instruction_parameters
-  SwiftName: DistanceFieldInstruction
-  Fields:
-  - {Name: code, SwiftName: operation}
-- {Name: metal_focus_parameters, SwiftName: DistanceFieldFocusParameters}
-- {Name: metal_noise_basis_code, SwiftName: NoiseBasis, EnumKind: CFClosedEnum}
-- {Name: metal_fractal_code, SwiftName: FractalKind, EnumKind: CFClosedEnum}
-- {Name: metal_voronoi_feature_code, SwiftName: VoronoiFeature, EnumKind: CFClosedEnum}
-- {Name: metal_wave_type_code, SwiftName: WaveKind, EnumKind: CFClosedEnum}
-- {Name: metal_wave_profile_code, SwiftName: WaveProfile, EnumKind: CFClosedEnum}
-- {Name: metal_octaves_parameters, SwiftName: NoiseOctaves}
-- {Name: metal_perlin_parameters, SwiftName: PerlinParameters}
-- {Name: metal_voronoi_parameters, SwiftName: VoronoiParameters}
-- {Name: metal_gabor_parameters, SwiftName: GaborParameters}
-- {Name: metal_magic_parameters, SwiftName: MagicParameters}
-- Name: metal_wave_noise_parameters
-  SwiftName: WaveNoiseParameters
-  Fields:
-  - {Name: detail_scale, SwiftName: detailScale}
-- Name: metal_noise_source_parameters
-  SwiftName: NoiseSourceParameters
-  Fields:
-  - {Name: scale_x, SwiftName: scaleX}
-  - {Name: scale_y, SwiftName: scaleY}
-  - {Name: drift_x, SwiftName: driftX}
-  - {Name: drift_y, SwiftName: driftY}
-- Name: metal_noise_parameters
-  SwiftName: NoiseParameters
-  Fields:
-  - {Name: fourth_coordinate, SwiftName: fourthCoordinate}
-- Name: metal_normals_parameters
-  SwiftName: RandomNormalParameters
-  Fields:
-  - {Name: has_lines, SwiftName: hasLines}
-- Name: metal_tiled_parameters
-  SwiftName: TiledNoiseParameters
-  Fields:
-  - {Name: has_seed, SwiftName: hasSeed}
-
-# --- [COMPOSITING_AND_COLOR] ------------------------------------------------------------
-
-- {Name: metal_display_encoding, SwiftName: DisplayEncoding, EnumKind: CFClosedEnum}
-- {Name: metal_pixel_alpha, SwiftName: PixelAlpha, EnumKind: CFClosedEnum}
-- {Name: metal_pixel_encoding, SwiftName: PixelEncoding}
-- {Name: Blending_mode_code, SwiftName: ShaderBlendMode, EnumKind: CFClosedEnum}
-- {Name: Pixel_alpha_composition_mode_code, SwiftName: AlphaCompositionMode, EnumKind: CFClosedEnum}
+# --- [TYPEDEFS] -------------------------------------------------------------------------
 
 Typedefs:
-- {Name: metal_packed_quaternion, SwiftName: PackedQuaternion}
+    - { Name: metal_packed_quaternion, SwiftName: PackedQuaternion }
+
+# --- [TAGS] -----------------------------------------------------------------------------
+
+Tags:
+    # --- [PRIMITIVES]
+
+    - { Name: packed_float3, SwiftName: PackedFloat3 }
+    - { Name: metal_table_texture, SwiftName: TextureTableHandle }
+    - { Name: metal_packed_float3x2, SwiftName: PackedFloat3x2 }
+    - { Name: metal_packed_float3x3, SwiftName: PackedFloat3x3 }
+    - { Name: metal_packed_float4x4, SwiftName: PackedFloat4x4 }
+    - { Name: metal_step_header, SwiftName: ImageStepHeader }
+    - { Name: metal_grid_origin, SwiftName: GridOrigin }
+    - { Name: metal_step_window, SwiftName: ImageStepWindow }
+
+    # --- [SAMPLING]
+
+    - { Name: metal_seed_stream, SwiftName: SeedStream, EnumKind: CFClosedEnum }
+    - { Name: metal_seed_parameters, SwiftName: SeedParameters }
+    - { Name: metal_wrap_mode_code, SwiftName: TextureWrapMode, EnumKind: CFClosedEnum }
+    - { Name: metal_sampling_code, SwiftName: TextureSampling, EnumKind: CFClosedEnum }
+
+    # --- [SCATTERING]
+
+    - { Name: metal_scatter_parameters, SwiftName: ScatterParameters }
+    - { Name: metal_scatter_coverage_parameters, SwiftName: ScatterCoverageParameters }
+    - { Name: metal_star_parameters, SwiftName: StarParameters }
+    - { Name: metal_varying_parameters, SwiftName: VaryingParameters }
+
+    # --- [PROJECTIONS]
+
+    - { Name: metal_projection_code, SwiftName: ProjectionKind, EnumKind: CFClosedEnum }
+    - Name: metal_projection_parameters
+      SwiftName: ProjectionParameters
+      Fields:
+          - { Name: has_distortion, SwiftName: hasDistortion }
+          - { Name: focal_ratio, SwiftName: focalRatio }
+    - Name: metal_print_projection
+      SwiftName: PrintProjectionRecord
+      Fields:
+          - { Name: minimum_aspect, SwiftName: minimumAspect }
+    - Name: metal_camera_parameters
+      SwiftName: CameraParameters
+      Fields:
+          - { Name: view_to_world, SwiftName: viewToWorld }
+
+    # --- [OPTICS]
+
+    - { Name: metal_iris_parameters, SwiftName: IrisParameters }
+    - { Name: metal_lens_distortion_parameters, SwiftName: LensDistortionParameters }
+    - { Name: metal_optical_material, SwiftName: OpticalMaterial, EnumKind: CFClosedEnum }
+    - { Name: metal_light_leak_parameters, SwiftName: LightLeakParameters }
+
+    # --- [FIELDS]
+
+    - { Name: metal_distance_field_code, SwiftName: DistanceFieldOperation, EnumKind: CFClosedEnum }
+    - { Name: metal_field_limit, SwiftName: DistanceFieldLimit, EnumKind: CFClosedEnum }
+    - { Name: metal_spot_function_code, SwiftName: HalftoneSpot, EnumKind: CFClosedEnum }
+    - { Name: metal_field_program_parameters, SwiftName: DistanceFieldHeader }
+    - Name: metal_field_instruction_parameters
+      SwiftName: DistanceFieldInstruction
+      Fields:
+          - { Name: code, SwiftName: operation }
+    - { Name: metal_focus_parameters, SwiftName: DistanceFieldFocusParameters }
+
+    # --- [NOISE]
+
+    - { Name: metal_noise_basis_code, SwiftName: NoiseBasis, EnumKind: CFClosedEnum }
+    - { Name: metal_fractal_code, SwiftName: FractalKind, EnumKind: CFClosedEnum }
+    - { Name: metal_voronoi_feature_code, SwiftName: VoronoiFeature, EnumKind: CFClosedEnum }
+    - { Name: metal_wave_type_code, SwiftName: WaveKind, EnumKind: CFClosedEnum }
+    - { Name: metal_wave_profile_code, SwiftName: WaveProfile, EnumKind: CFClosedEnum }
+    - { Name: metal_octaves_parameters, SwiftName: NoiseOctaves }
+    - { Name: metal_perlin_parameters, SwiftName: PerlinParameters }
+    - { Name: metal_voronoi_parameters, SwiftName: VoronoiParameters }
+    - { Name: metal_gabor_parameters, SwiftName: GaborParameters }
+    - { Name: metal_magic_parameters, SwiftName: MagicParameters }
+    - Name: metal_wave_noise_parameters
+      SwiftName: WaveNoiseParameters
+      Fields:
+          - { Name: detail_scale, SwiftName: detailScale }
+    - Name: metal_noise_source_parameters
+      SwiftName: NoiseSourceParameters
+      Fields:
+          - { Name: scale_x, SwiftName: scaleX }
+          - { Name: scale_y, SwiftName: scaleY }
+          - { Name: drift_x, SwiftName: driftX }
+          - { Name: drift_y, SwiftName: driftY }
+    - Name: metal_noise_parameters
+      SwiftName: NoiseParameters
+      Fields:
+          - { Name: fourth_coordinate, SwiftName: fourthCoordinate }
+    - Name: metal_normals_parameters
+      SwiftName: RandomNormalParameters
+      Fields:
+          - { Name: has_lines, SwiftName: hasLines }
+    - Name: metal_tiled_parameters
+      SwiftName: TiledNoiseParameters
+      Fields:
+          - { Name: has_seed, SwiftName: hasSeed }
+
+    # --- [COLOR]
+
+    - { Name: metal_display_encoding, SwiftName: DisplayEncoding, EnumKind: CFClosedEnum }
+    - { Name: metal_pixel_alpha, SwiftName: PixelAlpha, EnumKind: CFClosedEnum }
+    - { Name: metal_pixel_encoding, SwiftName: PixelEncoding }
+    - { Name: Blending_mode_code, SwiftName: ShaderBlendMode, EnumKind: CFClosedEnum }
+    - { Name: Pixel_alpha_composition_mode_code, SwiftName: AlphaCompositionMode, EnumKind: CFClosedEnum }
+
+# --- [ENUMERATORS] ----------------------------------------------------------------------
 
 Enumerators:
-- {Name: metal_seed_stream_film_grain, SwiftName: filmGrain}
-- {Name: metal_seed_stream_sensor_noise, SwiftName: sensorNoise}
-- {Name: metal_seed_stream_video_sync, SwiftName: videoSync}
-- {Name: metal_seed_stream_glitch, SwiftName: glitch}
-- {Name: metal_seed_stream_mosaic, SwiftName: mosaic}
-- {Name: metal_seed_stream_glyph_cells, SwiftName: glyphCells}
-- {Name: metal_seed_stream_film_marks, SwiftName: filmMarks}
-- {Name: metal_seed_stream_film_flicker, SwiftName: filmFlicker}
-- {Name: metal_seed_stream_wave_warp, SwiftName: waveWarp}
-- {Name: metal_seed_stream_turbulence, SwiftName: turbulence}
-- {Name: metal_seed_stream_glass, SwiftName: glass}
-- {Name: metal_seed_stream_camera_shake, SwiftName: cameraShake}
-- {Name: metal_seed_stream_noise_texture, SwiftName: noiseTexture}
-- {Name: metal_seed_stream_fog, SwiftName: fog}
-- {Name: metal_seed_stream_starfield, SwiftName: starfield}
-- {Name: metal_seed_stream_particle_field, SwiftName: particleField}
-- {Name: metal_seed_stream_shapes, SwiftName: shapes}
-- {Name: metal_seed_stream_lightning, SwiftName: lightning}
-- {Name: metal_seed_stream_grid, SwiftName: grid}
-- {Name: metal_seed_stream_lens_flare, SwiftName: lensFlare}
-- {Name: metal_seed_stream_light_rays, SwiftName: lightRays}
-- {Name: metal_seed_stream_star_glare, SwiftName: starGlare}
-- {Name: metal_seed_stream_film_weave, SwiftName: filmWeave}
-- {Name: metal_seed_stream_video_noise, SwiftName: videoNoise}
-- {Name: metal_seed_stream_video_snow, SwiftName: videoSnow}
-- {Name: metal_seed_stream_coverage, SwiftName: coverage}
-- {Name: metal_field_limit_stack, SwiftName: stackDepth}
-- {Name: metal_optical_material_bk7, SwiftName: bk7}
-- {Name: metal_optical_material_crown, SwiftName: crown}
-- {Name: metal_optical_material_flint, SwiftName: flint}
-- {Name: metal_optical_material_diamond, SwiftName: diamond}
-- {Name: metal_optical_material_water, SwiftName: water}
-- {Name: metal_wrap_mode_code_black, SwiftName: transparentBlack}
-- {Name: metal_wave_profile_code_saw, SwiftName: sawtooth}
-- {Name: metal_fractal_code_hetero_terrain, SwiftName: heteroTerrain}
-- {Name: metal_fractal_code_hybrid_multifractal, SwiftName: hybridMultifractal}
-- {Name: metal_fractal_code_ridged_multifractal, SwiftName: ridgedMultifractal}
-- {Name: metal_voronoi_feature_code_distance_to_edge, SwiftName: distanceToEdge}
-- {Name: metal_voronoi_feature_code_n_sphere_radius, SwiftName: nSphereRadius}
-- {Name: metal_spot_function_code_wavy_line, SwiftName: wavyLine}
-- {Name: metal_display_encoding_linear_srgb, SwiftName: linearSRGB}
-- {Name: metal_display_encoding_linear_display_p3, SwiftName: linearDisplayP3}
-- {Name: metal_display_encoding_display_p3, SwiftName: displayP3}
-- {Name: metal_display_encoding_srgb, SwiftName: srgb}
-- {Name: metal_pixel_alpha_premultiplied, SwiftName: premultiplied}
-- {Name: metal_pixel_alpha_straight, SwiftName: straight}
-- {Name: metal_pixel_alpha_opaque, SwiftName: opaque}
-- {Name: blending_mode_code_normal, SwiftName: normal}
-- {Name: blending_mode_code_multiply, SwiftName: multiply}
-- {Name: blending_mode_code_screen, SwiftName: screen}
-- {Name: blending_mode_code_overlay, SwiftName: overlay}
-- {Name: blending_mode_code_darken, SwiftName: darken}
-- {Name: blending_mode_code_lighten, SwiftName: lighten}
-- {Name: blending_mode_code_color_dodge, SwiftName: colorDodge}
-- {Name: blending_mode_code_color_burn, SwiftName: colorBurn}
-- {Name: blending_mode_code_hard_light, SwiftName: hardLight}
-- {Name: blending_mode_code_soft_light, SwiftName: softLight}
-- {Name: blending_mode_code_difference, SwiftName: difference}
-- {Name: blending_mode_code_exclusion, SwiftName: exclusion}
-- {Name: blending_mode_code_hue, SwiftName: hue}
-- {Name: blending_mode_code_saturation, SwiftName: saturation}
-- {Name: blending_mode_code_color, SwiftName: color}
-- {Name: blending_mode_code_luminosity, SwiftName: luminosity}
-- {Name: blending_mode_code_add, SwiftName: add}
-- {Name: blending_mode_code_subtract, SwiftName: subtract}
-- {Name: blending_mode_code_divide, SwiftName: divide}
-- {Name: blending_mode_code_linear_light, SwiftName: linearLight}
-- {Name: blending_mode_code_dissolve, SwiftName: dissolve}
-- {Name: blending_mode_code_linear_burn, SwiftName: linearBurn}
-- {Name: blending_mode_code_darker_color, SwiftName: darkerColor}
-- {Name: blending_mode_code_lighter_color, SwiftName: lighterColor}
-- {Name: blending_mode_code_vivid_light, SwiftName: vividLight}
-- {Name: blending_mode_code_pin_light, SwiftName: pinLight}
-- {Name: blending_mode_code_hard_mix, SwiftName: hardMix}
-- {Name: pixel_alpha_composition_mode_code_src_over, SwiftName: sourceOver}
-- {Name: pixel_alpha_composition_mode_code_src, SwiftName: source}
-- {Name: pixel_alpha_composition_mode_code_src_atop, SwiftName: sourceAtop}
-- {Name: pixel_alpha_composition_mode_code_src_in, SwiftName: sourceIn}
-- {Name: pixel_alpha_composition_mode_code_src_out, SwiftName: sourceOut}
-- {Name: pixel_alpha_composition_mode_code_dest, SwiftName: destination}
-- {Name: pixel_alpha_composition_mode_code_dest_atop, SwiftName: destinationAtop}
-- {Name: pixel_alpha_composition_mode_code_dest_over, SwiftName: destinationOver}
-- {Name: pixel_alpha_composition_mode_code_dest_in, SwiftName: destinationIn}
-- {Name: pixel_alpha_composition_mode_code_dest_out, SwiftName: destinationOut}
-- {Name: pixel_alpha_composition_mode_code_clear, SwiftName: clear}
-- {Name: pixel_alpha_composition_mode_code_xor, SwiftName: xor}
-- {Name: pixel_alpha_composition_mode_code_plus, SwiftName: plus}
+    # --- [SAMPLING]
+
+    - { Name: metal_seed_stream_film_grain, SwiftName: filmGrain }
+    - { Name: metal_seed_stream_sensor_noise, SwiftName: sensorNoise }
+    - { Name: metal_seed_stream_video_sync, SwiftName: videoSync }
+    - { Name: metal_seed_stream_glitch, SwiftName: glitch }
+    - { Name: metal_seed_stream_mosaic, SwiftName: mosaic }
+    - { Name: metal_seed_stream_glyph_cells, SwiftName: glyphCells }
+    - { Name: metal_seed_stream_film_marks, SwiftName: filmMarks }
+    - { Name: metal_seed_stream_film_flicker, SwiftName: filmFlicker }
+    - { Name: metal_seed_stream_wave_warp, SwiftName: waveWarp }
+    - { Name: metal_seed_stream_turbulence, SwiftName: turbulence }
+    - { Name: metal_seed_stream_glass, SwiftName: glass }
+    - { Name: metal_seed_stream_camera_shake, SwiftName: cameraShake }
+    - { Name: metal_seed_stream_noise_texture, SwiftName: noiseTexture }
+    - { Name: metal_seed_stream_fog, SwiftName: fog }
+    - { Name: metal_seed_stream_starfield, SwiftName: starfield }
+    - { Name: metal_seed_stream_particle_field, SwiftName: particleField }
+    - { Name: metal_seed_stream_shapes, SwiftName: shapes }
+    - { Name: metal_seed_stream_lightning, SwiftName: lightning }
+    - { Name: metal_seed_stream_grid, SwiftName: grid }
+    - { Name: metal_seed_stream_lens_flare, SwiftName: lensFlare }
+    - { Name: metal_seed_stream_light_rays, SwiftName: lightRays }
+    - { Name: metal_seed_stream_star_glare, SwiftName: starGlare }
+    - { Name: metal_seed_stream_film_weave, SwiftName: filmWeave }
+    - { Name: metal_seed_stream_video_noise, SwiftName: videoNoise }
+    - { Name: metal_seed_stream_video_snow, SwiftName: videoSnow }
+    - { Name: metal_seed_stream_coverage, SwiftName: coverage }
+    - { Name: metal_wrap_mode_code_black, SwiftName: transparentBlack }
+
+    # --- [OPTICS]
+
+    - { Name: metal_optical_material_bk7, SwiftName: bk7 }
+    - { Name: metal_optical_material_crown, SwiftName: crown }
+    - { Name: metal_optical_material_flint, SwiftName: flint }
+    - { Name: metal_optical_material_diamond, SwiftName: diamond }
+    - { Name: metal_optical_material_water, SwiftName: water }
+
+    # --- [FIELDS]
+
+    - { Name: metal_field_limit_stack, SwiftName: stackDepth }
+    - { Name: metal_spot_function_code_wavy_line, SwiftName: wavyLine }
+
+    # --- [NOISE]
+
+    - { Name: metal_fractal_code_hetero_terrain, SwiftName: heteroTerrain }
+    - { Name: metal_fractal_code_hybrid_multifractal, SwiftName: hybridMultifractal }
+    - { Name: metal_fractal_code_ridged_multifractal, SwiftName: ridgedMultifractal }
+    - { Name: metal_voronoi_feature_code_distance_to_edge, SwiftName: distanceToEdge }
+    - { Name: metal_voronoi_feature_code_n_sphere_radius, SwiftName: nSphereRadius }
+    - { Name: metal_wave_profile_code_saw, SwiftName: sawtooth }
+
+    # --- [COLOR]
+
+    - { Name: metal_display_encoding_linear_srgb, SwiftName: linearSRGB }
+    - { Name: metal_display_encoding_linear_display_p3, SwiftName: linearDisplayP3 }
+    - { Name: metal_display_encoding_display_p3, SwiftName: displayP3 }
+    - { Name: metal_display_encoding_srgb, SwiftName: srgb }
+    - { Name: metal_pixel_alpha_premultiplied, SwiftName: premultiplied }
+    - { Name: metal_pixel_alpha_straight, SwiftName: straight }
+    - { Name: metal_pixel_alpha_opaque, SwiftName: opaque }
+    - { Name: blending_mode_code_normal, SwiftName: normal }
+    - { Name: blending_mode_code_multiply, SwiftName: multiply }
+    - { Name: blending_mode_code_screen, SwiftName: screen }
+    - { Name: blending_mode_code_overlay, SwiftName: overlay }
+    - { Name: blending_mode_code_darken, SwiftName: darken }
+    - { Name: blending_mode_code_lighten, SwiftName: lighten }
+    - { Name: blending_mode_code_color_dodge, SwiftName: colorDodge }
+    - { Name: blending_mode_code_color_burn, SwiftName: colorBurn }
+    - { Name: blending_mode_code_hard_light, SwiftName: hardLight }
+    - { Name: blending_mode_code_soft_light, SwiftName: softLight }
+    - { Name: blending_mode_code_difference, SwiftName: difference }
+    - { Name: blending_mode_code_exclusion, SwiftName: exclusion }
+    - { Name: blending_mode_code_hue, SwiftName: hue }
+    - { Name: blending_mode_code_saturation, SwiftName: saturation }
+    - { Name: blending_mode_code_color, SwiftName: color }
+    - { Name: blending_mode_code_luminosity, SwiftName: luminosity }
+    - { Name: blending_mode_code_add, SwiftName: add }
+    - { Name: blending_mode_code_subtract, SwiftName: subtract }
+    - { Name: blending_mode_code_divide, SwiftName: divide }
+    - { Name: blending_mode_code_linear_light, SwiftName: linearLight }
+    - { Name: blending_mode_code_dissolve, SwiftName: dissolve }
+    - { Name: blending_mode_code_linear_burn, SwiftName: linearBurn }
+    - { Name: blending_mode_code_darker_color, SwiftName: darkerColor }
+    - { Name: blending_mode_code_lighter_color, SwiftName: lighterColor }
+    - { Name: blending_mode_code_vivid_light, SwiftName: vividLight }
+    - { Name: blending_mode_code_pin_light, SwiftName: pinLight }
+    - { Name: blending_mode_code_hard_mix, SwiftName: hardMix }
+    - { Name: pixel_alpha_composition_mode_code_src_over, SwiftName: sourceOver }
+    - { Name: pixel_alpha_composition_mode_code_src, SwiftName: source }
+    - { Name: pixel_alpha_composition_mode_code_src_atop, SwiftName: sourceAtop }
+    - { Name: pixel_alpha_composition_mode_code_src_in, SwiftName: sourceIn }
+    - { Name: pixel_alpha_composition_mode_code_src_out, SwiftName: sourceOut }
+    - { Name: pixel_alpha_composition_mode_code_dest, SwiftName: destination }
+    - { Name: pixel_alpha_composition_mode_code_dest_atop, SwiftName: destinationAtop }
+    - { Name: pixel_alpha_composition_mode_code_dest_over, SwiftName: destinationOver }
+    - { Name: pixel_alpha_composition_mode_code_dest_in, SwiftName: destinationIn }
+    - { Name: pixel_alpha_composition_mode_code_dest_out, SwiftName: destinationOut }
+    - { Name: pixel_alpha_composition_mode_code_clear, SwiftName: clear }
+    - { Name: pixel_alpha_composition_mode_code_xor, SwiftName: xor }
+    - { Name: pixel_alpha_composition_mode_code_plus, SwiftName: plus }

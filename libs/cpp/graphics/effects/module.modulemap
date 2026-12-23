@@ -1,4 +1,7 @@
 module EffectsLayout {
+
+    // --- [HEADERS] ---------------------------------------------------------------------
+
     header "coverage.h"
     header "light.h"
     header "glass.h"
@@ -18,5 +21,8 @@ module EffectsLayout {
     header "particles.h"
     header "viewport.h"
     header "visualization.h"
+
+    // --- [EXPORTS] ---------------------------------------------------------------------
+
     export *
 }

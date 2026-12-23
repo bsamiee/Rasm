@@ -1,8 +1,16 @@
 module ImagingLayout {
     use ShadingLayout
+
+    // --- [HEADERS] ---------------------------------------------------------------------
+
+    // --- [ANALYSIS]
+
     header "analysis/keys.h"
     header "analysis/sorting.h"
     header "analysis/statistics.h"
+
+    // --- [COLOR]
+
     header "color/aces.h"
     header "color/channels.h"
     header "color/composite.h"
@@ -12,6 +20,9 @@ module ImagingLayout {
     header "color/overlays.h"
     header "color/tone.h"
     header "color/transfers.h"
+
+    // --- [FINISHING]
+
     header "finish/dither.h"
     header "finish/film.h"
     header "finish/glitch.h"
@@ -19,6 +30,9 @@ module ImagingLayout {
     header "finish/jpeg.h"
     header "finish/matching.h"
     header "finish/television.h"
+
+    // --- [OPTICS]
+
     header "optics/bloom.h"
     header "optics/bokeh.h"
     header "optics/convolution.h"
@@ -30,8 +44,17 @@ module ImagingLayout {
     header "optics/tone.h"
     header "optics/vignette.h"
     header "optics/warping.h"
+
+    // --- [PIXEL_FORMATS]
+
     header "pixel_format.h"
+
+    // --- [PRESENTATION]
+
     header "present/present.h"
+
+    // --- [PROCEDURAL]
+
     header "procedural/atmosphere.h"
     header "procedural/cells.h"
     header "procedural/particles.h"
@@ -39,5 +62,8 @@ module ImagingLayout {
     header "procedural/relief.h"
     header "procedural/shapes.h"
     header "procedural/textures.h"
+
+    // --- [EXPORTS] ---------------------------------------------------------------------
+
     export *
 }

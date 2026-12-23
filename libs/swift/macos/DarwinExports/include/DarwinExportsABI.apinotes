@@ -1,60 +1,88 @@
 ---
 Name: DarwinExportsABI
+
+# --- [TAGS] -----------------------------------------------------------------------------
+
 Tags:
-- Name: darwin_vision_status
-  SwiftName: RecognitionStatus
-  EnumKind: CFClosedEnum
-- Name: darwin_cf_integer_representation
-  SwiftName: IntegerRepresentation
-  EnumKind: CFClosedEnum
-- Name: darwin_unified_log_privacy
-  SwiftName: UnifiedLogPrivacy
-  EnumKind: CFEnum
+    - Name: darwin_vision_status
+      SwiftName: RecognitionStatus
+      EnumKind: CFClosedEnum
+    - Name: darwin_cf_integer_representation
+      SwiftName: IntegerRepresentation
+      EnumKind: CFClosedEnum
+    - Name: darwin_unified_log_privacy
+      SwiftName: UnifiedLogPrivacy
+      EnumKind: CFEnum
+
+# --- [ENUMERATORS] ----------------------------------------------------------------------
+
 Enumerators:
-- Name: darwin_vision_status_pending
-  SwiftName: pending
-- Name: darwin_vision_status_ready
-  SwiftName: ready
-- Name: darwin_vision_status_failed
-  SwiftName: failed
-- Name: darwin_cf_integer_representation_invalid
-  SwiftName: invalid
-- Name: darwin_cf_integer_representation_signed
-  SwiftName: signed
-- Name: darwin_cf_integer_representation_unsigned
-  SwiftName: unsigned
-- Name: darwin_unified_log_privacy_private
-  SwiftName: private
-- Name: darwin_unified_log_privacy_public
-  SwiftName: public
+    # --- [VISION]
+
+    - Name: darwin_vision_status_pending
+      SwiftName: pending
+    - Name: darwin_vision_status_ready
+      SwiftName: ready
+    - Name: darwin_vision_status_failed
+      SwiftName: failed
+
+    # --- [NUMBERS]
+
+    - Name: darwin_cf_integer_representation_invalid
+      SwiftName: invalid
+    - Name: darwin_cf_integer_representation_signed
+      SwiftName: signed
+    - Name: darwin_cf_integer_representation_unsigned
+      SwiftName: unsigned
+
+    # --- [LOGGING]
+
+    - Name: darwin_unified_log_privacy_private
+      SwiftName: private
+    - Name: darwin_unified_log_privacy_public
+      SwiftName: public
+
+# --- [FUNCTIONS] ------------------------------------------------------------------------
+
 Functions:
-- Name: darwin_vision_document_recognize
-  SwiftName: 'recognizeDocument(_:_:_:_:)'
-- Name: darwin_vision_text_recognize
-  SwiftName: 'recognizeText(_:_:_:_:)'
-- Name: darwin_vision_document_start
-  SwiftName: 'startDocumentRecognition(_:_:_:_:)'
-- Name: darwin_vision_text_start
-  SwiftName: 'startTextRecognition(_:_:_:_:)'
-- Name: darwin_vision_request_copy_result
-  SwiftName: 'copyRecognitionResult(_:_:)'
-- Name: darwin_vision_request_close
-  SwiftName: 'closeRecognition(_:)'
-- Name: darwin_low_power_mode_read
-  SwiftName: 'readLowPowerMode()'
-- Name: darwin_low_power_mode_observe
-  SwiftName: 'observeLowPowerMode(_:)'
-- Name: darwin_low_power_mode_stop
-  SwiftName: 'stopLowPowerModeObservation(_:)'
-- Name: darwin_cf_number_create_uint64
-  SwiftName: 'createUnsignedNumber(_:_:)'
-- Name: darwin_cf_number_read_integer
-  SwiftName: 'readInteger(_:_:)'
-- Name: darwin_unified_log_open
-  SwiftName: 'openUnifiedLog(_:_:)'
-- Name: darwin_unified_log_is_enabled
-  SwiftName: 'isUnifiedLogEnabled(_:_:)'
-- Name: darwin_unified_log_write
-  SwiftName: 'writeUnifiedLog(_:_:_:_:)'
-- Name: darwin_unified_log_close
-  SwiftName: 'closeUnifiedLog(_:)'
+    # --- [VISION]
+
+    - Name: darwin_vision_document_recognize
+      SwiftName: 'recognizeDocument(_:_:_:_:)'
+    - Name: darwin_vision_text_recognize
+      SwiftName: 'recognizeText(_:_:_:_:)'
+    - Name: darwin_vision_document_start
+      SwiftName: 'startDocumentRecognition(_:_:_:_:)'
+    - Name: darwin_vision_text_start
+      SwiftName: 'startTextRecognition(_:_:_:_:)'
+    - Name: darwin_vision_request_copy_result
+      SwiftName: 'copyRecognitionResult(_:_:)'
+    - Name: darwin_vision_request_close
+      SwiftName: 'closeRecognition(_:)'
+
+    # --- [POWER]
+
+    - Name: darwin_low_power_mode_read
+      SwiftName: 'readLowPowerMode()'
+    - Name: darwin_low_power_mode_observe
+      SwiftName: 'observeLowPowerMode(_:)'
+    - Name: darwin_low_power_mode_stop
+      SwiftName: 'stopLowPowerModeObservation(_:)'
+
+    # --- [NUMBERS]
+
+    - Name: darwin_cf_number_create_uint64
+      SwiftName: 'createUnsignedNumber(_:_:)'
+    - Name: darwin_cf_number_read_integer
+      SwiftName: 'readInteger(_:_:)'
+
+    # --- [LOGGING]
+
+    - Name: darwin_unified_log_open
+      SwiftName: 'openUnifiedLog(_:_:)'
+    - Name: darwin_unified_log_is_enabled
+      SwiftName: 'isUnifiedLogEnabled(_:_:)'
+    - Name: darwin_unified_log_write
+      SwiftName: 'writeUnifiedLog(_:_:_:_:)'
+    - Name: darwin_unified_log_close
+      SwiftName: 'closeUnifiedLog(_:)'

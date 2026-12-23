@@ -1,11 +1,26 @@
 module CDarwin {
+
+    // --- [MODULES] ---------------------------------------------------------------------
+
     module IOMessage {
+
+        // --- [HEADERS]
+
         header "io_message.h"
+
+        // --- [EXPORTS]
+
         export *
     }
 
     module Quarantine {
+
+        // --- [HEADERS]
+
         header "quarantine.h"
+
+        // --- [EXPORTS]
+
         export *
     }
 }

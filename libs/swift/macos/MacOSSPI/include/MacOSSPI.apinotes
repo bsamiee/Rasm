@@ -1,143 +1,190 @@
 ---
 Name: MacOSSPI
-Tags:
-- Name: CACornerRadii
-  Fields:
-  - Name: top_left
-    SwiftName: topLeft
-  - Name: top_right
-    SwiftName: topRight
-  - Name: bottom_right
-    SwiftName: bottomRight
-  - Name: bottom_left
-    SwiftName: bottomLeft
-- Name: mt_point
-  SwiftName: MTPoint
-- Name: mt_vector
-  SwiftName: MTVector
-- Name: mt_touch
-  SwiftName: MTTouch
-- Name: tcc_access_preflight_result
-  SwiftName: TCCAccessPreflightResult
-  EnumKind: CFEnum
-- Name: tcc_service_identifier
-  SwiftName: TCCServiceIdentifier
-  EnumKind: CFEnum
-- Name: sls_application_responsiveness
-  SwiftName: SLSApplicationResponsiveness
-  EnumKind: CFOptions
-- Name: skylight_space_backend
-  SwiftName: SkyLightSpaceBackend
-  EnumKind: CFClosedEnum
-- Name: skylight_unmanaged_space
-  SwiftName: SkyLightUnmanagedSpace
-  Fields:
-  - Name: space_id
-    SwiftName: id
+
+# --- [TYPEDEFS] -------------------------------------------------------------------------
+
 Typedefs:
-- Name: mt_device_ref
-  SwiftName: MTDevice
-- Name: mt_actuator_ref
-  SwiftName: MTActuator
-- Name: hid_event_ref
-  SwiftName: HIDEventReference
-- Name: mt_contact_frame_callback
-  SwiftName: MTContactFrameCallback
-- Name: sls_transaction_ref
-  SwiftName: SLSTransaction
-- Name: cgs_region_ref
-  SwiftName: CGSRegion
-- Name: sls_window_query_result_ref
-  SwiftName: SLSWindowQueryResult
-- Name: sls_window_iterator_ref
-  SwiftName: SLSWindowIterator
-- Name: sls_managed_display_iterator_ref
-  SwiftName: SLSManagedDisplayIterator
-- Name: sls_space_iterator_ref
-  SwiftName: SLSSpaceIterator
-- Name: sls_connection_notify_proc
-  SwiftName: SLSConnectionNotifyProc
-- Name: sls_connection_notify_proc_registration
-  SwiftName: SLSConnectionNotifyProcRegistration
+    # --- [MULTITOUCH]
+
+    - Name: mt_device_ref
+      SwiftName: MTDevice
+    - Name: mt_actuator_ref
+      SwiftName: MTActuator
+    - Name: hid_event_ref
+      SwiftName: HIDEventReference
+    - Name: mt_contact_frame_callback
+      SwiftName: MTContactFrameCallback
+
+    # --- [WINDOW_SERVER]
+
+    - Name: sls_transaction_ref
+      SwiftName: SLSTransaction
+    - Name: cgs_region_ref
+      SwiftName: CGSRegion
+    - Name: sls_window_query_result_ref
+      SwiftName: SLSWindowQueryResult
+    - Name: sls_window_iterator_ref
+      SwiftName: SLSWindowIterator
+    - Name: sls_managed_display_iterator_ref
+      SwiftName: SLSManagedDisplayIterator
+    - Name: sls_space_iterator_ref
+      SwiftName: SLSSpaceIterator
+    - Name: sls_connection_notify_proc
+      SwiftName: SLSConnectionNotifyProc
+    - Name: sls_connection_notify_proc_registration
+      SwiftName: SLSConnectionNotifyProcRegistration
+
+# --- [TAGS] -----------------------------------------------------------------------------
+
+Tags:
+    # --- [LAYERS]
+
+    - Name: CACornerRadii
+      Fields:
+          - Name: top_left
+            SwiftName: topLeft
+          - Name: top_right
+            SwiftName: topRight
+          - Name: bottom_right
+            SwiftName: bottomRight
+          - Name: bottom_left
+            SwiftName: bottomLeft
+
+    # --- [MULTITOUCH]
+
+    - Name: mt_point
+      SwiftName: MTPoint
+    - Name: mt_vector
+      SwiftName: MTVector
+    - Name: mt_touch
+      SwiftName: MTTouch
+
+    # --- [TCC]
+
+    - Name: tcc_access_preflight_result
+      SwiftName: TCCAccessPreflightResult
+      EnumKind: CFEnum
+    - Name: tcc_service_identifier
+      SwiftName: TCCServiceIdentifier
+      EnumKind: CFEnum
+
+    # --- [WINDOW_SERVER]
+
+    - Name: sls_application_responsiveness
+      SwiftName: SLSApplicationResponsiveness
+      EnumKind: CFOptions
+    - Name: skylight_space_backend
+      SwiftName: SkyLightSpaceBackend
+      EnumKind: CFClosedEnum
+    - Name: skylight_unmanaged_space
+      SwiftName: SkyLightUnmanagedSpace
+      Fields:
+          - Name: space_id
+            SwiftName: id
+
+# --- [ENUMERATORS] ----------------------------------------------------------------------
+
 Enumerators:
-- Name: ls_default_session_id
-  SwiftName: kLSDefaultSessionID
-- Name: tcc_access_preflight_granted
-  SwiftName: granted
-- Name: tcc_access_preflight_denied
-  SwiftName: denied
-- Name: tcc_access_preflight_unknown
-  SwiftName: unknown
-- Name: tcc_service_identifier_accessibility
-  SwiftName: accessibility
-- Name: tcc_service_identifier_screen_capture
-  SwiftName: screenCapture
-- Name: tcc_service_identifier_post_event
-  SwiftName: postEvent
-- Name: tcc_service_identifier_listen_event
-  SwiftName: listenEvent
-- Name: tcc_service_identifier_apple_events
-  SwiftName: appleEvents
-- Name: tcc_service_identifier_camera
-  SwiftName: camera
-- Name: tcc_service_identifier_microphone
-  SwiftName: microphone
-- Name: tcc_service_identifier_pasteboard
-  SwiftName: pasteboard
-- Name: tcc_service_identifier_developer_tool
-  SwiftName: developerTool
-- Name: tcc_service_identifier_system_policy_all_files
-  SwiftName: systemPolicyAllFiles
-- Name: tcc_service_identifier_system_policy_desktop_folder
-  SwiftName: systemPolicyDesktopFolder
-- Name: tcc_service_identifier_system_policy_documents_folder
-  SwiftName: systemPolicyDocumentsFolder
-- Name: tcc_service_identifier_system_policy_downloads_folder
-  SwiftName: systemPolicyDownloadsFolder
-- Name: tcc_service_identifier_system_policy_network_volumes
-  SwiftName: systemPolicyNetworkVolumes
-- Name: tcc_service_identifier_system_policy_removable_volumes
-  SwiftName: systemPolicyRemovableVolumes
-- Name: sls_application_responsiveness_unresponsive
-  SwiftName: unresponsive
-- Name: skylight_space_backend_native
-  SwiftName: native
-- Name: skylight_space_backend_fallback
-  SwiftName: fallback
-- Name: skylight_space_backend_preferred
-  SwiftName: preferred
+    # --- [LAUNCH_SERVICES]
+
+    - Name: ls_default_session_id
+      SwiftName: kLSDefaultSessionID
+
+    # --- [TCC]
+
+    - Name: tcc_access_preflight_granted
+      SwiftName: granted
+    - Name: tcc_access_preflight_denied
+      SwiftName: denied
+    - Name: tcc_access_preflight_unknown
+      SwiftName: unknown
+    - Name: tcc_service_identifier_accessibility
+      SwiftName: accessibility
+    - Name: tcc_service_identifier_screen_capture
+      SwiftName: screenCapture
+    - Name: tcc_service_identifier_post_event
+      SwiftName: postEvent
+    - Name: tcc_service_identifier_listen_event
+      SwiftName: listenEvent
+    - Name: tcc_service_identifier_apple_events
+      SwiftName: appleEvents
+    - Name: tcc_service_identifier_camera
+      SwiftName: camera
+    - Name: tcc_service_identifier_microphone
+      SwiftName: microphone
+    - Name: tcc_service_identifier_pasteboard
+      SwiftName: pasteboard
+    - Name: tcc_service_identifier_developer_tool
+      SwiftName: developerTool
+    - Name: tcc_service_identifier_system_policy_all_files
+      SwiftName: systemPolicyAllFiles
+    - Name: tcc_service_identifier_system_policy_desktop_folder
+      SwiftName: systemPolicyDesktopFolder
+    - Name: tcc_service_identifier_system_policy_documents_folder
+      SwiftName: systemPolicyDocumentsFolder
+    - Name: tcc_service_identifier_system_policy_downloads_folder
+      SwiftName: systemPolicyDownloadsFolder
+    - Name: tcc_service_identifier_system_policy_network_volumes
+      SwiftName: systemPolicyNetworkVolumes
+    - Name: tcc_service_identifier_system_policy_removable_volumes
+      SwiftName: systemPolicyRemovableVolumes
+
+    # --- [WINDOW_SERVER]
+
+    - Name: sls_application_responsiveness_unresponsive
+      SwiftName: unresponsive
+    - Name: skylight_space_backend_native
+      SwiftName: native
+    - Name: skylight_space_backend_fallback
+      SwiftName: fallback
+    - Name: skylight_space_backend_preferred
+      SwiftName: preferred
+
+# --- [FUNCTIONS] ------------------------------------------------------------------------
+
 Functions:
-- Name: ca_layer_has_corner_radii
-  SwiftName: 'hasLayerCornerRadii()'
-- Name: ca_context_is_available
-  SwiftName: 'isLayerContextAvailable()'
-- Name: ca_sdf_layer_is_available
-  SwiftName: 'isSDFLayerAvailable()'
-- Name: ax_ui_element_get_window
-  SwiftName: '_AXUIElementGetWindow(_:_:)'
-- Name: ax_ui_element_get_actual_pid
-  SwiftName: '_AXUIElementGetActualPid(_:_:)'
-- Name: tcc_service_identifier_get_name
-  SwiftName: 'getter:TCCServiceIdentifier.name(self:)'
-- Name: skylight_event_authenticate
-  SwiftName: 'authenticateSkyLightEvent(_:pid:version:)'
-- Name: skylight_unmanaged_space_is_available
-  SwiftName: 'SkyLightUnmanagedSpace.isAvailable(on:)'
-- Name: skylight_unmanaged_space_create
-  SwiftName: 'SkyLightUnmanagedSpace.create(connection:options:level:recoveryName:space:)'
-- Name: skylight_park_space_destroy
-  SwiftName: 'destroySkyLightParkingSpace(connection:space:backend:recoveryName:)'
-- Name: skylight_space_name_copy
-  SwiftName: 'copySkyLightSpaceName(connection:space:backend:)'
-- Name: skylight_space_exists
-  SwiftName: 'skyLightSpaceExists(on:space:backend:exists:)'
-- Name: skylight_space_add_windows
-  SwiftName: 'moveSkyLightWindows(connection:to:windows:count:options:backend:)'
-- Name: skylight_spaces_remove_windows
-  SwiftName: 'removeSkyLightWindows(connection:windows:windowCount:from:spaceCount:backend:)'
-- Name: skylight_display_space_set
-  SwiftName: 'setSkyLightCurrentSpace(connection:display:space:)'
-- Name: skylight_spaces_visibility_set
-  SwiftName: 'setSkyLightSpacesVisibility(connection:spaces:count:visible:)'
-- Name: skylight_window_spaces_copy
-  SwiftName: 'copySkyLightWindowSpaces(connection:windows:count:options:backend:)'
+    # --- [ACCESSIBILITY]
+
+    - Name: ax_ui_element_get_window
+      SwiftName: '_AXUIElementGetWindow(_:_:)'
+    - Name: ax_ui_element_get_actual_pid
+      SwiftName: '_AXUIElementGetActualPid(_:_:)'
+
+    # --- [LAYERS]
+
+    - Name: ca_layer_has_corner_radii
+      SwiftName: 'hasLayerCornerRadii()'
+    - Name: ca_context_is_available
+      SwiftName: 'isLayerContextAvailable()'
+    - Name: ca_sdf_layer_is_available
+      SwiftName: 'isSDFLayerAvailable()'
+
+    # --- [TCC]
+
+    - Name: tcc_service_identifier_get_name
+      SwiftName: 'getter:TCCServiceIdentifier.name(self:)'
+
+    # --- [WINDOW_SERVER]
+
+    - Name: skylight_event_authenticate
+      SwiftName: 'authenticateSkyLightEvent(_:pid:version:)'
+    - Name: skylight_unmanaged_space_is_available
+      SwiftName: 'SkyLightUnmanagedSpace.isAvailable(on:)'
+    - Name: skylight_unmanaged_space_create
+      SwiftName: 'SkyLightUnmanagedSpace.create(connection:options:level:recoveryName:space:)'
+    - Name: skylight_park_space_destroy
+      SwiftName: 'destroySkyLightParkingSpace(connection:space:backend:recoveryName:)'
+    - Name: skylight_space_name_copy
+      SwiftName: 'copySkyLightSpaceName(connection:space:backend:)'
+    - Name: skylight_space_exists
+      SwiftName: 'skyLightSpaceExists(on:space:backend:exists:)'
+    - Name: skylight_space_add_windows
+      SwiftName: 'moveSkyLightWindows(connection:to:windows:count:options:backend:)'
+    - Name: skylight_spaces_remove_windows
+      SwiftName: 'removeSkyLightWindows(connection:windows:windowCount:from:spaceCount:backend:)'
+    - Name: skylight_display_space_set
+      SwiftName: 'setSkyLightCurrentSpace(connection:display:space:)'
+    - Name: skylight_spaces_visibility_set
+      SwiftName: 'setSkyLightSpacesVisibility(connection:spaces:count:visible:)'
+    - Name: skylight_window_spaces_copy
+      SwiftName: 'copySkyLightWindowSpaces(connection:windows:count:options:backend:)'

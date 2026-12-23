@@ -1,10 +1,13 @@
+# --- [PROFILE] --------------------------------------------------------------------------
+
 ocio_profile_version: 2
 
-environment:
-  {}
 search_path: .
 strictparsing: true
 luma: [0.2126, 0.7152, 0.0722]
+environment: {}
+
+# --- [ROLES] ----------------------------------------------------------------------------
 
 roles:
   color_picking: sRGB
@@ -20,8 +23,12 @@ roles:
   scene_linear: Linear BT.709
   texture_paint: sRGB
 
+# --- [FILE_RULES] -----------------------------------------------------------------------
+
 file_rules:
   - !<Rule> {name: Default, colorspace: default}
+
+# --- [DISPLAYS_AND_VIEWS] ---------------------------------------------------------------
 
 displays:
   sRGB:
@@ -30,6 +37,8 @@ displays:
 
 active_displays: []
 active_views: []
+
+# --- [COLORSPACES] ----------------------------------------------------------------------
 
 colorspaces:
   - !<ColorSpace>
@@ -62,15 +71,12 @@ colorspaces:
     allocation: uniform
     from_scene_reference: !<GroupTransform>
       children:
-        # Map to a temporary log space
         - !<AllocationTransform> {allocation: lg2, vars: [-13.0, 8.0]}
-        # Now undo the log, and apply the x / (1 + x) that the 3D lut actually uses
+        # Convert log values to the 3D LUT's `x / (1 + x)` input
         - !<FileTransform> {src: tony_log_to_rational.spi1d}
-        # OCIO seems to use LUTs differently than the shaders, resulting in some numerical inaccuracy,
-        # This transform mostly fixes it
+        # Reduce numerical differences between OCIO and shader LUT results
         - !<MatrixTransform> {matrix: [1.004,0,0,0,  0,1.004,0,0,  0,0,1.004,0,  0,0,0,1], offset: [-0.0002, -0.0002, -0.0002, 0]}
         - !<FileTransform> {src: tony_mc_mapface.spi3d}
-        # Apply the sRGB OETF
         - !<ColorSpaceTransform> {src: Linear BT.709, dst: sRGB}
 
   - !<ColorSpace>
