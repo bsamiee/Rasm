@@ -10,10 +10,10 @@ Workspace configuration and operations for Nx plugins.
 - Operation targets are uncached `nx:noop` joins stating every file one of their rows reads. `nx check <project>` is the one call, and reruns changed rows alone
 - `variant` separates rows of one tool on different systems or programs
 - Set `merge` where another tool can contribute, as a second executor under one name replaces the first. Other rows are the operation itself
-- Tasks reading another task's files depend on the row writing them (`targetName('build', 'typescript')`), as a join writes nothing
+- Tasks reading another task's files depend on the row writing them, as a join writes nothing
 - Rows of suites, benchmarks and stated `channels` name `@rasm/nx/launch` in `metadata.launch`, which prepares their home, channels and seed
 - `hk check` runs file checks. Nx runs TypeScript programs and project checkers
-- TypeScript projects type-check through their emit, which runs apart from the bundle of a project with a Vite config
+- `check--typescript` reports diagnostics alone, and `build` of a published package also writes its `dist`. One batch compiles every project of a run
 - Editor suggestions require the TypeScript language service
 - Nx resolves workspace-plugin executors from source outside `node_modules`, so `executors.json` keeps published `./dist` paths with no setup build
 - Nx's `package-json` plugin adds `@nx/js:release-publish` to non-private manifests, and a row naming another executor replaces the inferred target

@@ -13,7 +13,7 @@ Vitest registers and reports benchmarks, and Rasm's provider measures them:
 |  [03]   | `node:v8`                | Heap measurement          | `startHeapProfile`, `getHeapStatistics().external_memory`                 |
 |  [04]   | `@rasm/darwin/processes` | Hardware counters         | `resourceUsage` over `proc_pid_rusage(RUSAGE_INFO_V6)` through `node:ffi` |
 |  [05]   | `hyperfine`              | Whole-process harnesses   | `--metrics`, `--export-json`                                              |
-|  [06]   | `@typescript/native`     | Type-check cost           | `tsc --extendedDiagnostics` with a fresh `--tsBuildInfoFile`              |
+|  [06]   | `@typescript/native`     | Type-check cost           | `Program.getStatistics` after its semantic diagnostics                    |
 |  [07]   | `effect`                 | Programs under measure    | `Layer.build`, `Effect.runPromiseWith`, `Effect.runSyncWith`              |
 
 Vitest runs `bench(name, options, fn)` registrations inside an `it` body and hands each group to the module named by `benchmark.provider`, which returns one tinybench-shaped `BenchResult` per registration. `BenchmarkProvider` is the one place that adds counters, allocation profiles, output digests, and host facts to every result.
@@ -28,13 +28,12 @@ tests/
 │   ├── vitest.config.ts                 # Discovers suites, selects the macOS provider when available
 │   ├── libraries/<category>/            # @rasm/bench-<category>, one per libs/typescript/<category>
 │   │   ├── package.json                 # devDependencies on the category's packages alone
-│   │   ├── tsconfig.json
 │   │   ├── <package>.bench.ts           # One package (vector.bench.ts for @rasm/vector)
 │   │   ├── <package>-<module>.bench.ts  # One module spanning regimes (pdf-content.bench.ts)
 │   │   ├── <concept>.ts                 # Fixture generator or corpus shared by the category's files
 │   │   ├── <concept>.worker.ts          # Worker entry a cold-start benchmark spawns
 │   │   └── fixtures/                    # Pinned inputs, README.md naming source, license, SHA-256
-│   ├── typecheck/                       # @rasm/bench-typecheck, compiler counts of library programs
+│   ├── typecheck/                       # @rasm/bench-typecheck, compiler counts of each library per runtime
 │   ├── atelier/                         # @rasm/bench-atelier, Adobe hosts, metadata.host adobe
 │   └── <product>/                       # @rasm/bench-<product>, one per product (nx/ a hyperfine harness)
 └── support/typescript/bench/            # @rasm/bench, the harness every benchmark project imports
@@ -125,9 +124,9 @@ Provider measures each registration in separate passes, so no profiler runs whil
 |  [06]   | `external_live_bytes` | `external_memory` growth after forced GC per operation | Sampled |
 |  [07]   | `wall_ns`             | `hyperfine` `time_wall_clock` per process              | Timing  |
 |  [08]   | `resident_peak_bytes` | `hyperfine` `memory_peak_resident` per process         | Sampled |
-|  [09]   | `type_instantiations` | `tsc --extendedDiagnostics` `Instantiations`           | Exact   |
-|  [10]   | `type_count`          | `tsc --extendedDiagnostics` `Types`                    | Exact   |
-|  [11]   | `symbol_count`        | `tsc --extendedDiagnostics` `Symbols`                  | Exact   |
+|  [09]   | `type_instantiations` | `Program.getStatistics` `instantiationCount`           | Exact   |
+|  [10]   | `type_count`          | `Program.getStatistics` `typeCount`                    | Exact   |
+|  [11]   | `symbol_count`        | `Program.getStatistics` `symbolCount`                  | Exact   |
 
 Measurement rules:
 - `sampleInterval: 1` samples every allocation, and heap counts compare as sampled series, as V8 tiering moves per-operation allocation
@@ -286,4 +285,4 @@ Each suite or case group names the production change that turns it red and the m
 - `bench-nx` `batch`: batch implementation of an `@rasm/nx-*` executor doing setup per task (`wall_ns`)
 - `bench-nx` `hk`: step added or widened in `.config/hk.pkl`, or a tool's own cache missing on unchanged files (`wall_ns`, `step_<name>_ns`)
 - `bench-atelier` Adobe hosts: work added to Atelier's `execute_script` path or `view` render (`wall_ns` against `host_ns`)
-- `bench-typecheck` `typecheck`: type in a `libs/typescript` program raising compiler work (`type_instantiations`, `type_count`, `symbol_count`)
+- `bench-typecheck` `typecheck`: type in a `libs/typescript` package raising compiler work (`type_instantiations`, `type_count`, `symbol_count`)

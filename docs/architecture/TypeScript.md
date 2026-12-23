@@ -2,7 +2,7 @@
 
 Division of TypeScript into categories, pnpm workspace packages, modules, and folders, and the names each level exports.
 
-Use [API design](../API.md) for what callers need from a package, [File organization](../FileOrganization.md) for rules every language shares, and [TypeScript](../TypeScript.md) for manifests, tsconfig programs, and publishing.
+Use [API design](../API.md) for what callers need from a package, [File organization](../FileOrganization.md) for rules every language shares, and [TypeScript](../TypeScript.md) for manifests, runtime configs, and publishing.
 
 ## [01]-[CATEGORIES]
 
@@ -105,7 +105,7 @@ Packages one host loads take no host suffix, and packages loaded by more than on
 
 ## [07]-[FOLDERS]
 
-Package roots hold the manifest, host manifests, tsconfig files, `errors.ts`, the root concept, and the concept each root kinds folder implements:
+Package roots hold the manifest, host manifests, `errors.ts`, the root concept, and the concept each root kinds folder implements:
 - Root concept is the module domain folders import beside `errors.ts`, named like every module for its export (`shell.ts` exports `Shell`)
 - Modules a host manifest names follow the shared folder rules in place of a host scaffold's folder per kind, as manifests accept any path
 - Assets serving one module sit beside it, its stem opening the asset name (`reader.css`, `<executor>.schema.json`)

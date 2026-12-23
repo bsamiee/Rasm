@@ -35,36 +35,37 @@ Packages run from source in the workspace and from compiled files once published
 
 ## [02]-[TSCONFIG]
 
-One root `tsconfig.base.json` holds every shared option, and each program extends it with its runtime `types`, `lib`, emit decision, and `references`:
+Workspace roots hold one config per runtime, and packages hold none. Each runtime extends one `tsconfig.base.json` and states its `types`, `lib`, files, and `references`:
 
 ```json
 {
-    "extends": "../../tsconfig.base.json",
-    "exclude": ["dist", "**/*.node.ts"],
-    "references": [{ "path": "../core" }]
+    "extends": "./tsconfig.base.json",
+    "compilerOptions": { "types": ["node"] },
+    "include": ["tools", "**/*.node.ts"],
+    "references": [{ "path": "./tsconfig.universal.json" }]
 }
 ```
 
-- Programs omit `include` where tsc's default file set holds
-- Second programs exist where `types`, `lib`, or emit differ: `tsconfig.lib.json` excludes `**/*.node.ts`, `tsconfig.node.json` sets `types: ["node"]`
-- Packages compiled by one program with `types: ["node"]` run on Node alone and take no `.node.ts` suffix
-- `extends` arrays add only a multi-option runtime layer a package publishes: `["../../tsconfig.base.json", "@scope/host/tsconfig.base.json"]`
+- Files take their runtime from their folder or suffix, and packages running on Node alone take no `.node.ts` suffix
+- `references` name each runtime holding files these files import, and an import of any other listed file fails with `TS6307`
+- Root `tsconfig.json` holds `"files": []` and references every runtime, where editors look up the program of a file
+- Referenced configs require `composite` (`TS6306`), without which an editor takes any program importing the file
+- `types` resolve from the folder of their config, so the root manifest holds each package they name
+- `extends` replaces array options such as `types` and `lib`, so a layer states the whole array
 - Published layers extend nothing outside their tarball, as a relative path into the workspace fails with `TS5083` for every consumer
-- Package solution `tsconfig.json` files hold `"files": []` and `references`, extending the base for its `composite` (`TS6306`) and `outDir`
-- Preset files holding one flag are never a layer, since `extends` replaces array options such as `types` and `lib` and consumers restate them anyway
-- Root `tsconfig.base.json` holds `erasableSyntaxOnly`, `verbatimModuleSyntax`, `composite`, `module: "nodenext"`, and `esnext` target and lib
+- `tsconfig.base.json` holds `erasableSyntaxOnly`, `verbatimModuleSyntax`, `composite`, `module: "nodenext"`, and `esnext` target and lib
 - `erasableSyntaxOnly` keeps sources runnable under Node's own type stripping
 - Effect code leaves `isolatedDeclarations` off, as it refuses inferred exports
 - `rewriteRelativeImportExtensions` stays unset, as it rejects `#/` subpath specifiers with `TS2877`
-- `--checkers` sets parallel checkers per project, `--builders` parallel projects under `--build`, and `--stopBuildOnErrors` ends at the first failure
-- Programs drive the native compiler through `@typescript/native/sync`, `async`, `ast`, `fs`, `path`, `wasm`, and `vscode`
+- `--checkers` sets parallel checkers per program, and one checker takes the least CPU
+- Tools drive the native compiler through `@typescript/native/sync`, `async`, `ast`, `fs`, `path`, `wasm`, and `vscode`
 - `@typescript/native/{sync,async}/transport` carry custom transports, and `schemas/*.schema.json` hold config and content mapper schemas
 - `typescript` resolves to a 6.0 alias wherever a tool loads the classic compiler API by name
 - Use `typescript:debugging` for compiler profiling
 
 ## [03]-[BUNDLING_AND_SEA]
 
-Libraries compile file by file through `tsc --build`, and a bundle serves a host that loads one file:
+Published libraries emit one `.js` and `.d.ts` per source, and a bundle serves a host that loads one file:
 - Vite bundles with Rolldown, configured by `build.rolldownOptions` and `optimizeDeps.rolldownOptions`
 - Vite configs hold only erasable syntax and load with `--configLoader native`, skipping the bundled temp copy
 - Shared `config` hook keys Vite's workspace cache by package name. `node_modules/.vite` stays empty

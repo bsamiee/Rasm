@@ -14,7 +14,7 @@ Node strips TypeScript type annotations by default and loads workspace source mo
 - Nx loads plugin `.ts` through native stripping, so `./dist/` paths serve only the published tarball and no setup build exists
 - [Pack hook](../TypeScript.md#05-publishing) rewrites workspace source paths to the emitted modules consumers load
 - `.node.ts`, `.es5.ts`, and `.worker.ts` belong only in multi-runtime packages (`./logs.node` -> `./logs.node.ts`)
-- Packages compiled by one tsconfig program with `types: ["node"]` omit runtime suffixes
+- Folders `tsconfig.node.json` lists whole omit runtime suffixes
 
 ## [02]-[RUNTIME_PRIMITIVES]
 

@@ -133,7 +133,7 @@ Each checker reads one kind of input and owns defects visible in it:
 
 | [INDEX] | [CHECKER]                   | [READS]                            | [OWNS]                                                    |
 | :-----: | :-------------------------- | :--------------------------------- | :-------------------------------------------------------- |
-|  [01]   | `tsc`                       | Program of one tsconfig            | Types, emit, unresolved names                             |
+|  [01]   | `tsc`                       | One project under each runtime     | Types, emit, unresolved names                             |
 |  [02]   | `oxlint`                    | One file, its types through `tsrs` | Language, import, promise, test, and `effecttsgo` defects |
 |  [03]   | Oxlint plugin product       | One file, its scopes               | Aliasing, indirection, module shape, Effect composition   |
 |  [04]   | `oxfmt`                     | One file                           | Layout and import order                                   |

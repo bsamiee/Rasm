@@ -39,10 +39,13 @@ Native Go compiler flags control parallel checking, project reference builds, an
 
 Flag behavior in workspace builds:
 - `--checkers 1` or `--singleThreaded` isolates nondeterministic cache contention during profiling
-- Nx targets run `tsc -p` per program in reference order, as `--build` also builds referenced projects inside the task
-- `--build` skips a program whose sources predate its build information, though a dependency changed
-- Build targets keep build information outside `outDir` while the files it describes are intact, and remove files only an earlier build emitted
-- Nx targets pass `--singleThreaded`, as each checker checks shared declarations again (one thread takes 26 to 60% less CPU for one program)
+- Nx targets compile through `@typescript/native/async` in one process, where programs share the syntax trees of one open snapshot
+- `createProgram` with one checker takes the least CPU per program, as each checker checks shared declarations again
+- Programs diagnose the files they are asked for. `tsc -p` also checks every workspace source its files import
+- `projectReferences` of an in-memory program resolve to sources, and TS6307 marks an import of a file no referenced config lists
+- Files any config a reference reaches lists count as checked there, so a program leaves out references reaching its own files
+- Parsed options restate `@effect/language-service` settings under `Effect`, which reports its rules unless a program drops the key
+- Options naming `outDir` without `rootDir` fail with TS2210
 - `--pprofDir` writes profiles inspectable with `go tool pprof` without recompiling `tsc`
 - `rewriteRelativeImportExtensions` stays unset, as it rejects `#/` specifiers (TS2877), so `--disableDynamicImportExtensionRewriting` acts on nothing
 
