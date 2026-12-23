@@ -57,7 +57,7 @@ public sealed class MachinePowerTests {
 
     [Fact]
     public async Task ShutDownRejectsNegativeDelayBeforeInvokingHost() {
-        MachinePower power = new MachinePower.ShutDown(-new TelemetryOptions().CrashFlushBudget);
+        MachinePower power = new MachinePower.ShutDown(-new TelemetryOptions().ShutdownTimeout);
         HostingReason.Invalid rejection = (await power.RunWith(TimeProvider.System).RequireFailureAsync()).Single<HostingReason.Invalid>();
 
         Assert.Equal(nameof(MachinePower.ShutDown.Delay), rejection.Parameter);

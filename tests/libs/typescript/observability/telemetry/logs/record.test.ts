@@ -30,7 +30,7 @@ const TRACE = '0123456789abcdef0123456789abcdef';
 const SPAN = 'abcdef0123456789';
 
 const printed = <A, E, R>(effect: Effect.Effect<A, E, R>, options?: Partial<Parameters<typeof NodeTelemetry.layer>[0]>) =>
-    effect.pipe(Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, metrics: false, sdk: { spanProcessors: [], logRecordProcessors: [] }, level: 'Trace', ...options })), Effect.andThen(TestConsole.errorLines), Effect.flatMap(Effect.forEach((line) => Schema.decodeUnknownEffect(Line)(line))));
+    effect.pipe(Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, metrics: Layer.empty, exporters: Layer.empty, level: 'Trace', ...options })), Effect.andThen(TestConsole.errorLines), Effect.flatMap(Effect.forEach((line) => Schema.decodeUnknownEffect(Line)(line))));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -166,7 +166,7 @@ it.effect(
         const fiberId = yield* Effect.fiberId;
         yield* Effect.logInfo('done').pipe(
             Effect.annotateLogs({ z: 'two words', 'bad key': 'a=b', empty: '', omitted: undefined, quote: 'a"b', alpha: 42, '': 'blank' }),
-            Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, metrics: false, sdk: { spanProcessors: [], logRecordProcessors: [] }, sinks: [] })),
+            Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, metrics: Layer.empty, exporters: Layer.empty, sinks: [] })),
             Effect.provideService(SystemLog, { open: () => Effect.succeed((category, severity, message) => Queue.offerUnsafe(lines, [category, severity, message()])) }),
         );
         assert.deepStrictEqual(yield* Queue.clear(lines), [['ingest', 'Info', `done _=blank alpha=42 bad_key="a=b" effect.fiberId=${fiberId} empty="" quote="a\\"b" z="two words"`]]);

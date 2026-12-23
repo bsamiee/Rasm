@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
@@ -30,7 +29,7 @@ public sealed record ProcessContext(
 
 public sealed record TelemetryOptions {
     public Seq<string> Instrumentation { get; init; }
-    public NodaTime.Duration CrashFlushBudget { get; init; } = NodaTime.Duration.FromSeconds(1);
+    public NodaTime.Duration ShutdownTimeout { get; init; } = NodaTime.Duration.FromMilliseconds(500);
     public Action<IOpenTelemetryBuilder>? Configure { get; init; }
 }
 
@@ -75,7 +74,7 @@ public static partial class ProcessEntry {
         });
         ILoggerFactory loggers = sdk.GetLoggerFactory();
         ILogger logger = loggers.CreateLogger(entry?.EntryPoint?.DeclaringType ?? typeof(ProcessEntry));
-        using Terminations terminations = new(logger, [sdk.LoggerProvider.ForceFlush, sdk.TracerProvider.ForceFlush, sdk.MeterProvider.ForceFlush], time, options.Telemetry.CrashFlushBudget);
+        using Terminations terminations = new(logger, [sdk.LoggerProvider.Shutdown, sdk.TracerProvider.Shutdown, sdk.MeterProvider.Shutdown], options.Telemetry.ShutdownTimeout);
         terminations.Start();
         ProcessContext context = new(name, settings, loggers, logger, activities, time, exporters.Propagator);
         return await IO.liftVAsync(() => ProcessEnvironment.Inherited(None, parent => IO.liftVAsync(async environment => {
@@ -98,8 +97,8 @@ public static partial class ProcessEntry {
         string name = options.Name.IfNone(static () => AppDomain.CurrentDomain.FriendlyName);
         return from named in guard<Error>(!string.IsNullOrWhiteSpace(name), static () => new HostingReason.Invalid(nameof(ProcessOptions.Name), "must not be blank")).ToFin()
                from budget in guard<Error>(
-                   options.Telemetry.CrashFlushBudget >= NodaTime.Duration.Zero,
-                   static () => new HostingReason.Invalid(nameof(TelemetryOptions.CrashFlushBudget), "must be non-negative")).ToFin()
+                   options.Telemetry.ShutdownTimeout >= NodaTime.Duration.Zero,
+                   static () => new HostingReason.Invalid(nameof(TelemetryOptions.ShutdownTimeout), "must be non-negative")).ToFin()
                select name.Trim();
     }
 
@@ -114,7 +113,7 @@ public static partial class ProcessEntry {
     extension(IHostApplicationBuilder builder) {
         public IHostApplicationBuilder AddTelemetry(TelemetryOptions? options = null) {
             TelemetryOptions selected = options ?? new();
-            ArgumentOutOfRangeException.ThrowIfLessThan(selected.CrashFlushBudget, NodaTime.Duration.Zero, nameof(options));
+            ArgumentOutOfRangeException.ThrowIfLessThan(selected.ShutdownTimeout, NodaTime.Duration.Zero, nameof(options));
             string name = builder.Environment.ApplicationName;
             builder.Configuration.AddEnvironmentVariables(ProcessEnvironment.Key(Some(name), ""));
             builder.Logging.ClearProviders();
@@ -126,9 +125,12 @@ public static partial class ProcessEntry {
                     "System.Net.Http", "System.Net.NameResolution", "Microsoft.AspNetCore.Hosting", "Microsoft.AspNetCore.Server.Kestrel"))
                 .AddHostedService(services => new Terminations(
                     services.GetRequiredService<ILogger<Terminations>>(),
-                    Flushes(services.GetServices<LoggerProvider>(), services.GetServices<TracerProvider>(), services.GetServices<MeterProvider>()),
-                    services.GetRequiredService<TimeProvider>(),
-                    selected.CrashFlushBudget));
+                    [
+                        .. services.GetServices<LoggerProvider>().Select(static provider => new Func<int, bool>(provider.Shutdown)),
+                        .. services.GetServices<TracerProvider>().Select(static provider => new Func<int, bool>(provider.Shutdown)),
+                        .. services.GetServices<MeterProvider>().Select(static provider => new Func<int, bool>(provider.Shutdown)),
+                    ],
+                    selected.ShutdownTimeout));
             return builder;
         }
     }
@@ -154,13 +156,6 @@ public static partial class ProcessEntry {
             .AddLogging(logging => logging.AddJsonLines(settings, name, [name], resource, mirror: LogLevel.Warning));
         options.Configure?.Invoke(builder);
     }
-
-    private static Seq<Func<int, bool>> Flushes(IEnumerable<LoggerProvider> logs, IEnumerable<TracerProvider> traces, IEnumerable<MeterProvider> metrics)
-        => [
-            .. logs.Select(static provider => new Func<int, bool>(provider.ForceFlush)),
-            .. traces.Select(static provider => new Func<int, bool>(provider.ForceFlush)),
-            .. metrics.Select(static provider => new Func<int, bool>(provider.ForceFlush)),
-        ];
 
     // --- [SIGNALS]
 
@@ -191,8 +186,9 @@ public static partial class ProcessEntry {
         public void Dispose() => _source?.Dispose();
     }
 
-    private sealed class Terminations(ILogger logger, Seq<Func<int, bool>> flushes, TimeProvider time, NodaTime.Duration flushBudget) : IHostedService, IDisposable {
+    private sealed class Terminations(ILogger logger, Seq<Func<int, bool>> shutdowns, NodaTime.Duration timeout) : IHostedService, IDisposable {
         private readonly Lock _subscriptions = new();
+        private readonly IO<Unit> _shutdown = awaitAll(shutdowns.Map(shutdown => IO.lift(() => shutdown((int)timeout.TotalMilliseconds)).Fork().Bind(static fork => fork.Await))).Map(static _ => unit);
 
         internal void Start() {
             lock (_subscriptions) {
@@ -208,10 +204,7 @@ public static partial class ProcessEntry {
             return Task.CompletedTask;
         }
 
-        Task IHostedService.StopAsync(CancellationToken cancellationToken) {
-            Dispose();
-            return Task.CompletedTask;
-        }
+        Task IHostedService.StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
         private void Unsubscribe() {
             AppDomain.CurrentDomain.UnhandledException -= Crashed;
@@ -225,22 +218,14 @@ public static partial class ProcessEntry {
                     { } value => IO.lift(() => UnhandledObject(logger, string.Create(CultureInfo.InvariantCulture, $"{value}"))),
                     null => unitIO,
                 } | @catch(static error => !error.Is(Errors.Cancelled), static _ => unitIO))
-                >> when(args.IsTerminating, IO.lift(() => {
-                    long started = time.GetTimestamp();
-                    _ = flushes.FoldWhile(
-                        flushBudget,
-                        (remaining, flush) => {
-                            _ = Try.lift(() => flush(int.CreateSaturating(double.Ceiling(remaining.TotalMilliseconds)))).Run();
-                            return flushBudget - time.GetElapsedTime(started).ToDuration();
-                        },
-                        static pair => pair.State > NodaTime.Duration.Zero);
-                })).As()).RunSafe());
+                >> when(args.IsTerminating, _shutdown)).RunSafe());
 
         private void Faulted(object? sender, UnobservedTaskExceptionEventArgs args) => ignore(Try.lift(() => Unobserved(logger, args.Exception)).Run());
 
         public void Dispose() {
             lock (_subscriptions)
                 Unsubscribe();
+            _ = _shutdown.RunSafe();
         }
     }
 
