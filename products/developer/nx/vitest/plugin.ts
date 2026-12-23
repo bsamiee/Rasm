@@ -132,7 +132,7 @@ const plugin = Plugin({
                                   const builtProjects = implicitDependencies.filter((name) => !name.startsWith('!'));
                                   const benchExecutor = decodeTarget(readDeclaredTargets(root)[targetName('bench')]).pipe(Option.map(Struct.get('executor')));
                                   const benchmarkProviders = Array.dedupe(group.flatMap(({ benchmark }) => Array.fromNullishOr(benchmark.provider).flatMap((at) => Option.toArray(Option.liftPredicate(relativize(at), NxWorkspace.isContained)))));
-                                  const readsOf = (files: readonly string[]) => generated(files.length > 0 ? [...files, ...setup] : []);
+                                  const readsOf = (files: readonly string[]) => generated(files.length > 0 ? [file, ...files, ...setup] : []);
                                   const benchReads = readsOf([...benched.flatMap(filesOf), ...benchmarkProviders]);
                                   const step = (selected: readonly string[], at = output) => ({ config: file, projects: selected, ...(at !== undefined && { attachmentsDir: posix.join(at, 'attachments') }) });
                                   const pools = Record.toEntries(Array.groupBy(group, ({ providers }): string => (providers.length > 0 ? 'browser' : 'node'))).flatMap(([pool, held]) => {

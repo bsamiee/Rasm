@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { runMain } from '@effect/platform-node/NodeRuntime';
@@ -88,12 +88,11 @@ const stacks = Command.make(
     {
         action: Argument.Literals('action', ['install', 'deploy']),
         operation: Flag.Literals('operation', Struct.keys(operations)).pipe(Flag.withDefault('up')),
-        refresh: Flag.Boolean('refresh').pipe(Flag.optional),
         exclude: Flag.String('exclude').pipe(Flag.atLeast(0)),
         hosting: Flag.Path('hosting', { pathType: 'file', mustExist: true }).pipe(Flag.atLeast(0)),
         appConfig: Flag.Path('app-config', { pathType: 'file', mustExist: true }).pipe(Flag.optional),
     },
-    Effect.fnUntraced(function* ({ action, operation, appConfig, hosting, exclude, refresh }) {
+    Effect.fnUntraced(function* ({ action, operation, appConfig, hosting, exclude }) {
         const isDeploy = action === 'deploy';
         const [{ name, description, repository }, secrets, project, runner, { revision, ref }, locked] = yield* Effect.all(
             [
@@ -137,6 +136,8 @@ const stacks = Command.make(
         const [stack, account] = yield* Effect.all([open(() => (operation === 'up' ? automation.Stack.createOrSelect : automation.Stack.select)(qualified, workspace)), Effect.option(open(() => workspace.whoAmI()))], { concurrency: 'unbounded' });
         const summary = MutableRef.make(Option.none<automation.SummaryEvent>());
         const fs = yield* FileSystem.FileSystem;
+        const record = Option.map(runner, (temporary) => join(temporary, 'stacks', `${stackName}.ndjson`));
+        const isRefreshed = yield* Option.match(record, { onNone: () => Effect.succeed(false), onSome: (file) => fs.exists(file) });
         yield* Effect.tryPromise({
             try: (signal: AbortSignal) =>
                 operations[operation](stack, {
@@ -150,7 +151,7 @@ const stacks = Command.make(
                     onEvent: ({ summaryEvent }) => {
                         MutableRef.update(summary, (seen) => Option.orElse(Option.fromUndefinedOr(summaryEvent), () => seen));
                     },
-                    refresh: Option.getOrElse(refresh, () => isDeploy),
+                    refresh: isDeploy && !isRefreshed,
                     signal,
                 }),
             catch: StackError.from({ _tag: 'Failed', operation, step: 'run' }, stackName),
@@ -167,7 +168,7 @@ const stacks = Command.make(
                     );
                     const url = Option.all({ page, console: Option.flatMapNullishOr(account, (held) => (shared ? held.url : undefined)) }).pipe(Option.map(({ page: path, console }) => new URL(`/${qualified}${path}`, console).href));
                     const text = yield* encodeStackResult({ project, stack: qualified, checkout: revision, platform: locked, operation, result: Exit.isSuccess(exit) ? 'succeeded' : 'failed', summary: MutableRef.get(summary), url, outputs });
-                    yield* Option.match(runner, { onNone: () => Effect.void, onSome: (temporary) => fs.writeFileString(join(temporary, 'stacks.ndjson'), `${text}\n`, { flag: 'a' }) });
+                    yield* Option.match(record, { onNone: () => Effect.void, onSome: (file) => Effect.andThen(fs.makeDirectory(dirname(file), { recursive: true }), fs.writeFileString(file, `${text}\n`, { flag: 'a' })) });
                 }),
             ),
         );

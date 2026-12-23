@@ -1,7 +1,7 @@
 import { hash } from 'node:crypto';
 import { dirname, extname, join, parse, posix, resolve } from 'node:path';
 import { escapeGlob, normalizePath } from '@nx/devkit';
-import { FileLock, globWithWorkspaceContext } from '@nx/devkit/internal';
+import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { install } from '@rasm/nx/delivery/install';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { NxError } from '@rasm/nx/errors';
@@ -52,16 +52,7 @@ const runUbt = Effect.fnUntraced(function* ({ root, dir, shell }: Context, edito
 const installPrefix = Effect.fnUntraced(function* ({ root, shell }: Context, { tree, member, configuration, folder }: typeof Prefix.Type, engine: Engine) {
     const fs = yield* FileSystem.FileSystem;
     const build = resolve(root, yield* Config.NonEmptyString('CACHE_DIR').pipe(Config.withDefault('.cache')), 'cmake', `${configuration}-${hash('sha256', [tree, engine.digest].join('\n'))}`);
-    yield* fs.makeDirectory(build, { recursive: true });
-    const lock = new FileLock(join(build, '.lock'));
-    yield* Effect.acquireRelease(
-        Effect.sync(() => lock.tryLock()).pipe(
-            Effect.tap((held) => (held ? Effect.void : Effect.promise(() => lock.wait()))),
-            Effect.repeat({ until: (held) => held }),
-        ),
-        () => Effect.sync(() => lock.unlock()),
-        { interruptible: true },
-    );
+    yield* NxWorkspace.hold(join(build, '.lock'));
     const staged = join(build, 'prefix');
     const cmake = { ...shell, cwd: join(root, tree), env: { UNREAL_ENGINE_ROOT: engine.root } };
     yield* fs.remove(staged, { recursive: true, force: true });

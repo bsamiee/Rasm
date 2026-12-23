@@ -3763,6 +3763,9 @@ importers:
       tsrs:
         specifier: catalog:peers
         version: 7.1.0
+      typescript:
+        specifier: 'catalog:'
+        version: '@typescript/typescript6@6.0.2'
       yaml:
         specifier: 'catalog:'
         version: 3.0.0-2
@@ -3776,15 +3779,9 @@ importers:
       '@types/npm-package-arg':
         specifier: 'catalog:'
         version: 6.1.4
-      '@typescript/native':
-        specifier: 'catalog:'
-        version: typescript@7.2.0-dev.20261217.1
       nx:
         specifier: 'catalog:'
         version: 24.2.0-beta.8(patch_hash=82f1c6b8778ba0722a12d068b05bcb6e54ebc0002379fa8730eeb093a06cd2a5)(@typescript/typescript6@6.0.2)
-      typescript:
-        specifier: 'catalog:'
-        version: '@typescript/typescript6@6.0.2'
 
   products/developer/nx/unreal:
     dependencies:

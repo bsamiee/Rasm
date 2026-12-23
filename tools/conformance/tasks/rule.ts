@@ -1,6 +1,6 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join, posix, relative, resolve } from 'node:path';
+import { dirname, join, posix, relative, resolve } from 'node:path';
 import { type ConformanceViolation, createConformanceRule } from '@nx/conformance';
 import { escapeGlob, getOutputsForTargetAndConfiguration, readNxJson, type Task } from '@nx/devkit';
 import { createProjectRootMappings, createTaskId, findProjectForPath, getExecutorNameForTask, isCacheableTask, resolveNxTokensInOptions } from '@nx/devkit/internal';
@@ -104,12 +104,12 @@ const rule = createConformanceRule({
             const cached = declared
                 .filter(({ configuration }) => configuration.cache === true)
                 .map((entry) => {
-                    const { selfInputs } = splitInputsIntoSelfAndDependencies(entry.configuration.inputs ?? ['default', '^default'], getNamedInputs(nxJson, entry.node));
+                    const { selfInputs, depsInputs, projectInputs, depsFilesets } = splitInputsIntoSelfAndDependencies(entry.configuration.inputs ?? ['default', '^default'], getNamedInputs(nxJson, entry.node));
                     const [excluded, read] = Array.partition(
                         selfInputs.flatMap((held) => ('fileset' in held ? [{ ...resolveNxTokensInOptions({ fileset: held.fileset.replace(/^!/v, '') }, entry.node.data, `${entry.id}.inputs`), excludes: isExclusion(held.fileset), ignored: 'includeIgnored' in held && held.includeIgnored === true }] : [])),
                         (held) => (held.excludes ? Result.succeed(located(`!${held.fileset}`)) : Result.fail(held)),
                     );
-                    return { ...entry, read, excluded };
+                    return { ...entry, read, excluded, loads: [...depsInputs, ...projectInputs, ...depsFilesets].length > 0 };
                 });
             const configured = declared.flatMap(({ node, target, configuration, id }) =>
                 Record.collect({ '': {}, ...configuration.configurations }, (named, options) => ({ node, configuration, id, label: createTaskId(node.name, target, named), options, outputs: getOutputsForTargetAndConfiguration({ project: node.name, target, configuration: named }, {}, node).map(located) })),
@@ -186,20 +186,27 @@ const rule = createConformanceRule({
                     return missing.length === 0 ? [] : [{ sourceProject: task.target.project, message: `${task.id} runs ${name} and hashes no ${missing.join(', ')}, state every module and package it loads in its inputs` }];
                 });
             });
-            // Generated files each hashed script imports, whichever task writes them
-            const { edges } = Plugin.imports({ workspaceRoot: root, files: [...owners.keys()].filter((file) => SCRIPT.test(file)), follow: (at) => basename(at) === 'package.json' || (NxWorkspace.isWorkspacePath(NxWorkspace.relativize(realRoot, at)) && isGitIgnored(NxWorkspace.relativize(realRoot, at))) });
+            // Generated files each script reaches through its imports, whichever task writes them
+            const { edges } = Plugin.imports({ workspaceRoot: root, files: [...owners.keys()].filter((file) => SCRIPT.test(file)), follow: true });
+            const importers = Map.groupBy(
+                edges.map(([from, to]) => ({ from: NxWorkspace.relativize(realRoot, realpathSync(from)), to: NxWorkspace.relativize(realRoot, to) })),
+                Struct.get('to'),
+            );
             const generated = Map.groupBy(
-                edges.map(([from, to]) => ({ from: NxWorkspace.relativize(root, from), to: NxWorkspace.relativize(realRoot, to) })),
+                [...importers.keys()].filter((at) => NxWorkspace.isWorkspacePath(at) && isGitIgnored(at)).flatMap((to) => Reach.from([to], (at) => (importers.get(at) ?? []).map(Struct.get('from')), true).map((from) => ({ from, to }))),
                 Struct.get('from'),
             );
             const producing = new Map<string, readonly string[]>();
             const inputsByTask = new Map(cached.map((entry) => [entry.id, entry]));
             const unproduced = Array.dedupeWith(
                 inspected.flatMap(({ task, owner, files }) => {
-                    const { root: folder = '.' } = projectGraph.nodes[task.target.project]?.data ?? {};
-                    const program = files.includes(posix.join(folder, 'tsconfig.json')) ? new Set(Reach.from([task.target.project], (name) => (projectGraph.dependencies[name] ?? []).map(Struct.get('target')))) : new Set<string>();
-                    const imported = files.filter((file) => program.has(owners.get(file) ?? '')).flatMap((file) => (generated.get(file) ?? []).map(({ to }) => ({ read: escapeGlob(to), named: `${to} through ${file}` })));
-                    const stated = (inputsByTask.get(owner)?.read ?? []).filter(Struct.get('ignored')).map(({ fileset }) => ({ read: located(fileset), named: fileset }));
+                    const hashed = new Set(files);
+                    // Tasks load modules of other projects where `^` or `projects` inputs state it, as an archive and a text scan hash files alone
+                    const { read: declaredReads = [], loads = false } = inputsByTask.get(owner) ?? {};
+                    const imported = files
+                        .filter((file) => owners.get(file) === task.target.project)
+                        .flatMap((file) => (generated.get(file) ?? []).filter(({ to }) => importers.get(to)?.some(({ from }) => hashed.has(from) && (loads || owners.get(from) === task.target.project)) === true).map(({ to }) => ({ read: escapeGlob(to), named: `${to} through ${file}` })));
+                    const stated = declaredReads.filter(Struct.get('ignored')).map(({ fileset }) => ({ read: located(fileset), named: fileset }));
                     return [...stated, ...imported].flatMap(({ read, named }) =>
                         producing
                             .getOrInsertComputed(read, () => {
@@ -207,11 +214,11 @@ const rule = createConformanceRule({
                                 return Array.dedupe(writers.filter(({ base, patterns }) => (NxWorkspace.isContained(posix.relative(base, at)) || NxWorkspace.isContained(posix.relative(at, base))) && Option.isSome(shared(patterns, [read]))).map(Struct.get('owner')));
                             })
                             .filter((producer) => producer !== owner && !upstream(task.id).has(producer))
-                            .map((producer) => ({ sourceProject: task.target.project, message: `${owner} reads ${named}, which ${producer} writes and no dependency of ${owner} runs, depend on ${producer}` })),
+                            .map((producer) => ({ owner, producer, sourceProject: task.target.project, message: `${owner} reads ${named}, which ${producer} writes and no dependency of ${owner} runs, depend on ${producer}` })),
                     );
                 }),
-                (first, next) => first.message === next.message,
-            );
+                (first, next) => first.owner === next.owner && first.producer === next.producer,
+            ).map(Struct.pick(['sourceProject', 'message']));
             const hashedProjects = new Set([...inspected.map(({ task }) => task.target.project), ...owners.values()]);
             const configStrings = nodes
                 .filter(({ name }) => hashedProjects.has(name))

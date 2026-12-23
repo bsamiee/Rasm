@@ -246,7 +246,7 @@ describe(ProcessTree, () => {
         it.effect(
             'puts each existing path once behind the separator that ends the options',
             Effect.fnUntraced(function* () {
-                const { commands } = yield* scripted(ProcessTree.openWrites(['-p', '/tmp/missing.log', '-p', '/tmp/b.log']), printing(''), { access: (path) => (path === '/tmp/missing.log' ? failing('FileSystem', 'access', 'NotFound') : Effect.void) });
+                const { commands } = yield* scripted(ProcessTree.openWrites(['-p', '/tmp/missing.log', '-p', '/tmp/b.log']), printing(''), { access: (path) => (path === '/tmp/missing.log' || path.startsWith('/proc/') ? failing('FileSystem', 'access', 'NotFound') : Effect.void) });
                 assert.deepStrictEqual(
                     commands.map(({ args }) => args.slice(args.indexOf('--') + 1)),
                     [['-p', '/tmp/b.log']],

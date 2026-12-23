@@ -13,7 +13,7 @@ Native Go `tsc` and `tsgo` toolchain, `@effect/tsgo` coupling, compiler flags an
 |  [03]   | `@effect/tsgo`       | Effect LSP inlays, key checks, and Oxlint type-aware bridge            |
 |  [04]   | `tsrs`               | Type-aware Oxlint backend patched by `@effect/tsgo`                    |
 
-Classic-API loaders are `@nx/eslint-plugin` through `@nx/oxlint` (peer `^5.8.0 || ^6.0.0`), `@typescript-eslint/*`, `@pulumi/pulumi` (peer `>= 3.8.3 < 7`), and `@nx/js` paths calling `requireClassicTypescript`, while Nx core reads `@typescript/native` >= 7.1 through `nx/dist/src/plugins/js/utils/typescript-backend.js`.
+Classic-API loaders are the emit list of `@rasm/nx-typescript:build`, `@nx/eslint-plugin` through `@nx/oxlint` (peer `^5.8.0 || ^6.0.0`), `@typescript-eslint/*`, `@pulumi/pulumi` (peer `>= 3.8.3 < 7`), and `@nx/js` paths calling `requireClassicTypescript`, while Nx core reads `@typescript/native` >= 7.1 through `nx/dist/src/plugins/js/utils/typescript-backend.js`.
 
 Coupling and configuration constraints:
 - Every importer declaring `@typescript/native` also declares `typescript`, so the optional `nx` peer binds 6.0 there and not the alias
@@ -41,6 +41,7 @@ Flag behavior in workspace builds:
 - Nx targets run `tsc -p` per program in reference order, as `--build` also builds referenced projects inside the task
 - `--build` skips a program whose sources predate its build information, though a dependency changed
 - Build targets keep build information outside `outDir` while the files it describes are intact, and remove files only an earlier build emitted
+- Nx targets pass `--singleThreaded`, as each checker checks shared declarations again (one thread takes 26 to 60% less CPU for one program)
 - `--pprofDir` writes profiles inspectable with `go tool pprof` without recompiling `tsc`
 - `rewriteRelativeImportExtensions` stays unset, as it rejects `#/` specifiers (TS2877), so `--disableDynamicImportExtensionRewriting` acts on nothing
 

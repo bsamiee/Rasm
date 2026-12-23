@@ -123,19 +123,20 @@ public sealed class ControlsTests(RasterFixture ui) {
     }
 
     [Fact]
-    public void AFieldRefusalReadsInPlaceOfItsLabelOnce() {
+    public void AFieldRefusalReadsOnceInPlaceOfItsCaptionAndTheControlKeepsItsName() {
         Error refusal = Error.New("Up to 8.00. Enter takes it");
         Property<Gauge, double> amount = Property.Of(static (Gauge gauge) => gauge.Amount);
-        Snapshot<Gauge> held = new([new Gauge(3d)], static (_, _) => unitIO) { Refused = HashMap((amount.Key, refusal)) };
-        Seq<Option<string>> Shown(Snapshot<Gauge> snapshot)
-            => ui.Open(new Form<Gauge>(snapshot, [new Group<Gauge>(new Field<Gauge, double>(amount))]) { Layout = new SessionLayout(amount.Key) }, new SKSize(320f, 200f))
-                .Spoken[RasterFixture.Pane].Flattened.Map(static node => node.Spoken.Label).Strict();
-        Seq<Option<string>> plain = Shown(held with { Refused = HashMap<Key, Error>() });
-        Seq<Option<string>> refused = Shown(held);
+        Form<Gauge> plain = new(new Snapshot<Gauge>([new Gauge(3d)], static (_, _) => unitIO), [new Group<Gauge>(new Field<Gauge, double>(amount))]) {
+            Layout = new SessionLayout(amount.Key),
+        };
+        Form<Gauge> refused = plain with { State = plain.State with { Refused = HashMap((amount.Key, refusal)) } };
+        Seq<AccessibilityNode> nodes = ui.Open(refused, new SKSize(320f, 200f)).Spoken[RasterFixture.Pane].Flattened;
+        AccessibilityNode note = Assert.Single(nodes, node => node.Spoken.StatusText == Some(refusal.Message));
+        AccessibilityNode control = Assert.Single(nodes, node => node.Spoken.Relations.Bind(static relations => relations.ErrorMessage) == Some(note.Key));
 
-        Assert.Contains(Some(amount.Name), plain);
-        Assert.DoesNotContain(Some(amount.Name), refused);
-        Assert.Single(refused, label => label == Some(refusal.Message));
+        Assert.Contains(amount.Name, Texts(Flattened(plain, ui.Context)), StringComparer.Ordinal);
+        Assert.DoesNotContain(amount.Name, Texts(Flattened(refused, ui.Context)), StringComparer.Ordinal);
+        Assert.Equal(Some(amount.Name), control.Spoken.Label);
     }
 
     [Fact]
