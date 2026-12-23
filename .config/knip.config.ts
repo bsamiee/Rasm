@@ -1,4 +1,3 @@
-import { globSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { escapeGlob, getOutputsForTargetAndConfiguration, readCachedProjectGraph } from '@nx/devkit';
@@ -17,13 +16,15 @@ import ts from 'typescript';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BUILTIN_IGNORED = new Set(['@types/node', 'knip', 'typescript']);
-const DECLARATIONS = /\bd\.[cm]?ts\b/v;
+const DECLARATION = /\.d\.[cm]?ts$/v;
 const PACKAGE = /^(?!node:)(?<name>(?:@[^\/]+\/)?[^#.\/][^\/]*)/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodePackageManifest = Schema.decodeEffect(Schema.fromJsonString(WorkspaceDependencies));
 const decodePnpmWorkspace = Schema.decodeUnknownEffect(Schema.Struct({ pnpmfile: Schema.optionalKey(Schema.String) }));
+const Products = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
+const decodeEmit = Schema.decodeUnknownOption(Schema.Struct({ emit: Schema.Struct({ products: Schema.String }) }));
 const decodeTypescriptOptions = Schema.decodeUnknownEffect(Schema.UndefinedOr(Schema.Struct(Struct.Record(['compiler', 'oxlintConfig', 'stylelintConfig'], Schema.optionalKey(Schema.String)))));
 
 const dependencyIgnores = (root: string, dependencies: string[]) => Result.liftPredicate(dependencies, Array.isArrayNonEmpty, Function.constVoid).pipe(Result.map((ignoreDependencies) => [root, { ignoreDependencies }] as const));
@@ -41,8 +42,8 @@ const configuration = Effect.gen(function* () {
     const workspaceRoot = dirname(import.meta.dirname);
     const [packageFile, pnpmWorkspaceFile] = NxWorkspace.MANIFESTS;
     const readPackage = (root: string) => fs.readFileString(join(workspaceRoot, root, packageFile)).pipe(Effect.flatMap(decodePackageManifest));
-    const suffixes = { chromeManifests: Manifest.file, claudeManifests: Mod.manifest, fixtureReadmes: 'fixtures/README.md', hostingConfigs: 'hosting.config.ts', packageDeclarations: 'package.d.json.ts', packageManifests: packageFile, tsconfigs: 'tsconfig.json', vitestConfigs: 'vitest.config.ts' };
-    const [nxConfig, { pnpmfile }, paths] = yield* Effect.all(
+    const suffixes = { chromeManifests: Manifest.file, claudeManifests: Mod.manifest, hostingConfigs: 'hosting.config.ts', packageDeclarations: 'package.d.json.ts', packageManifests: packageFile, tsconfigs: 'tsconfig.json', vitestConfigs: 'vitest.config.ts' };
+    const [nxConfig, { pnpmfile }, paths, fixtures] = yield* Effect.all(
         [
             Effect.sync(() => readNxJsonFromDisk(workspaceRoot)),
             fs.readFileString(join(workspaceRoot, pnpmWorkspaceFile)).pipe(
@@ -55,10 +56,11 @@ const configuration = Effect.gen(function* () {
                     Record.values(suffixes).map((suffix) => `**/${suffix}`),
                 ),
             ),
+            Effect.promise(() => globWithWorkspaceContext(workspaceRoot, ['**/fixtures/**/*'])),
         ],
         { concurrency: 'unbounded' },
     );
-    const { chromeManifests, claudeManifests, fixtureReadmes, hostingConfigs, packageDeclarations, packageManifests, tsconfigs, vitestConfigs } = Record.map(suffixes, (suffix) => paths.filter((file) => file === suffix || file.endsWith(`/${suffix}`)));
+    const { chromeManifests, claudeManifests, hostingConfigs, packageDeclarations, packageManifests, tsconfigs, vitestConfigs } = Record.map(suffixes, (suffix) => paths.filter((file) => file === suffix || file.endsWith(`/${suffix}`)));
     const workspaces = new Map(packageManifests.map(dirname).map((root) => [root, root]));
     const tsconfigRoots = new Set(tsconfigs.map(dirname));
     const workspaceOf = (root: string) => findProjectForPath(root, workspaces) ?? '.';
@@ -98,10 +100,9 @@ const configuration = Effect.gen(function* () {
         .filter((root) => workspaces.has(root))
         .map((root) => [root, { entry: 'server/main.ts' }] as const);
     const manifestEntries = packageDeclarations.map((file) => [dirname(file), { entry: suffixes.packageDeclarations }] as const);
-    const benchmarkProjects = fixtureReadmes
-        .map(dirname)
-        .filter((directory) => workspaces.has(dirname(directory)))
-        .map((directory): readonly [string, WorkspaceProjectConfig] => [dirname(directory), { project: ['**/*!', `!${relative(dirname(directory), directory)}/**`] }]);
+    const benchmarkProjects = Array.dedupe(fixtures.map(workspaceOf))
+        .filter((root) => fixtures.some((file) => file.startsWith(`${root}/fixtures/`)))
+        .map((root): readonly [string, WorkspaceProjectConfig] => [root, { project: ['**/*!', '!fixtures/**'] }]);
 
     // --- [DEPENDENCIES]
 
@@ -134,22 +135,20 @@ const configuration = Effect.gen(function* () {
     );
 
     const importedPackages = (files: readonly string[]) =>
-        Effect.forEach(files, (file) => fs.readFileString(resolve(workspaceRoot, file)), { concurrency: 'unbounded' }).pipe(Effect.map((texts) => new Set(texts.flatMap((text) => ts.preProcessFile(text).importedFiles.flatMap(({ fileName }) => Array.fromNullishOr(PACKAGE.exec(fileName)?.groups?.['name']))))));
+        Effect.forEach(files, (file) => NxWorkspace.read(resolve(workspaceRoot, file)), { concurrency: 'unbounded' }).pipe(
+            Effect.map((texts) => new Set(Array.getSomes(texts).flatMap((text) => ts.preProcessFile(text).importedFiles.flatMap(({ fileName }) => Array.fromNullishOr(PACKAGE.exec(fileName)?.groups?.['name']))))),
+        );
     const declarationIgnores = yield* Effect.filterMapEffect(
         projects.filter(({ data }) => workspaces.has(data.root) && tsconfigRoots.has(data.root)),
         (node) => {
             const { root, targets = {} } = node.data;
-            const declarations = Record.toEntries(targets)
-                .filter(([, { outputs = [] }]) => outputs.some((output) => DECLARATIONS.test(output)))
-                .flatMap(([target]) => {
-                    const outputs = getOutputsForTargetAndConfiguration({ project: node.name, target }, {}, node);
-                    return globSync(
-                        outputs.filter((output) => DECLARATIONS.test(output) && !output.startsWith('!')),
-                        { cwd: workspaceRoot, exclude: outputs.filter((output) => output.startsWith('!')).map((output) => output.slice(1)) },
-                    );
-                });
+            const written = Record.keys(targets)
+                .flatMap((target) => getOutputsForTargetAndConfiguration({ project: node.name, target }, {}, node))
+                .filter((file) => !NxWorkspace.isContained(relative(root, file)));
+            const products = Record.values(targets).flatMap(({ options }) => Option.toArray(decodeEmit(options)));
+            const emitted = Effect.forEach(products, ({ emit }) => NxWorkspace.decodeOptionalFile(Products, emit.products, { root: workspaceRoot }), { concurrency: 'unbounded' });
             return Effect.all({
-                named: importedPackages(declarations),
+                named: Effect.flatMap(emitted, (files) => importedPackages([...Array.getSomes(files).flatMap(Record.keys), ...written].filter((file) => DECLARATION.test(file)))),
                 imported: Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [`${escapeGlob(root)}/**/*.{ts,tsx,mts,cts}`])).pipe(Effect.flatMap(importedPackages)),
                 declared: readPackage(root).pipe(Effect.map((manifest) => new Set(WorkspaceDependencies.names(manifest, ['dependencies', 'devDependencies'])).difference(new Set(WorkspaceDependencies.names(manifest, ['peerDependencies']))))),
             }).pipe(Effect.map(({ named, imported, declared }) => dependencyIgnores(root, [...named.difference(imported).intersection(declared)])));
