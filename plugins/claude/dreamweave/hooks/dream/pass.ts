@@ -3,7 +3,7 @@ import { Engine } from '@rasm/claude-harness/session/engine';
 import { Store } from '@rasm/claude-harness/session/store';
 import { ProcessTree } from '@rasm/process/tree';
 import type { Args, EventResult, Frozen } from 'claude-code';
-import { Array, Cause, DateTime, Duration, Effect, Match, Number, Option, Path, Record, Schema, Struct } from 'effect';
+import { Array, Cause, Duration, Effect, Match, Number, Option, Path, Record, Schema, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { DreamProbes } from '#/hooks/dream/probes';
 import { Activity } from '#/hooks/state/activity';
@@ -25,13 +25,9 @@ const DREAM_AGENT_PROMPT = [
 
 class DreamState extends Schema.Opaque<DreamState>()(Schema.Struct({ lastDreamMs: Schema.Finite, sessionIds: Schema.Array(Schema.String) })) {}
 
-const LockExpiry = Schema.Struct({ expiresAtMs: Schema.Finite });
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const emptyDreamState = () => DreamState.make({ lastDreamMs: 0, sessionIds: [] });
-
-const readDreamState = (folder: string) => Store.use((store) => store.get(`dream:${folder}`, DreamState)).pipe(Effect.map(Option.getOrElse(emptyDreamState)));
 
 const consolidate = Effect.fnUntraced(function* (folder: string) {
     const [engine, store, memories, settings, activity, path, spawner] = yield* Effect.all([Engine, Store, Memories, Settings, Activity, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
@@ -130,8 +126,8 @@ const dreamPass = {
     ),
     shouldAutoDream: Effect.fnUntraced(
         function* (folder: string) {
-            const [engine, memories, settings] = yield* Effect.all([Engine, Memories, Settings]);
-            const [config, interactive, busy, state, now] = yield* Effect.all([settings.current, engine.isInteractive, memories.isInFlight('dream'), readDreamState(folder), engine.now]);
+            const [engine, store, memories, settings] = yield* Effect.all([Engine, Store, Memories, Settings]);
+            const [config, interactive, busy, state, now] = yield* Effect.all([settings.current, engine.isInteractive, memories.isInFlight('dream'), store.get(`dream:${folder}`, DreamState).pipe(Effect.map(Option.getOrElse(emptyDreamState))), engine.now]);
             const intervalMs = Duration.toMillis(Duration.hours(config.dream_interval_hours));
             return config.dream_enabled && interactive && !busy && now - state.lastDreamMs >= intervalMs && state.sessionIds.length >= config.dream_min_sessions;
         },
@@ -147,32 +143,15 @@ const dreamPass = {
         ),
     commands: {
         dream: {
-            description: 'Consolidate, undo, locate, or inspect auto-memory',
-            argumentHint: '[now|undo|where|status]',
+            description: 'Consolidate auto-memory, or undo the latest consolidation',
+            argumentHint: '[undo]',
             run: Effect.fnUntraced(function* (e: Frozen<Args<'command.run'>>) {
-                const subcommand = e.args.trim().toLowerCase();
                 const folder = yield* Memories.use((m) => m.resolveRoot);
                 const text = yield* Option.match(folder, {
                     onNone: () => Engine.use((engine) => engine.autoMemory).pipe(Effect.map(({ isEnabled }) => (isEnabled ? 'dream: no memory directory resolved yet' : 'dream: auto memory is off in this session'))),
                     onSome: (dir) =>
-                        Match.value(subcommand).pipe(
-                            Match.whenOr(
-                                '',
-                                'status',
-                                Effect.fnUntraced(function* () {
-                                    const [engine, store, memories, settings] = yield* Effect.all([Engine, Store, Memories, Settings]);
-                                    const [config, repo, recallStats, state, lease, { isBackgroundEnabled }, now] = yield* Effect.all([settings.current, engine.repo, memories.recallStats(dir), readDreamState(dir), store.get(`lock:${dir}`, LockExpiry), engine.agent.limits, engine.now]);
-                                    const probe = yield* DreamProbes.analyze(dir, { repoRoot: Option.map(repo, Struct.get('root')), recallStats });
-                                    const lastRun = state.lastDreamMs > 0 ? Option.match(DateTime.make(state.lastDreamMs), { onNone: () => 'unknown', onSome: DateTime.formatIso }) : 'never';
-                                    const locked = Option.exists(lease, ({ expiresAtMs }) => expiresAtMs > now);
-                                    return [
-                                        `memory dir: ${dir}`,
-                                        `files: ${probe.fileCount} (${probe.totalBytes} B) | MEMORY.md: ${probe.indexLines}/200 lines, ${probe.indexChars}/25000 UTF-16 chars`,
-                                        `last run: ${lastRun} | sessions: ${state.sessionIds.length}/${config.dream_min_sessions} | lock: ${locked ? 'active' : 'idle'} | background agents: ${isBackgroundEnabled ? 'enabled' : 'disabled, so nothing is captured or consolidated'}`,
-                                    ].join('\n');
-                                }),
-                            ),
-                            Match.when('where', () => Effect.succeed(dir)),
+                        Match.value(e.args.trim().toLowerCase()).pipe(
+                            Match.when('', () => Effect.map(consolidate(dir), ({ line }) => Activity.plain(line))),
                             Match.when('undo', () =>
                                 Memories.use((m) => m.undoDream(dir)).pipe(
                                     Effect.map((outcome) =>
@@ -180,8 +159,7 @@ const dreamPass = {
                                     ),
                                 ),
                             ),
-                            Match.when('now', () => Effect.map(consolidate(dir), ({ line }) => Activity.plain(line))),
-                            Match.orElse(() => Effect.succeed('usage: /dream [now|undo|where|status]')),
+                            Match.orElse(() => Effect.succeed('usage: /dream [undo]')),
                         ),
                 });
                 return { text, isTextDisplayOnly: true as const };
