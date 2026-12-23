@@ -19,6 +19,8 @@ namespace MsbuildAnalyzer;
 
 internal sealed record Reference(string Root, string Declared, bool Linked, bool Copied, bool NamedOutput);
 
+internal sealed record Implicit(string Name, bool Linked, bool Copied);
+
 internal sealed record Package(string Id, string Version, string Hash, bool Direct, ImmutableArray<string> Dependencies);
 
 internal sealed record Tracking(string Shipped, string Unshipped);
@@ -55,7 +57,7 @@ internal sealed record Node(
     ImmutableArray<string> Restored,
     string TestResults,
     ImmutableArray<string> Platforms,
-    ImmutableArray<string> Implicit,
+    ImmutableArray<Implicit> Implicit,
     ImmutableArray<string> NativeAssets,
     ImmutableArray<string> TestPackages,
     ImmutableArray<string> Environment,
@@ -301,6 +303,7 @@ internal static partial class Workspace {
             where Under(fullPath, root)
             select Relative(root, fullPath);
         Seq<string> content = Items(Seq("EmbeddedResource", "Content", "None"));
+        static bool Kept(ProjectItemInstance item, string metadata) => !item.GetMetadataValue(metadata).Equals("false", StringComparison.OrdinalIgnoreCase);
         ImmutableArray<string> Stated(string type)
             => [.. instances.Bind(instance => toSeq(instance.GetItems(type))).Map(static item => item.EvaluatedInclude).Distinct().Order(StringComparer.Ordinal)];
         Seq<string> locks = instances.Map(LockFile).Distinct().Filter(probing.FileExists);
@@ -353,8 +356,8 @@ internal static partial class Workspace {
                     .Choose(reference => Optional(Path.GetDirectoryName(reference.GetMetadataValue("FullPath"))).Map(referenced => new Reference(
                         Relative(root, referenced),
                         Relative(root, reference.GetMetadataValue("DefiningProjectFullPath")),
-                        !reference.GetMetadataValue("ReferenceOutputAssembly").Equals("false", StringComparison.OrdinalIgnoreCase),
-                        !reference.GetMetadataValue("Private").Equals("false", StringComparison.OrdinalIgnoreCase),
+                        Kept(reference, "ReferenceOutputAssembly"),
+                        Kept(reference, "Private"),
                         !string.IsNullOrEmpty(reference.GetMetadataValue("OutputItemType")))))
                     .Distinct()],
                 [.. Held(imports
@@ -403,7 +406,11 @@ internal static partial class Workspace {
                     .Bind(static instance => instance.ExpandString("$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))") is { Length: > 0 } targeted ? Seq(targeted) : toSeq(instance.GetItems("SupportedPlatform")).Map(static item => item.EvaluatedInclude))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .Order(StringComparer.Ordinal)],
-                Stated("NxImplicitDependency"),
+                [.. instances
+                    .Bind(static instance => toSeq(instance.GetItems("NxImplicitDependency")))
+                    .Map(static item => new Implicit(item.EvaluatedInclude, Kept(item, "ReferenceOutputAssembly"), Kept(item, "Private")))
+                    .Distinct()
+                    .OrderBy(static named => named.Name, StringComparer.Ordinal)],
                 [.. nativeAssets.Distinct().Order(StringComparer.Ordinal)],
                 Stated("NxTestPackage"),
                 Stated("NxEnvironmentInput"),

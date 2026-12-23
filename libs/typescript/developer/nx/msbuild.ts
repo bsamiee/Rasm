@@ -31,7 +31,7 @@ const Report = Schema.fromJsonString(
                 ...Struct.Record(['file', 'name', 'language', 'platform', 'targetExt', 'testResults', 'artifacts', 'artifactsName'], Schema.String),
                 ...Struct.Record(['test', 'packable', 'publishable'], Schema.Boolean),
                 ...Struct.Record(['version', 'testHost', 'benchHost'], Schema.NullOr(Schema.String)),
-                ...Struct.Record(['frameworks', 'inputs', 'testInputs', 'supplied', 'imports', 'bases', 'locks', 'restored', 'implicit', 'nativeAssets', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
+                ...Struct.Record(['frameworks', 'inputs', 'testInputs', 'supplied', 'imports', 'bases', 'locks', 'restored', 'nativeAssets', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
                 platforms: Schema.Array(Schema.String).pipe(
                     Schema.decodeTo(Schema.Array(NxWorkspace.Platform), {
                         decode: SchemaGetter.transform((values: readonly string[]) => Option.all(values.map(NxWorkspace.platform)).pipe(Option.match({ onNone: Array.empty<typeof NxWorkspace.Platform.Type>, onSome: Array.dedupe }))),
@@ -42,6 +42,7 @@ const Report = Schema.fromJsonString(
                 benchmarks: Schema.Array(Schema.Struct({ ...Struct.Record(['configuration', 'framework', 'platform', 'suite'], Schema.String), arguments: Schema.Array(Schema.String) })),
                 evaluated: Mode,
                 declared: Schema.Array(Mode),
+                implicit: Schema.Array(Schema.Struct({ name: Schema.String, ...Struct.Record(['linked', 'copied'], Schema.Boolean) })),
                 references: Schema.Array(Schema.Struct({ ...Struct.Record(['root', 'declared'], Schema.String), ...Struct.Record(['linked', 'copied', 'namedOutput'], Schema.Boolean) })),
                 packages: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, hash: Schema.String, direct: Schema.Boolean, dependencies: Schema.Array(Schema.String) })),
                 releases: Schema.NullOr(Schema.Struct({ shipped: Schema.String, unshipped: Schema.String })),
@@ -72,20 +73,19 @@ const launch = Effect.fnUntraced(function* (workspaceRoot: string, { dotnet, edi
     const host = yield* fs.realPath(dotnet).pipe(Effect.orElseSucceed(() => dotnet));
     const sources = editable ? (yield* fs.glob([SOURCES, '!{bin,obj,dist}/**'], { root: project })).toSorted().map((file) => join(project, file)) : [];
     const expired = (subject: string) => NxError.of({ _tag: 'Refused', detail: `timed out after ${Duration.format(limit)}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds` }, NxWorkspace.relativize(workspaceRoot, subject));
-    const locked = (path: string) =>
-        Effect.uninterruptibleMask((restore) => {
-            const lock = new FileLock(path);
-            return Effect.sync(() => lock.tryLock()).pipe(
-                Effect.tap((taken) => (taken ? Effect.void : restore(Effect.promise(() => lock.waitTimeout(Math.ceil(Duration.toMillis(limit))))).pipe(Effect.filterOrFail(Function.identity, () => expired(path))))),
-                Effect.repeat({ until: (taken) => taken }),
-                Effect.andThen(Effect.addFinalizer(() => Effect.sync(() => lock.unlock()))),
-            );
-        });
     const spawned = { cwd: project, env: ENVIRONMENT };
     const published = Effect.gen(function* () {
         const checkout = workspaceRootInner(project, project);
         const { stdout: definition } = yield* run([dotnet, 'msbuild', PROJECT, '-preprocess', '-property:ImportProjectExtensionProps=false', '-property:ImportProjectExtensionTargets=false', ...OPTIONS], spawned);
-        const read = yield* Effect.forEach([...sources, ...NxWorkspace.ancestorsOrSelf(project).flatMap((at) => NUGET_CONFIGS.map((name) => join(at, name)))], (file) => Effect.map(NxWorkspace.read(file), Option.map((text) => [relative(checkout, file), text])), { concurrency: 'unbounded' });
+        const read = yield* Effect.forEach(
+            [...sources, ...NxWorkspace.ancestorsOrSelf(project).flatMap((at) => NUGET_CONFIGS.map((name) => join(at, name)))],
+            (file) =>
+                Effect.map(
+                    NxWorkspace.read(file),
+                    Option.map((text) => [relative(checkout, file), text]),
+                ),
+            { concurrency: 'unbounded' },
+        );
         const store = yield* Config.NonEmptyString('XDG_CACHE_HOME').pipe(
             Config.withDefault(join(userInfo().homedir, '.cache')),
             Config.map((base) => join(base, parse(PACKAGED).name)),
@@ -102,10 +102,18 @@ const launch = Effect.fnUntraced(function* (workspaceRoot: string, { dotnet, edi
         });
         const claim = Effect.gen(function* () {
             yield* fs.makeDirectory(store, { recursive: true });
-            yield* locked(`${directory}.lock`);
+            const path = `${directory}.lock`;
+            const lock = new FileLock(path);
+            yield* Effect.uninterruptibleMask((restore) =>
+                Effect.sync(() => lock.tryLock()).pipe(
+                    Effect.tap((taken) => (taken ? Effect.void : restore(Effect.promise(() => lock.waitTimeout(Math.ceil(Duration.toMillis(limit))))).pipe(Effect.filterOrFail(Function.identity, () => expired(path))))),
+                    Effect.repeat({ until: (taken) => taken }),
+                    Effect.andThen(Effect.addFinalizer(() => Effect.sync(() => lock.unlock()))),
+                ),
+            );
             yield* Effect.when(publish, absent);
         });
-        yield* Effect.when(Effect.scoped(claim), absent);
+        yield* claim.pipe(Effect.scoped, Effect.when(absent));
         return binary;
     });
     const runtime = yield* Effect.cached(editable ? published : Effect.succeed(PACKAGED));
@@ -126,7 +134,7 @@ const analyze = Effect.fnUntraced(function* (workspaceRoot: string, found: { rea
     const probed = Array.dedupe(decoded.probed.map((at) => NxWorkspace.relativize(workspaceRoot, at)).filter((at) => NxWorkspace.isContained(at) && at !== '.'));
     const candidates = Array.dedupe([...probed, ...decoded.nodes.flatMap(({ inputs, testInputs, supplied }) => [...inputs, ...testInputs, ...supplied]), ...Record.values(decoded.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade])]);
     const tracked = new Set(yield* Array.match(candidates, { onEmpty: () => Effect.succeed(Array.empty<string>()), onNonEmpty: (globs) => Effect.promise(() => globWithWorkspaceContext(workspaceRoot, globs.map(escapeGlob))) }));
-    const track = (files: readonly string[]) => files.filter((at) => tracked.has(at));
+    const track = (listed: readonly string[]) => listed.filter((at) => tracked.has(at));
     return {
         ...decoded,
         nodes: decoded.nodes.map(Struct.evolve({ inputs: track, testInputs: track, supplied: track })),
@@ -143,11 +151,7 @@ const makeStamp =
         const ancestors = NxWorkspace.ancestorsOrSelf(root);
         const ancestorSet = new Set(ancestors);
         return {
-            sources: Array.dedupe([
-                ...ancestors.map((at) => posix.join(escapeGlob(at), `{*.props,*.targets,global.json,${NUGET_CONFIGS.join(',')}}`)),
-                ...[...files, ...unseen.filter((at) => NxWorkspace.isContained(posix.relative(root, at)) || ancestorSet.has(posix.dirname(at)))].map(escapeGlob),
-                ...identity.sources,
-            ]),
+            sources: Array.dedupe([...ancestors.map((at) => posix.join(escapeGlob(at), `{*.props,*.targets,global.json,${NUGET_CONFIGS.join(',')}}`)), ...[...files, ...unseen.filter((at) => NxWorkspace.isContained(posix.relative(root, at)) || ancestorSet.has(posix.dirname(at)))].map(escapeGlob), ...identity.sources]),
             installed: Array.dedupe([...identity.installed, ...installed]),
             executables: ['dotnet'],
             environment: [...Array.dedupe(['DOTNET_ROOT', ...Struct.keys(Limits.fields), ...environment]), ...Array.dedupe(variables.map(String.toUpperCase)).map((ignoreCase) => ({ ignoreCase }))],
@@ -205,7 +209,7 @@ const MSBuild = {
             onSuccess: Effect.fnUntraced(function* (found) {
                 const own: ReturnType<typeof analyze> = yield* Effect.suspend(() => {
                     const claimed = matched.filter((file) => evaluations.get(file) === own);
-                    return analyze(workspaceRoot, found, claimed).pipe(Effect.tapCause(() => Effect.sync(() => claimed.forEach((file) => evaluations.delete(file)))));
+                    return analyze(workspaceRoot, found, claimed).pipe(Effect.tapCause(() => Effect.forEach(claimed, (file) => Effect.sync(() => evaluations.delete(file)))));
                 }).pipe(Effect.cached);
                 const parts = yield* Effect.all(Array.dedupe(Array.map(matched, (file) => evaluations.getOrInsert(file, own))), { concurrency: 'unbounded' });
                 const { identity, binary } = Array.headNonEmpty(parts);

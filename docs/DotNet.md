@@ -91,7 +91,7 @@ Shells and workloads:
 - Linux `dotnet` passes fontconfig to processes it starts, as `libSkiaSharp.so` links it and Nix's runtime searches no system folder
 - Shell `ci-dotnet` composes `dotnet` alone, and shell `rhino` adds `dotnet-crash`, `cpp-llvm`, and `cpp` on macOS
 - `nx upgrade rasm` updates each manifest in `.config/dotnet/workloads.json` to the newest release in its feature band
-- `dev-setup workloads` installs the selected macOS workload, then `dotnet workload clean` removes older packs
+- `dev-setup workloads` installs the selected macOS workload
 - Hosted Metal projects derive their target platform version from that workload and their minimum runtime version from `xcode.xcconfig`
 
 Nix and NuGet ownership:
@@ -107,7 +107,7 @@ Nix and NuGet ownership:
 - Install `wasm-tools-net11` from Microsoft's daily feed for the .NET 12 preview SDK's `Microsoft.NET.Runtime.MonoTargets.Sdk.net11` import on macOS
 - Metal apps run on CoreCLR
 - Forge's ClangSharp patches bind `flag_enum` as `[Flags]` and escape keyword enum members
-- Each binding set writes `<Set>.inputs` from `ClangSharpPInvokeGenerator --version` and its arguments, so a ClangSharp or LLVM update regenerates it
+- Each binding set writes `<Set>.inputs` from tool versions, its arguments, interface headers, digest entry and library metadata, and a change to any regenerates it
 
 ## [03]-[MANIFESTS]
 
@@ -286,7 +286,8 @@ Inference rules:
 - Configurations come from each project's `Configurations` property, lowercased (`-c debug`, `-c interface`, `-c xcode-asan`)
 - Task hashes hold every MSBuild file a project imports but `Directory.Packages.props`, its items, lock files, `dotnet --version`, and `DOTNET_ROOT`
 - Library builds and every `check` hash reference assemblies of referenced projects, so an edit inside a method body leaves them cached
-- Builds that copy references, bind native headers or pack hash the sources of the projects they reference
+- Builds that copy references or native libraries, and packs, hash the sources of the projects below them
+- Bindings hash the headers they read, so an edit in a native source leaves library builds cached
 - Analyzer, generator and plug-in references hash their whole output, and `buildTransitive/` files hash in each consumer
 - Environment variables evaluation reads across the reference closure join task hashes
 - Nx runs one uncached restore for each selected solution configuration. A project outside every solution's graph restores with `--no-dependencies`
@@ -295,7 +296,8 @@ Inference rules:
 - Build outputs hold output and publish folders, reference assemblies, application hosts, copied intermediate items and `NxOutput` files
 - Other intermediates, compiler caches, logs and NuGet's assets file stay in the checkout that wrote them
 - `build` runs one project directly, and compatible projects in one MSBuild run ordered by their dependencies
-- Binary logs decide each project of a shared run, and projects a failure left unreached run again without the dependents of the failed one
+- Projects hashing a reference assembly the run writes stay with Nx, which looks them up against the new one before building them
+- Binary logs decide each project of a shared run, and Nx runs projects a failure left unreached again and skips dependents of the failed one
 - Failed runs keep `logs/<project>/<target>.<attempt>.binlog`. `NX_DOTNET_BINLOG=true` keeps every run with analyzer times
 - Builds reaching projects of other configurations pass `CurrentSolutionConfigurationContents` through the environment
 - `check -c <configuration>` formats in that configuration through the `Configuration` environment variable

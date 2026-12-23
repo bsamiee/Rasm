@@ -151,25 +151,25 @@ const plugin = Plugin({
                                         onNonEmpty: (files) => [{ dependentTasksOutputFiles: files.length === 1 ? files[0] : `{${files.map((file) => file.replaceAll(',', '[,]')).join(',')}}`, transitive: true }],
                                     });
                                 const nativeInputs = produced(closure.flatMap(Struct.get('nativeAssets')).map(escapeGlob));
-                                const direct = usesOf.get(node) ?? [];
+                                const linkings = usesOf.get(node) ?? [];
                                 const compiles = compiled.reach([node], 'outgoing', true);
-                                const modes = (held: readonly (typeof node)[]) => held.flatMap(({ evaluated, declared }) => [evaluated, ...declared]);
+                                const every = (held: readonly (typeof node)[]) => held.flatMap(({ evaluated, declared }) => [evaluated, ...declared]);
                                 const compileInputs = [
-                                    ...(node.implicit.length > 0 || node.checks.length > 0 ? ['^default'] : []),
+                                    ...(node.implicit.some(Struct.get('linked')) ? ['^default'] : []),
                                     ...produced([
-                                        ...modes(compiles).flatMap(Struct.get('assemblies')).map(escapeGlob),
-                                        ...modes(direct.filter(({ linked }) => !linked).map(Struct.get('target')))
+                                        ...every(compiles).flatMap(Struct.get('assemblies')).map(escapeGlob),
+                                        ...every(linkings.filter(({ linked }) => !linked).map(Struct.get('target')))
                                             .flatMap(({ outputs, published }) => [...outputs, ...published])
                                             .map((at) => `${escapeGlob(at)}{,/**}`),
                                     ]),
                                 ];
                                 const compileFiles = [...node.inputs, ...compiles.flatMap(Struct.get('supplied'))];
-                                const assembles = node.implicit.length > 0 || direct.some(({ linked, copied }) => linked && copied);
+                                const assembles = node.implicit.some(Struct.get('copied')) || linkings.some(({ linked, copied }) => linked && copied);
                                 const build = node.publishable ? (['-t:Publish', '-p:_IsPublishing=true'] as const) : (['-t:Build'] as const);
                                 const hosted = node.testHost !== null;
                                 const runtimeHost = node.testHost ?? node.benchHost;
                                 const containers = node.packages.some(({ id }) => id === 'Testcontainers') ? { channels: ['containers'] as const } : {};
-                                const compilerDependencies = Record.keys(Record.filter(Array.groupBy(node.references, Struct.get('root')), (uses) => uses.every((reference) => !reference.linked && reference.namedOutput)));
+                                const compilerDependencies = Record.keys(Record.filter(Array.groupBy(node.references, Struct.get('root')), (held) => held.every((reference) => !reference.linked && reference.namedOutput)));
                                 const baseInputs: NonNullable<TargetConfiguration['inputs']> = [
                                     ...[...(node.root === '.' ? [] : node.bases), ...(node.test ? [node.testResults] : [])]
                                         .values()
@@ -187,12 +187,12 @@ const plugin = Plugin({
                                 ];
                                 const readInputs = (files: readonly string[], ...rows: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [...rows, ...baseInputs, ...Array.dedupe(files).map((input) => NxWorkspace.fileset(input))];
                                 const configure = (settings: (mode: (typeof node)['evaluated']) => object) => ({ options: settings(node.evaluated), configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), settings(mode)] as const) });
-                                const compile = (inputs: NonNullable<TargetConfiguration['inputs']>, command: (mode: (typeof node)['evaluated']) => object): TargetConfiguration => ({
+                                const compile = (hashed: NonNullable<TargetConfiguration['inputs']>, command: (mode: (typeof node)['evaluated']) => object): TargetConfiguration => ({
                                     executor: context.executor('build'),
                                     weight: buildWeight,
                                     ...configure((mode) => ({ project: node.file, artifacts: node.artifacts, buildProjectReferences: false, ...command(mode) })),
                                     cache: true,
-                                    inputs,
+                                    inputs: hashed,
                                 });
                                 const restorer = Option.map(Option.fromUndefinedOr(owners.get(node.file)), (solution) => context.readProjectName(posix.dirname(solution), posix.parse(solution).name));
                                 const prerequisites = [...buildDependencies, Option.match(restorer, { onNone: () => restoreName, onSome: (owner) => ({ projects: [owner], target: restoreName }) })];
@@ -206,7 +206,7 @@ const plugin = Plugin({
                                 const listings = Array.dedupe([...[...inputs, ...closure.flatMap(Struct.get('testInputs'))].filter((at) => !known.has(at)), ...releases.flatMap(({ shipped, unshipped }) => [shipped, unshipped])].map(escapeGlob));
                                 const locked = new Map(node.packages.map((reference) => [reference.id.toLowerCase(), formatExternalName(reference)] as const));
                                 const releaseNotes = Array.fromNullishOr(node.releases).flatMap(({ shipped, unshipped }) => [shipped, unshipped]);
-                                const formatInputs = readInputs(compileFiles, 'default', ...compileInputs);
+                                const formatInputs = readInputs(compileFiles, 'default', ...(node.checks.length > 0 ? ['^default'] : []), ...compileInputs);
                                 const assembleInputs = (...owned: readonly string[]) => readInputs([...inputs, ...releaseNotes], ...owned, '^default', context.platformInput, ...nativeInputs);
                                 return {
                                     projects: {
@@ -355,7 +355,7 @@ const plugin = Plugin({
                                     }),
                                     edges: [
                                         ...node.references.map((reference): RawProjectGraphDependency => ({ source: node.root, target: reference.root, ...(reference.declared === node.file && reference.linked ? { type: DependencyType.static, sourceFile: node.file } : { type: DependencyType.implicit }) })),
-                                        ...node.implicit.map((name): RawProjectGraphDependency => ({ source: node.root, target: names[name] ?? configByName.get(name) ?? name, type: DependencyType.implicit })),
+                                        ...node.implicit.map(({ name }): RawProjectGraphDependency => ({ source: node.root, target: names[name] ?? configByName.get(name) ?? name, type: DependencyType.implicit })),
                                         ...node.packages.filter(({ direct }) => direct).map((reference): RawProjectGraphDependency => ({ source: node.root, target: formatExternalName(reference), type: DependencyType.implicit })),
                                         ...node.packages.flatMap((reference) => Array.flatMapNullishOr(reference.dependencies, (id) => locked.get(id.toLowerCase())).map((target): RawProjectGraphDependency => ({ source: formatExternalName(reference), target, type: DependencyType.static }))),
                                     ],
