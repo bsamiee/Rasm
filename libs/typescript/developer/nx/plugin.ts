@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire, isBuiltin } from 'node:module';
 import { availableParallelism } from 'node:os';
-import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -66,6 +66,7 @@ const activeGraph = new AsyncLocalStorage<ReturnType<typeof createGraphMemory>>(
 const CLEAN_TARGET_FIELDS = ['configurations', 'dependsOn', 'parallelism', 'metadata'] as const;
 const DECLARATION_FILE = /\.d\.[cm]?ts$/v;
 const graphs = new WeakMap<CreateNodesContext['nxJsonConfiguration'], Map<string, ReturnType<typeof createGraphMemory>>>();
+const NX_RUN = 'nx:run-commands';
 const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as const;
 const PROJECT_MANIFESTS = ['project.json', 'package.json'] as const;
 const RELEASE_PUBLISH = 'nx-release-publish';
@@ -105,6 +106,8 @@ const ProjectName = Schema.Struct({ name: Schema.NonEmptyString });
 const PackageName = Schema.Union([Schema.Struct({ nx: ProjectName }), ProjectName]);
 const DeclaredTargets = Schema.Struct({ targets: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
 const PackageTargets = Schema.Struct({ nx: DeclaredTargets.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ targets: {} }))) });
+const Words = Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^(?!.*\{args)/sv)));
+const Surroundings = Schema.Struct({ cwd: Schema.optionalKey(Schema.String), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) });
 const DigestEntry = Schema.Struct({ files: Schema.Array(Schema.String), hashes: Schema.String.pipe(Schema.NullOr, Schema.Array), manifest: Schema.optionalKey(Schema.String), manifestHash: Schema.String, code: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -114,17 +117,10 @@ const DigestEntry = Schema.Struct({ files: Schema.Array(Schema.String), hashes: 
 const decodeTargetOverrides = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.NonEmptyString));
 const decodeDigestCache = Schema.decodeUnknownOption(DigestEntry);
 const decodeStatedOutputs = Schema.decodeUnknownOption(Schema.Struct({ outputs: Schema.Array(Schema.Unknown) }));
+const decodeSingleCommand = Schema.decodeUnknownOption(Schema.Struct({ ...Surroundings.fields, commands: Schema.Tuple([Schema.Union([Schema.Struct({ ...Surroundings.fields, command: Words }), Words])]), keepGoing: Schema.optionalKey(Schema.Boolean) }), { onExcessProperty: 'error' });
 const decodePolicy = Schema.decodeUnknownOption(Schema.Struct({ module: Schema.NonEmptyString }));
 const decodePlatforms = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown));
 const isPlatform = Schema.is(NxWorkspace.Platform);
-const decodeTsconfig = Schema.decodeUnknownOption(
-    Schema.Struct({
-        files: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey),
-        include: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-        compilerOptions: Schema.optionalKey(Schema.Struct({ noEmit: Schema.Boolean.pipe(Schema.optionalKey) })),
-        references: Schema.Struct({ path: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
-    }),
-);
 
 // --- [GRAPH_MEMORY]
 
@@ -134,6 +130,7 @@ const createGraphMemory = () => ({
     realpaths: new Map<string, string>(),
     listings: new Map<string, Promise<readonly string[]>>(),
     installed: new Map<string, string>(),
+    exec: new Map<string, string>(),
     bins: new Map<string, string | null>(),
     workspaceMatcher: new Map<string, (file: string) => boolean>(),
     owners: new Map<string, string>(),
@@ -190,7 +187,11 @@ const quoteCommand = (cmd: unknown): unknown => {
     return Predicate.hasProperty(w, 'command') ? Struct.evolve(w, { command: quoteCommand }) : w;
 };
 const quoteCommands = Struct.evolve({ command: quoteCommand, commands: Array.map(quoteCommand) });
-
+const singleCommand = (options: unknown) =>
+    Option.map(decodeSingleCommand(options), ({ commands: [entry], keepGoing: _, ...shared }) => {
+        const { env, ...stated } = 'command' in entry ? entry : { command: entry };
+        return { ...shared, ...stated, ...((shared.env ?? env) !== undefined && { env: { ...shared.env, ...env } }) };
+    });
 const joinInputs = (inputs: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => {
     const [external, kept] = Array.partition(inputs, (e) => (Predicate.hasProperty(e, 'externalDependencies') && Array.isArray(e.externalDependencies) ? Result.succeed(e.externalDependencies) : Result.fail(e)));
     return [...Array.dedupe(kept), ...(external.length > 0 ? [{ externalDependencies: Array.dedupe(external.flat()) }] : [])];
@@ -229,39 +230,6 @@ const spreadTarget = (target: TargetConfiguration, allArrays = false): TargetCon
 // --- [INPUTS]
 
 const hasConfig = (folder: string, tool: string): boolean => ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].some((ext) => existsSync(join(folder, `${tool}.config.${ext}`)));
-const extendsChain = (at: string, jsonCache: RawTsconfigJsonCache): readonly (readonly [file: string, raw: unknown])[] => {
-    const load: (id: '@nx/js/internal') => { readonly walkTsconfigExtendsChain: typeof walkTsconfigExtendsChain } = createRequire(import.meta.url);
-    const chain = new Map<string, unknown>();
-    load('@nx/js/internal').walkTsconfigExtendsChain(
-        at,
-        (file, raw) => {
-            chain.set(file, raw);
-            return 'continue';
-        },
-        { jsonCache },
-    );
-    return [...chain];
-};
-
-const readTsconfigEmit = (workspaceRoot: string, root: string, jsonCache: RawTsconfigJsonCache = new Map()): { readonly emitting: boolean; readonly sources: readonly string[]; readonly installed: readonly string[] } => {
-    const packageDir = resolve(workspaceRoot, NxWorkspace.normalizeRoot(root));
-    const config = join(packageDir, 'tsconfig.json');
-    const chains = new Map<string, readonly (readonly [string, unknown])[]>();
-    const visited = existsSync(config)
-        ? Reach.from([config], (abs) =>
-              (Option.getOrUndefined(decodeTsconfig(chains.getOrInsertComputed(abs, () => extendsChain(abs, jsonCache))[0]?.[1]))?.references ?? [])
-                  .map(({ path }) => resolve(dirname(abs), extname(path) === '.json' ? path : join(path, 'tsconfig.json')))
-                  .filter((ref) => NxWorkspace.isContained(relative(packageDir, ref))),
-          )
-        : [];
-    const emitting = visited.some((abs) => {
-        const decoded = (chains.get(abs) ?? []).map(([, raw]) => Option.getOrElse(decodeTsconfig(raw), () => ({ files: undefined, include: undefined, compilerOptions: undefined })));
-        return (decoded[0]?.files?.length !== 0 || decoded[0].include !== undefined) && !Option.contains(Array.findFirst(decoded, ({ compilerOptions }) => compilerOptions?.noEmit !== undefined).pipe(Option.flatMapNullishOr(({ compilerOptions }) => compilerOptions?.noEmit)), true);
-    });
-    const [sources, installed] = Array.partition(existsSync(config) ? Array.dedupe([...visited, ...visited.flatMap((at) => (chains.get(at) ?? []).map(([f]) => f))]) : [config], (f) => Result.liftPredicate(NxWorkspace.relativize(workspaceRoot, f), NxWorkspace.isWorkspacePath, () => f));
-    return { emitting, sources: sources.map(escapeGlob), installed };
-};
-
 const configInputs = (spec: { readonly workspaceRoot: string; readonly root: string; readonly input: string; readonly loaded: readonly string[]; readonly packages: readonly string[]; readonly folders?: readonly string[]; readonly codegen?: string; readonly jsonCache?: RawTsconfigJsonCache }) => {
     const { workspaceRoot, root, input, loaded, packages, folders = [root], codegen, jsonCache = new Map() } = spec;
     const probes = folders.filter(NxWorkspace.isWorkspacePath).map((f) =>
@@ -270,9 +238,23 @@ const configInputs = (spec: { readonly workspaceRoot: string; readonly root: str
             (at) => !existsSync(join(workspaceRoot, at)),
         ),
     );
-    const extended = Array.dedupe(probes.flatMap(([, present]) => Array.take(present, 1))).flatMap((ts) => extendsChain(join(workspaceRoot, ts), jsonCache).map(([at]) => NxWorkspace.relativize(workspaceRoot, at)));
+    const load: (id: '@nx/js/internal') => { readonly walkTsconfigExtendsChain: typeof walkTsconfigExtendsChain } = createRequire(import.meta.url);
+    const chain = new Set<string>();
+    probes
+        .flatMap(([, present]) => Array.take(present, 1))
+        .forEach((at) => {
+            load('@nx/js/internal').walkTsconfigExtendsChain(
+                join(workspaceRoot, at),
+                (file) => {
+                    chain.add(NxWorkspace.relativize(workspaceRoot, file));
+                    return 'continue';
+                },
+                { jsonCache },
+            );
+        });
+    const extended = [...chain];
     const outside = (at: string) => NxWorkspace.isWorkspacePath(at) && posix.dirname(at) !== root;
-    const tsJson = Array.difference(Array.dedupe(extended), Array.fromNullishOr(['tsconfig.base.json', 'tsconfig.json'].find((f) => existsSync(join(workspaceRoot, f)))))
+    const tsJson = Array.difference(extended, Array.fromNullishOr(['tsconfig.base.json', 'tsconfig.json'].find((f) => existsSync(join(workspaceRoot, f)))))
         .filter(outside)
         .map((at) => ({ json: NxWorkspace.fileset(at), fields: ['compilerOptions'], excludeFields: ['compilerOptions.plugins'] }));
     const inputs = [`^${input}`, ...loaded.filter(outside).map((at) => NxWorkspace.fileset(at)), ...tsJson, ...(codegen === undefined ? [] : [{ dependentTasksOutputFiles: '**/!(*.tsbuildinfo)', transitive: true }]), { externalDependencies: [...packages] }];
@@ -385,7 +367,6 @@ const toEffect = <A>(v: MaybeAsync<A>): Effect.Effect<A, Error> => (Effect.isEff
 const makePluginContext = ({ context, files, pluginName, raw, isProject }: { readonly context: CreateNodesContext; readonly files: readonly string[]; readonly pluginName: string; readonly raw: unknown; readonly isProject: (root: string) => boolean }) => {
     const { workspaceRoot } = context;
     const declaredNames = new Map<string, Option.Option<string>>();
-    const readExec = Function.memoize(({ workspaceRoot: r }: CreateNodesContext) => getPackageManagerCommand(detectPackageManager(r), r).exec);
     const readJson = <A>(file: string, schema: Schema.Decoder<A, never>): Option.Option<A> => Option.liftThrowable(readJsonFile)(isAbsolute(file) ? file : join(workspaceRoot, file)).pipe(Option.flatMap(Schema.decodeUnknownOption(schema)));
     const readProjectName = (root: string, fallback?: string): string =>
         Option.getOrElse(
@@ -435,7 +416,7 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
         readJson,
         readProjectName,
         resolveOutput,
-        exec: () => readExec(context),
+        exec: () => memory().exec.getOrInsertComputed(workspaceRoot, (root) => getPackageManagerCommand(detectPackageManager(root), root).exec),
         executor: (n: string) => `${pluginName}:${n}`,
         nxExecutor: (n: string) => `${NxWorkspace.library.name}:${n}`,
         targetName: (v: string, part?: string) => resolveTargetName(raw, v, part),
@@ -690,8 +671,12 @@ const Plugin = Object.assign(
                     const suppressed = new Set(rows.filter(Struct.get('suppressed')).map(Struct.get('name')));
                     const resolvedRelease = release !== undefined && versionActions !== undefined && release.version?.versionActions === undefined ? { ...release, version: { versionActions, ...release.version } } : release;
                     const hasRelease = resolvedRelease !== undefined && Struct.keys(resolvedRelease).length > 0;
-                    const finalizedRows = Record.toEntries(combined).map(([name, row]) => {
-                        const quoted = row.executor === 'nx:run-commands' ? Struct.evolve(row, { options: quoteCommands, configurations: (held = {}) => Record.map(held, quoteCommands) }) : row;
+                    const finalizedRows = Record.toEntries(combined).map(([name, target]) => {
+                        const row = Option.liftPredicate(target, (held) => held.executor === RUN && held.metadata?.['launch'] === undefined).pipe(
+                            Option.flatMap(({ options, configurations = {} }) => Option.all({ options: singleCommand(options), configurations: Option.all(Record.map(configurations, (held: object) => (Record.isEmptyRecord({ ...held }) ? Option.some(held) : singleCommand(held)))) })),
+                            Option.match({ onNone: () => target, onSome: ({ options, configurations }) => ({ ...target, executor: NX_RUN, options, ...(target.configurations !== undefined && { configurations }) }) }),
+                        );
+                        const quoted = row.executor === NX_RUN ? Struct.evolve(row, { options: quoteCommands, configurations: (held = {}) => Record.map(held, quoteCommands) }) : row;
                         const states = [quoted.options, ...Record.values<string, unknown>(quoted.configurations ?? {})];
                         const targetClosures = Array.dedupe([...states.flatMap((options) => executors({ executor: quoted.executor, options })), ...Option.toArray(decodePolicy(quoted.metadata?.['launch'])).map(Struct.get('module'))]).map((specifier) =>
                             closures.getOrInsertComputed(specifier, () => implementation({ workspaceRoot, specifier, isProject })),
@@ -793,7 +778,6 @@ const Plugin = Object.assign(
         imports,
         executors,
         implementation,
-        readTsconfigEmit,
         configInputs,
         joinInputs,
         hasConfig,

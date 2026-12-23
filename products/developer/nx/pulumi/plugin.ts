@@ -33,7 +33,7 @@ const plugin = Plugin({
     options: Schema.Struct({}),
     nodes: (_missed, context) => {
         const { workspaceRoot, isProject, input, targetName, readProjectName, glob, unregistered } = context;
-        const jsonCache: NonNullable<Parameters<typeof Plugin.readTsconfigEmit>[2]> = new Map();
+        const jsonCache: NonNullable<Parameters<typeof Plugin.configInputs>[0]['jsonCache']> = new Map();
         const build = targetName('build');
         const codegen = targetName('codegen');
         const runs = (spec: {
