@@ -1,1 +1,1 @@
-{ "extends": "../../../../../tsconfig.base.json", "compilerOptions": { "lib": ["es5"] }, "include": ["**/*.es5.ts"], "references": [{ "path": "../object-model/tsconfig.extendscript.json" }] }
+{ "extends": "../../../../../tsconfig.base.json", "compilerOptions": { "lib": ["es5"] }, "include": ["**/*.es5.ts"], "references": [{ "path": "../../../developer/vite" }, { "path": "../../../data/search" }, { "path": "../../../system/process" }, { "path": "../object-model/tsconfig.extendscript.json" }] }
