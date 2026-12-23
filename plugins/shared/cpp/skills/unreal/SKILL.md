@@ -171,18 +171,15 @@ finally:
 - `run_command` waits for completion and returns `success`, `command`, `result`, and an `output` list with `type` and `output` fields per entry
 - Use `unreal.SystemLibrary.execute_console_command(None, "<command>")` to run a console command. Read its output in the editor log
 
-Install debugpy with the editor's Python interpreter:
+Unreal Editor adds `~/Documents/UnrealEngine/Python` to its search path on launch. Forge installs debugpy there on the Mac. On an unmanaged Mac, install it with the editor's Python interpreter:
 
 ```bash
-uv pip install --target "<directory>" --python "<engine>/Binaries/ThirdParty/Python3/Mac/bin/python3" debugpy
+uv pip install --target "$HOME/Documents/UnrealEngine/Python" --python "<engine>/Binaries/ThirdParty/Python3/Mac/bin/python3" debugpy
 ```
 
 Open the listener from the editor:
 
 ```python
-import sys
-
-sys.path.insert(0, "<directory>")
 import debugpy
 import unreal
 
