@@ -455,7 +455,7 @@ extern "C" rhino_status rhino_grip_transform_read(uint32_t document, uint32_t gr
         return installed_grip(document, grip).transform([](const CRhinoGripObject& live) static {
             ON_Xform value{ON_Xform::IdentityTransformation};
             const bool full = live.GetGripPointXform(value);
-            return rhino_grip_transform{.value = std::bit_cast<rhino_xform>(value), .full = full};
+            return rhino_grip_transform{.value = std::bit_cast<rhino_xform>(value), .full = full, .reserved = {}};
         });
     });
 }

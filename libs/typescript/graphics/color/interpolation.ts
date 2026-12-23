@@ -2,7 +2,7 @@ import type { RangeOptions } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
 import { interpolate } from 'colorjs.io/src/util.js';
 import { fixupHueDecreasing, fixupHueIncreasing, fixupHueLonger, fixupHueShorter, interpolatorSplineBasis, interpolatorSplineBasisClosed, interpolatorSplineMonotone, interpolatorSplineMonotone2, interpolatorSplineMonotoneClosed, interpolatorSplineNatural, interpolatorSplineNaturalClosed } from 'culori/fn';
-import { Array, Function, Number, Schema, Struct } from 'effect';
+import { Array, Function, Number, Predicate, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 import { Curve } from '#/curve';
 import { Pigment } from '#/spectral/pigment';
@@ -12,7 +12,20 @@ import { Spectrum } from '#/spectral/spectrum';
 
 const ARCS = { shorter: fixupHueShorter, longer: fixupHueLonger, increasing: fixupHueIncreasing, decreasing: fixupHueDecreasing, raw: Function.identity<number[]> } satisfies Record<NonNullable<RangeOptions['hue']>, (hues: number[]) => number[]>;
 
-const SPLINES = { basis: interpolatorSplineBasis, basisClosed: interpolatorSplineBasisClosed, natural: interpolatorSplineNatural, naturalClosed: interpolatorSplineNaturalClosed, monotone: interpolatorSplineMonotone, monotone2: interpolatorSplineMonotone2, monotoneClosed: interpolatorSplineMonotoneClosed };
+const natural =
+    (solved: typeof interpolatorSplineNatural, basis: typeof interpolatorSplineBasis) =>
+    (values: number[]): ReturnType<typeof basis> =>
+        Predicate.isTupleOf(values, 3) ? basis([values[0], (6 * values[1] - values[0] - values[2]) / 4, values[2]]) : solved(values);
+
+const SPLINES = {
+    basis: interpolatorSplineBasis,
+    basisClosed: interpolatorSplineBasisClosed,
+    natural: natural(interpolatorSplineNatural, interpolatorSplineBasis),
+    naturalClosed: natural(interpolatorSplineNaturalClosed, interpolatorSplineBasisClosed),
+    monotone: interpolatorSplineMonotone,
+    monotone2: interpolatorSplineMonotone2,
+    monotoneClosed: interpolatorSplineMonotoneClosed,
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

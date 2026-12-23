@@ -1,5 +1,5 @@
 import { homedir, userInfo } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import process, { platform } from 'node:process';
 import { parseArgs } from 'node:util';
 import { type ExecutorContext, hashArray, type ProjectGraphProjectNode } from '@nx/devkit';
@@ -67,7 +67,6 @@ const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.
         TMP: tmp,
         TEMP: tmp,
         BROWSER: 'true',
-        ...(channels.includes('containers') && { DOCKER_CONFIG: resolve(process.env['DOCKER_CONFIG'] ?? join(homedir(), '.docker')) }),
         ...(owner !== undefined && { HOST_USER_HOME: owner, HOST_APPLICATION_SUPPORT: join(owner, 'Library', 'Application Support') }),
     };
     const ambient = Record.filter(process.env, (_, name) => allowed(name));

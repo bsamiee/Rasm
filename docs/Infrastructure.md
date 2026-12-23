@@ -18,7 +18,9 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 - Workflow runs of that branch detached at their own commit select production too
 - Nx passes the hosted configs and tracks their imports and package manifests
 - One `App.Binding.Webhook` supplies the production URL and binding name. The Worker reads the signing value from the infrastructure stack
-- On a workflow runner, each stack operation appends its checkout, platform pin, result, change summary, link and public outputs to `$RUNNER_TEMP/stacks/<stack>.ndjson` for the run summary. Pulumi Cloud keeps the history of every update
+- `main` in `infra/package.json` names the module exporting `program`, which returns the name, variables and resources of a run's stack
+- `--operation=destroy` removes a stack in place of applying it, `--exclude=<urn>` leaves a resource alone, and `--dryRun` previews either
+- On a workflow runner, each stack operation appends its result, change summary, link and public outputs to `$RUNNER_TEMP/stacks/<stack>.ndjson` for the run summary. Pulumi Cloud keeps the history of every update
 - Cloud operations refresh provider state first, once per stack in a workflow job
 
 ## [02]-[LOCAL_CONTAINERS]
@@ -26,12 +28,13 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 `nx install @rasm/infra` uses Doppler config `dev`. Machines sharing one Docker engine share the Pulumi Cloud stack `local.<engine host>.<local domain>` and its per-app stacks. Supply Pulumi Cloud access in that config or the invoking session. An engine outside Forge's inventory takes a digest of its Docker engine ID in place of the host and keeps its state in `$XDG_STATE_HOME/pulumi`. Local buckets, lifecycle rules, credentials and bindings use the engine and workspace name, and preview retention still applies.
 
 - `nx install` uses the engine of the host Forge's `dockerHost` names, over SSH, or the machine's own. `DOCKER_HOST` overrides both
-- App images build in one BuildKit container on that engine, whatever builders the caller's machine lists
+- App images build on that engine's own BuildKit, whatever builders the caller's machine lists, and pull base images as the Docker Hub account of `dev`
 - T3 Code tunnels previews from the engine host's loopback
-- Containers use the engine's default log driver, and apps take CPU and memory limits from `limits` in their hosting config alone
-- Packages declaring a Docker client hold `containers` in `metadata.channels`, which opens the channel to each suite and benchmark they run
+- Containers use the engine's default log driver
+- Apps state CPU and memory as `limits` and shutdown time as `gracefulShutdownTimeout` in their hosting config
+- Packages declaring a Docker client and .NET projects resolving `Testcontainers` hold `containers` in `metadata.channels`, which opens the channel to each suite and benchmark they run
 - Suites with the channel run on their engine's machine, where its socket, mapped ports and bind paths resolve
-- Suites pull images with the machine's registry configuration, in `DOCKER_CONFIG` or `~/.docker`
+- Suites pull images with the registry configuration in the folder `DOCKER_CONFIG` names, and without credentials where the host exports none
 - Pulumi places the development CA certificate in 1Password. Forge installs it in the Mac system keychain. Doppler `dev` carries the wildcard leaf and key. Docker uploads both files and the TLS configuration to Traefik
 - Authelia supplies `Remote-User` and `Remote-Email`. Gotenberg answers at `https://gotenberg.rasm.localhost`. Run `nx install <project>` to add an app to the same network
 - `nx codegen @rasm/infra` generates the Doppler and 1Password providers. `nx upgrade @rasm/infra` updates provider and image pins

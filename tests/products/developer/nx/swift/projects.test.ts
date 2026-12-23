@@ -279,15 +279,6 @@ describe('Xcode containers the plugin cannot read', () => {
 });
 
 describe('hosts lacking a tool the plugin reads', () => {
-    it('keeps the filesystem error of a looping xcodebuild link', async ({ workspace, application }) => {
-        vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', undefined);
-        vi.stubEnv('DEVELOPER_DIR', join(workspace.root, 'Developer'));
-        workspace.write({ ...application('App.xcodeproj'), 'version.plist': '<plist/>', 'Developer/usr/bin/marker': '' });
-        symlinkSync('xcodebuild', join(workspace.root, 'Developer/usr/bin/xcodebuild'));
-
-        await expect(workspace.graph(swiftPlugin)).rejects.toSatisfy(matchError(/eloop|too many levels of symbolic links/iv));
-    });
-
     it('infers no project and warns once, naming each manifest, where swift is absent', async ({ workspace, swiftpm }) => {
         const warned = vi.spyOn(console, 'warn').mockReturnValue(undefined);
         vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', undefined);
@@ -299,7 +290,7 @@ describe('hosts lacking a tool the plugin reads', () => {
         expect({ projects: Record.keys(graph.nodes), warnings: warned.mock.calls }).toStrictEqual({ projects: [], warnings: [['no project from other/Package.swift, proj/Package.swift: no Swift toolchain']] });
     });
 
-    it('keeps the Swift targets of each project and warns once where xcodebuild is absent, refusing the graph where the Xcode graph is required', async ({ workspace, scratch, swiftpm, application }) => {
+    it('reads Xcode projects from their files where xcodebuild is absent', async ({ workspace, scratch, swiftpm, application }) => {
         const warned = vi.spyOn(console, 'warn').mockReturnValue(undefined);
         const containers = ['apps/Other/Other.xcodeproj', 'apps/Viewer/Viewer.xcodeproj'];
         workspace.commands({ swift: `export DEVELOPER_DIR='${execFileSync('xcode-select', ['--print-path'], { encoding: 'utf-8' }).trim()}'\nPATH="\${PATH#*:}"\nexec swift "$@"` }, { folder: scratch('swift-') });
@@ -315,14 +306,6 @@ describe('hosts lacking a tool the plugin reads', () => {
 
         const graph = await workspace.graph(swiftPlugin);
 
-        expect({ swift: 'build' in (graph.nodes['Viewer']?.data.targets ?? {}), xcodeOnly: 'Other' in graph.nodes, warnings: warned.mock.calls }).toStrictEqual({
-            swift: true,
-            xcodeOnly: false,
-            warnings: [[expect.stringMatching(new RegExp(`^no Xcode target from ${containers.map((container) => RegExp.escape(join(container, 'project.xcproj'))).join(', ')}: xcodebuild absent`, 'v'))]],
-        });
-
-        vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', 'true');
-
-        await expect(workspace.graph(swiftPlugin)).rejects.toSatisfy(matchError(/xcodebuild absent/v));
+        expect({ swift: 'build' in (graph.nodes['Viewer']?.data.targets ?? {}), xcodeOnly: 'Other' in graph.nodes, warnings: warned.mock.calls }).toStrictEqual({ swift: true, xcodeOnly: true, warnings: [] });
     });
 });

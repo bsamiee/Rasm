@@ -130,13 +130,14 @@ typedef struct rhino_shape_answer {
     int32_t result;
     int32_t degree;
     int32_t point_count;
-    bool deformable;
-    uint8_t reserved[3];
 
     union {
         rhino_arc_mode arc;
         rhino_circle_mode circle;
     } mode;
+
+    bool deformable;
+    uint8_t reserved[7];
 } rhino_shape_answer;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

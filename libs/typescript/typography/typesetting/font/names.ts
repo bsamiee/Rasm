@@ -1,6 +1,6 @@
 import { Array, BigDecimal, Data, Effect, Iterable, Option, Order, Predicate, pipe, Record, Schema, SchemaGetter, String, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
-import type { Face } from 'harfbuzzjs';
+import type { Face } from 'harfbuzzjs/face';
 import { Locale } from 'icu';
 import { MacEncodings } from '#/font/mac-encodings';
 import type { Tables } from '#/font/tables';

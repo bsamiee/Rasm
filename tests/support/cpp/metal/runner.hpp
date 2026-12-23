@@ -99,7 +99,8 @@ auto settle(Submit& submit) -> std::expected<double, std::string> {
 
 auto record_gpu_context() -> void;
 
-auto open_context(const std::filesystem::path& metallib, std::function<std::chrono::steady_clock::time_point()> now_fn) -> std::expected<std::shared_ptr<Bench_context>, std::string>;
+auto open_context(std::function<std::chrono::steady_clock::time_point()> now_fn, const std::filesystem::path& metallib = test::metal::companion_library())
+    -> std::expected<std::shared_ptr<Bench_context>, std::string>;
 
 auto extent_of(const benchmark::State& state) -> Extent;
 

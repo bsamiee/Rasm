@@ -41,5 +41,5 @@ add_executable(
 )
 target_sources(rasm-imaging-shader-tests PRIVATE FILE_SET HEADERS FILES finish/surface.hpp)
 target_link_libraries(rasm-imaging-shader-tests PRIVATE rasm-test-metal rasm-imaging-shaders rasm-shading magic_enum::magic_enum)
-target_metallib(rasm-imaging-shader-tests DEFINITION TEST_METALLIB INCLUDE_TARGETS rasm-imaging-shaders)
+target_metallib(rasm-imaging-shader-tests INCLUDE_TARGETS rasm-imaging-shaders)
 catch2_suite(rasm-imaging-shader-tests GPU TIMEOUT 60)

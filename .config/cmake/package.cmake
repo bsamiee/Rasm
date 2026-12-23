@@ -43,8 +43,6 @@ if(CMAKE_SCRIPT_MODE_FILE)
     return()
 endif()
 
-include("${CMAKE_CURRENT_LIST_DIR}/digest.cmake")
-
 # --- [LANGUAGE_MODES] -------------------------------------------------------------------
 
 foreach(language IN ITEMS C OBJC)
@@ -135,6 +133,7 @@ function(set_member_options)
     # --- [TARGETS]
 
     get_directory_property(targets BUILDSYSTEM_TARGETS)
+    set(objects "")
     set(packaged "")
     foreach(target IN LISTS targets)
         get_property(stated TARGET ${target} PROPERTY COMPILE_OPTIONS)
@@ -143,9 +142,8 @@ function(set_member_options)
         set_property(TARGET ${target} PROPERTY LINK_OPTIONS ${link} ${stated})
         get_property(type TARGET ${target} PROPERTY TYPE)
         get_property(exported TARGET ${target} PROPERTY INTERFACE_HEADER_SETS)
-        if(clang_module IN_LIST exported)
-            get_property(metadata TARGET ${target} PROPERTY HEADER_SET_clang_module)
-            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${metadata})
+        if(type STREQUAL OBJECT_LIBRARY)
+            list(APPEND objects ${target})
         endif()
         if(PROJECT_VERSION AND HEADERS IN_LIST exported AND type MATCHES "^(INTERFACE|STATIC|SHARED)_LIBRARY$")
             list(APPEND packaged ${target})
@@ -251,6 +249,40 @@ function(set_member_options)
     set(shared_abi FALSE)
     set(version_options ARCH_INDEPENDENT)
     foreach(target IN LISTS packaged)
+        get_property(type TARGET ${target} PROPERTY TYPE)
+        if(type STREQUAL SHARED_LIBRARY)
+            get_property(declared TARGET ${target} PROPERTY HEADER_SET)
+            get_property(bases TARGET ${target} PROPERTY HEADER_DIRS)
+            set(interface "")
+            foreach(header IN LISTS declared)
+                cmake_path(NORMAL_PATH header)
+                list(APPEND interface "${header}")
+            endforeach()
+            list(GET bases 0 base)
+            cmake_path(ABSOLUTE_PATH base BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE)
+            cmake_path(RELATIVE_PATH CMAKE_CURRENT_SOURCE_DIR BASE_DIRECTORY "${base}" OUTPUT_VARIABLE folder)
+            set(generated "${CMAKE_CURRENT_BINARY_DIR}/interface")
+            set(digest_header "${generated}/${folder}/interface_digest.h")
+            set(digest_script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/digest.cmake")
+            set(sidecar "${CMAKE_CURRENT_BINARY_DIR}/${target}.digest")
+            string(REGEX REPLACE "^[^-]+-" "" library "${target}")
+            string(MAKE_C_IDENTIFIER "${library}_INTERFACE_DIGEST" macro)
+            string(TOUPPER "${macro}" macro)
+            add_custom_command(
+                OUTPUT "${digest_header}" "${sidecar}"
+                COMMAND
+                    "${CMAKE_COMMAND}" "-Dinterface_root=${bases}" "-Dinterface_headers=${interface}" "-Dinterface_output=${digest_header};${sidecar}"
+                    "-Dinterface_content=#define ${macro} 0x@digest@ULL;@digest@" -P "${digest_script}"
+                DEPENDS ${interface} "${digest_script}"
+                VERBATIM
+            )
+            target_sources(${target} PUBLIC FILE_SET interface_digest TYPE HEADERS BASE_DIRS "${generated}" FILES "${digest_header}")
+            add_custom_target(${target}_digest DEPENDS "${digest_header}")
+            foreach(object IN LISTS objects)
+                target_include_directories(${object} PRIVATE "${generated}")
+                add_dependencies(${object} ${target}_digest)
+            endforeach()
+        endif()
         get_property(headers TARGET ${target} PROPERTY INTERFACE_HEADER_SETS)
         get_property(sources TARGET ${target} PROPERTY INTERFACE_SOURCE_SETS)
         if(clang_module IN_LIST headers)
@@ -271,7 +303,6 @@ function(set_member_options)
         foreach(set IN LISTS sources)
             list(APPEND files FILE_SET ${set} DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
         endforeach()
-        get_property(type TARGET ${target} PROPERTY TYPE)
         if(NOT type STREQUAL INTERFACE_LIBRARY)
             set(version_options "")
         endif()
@@ -282,31 +313,19 @@ function(set_member_options)
         set(shared_abi TRUE)
         install(TARGETS ${target} EXPORT ${PROJECT_NAME} ${files})
         set_target_properties(${target} PROPERTIES MACHO_COMPATIBILITY_VERSION "${PROJECT_VERSION}" MACHO_CURRENT_VERSION "${PROJECT_VERSION}")
-        get_property(declared TARGET ${target} PROPERTY HEADER_SET)
-        get_property(bases TARGET ${target} PROPERTY HEADER_DIRS)
-        set(headers "")
-        foreach(header IN LISTS declared)
-            cmake_path(NORMAL_PATH header)
-            list(APPEND headers "${header}")
-        endforeach()
-        interface_digest(digest "${bases}" ${headers})
-        interface_digest_macro(macro "${target}")
-        target_compile_definitions(${target} PUBLIC "${macro}=0x${digest}ULL")
-        file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${target}.digest" CONTENT "${digest}")
         add_custom_command(
             TARGET ${target}
             POST_BUILD
-            COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_BINARY_DIR}/${target}.digest" "$<TARGET_FILE:${target}>.digest"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${sidecar}" "$<TARGET_FILE:${target}>.digest"
             VERBATIM
         )
         target_compile_features(${target} PUBLIC c_std_${CMAKE_C_STANDARD})
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${headers})
         if(NOT tidy)
-            set_property(SOURCE ${headers} PROPERTY LANGUAGE C)
+            set_property(SOURCE ${interface} PROPERTY LANGUAGE C)
             set_target_properties(${target} PROPERTIES VERIFY_INTERFACE_HEADER_SETS ON INTERFACE_HEADER_SETS_TO_VERIFY HEADERS)
         endif()
 
-        set(includes ${headers})
+        set(includes ${interface})
         list(TRANSFORM includes REPLACE "^(.+)$" "SHELL:-include \"\\1\"")
         set(unit "${CMAKE_CURRENT_BINARY_DIR}/${target}-interface.c")
         file(GENERATE OUTPUT "${unit}" CONTENT "")
@@ -329,7 +348,7 @@ function(set_member_options)
         set_property(SOURCE "${unit}" PROPERTY OBJECT_OUTPUTS "${graph}")
         add_custom_command(
             OUTPUT "${exports}"
-            COMMAND "${CMAKE_COMMAND}" "-Dgraph=${graph}" "-Dexports=${exports}" "-Dmacho=${APPLE}" "-Dheaders=${headers}" -P "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
+            COMMAND "${CMAKE_COMMAND}" "-Dgraph=${graph}" "-Dexports=${exports}" "-Dmacho=${APPLE}" "-Dheaders=${interface}" -P "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
             DEPENDS ${api_target} "${graph}" "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
             VERBATIM
         )

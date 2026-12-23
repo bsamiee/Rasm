@@ -1,11 +1,13 @@
 import { Array, Equivalence, Function, Match, Number, Option, Order, Record, Result, Struct } from 'effect';
-import { StyleTag, tagFromString, tagToString } from 'harfbuzzjs/constants';
+import { hb_untag } from 'harfbuzzjs/engine/helpers';
+import { StyleTag } from 'harfbuzzjs/font';
+import { tagFromString } from 'harfbuzzjs/memory';
 import type { Face } from '#/font/face';
 import { CharacterStyle } from '#/style/character';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const registered = Record.map({ weight: StyleTag.WEIGHT, width: StyleTag.WIDTH, italic: StyleTag.ITALIC, slant: StyleTag.SLANT_ANGLE, size: StyleTag.OPTICAL_SIZE }, tagToString);
+const registered = Record.map({ weight: StyleTag.WEIGHT, width: StyleTag.WIDTH, italic: StyleTag.ITALIC, slant: StyleTag.SLANT_ANGLE, size: StyleTag.OPTICAL_SIZE }, hb_untag);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -5,20 +5,19 @@ MACOSX_DEPLOYMENT_TARGET = 27.0
 
 // --- [COMPILATION_CACHE] ---------------------------------------------------------------
 
-CLANG_ENABLE_PREFIX_MAPPING = YES
-CLANG_ENABLE_PROJECT_PREFIX_MAPPING = YES
 CLANG_MODULES_PRUNE_AFTER = 172800
-COMPILATION_CACHE_CAS_PATH = $(DERIVED_DATA_DIR:dir)CAS
+COMPILATION_CACHE_CAS_PATH = $(CCHROOT)/CompilationCache.noindex
 COMPILATION_CACHE_ENABLE_CACHING = YES
-COMPILATION_CACHE_LIMIT_SIZE = 4G
 SWIFT_ENABLE_PREFIX_MAPPING = YES
 SWIFT_ENABLE_PROJECT_PREFIX_MAPPING = YES
+SWIFT_OTHER_PREFIX_MAPPINGS = $(WORKSPACE_DIR:dir:standardizepath:dir:standardizepath)=/^checkout
 
 // --- [COMPILATION] ---------------------------------------------------------------------
 
+CLANG_ANALYZER_OTHER_FLAGS = -analyzer-werror
 CLANG_DISABLE_CXX_MODULES = NO
 COMPILER_INDEX_STORE_ENABLE = NO
-SWIFT_COMPILATION_MODE = wholemodule
+SWIFT_COMPILATION_MODE[config=Release] = wholemodule
 SWIFT_OPTIMIZATION_LEVEL[config=Release] = -Osize
 
 // --- [METAL] ---------------------------------------------------------------------------

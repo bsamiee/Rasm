@@ -27,7 +27,7 @@ type Binding = Data.TaggedEnum<{
     Images: object;
     RateLimit: RateLimitBindingOptions['simple'];
 }>;
-type Declared = { readonly cache?: Partial<App['cache']>; readonly responses?: App['responses']; readonly limits?: App['limits']; readonly schedules?: App['schedules'] };
+type Declared = { readonly cache?: Partial<App['cache']>; readonly responses?: App['responses']; readonly limits?: App['limits']; readonly schedules?: App['schedules']; readonly gracefulShutdownTimeout?: App['gracefulShutdownTimeout'] };
 
 const PositiveDuration = Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMinimum: true, exclusiveMaximum: true }));
 const BucketAges = Schema.Record(Schema.String, PositiveDuration);
@@ -41,6 +41,7 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
     readonly responses: ResponsePolicy | false;
     readonly limits: { readonly cpus: number; readonly memory: ByteSize.ByteSize } | undefined;
     readonly schedules: Record.ReadonlyRecord<string, string>;
+    readonly gracefulShutdownTimeout: Duration.Duration;
 }> {
     static readonly Binding = Data.taggedEnum<Binding>();
     static readonly clustered = Predicate.or(App.Binding.$is('Queue'), Predicate.or(App.Binding.$is('Workflow'), App.Binding.$is('DurableObject')));
@@ -67,13 +68,13 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
     static readonly #decodeAccess = Schema.decodeResult(Schema.UndefinedOr(Access), { errors: 'all' });
     static readonly #reservedVariables: ReadonlySet<string> = new Set([App.environmentVariable, App.workerAssets.variable]);
 
-    private constructor(props: Pick<App<E, A>, 'name' | 'env' | 'access' | 'cache' | 'responses' | 'limits' | 'schedules'>) {
+    private constructor(props: Pick<App<E, A>, 'name' | 'env' | 'access' | 'cache' | 'responses' | 'limits' | 'schedules' | 'gracefulShutdownTimeout'>) {
         super(props);
     }
 
     static make<const B extends Record.ReadonlyRecord<string, Binding>>(props: Pick<App<B>, 'name' | 'env'> & Declared): App<B, undefined>;
     static make<const B extends Record.ReadonlyRecord<string, Binding>, const C extends typeof Access.Type>(props: Pick<App<B, C>, 'name' | 'env' | 'access'> & Declared): App<B, C>;
-    static make<const B extends Record.ReadonlyRecord<string, Binding>>({ name, env, access, cache, responses = ResponsePolicy.make({}), limits, schedules = {} }: Pick<App<B>, 'name' | 'env'> & Declared & { readonly access?: typeof Access.Type }): App<B> {
+    static make<const B extends Record.ReadonlyRecord<string, Binding>>({ name, env, access, cache, responses = ResponsePolicy.make({}), limits, schedules = {}, gracefulShutdownTimeout = Duration.seconds(20) }: Pick<App<B>, 'name' | 'env'> & Declared & { readonly access?: typeof Access.Type }): App<B> {
         const app = new App({
             name,
             env,
@@ -81,6 +82,7 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
             responses,
             limits,
             schedules,
+            gracefulShutdownTimeout,
             cache: { document: { private: true, 'no-cache': true }, hashedAsset: { public: true, 'max-age': Duration.days(365), immutable: true }, publicAsset: { public: true, 'max-age': Duration.zero, 'must-revalidate': true }, api: CacheControl.noStore, ...cache },
         });
         const fits = (...variables: readonly string[]) => Struct.keys(App.environments).every((environment) => app.resourceName(environment, ...variables).length <= 63);

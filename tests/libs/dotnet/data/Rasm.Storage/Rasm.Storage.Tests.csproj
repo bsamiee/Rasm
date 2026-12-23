@@ -15,7 +15,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Packages">
-        <PackageReference Include="AWSSDK.Core" />
         <PackageReference Include="AWSSDK.S3" />
         <PackageReference Include="CsCheck" />
         <PackageReference Include="LanguageExt.Core" />
@@ -25,11 +24,7 @@
         <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
         <PackageReference Include="Nerdbank.MessagePack" />
         <PackageReference Include="NodaTime" />
-        <PackageReference Include="Npgsql" />
         <PackageReference Include="System.IO.Hashing" />
-        <PackageReference Include="Testcontainers" />
-        <PackageReference Include="Testcontainers.PostgreSql" />
-        <PackageReference Include="Testcontainers.Redis" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
@@ -38,12 +33,7 @@
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.S3/Rasm.S3.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
+        <ProjectReference Include="../../../../support/dotnet/Rasm.Testing.Containers/Rasm.Testing.Containers.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
-    </ItemGroup>
-
-    <ItemGroup Label="Fixtures">
-        <Compile Include="../Rasm.S3/Buckets.cs" Link="Files/Buckets.cs" />
-        <Compile Include="../Rasm.Databases/Postgres/PostgresServer.cs" Link="Postgres/PostgresServer.cs" />
-        <Compile Include="../Rasm.Databases/Valkey/ValkeyServers.cs" Link="Valkey/ValkeyServers.cs" />
     </ItemGroup>
 </Project>

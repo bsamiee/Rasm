@@ -1,7 +1,7 @@
 import { Point } from '@rasm/vector/primitives/point';
 import { Transform } from '@rasm/vector/primitives/transform';
 import { Array, Data, Function, Number, Record, Result, Struct } from 'effect';
-import { StyleTag } from 'harfbuzzjs/constants';
+import { StyleTag } from 'harfbuzzjs/font';
 import type { Face } from '#/font/face';
 import { Outline } from '#/shaping/outline';
 import type { ShapedText } from '#/shaping/shaped-text';

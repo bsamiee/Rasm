@@ -1,32 +1,46 @@
 using System.Net;
 using Amazon.S3;
 using Amazon.S3.Model;
-using Rasm.Storage.Files;
 using Rasm.S3;
-using Rasm.S3.Tests;
+using Rasm.Storage.Files;
 using Rasm.Testing;
+using Rasm.Testing.Containers;
 using Xunit;
 
 namespace Rasm.Storage.Tests.Files;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+[CollectionDefinition]
+public sealed class RustFsFixture : ICollectionFixture<RustFs>;
+
+file static class Buckets {
+    extension(RustFs server) {
+        internal async Task<S3Address> BucketAsync()
+            => S3Address.Borrow(server.Client, await server.CreateBucketAsync(TestContext.Current.CancellationToken)) with {
+                Conditions = Some(S3Conditions.PutAbsent | S3Conditions.PutMatching | S3Conditions.CopySource | S3Conditions.CompleteAbsent
+                    | S3Conditions.CompleteMatching | S3Conditions.ReadMatching | S3Conditions.DeleteMatching),
+            };
+    }
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 [Collection<RustFsFixture>]
 public sealed class ObjectBlobTests(RustFs server) : BlobTests {
-    protected override async ValueTask<StoreAddress> AddressAsync() => await server.BucketAsync(TestContext.Current.CancellationToken);
+    protected override async ValueTask<StoreAddress> AddressAsync() => await server.BucketAsync();
 
     protected override async Task<(StorageReason Replace, StorageReason Delete)> StaleConditionsAsync(StoreAddress address) {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address bucket = Assert.IsType<S3Address>(address);
-        using AmazonS3Client client = server.CreateClient();
         PutObjectRequest sample = new() { BucketName = bucket.Bucket, Key = "control", ContentBody = "before", UseChunkEncoding = false };
-        PutObjectResponse previous = await client.PutObjectAsync(sample, token);
+        PutObjectResponse previous = await server.Client.PutObjectAsync(sample, token);
         sample.ContentBody = "after";
-        _ = await client.PutObjectAsync(sample, token);
+        _ = await server.Client.PutObjectAsync(sample, token);
         sample.IfMatch = previous.ETag;
         sample.ContentBody = "later";
-        Exception? put = await Record.ExceptionAsync(() => client.PutObjectAsync(sample, token));
-        Exception? remove = await Record.ExceptionAsync(() => client.DeleteObjectAsync(new DeleteObjectRequest {
+        Exception? put = await Record.ExceptionAsync(() => server.Client.PutObjectAsync(sample, token));
+        Exception? remove = await Record.ExceptionAsync(() => server.Client.DeleteObjectAsync(new DeleteObjectRequest {
             BucketName = bucket.Bucket, Key = sample.Key, IfMatch = previous.ETag,
         }, token));
         static StorageReason Refusal(Exception? fault)
@@ -42,7 +56,7 @@ public sealed class ObjectBlobTests(RustFs server) : BlobTests {
 [Collection<RustFsFixture>]
 public sealed class ObjectStageTests(RustFs server) : StageTests {
     protected override async ValueTask<(StoreAddress Address, Func<string, byte[], Task> Write)> WorkspaceAsync() {
-        S3Address address = await server.BucketAsync(TestContext.Current.CancellationToken);
+        S3Address address = await server.BucketAsync();
         return (address, (key, bytes) => address.Use(Now, store => store.Run(Blob.Write(new BlobTarget.Named(key), new BlobSource.Bytes(bytes))))
             .RunAsync(TestContext.Current.CancellationToken).AsTask());
     }

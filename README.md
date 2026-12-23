@@ -115,6 +115,8 @@ nix develop
 - `devEnvs.routes` in `flake.nix` sends Blender lock members to shell `blender` and every other path to `default`
 - `nix run .#<shell>-setup` prepares another shell (`blender`), and `dev-setup <step>` inside a shell reruns one setup step
 - `nix build .#rustc-source --no-link --print-out-paths` prints Rust tool sources beside the toolchain's compiler and library sources
+- Name a checkout `git+file://$PWD` in flake references and `builtins.getFlake`, as a bare path copies ignored files into the Nix store
+- `nix flake metadata --inputs-from . nixpkgs --json | jq -r .path` prints an input's store path
 - Use `docs/Workflows.md` for deployment and release runners
 
 ## [04]-[WORKSPACES]
@@ -155,14 +157,14 @@ Nx plugins infer every target from project manifests, projects hold no `project.
 - `build` compiles or bundles outputs, `archive` writes Xcode app archives, and `pack` writes release archives
 - `test` runs portable suites, `test-host` runs suites inside a host application, and `bench` runs benchmarks
 - `explore` runs generated tests uncached and prints a fresh seed. `--seed=<number>` on `test` or `test-host` replays it on runners taking seeds
-- `configure` writes CMake preset trees and compile databases, and `restore` resolves .NET packages once per solution ahead of every build
+- `configure` writes CMake preset trees and compile databases, `restore` resolves .NET packages once per solution, and `resolve` digests Cargo's units
 - `typegen` writes declarations, and `codegen` generates SDKs, bindings, and Icon Composer documents
 - `serve` and `preview` run local servers and DevTools workbenches
 - `upgrade` moves dependency pins and lockfiles forward
 - `clean` removes declared outputs, `-c cache` also tool caches of the project, and on root `rasm` the checkout's Nx graph data
 
 Root workspace commands:
-- `nx sync` -> updates executor schemas, plugin marketplaces, Xcode package schemes, and tsconfig `references` (never `--skip-sync`)
+- `nx sync` -> updates executor schemas, plugin marketplaces, tsconfig `references`, and on macOS Xcode package schemes (never `--skip-sync`)
 - `nx conformance:check` -> checks graph and workspace rules in `tools/conformance/`
 - `nx upgrade` -> moves package, infrastructure, Forge, and GitHub Action pins
 - `nx migrate <version>`, `nx migrate --run-migrations`, `pnpm dedupe` -> applies a new Nx release

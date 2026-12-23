@@ -1,14 +1,3 @@
-diff --git a/crates/page_validation/Cargo.toml b/crates/page_validation/Cargo.toml
---- a/crates/page_validation/Cargo.toml
-+++ b/crates/page_validation/Cargo.toml
-@@ -6,7 +6,6 @@ rust-version.workspace = true
- description = "A fast PDF accessibility and conformance checker."
- documentation = "https://josephbarbierdarnal.github.io/page/"
- readme = "../../README.md"
--homepage = "https://josephbarbierdarnal.github.io/page/"
- repository = "https://github.com/josephbarbierdarnal/page"
- license = "MIT AND BSD-3-Clause AND Apache-2.0"
- keywords = ["PDF", "accessibility", "pdf", "validation", "verapdf"]
 diff --git a/crates/page_validation/src/stream_safety.rs b/crates/page_validation/src/stream_safety.rs
 index de7908a..43be619 100644
 --- a/crates/page_validation/src/stream_safety.rs

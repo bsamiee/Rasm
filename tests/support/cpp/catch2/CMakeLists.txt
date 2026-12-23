@@ -21,9 +21,9 @@ target_link_libraries(rasm-test-catch2 INTERFACE Catch2::Catch2 magic_enum::magi
 # --- [CATCH2]
 
 function(catch2_suite target)
-    cmake_parse_arguments(PARSE_ARGN test "GPU" "TIMEOUT" "")
+    cmake_parse_arguments(PARSE_ARGN test "GPU" "TIMEOUT;SPEC" "")
     if(test_UNPARSED_ARGUMENTS OR test_KEYWORDS_MISSING_VALUES OR (DEFINED test_TIMEOUT AND test_TIMEOUT STREQUAL ""))
-        message(FATAL_ERROR "Use catch2_suite(target [GPU] [TIMEOUT seconds])")
+        message(FATAL_ERROR "Use catch2_suite(target [GPU] [TIMEOUT seconds] [SPEC tests])")
     endif()
     set(properties "")
     if(DEFINED test_TIMEOUT)
@@ -38,7 +38,9 @@ function(catch2_suite target)
     target_link_libraries(${target} PRIVATE rasm-test-catch2 Catch2::Catch2WithMain)
     catch_discover_tests(
         ${target}
+        TEST_SPEC ${test_SPEC}
         DISCOVERY_MODE PRE_TEST
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         TEST_PREFIX "${target}::"
         EXTRA_ARGS --warn=NoAssertions
         ADD_TAGS_AS_LABELS

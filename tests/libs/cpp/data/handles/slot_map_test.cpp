@@ -234,7 +234,7 @@ TEST_CASE("teardown closes the map before the first value is destroyed") {
 }
 
 TEST_CASE("the ownership model agrees after each command", "[replay]") {
-    const auto path = GENERATE(Catch::Generators::from_range(test::seeds_of(SEED_CORPUS)));
+    const auto path = GENERATE(Catch::Generators::from_range(test::seeds_of("slot_map_fuzzer_seed_corpus")));
     const auto bytes = test::bytes_of(path);
     INFO("Seed " << (path.u8string() | std::ranges::to<std::string>()));
     REQUIRE_FALSE(bytes.empty());

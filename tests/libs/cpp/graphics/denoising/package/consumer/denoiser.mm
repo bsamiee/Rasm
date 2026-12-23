@@ -10,6 +10,8 @@
 #include <print>
 #include <utility>
 
+#include "graphics/denoising/interface_digest.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {

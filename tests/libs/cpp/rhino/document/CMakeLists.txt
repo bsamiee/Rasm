@@ -14,4 +14,3 @@ add_rhino_suite(
     snapshots_test.mm
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE rasm-rhino rhino_sdk_cpp::RhCore)
-catch2_suite(${PROJECT_NAME} TIMEOUT 30)

@@ -190,7 +190,7 @@ namespace {
 
 auto library_of(id<MTLDevice> device) -> id<MTLLibrary> {
     static constexpr auto archive = std::to_array<std::uint8_t>({
-#embed EFFECTS_METALLIB
+#embed "rasm-rhino-interactive.metallib"
     });
     const dispatch_data_t data = dispatch_data_create(archive.data(), archive.size(), nullptr, ^{});
     NSError* error = nil;
