@@ -1,9 +1,9 @@
 """Sparse and dense temporal delivery across view layers and stereo views."""
 
 from collections.abc import Callable, Mapping
+from datetime import timedelta
 from itertools import product, starmap
 from pathlib import Path
-import subprocess
 
 import bpy
 import numpy
@@ -12,10 +12,10 @@ import pytest
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.pixels import assert_pixels_close, read_exr
 from rasm.blender_host.plugin import Installed
-from rasm.records.stores import RecordFile
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.queues.progress import Progress
-from rasm.render_jobs.workers.supervision import LocalMachine
+from rasm.render_jobs.workers.commands import HostCommands
+from rasm.render_jobs.workers.supervision import LocalMachine, Run
 from rasm.render_sessions.queues.plans import RenderScope
 from rasm.testing.outcomes import settled
 
@@ -23,13 +23,14 @@ from rasm.testing.outcomes import settled
 
 
 @pytest.mark.blender_replay
+@pytest.mark.enable_socket
 @pytest.mark.timeout(180)
 def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_views(
     installed: Installed,
     camera_scene: bpy.types.Scene,
     motion_scene: tuple[bpy.types.Object, Mapping[int, tuple[int, int, float]]],
     blender_artifacts: Path,
-    prepare_queue: Callable[[Path, RenderScope, LocalMachine], tuple[RenderQueue, tuple[str, ...], RecordFile[Progress]]],
+    prepare_queue: Callable[[Path, RenderScope, LocalMachine], tuple[RenderQueue, Run, HostCommands]],
 ) -> None:
     """Sparse and dense delivery pixels match across two layers and stereo views."""
     layer = bpy.context.view_layer
@@ -71,13 +72,8 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
         source = output / "Motion_001.blend"
         camera_scene.frame_start, camera_scene.frame_end, camera_scene.frame_step = (frames.start, frames[-1], frames.step)
         camera_scene.frame_set(frames.start)
-        _, command, receipt = prepare_queue(source, scope, machine)
-        log = blender_artifacts / f"{mode}.stdout"
-        with log.open("wb") as output_stream:
-            rendered = subprocess.run(command, stdout=output_stream, stderr=subprocess.STDOUT, timeout=90)
-        assert rendered.returncode == 0, log.read_text(encoding="utf-8", errors="replace")
-
-        progress = settled(receipt.read())
+        queue, run, host = prepare_queue(source, scope, machine)
+        progress = settled(installed(LocalMachine.__module__).supervise(run, queue, host, timedelta(seconds=1)))
         assert progress.ending is succeeded, progress
 
         root = output / source.stem

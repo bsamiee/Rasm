@@ -4,8 +4,10 @@ from collections import Counter
 from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass
+import faulthandler
 from importlib import import_module
 import inspect
+import os
 from pathlib import Path
 import re
 from tempfile import mkdtemp
@@ -39,6 +41,7 @@ if TYPE_CHECKING:
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _SAFE_NODE = re.compile(r"[^A-Za-z0-9_.-]+")
+_CONSOLE = pytest.StashKey[int]()
 _RENDERS = pytest.StashKey[dict[str, tuple[CyclesMetrics, ...]]]()
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -52,6 +55,11 @@ class CallOp(Protocol):
     def __call__(self, active: Identity, key: str, params: Mapping[str, Setting | set[str] | Option[Setting]] = ..., /) -> Outcome[frozenset[str]]:
         """Calls operator `key` registered under `active` with `params`."""
         ...
+
+
+class _Limit(Protocol):
+    @property
+    def timeout(self) -> float: ...
 
 
 class _Definition(Protocol):
@@ -351,6 +359,7 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "blender_subprocess: tests launching an isolated Blender subprocess boundary")
     config.addinivalue_line("markers", "blender_gpu: benchmarks requiring an explicit hardware graphics backend")
     config.addinivalue_line("markers", "blender_replay: save the current blend file to blender_artifacts when the case fails")
+    config.stash[_CONSOLE] = os.dup(2)
     if isinstance(folder := config.getoption("--blender-artifacts"), Path):
         folder.mkdir(parents=True, exist_ok=True)
     match config.getoption("--blender-mode"):
@@ -358,6 +367,20 @@ def pytest_configure(config: pytest.Config) -> None:
             raise pytest.UsageError(f"Blender benchmarks must disable measurement-distorting plugins: {active!r}")
         case _:
             pass
+
+
+@pytest.hookimpl(wrapper=True, optionalhook=True)
+def pytest_timeout_set_timer(item: pytest.Item, settings: _Limit) -> Generator[None, object, object]:
+    """Ends Blender with every thread's stack once a test runs to twice its limit, where native code has kept the interpreter from raising the timeout."""
+    faulthandler.dump_traceback_later(2 * settings.timeout, exit=True, file=item.config.stash[_CONSOLE])
+    return (yield)
+
+
+@pytest.hookimpl(wrapper=True, optionalhook=True)
+def pytest_timeout_cancel_timer() -> Generator[None, object, object]:
+    """Disarms the watch as the test ends."""
+    faulthandler.cancel_dump_traceback_later()
+    return (yield)
 
 
 @pytest.hookimpl(tryfirst=True)

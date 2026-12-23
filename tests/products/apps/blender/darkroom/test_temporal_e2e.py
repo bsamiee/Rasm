@@ -18,13 +18,12 @@ from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
 from rasm.blender_host.pixels import assert_pixels_close, pixel_at, read_exr
 from rasm.blender_host.plugin import Installed
-from rasm.records.stores import RecordFile
 from rasm.render_jobs.queues.control import Request
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.queues.progress import Progress
-from rasm.render_jobs.workers.commands import RunCommand
+from rasm.render_jobs.workers.commands import HostCommands, RunCommand
 from rasm.render_jobs.workers.processes import terminate_child
-from rasm.render_jobs.workers.supervision import LocalMachine
+from rasm.render_jobs.workers.supervision import LocalMachine, Run
 from rasm.render_sessions.queues.plans import RenderScope
 from rasm.testing.outcomes import settled
 
@@ -48,7 +47,7 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     camera_scene: bpy.types.Scene,
     motion_scene: tuple[bpy.types.Object, Mapping[int, tuple[int, int, float]]],
     blender_artifacts: Path,
-    prepare_queue: Callable[[Path, RenderScope, LocalMachine], tuple[RenderQueue, tuple[str, ...], RecordFile[Progress]]],
+    prepare_queue: Callable[[Path, RenderScope, LocalMachine], tuple[RenderQueue, Run, HostCommands]],
 ) -> None:
     """Dispatches a sparse temporal queue, cancels after job 0, corrupts two raw receipts, resumes with auto-repair, and verifies witness pixels."""
     layer = bpy.context.view_layer
@@ -78,7 +77,8 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     log = identity.telemetry.logs / f"{identity.identifier(command_kind)}.log"
     prior_log_size = catch(log.read_bytes, exception=FileNotFoundError)().map(len).default_value(0)
 
-    queue, command, progress = prepare_queue(source, scope, machine)
+    queue, run, host = prepare_queue(source, scope, machine)
+    command, progress = host.argv(installed.symbol(RunCommand).SUPERVISE, run), run.progress(queue, host)
     assert "--offline-mode" in command
     assert (camera_scene.frame_current, camera_scene.frame_subframe, layer.use_pass_vector, camera_scene.view_layers["Unused"].use) == (3, 0.25, False, False)
 
