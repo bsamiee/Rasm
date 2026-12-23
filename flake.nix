@@ -47,7 +47,6 @@
           repository = "Rasm";
           grammars = ./tools/ast-grep/grammars;
           routes.blender = [ blenderProject ];
-          watch = [ ./Cargo.lock ];
         };
 
         perSystem =
@@ -81,20 +80,8 @@
 
             # --- [PRODUCTS]
 
+            wasmCrate = lib.callPackageWith (pkgs // wasmTools);
             wasmTools = rec {
-              binaryen = pkgs.binaryen.overrideAttrs (
-                final: previous: {
-                  version = "132";
-                  src = previous.src.override {
-                    rev = "version_${final.version}";
-                    hash = "sha256-di/M4QidDwa1doomy79yfN7chCng9VcDB2KgmaEunDc=";
-                  };
-                }
-              );
-              emscripten = pkgs.emscripten.override {
-                inherit binaryen;
-                jre = javaJdk;
-              };
               rust = (inputs.platform.inputs.rust-overlay.lib.mkRustBin { } pkgs).fromRustupToolchain {
                 inherit ((lib.importTOML ./rust-toolchain.toml).toolchain) channel;
                 profile = "minimal";
@@ -112,7 +99,6 @@
                   postBuild = "${lib.getExe pkgs.lndir} -silent ${rust}/lib/rustlib/src/rust/library/vendor $out/source-registry-0";
                 };
             };
-            product = lib.callPackageWith (pkgs // wasmTools);
           in
           {
 
@@ -611,18 +597,15 @@
                 hash = "sha256-TSjsDysM35eCnMcddOQunzxeZDrGzdF+tYB1ZOmIdRE=";
               };
               inherit (pkgs) claude-code;
-              carapace-exports = product ./libs/typescript/system/shell/programs/carapace.nix {
-                specs = {
-                  google = { };
-                  redeploy = { };
-                };
-              };
-              typography-data = product ./libs/typescript/typography/typesetting/typography-data.nix { };
+              carapace-exports = pkgs.callPackage ./libs/typescript/system/shell/programs/carapace.nix { };
+              typography-data = pkgs.callPackage ./libs/typescript/typography/typesetting/typography-data.nix { };
             }
             // lib.optionalAttrs linuxX64 {
-              harfbuzz = product ./libs/typescript/typography/harfbuzz/harfbuzz.nix { };
-              icu4x = product ./libs/typescript/typography/icu/icu4x.nix { inherit (pkgs.local) icu4x-datagen; };
-              page-validation = product ./libs/typescript/documents/pdf/page-validation.nix { };
+              harfbuzz = pkgs.callPackage ./libs/typescript/typography/harfbuzz/harfbuzz.nix { };
+              icu4x = wasmCrate ./libs/typescript/typography/icu/icu4x.nix {
+                icu4x-datagen = pkgs.callPackage ./libs/typescript/typography/icu/icu4x-datagen.nix { };
+              };
+              page-validation = wasmCrate ./libs/typescript/documents/pdf/page-validation.nix { };
             };
 
             # --- [WINDOWS_TOOLCHAIN]

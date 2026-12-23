@@ -32,7 +32,7 @@
                 },
                 "cache": true,
                 "inputs": [
-                    "{projectRoot}/icu4x.nix",
+                    "{projectRoot}/icu4x{,-datagen}.nix",
                     "{projectRoot}/bindings.yml",
                     "{workspaceRoot}/flake.{nix,lock}",
                     "{workspaceRoot}/rust-toolchain.toml",
