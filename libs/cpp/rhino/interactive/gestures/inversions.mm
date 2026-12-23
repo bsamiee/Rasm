@@ -22,6 +22,7 @@
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/errors.hpp"
 
 namespace rhino::interactive::gestures {
@@ -387,7 +388,7 @@ auto invert(const scene::Reader& reader,
     const std::span<const rhino_motion> motions = scene::drag_motions(reader.rows(), reader.part());
     const ON_Xform into = placement_of(reader, drag.outer, currents).Inverse();
     Carry carry{.pointer = into, .start = into};
-    const bool resolved = std::ranges::all_of(std::views::zip(motions, drag.motions, rail_candidates), [&](auto entry) {
+    return values::each(std::views::zip(motions, drag.motions, rail_candidates), [&](auto entry) {
         auto&& [motion, pressed, candidate] = entry;
         const Solving solving{
             .reader = reader,
@@ -405,15 +406,12 @@ auto invert(const scene::Reader& reader,
         };
         const auto next = scene::slice(requested, motion.components);
         const Solution solved = solve(solving, increments);
-        if (motion.kind == rhino_motion_kind_along && !solved.rail) {
-            return false;
-        }
-        candidate = solved.rail;
-        std::ranges::copy(std::span{solved.values}.first(solved.count), next.begin());
-        carry = Carry{.pointer = motion_of(reader, motion, next).Inverse() * carry.pointer, .start = pressed.inverse * carry.start};
-        return true;
+        return values::require(motion.kind != rhino_motion_kind_along || solved.rail, values::Rhino_error::declined).transform([&] {
+            candidate = solved.rail;
+            std::ranges::copy(std::span{solved.values}.first(solved.count), next.begin());
+            carry = Carry{.pointer = motion_of(reader, motion, next).Inverse() * carry.pointer, .start = pressed.inverse * carry.start};
+        });
     });
-    return resolved ? std::expected<void, values::Rhino_error>{} : std::unexpected{values::Rhino_error::declined};
 }
 
 // --- [PLACEMENTS]

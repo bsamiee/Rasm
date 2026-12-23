@@ -116,16 +116,18 @@ auto Canvas::Draw(CRhinoDisplayPipeline& pipeline) -> void {
             });
             const bool lost_editor = owner->entry && !viewport::viewport_of(owner->entry->IsBoundToViewport());
             const bool stale_hit = changed && (!last_hit_ || last_hit_->key != *changed);
-            if (!refreshing_ && (lost_editor || stale_hit)) {
-                refreshing_ = true;
+            const auto outdated = values::borrowed(!refreshing_ && (lost_editor || stale_hit) ? this : nullptr);
+            std::ranges::for_each(outdated, [&](Canvas& stale) {
+                stale.refreshing_ = true;
                 values::post([weak = overlay_, now] {
                     const auto current = weak.lock();
-                    if (current && current->canvas) {
-                        current->canvas->refreshing_ = false;
-                        current->canvas->redefined(*current, std::max(now, current->last_at));
-                    }
+                    const auto mounted = values::borrowed(current.get()).and_then([](const Overlay& overlay) static { return values::borrowed(overlay.canvas.get()); });
+                    std::ranges::for_each(mounted, [&](Canvas& canvas) {
+                        canvas.refreshing_ = false;
+                        canvas.redefined(*current, std::max(now, current->last_at));
+                    });
                 });
-            }
+            });
         });
     });
 }
@@ -178,11 +180,7 @@ auto Canvas::redefined(Overlay& overlay, scene::Clock::time_point now) -> void {
             std::ranges::for_each(hover_in(overlay, hovered_, hit(overlay, shown, at, now), now), [this](const Hover& hover) { show(*this, hover); });
         };
         const auto shown = viewport.and_then([&](const CRhinoViewport& port) { return values::borrowed(overlay.shows(port) && contains(port, at.device) ? &port : nullptr); });
-        if (shown) {
-            repick(*shown);
-        } else {
-            unpoint(overlay, now, false);
-        }
+        shown ? repick(*shown) : unpoint(overlay, now, false);
     };
     const auto at = stage_of(overlay.gesture) == Stage::idle && !overlay.entry && !overlay.navigated() ? overlay.pointer : std::nullopt;
     std::ranges::for_each(at, refreshed);
@@ -227,12 +225,14 @@ auto Canvas::CameraDepth(const ON_Plane& camera) const -> double {
 
 // --- [POINTERS]
 
-static auto point_in(const Overlay& owner, const CRhinoViewport& viewport, std::optional<ON_2dPoint> at, std::optional<double> dpi = {}) -> void {
+namespace {
+
+auto navigating(Overlay& overlay) -> std::optional<Overlay&> { return values::borrowed(!overlay.entry && overlay.navigated() ? &overlay : nullptr); }
+
+auto point_in(const Overlay& owner, const CRhinoViewport& viewport, std::optional<ON_2dPoint> at, std::optional<double> dpi = {}) -> void {
     const auto sampled = gestures::pointer_contact(viewport, std::nullopt, at, dpi);
+    const auto observed = [](const std::shared_ptr<scene::List>& list) static { return magic_enum::enum_flags_test(list->rows->presence, rhino_presence_flags_observe); };
     const auto report = [&](const std::shared_ptr<scene::List>& list) {
-        if (!magic_enum::enum_flags_test(list->rows->presence, rhino_presence_flags_observe)) {
-            return;
-        }
         const auto part = list->interaction.hover_viewport == viewport.RuntimeSerialNumber() ? list->interaction.hovered : std::nullopt;
         const auto id = part.transform([&](std::uint32_t index) { return list->rows->parts[index].id; }).value_or(0U);
         auto event = gestures::Event::in(rhino_display_event_kind_hovered, viewport);
@@ -249,7 +249,9 @@ static auto point_in(const Overlay& owner, const CRhinoViewport& viewport, std::
         };
         gestures::notify(*list, event);
     };
-    std::ranges::for_each(owner.lists(), report);
+    std::ranges::for_each(owner.lists() | std::views::filter(observed), report);
+}
+
 }
 
 auto Canvas::unpoint(Overlay& owner, scene::Clock::time_point now, bool interrupt) -> void {
@@ -258,15 +260,12 @@ auto Canvas::unpoint(Overlay& owner, scene::Clock::time_point now, bool interrup
     last_hit_.reset();
     const auto capture = interrupt ? owner.gesture.authority() : nullptr;
     const auto editor = owner.entry;
-    if (capture && editor && editor->authority() == capture) {
-        editor->close(owner, now);
-    }
+    const auto interrupted = values::borrowed(capture && editor && editor->authority() == capture ? editor.get() : nullptr);
+    std::ranges::for_each(interrupted, [&](Entry& entry) { entry.close(owner, now); });
     abandon(owner, now, capture && capture == owner.gesture.authority());
     std::ranges::for_each(hover_in(owner, hovered_, std::nullopt, now), [this](const Hover& hover) { show(*this, hover); });
-    if (!owner.pointer && !owner.gesture.authority()) {
-        std::ranges::for_each(previous.and_then([](const Pointer_position& pointer) static { return viewport::viewport_of(pointer.viewport); }),
-            [&](const CRhinoViewport& port) { point_in(owner, port, std::nullopt); });
-    }
+    const auto left = owner.pointer || owner.gesture.authority() ? std::nullopt : previous.and_then([](const Pointer_position& pointer) static { return viewport::viewport_of(pointer.viewport); });
+    std::ranges::for_each(left, [&](const CRhinoViewport& port) { point_in(owner, port, std::nullopt); });
 }
 
 auto Canvas::on_pointer(const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now, bool continuing, auto work, std::invocable auto built_in) -> void {
@@ -276,28 +275,20 @@ auto Canvas::on_pointer(const CRhinoMouseEventArgs& mouse, scene::Clock::time_po
         const auto owner = overlay_.lock();
         std::ranges::for_each(values::borrowed(owner.get()), [&](Overlay& overlay) {
             const bool captured = continuing && (overlay.gesture.held<Pressing>() || overlay.gesture.held<Solving>());
-            const auto deliver = [&](const CRhinoViewport& viewport) {
-                const auto pointer = Pointer_position::of(viewport, mouse);
-                const bool shown = overlay.shows(viewport) && contains(viewport, pointer.device);
-                const auto pick = [&] { return shown ? hit(overlay, viewport, pointer, now) : std::nullopt; };
+            const auto port = values::borrowed(mouse.Viewport());
+            const auto pointer = port.transform([&](const CRhinoViewport& viewport) { return Pointer_position::of(viewport, mouse); });
+            const bool shown = pointer && overlay.shows(*port) && contains(*port, pointer->device);
+            const auto deliver = [&](const CRhinoViewport& viewport, const Pointer_position& at) {
+                const auto pick = [&] { return shown ? hit(overlay, viewport, at, now) : std::nullopt; };
                 overlay.last_at = now;
-                const auto previous = overlay.pointer;
-                if (!shown && !captured) {
-                    unpoint(overlay, now, stage_of(overlay.gesture) == Stage::held);
-                    return;
-                }
-                overlay.pointer = shown ? std::optional{pointer} : std::nullopt;
-                if (!overlay.entry && stage_of(overlay.gesture) == Stage::idle && overlay.navigated() && overlay.navigated_at != pointer) {
-                    overlay.blur(now);
-                }
-                std::invoke(std::move(work), overlay, viewport, pointer, now, pick);
-                if (shown && previous != pointer && overlay.pointer == pointer && stage_of(overlay.gesture) == Stage::idle) {
-                    std::ranges::for_each(
-                        viewport::viewport_of(pointer.viewport), [&](const CRhinoViewport& port) { point_in(overlay, port, ON_2dPoint{pointer.device}, static_cast<double>(mouse.DpiScale())); });
-                }
+                const auto previous = std::exchange(overlay.pointer, shown ? std::optional{at} : std::nullopt);
+                const auto departed = stage_of(overlay.gesture) == Stage::idle && overlay.navigated_at != at ? navigating(overlay) : std::nullopt;
+                std::ranges::for_each(departed, [now](Overlay& left) { left.blur(now); });
+                std::invoke(std::move(work), overlay, viewport, at, now, pick);
+                const auto moved = shown && previous != at && overlay.pointer == at && stage_of(overlay.gesture) == Stage::idle ? viewport::viewport_of(at.viewport) : std::nullopt;
+                std::ranges::for_each(moved, [&](const CRhinoViewport& entered) { point_in(overlay, entered, ON_2dPoint{at.device}, static_cast<double>(mouse.DpiScale())); });
             };
-            const auto* const viewport = mouse.Viewport();
-            viewport != nullptr ? deliver(*viewport) : unpoint(overlay, now, stage_of(overlay.gesture) == Stage::held);
+            pointer && (shown || captured) ? deliver(*port, *pointer) : unpoint(overlay, now, stage_of(overlay.gesture) == Stage::held);
         });
     });
 }
@@ -333,9 +324,7 @@ auto Canvas::OnMouseDown(const CRhinoMouseEventArgs& mouse) -> void {
         scene::Clock::now(),
         false,
         [&](Overlay& overlay, const CRhinoViewport& viewport, const Pointer_position& pointer, scene::Clock::time_point now, auto pick) {
-            if (!overlay.entry && overlay.navigated()) {
-                overlay.blur(now);
-            }
+            std::ranges::for_each(navigating(overlay), [now](Overlay& left) { left.blur(now); });
             std::ranges::for_each(values::borrowed(mouse.Document()), [&](CRhinoDoc& document) { handle_mouse_down(overlay, document, viewport, mouse, pointer, pick(), now); });
         },
         [&] { CRhinoUserInterfaceObject::OnMouseDown(mouse); });
@@ -348,11 +337,9 @@ auto Canvas::OnMouseMove(const CRhinoMouseEventArgs& mouse) -> void {
         true,
         [&](Overlay& overlay, const CRhinoViewport&, const Pointer_position& pointer, scene::Clock::time_point now, auto pick) {
             const auto editor = overlay.entry;
-            if (editor && overlay.gesture.held<Solving>()) {
-                return;
-            }
-            const auto picked = overlay.gesture.held<Solving>() ? std::nullopt : pick();
-            std::ranges::for_each(handle_mouse_move(overlay, hovered_, mouse, pointer, picked, now), [&](const Hover& hover) {
+            const bool solving = overlay.gesture.held<Solving>().has_value();
+            const auto changed = editor && solving ? std::nullopt : handle_mouse_move(overlay, hovered_, mouse, pointer, solving ? std::nullopt : pick(), now);
+            std::ranges::for_each(changed, [&](const Hover& hover) {
                 show(*this, hover);
                 CRhinoUserInterfaceObject::OnMouseLeave(mouse);
                 CRhinoUserInterfaceObject::OnMouseEnter(mouse);
@@ -369,12 +356,10 @@ auto Canvas::OnMouseUp(const CRhinoMouseEventArgs& mouse) -> void {
         [&](Overlay& overlay, const CRhinoViewport&, const Pointer_position& pointer, scene::Clock::time_point now, auto pick) {
             const auto capture = overlay.gesture.authority();
             const auto editor = overlay.entry;
-            if (capture && editor && editor->authority() == capture && is_primary(mouse)) {
-                editor->finish_pointer(overlay, now);
-            }
-            if (capture == overlay.gesture.authority()) {
-                handle_mouse_up(overlay, mouse, pointer, pick(), now);
-            }
+            const auto finishing = values::borrowed(capture && editor && editor->authority() == capture && is_primary(mouse) ? editor.get() : nullptr);
+            std::ranges::for_each(finishing, [&](Entry& entry) { entry.finish_pointer(overlay, now); });
+            const auto retained = values::borrowed(capture == overlay.gesture.authority() ? &overlay : nullptr);
+            std::ranges::for_each(retained, [&](Overlay& held) { handle_mouse_up(held, mouse, pointer, pick(), now); });
             const auto changed = hover_in(overlay, hovered_, pick(), now);
             show(*this, changed.or_else([this] { return hovered_.appearance; }).value_or(Hover{.cursor = nil, .tooltip = {}}));
         },
@@ -406,9 +391,7 @@ auto Canvas::scroll(const CRhinoMouseEventArgs& mouse, NSEvent* _Nullable event,
                 now,
                 false,
                 [&](Overlay& shown, const CRhinoViewport&, const Pointer_position&, scene::Clock::time_point at, auto pick) {
-                    if (!shown.entry && shown.navigated()) {
-                        shown.blur(at);
-                    }
+                    std::ranges::for_each(navigating(shown), [at](Overlay& left) { left.blur(at); });
                     step_scroll(shown, mouse, pick().transform(&Pointer_hit::part), scroll, at);
                 },
                 [] static {});
@@ -530,10 +513,9 @@ auto Overlay::blur(scene::Clock::time_point now) -> void {
     std::ranges::for_each(std::exchange(focus, std::nullopt), [&](const Part_reference& part) {
         with_list(part.at.list, [&](scene::List& shown) {
             gestures::interact(shown, now, [&](scene::Interaction& next) {
-                if (next.focus_viewport == previous) {
-                    next.focused.reset();
-                    next.focus_viewport = 0U;
-                }
+                const bool left = next.focus_viewport == previous;
+                next.focused = left ? std::nullopt : next.focused;
+                next.focus_viewport = left ? 0U : next.focus_viewport;
             });
         });
     });
@@ -572,13 +554,12 @@ auto Canvas::OnKeyboardFocusChanged(bool focused) -> void {
                     return enter(target, direction, now, KeyboardFocusReason());
                 });
             };
-            if (focused) {
-                gain();
-            } else if (!overlay.entry) {
-                const auto capture = !HasMouseCapture() && stage_of(overlay.gesture) == Stage::held ? overlay.gesture.authority() : nullptr;
-                overlay.blur(now);
-                abandon(overlay, now, capture && capture == overlay.gesture.authority());
-            }
+            const auto lose = [&](Overlay& left) {
+                const auto capture = !HasMouseCapture() && stage_of(left.gesture) == Stage::held ? left.gesture.authority() : nullptr;
+                left.blur(now);
+                abandon(left, now, capture && capture == left.gesture.authority());
+            };
+            focused ? gain() : static_cast<void>(std::ranges::for_each(values::borrowed(overlay.entry ? nullptr : &overlay), lose));
         });
     });
 }
@@ -591,19 +572,8 @@ auto Entry::OnKeyboardFocusChanged(bool focused) -> void {
         const auto owner = overlay_.lock();
         const auto current = values::borrowed(owner.get()).and_then([this](Overlay& overlay) { return values::borrowed(overlay.entry.get() == this ? &overlay : nullptr); });
         std::ranges::for_each(current, [&](Overlay& overlay) {
-            const auto lost = [&] {
-                if (changed_) {
-                    return accept(overlay, now, false);
-                }
-                close(overlay, now);
-                return false;
-            };
-            if (focused) {
-                record_focus(overlay);
-            } else {
-                return lost();
-            }
-            return true;
+            const auto lose = [&] { changed_ ? static_cast<void>(accept(overlay, now, false)) : close(overlay, now); };
+            focused ? record_focus(overlay) : lose();
         });
     });
 }
@@ -709,10 +679,10 @@ auto Overlay::detach(rhino_handle list, rhino_handle host, scene::Clock::time_po
         const auto capture = gesture.authority();
         const auto blurred = focus && focus->at.list == list ? std::exchange(focus, std::nullopt) : std::nullopt;
         const auto previous = blurred ? std::exchange(focus_viewport, 0U) : 0U;
-        if (blurred) {
+        std::ranges::for_each(blurred, [this](const Part_reference&) {
             opener.reset();
             navigated_at.reset();
-        }
+        });
         const auto editor = entry && entry->target().at.list == list ? entry : nullptr;
         std::ranges::for_each(values::borrowed(editor.get()), [&](Entry& shown) { shown.close(*this, now); });
         abandon(*this, now, capture && capture == gesture.authority() && capture->list.lock().get() == &left);
@@ -738,15 +708,14 @@ auto Overlay::detach(rhino_handle list, rhino_handle host, scene::Clock::time_po
     });
 }
 
-auto Overlay::interrupt_scroll(rhino_handle list, std::uint64_t hold) -> void {
+auto Overlay::interrupt_scroll(rhino_handle list, std::uint64_t hold) const -> void {
     const auto snapshot = attached;
-    if (snapshot) {
-        const auto matching = [list](const std::shared_ptr<Attached>& item) { return item->list && item->list->handle == list && item->gestures; };
-        const auto found = std::ranges::find_if(*snapshot, matching);
-        if (found != snapshot->end()) {
-            (*found)->gestures->interrupt(hold);
-        }
-    }
+    const auto matching = [list](const std::shared_ptr<Attached>& item) { return item->list && item->list->handle == list && item->gestures; };
+    const auto monitor = values::borrowed(snapshot.get()).and_then([&](const std::vector<std::shared_ptr<Attached>>& items) {
+        const auto found = std::ranges::find_if(items, matching);
+        return values::borrowed(found == items.end() ? nullptr : (*found)->gestures.get());
+    });
+    std::ranges::for_each(monitor, [hold](gestures::Gestures& active) { active.interrupt(hold); });
 }
 
 auto Overlay::shows(const CRhinoViewport& viewport) const -> bool {
@@ -831,18 +800,19 @@ auto Attachment::redefined(scene::Clock::time_point now) -> void {
                    && !magic_enum::enum_flags_test(held.rows->presence, rhino_presence_flags_hidden) && held.rows->facts[held.index].responsive;
         };
         const auto focus = owner.focus;
-        if (focus && focus->at.list == list() && !owner.entry && !std::ranges::any_of(owner.part_of(*focus), live)) {
-            const auto document = values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(owner.focus_document));
-            const auto opener = document && canvas && canvas->HasKeyboardFocus() && owner.opener ? owner.part_of(*owner.opener) : std::nullopt;
-            if (opener && live(*opener) && opener->row().input.kind != rhino_input_kind_passive) {
-                take_focus(owner, *document, opener->part(), CRhinoUserInterfaceObject::FocusReason::Navigation, now, viewport);
-            } else {
-                owner.blur(now);
-                if (canvas && document && !owner.focus && !owner.entry && owner.canvas == canvas) {
-                    canvas->release_keyboard_focus(*document);
-                }
-            }
-        }
+        const bool lost = focus && focus->at.list == list() && !owner.entry && !std::ranges::any_of(owner.part_of(*focus), live);
+        std::ranges::for_each(values::borrowed(lost ? &owner : nullptr), [&](Overlay& stranded) {
+            const auto document = values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(stranded.focus_document));
+            const auto opener = document && canvas && canvas->HasKeyboardFocus() && stranded.opener ? stranded.part_of(*stranded.opener) : std::nullopt;
+            const auto leave = [&] {
+                stranded.blur(now);
+                const auto released = canvas && !stranded.focus && !stranded.entry && stranded.canvas == canvas ? document : std::nullopt;
+                std::ranges::for_each(released, [&](CRhinoDoc& shown) { canvas->release_keyboard_focus(shown); });
+            };
+            opener&& live(*opener) && opener->row().input.kind != rhino_input_kind_passive
+                ? take_focus(stranded, *document, opener->part(), CRhinoUserInterfaceObject::FocusReason::Navigation, now, viewport)
+                : leave();
+        });
         std::ranges::for_each(values::borrowed(owner.canvas.get()), [&](Canvas& shown) { shown.redefined(owner, now); });
     });
 }

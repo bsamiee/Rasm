@@ -5,6 +5,8 @@
 
 #include "rhino/values/callbacks.hpp"
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 namespace rhino::document {
 
 class Holds;
@@ -34,8 +36,6 @@ namespace rhino::interactive {
 struct State;
 
 }
-
-// --- [TYPES] ---------------------------------------------------------------------------
 
 struct rhino_session final : rhino::values::Protected_region::Retire_node {
     const std::unique_ptr<rhino::document::Holds> document;

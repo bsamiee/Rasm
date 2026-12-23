@@ -57,10 +57,7 @@ struct Vertex_fan {
 
     auto root(int face) -> Group& {
         Group& node = groups.at(face);
-        if (node.parent == face) {
-            return node;
-        }
-        Group& leader = root(node.parent);
+        Group& leader = node.parent == face ? node : root(node.parent);
         node.parent = leader.parent;
         return leader;
     }
@@ -204,14 +201,14 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
     std::optional<ON_TextLog> log;
     std::optional<ON_ProgressReporter> progress;
     std::ranges::for_each(logging, [&](const rhino_rows&) { log.emplace(message); });
-    if (observer && observer->progress != nullptr) {
+    std::ranges::for_each(observer && observer->progress != nullptr ? observer : std::nullopt, [&progress](const rhino_mesh_boolean_observer& watching) {
         progress.emplace().SetSynchronousProgressCallbackFunction(
             [](ON__UINT_PTR context, double fraction) static noexcept {
                 const auto& receiver = *std::bit_cast<const rhino_mesh_boolean_observer*>(context);
                 values::contain([&] { receiver.progress(receiver.context, fraction); });
             },
-            std::bit_cast<ON__UINT_PTR>(&*observer));
-    }
+            std::bit_cast<ON__UINT_PTR>(&watching));
+    });
     const auto self_union = [&](double tolerance) {
         return values::require(first.Count() == 1 && (!second || second->Count() == 0), values::Rhino_error::mismatched)
             .and_then([&] { return values::present(first[0], values::Rhino_error::invalid); })

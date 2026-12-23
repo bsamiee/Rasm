@@ -113,17 +113,15 @@ auto first_field(const Overlay& owner, const Held_part& row, unsigned int viewpo
 
 auto resolve_field(const Overlay& owner, const Held_part& row, unsigned int viewport, const scene::Rows& source, scene::Field field) -> std::optional<scene::Field> {
     const auto component = row.rows.get() == &source ? std::optional{field.component} : row.rows->component_index(source.components[field.component].id);
-    if (!field.box.IsValid()) {
-        const auto primary = primary_field(row);
-        return primary && primary->component == component ? primary : std::nullopt;
-    }
-    return component.and_then([&](std::uint32_t column) -> std::optional<scene::Field> {
+    const auto unplaced = [&] { return primary_field(row).and_then([&](const scene::Field& primary) { return primary.component == component ? std::optional{primary} : std::nullopt; }); };
+    const auto placed = [&](std::uint32_t column) -> std::optional<scene::Field> {
         field.component = column;
         field.candidate.part = row.index;
         auto offered = fields_at(owner, row.part(), viewport);
         const auto found = std::ranges::find(offered, field_key(field), field_key);
         return found == offered.end() ? std::nullopt : std::optional{*found};
-    });
+    };
+    return field.box.IsValid() ? component.and_then(placed) : unplaced();
 }
 
 auto caption_at(const CRhinoViewport& viewport, const ON_4iRect& port, const ON_4fRect& box, const ON_BoundingBox& plate, double gap) -> ON_2dPoint {
@@ -198,9 +196,8 @@ auto Entry::restore(Pointer_drag& drag, scene::Clock::time_point now) -> void {
     drag.accepted = std::move(prior.pointer);
     drag.moved = prior.moved;
     held.lowering.mark(now, *held.accepted, capture_);
-    if (drag.solver) {
-        drag.solver->preview(drag.accepted.transform(&Accepted_pointer::transform).value_or(ON_Xform::IdentityTransformation));
-    }
+    std::ranges::for_each(
+        values::borrowed(drag.solver.get()), [&drag](gestures::Resolver& solver) { solver.preview(drag.accepted.transform(&Accepted_pointer::transform).value_or(ON_Xform::IdentityTransformation)); });
 }
 
 auto Entry::notify_field(rhino_display_event_kind kind) const -> void {
@@ -240,31 +237,25 @@ auto Entry::place(const Overlay& owner, const Held_part& held, scene::Clock::tim
 auto Entry::start(std::optional<wchar_t> typed, scene::Clock::time_point now) -> void {
     capture_->announce();
     const auto owner = overlay_.lock();
-    if (!owner || owner->entry.get() != this || !capture_->active()) {
-        return;
-    }
-    reported_ = true;
-    notify_field(rhino_display_event_kind_field_opened);
-    if (owner->entry.get() != this || !capture_->active()) {
-        return;
-    }
-    const auto text = typed ? ON_wString{*typed, 1} : scene::format(*source_, source_->formats[field_.format], reading_->value, document_of(*capture_), scene::format_space(IsBoundToViewport()));
-    SetText(text.Array());
-    if (typed) {
-        sample(read(), now);
-    }
-    const auto live = owner->entry.get() == this && capture_->active() ? document_of(*capture_) : std::nullopt;
-    std::ranges::for_each(live, [&](CRhinoDoc& target) {
-        TakeKeyboardFocus(&target);
-        typed ? SetCaretPosition(text.Length()) : SelectAll();
+    const auto current = [&] { return values::borrowed(owner && owner->entry.get() == this && capture_->active() ? capture_.get() : nullptr); };
+    std::ranges::for_each(current(), [this](const gestures::Authority&) {
+        reported_ = true;
+        notify_field(rhino_display_event_kind_field_opened);
+    });
+    std::ranges::for_each(current(), [&](const gestures::Authority& authority) {
+        const auto text = typed ? ON_wString{*typed, 1} : scene::format(*source_, source_->formats[field_.format], reading_->value, document_of(authority), scene::format_space(IsBoundToViewport()));
+        SetText(text.Array());
+        std::ranges::for_each(typed, [&](wchar_t) { sample(read(), now); });
+        std::ranges::for_each(current().and_then(document_of), [&](CRhinoDoc& target) {
+            TakeKeyboardFocus(&target);
+            typed ? SetCaretPosition(text.Length()) : SelectAll();
+        });
     });
 }
 
 auto Entry::refresh(Overlay& overlay, scene::Clock::time_point now) -> void {
-    const auto port = viewport::viewport_of(IsBoundToViewport());
-    if (!port || !shown_in(overlay, *port)) {
-        close(overlay, now);
-    }
+    const auto shown = viewport::viewport_of(IsBoundToViewport()).and_then([&](const CRhinoViewport& port) { return shown_in(overlay, port); });
+    std::ranges::for_each(values::borrowed(shown ? nullptr : &overlay), [&](Overlay& owner) { close(owner, now); });
 }
 
 auto Entry::Draw(CRhinoDisplayPipeline& pipeline) -> void {
@@ -304,11 +295,10 @@ auto Entry::IsMouseOver(const CRhinoMouseEventArgs& mouse) -> bool {
     return values::contain(false, [&] {
         const values::Protected_region region;
         const auto owner = overlay_.lock();
-        const auto* const viewport = mouse.Viewport();
-        if (!owner || viewport == nullptr || !is_primary(mouse) || !contains(*viewport, mouse.MousePositionDP())) {
-            return false;
-        }
-        return shown_in(*owner, *viewport).transform([&](const Held_part& target) { return place(*owner, target, now) && CRhinoUserInterfaceTextBox::IsMouseOver(mouse); }).value_or(false);
+        const auto pointed = values::borrowed(owner ? mouse.Viewport() : nullptr).and_then([&](const CRhinoViewport& viewport) {
+            return is_primary(mouse) && contains(viewport, mouse.MousePositionDP()) ? shown_in(*owner, viewport) : std::nullopt;
+        });
+        return pointed.transform([&](const Held_part& target) { return place(*owner, target, now) && CRhinoUserInterfaceTextBox::IsMouseOver(mouse); }).value_or(false);
     });
 }
 
@@ -340,70 +330,67 @@ auto Entry::describe(double value) const -> Reading {
 auto Entry::sample(std::expected<Reading, ON_wString> input, scene::Clock::time_point now) -> void {
     const auto owner = overlay_.lock();
     const auto port = viewport::viewport_of(port_.viewport_serial);
-    if (sampling_ || !owner || !port || !shown_in(*owner, *port)) {
-        return;
-    }
-    if (!input) {
+    const auto shown = !sampling_ && owner && port ? shown_in(*owner, *port) : std::nullopt;
+    const auto refuse = [&] {
         reading_ = std::move(input);
         asked_ = false;
         scene::redraw(*list_);
-        return;
-    }
-    const auto drag = drag_.lock();
-    auto standalone = std::move(held_);
-    auto* const edit = drag ? drag->held.get() : standalone.get();
-    if (edit == nullptr) {
-        return;
-    }
-    sampling_ = true;
-    const auto settled = boost::scope::make_scope_exit([this] noexcept { sampling_ = false; });
-    const auto prior = capture_->contact.sampled;
-    capture_->at = now;
-    capture_->contact.sampled = port_;
-    const auto changed = gestures::apply_move(*edit, field_.component, input->value, now);
-    if (owner->entry.get() == this && capture_->active()) {
-        held_ = std::move(standalone);
-        reading_ = changed ? std::move(input) : std::unexpected{ON_wString{refused}};
-        changed_ = changed_ || changed.has_value();
-        asked_ = false;
-        owner->last_at = now;
-        if (!changed) {
-            capture_->contact.sampled = prior;
-        } else if (drag) {
-            drag->moved = true;
-            const auto part = edit->part();
-            if (part && drag->solver) {
-                const ON_Xform transform = scene::viewless(*list_, now).placements[*part].frame.sized * edit->drag->inverse;
-                std::ranges::for_each(values::borrowed(drag->accepted ? &*drag->accepted : nullptr), [&](Accepted_pointer& pointer) { pointer.transform = transform; });
-                drag->solver->preview(transform);
-            }
-        }
-    }
-    scene::redraw(*list_);
+    };
+    const auto follow = [&](Pointer_drag& drag, const gestures::Holding& edit) {
+        drag.moved = true;
+        const auto part = edit.part();
+        std::ranges::for_each(values::borrowed(part ? drag.solver.get() : nullptr), [&](gestures::Resolver& solver) {
+            const ON_Xform transform = scene::viewless(*list_, now).placements[*part].frame.sized * edit.drag->inverse;
+            std::ranges::for_each(drag.accepted, [&transform](Accepted_pointer& pointer) { pointer.transform = transform; });
+            solver.preview(transform);
+        });
+    };
+    const auto apply = [&] {
+        const auto drag = drag_.lock();
+        auto standalone = std::move(held_);
+        std::ranges::for_each(values::borrowed(drag ? drag->held.get() : standalone.get()), [&](gestures::Holding& edit) {
+            sampling_ = true;
+            const auto settled = boost::scope::make_scope_exit([this] noexcept { sampling_ = false; });
+            const auto prior = capture_->contact.sampled;
+            capture_->at = now;
+            capture_->contact.sampled = port_;
+            const auto changed = gestures::apply_move(edit, field_.component, input->value, now);
+            std::ranges::for_each(values::borrowed(owner->entry.get() == this && capture_->active() ? owner.get() : nullptr), [&](Overlay& overlay) {
+                held_ = std::move(standalone);
+                reading_ = changed ? std::move(input) : std::unexpected{ON_wString{refused}};
+                changed_ = changed_ || changed.has_value();
+                asked_ = false;
+                overlay.last_at = now;
+                capture_->contact.sampled = changed ? capture_->contact.sampled : prior;
+                std::ranges::for_each(values::borrowed(changed ? drag.get() : nullptr), [&](Pointer_drag& moved) { follow(moved, edit); });
+            });
+            scene::redraw(*list_);
+        });
+    };
+    std::ranges::for_each(shown, [&](const Held_part&) { input ? apply() : refuse(); });
 }
 
 auto Entry::accept(Overlay& overlay, scene::Clock::time_point now, bool confirm) -> bool {
     const auto port = viewport::viewport_of(port_.viewport_serial);
     const bool live = port && shown_in(overlay, *port).has_value();
     const bool accepted = live && !sampling_ && reading_ && (refusal().IsEmpty() || (confirm && std::exchange(asked_, true)));
-    if (accepted) {
+    const auto submit = [&] {
         auto held = std::move(held_);
         const auto gesture = overlay.gesture.authority();
         close(overlay, now, true);
         return checkpoint_.has_value() || (held && capture_->active() && !overlay.entry && overlay.gesture.authority() == gesture && commit(overlay, std::move(held), now).has_value());
-    }
-    if (!live || !confirm || !HasKeyboardFocus()) {
-        close(overlay, now);
-    } else if (asked_) {
-        scene::redraw(*list_);
-    }
-    return false;
+    };
+    const auto decline = [&] {
+        const bool editing = live && confirm && HasKeyboardFocus();
+        std::ranges::for_each(values::borrowed(editing ? nullptr : &overlay), [&](Overlay& owner) { close(owner, now); });
+        std::ranges::for_each(values::borrowed(editing && asked_ ? list_.get() : nullptr), [](const scene::List& list) static { scene::redraw(list); });
+        return false;
+    };
+    return accepted ? submit() : decline();
 }
 
 auto Entry::finish_pointer(Overlay& overlay, scene::Clock::time_point now) -> void {
-    if (checkpoint_) {
-        close(overlay, now, !sampling_ && reading_ && refusal().IsEmpty());
-    }
+    std::ranges::for_each(values::borrowed(checkpoint_ ? &overlay : nullptr), [&](Overlay& owner) { close(owner, now, !sampling_ && reading_ && refusal().IsEmpty()); });
 }
 
 auto Entry::step(double steps, scene::Clock::time_point now) -> void {
@@ -451,21 +438,22 @@ auto Entry::advance(Overlay& owner, Part target, Direction direction, scene::Clo
     const auto context = committed && ready() && owner.focus == prior && view && view->DocumentRuntimeSerialNumber() == document && owner.shows(*view) ? document_of(*capture_) : std::nullopt;
     std::ranges::for_each(context, [&](CRhinoDoc& doc) {
         const auto canvas = owner.canvas;
-        if (!next) {
-            if (selected && canvas && canvas->HasKeyboardFocus() && !canvas->MoveKeyboardFocusToSibling(direction == Direction::forward, &doc)) {
-                canvas->release_keyboard_focus(doc);
-            }
-            return;
-        }
-        const auto reached = owner.part_of(next->first);
-        if (reached && owner.focused() != reached->part()) {
-            take_focus(owner, doc, reached->part(), CRhinoUserInterfaceObject::FocusReason::Navigation, now, serial);
-        }
-        const auto current = ready() && document_of(*capture_) ? owner.part_of(next->first) : std::nullopt;
-        std::ranges::for_each(current, [&](const Held_part& row) {
-            const auto field = owner.focused() == row.part() ? resolve_field(owner, row, serial, *rows, next->second) : std::nullopt;
-            std::ranges::for_each(field, [&](const scene::Field& offered) { return enter_value(owner, doc, row.part(), std::nullopt, now, offered, serial); });
-        });
+        const auto leave = [&] {
+            std::ranges::for_each(values::borrowed(selected && canvas && canvas->HasKeyboardFocus() ? canvas.get() : nullptr), [&](Canvas& surface) {
+                const bool passed = surface.MoveKeyboardFocusToSibling(direction == Direction::forward, &doc);
+                std::ranges::for_each(values::borrowed(passed ? nullptr : &surface), [&doc](Canvas& last) { last.release_keyboard_focus(doc); });
+            });
+        };
+        const auto enter = [&](const Part_reference& stop, const scene::Field& offered) {
+            const auto unfocused = owner.part_of(stop).transform(&Held_part::part).and_then([&](Part part) { return owner.focused() == part ? std::nullopt : std::optional{part}; });
+            std::ranges::for_each(unfocused, [&](Part part) { take_focus(owner, doc, part, CRhinoUserInterfaceObject::FocusReason::Navigation, now, serial); });
+            const auto current = ready() && document_of(*capture_) ? owner.part_of(stop) : std::nullopt;
+            std::ranges::for_each(current, [&](const Held_part& row) {
+                const auto field = owner.focused() == row.part() ? resolve_field(owner, row, serial, *rows, offered) : std::nullopt;
+                std::ranges::for_each(field, [&](const scene::Field& resolved) { return enter_value(owner, doc, row.part(), std::nullopt, now, resolved, serial); });
+            });
+        };
+        next ? enter(next->first, next->second) : leave();
     });
     return true;
 }
@@ -483,14 +471,12 @@ auto Entry::OnKeyDown(unsigned int key, unsigned int flags) -> bool {
                     return true;
                 },
                 [&](Direction direction) {
-                    if (!refusal().IsEmpty()) {
-                        return true;
-                    }
-                    if (checkpoint_) {
+                    const auto submit = [&] {
                         const bool accepted = accept(*owner, now);
                         return accepted || owner->entry.get() == this;
-                    }
-                    return owner->part_of(target_).transform([&](const Held_part& part) { return advance(*owner, part.part(), direction, now); }).value_or(false);
+                    };
+                    const auto proceed = [&] { return owner->part_of(target_).transform([&](const Held_part& part) { return advance(*owner, part.part(), direction, now); }).value_or(false); };
+                    return !refusal().IsEmpty() || (checkpoint_ ? submit() : proceed());
                 },
                 [&](Cancel) {
                     close(*owner, now);
@@ -537,34 +523,28 @@ auto Entry::close(Overlay& overlay, scene::Clock::time_point now, bool keep) -> 
         const bool owned = entry.HasKeyboardFocus();
         const auto prior = overlay.focus;
         const auto drag = entry.drag_.lock();
-        const bool restore_drag = !keep && entry.changed_ && drag && drag->held && entry.capture_->active();
-        if (restore_drag) {
-            entry.restore(*drag, now);
-        } else if (!keep && entry.sampling_ && entry.checkpoint_) {
+        const bool restorable = !keep && entry.changed_ && drag && drag->held && entry.capture_->active();
+        const auto interrupted = values::borrowed(!keep && !restorable && entry.sampling_ && entry.checkpoint_ ? &*entry.checkpoint_ : nullptr);
+        std::ranges::for_each(values::borrowed(restorable ? drag.get() : nullptr), [&](Pointer_drag& changed) { entry.restore(changed, now); });
+        std::ranges::for_each(interrupted, [&entry](const Checkpoint& saved) {
             entry.capture_->sample_version += 1U;
-            entry.capture_->contact.sampled = entry.checkpoint_->sampled;
-        }
-        if (!keep && !entry.checkpoint_ && entry.capture_->active()) {
-            entry.capture_->at = now;
-            entry.capture_->revoke();
-        }
+            entry.capture_->contact.sampled = saved.sampled;
+        });
+        std::ranges::for_each(values::borrowed(!keep && !entry.checkpoint_ && entry.capture_->active() ? entry.capture_.get() : nullptr), [now](gestures::Authority& cancelled) {
+            cancelled.at = now;
+            cancelled.revoke();
+        });
         entry.SetVisible(false);
         const bool removed = retire(entry);
         entry.held_.reset();
-        if (entry.reported_ && (!overlay.entry || overlay.entry->authority() != entry.capture_)) {
-            entry.notify_field(rhino_display_event_kind_field_closed);
-        }
-        if (!overlay.entry && overlay.canvas && overlay.focus == prior && !overlay.canvas->HasKeyboardFocus()) {
-            const bool restore = owned && (overlay.gesture.authority() == entry.capture_ || overlay.focused());
-            if (restore) {
-                std::ranges::for_each(document_of(*entry.capture_), [&](CRhinoDoc& document) { overlay.canvas->take_keyboard_focus(document, FocusReason::Unknown); });
-            } else {
-                overlay.blur(now);
-            }
-        }
-        if (removed) {
-            scene::redraw(*entry.list_);
-        }
+        const auto reported = values::borrowed(entry.reported_ && (!overlay.entry || overlay.entry->authority() != entry.capture_) ? &entry : nullptr);
+        std::ranges::for_each(reported, [](const Entry& closed) static { closed.notify_field(rhino_display_event_kind_field_closed); });
+        const auto unfocused = values::borrowed(!overlay.entry && overlay.canvas && overlay.focus == prior && !overlay.canvas->HasKeyboardFocus() ? overlay.canvas.get() : nullptr);
+        std::ranges::for_each(unfocused, [&](Canvas& canvas) {
+            const auto refocus = [&] { std::ranges::for_each(document_of(*entry.capture_), [&](CRhinoDoc& document) { canvas.take_keyboard_focus(document, FocusReason::Unknown); }); };
+            owned && (overlay.gesture.authority() == entry.capture_ || overlay.focused()) ? refocus() : overlay.blur(now);
+        });
+        std::ranges::for_each(values::borrowed(removed ? entry.list_.get() : nullptr), [](const scene::List& list) static { scene::redraw(list); });
     });
 }
 
@@ -627,10 +607,11 @@ auto enter_value(Overlay& overlay, const CRhinoDoc& document, Part part, std::op
         const auto solving = overlay.gesture.held<Solving>().transform(&Solving::state).value_or(nullptr);
         const auto earlier = overlay.entry;
         std::ranges::for_each(values::borrowed(earlier.get()), [&](Entry& held) { held.close(overlay, now); });
-        if (!solving && (!earlier || (!overlay.entry && stage_of(overlay.gesture) == Stage::idle))) {
+        const bool idle = !solving && (!earlier || (!overlay.entry && stage_of(overlay.gesture) == Stage::idle));
+        std::ranges::for_each(values::borrowed(idle ? current->list.get() : nullptr), [&](scene::List& list) {
             abandon(overlay, now);
-            scene::settle(*current->list, now);
-        }
+            scene::settle(list, now);
+        });
         const auto resolved = overlay.part_of(requested).and_then([&](Held_part row) -> std::optional<Held_part> {
             return (!solving && (row.list->pending || stage_of(overlay.gesture) != Stage::idle)) || overlay.entry ? std::nullopt : std::optional{std::move(row)};
         });

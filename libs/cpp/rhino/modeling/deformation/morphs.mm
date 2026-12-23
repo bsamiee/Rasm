@@ -148,13 +148,10 @@ struct Configured final : ON_SpaceMorph {
             return valid_prefix(output);
         };
         const auto serial = [&] {
-            for (const auto index : std::views::indices(points.size())) {
+            return values::each(std::views::indices(points.size()), [&](std::size_t index) {
                 output[index] = place(points[index]);
-                if (!std::bit_cast<ON_3dPoint>(output[index]).IsValid()) {
-                    return index;
-                }
-            }
-            return points.size();
+                return std::bit_cast<ON_3dPoint>(output[index]).IsValid() ? std::expected<void, std::size_t>{} : std::unexpected{index};
+            }).error_or(points.size());
         };
         return points.size() > 1U && std::ranges::all_of(steps, &Step::independent) ? parallel() : serial();
     }
@@ -309,7 +306,7 @@ extern "C" rhino_status rhino_morph_create(const rhino_morph_definition* definit
 
 extern "C" void rhino_morph_destroy(void* _Nullable morph) noexcept { std::default_delete<Morph>{}(static_cast<Morph*>(morph)); }
 
-// --- [SUBJECTS]
+// --- [APPLICATION]
 
 namespace {
 

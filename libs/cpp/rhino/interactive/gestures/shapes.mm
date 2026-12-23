@@ -126,32 +126,33 @@ auto arc_mode(rhino_arc_mode requested) -> std::expected<std::optional<CArgsRhin
     });
 }
 
+auto first_prompt(CArgsRhinoGetArc::eArcMode mode) -> void (CArgsRhinoGetArc::*)(const wchar_t*) {
+    switch (mode) {
+    case CArgsRhinoGetArc::center_start_end:
+    case CArgsRhinoGetArc::center_start_angle:
+    case CArgsRhinoGetArc::center_mid_end:
+    case CArgsRhinoGetArc::center_mid_angle:
+        return &CArgsRhinoGetArc::SetCenterPrompt;
+    case CArgsRhinoGetArc::start_mid_end:
+    case CArgsRhinoGetArc::start_end_mid:
+    case CArgsRhinoGetArc::start_end_dir:
+    case CArgsRhinoGetArc::start_dir_end:
+    case CArgsRhinoGetArc::start_end_radius:
+    case CArgsRhinoGetArc::tan_tan_tan:
+    case CArgsRhinoGetArc::curve_end:
+    case CArgsRhinoGetArc::start_end_height:
+        return &CArgsRhinoGetArc::SetStartPrompt;
+    }
+    __builtin_verbose_trap("gestures", "arc mode outside CArgsRhinoGetArc::eArcMode");
+}
+
 auto arc(const rhino_shape_request& request, const CRhinoDoc& document) -> std::expected<rhino_shape_answer, values::Rhino_error> {
     const auto& stated = request.data.arc;
     CArgsRhinoGetArc args;
     return arc_mode(stated.mode)
         .and_then([&](std::optional<CArgsRhinoGetArc::eArcMode> mode) {
             std::ranges::for_each(mode, std::bind_front(&CArgsRhinoGetArc::SetArcMode, &args));
-            return prompt(request.prompt, [&](const wchar_t* text) {
-                switch (args.ArcMode()) {
-                case CArgsRhinoGetArc::center_start_end:
-                case CArgsRhinoGetArc::center_start_angle:
-                case CArgsRhinoGetArc::center_mid_end:
-                case CArgsRhinoGetArc::center_mid_angle:
-                    args.SetCenterPrompt(text);
-                    break;
-                case CArgsRhinoGetArc::start_mid_end:
-                case CArgsRhinoGetArc::start_end_mid:
-                case CArgsRhinoGetArc::start_end_dir:
-                case CArgsRhinoGetArc::start_dir_end:
-                case CArgsRhinoGetArc::start_end_radius:
-                case CArgsRhinoGetArc::tan_tan_tan:
-                case CArgsRhinoGetArc::curve_end:
-                case CArgsRhinoGetArc::start_end_height:
-                    args.SetStartPrompt(text);
-                    break;
-                }
-            });
+            return prompt(request.prompt, [&args](const wchar_t* text) { std::invoke(first_prompt(args.ArcMode()), args, text); });
         })
         .and_then([&] {
             return values::all(radial(args, stated.radial, &CArgsRhinoGetArc::SetDefaultRadius),

@@ -87,12 +87,12 @@ typedef struct rhino_depth_band {
 
 [[gnu::nothrow]] rhino_status rhino_depth_read(void* pipeline, int32_t frame_height, rhino_region region, float* pixels, size_t count, float* _Nullable nearest, float* _Nullable farthest);
 
+[[gnu::nothrow]] rhino_status rhino_depth_client_read(void* viewport, rhino_screen_point client, float* depth);
+
 // The sample array has area.width * area.height elements and is borrowed during delivery
 [[gnu::nothrow]] rhino_status rhino_depth_view_read(uint32_t document, rhino_uuid viewport, const rhino_region* _Nullable region, bool color, rhino_rows frames);
 
 [[gnu::nothrow]] rhino_status rhino_depth_view_sample(uint32_t document, rhino_uuid viewport, const rhino_depth_view* request, rhino_rows snapshots);
-
-[[gnu::nothrow]] rhino_status rhino_depth_client_read(void* viewport, rhino_screen_point client, float* depth);
 
 [[gnu::nothrow]] rhino_status rhino_depth_seen(void* pipeline, rhino_point place, bool* visible);
 

@@ -406,10 +406,9 @@ private:
             attrs.m_dNear = depth[0];
             attrs.m_dFar = depth[1];
         });
-        if (viewport && !settings_.clipping.empty() && attrs.m_ClippingPlanes.Count() == 0) {
-            const auto& inherited = viewport->View().m_clipping_planes;
-            attrs.m_ClippingPlanes.Append(inherited.Count(), inherited.Array());
-        }
+        const auto inherited = viewport.and_then(
+            [&](const CRhinoViewport& port) { return values::borrowed(!settings_.clipping.empty() && attrs.m_ClippingPlanes.Count() == 0 ? &port.View().m_clipping_planes : nullptr); });
+        std::ranges::for_each(inherited, [&attrs](const ON_SimpleArray<ON_ClippingPlaneInfo>& planes) { attrs.m_ClippingPlanes.Append(planes.Count(), planes.Array()); });
         attrs.m_ClippingPlanes.Append(static_cast<int>(settings_.clipping.size()), settings_.clipping.data());
     }
 };
@@ -435,9 +434,8 @@ public:
     auto NotifyConduit(EConduitNotifiers notification, CRhinoDisplayPipeline& pipeline) -> void override {
         const auto now = scene::Clock::now();
         values::contain([&] {
-            if (notification == CN_PIPELINEDELETED) {
-                retire_pipeline(pipeline, now);
-            }
+            const auto deleted = values::borrowed(notification == CN_PIPELINEDELETED ? &pipeline : nullptr);
+            std::ranges::for_each(deleted, [&](const CRhinoDisplayPipeline& retired) { retire_pipeline(retired, now); });
         });
     }
 
@@ -461,13 +459,8 @@ private:
                     std::erase_if(list->evaluations, discard);
                     std::erase_if(list->measurements, discard);
                 });
-                if (view != 0U && !viewport::viewport_of(view)) {
-                    for_hosts(held, [&](const std::shared_ptr<scene::Host>& host) {
-                        if (host->overlaid()) {
-                            host->redefined(now);
-                        }
-                    });
-                }
+                const auto unviewed = values::borrowed(view != 0U && !viewport::viewport_of(view) ? &held : nullptr);
+                std::ranges::for_each(unviewed, [now](scene::Scene& orphaned) { for_hosts(orphaned, [now](const std::shared_ptr<scene::Host>& host) { host->redefined(now); }); });
             };
             std::ranges::for_each(values::borrowed(owner.get()), retire);
         });

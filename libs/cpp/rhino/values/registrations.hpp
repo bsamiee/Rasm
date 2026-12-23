@@ -1,10 +1,12 @@
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <concepts>
 #include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <type_traits>
 #include <utility>
 
@@ -55,10 +57,11 @@ private:
         auto operator=(Guard&&) -> Guard& = delete("only the final owner can release a callback");
 
         ~Guard() noexcept {
-            if (adopted.load(std::memory_order::relaxed) && callbacks.released != nullptr) {
+            const auto release = adopted.load(std::memory_order::relaxed) && callbacks.released != nullptr ? std::optional{std::bind_front(callbacks.released, callbacks.context)} : std::nullopt;
+            std::ranges::for_each(release, [](const auto& owed) static {
                 const Protected_region region;
-                contain(std::bind_front(callbacks.released, callbacks.context));
-            }
+                contain(owed);
+            });
         }
     };
 

@@ -25,11 +25,28 @@
 #include "rhino/interactive/scene/formats.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/projections.hpp"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
 
 namespace rhino::interactive::scene {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+namespace {
+
+constexpr auto channel_stages = values::Correspondence{
+    values::Row{.encoded = CSupportChannels::SC_DRAWBACKGROUND, .decoded = rhino_pipeline_stage_flags_background},
+    values::Row{.encoded = CSupportChannels::SC_PREDRAWMIDDLEGROUND, .decoded = rhino_pipeline_stage_flags_middleground},
+    values::Row{.encoded = CSupportChannels::SC_PREDRAWOBJECTS, .decoded = rhino_pipeline_stage_flags_middleground},
+    values::Row{.encoded = CSupportChannels::SC_POSTDRAWOBJECTS, .decoded = rhino_pipeline_stage_flags_middleground},
+    values::Row{.encoded = CSupportChannels::SC_DRAWFOREGROUND, .decoded = rhino_pipeline_stage_flags_foreground},
+    values::Row{.encoded = CSupportChannels::SC_DRAWOVERLAY, .decoded = rhino_pipeline_stage_flags_overlays},
+    values::Row{.encoded = CSupportChannels::SC_POSTPROCESSFRAMEBUFFER, .decoded = rhino_pipeline_stage_flags_post_process}
+};
+
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -141,30 +158,36 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
     const auto prior = std::exchange(evaluation.refreshed, key);
     const bool redefined = !prior || prior->lettering.defined != list.defined || different_view;
     const bool revaluing = redefined || *prior != key;
-    if (revaluing || viewed) {
-        evaluation.prepared.reset();
-        if (different_view) {
-            evaluation.chosen.clear();
-            evaluation.taken.clear();
-            evaluation.candidates.clear();
-        }
-        const auto shown = !evaluation.complete && !evaluation.measuring && evaluation.read_level == 0U ? list.evaluation(view.serial) : std::nullopt;
-        if (shown && &*shown != &evaluation && shown->view.id == view.id && shown->view.document == view.document) {
-            evaluation.chosen = shown->choices();
-            evaluation.taken = shown->taken;
-            evaluation.candidates.clear();
-        }
-    }
+    std::ranges::for_each(values::borrowed(revaluing || viewed ? &evaluation : nullptr), [&](Evaluation& stale) {
+        stale.prepared.reset();
+        std::ranges::for_each(values::borrowed(different_view ? &stale : nullptr), [](Evaluation& moved) static {
+            moved.chosen.clear();
+            moved.taken.clear();
+            moved.candidates.clear();
+        });
+        const auto shown = !stale.complete && !stale.measuring && stale.read_level == 0U ? list.evaluation(view.serial) : std::nullopt;
+        const auto peer =
+            shown.and_then([&](Evaluation& held) { return &held != &stale && held.view.id == view.id && held.view.document == view.document ? std::optional<const Evaluation&>{held} : std::nullopt; });
+        std::ranges::for_each(peer, [&stale](const Evaluation& held) {
+            stale.chosen = held.choices();
+            stale.taken = held.taken;
+            stale.candidates.clear();
+        });
+    });
     Interaction interaction = evaluation.complete ? Interaction{} : list.interaction;
-    if (interaction.focus_viewport != 0U && interaction.focus_viewport != view.serial) {
-        interaction.focused.reset();
-        interaction.focus_viewport = 0U;
-    }
-    if (interaction.hover_viewport != 0U && interaction.hover_viewport != view.serial) {
-        interaction.hovered.reset();
-        interaction.hover_viewport = 0U;
-        interaction.station.reset();
-    }
+    const auto elsewhere = [&](unsigned int Interaction::* viewport) {
+        const unsigned int serial = std::invoke(viewport, interaction);
+        return values::borrowed(serial != 0U && serial != view.serial ? &interaction : nullptr);
+    };
+    std::ranges::for_each(elsewhere(&Interaction::focus_viewport), [](Interaction& held) static {
+        held.focused.reset();
+        held.focus_viewport = 0U;
+    });
+    std::ranges::for_each(elsewhere(&Interaction::hover_viewport), [](Interaction& held) static {
+        held.hovered.reset();
+        held.hover_viewport = 0U;
+        held.station.reset();
+    });
     const auto resolved = [&](const Refresh_rows& due) -> Evaluation& {
         const auto freezing = values::borrowed(view.viewport ? &evaluation : nullptr);
         std::ranges::for_each(freezing, [&](Evaluation& working) {
@@ -271,9 +294,7 @@ auto in_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_poi
         };
         const auto advanced = [&] -> Evaluation& {
             const auto existing = std::ranges::find_if(slots, same_frame);
-            if (existing != slots.end()) {
-                frame.at = existing->frame->at;
-            }
+            frame.at = existing != slots.end() ? existing->frame->at : now;
             Evaluation& evaluation = workspace(list, view.serial, complete, measuring);
             refresh(list, evaluation, view, frame.at, !measuring && evaluation.read_level == 0U).frame = std::move(frame);
             evaluation.sighted.reset();
@@ -370,25 +391,6 @@ auto viewless(List& list, Clock::time_point now) -> Evaluation& {
 
 namespace {
 
-auto stage_of(unsigned int channel) -> rhino_pipeline_stage_flags {
-    switch (channel) {
-    case CSupportChannels::SC_DRAWBACKGROUND:
-        return rhino_pipeline_stage_flags_background;
-    case CSupportChannels::SC_PREDRAWMIDDLEGROUND:
-    case CSupportChannels::SC_PREDRAWOBJECTS:
-    case CSupportChannels::SC_POSTDRAWOBJECTS:
-        return rhino_pipeline_stage_flags_middleground;
-    case CSupportChannels::SC_DRAWFOREGROUND:
-        return rhino_pipeline_stage_flags_foreground;
-    case CSupportChannels::SC_DRAWOVERLAY:
-        return rhino_pipeline_stage_flags_overlays;
-    case CSupportChannels::SC_POSTPROCESSFRAMEBUFFER:
-        return rhino_pipeline_stage_flags_post_process;
-    default:
-        return rhino_pipeline_stage_flags_none;
-    }
-}
-
 auto port_origin(const View& view) -> ON_2dVector {
     return ON_2dVector{static_cast<double>(std::min(view.port.left, view.port.right)), static_cast<double>(std::min(view.port.top, view.port.bottom))};
 }
@@ -418,63 +420,61 @@ auto sample_apertures(List& list, const CRhinoViewport& viewport, std::optional<
     const auto active = pipeline.and_then(rhino::viewport::active_viewport_of);
     const auto current = active && &*active == &viewport && !output_pass(*pipeline) ? view_of(*pipeline) : std::nullopt;
     const bool live = state && current && hosted(*state, list.handle, viewport, &Host::shows) && !magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_hidden);
-    if (!live || (pointer && !viewport_contains(viewport, *current, *pointer))) {
-        return std::nullopt;
-    }
     const auto same = [&](const Evaluation& evaluation) {
         return !evaluation.apertures.empty() && evaluation.frame && evaluation.frame->pipeline == pipeline->RuntimeSerialNumber() && evaluation.view.matches(*current) && evaluation.prepared
                && evaluation.prepared->defined == list.defined;
     };
-    const auto found = std::ranges::find_if(list.evaluations, same);
-    if (found == list.evaluations.end()) {
-        return std::nullopt;
-    }
-    const ON_Viewport& camera = *current->viewport;
-    const auto offset = port_origin(*current);
-    const auto centroid = [](std::span<const rhino_display_aperture_vertex> polygon) static {
-        const auto points = polygon | std::views::transform([](const rhino_display_aperture_vertex& vertex) static { return std::bit_cast<ON_2dVector>(vertex.device); });
-        return ON_2dPoint{std::ranges::fold_left(points, ON_2dVector::ZeroVector, std::plus{}) / static_cast<double>(polygon.size())};
-    };
-    const auto depth_point = [&](ON_2dPoint screen, double depth) -> std::optional<ON_3dPoint> {
-        ON_Line ray;
-        const ON_Interval range{camera.FrustumNear(), camera.FrustumFar()};
-        return range.IsIncreasing() && camera.GetFrustumLine(screen.x, screen.y, ray) ? valid(ray.PointAt(range.NormalizedParameterAt(depth))) : std::nullopt;
-    };
-    const auto exposed = [&](const ON_3dPoint& point) { return rhino::viewport::seen(*pipeline, pipeline->ModelTransform().Inverse() * point); };
-    const auto part_range = parts_of(list, selection);
-    const auto rank = [](const Hit& hit) static { return std::tuple{hit.passive, hit.priority, hit.distance, hit.depth}; };
-    const auto frontmost = [&](std::ranges::input_range auto&& entries, auto sample) {
-        const auto winning = [&](const std::optional<Hit>& prior, const std::optional<Hit>& next) { return next && (!prior || rank(*next) < rank(*prior)) ? next : prior; };
-        return std::ranges::fold_left(std::forward<decltype(entries)>(entries) | std::views::transform(sample), std::optional<Hit>{}, winning);
-    };
-    const auto sample_batch = [&](const Aperture_batch& batch) {
-        const auto sample = [&](const rhino_display_aperture& row) -> std::optional<Hit> {
-            const bool tested = magic_enum::enum_flags_test(row.flags, rhino_display_aperture_flags_depth);
-            const bool layer = selection.depth == Depth::every || (selection.depth == Depth::tested) == tested;
-            const auto& part = list.rows->parts[row.part];
-            const bool input = !selection.inputs || ((*selection.inputs >> std::to_underlying(part.input.kind)) & 1U) != 0U;
-            const bool responsive = !selection.responsive || list.rows->facts[row.part].responsive;
-            const bool enabled = contains(part_range, row.part) && found->placements[row.part].shown > 0.0 && !std::ranges::binary_search(selection.culled, row.part) && !is_disabled(list, row.part)
-                                 && !list.marked[row.part].hidden;
-            if (!layer || !input || !responsive || !enabled || !belongs_to(part, current->id)) {
-                return std::nullopt;
-            }
-            const auto polygon = slice(batch.vertices, row.vertices);
-            const ON_2dPoint at = pointer ? *pointer - offset : centroid(polygon);
-            const ON_2dPoint screen = pointer.value_or(at + offset);
-            const auto sample_at = [&] {
-                return aperture_sample(row, polygon, at, camera).and_then([&](Hit hit) -> std::optional<Hit> {
-                    const auto seen = [&] { return hit.contact_world.or_else([&] { return depth_point(screen, hit.depth); }).transform(exposed).value_or(false); };
-                    hit.passive = part.input.kind == rhino_input_kind_passive;
-                    hit.priority = part.rank == 0U ? std::numeric_limits<std::uint32_t>::max() : part.rank;
-                    return !tested || seen() ? std::optional{hit} : std::nullopt;
-                });
-            };
-            return pointer || viewport_contains(viewport, *current, screen) ? sample_at() : std::nullopt;
+    const bool admitted = live && (!pointer || viewport_contains(viewport, *current, *pointer));
+    const auto found = admitted ? std::ranges::find_if(list.evaluations, same) : list.evaluations.end();
+    const auto sampled = [&](const Evaluation& shown) {
+        const ON_Viewport& camera = *current->viewport;
+        const auto offset = port_origin(*current);
+        const auto centroid = [](std::span<const rhino_display_aperture_vertex> polygon) static {
+            const auto points = polygon | std::views::transform([](const rhino_display_aperture_vertex& vertex) static { return std::bit_cast<ON_2dVector>(vertex.device); });
+            return ON_2dPoint{std::ranges::fold_left(points, ON_2dVector::ZeroVector, std::plus{}) / static_cast<double>(polygon.size())};
         };
-        return frontmost(batch.rows | std::views::reverse, sample);
+        const auto depth_point = [&](ON_2dPoint screen, double depth) -> std::optional<ON_3dPoint> {
+            ON_Line ray;
+            const ON_Interval range{camera.FrustumNear(), camera.FrustumFar()};
+            return range.IsIncreasing() && camera.GetFrustumLine(screen.x, screen.y, ray) ? valid(ray.PointAt(range.NormalizedParameterAt(depth))) : std::nullopt;
+        };
+        const auto exposed = [&](const ON_3dPoint& point) { return rhino::viewport::seen(*pipeline, pipeline->ModelTransform().Inverse() * point); };
+        const auto part_range = parts_of(list, selection);
+        const auto rank = [](const Hit& hit) static { return std::tuple{hit.passive, hit.priority, hit.distance, hit.depth}; };
+        const auto frontmost = [&](std::ranges::input_range auto&& entries, auto sample) {
+            const auto winning = [&](const std::optional<Hit>& prior, const std::optional<Hit>& next) { return next && (!prior || rank(*next) < rank(*prior)) ? next : prior; };
+            return std::ranges::fold_left(std::forward<decltype(entries)>(entries) | std::views::transform(sample), std::optional<Hit>{}, winning);
+        };
+        const auto sample_batch = [&](const Aperture_batch& batch) {
+            const auto sample = [&](const rhino_display_aperture& row) -> std::optional<Hit> {
+                const bool tested = magic_enum::enum_flags_test(row.flags, rhino_display_aperture_flags_depth);
+                const bool layer = selection.depth == Depth::every || (selection.depth == Depth::tested) == tested;
+                const auto& part = list.rows->parts[row.part];
+                const bool input = !selection.inputs || ((*selection.inputs >> std::to_underlying(part.input.kind)) & 1U) != 0U;
+                const bool responsive = !selection.responsive || list.rows->facts[row.part].responsive;
+                const bool enabled = contains(part_range, row.part) && shown.placements[row.part].shown > 0.0 && !std::ranges::binary_search(selection.culled, row.part) && !is_disabled(list, row.part)
+                                     && !list.marked[row.part].hidden;
+                const auto sample_at = [&] {
+                    const auto polygon = slice(batch.vertices, row.vertices);
+                    const ON_2dPoint at = pointer ? *pointer - offset : centroid(polygon);
+                    const ON_2dPoint screen = pointer.value_or(at + offset);
+                    const auto measured = [&] {
+                        return aperture_sample(row, polygon, at, camera).and_then([&](Hit hit) -> std::optional<Hit> {
+                            const auto seen = [&] { return hit.contact_world.or_else([&] { return depth_point(screen, hit.depth); }).transform(exposed).value_or(false); };
+                            hit.passive = part.input.kind == rhino_input_kind_passive;
+                            hit.priority = part.rank == 0U ? std::numeric_limits<std::uint32_t>::max() : part.rank;
+                            return !tested || seen() ? std::optional{hit} : std::nullopt;
+                        });
+                    };
+                    return pointer || viewport_contains(viewport, *current, screen) ? measured() : std::nullopt;
+                };
+                return layer && input && responsive && enabled && belongs_to(part, current->id) ? sample_at() : std::nullopt;
+            };
+            return frontmost(batch.rows | std::views::reverse, sample);
+        };
+        return frontmost(shown.apertures | std::views::reverse, sample_batch);
     };
-    return frontmost(found->apertures | std::views::reverse, sample_batch);
+    return found != list.evaluations.end() ? sampled(*found) : std::nullopt;
 }
 
 }
@@ -488,27 +488,24 @@ auto set_apertures(Scene& state,
     std::span<const rhino_display_aperture_vertex> vertices) -> std::expected<void, values::Rhino_error> {
     const auto now = Clock::now();
     const auto channel = values::borrowed(pipeline.ChannelAttrs()).transform(&CChannelAttributes::m_nActiveChannel).value_or(0U);
-    const auto active = stage_of(channel);
     const bool live = !output_pass(pipeline) && !pipeline.InQuickDrawSurface() && !pipeline.IsCloned();
-    return values::require(live && active != rhino_pipeline_stage_flags_none && stage == active, values::Rhino_error::declined)
-        .and_then([&] { return state.lists.find(handle); })
-        .and_then([&](std::shared_ptr<List> list) {
-            return values::require(list->current(definition) && list->read_depth() == 0U, values::Rhino_error::mismatched).and_then([&] {
-                return list->read(now, [&] {
-                    return values::present(in_frame(*list, pipeline, now, false, false), values::Rhino_error::declined).and_then([&](Evaluation& evaluation) {
-                        std::erase_if(evaluation.apertures, [channel](const Aperture_batch& batch) { return batch.channel == channel; });
-                        const auto copy = [&] {
-                            const auto target = viewport::viewport_of(evaluation.viewport);
-                            const bool visible = target && target->ViewportId() == evaluation.view.id && target->DocumentRuntimeSerialNumber() == evaluation.view.document
-                                                 && !magic_enum::enum_flags_test(list->rows->presence, rhino_presence_flags_hidden) && hosted(state, list->handle, *target, &Host::shows);
-                            return values::require(visible && std::ranges::all_of(apertures, [&](const auto& row) { return usable(*list->rows, row, vertices); }), values::Rhino_error::mismatched)
-                                .transform([&] { evaluation.apertures.emplace_back(apertures | std::ranges::to<std::vector>(), vertices | std::ranges::to<std::vector>(), stage, channel); });
-                        };
-                        return apertures.empty() ? values::all() : copy();
-                    });
+    return values::require(live && channel_stages.decode(channel) == stage, values::Rhino_error::declined).and_then([&] { return state.lists.find(handle); }).and_then([&](std::shared_ptr<List> list) {
+        return values::require(list->current(definition) && list->read_depth() == 0U, values::Rhino_error::mismatched).and_then([&] {
+            return list->read(now, [&] {
+                return values::present(in_frame(*list, pipeline, now, false, false), values::Rhino_error::declined).and_then([&](Evaluation& evaluation) {
+                    std::erase_if(evaluation.apertures, [channel](const Aperture_batch& batch) { return batch.channel == channel; });
+                    const auto copy = [&] {
+                        const auto target = viewport::viewport_of(evaluation.viewport);
+                        const bool visible = target && target->ViewportId() == evaluation.view.id && target->DocumentRuntimeSerialNumber() == evaluation.view.document
+                                             && !magic_enum::enum_flags_test(list->rows->presence, rhino_presence_flags_hidden) && hosted(state, list->handle, *target, &Host::shows);
+                        return values::require(visible && std::ranges::all_of(apertures, [&](const auto& row) { return usable(*list->rows, row, vertices); }), values::Rhino_error::mismatched)
+                            .transform([&] { evaluation.apertures.emplace_back(apertures | std::ranges::to<std::vector>(), vertices | std::ranges::to<std::vector>(), stage, channel); });
+                    };
+                    return apertures.empty() ? values::all() : copy();
                 });
             });
         });
+    });
 }
 
 auto aperture_hit(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection) -> std::optional<Hit> { return sample_apertures(list, viewport, pointer, selection); }

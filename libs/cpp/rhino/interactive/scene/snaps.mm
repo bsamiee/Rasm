@@ -17,9 +17,9 @@
 
 namespace rhino::interactive::scene {
 
-namespace {
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
 
 auto snap_all(std::ranges::input_range auto&& items, auto submit) -> bool {
     return std::ranges::fold_left(items, false, [&](bool changed, const auto& item) { return submit(item) || changed; });
@@ -49,13 +49,9 @@ auto snap_event_at(const CRhinoObject& object, const CRhinoSnapContext& context,
 }
 
 auto add_intersections(const CRhinoObject& object, const ON_NurbsCurve& curve, const CRhinoSnapContext& local, const CRhinoSnapContext& source, const ON_Xform& placed) -> void {
-    if (!source.m_bIntSnapCheck || (local.m_snap_mode & CRhinoAppSettings::os_intersection) == 0U) {
-        return;
-    }
-    const int remaining = std::max(RhMaxIntSnapCandidateCount() - source.m_int_snap_candidates.Count(), 0);
-    if (remaining == 0) {
-        return;
-    }
+    const bool intersecting = source.m_bIntSnapCheck && (local.m_snap_mode & CRhinoAppSettings::os_intersection) != 0U;
+    const int remaining = intersecting ? RhMaxIntSnapCandidateCount() - source.m_int_snap_candidates.Count() : 0;
+    const auto vacancy = remaining > 0 ? std::optional{remaining} : std::nullopt;
     const auto candidate_of = [&](int span) {
         ON_BezierCurve bezier;
         double parameter = 0.0;
@@ -80,7 +76,7 @@ auto add_intersections(const CRhinoObject& object, const ON_NurbsCurve& curve, c
                                                                                                                                                                          : std::nullopt;
     };
     const auto append = [&](const CRhinoIntSnapCandidate& candidate) { const_cast<ON_ClassArray<CRhinoIntSnapCandidate>&>(source.m_int_snap_candidates).Append(candidate); };
-    std::ranges::for_each(bezier_spans(curve) | std::views::transform(candidate_of) | std::views::join | std::views::take(remaining), append);
+    std::ranges::for_each(vacancy, [&](int count) { std::ranges::for_each(bezier_spans(curve) | std::views::transform(candidate_of) | std::views::join | std::views::take(count), append); });
 }
 
 auto snap_primitive(

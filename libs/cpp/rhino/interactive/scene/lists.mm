@@ -264,13 +264,10 @@ auto departure_of(const List& live, const Rows& next, Clock::time_point now) -> 
         double longest{};
         std::vector<std::uint32_t> parts;
         std::ranges::for_each(indices_of(shown.parts), [&](std::uint32_t part) {
-            if (!stays(part)) {
-                const double seconds = std::ranges::max(themes_of(shown, shown.parts[part]) | std::views::transform([&](const rhino_style& style) { return spans_of(shown, style).leave; }));
-                if (seconds > 0.0) {
-                    parts.push_back(part);
-                    longest = std::max(longest, seconds);
-                }
-            }
+            const auto leave = [&] { return std::ranges::max(themes_of(shown, shown.parts[part]) | std::views::transform([&](const rhino_style& style) { return spans_of(shown, style).leave; })); };
+            const double seconds = stays(part) ? 0.0 : leave();
+            parts.append_range(seconds > 0.0 ? std::optional{part} : std::nullopt);
+            longest = std::max(longest, seconds);
         });
         return parts.empty() ? std::nullopt : std::optional{Departure{.evaluations = {}, .parts = std::move(parts), .until = Clock::after(now, longest)}};
     };
@@ -285,57 +282,53 @@ auto announce(List& list, Clock::time_point now, bool observed = false) -> void 
         const auto current = [&] { return list.current(generation) && registered(); };
         const bool observing = observed || magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_observe);
         const auto retire = [&](rhino_display_event_kind kind, std::optional<std::uint32_t>& part, unsigned int& serial) -> std::optional<gestures::Event> {
-            if (!part && serial == 0U) {
-                return std::nullopt;
-            }
-            const auto view = values::borrowed<const CRhinoViewport>(CRhinoViewport::FromRuntimeSerialNumber(serial));
-            const auto last = std::ranges::find(list.evaluations, serial, &Evaluation::viewport);
-            const auto eligible = [&] {
-                const auto& row = list.rows->parts[*part];
-                const auto shown = [&] {
-                    return list.read(now, [&] {
-                        const auto sample = shown_in(list, *view, now);
-                        return sample && evaluate(Reader{list, *sample, *part}, row.shown) > 0.0;
-                    });
+            const auto review = [&] -> std::optional<gestures::Event> {
+                const auto view = values::borrowed<const CRhinoViewport>(CRhinoViewport::FromRuntimeSerialNumber(serial));
+                const auto last = std::ranges::find(list.evaluations, serial, &Evaluation::viewport);
+                const auto eligible = [&] {
+                    const auto& row = list.rows->parts[*part];
+                    const auto shown = [&] {
+                        return list.read(now, [&] {
+                            const auto sample = shown_in(list, *view, now);
+                            return sample && evaluate(Reader{list, *sample, *part}, row.shown) > 0.0;
+                        });
+                    };
+                    const bool same_view = last == list.evaluations.end() || (last->view.id == view->ViewportId() && last->view.document == view->DocumentRuntimeSerialNumber());
+                    return list.rows->facts[*part].responsive && (kind != rhino_display_event_kind_focused || row.input.kind != rhino_input_kind_passive) && !list.marked[*part].hidden
+                           && !is_disabled(list, *part) && same_view && belongs_to(row, view->ViewportId())
+                           && magic_enum::enum_flags_test(presentation(list, *view).flags, rhino_display_presentation_flags_live)
+                           && (row.shown.program.count == 0U ? row.shown.constant > 0.0 : shown());
                 };
-                const bool same_view = last == list.evaluations.end() || (last->view.id == view->ViewportId() && last->view.document == view->DocumentRuntimeSerialNumber());
-                return list.rows->facts[*part].responsive && (kind != rhino_display_event_kind_focused || row.input.kind != rhino_input_kind_passive) && !list.marked[*part].hidden
-                       && !is_disabled(list, *part) && same_view && belongs_to(row, view->ViewportId())
-                       && magic_enum::enum_flags_test(presentation(list, *view).flags, rhino_display_presentation_flags_live) && (row.shown.program.count == 0U ? row.shown.constant > 0.0 : shown());
+                const auto release = [&] -> std::optional<gestures::Event> {
+                    part.reset();
+                    serial = 0U;
+                    list.measurements.clear();
+                    return !observing                       ? std::nullopt
+                           : last == list.evaluations.end() ? std::optional{gestures::Event::in(kind, view)}
+                                                            : std::optional{gestures::Event{.object = {.document = last->view.document, .id = {}}, .kind = kind, .viewport = last->view.id}};
+                };
+                return part && view && values::contain(false, eligible) ? std::nullopt : release();
             };
-            if (part && view && values::contain(false, eligible)) {
-                return std::nullopt;
-            }
-            part.reset();
-            serial = 0U;
-            list.measurements.clear();
-            return !observing                       ? std::nullopt
-                   : last == list.evaluations.end() ? std::optional{gestures::Event::in(kind, view)}
-                                                    : std::optional{gestures::Event{.object = {.document = last->view.document, .id = {}}, .kind = kind, .viewport = last->view.id}};
+            return part || serial != 0U ? review() : std::nullopt;
         };
         auto& interaction = list.interaction;
         const auto hover = retire(rhino_display_event_kind_hovered, interaction.hovered, interaction.hover_viewport);
         const auto focus = retire(rhino_display_event_kind_focused, interaction.focused, interaction.focus_viewport);
-        if (!current()) {
-            return;
-        }
-        gestures::notify(list, {.kind = rhino_display_event_kind_adopted, .definition = generation});
-        if (hover && !interaction.hovered && registered()) {
-            gestures::notify(list, *hover);
-        }
-        if (focus && !interaction.focused && registered()) {
-            gestures::notify(list, *focus);
-        }
-        const auto attached = current() ? hosts_of(*state, list.handle) | std::views::keys | std::ranges::to<std::vector>() : std::vector<rhino_handle>{};
-        std::ranges::for_each(attached | std::views::take_while([&](rhino_handle) { return current(); }), [&](rhino_handle handle) {
-            if (const auto host = state->hosts.find(handle)) {
-                const auto retained = host->get();
-                retained->redefined(now);
-            }
+        const auto due = [&](const std::optional<gestures::Event>& event [[clang::lifetimebound]], const std::optional<std::uint32_t>& part) {
+            return event && !part && registered() ? std::optional<const gestures::Event&>{*event} : std::nullopt;
+        };
+        std::ranges::for_each(values::borrowed(current() ? &list : nullptr), [&](List& live) {
+            const auto notify = [&live](const gestures::Event& event) { gestures::notify(live, event); };
+            notify({.kind = rhino_display_event_kind_adopted, .definition = generation});
+            std::ranges::for_each(due(hover, interaction.hovered), notify);
+            std::ranges::for_each(due(focus, interaction.focused), notify);
+            const auto attached = current() ? hosts_of(*state, list.handle) | std::views::keys | std::ranges::to<std::vector>() : std::vector<rhino_handle>{};
+            std::ranges::for_each(attached | std::views::take_while([&](rhino_handle) { return current(); }), [&](rhino_handle handle) {
+                const auto retained = state->hosts.find(handle).transform([](const std::shared_ptr<Host>& host) static { return host; }).value_or(nullptr);
+                std::ranges::for_each(values::borrowed(retained.get()), [now](Host& host) { host.redefined(now); });
+            });
+            std::ranges::for_each(values::borrowed(!attached.empty() && current() ? &live : nullptr), [](const List& drawn) static { redraw(drawn); });
         });
-        if (!attached.empty() && current()) {
-            redraw(list);
-        }
     });
 }
 
@@ -435,27 +428,20 @@ auto adopt(List& list, List_snapshot next, Clock::time_point now) -> void {
     edit.reset();
     list.pending.reset();
     static_cast<List_snapshot&>(list) = std::move(next);
-    if (redefined) {
-        announce(list, now, observed);
-    }
+    std::ranges::for_each(values::borrowed(redefined ? &list : nullptr), [now, observed](List& live) { announce(live, now, observed); });
 }
 
 }
 
 auto settle(List& list, Clock::time_point now) -> void {
     const auto next = list.pending;
-    if (next && keeps(list, *next)) {
-        adopt(list, successor_of(list, next), now);
-    }
+    std::ranges::for_each(values::borrowed(next && keeps(list, *next) ? &list : nullptr), [&](List& live) { adopt(live, successor_of(live, next), now); });
 }
 
 auto define(List& list, Rows rows, Clock::time_point now) -> void {
     auto next = std::make_shared<const Rows>(std::move(rows));
-    if (keeps(list, *next)) {
-        adopt(list, successor_of(list, next), now);
-    } else {
-        list.pending = std::move(next);
-    }
+    const auto defer = [&] { list.pending = std::move(next); };
+    keeps(list, *next) ? adopt(list, successor_of(list, next), now) : defer();
 }
 
 auto List::finish_read(Clock::time_point now) noexcept -> void {
@@ -468,10 +454,10 @@ auto List::finish_read(Clock::time_point now) noexcept -> void {
                 values::post([owner = held.state, key = held.handle, now] {
                     const auto dispatched = Clock::now();
                     const values::Protected_region region;
-                    if (const auto target = access_of(owner, key)) {
-                        target->list->readers.adoption_queued_ = false;
-                        settle(*target->list, std::max(now, dispatched));
-                    }
+                    std::ranges::for_each(access_of(owner, key), [&](const List_access& target) {
+                        target.list->readers.adoption_queued_ = false;
+                        settle(*target.list, std::max(now, dispatched));
+                    });
                 });
                 held.readers.adoption_queued_ = true;
             });

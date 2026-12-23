@@ -37,6 +37,10 @@ struct Settings {
         auto matches(const Change& other) const noexcept -> bool { return field == other.field && serial == other.serial; }
     };
 
+    [[clang::no_destroy]] static inline constinit std::vector<Settings*> active{};
+    std::vector<Change> changes;
+    std::vector<rhino_object> objects;
+
     Settings() { active.push_back(this); }
 
     Settings(Settings&&) = delete("the active viewport scopes refer to their original addresses");
@@ -73,10 +77,6 @@ struct Settings {
         remember(field, target, std::bind_back(write, std::move(saved)));
         return std::invoke(write, target, value);
     }
-
-    [[clang::no_destroy]] static inline constinit std::vector<Settings*> active{};
-    std::vector<Change> changes;
-    std::vector<rhino_object> objects;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

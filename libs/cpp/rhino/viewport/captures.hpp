@@ -88,9 +88,9 @@ inline auto mapped_pixel(ON_2iPoint point, ON_2iSize logical, ON_2iSize frame) -
                : std::nullopt;
 }
 
+auto deliver_image(const CRhinoDib& image, const rhino_rows& receiver, std::optional<ON_2iSize> size = std::nullopt) -> std::expected<void, values::Rhino_error>;
+
 auto draw_mask(CRhinoDisplayPipeline& pipeline, CRhinoDib& drawn, const CDisplayPipelineAttributes& attributes, ON_2iSize size, const rhino_frame_mask& request)
     -> std::expected<void, values::Rhino_error>;
-
-auto deliver_image(const CRhinoDib& image, const rhino_rows& receiver, std::optional<ON_2iSize> size = std::nullopt) -> std::expected<void, values::Rhino_error>;
 
 }

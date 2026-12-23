@@ -284,36 +284,22 @@ auto measure_programs(Rows& rows) -> std::expected<Programs, Refusal> {
                 stack = above;
                 const Step& stated = steps[std::to_underlying(operation.kind)];
                 const auto component = operation.component;
-                switch (stated.operand) {
-                case Operand::placed:
-                    reads.parts.insert(component);
-                    break;
-                case Operand::component:
-                    reads.components.insert(component);
-                    break;
-                case Operand::leaf:
-                case Operand::part:
-                case Operand::binary:
-                    break;
-                }
                 const Observation observation = stated.observation;
+                const auto read = stated.operand == Operand::placed      ? std::optional<std::flat_set<std::uint32_t>&>{reads.parts}
+                                  : stated.operand == Operand::component ? std::optional<std::flat_set<std::uint32_t>&>{reads.components}
+                                                                         : std::nullopt;
+                const auto observed = observation.subject == Observation::Subject::point  ? std::optional<std::flat_set<std::uint32_t>&>{programs.measured}
+                                      : observation.subject == Observation::Subject::seen ? std::optional<std::flat_set<std::uint32_t>&>{sighted}
+                                                                                          : std::nullopt;
+                const auto include = [component](std::flat_set<std::uint32_t>& members) { members.insert(component); };
+                const auto taken = observation.subject == Observation::Subject::taken ? std::optional{std::array{component, operation.second}} : std::nullopt;
+                std::ranges::for_each(read, include);
+                std::ranges::for_each(observed, include);
+                std::ranges::for_each(taken, [&rows](const std::array<std::uint32_t, 2>& place) { rows.places.insert(place); });
                 relative = relative || observation.per_reader;
                 reads.measures = reads.measures || observation.measures;
                 reads.sights = reads.sights || observation.sights;
                 rows.tracks_pointer = rows.tracks_pointer || observation.pointer;
-                switch (observation.subject) {
-                case Observation::Subject::point:
-                    programs.measured.insert(component);
-                    break;
-                case Observation::Subject::seen:
-                    sighted.insert(component);
-                    break;
-                case Observation::Subject::taken:
-                    rows.places.insert(std::array{component, operation.second});
-                    break;
-                case Observation::Subject::none:
-                    break;
-                }
                 reads.digest = std::ranges::fold_left(words_of(rows, stated, operation), reads.digest, mixed);
             });
         };
@@ -325,9 +311,8 @@ auto measure_programs(Rows& rows) -> std::expected<Programs, Refusal> {
             .transform([&] {
                 rows.stack = std::max(rows.stack, stack.deepest);
                 reads.varies = program.count != 0U;
-                if (program.count > 1U && !relative) {
-                    rows.programs.insert(key);
-                }
+                const auto shared = program.count > 1U && !relative ? std::optional<std::uint64_t>{key} : std::nullopt;
+                std::ranges::for_each(shared, [&rows](std::uint64_t id) { rows.programs.insert(id); });
             });
     }).transform([&] {
         rows.sighted = std::move(sighted).extract();

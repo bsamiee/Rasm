@@ -92,7 +92,7 @@ typedef struct rhino_unroll_result {
     int32_t source_index;
 } rhino_unroll_result;
 
-// --- [INTERSECTIONS]
+// --- [CROSSINGS]
 
 typedef struct rhino_surface_limits {
     rhino_interval u;

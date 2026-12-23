@@ -79,7 +79,7 @@ auto draw_leader(const Lens& lens, const Candidate& candidate, const Look& look,
 auto draw_caption(const Lens& lens, const Reader& reader, const Calibration& ruler, const Look& look, const ON_Color& ink, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
     const rhino_style& style = look.row;
     const Rows& rows = reader.rows();
-    const auto text = [&] {
+    const auto text = [&] -> std::optional<ON_wString> {
         const rhino_format distance{.factor = 1.0, .items = {}, .pieces = {}, .suffix = {}, .unset = {}, .digits = -1, .dimension = 1, .kind = rhino_format_kind_length, .angle = {}, .reserved = {}};
         return format(rows, distance, ruler.length, document_of(view), format_space(view.serial));
     };
@@ -100,9 +100,7 @@ auto draw_caption(const Lens& lens, const Reader& reader, const Calibration& rul
         caption.width = 0.0;
         std::ranges::for_each(at(toward).or_else([&] { return at(-toward); }), [&](const Anchor& placed) { label(pipeline, run, placed, caption, false, std::nullopt); });
     };
-    if (look.font_size > 0.0) {
-        drawn(text());
-    }
+    std::ranges::for_each(look.font_size > 0.0 ? text() : std::nullopt, drawn);
 }
 
 }
@@ -153,10 +151,10 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
                 return true;
             };
             const bool drawn = draw_in_pass(state, pipeline, [&](const Render_pass& pass) { return pass.bound(Fragment::magnified).transform(paint).value_or(false); });
-            if (drawn) {
-                draw_leader(lens, candidate, look, rim, pipeline);
+            std::ranges::for_each(drawn ? std::optional{rim} : std::nullopt, [&](const ON_Color& edge) {
+                draw_leader(lens, candidate, look, edge, pipeline);
                 std::ranges::for_each(ruler, [&](const Calibration& placed) { draw_caption(lens, reader, placed, look, ink, view, pipeline); });
-            }
+            });
             return drawn;
         })
         .value_or(false);

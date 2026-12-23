@@ -180,10 +180,10 @@ auto write_dib_pixels(CRhinoDib& dib, const std::function<std::expected<void, Rh
             std::optional<std::expected<void, Rhino_error>> result;
             const auto stride = dib.ScanWidth();
             auto deliver = [&](CRhinoDib::Pixel& pixel) {
-                if (!result) {
-                    result.emplace(unpooled_catch(
-                        outcome_of, [&] { return storage_of(pixel.bmi, stride, borrowed(pixel.dib_bits)).and_then([&](const Dib_storage& storage) { return write(storage.pixels(native)); }); }));
-                }
+                result = result.or_else([&] {
+                    return std::optional{unpooled_catch(
+                        outcome_of, [&] { return storage_of(pixel.bmi, stride, borrowed(pixel.dib_bits)).and_then([&](const Dib_storage& storage) { return write(storage.pixels(native)); }); })};
+                });
                 return false;
             };
             static_cast<void>(

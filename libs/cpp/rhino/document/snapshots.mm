@@ -72,6 +72,10 @@ auto write_texts(std::uint32_t document, CRhinoDocProperties& properties, const 
     struct Text_edit {
         std::optional<const ON_wString&> previous;
         std::optional<const ON_wString&> requested;
+
+        auto before() const -> const ON_wString& { return previous ? *previous : ON_wString::EmptyString; }
+
+        auto after(bool replaces) const -> const ON_wString& { return requested ? *requested : replaces ? ON_wString::EmptyString : before(); }
     };
 
     ON_ClassArray<ON_UserString> previous;
@@ -80,17 +84,9 @@ auto write_texts(std::uint32_t document, CRhinoDocProperties& properties, const 
     std::map<ON_wString, Text_edit, decltype(by_key)> edits{by_key};
     std::ranges::for_each(previous, [&](const ON_UserString& row) { edits.try_emplace(row.m_key, Text_edit{.previous = row.m_string_value, .requested = std::nullopt}); });
     std::ranges::for_each(stated, [&](const ON_UserString& row) { edits[row.m_key].requested = row.m_string_value; });
-    std::vector<ON_UserString> writes;
-    std::vector<ON_UserString> rollback;
-    std::ranges::for_each(edits, [&](const auto& row) {
-        const auto& [key, edit] = row;
-        const ON_wString& before = edit.previous ? *edit.previous : ON_wString::EmptyString;
-        const ON_wString& after = edit.requested ? *edit.requested : replaces ? ON_wString::EmptyString : before;
-        if (before.CompareOrdinal(after, false) != 0) {
-            writes.push_back(user_string(key, after));
-            rollback.push_back(user_string(key, before));
-        }
-    });
+    auto changed = edits | std::views::filter([replaces](const auto& row) { return row.second.before().CompareOrdinal(row.second.after(replaces), false) != 0; });
+    const auto writes = changed | std::views::transform([replaces](const auto& row) { return user_string(row.first, row.second.after(replaces)); }) | std::ranges::to<std::vector>();
+    const auto rollback = changed | std::views::transform([](const auto& row) static { return user_string(row.first, row.second.before()); }) | std::ranges::to<std::vector>();
     const auto apply = [&](int count) {
         auto restore = boost::scope::make_scope_exit([&] noexcept {
             values::contain([&] {

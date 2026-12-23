@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <expected>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <utility>
@@ -137,9 +138,15 @@ auto past_grip_threshold(const ON_2dPoint& origin, const CRhinoViewport& viewpor
 
 namespace {
 
-auto owns_input(const Subject& subject) -> bool {
-    const auto authority = subject.authority();
-    return authority == nullptr || authority->active();
+auto owns_input(const std::shared_ptr<Authority>& authority) -> bool { return authority == nullptr || authority->active(); }
+
+auto owns_input(const Subject& subject) -> bool { return owns_input(subject.authority()); }
+
+auto attach(std::optional<boost::scope::scope_exit<Unbind_getter>>& binding, const std::shared_ptr<Authority>& authority, CRhinoGet& getter) -> void {
+    std::ranges::for_each(values::borrowed(binding ? nullptr : authority.get()), [&](Authority& held) {
+        binding.emplace(bind_getter(authority, getter));
+        held.announce();
+    });
 }
 
 auto valid_movement(const std::optional<Movement>& moved) -> bool {
@@ -178,59 +185,59 @@ auto Defined_drag::get() -> std::expected<Drag_result, values::Rhino_error> {
         binding_.reset();
         active = prior;
     }};
-    if (const auto authority = subject_.authority(); authority != nullptr) {
-        if (!authority->active()) {
-            return std::unexpected{values::Rhino_error::declined};
-        }
-        binding_.emplace(bind_getter(authority, *this));
-        authority->announce();
-        if (!authority->active()) {
-            return std::unexpected{values::Rhino_error::declined};
-        }
-    }
-    const bool feedback = ObjectList().DisplayFeedbackEnabled();
-    show_feedback(true);
-    const boost::scope::scope_exit stopped{[this, feedback] noexcept {
-        values::contain([&] { show_feedback(feedback); });
-        values::contain([&] { ResetGrips(false); });
-    }};
-    const CRhinoGet::result result = GetPoint(nullptr, true);
-    const auto capture = subject_.authority();
-    if (capture != nullptr && (!capture->active() || result == CRhinoGet::timeout)) {
-        return std::unexpected{values::Rhino_error::declined};
-    }
-    const auto pose = [](const Movement& movement) static { return movement.xform; };
-    Drag_result ended{
-        .result = result,
-        .command = CommandResult(),
-        .number = result == CRhinoGet::number ? std::optional{Number()} : std::nullopt,
-        .view = values::borrowed(View()),
-        .last_transform = accepted_.transform(pose),
-        .viewport = event_viewport_
-    };
-    const auto finish = [&] {
-        const ON_2iPoint window = Point2d();
-        const auto view = values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(event_viewport_)).and_then([&](CRhinoViewport& sampled) {
-            const bool serves = ended.view.transform([&sampled](CRhinoView& parent) { return sampled.ParentView() == &parent; }).value_or(window == ON_2iPoint::Unset);
-            return serves ? std::optional<CRhinoViewport&>{sampled} : std::nullopt;
-        });
-        return values::present(view, values::Rhino_error::declined).and_then([&](CRhinoViewport& receiving) {
-            return sample(receiving, Point(), window, scene::Clock::now()).and_then([&](Sampled final) {
-                const auto equivalent = [&] {
-                    Pointer input = final.pointer;
-                    input.pressure = input.pressure.or_else([&] { return sampled_->pointer.pressure; });
-                    return sampled_->pointer.same_input(input);
-                };
-                const bool cached = sampled_ && sampled_->viewport == final.viewport && equivalent();
-                return resolve(receiving, cached ? *sampled_ : final).transform([&](const std::optional<Movement>& motion) {
-                    ended.transform = motion.transform(pose);
-                    ended.last_transform = accepted_.transform(pose);
-                    return ended;
+    const auto authority = subject_.authority();
+    const auto owned = [&authority] { return values::require(owns_input(authority), values::Rhino_error::declined); };
+    const auto ask = [&] {
+        const bool feedback = ObjectList().DisplayFeedbackEnabled();
+        show_feedback(true);
+        const boost::scope::scope_exit stopped{[this, feedback] noexcept {
+            values::contain([&] { show_feedback(feedback); });
+            values::contain([&] { ResetGrips(false); });
+        }};
+        const CRhinoGet::result result = GetPoint(nullptr, true);
+        const auto capture = subject_.authority();
+        const bool retained = capture == nullptr || (capture->active() && result != CRhinoGet::timeout);
+        return values::require(retained, values::Rhino_error::declined).and_then([&] {
+            const auto pose = [](const Movement& movement) static { return movement.xform; };
+            Drag_result ended{
+                .result = result,
+                .command = CommandResult(),
+                .number = result == CRhinoGet::number ? std::optional{Number()} : std::nullopt,
+                .view = values::borrowed(View()),
+                .last_transform = accepted_.transform(pose),
+                .viewport = event_viewport_
+            };
+            const auto finish = [&] {
+                const ON_2iPoint window = Point2d();
+                const auto view = values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(event_viewport_)).and_then([&](CRhinoViewport& sampled) {
+                    const bool serves = ended.view.transform([&sampled](CRhinoView& parent) { return sampled.ParentView() == &parent; }).value_or(window == ON_2iPoint::Unset);
+                    return serves ? std::optional<CRhinoViewport&>{sampled} : std::nullopt;
                 });
-            });
+                return values::present(view, values::Rhino_error::declined).and_then([&](CRhinoViewport& receiving) {
+                    return sample(receiving, Point(), window, scene::Clock::now()).and_then([&](Sampled final) {
+                        const auto equivalent = [&] {
+                            Pointer input = final.pointer;
+                            input.pressure = input.pressure.or_else([&] { return sampled_->pointer.pressure; });
+                            return sampled_->pointer.same_input(input);
+                        };
+                        const bool cached = sampled_ && sampled_->viewport == final.viewport && equivalent();
+                        return resolve(receiving, cached ? *sampled_ : final).transform([&](const std::optional<Movement>& motion) {
+                            ended.transform = motion.transform(pose);
+                            ended.last_transform = accepted_.transform(pose);
+                            return ended;
+                        });
+                    });
+                });
+            };
+            return result == CRhinoGet::point ? values::contain(std::unexpected{values::Rhino_error::failed}, finish) : std::expected<Drag_result, values::Rhino_error>{ended};
         });
     };
-    return result == CRhinoGet::point ? values::contain(std::unexpected{values::Rhino_error::failed}, finish) : std::expected<Drag_result, values::Rhino_error>{ended};
+    return owned()
+        .and_then([&] {
+            attach(binding_, authority, *this);
+            return owned();
+        })
+        .and_then(ask);
 }
 
 auto Defined_drag::sample(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, scene::Clock::time_point now) const
@@ -238,11 +245,11 @@ auto Defined_drag::sample(const CRhinoViewport& viewport, const ON_3dPoint& poin
     const unsigned int serial = viewport.RuntimeSerialNumber();
     return values::require(exclusions_.allows(SnapEvent()), values::Rhino_error::declined)
         .and_then([&] -> std::expected<Pointer, values::Rhino_error> {
-            if (window && *window == ON_2iPoint::Unset && sampled_ && sampled_->viewport == serial && sampled_->pointer.point == point) {
-                const Pointer& prior = sampled_->pointer;
+            const bool unmoved = window && *window == ON_2iPoint::Unset && sampled_ && sampled_->viewport == serial && sampled_->pointer.point == point;
+            const auto resampled = [&](const Pointer& prior) -> std::expected<Pointer, values::Rhino_error> {
                 return pointer_from(prior.screen, point, prior.ray, *this, NSApp.currentEvent, now, prior.device, prior.dpi);
-            }
-            return pointer_at(viewport, point, *this, now, window);
+            };
+            return unmoved ? resampled(sampled_->pointer) : pointer_at(viewport, point, *this, now, window);
         })
         .transform([serial](Pointer taken) { return Sampled{.pointer = std::move(taken), .viewport = serial}; });
 }
@@ -272,15 +279,13 @@ auto Defined_drag::CalculateTransform(CRhinoViewport& viewport, const ON_3dPoint
                                return motion ? std::optional<const Movement&>{*motion} : std::optional<const Movement&>{accepted_};
                            })
                            .value_or(std::optional<const Movement&>{accepted_});
-    if (!owns_input(subject_)) {
-        return FALSE;
-    }
-    std::ranges::for_each(moved, [&](const Movement& movement) {
+    const std::optional<const Movement&> applied = owns_input(subject_) ? moved : std::nullopt;
+    std::ranges::for_each(applied, [&](const Movement& movement) {
         xform = movement.xform;
         const auto [x, y, z] = movement.grip_scales.value_or(std::array{ON_UNSET_VALUE, ON_UNSET_VALUE, ON_UNSET_VALUE});
         SetGripFrameTransform(x, y, z);
     });
-    return moved ? TRUE : FALSE;
+    return applied ? TRUE : FALSE;
 }
 
 auto Defined_drag::OnMouseDown(CRhinoViewport& viewport, UINT, const ON_3dPoint& point, const ON_2iPoint* window) -> void {
@@ -292,10 +297,7 @@ auto Defined_drag::OnMouseDown(CRhinoViewport& viewport, UINT, const ON_3dPoint&
         sampled_ = sample(viewport, point, values::borrowed(window), scene::Clock::now());
         return sampled_.transform([&](const Sampled& pressed) {
             subject_.on_press(*this, viewport, pressed.pointer);
-            if (const auto authority = subject_.authority(); authority != nullptr && !binding_) {
-                binding_.emplace(bind_getter(authority, *this));
-                authority->announce();
-            }
+            attach(binding_, subject_.authority(), *this);
             show_feedback(owns_input(subject_));
         });
     };
@@ -307,13 +309,9 @@ auto Defined_drag::OnMouseMove(CRhinoViewport& viewport, UINT flags, const ON_3d
         event_viewport_ = viewport.RuntimeSerialNumber();
         const auto next = sample(viewport, point, values::borrowed(window), scene::Clock::now());
         const bool repeated = sampled_ && next && sampled_->viewport == next->viewport && sampled_->pointer.same_input(next->pointer);
-        if (!repeated) {
-            sampled_ = next;
-        }
+        std::ranges::for_each(values::borrowed(repeated ? nullptr : &next), [this](const std::expected<Sampled, values::Rhino_error>& taken) { sampled_ = taken; });
         CRhinoGetXform::OnMouseMove(viewport, flags, point, window);
-        if (owns_input(subject_)) {
-            std::ranges::for_each(subject_.pane(), &Pane::show);
-        }
+        std::ranges::for_each(owns_input(subject_) ? subject_.pane() : std::nullopt, &Pane::show);
     };
     values::contain([&] { return values::require(!resolving_ && owns_input(subject_), values::Rhino_error::declined).transform(move); });
 }
@@ -321,13 +319,12 @@ auto Defined_drag::OnMouseMove(CRhinoViewport& viewport, UINT flags, const ON_3d
 auto Defined_drag::DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void {
     const scene::Clock::time_point now = scene::Clock::now();
     values::contain([&] {
-        if (!owns_input(subject_)) {
-            return;
-        }
-        subject_.on_draw(pipeline, point, now);
-        if (owns_input(subject_)) {
-            CRhinoGetXform::DynamicDraw(pipeline, point);
-        }
+        return values::require(owns_input(subject_), values::Rhino_error::declined)
+            .and_then([&] {
+                subject_.on_draw(pipeline, point, now);
+                return values::require(owns_input(subject_), values::Rhino_error::declined);
+            })
+            .transform([&] { CRhinoGetXform::DynamicDraw(pipeline, point); });
     });
 }
 

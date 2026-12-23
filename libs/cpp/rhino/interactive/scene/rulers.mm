@@ -116,12 +116,12 @@ auto parameters_of(const Track& track, std::ranges::forward_range auto values) -
     const auto by_length = [&] {
         const auto lengths = positions | std::ranges::to<std::vector>();
         const auto measured = [&track](std::span<const double> ordered) {
-            if (ordered.size() == 1U) {
-                return std::vector{parameter_at(track, ordered.front())};
-            }
-            std::vector<double> found(ordered.size());
-            const bool mapped = !ordered.empty() && track.curve->GetNormalizedArcLengthPoints(static_cast<int>(ordered.size()), ordered.data(), found.data());
-            return mapped ? std::move(found) : std::vector<double>(ordered.size(), ON_UNSET_VALUE);
+            const auto batched = [&] {
+                std::vector<double> found(ordered.size());
+                const bool mapped = !ordered.empty() && track.curve->GetNormalizedArcLengthPoints(static_cast<int>(ordered.size()), ordered.data(), found.data());
+                return mapped ? std::move(found) : std::vector<double>(ordered.size(), ON_UNSET_VALUE);
+            };
+            return ordered.size() == 1U ? std::vector{parameter_at(track, ordered.front())} : batched();
         };
         const auto reordered = [&] {
             const auto ordered = (lengths | std::views::filter(ON_IsValid) | std::ranges::to<std::flat_set<double>>()).extract();
@@ -174,21 +174,21 @@ auto point_of(const Track& track, double value) -> std::optional<ON_3dPoint> { r
 
 auto ruler_curve_of(const Reader& reader, const rhino_ruler& ruler, const Track& track) -> std::unique_ptr<ON_Curve> {
     const ON_Interval authored{evaluate(reader, ruler.drawn_from), evaluate(reader, ruler.drawn_to)};
-    const auto fractions = fractions_of(track, authored);
-    if (!fractions || !fractions->IsInterval()) {
-        return nullptr;
-    }
-    std::unique_ptr<ON_Curve> curve{track.curve->DuplicateCurve()};
-    const double start = parameter_at(track, position_of(track, fractions->Min()));
-    const bool whole = track.closed && std::abs(fractions->Length()) >= 1.0 - ON_SQRT_EPSILON;
-    const auto trim = [&] {
-        const double end = parameter_at(track, position_of(track, fractions->Max()));
-        const bool wraps = track.closed && end < start;
-        const ON_Interval kept{start, wraps ? end + curve->Domain().Length() : end};
-        return ON_IsValid(end) && kept.IsIncreasing() && (!wraps || curve->ChangeClosedCurveSeam(start)) && curve->Trim(kept);
+    const auto drawn = [&track](const ON_Interval& fractions) -> std::unique_ptr<ON_Curve> {
+        std::unique_ptr<ON_Curve> curve{track.curve->DuplicateCurve()};
+        const double start = parameter_at(track, position_of(track, fractions.Min()));
+        const bool whole = track.closed && std::abs(fractions.Length()) >= 1.0 - ON_SQRT_EPSILON;
+        const auto trim = [&] {
+            const double end = parameter_at(track, position_of(track, fractions.Max()));
+            const bool wraps = track.closed && end < start;
+            const ON_Interval kept{start, wraps ? end + curve->Domain().Length() : end};
+            return ON_IsValid(end) && kept.IsIncreasing() && (!wraps || curve->ChangeClosedCurveSeam(start)) && curve->Trim(kept);
+        };
+        const auto turn = [&] { return equal(start, curve->Domain().Min()) || curve->ChangeClosedCurveSeam(start); };
+        return curve && ON_IsValid(start) && (whole ? turn() : trim()) ? std::move(curve) : nullptr;
     };
-    const auto turn = [&] { return equal(start, curve->Domain().Min()) || curve->ChangeClosedCurveSeam(start); };
-    return curve && ON_IsValid(start) && (whole ? turn() : trim()) ? std::move(curve) : nullptr;
+    const auto fractions = fractions_of(track, authored);
+    return fractions && fractions->IsInterval() ? drawn(*fractions) : nullptr;
 }
 
 // --- [VIEWS]
@@ -507,9 +507,7 @@ auto rule_ticks(const Ruler_context& context, const Ranking& ranking, Marks& mar
                 marks.line_positions.push_back(along);
                 marks.major.push_back(tick.fixed);
             });
-            if (marks.lines.size() != before) {
-                marks.stations.push_back({.value = tick.value, .major = tick.fixed});
-            }
+            marks.stations.append_range(marks.lines.size() != before ? std::optional{Ruler_station{.value = tick.value, .major = tick.fixed}} : std::nullopt);
         });
     });
 }

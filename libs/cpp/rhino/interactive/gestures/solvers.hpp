@@ -424,18 +424,18 @@ auto interact(scene::List& list, scene::Clock::time_point now, Change change) ->
     };
     std::ranges::for_each(changed(), [&](const scene::Interaction& next) {
         const auto prior = list.interaction;
-        const auto announce = [&](rhino_display_event_kind kind, auto part, auto viewport) {
+        const auto entered = [&](rhino_display_event_kind kind, auto part, auto viewport) -> std::optional<Event> {
             const auto& current = list.interaction;
             const bool moved = prior.*part != next.*part || prior.*viewport != next.*viewport;
             const bool retained = current.*part == next.*part && current.*viewport == next.*viewport;
-            if (moved && retained && magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_observe)) {
-                const auto serial = next.*part ? next.*viewport : prior.*viewport;
-                notify(list, Event::in(kind, values::borrowed<const CRhinoViewport>(CRhinoViewport::FromRuntimeSerialNumber(serial))));
-            }
+            const bool observed = moved && retained && magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_observe);
+            const auto serial = next.*part ? next.*viewport : prior.*viewport;
+            return observed ? std::optional{Event::in(kind, values::borrowed<const CRhinoViewport>(CRhinoViewport::FromRuntimeSerialNumber(serial)))} : std::nullopt;
         };
+        const auto announce = [&list](const Event& event) { notify(list, event); };
         scene::enter(list, next, now);
-        announce(rhino_display_event_kind_hovered, &scene::Interaction::hovered, &scene::Interaction::hover_viewport);
-        announce(rhino_display_event_kind_focused, &scene::Interaction::focused, &scene::Interaction::focus_viewport);
+        std::ranges::for_each(entered(rhino_display_event_kind_hovered, &scene::Interaction::hovered, &scene::Interaction::hover_viewport), announce);
+        std::ranges::for_each(entered(rhino_display_event_kind_focused, &scene::Interaction::focused, &scene::Interaction::focus_viewport), announce);
         scene::redraw(list);
     });
 }

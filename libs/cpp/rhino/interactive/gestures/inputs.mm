@@ -57,6 +57,9 @@ namespace {
 
 template <typename Geometry>
 struct Edge_slider {
+    Geometry geometry;
+    std::conditional_t<std::same_as<Geometry, ON_Mesh>, RhinoMeshEdgeSlider, RhinoSubDEdgeSlider> slider;
+
     Edge_slider(std::reference_wrapper<const Geometry> source, const ON_SimpleArray<std::int32_t>& edges, const ON_SimpleArray<std::int32_t>& vertices, double minimum)
         : geometry{source.get()}, slider{geometry, edges, vertices, minimum} {
         Geometry primed;
@@ -84,9 +87,6 @@ struct Edge_slider {
             })
             .transform([&](std::unique_ptr<ON_Geometry> slid) { return rhino_edge_slide_track{.point = std::bit_cast<rhino_point>(closest), .slide = slide, .geometry = slid.release()}; });
     }
-
-    Geometry geometry;
-    std::conditional_t<std::same_as<Geometry, ON_Mesh>, RhinoMeshEdgeSlider, RhinoSubDEdgeSlider> slider;
 };
 
 }

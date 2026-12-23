@@ -30,9 +30,11 @@
 
 namespace rhino::interactive::scene {
 
-namespace {
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [COORDINATES]
+
+namespace {
 
 auto text_xform_of(ON_2dPoint at, double angle) -> ON_Xform {
     return ON_Xform::RotationTransformationFromAngleRadians(-angle, ON_3dVector::ZAxis, ON_3dPoint{at}) * ON_Xform::TranslationTransformation(ON_2dVector{at})
@@ -56,57 +58,7 @@ auto dark_of(const ON_Color& ground) -> bool {
     return luminance + offset <= std::sqrt((1.0 + offset) * offset);
 }
 
-auto region_of(const ON_4fRect& rectangle) -> rhino_region {
-    const ON_4iRect pixels = pixels_of(rectangle);
-    return {.x = pixels.left, .y = pixels.top, .width = pixels.Width(), .height = pixels.Height()};
 }
-
-auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, std::optional<double> spread, const Look& look, std::optional<ON_Color> fill = std::nullopt) -> void {
-    const float width = pixel_length(look, look.width);
-    const float halo = pixel_length(look, look.halo_width);
-    const auto draw = [&](std::optional<ON_Color> border, float breadth, float extra, std::optional<ON_Color> face = std::nullopt) {
-        if (spread && (border || face)) {
-            const float outset = pixel_length(look, *spread) + extra;
-            const auto radius = [&](double corner) { return std::max(0.0F, pixel_length(look, corner) + outset); };
-            ON_4fRect box = rectangle;
-            box.InflateRect(outset, outset);
-            const auto rounded = [&](auto... corners) {
-                pipeline.DrawRoundedRectangle(
-                    box.CenterPoint(), box.Width(), box.Height(), radius(corners)..., border.value_or(ON_Color::UnsetColor), border ? breadth : 0.0F, face.value_or(ON_Color::UnsetColor));
-            };
-            std::apply(rounded, look.corners);
-        }
-    };
-    draw(halo > 0.0F ? painted(look.halo, look.opacity) : std::nullopt, width + (2.0F * halo), halo);
-    draw(width > 0.0F ? painted(look.stroke, look.opacity) : std::nullopt, width, 0.0F, fill);
-}
-
-}
-
-auto rectangle_of(const ON_BoundingBox& box) -> ON_4fRect { return {ON_2fPoint{box.m_min}, ON_2fPoint{box.m_max}}; }
-
-auto pixels_of(std::array<double, 4> edges) -> std::optional<ON_4iRect> {
-    constexpr auto minimum = static_cast<double>(std::numeric_limits<int>::min());
-    constexpr auto maximum = static_cast<double>(std::numeric_limits<int>::max());
-    const auto [left, top, right, bottom] = edges;
-    return std::ranges::all_of(edges, [](double coordinate) static { return coordinate >= minimum && coordinate <= maximum; }) && std::abs(right - left) <= maximum && std::abs(bottom - top) <= maximum
-               ? std::optional{ON_4iRect{static_cast<int>(left), static_cast<int>(top), static_cast<int>(right), static_cast<int>(bottom)}}
-               : std::nullopt;
-}
-
-auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
-    const auto [left, right] = std::minmax(rectangle.left, rectangle.right);
-    const auto [top, bottom] = std::minmax(rectangle.top, rectangle.bottom);
-    const std::array edges{std::floor(double{left}), std::floor(double{top}), std::ceil(double{right}), std::ceil(double{bottom})};
-    return left < right && top < bottom ? pixels_of(edges).value_or(ON_4iRect::Zero) : ON_4iRect::Zero;
-}
-
-auto plate_of(const Run& run, const rhino_style& row, double dpi) -> ON_BoundingBox {
-    const ON_2dVector inset = dpi * std::bit_cast<ON_2dVector>(row.inset);
-    return ON_BoundingBox{ON_3dPoint{run.min - inset}, ON_3dPoint{run.max + inset}};
-}
-
-auto shifted(ON_2dPoint at, double angle, ON_2dVector shift) -> ON_2dPoint { return text_xform_of(at, angle) * ON_2dPoint{shift}; }
 
 auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
     const auto rhino = viewport::active_viewport_of(pipeline);
@@ -150,6 +102,67 @@ auto view_in(const View& view, const ON_Xform& model) -> View {
     return placed;
 }
 
+auto rectangle_of(const ON_BoundingBox& box) -> ON_4fRect { return {ON_2fPoint{box.m_min}, ON_2fPoint{box.m_max}}; }
+
+auto pixels_of(std::array<double, 4> edges) -> std::optional<ON_4iRect> {
+    constexpr auto minimum = static_cast<double>(std::numeric_limits<int>::min());
+    constexpr auto maximum = static_cast<double>(std::numeric_limits<int>::max());
+    const auto [left, top, right, bottom] = edges;
+    return std::ranges::all_of(edges, [](double coordinate) static { return coordinate >= minimum && coordinate <= maximum; }) && std::abs(right - left) <= maximum && std::abs(bottom - top) <= maximum
+               ? std::optional{ON_4iRect{static_cast<int>(left), static_cast<int>(top), static_cast<int>(right), static_cast<int>(bottom)}}
+               : std::nullopt;
+}
+
+auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
+    const auto [left, right] = std::minmax(rectangle.left, rectangle.right);
+    const auto [top, bottom] = std::minmax(rectangle.top, rectangle.bottom);
+    const std::array edges{std::floor(double{left}), std::floor(double{top}), std::ceil(double{right}), std::ceil(double{bottom})};
+    return left < right && top < bottom ? pixels_of(edges).value_or(ON_4iRect::Zero) : ON_4iRect::Zero;
+}
+
+auto shifted(ON_2dPoint at, double angle, ON_2dVector shift) -> ON_2dPoint { return text_xform_of(at, angle) * ON_2dPoint{shift}; }
+
+// --- [DRAWING]
+
+namespace {
+
+auto region_of(const ON_4fRect& rectangle) -> rhino_region {
+    const ON_4iRect pixels = pixels_of(rectangle);
+    return {.x = pixels.left, .y = pixels.top, .width = pixels.Width(), .height = pixels.Height()};
+}
+
+auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, std::optional<double> spread, const Look& look, std::optional<ON_Color> fill = std::nullopt) -> void {
+    const float width = pixel_length(look, look.width);
+    const float halo = pixel_length(look, look.halo_width);
+    const auto draw = [&](std::optional<ON_Color> border, float breadth, float extra, std::optional<ON_Color> face = std::nullopt) {
+        std::ranges::for_each(border || face ? spread : std::nullopt, [&](double amount) {
+            const float outset = pixel_length(look, amount) + extra;
+            const auto radius = [&](double corner) { return std::max(0.0F, pixel_length(look, corner) + outset); };
+            ON_4fRect box = rectangle;
+            box.InflateRect(outset, outset);
+            const auto rounded = [&](auto... corners) {
+                pipeline.DrawRoundedRectangle(
+                    box.CenterPoint(), box.Width(), box.Height(), radius(corners)..., border.value_or(ON_Color::UnsetColor), border ? breadth : 0.0F, face.value_or(ON_Color::UnsetColor));
+            };
+            std::apply(rounded, look.corners);
+        });
+    };
+    draw(halo > 0.0F ? painted(look.halo, look.opacity) : std::nullopt, width + (2.0F * halo), halo);
+    draw(width > 0.0F ? painted(look.stroke, look.opacity) : std::nullopt, width, 0.0F, fill);
+}
+
+}
+
+auto blit(const Rows& rows, const rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
+    const bool rendered = rows.drawing(image.image).transform([&](viewport::Drawing& drawing) { return viewport::draw(drawing, pipeline, region_of(rectangle)).has_value(); }).value_or(false);
+    draw_rounded_rectangle(pipeline, rectangle, rendered ? std::nullopt : std::optional{look.inner}, look);
+}
+
+auto plate_of(const Run& run, const rhino_style& row, double dpi) -> ON_BoundingBox {
+    const ON_2dVector inset = dpi * std::bit_cast<ON_2dVector>(row.inset);
+    return ON_BoundingBox{ON_3dPoint{run.min - inset}, ON_3dPoint{run.max + inset}};
+}
+
 auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& row, double dpi) -> Anchor {
     const auto placed = [xform = text_xform_of(at, angle)](ON_BoundingBox box) {
         box.Transform(xform);
@@ -182,11 +195,6 @@ auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
     draw_panel(pipeline, box, look, rows);
     draw_rounded_rectangle(pipeline, box, focused ? std::optional{look.inner} : std::nullopt, look);
     write(pipeline, run, anchor, look);
-}
-
-auto blit(const Rows& rows, const rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
-    const bool rendered = rows.drawing(image.image).transform([&](viewport::Drawing& drawing) { return viewport::draw(drawing, pipeline, region_of(rectangle)).has_value(); }).value_or(false);
-    draw_rounded_rectangle(pipeline, rectangle, rendered ? std::nullopt : std::optional{look.inner}, look);
 }
 
 }

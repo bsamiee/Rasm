@@ -103,9 +103,7 @@ auto offset_pass(const ON_Surface& surface, const ON_NurbsCurve& path, const ON_
                 return span_max_deviation(*step.curve, probes).transform([&](double error) {
                     const auto midpoint = span.Mid();
                     step.max_error = std::max(step.max_error, error);
-                    if (error > tolerance && span.Includes(midpoint, true)) {
-                        step.splits.push_back(midpoint);
-                    }
+                    step.splits.append_range(error > tolerance && span.Includes(midpoint, true) ? std::optional{midpoint} : std::nullopt);
                 });
             };
             return values::require(knots.Count() > 1, values::Rhino_error::failed).and_then([&] { return values::each(knots | std::views::pairwise, sample); }).transform([&] {
@@ -128,45 +126,46 @@ auto offset_within(const ON_Surface& surface,
     const auto step = [&](std::uint32_t refinements) -> std::expected<std::optional<std::uint32_t>, values::Rhino_error> {
         return offset_pass(surface, path, heights, stations, tolerance, cancellation).and_then([&](Offset_step current) {
             const auto spine_count = path.CVCount();
-            const bool improved = !best || current.max_error < report.sampled_deviation;
+            const auto improvement = !best || current.max_error < report.sampled_deviation ? std::optional<Offset_step&>{current} : std::nullopt;
             const auto refine = [&] {
                 return values::each(current.splits, [&](double middle) {
                     return values::require(!cancellation.requested() && path.InsertKnot(middle, 1), values::Rhino_error::declined);
                 }).transform([&] {
-                    if (path.CVCount() > spine_count) {
-                        return std::optional{refinements + 1U};
-                    }
-                    report.stop = rhino_curve_offset_stop_stalled;
-                    return std::optional<std::uint32_t>{};
+                    const auto next = path.CVCount() > spine_count ? std::optional{refinements + 1U} : std::nullopt;
+                    report.stop = next ? report.stop : rhino_curve_offset_stop_stalled;
+                    return next;
                 });
             };
             const std::array conditions{
                 std::pair{current.max_error <= tolerance, rhino_curve_offset_stop_converged},
-                std::pair{!improved || current.splits.empty(), rhino_curve_offset_stop_stalled},
+                std::pair{!improvement || current.splits.empty(), rhino_curve_offset_stop_stalled},
                 std::pair{refinements == options.max_refinements, rhino_curve_offset_stop_refinement_limit},
                 std::pair{static_cast<std::size_t>(spine_count) + current.splits.size() > capacity, rhino_curve_offset_stop_control_point_limit}
             };
             return values::require(!cancellation.requested(), values::Rhino_error::declined).and_then([&] {
-                if (improved) {
-                    best = std::move(current.curve);
-                    report.sampled_deviation = current.max_error;
+                std::ranges::for_each(improvement, [&](Offset_step& closer) {
+                    best = std::move(closer.curve);
+                    report.sampled_deviation = closer.max_error;
                     report.spine_control_points = spine_count;
                     report.refinements = refinements;
-                }
+                });
                 const auto reason = std::ranges::find(conditions, true, &std::pair<bool, rhino_curve_offset_stop>::first);
-                if (reason == conditions.end()) {
-                    return refine();
-                }
-                report.stop = reason->second;
-                return std::expected<std::optional<std::uint32_t>, values::Rhino_error>{std::nullopt};
+                const auto finish = [&] {
+                    report.stop = reason->second;
+                    return std::expected<std::optional<std::uint32_t>, values::Rhino_error>{std::nullopt};
+                };
+                return reason == conditions.end() ? refine() : finish();
             });
         });
     };
-    if (std::cmp_greater(path.CVCount(), capacity)) {
-        report.stop = rhino_curve_offset_stop_control_point_limit;
-        return std::unexpected{values::Rhino_error::out_of_range};
-    }
-    return converge(step(0U), step).and_then([&] { return values::require(!cancellation.requested(), values::Rhino_error::declined); }).and_then([&] { return values::adopt(std::move(best)); });
+    return values::require(std::cmp_less_equal(path.CVCount(), capacity), values::Rhino_error::out_of_range)
+        .transform_error([&report](values::Rhino_error refusal) {
+            report.stop = rhino_curve_offset_stop_control_point_limit;
+            return refusal;
+        })
+        .and_then([&] { return converge(step(0U), step); })
+        .and_then([&] { return values::require(!cancellation.requested(), values::Rhino_error::declined); })
+        .and_then([&] { return values::adopt(std::move(best)); });
 }
 
 auto height_spline(const ON_NurbsCurve& curve, std::span<const rhino_height> heights, values::Cancellation& cancellation) -> std::expected<std::unique_ptr<ON_NurbsCurve>, values::Rhino_error> {

@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <bit>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -181,20 +180,17 @@ public:
 
 private:
     auto schedule() noexcept -> void {
-        if (!scheduled_ && depth_ == 0UZ && !pending_.empty()) {
-            scheduled_ = true;
-            dispatch_async_f(dispatch_get_main_queue(), this, [](void* _Nullable context) static noexcept { static_cast<Queue*>(context)->drain(); });
-        }
+        const bool ready = !scheduled_ && depth_ == 0UZ && !pending_.empty();
+        std::ranges::for_each(values::borrowed(ready ? this : nullptr), [](Queue& queue) static noexcept {
+            queue.scheduled_ = true;
+            dispatch_async_f(dispatch_get_main_queue(), &queue, [](void* _Nullable context) static noexcept { static_cast<Queue*>(context)->drain(); });
+        });
     }
 
     auto drain() noexcept -> void {
         const values::Protected_region region;
         std::list<Notice> batch;
-        gate_.run([&] noexcept {
-            if (depth_ == 0UZ) {
-                batch.splice(batch.end(), pending_);
-            }
-        });
+        gate_.run([&] noexcept { std::ranges::for_each(values::borrowed(depth_ == 0UZ ? &pending_ : nullptr), [&batch](std::list<Notice>& ready) noexcept { batch.splice(batch.end(), ready); }); });
         std::ranges::for_each(batch, [](const Notice& notice) static noexcept { values::contain([&notice] { notice.send(false); }); });
         gate_.run([this] noexcept {
             scheduled_ = false;
@@ -268,12 +264,9 @@ auto Event::encode(rhino_event_kind kind) const noexcept -> rhino_event {
             .reserved = {}
         };
     };
-    return rows.visit([&build]<typename Payload>(const Payload& payload) noexcept {
-        if constexpr (std::same_as<Payload, Event_objects>) {
-            return build(payload.ids, payload.serials, {}, payload.split);
-        } else {
-            return build({}, {}, payload.units, payload.split);
-        }
+    return rows.visit(values::Overloaded{
+        [&build](const Event_objects& objects) noexcept { return build(objects.ids, objects.serials, {}, objects.split); },
+        [&build](const Event_text& text) noexcept { return build({}, {}, text.units, text.split); }
     });
 }
 
@@ -329,9 +322,8 @@ auto Watcher::deliver_to(const std::shared_ptr<const Listeners>& listeners, rhin
     Notice notice{.listeners = listeners, .event = std::move(event), .kind = kind, .headless_application = RhinoApp().IsHeadless(), .main = values::on_main_thread()};
     const auto post = [&] -> const Notice& { return Queue::instance.post(std::move(notice)); };
     const auto& held = std::ranges::any_of(notice.recipients(false, notice.event.document.headless.value_or(false)), &Subscription::active) ? values::contain(std::cref(notice), post) : notice;
-    if ((phase_kinds & bit_for(kind)) != 0U) {
-        held.send(true);
-    }
+    const bool phase = (phase_kinds & bit_for(kind)) != 0U;
+    std::ranges::for_each(values::borrowed(phase ? &held : nullptr), [](const Notice& observed) static { observed.send(true); });
 }
 
 auto Watcher::vote(const CRhinoDoc& document, std::span<std::int32_t> layers, bool quiet) -> std::optional<int> {
@@ -342,33 +334,29 @@ auto Watcher::vote(const CRhinoDoc& document, std::span<std::int32_t> layers, bo
         const auto origin = origin_of(RhinoApp().IsHeadless(), event.document.headless.value_or(true));
         const bool main = values::on_main_thread();
         auto voters = held.rows | std::views::filter([&](const auto& row) { return row->answers(main) && row->accepts(ballot_kind, origin, event) && row->active(); });
-        if (voters.empty()) {
-            return std::nullopt;
-        }
+        const auto tally = [&] -> std::optional<int> {
+            std::vector<std::int32_t> ballot(layers.size());
+            auto wire = event.encode(ballot_kind);
+            wire.layers = ballot.data();
+            wire.layer_count = ballot.size();
 
-        std::vector<std::int32_t> ballot(layers.size());
-        auto wire = event.encode(ballot_kind);
-        wire.layers = ballot.data();
-        wire.layer_count = ballot.size();
-
-        const auto retained = std::ranges::fold_left(voters, std::optional<std::vector<std::int32_t>>{}, [&](auto result, const auto& row) {
-            std::ranges::copy(layers, ballot.begin());
-            if (row->answer(wire)) {
-                auto& kept = result ? *result : result.emplace(std::from_range, layers);
-                const auto allowed = std::views::zip_transform([](auto original, auto choice, auto prior) static { return choice == original ? prior : -1; }, layers, ballot, kept);
-                std::ranges::copy(allowed, kept.begin());
-            }
-            return result;
-        });
-        return retained.transform([&](const auto& kept) {
-            enum class Layer_decision : std::uint8_t { deny, allow, partial };
-            const auto count = std::ranges::count_if(kept, [](std::int32_t layer) static { return layer >= 0; });
-            const auto decision = count == 0 ? Layer_decision::deny : count == std::ranges::ssize(kept) ? Layer_decision::allow : Layer_decision::partial;
-            if (decision == Layer_decision::partial) {
-                std::ranges::copy(kept, layers.begin());
-            }
-            return static_cast<int>(decision);
-        });
+            const auto retained = std::ranges::fold_left(voters, std::optional<std::vector<std::int32_t>>{}, [&](auto result, const auto& row) {
+                std::ranges::copy(layers, ballot.begin());
+                const auto allowed = [&](std::span<const std::int32_t> kept) {
+                    return std::views::zip_transform([](auto original, auto choice, auto prior) static { return choice == original ? prior : -1; }, layers, ballot, kept)
+                           | std::ranges::to<std::vector>();
+                };
+                return row->answer(wire) ? std::optional{allowed(result ? std::span<const std::int32_t>{*result} : layers)} : std::move(result);
+            });
+            return retained.transform([&](const auto& kept) {
+                enum class Layer_decision : std::uint8_t { deny, allow, partial };
+                const auto count = std::ranges::count_if(kept, [](std::int32_t layer) static { return layer >= 0; });
+                const auto decision = count == 0 ? Layer_decision::deny : count == std::ranges::ssize(kept) ? Layer_decision::allow : Layer_decision::partial;
+                std::ranges::for_each(values::borrowed(decision == Layer_decision::partial ? &kept : nullptr), [layers](const auto& retaining) { std::ranges::copy(retaining, layers.begin()); });
+                return static_cast<int>(decision);
+            });
+        };
+        return voters.empty() ? std::nullopt : tally();
     });
 }
 

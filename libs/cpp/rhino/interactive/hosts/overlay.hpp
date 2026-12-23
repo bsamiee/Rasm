@@ -247,7 +247,7 @@ public:
         }) | std::views::join;
     }
 
-    auto interrupt_scroll(rhino_handle list, std::uint64_t hold) -> void;
+    auto interrupt_scroll(rhino_handle list, std::uint64_t hold) const -> void;
 
     auto list_of(rhino_handle list) const -> std::shared_ptr<scene::List>;
 

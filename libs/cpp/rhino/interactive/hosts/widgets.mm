@@ -44,11 +44,11 @@
 
 namespace rhino::interactive::hosts {
 
-namespace {
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [BINDINGS]
+
+namespace {
 
 enum class Membership : std::uint8_t { attached, detached, removed, released };
 
@@ -180,9 +180,8 @@ auto restore_added(const std::weak_ptr<Object_binding>& binding, unsigned int se
         const auto saved = [&] { return bare && left && left->grips ? std::optional<CRhinoCopyGripsHelper&>{*left->grips} : std::nullopt; };
         const auto persistence = [&] { return left && left->selected != 0 && object.IsSelected() == 0 ? std::optional{left->selected == 2} : std::nullopt; };
         std::ranges::for_each(saved(), [&object](CRhinoCopyGripsHelper& grips) { grips.RestoreGripStatus(const_cast<CRhinoObject*>(&object)); });
-        if (enable_grips && gripped && object.GripsOn() == 0U) {
-            const_cast<CRhinoObject&>(object).EnableGrips(true);
-        }
+        const auto dormant = values::borrowed(enable_grips && gripped && object.GripsOn() == 0U ? const_cast<CRhinoObject*>(&object) : nullptr);
+        std::ranges::for_each(dormant, [](CRhinoObject& target) static { target.EnableGrips(true); });
         std::ranges::for_each(persistence(), [&object](bool persistent) { object.Select(true, true, persistent); });
     });
 }
@@ -249,10 +248,9 @@ public:
 
     ~Defined_object() override {
         values::contain([this] {
-            const auto orphaned = binding_->members.erase(this->RuntimeSerialNumber()) != 0U && binding_->hosted() && binding_->members.empty() ? std::optional{binding_} : std::nullopt;
-            if (orphaned) {
-                reconcile(*orphaned);
-            }
+            const bool erased = binding_->members.erase(this->RuntimeSerialNumber()) != 0U;
+            const auto orphaned = erased && binding_->hosted() && binding_->members.empty() ? std::optional{binding_} : std::nullopt;
+            std::ranges::for_each(orphaned, reconcile);
         });
     }
 
@@ -344,12 +342,9 @@ public:
         values::contain([&] {
             constexpr auto shell = [](const CRhinoObject& owner) static -> std::unique_ptr<CRhinoObject> {
                 std::unique_ptr<ON_Object> copied{owner.Duplicate()};
-                auto* const object = CRhinoObject::Cast(copied.get());
-                if (object == nullptr || object->ClassId() != owner.ClassId()) {
-                    return nullptr;
-                }
-                copied.release();
-                return std::unique_ptr<CRhinoObject>{object};
+                const auto* const object = CRhinoObject::Cast(copied.get());
+                const bool same = object != nullptr && object->ClassId() == owner.ClassId();
+                return std::unique_ptr<CRhinoObject>{same ? CRhinoObject::Cast(copied.release()) : nullptr};
             };
             const auto registry = binding_->registry.lock();
             const auto custom = [&] {
@@ -595,8 +590,8 @@ private:
                     const gestures::Pointer pointer{.point = scene::viewless(list, now).placements[shown.index].frame.origin, .at = now};
                     return port != nullptr ? gestures::press(shown.list, shown.index, pointer, doc_serial, *port) : gestures::press(shown.list, shown.index, pointer, doc_serial);
                 };
-                const auto press = [&] -> std::expected<gestures::Hold, values::Rhino_error> {
-                    switch (part.input.kind) {
+                const auto press = [&](rhino_input_kind kind) -> std::expected<gestures::Hold, values::Rhino_error> {
+                    switch (kind) {
                     case rhino_input_kind_hold:
                         return start();
                     case rhino_input_kind_choose:
@@ -609,7 +604,7 @@ private:
                     }
                     return std::unexpected{values::Rhino_error::declined};
                 };
-                return press()
+                return press(part.input.kind)
                     .transform([&](gestures::Hold held) {
                         const rhino_range named = part.tooltip.count != 0U ? part.tooltip : rows.singular;
                         const ON_wString prompt = named.count != 0U ? scene::text_of(rows, named) : ON_wString{};

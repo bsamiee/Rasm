@@ -3,6 +3,7 @@
 #include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdint>
@@ -121,13 +122,14 @@ auto write_file(const CRhinoFileWriteOptions& options, const ON_wString& target,
                     auto open = values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)) | std::views::filter([](const CRhinoDoc& doc) static { return !doc.IsClosing(); });
                     std::ranges::for_each(open, [&](CRhinoDoc& doc) {
                         auto current = doc.Properties().IOSettings();
-                        const bool restore_textures = textures_changed && current.SaveTextures() != previous.SaveTextures();
-                        const bool restore_compression = compression_changed && current.UseCompression() != previous.UseCompression();
-                        if (restore_textures || restore_compression) {
-                            current.SetSaveTextures(textures_changed ? previous.SaveTextures() : current.SaveTextures());
-                            current.SetUseCompression(compression_changed ? previous.UseCompression() : current.UseCompression());
-                            doc.Properties().SetIOSettings(current);
-                        }
+                        const bool textures = textures_changed ? previous.SaveTextures() : current.SaveTextures();
+                        const bool compression = compression_changed ? previous.UseCompression() : current.UseCompression();
+                        const bool drifted = current.SaveTextures() != textures || current.UseCompression() != compression;
+                        std::ranges::for_each(values::borrowed(drifted ? &doc : nullptr), [&](CRhinoDoc& live) {
+                            current.SetSaveTextures(textures);
+                            current.SetUseCompression(compression);
+                            live.Properties().SetIOSettings(current);
+                        });
                     });
                 });
             },

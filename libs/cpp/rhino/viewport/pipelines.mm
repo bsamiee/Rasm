@@ -44,6 +44,11 @@ constexpr std::size_t slot_count{16U};
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Pipeline final : Display_registration {
+    values::Registration<rhino_pipeline_callbacks> callbacks;
+    const ON_ClassId* identity{};
+    rhino_pipeline_stage_flags replaced;
+    rhino_pipeline_stage_flags observed;
+
     Pipeline(rhino_pipeline_callbacks held, rhino_pipeline_stage_flags replaces, rhino_pipeline_stage_flags observes)
         : callbacks{held}, replaced{replaces}, observed{observes} {}
 
@@ -51,11 +56,6 @@ struct Pipeline final : Display_registration {
     auto operator=(Pipeline&&) -> Pipeline& = delete;
 
     ~Pipeline();
-
-    values::Registration<rhino_pipeline_callbacks> callbacks;
-    const ON_ClassId* identity{};
-    rhino_pipeline_stage_flags replaced;
-    rhino_pipeline_stage_flags observed;
 };
 
 class Frame_start final : public CRhinoDisplayConduit, public Display_registration {

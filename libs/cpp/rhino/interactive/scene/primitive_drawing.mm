@@ -216,9 +216,9 @@ auto draw_hatch(CRhinoDisplayPipeline& pipeline, Primitive_cache& built, const P
             const std::unique_ptr<ON_Brep> plate{surface};
             std::ranges::for_each(boundaries, [](ON_NurbsCurve* boundary) static { const std::unique_ptr<ON_NurbsCurve> owned{boundary}; });
         }};
-        if (CRhinoHatchPattern::CreateDisplay(built.hatch.get(), built.fill.get(), boundaries, lines, surface) && lines.Count() > 0) {
-            draw_gradient_lines(pipeline, std::span{lines}, width, paint, faded(paint.stops, look.opacity));
-        }
+        const bool displayed = CRhinoHatchPattern::CreateDisplay(built.hatch.get(), built.fill.get(), boundaries, lines, surface);
+        const auto hatching = displayed && lines.Count() > 0 ? std::optional{std::span{lines}} : std::nullopt;
+        std::ranges::for_each(hatching, [&](std::span<const ON_Line> drawn) { draw_gradient_lines(pipeline, drawn, width, paint, faded(paint.stops, look.opacity)); });
     };
     const auto plain = [&] {
         const auto ink = ramp.transform([&](const Primitive_cache::Gradient& paint) { return with_opacity(paint.stops[0].m_color, look.opacity); })
@@ -228,10 +228,11 @@ auto draw_hatch(CRhinoDisplayPipeline& pipeline, Primitive_cache& built, const P
     };
     const auto spacing = width > 0.0F ? projected(device, plane.origin).and_then(pitch_at) : std::nullopt;
     std::ranges::for_each(spacing, [&](double pitch) {
-        if (ON_IsValidPositiveNumber(pitch) && !equal(pitch, built.fill->PatternScale())) {
+        const auto rescaled = ON_IsValidPositiveNumber(pitch) && !equal(pitch, built.fill->PatternScale()) ? std::optional{pitch} : std::nullopt;
+        std::ranges::for_each(rescaled, [&](double scale) {
             built.filled.Reset();
-            built.fill->SetPatternScale(pitch);
-        }
+            built.fill->SetPatternScale(scale);
+        });
         draw_translucent(pipeline, [&] { ramp && ramp->stops.Count() > 1 ? graded(*ramp) : plain(); });
     });
 }
@@ -299,9 +300,8 @@ auto draw_curve(CRhinoDisplayPipeline& pipeline, const ON_Curve& curve, const In
     };
     const auto engine = values::borrowed(pipeline.Engine());
     const bool styled = (dashed || ink.halo || tapered) && engine && paint(*engine);
-    if (!styled) {
-        pipeline.DrawCurve(curve, ink.color, thickness, handle);
-    }
+    const auto plain = styled ? std::nullopt : std::optional{ink.color};
+    std::ranges::for_each(plain, [&](const ON_Color& color) { pipeline.DrawCurve(curve, color, thickness, handle); });
 }
 
 auto draw_span(const Stroke& stroke, const ON_Interval& span, std::invocable<const ON_Curve&> auto draw) -> void {
@@ -364,12 +364,9 @@ auto draw_outline(Scene& state, Stroke& stroke, const Shaft_span& shaft, const I
             .halo = haloed ? std::optional{ink.color} : ink.halo.and_then(&Layer::stroke)
         };
         const bool rendered = !trace.lines.empty() && draw_stroke(state, trace, look, occlusion, view, pipeline);
-        if (!rendered && !comparative) {
-            const bool graded = !trace.lines.empty() && trace.gradient && !styled && draw_gradient(pipeline, stroke, shaft, ink, trace, look);
-            if (!graded) {
-                host(stroke);
-            }
-        }
+        const auto graded = [&] { return !trace.lines.empty() && trace.gradient && !styled && draw_gradient(pipeline, stroke, shaft, ink, trace, look); };
+        const auto unrendered = rendered || comparative || graded() ? std::nullopt : std::optional<Stroke&>{stroke};
+        std::ranges::for_each(unrendered, host);
     };
     const auto uniform = [&] { host(stroke); };
     const auto plain = [&] { ink.color.Alpha() > 0 ? draw_translucent(pipeline, uniform) : uniform(); };
@@ -680,11 +677,7 @@ auto draw(Scene& state,
         [](const rhino_place&) static -> bool { __builtin_verbose_trap("scene", "points draw in batches"); },
         [&](const rhino_path& path) {
             const auto panel = panel_box_of(path, built, look, view.device * pipeline.ModelTransform());
-            if (panel) {
-                draw_panel(pipeline, rectangle_of(*panel), look, reader.rows());
-            } else {
-                draw_cache(state, reader, primitive, look, occlusion, view, pipeline);
-            }
+            panel ? draw_panel(pipeline, rectangle_of(*panel), look, reader.rows()) : draw_cache(state, reader, primitive, look, occlusion, view, pipeline);
             return true;
         },
         [&](const values::One_of<rhino_sector, rhino_ruler, rhino_shape> auto&) {

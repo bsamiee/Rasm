@@ -613,10 +613,10 @@ auto read_control(const ON_MorphControl& control, std::optional<ON_SimpleArray<O
             return values::each(retained, [&](ON_SimpleArray<std::uint8_t>& out) {
                 return write_localizers(control.m_localizers).transform([&out](ON_SimpleArray<std::uint8_t> bytes) { out = std::move(bytes); });
             }).transform([&] {
-                if (guides) {
-                    *guides = std::move(geometry);
+                std::ranges::for_each(guides, [&](ON_SimpleArray<ON_Geometry*>& out) {
+                    out = std::move(geometry);
                     std::ranges::for_each(copies, &std::unique_ptr<ON_Geometry>::release);
-                }
+                });
                 return rhino_control_state{
                     .kind = kind,
                     .archive_version = ON_BinaryArchive::CurrentArchiveVersion(),

@@ -32,9 +32,9 @@
 
 namespace rhino::interactive::scene {
 
-namespace {
-
 // --- [TYPES] ---------------------------------------------------------------------------
+
+namespace {
 
 auto paint_all(std::ranges::input_range auto&& entries, auto paint) -> std::expected<void, values::Rhino_error> {
     return std::ranges::fold_left(entries, values::all(), [&](std::expected<void, values::Rhino_error> prior, auto&& entry) {
@@ -307,10 +307,11 @@ auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selec
                     const auto queued = [&next](const Animation_request& prior) {
                         return prior.parent == next.parent && prior.frame == next.frame && (prior.hint == next.hint || next.hint != CRhinoView::regenerate_display_hint);
                     };
-                    if (!state.animated.transform(queued).value_or(false)) {
-                        state.animated = next;
-                        window.Redraw(next.hint);
-                    }
+                    const auto pending = state.animated.transform(queued).value_or(false) ? std::nullopt : std::optional{next};
+                    std::ranges::for_each(pending, [&](const Animation_request& request) {
+                        state.animated = request;
+                        window.Redraw(request.hint);
+                    });
                 });
                 return shown;
             })

@@ -268,12 +268,6 @@ enum class Submission : std::uint8_t { idle, pending, invalidated };
 }
 
 struct metal_denoiser {
-    metal_denoiser(oidn::DeviceRef context, id<MTLCommandQueue> command_queue)
-        : device(std::move(context)), queue(command_queue) {}
-
-    metal_denoiser(const metal_denoiser&) = delete;
-    auto operator=(const metal_denoiser&) -> metal_denoiser& = delete;
-
     oidn::DeviceRef device;
     id<MTLCommandQueue> _Nonnull queue;
     std::array<id<MTLBuffer>, output_slot> snapshots{};
@@ -284,6 +278,12 @@ struct metal_denoiser {
     std::optional<NSError* _Nullable> copy_error{};
     os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
     Submission submission{Submission::idle};
+
+    metal_denoiser(oidn::DeviceRef context, id<MTLCommandQueue> command_queue)
+        : device(std::move(context)), queue(command_queue) {}
+
+    metal_denoiser(const metal_denoiser&) = delete;
+    auto operator=(const metal_denoiser&) -> metal_denoiser& = delete;
 
     template <auto Operation, typename... Args>
     auto serialized(Args&&... arguments) {

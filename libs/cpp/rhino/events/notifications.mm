@@ -42,10 +42,9 @@ auto encode(const CRhinoOnChangeObjectSelectState::CParameters& parameters) -> E
     std::optional<Document_origin> document;
     const auto append = [&](const CRhinoObject& object) {
         const auto identity = values::identity_of(object);
-        if (!document || document->serial != identity.document) {
-            const auto origin = Document_origin::from(object);
-            document = document.transform([origin](Document_origin held) { return held.combined_with(origin); }).value_or(origin);
-        }
+        const auto unmatched = document && document->serial == identity.document ? std::nullopt : std::optional{Document_origin::from(object)};
+        std::ranges::for_each(
+            unmatched, [&document](Document_origin origin) { document = document.transform([origin](Document_origin held) { return held.combined_with(origin); }).value_or(origin); });
         changed.serials.push_back(object.RuntimeSerialNumber());
         changed.ids.push_back(identity.id);
     };

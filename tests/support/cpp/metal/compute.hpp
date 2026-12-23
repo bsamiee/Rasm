@@ -358,6 +358,10 @@ auto present(Handle value, Compute_failure kind, std::string_view detail, NSErro
     return value != nil ? std::expected<Handle, Compute_error>{value} : failure(kind, detail, error);
 }
 
+auto select_device() -> std::expected<id<MTLDevice>, Compute_error>;
+
+auto supporting(id<MTLDevice> _Nonnull device, std::string_view capability, bool holds) -> std::expected<void, Compute_error>;
+
 auto pipeline_descriptor(id<MTLLibrary> _Nonnull library, const Dispatch& dispatch) -> std::expected<MTL4ComputePipelineDescriptor*, Compute_error>;
 
 auto pipeline_descriptor(id<MTLLibrary> _Nonnull library, const Render_draw& draw, std::span<const MTLPixelFormat> color_formats) -> std::expected<MTL4RenderPipelineDescriptor*, Compute_error>;
@@ -496,9 +500,5 @@ private:
 
     std::shared_ptr<State> state_;
 };
-
-auto select_device() -> std::expected<id<MTLDevice>, Compute_error>;
-
-auto supporting(id<MTLDevice> _Nonnull device, std::string_view capability, bool holds) -> std::expected<void, Compute_error>;
 
 }

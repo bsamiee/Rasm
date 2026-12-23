@@ -351,12 +351,13 @@ private:
     static auto address_of(const CRhRdkContent& content) noexcept -> std::uintptr_t { return std::bit_cast<std::uintptr_t>(std::addressof(content)); }
 
     auto unobserved(std::uint64_t kinds) noexcept -> void override {
-        if ((kinds & bit_for(rhino_event_kind_content_text_changed)) != 0U) {
-            prior_texts_->gate.run([this] noexcept {
-                ++prior_texts_->generation;
-                prior_texts_->entries.clear();
+        const bool stopped = (kinds & bit_for(rhino_event_kind_content_text_changed)) != 0U;
+        std::ranges::for_each(values::borrowed(stopped ? prior_texts_.get() : nullptr), [](Prior_texts& texts) static noexcept {
+            texts.gate.run([&texts] noexcept {
+                ++texts.generation;
+                texts.entries.clear();
             });
-        }
+        });
     }
 
     auto attach() -> std::expected<void, values::Rhino_error> override {
@@ -381,16 +382,13 @@ private:
         protect([&] {
             constexpr auto read = *content_texts.decode(Field);
             const auto generation = prior_texts_->gate.run([this] noexcept { return interested(rhino_event_kind_content_text_changed) ? std::optional{prior_texts_->generation} : std::nullopt; });
-            if (!generation) {
-                return;
-            }
-
-            const Text_key key{content, Field};
-            auto text = std::invoke(read, content);
-            prior_texts_->gate.run([&] {
-                if (prior_texts_->generation == *generation && interested(rhino_event_kind_content_text_changed)) {
-                    prior_texts_->entries.emplace(key, std::move(text));
-                }
+            std::ranges::for_each(generation, [&](std::uint64_t started) {
+                const Text_key key{content, Field};
+                auto text = std::invoke(read, content);
+                prior_texts_->gate.run([&] {
+                    const bool current = prior_texts_->generation == started && interested(rhino_event_kind_content_text_changed);
+                    std::ranges::for_each(values::borrowed(current ? prior_texts_.get() : nullptr), [&](Prior_texts& texts) { texts.entries.emplace(key, std::move(text)); });
+                });
             });
         });
     }

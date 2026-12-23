@@ -497,11 +497,10 @@ struct Evaluation {
     }
 
     auto remember() -> void {
-        if (candidates.empty()) {
-            return;
-        }
-        chosen = choices();
-        candidates.clear();
+        std::ranges::for_each(values::borrowed(candidates.empty() ? nullptr : this), [](Evaluation& held) static {
+            held.chosen = held.choices();
+            held.candidates.clear();
+        });
     }
 };
 

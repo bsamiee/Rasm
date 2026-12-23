@@ -50,6 +50,10 @@ struct Following_geometry {
     ON_SimpleArray<const Geometry*> items{};
     std::vector<int> indices{};
 
+    auto non_empty() const [[clang::lifetimebound]] -> std::optional<const ON_SimpleArray<const Geometry*>&> {
+        return items.Count() > 0 ? std::optional<const ON_SimpleArray<const Geometry*>&>{items} : std::nullopt;
+    }
+
     auto append(const Geometry& geometry, int source) -> void {
         items.Append(&geometry);
         indices.push_back(source);
@@ -118,9 +122,7 @@ struct Unroll_results {
                 geometry.push_back(std::move(flattened));
             };
             const auto take = [&]<typename Shape>(Shape*& slot, auto receive) {
-                if (slot != nullptr) {
-                    std::invoke(receive, std::unique_ptr<Shape>{std::exchange(slot, nullptr)});
-                }
+                std::ranges::for_each(values::borrowed(std::exchange(slot, nullptr)), [&receive](Shape& held) { std::invoke(receive, std::unique_ptr<Shape>{&held}); });
             };
             take(faces[face], [&](std::unique_ptr<ON_Brep> brep) { append(std::nullopt, std::move(brep)); });
             std::ranges::for_each(curves[face], [&](ON_Curve*& slot) {
@@ -133,11 +135,7 @@ struct Unroll_results {
             std::ranges::for_each(dots[face], [&](ON_TextDot*& slot) {
                 take(slot, [&](std::unique_ptr<ON_TextDot> dot) {
                     const auto source = marks.dots.source_of(*dot);
-                    if (source && marks.is_point(*source)) {
-                        append(source, std::make_unique<ON_Point>(dot->CenterPoint()));
-                    } else {
-                        append(source, std::move(dot));
-                    }
+                    append(source, source && marks.is_point(*source) ? std::unique_ptr<ON_Geometry>{std::make_unique<ON_Point>(dot->CenterPoint())} : std::move(dot));
                 });
             });
         });
@@ -403,12 +401,8 @@ auto unroll(const ON_Geometry& source, double absolute, double relative, const U
         Unroll_results flattened;
         return values::require(unroller.PrepareFaces() == 0, values::Rhino_error::declined)
             .and_then([&] {
-                if (marks.dots.items.Count() > 0) {
-                    unroller.PrepareDots(marks.dots.items);
-                }
-                if (marks.curves.items.Count() > 0) {
-                    unroller.PrepareCurves(marks.curves.items);
-                }
+                std::ranges::for_each(marks.dots.non_empty(), [&unroller](const ON_SimpleArray<const ON_TextDot*>& dots) { unroller.PrepareDots(dots); });
+                std::ranges::for_each(marks.curves.non_empty(), [&unroller](const ON_SimpleArray<const ON_Curve*>& curves) { unroller.PrepareCurves(curves); });
                 return values::require(unroller.FlattenFaces() && unroller.CreateFlatBreps(false, 0.0) > 0, values::Rhino_error::declined);
             })
             .and_then([&] { return flattened.collect(unroller, face_capacity); })

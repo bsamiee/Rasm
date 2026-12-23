@@ -47,13 +47,11 @@ struct Measured_ruler {
 namespace {
 
 auto measured_rulers(const scene::Reader& reader, std::uint32_t component) {
-    return rulers_of(reader.rows(), reader.part(), component) | std::views::transform([reader, component](const Located_ruler& item) -> std::optional<Measured_ruler> {
-        const rhino_ruler& ruler = item.row;
+    return rulers_of(reader.rows(), reader.part(), component) | std::views::filter([reader](const Located_ruler& item) {
         const auto& cache = reader.cache(item.primitive);
-        const auto& marks = cache.marks;
-        if (!marks.key || marks.key->ruler != cache.key || marks.stations.empty()) {
-            return std::nullopt;
-        }
+        return cache.marks.key && cache.marks.key->ruler == cache.key && !cache.marks.stations.empty();
+    }) | std::views::transform([reader, component](const Located_ruler& item) {
+        const rhino_ruler& ruler = item.row;
         const auto motions = scene::drag_motions(reader.rows(), reader.part());
         const auto related = [&](const rhino_motion& motion) { return motion.kind == rhino_motion_kind_along && motion.rail == ruler.rail && scene::contains(motion.components, component); };
         const auto found = std::ranges::find_if(motions, related);
@@ -61,12 +59,12 @@ auto measured_rulers(const scene::Reader& reader, std::uint32_t component) {
         return Measured_ruler{
             .reader = reader,
             .ruler = ruler,
-            .marks = marks,
+            .marks = reader.cache(item.primitive).marks,
             .motion = motion,
             .offset = motion.transform([component](const rhino_motion& placed) { return component - placed.components.first; }).value_or(0U),
             .owner = reader.rows().owners[item.primitive]
         };
-    }) | std::views::join;
+    });
 }
 
 auto logarithmic(const rhino_component& component) noexcept -> bool { return component.curve.kind == rhino_scale_curve_kind_logarithmic; }
@@ -182,13 +180,11 @@ auto crosses_step(const scene::Rows& rows, std::uint32_t component, double from,
 
 auto step_value(const scene::List& list, std::uint32_t component, double value, double steps) -> double {
     const rhino_component& row = list.rows->components[component];
-    scene::Scale scale = scene::scale_of(row);
+    const scene::Scale scale = scene::scale_of(row);
     const double period = std::fabs(scale.range.Length()) + row.increment;
     const bool wraps = list.rows->formats[row.format].kind == rhino_format_kind_item && row.increment > 0.0 && std::isnormal(period);
-    if (wraps) {
-        scale.curve = {.parameter = period, .kind = rhino_scale_curve_kind_periodic, .reserved = 0U};
-    }
-    return scale.wrapped(round_to(row, row.increment, value, steps));
+    const auto curve = wraps ? rhino_scale_curve{.parameter = period, .kind = rhino_scale_curve_kind_periodic, .reserved = 0U} : scale.curve;
+    return scene::Scale{.range = scale.range, .curve = curve, .mirrored = scale.mirrored}.wrapped(round_to(row, row.increment, value, steps));
 }
 
 auto increments_across(const scene::List& list, std::uint32_t component) -> double {

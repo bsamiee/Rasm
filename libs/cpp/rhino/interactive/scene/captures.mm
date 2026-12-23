@@ -46,9 +46,9 @@
 
 namespace rhino::interactive::scene {
 
-namespace {
-
 // --- [TYPES] ---------------------------------------------------------------------------
+
+namespace {
 
 template <typename Item, typename Layer = std::size_t>
 struct Styled {
@@ -553,10 +553,10 @@ auto Capture::Renderer::raster(const Exposure& exposure, id<MTLDevice> device, S
 
 auto Capture::Renderer::render(const Reader& reader, const rhino_inset& inset, const Candidate& candidate, CRhinoDisplayPipeline& parent, id<MTLDevice> device) -> std::optional<Inset_image> {
     const auto authored = reader.list().rows;
-    if (rows.lock() != authored) {
-        subjects = subjects_of(*authored, inset);
+    std::ranges::for_each(values::borrowed(rows.lock() != authored ? authored.get() : nullptr), [&](const Rows& defined) {
+        subjects = subjects_of(defined, inset);
         rows = authored;
-    }
+    });
     shots.erase(shots.lower_bound(reader.placement().copies), shots.end());
     return subjects.and_then([&](const Subjects& stated) { return exposure_of(reader, inset, candidate, parent, stated); }).and_then([&](const Exposure& exposure) -> std::optional<Inset_image> {
         const Frame frame = *reader.evaluation().frame;

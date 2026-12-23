@@ -41,14 +41,14 @@ namespace rhino::viewport {
 
 class Realtime_engine final : public RhRdk::Realtime::DisplayMode, public std::enable_shared_from_this<Realtime_engine> {
     struct Run {
-        Run(std::uint32_t id, std::chrono::system_clock::time_point time) noexcept
-            : instance{id}, started{time} {}
-
         boost::scope::unique_resource<ON_UUID, render::Dispose_session> session{};
         std::uint32_t instance;
         std::chrono::system_clock::time_point started;
         rhino_realtime_state state{};
         ON_wString status{};
+
+        Run(std::uint32_t id, std::chrono::system_clock::time_point time) noexcept
+            : instance{id}, started{time} {}
 
         auto window() const -> std::optional<IRhRdkRenderWindow&> { return values::borrowed(RhRdkFindRenderWindow(session.get())); }
     };
@@ -61,20 +61,6 @@ public:
     auto operator=(Realtime_engine&&) -> Realtime_engine& = delete;
 
     ~Realtime_engine() override;
-
-    auto show(std::uint32_t instance, rhino_realtime_state stated, ON_wString status) -> std::expected<void, values::Rhino_error> {
-        stated.status = {};
-        return gate_
-            .run([&] {
-                const auto& run = pending_ && pending_->instance == instance ? pending_ : running_;
-                return values::require(run && run->instance == instance, values::Rhino_error::missing).transform([&] {
-                    run->state = stated;
-                    run->status = std::move(status);
-                    return values::borrowed(run == running_ ? this : nullptr);
-                });
-            })
-            .transform([](std::optional<Realtime_engine&> visible) static { std::ranges::for_each(visible, &Realtime_engine::SignalUpdate); });
-    }
 
     // --- [RENDERER]
 
@@ -102,11 +88,7 @@ public:
             };
             const auto start = [&](const std::shared_ptr<Run>& run) {
                 auto abandon = boost::scope::make_scope_exit([&] noexcept {
-                    gate_.run([&] {
-                        if (pending_ == run) {
-                            pending_.reset();
-                        }
-                    });
+                    gate_.run([&] { std::ranges::for_each(pending_for(run), [](std::shared_ptr<Run>& held) static { held.reset(); }); });
                     mode->gate.run([&] { mode->engines.erase(run->instance); });
                 });
                 const auto accepted =
@@ -199,6 +181,20 @@ public:
     }
 
     // --- [STATE]
+
+    auto show(std::uint32_t instance, rhino_realtime_state stated, ON_wString status) -> std::expected<void, values::Rhino_error> {
+        stated.status = {};
+        return gate_
+            .run([&] {
+                const auto& run = pending_ && pending_->instance == instance ? pending_ : running_;
+                return values::require(run && run->instance == instance, values::Rhino_error::missing).transform([&] {
+                    run->state = stated;
+                    run->status = std::move(status);
+                    return values::borrowed(run == running_ ? this : nullptr);
+                });
+            })
+            .transform([](std::optional<Realtime_engine&> visible) static { std::ranges::for_each(visible, &Realtime_engine::SignalUpdate); });
+    }
 
     auto LastRenderedPass() const -> int override { return stated(&rhino_realtime_state::pass); }
 
@@ -336,6 +332,10 @@ private:
 
     auto running() const -> std::shared_ptr<Run> {
         return gate_.run([this] { return running_; });
+    }
+
+    auto pending_for(const std::shared_ptr<Run>& run) noexcept [[clang::lifetimebound]] -> std::optional<std::shared_ptr<Run>&> {
+        return pending_ == run ? std::optional<std::shared_ptr<Run>&>{pending_} : std::nullopt;
     }
 
     auto stop(const std::shared_ptr<Run>& run) const noexcept -> void {

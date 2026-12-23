@@ -356,12 +356,10 @@ auto scan_objects(const CRhinoDoc& doc,
         std::ranges::for_each(viewport, [&](const CRhinoViewport& view) { activity ? objects.SetActiveInViewportFilter(true, view, *activity) : objects.SetViewportFilter(view); });
         const auto space = filter.space != ON::no_space ? std::optional{ON::ActiveSpace(filter.space)} : std::nullopt;
         std::ranges::for_each(space, [&](ON::active_space selected) { objects.SetSpaceFilter(true, selected, true); });
-        const auto candidates = values::objects_in(objects);
-        if (layers.size() <= 1UZ) {
-            return std::invoke(project, candidates);
-        }
-        const ankerl::unordered_dense::set<int> allowed{layers.begin(), layers.end()};
-        return std::invoke(project, candidates | std::views::filter([&allowed](const CRhinoObject& object) { return allowed.contains(object.Attributes().m_layer_index); }));
+        const auto listed = layers.size() > 1UZ ? layers : std::span<const std::int32_t>{};
+        const ankerl::unordered_dense::set<int> allowed{listed.begin(), listed.end()};
+        return std::invoke(
+            project, values::objects_in(objects) | std::views::filter([&allowed](const CRhinoObject& object) { return allowed.empty() || allowed.contains(object.Attributes().m_layer_index); }));
     };
     return state != 0U && (active || reference) ? scan() : std::invoke(project, std::views::empty<const CRhinoObject>);
 }
@@ -404,9 +402,7 @@ auto with_grip_status(const CRhinoObject& original, bool keep, std::invocable au
     std::ranges::for_each(grips, [&original](CRhinoCopyGripsHelper& saved) { saved.SaveGripStatus(&original); });
     return values::present(std::invoke(replace), values::Rhino_error::declined).transform([&](const CRhinoObject& live) {
         const auto id = live.ModelObjectId();
-        if (live.GripsOn() == 0) {
-            std::ranges::for_each(grips, [&live](CRhinoCopyGripsHelper& saved) { saved.RestoreGripStatus(const_cast<CRhinoObject*>(&live)); });
-        }
+        std::ranges::for_each(values::borrowed(live.GripsOn() == 0 && grips ? &*grips : nullptr), [&live](CRhinoCopyGripsHelper& saved) { saved.RestoreGripStatus(const_cast<CRhinoObject*>(&live)); });
         return std::bit_cast<rhino_uuid>(id);
     });
 }
@@ -462,9 +458,7 @@ auto install_object(const CRhinoObject& original, std::unique_ptr<CRhinoObject> 
             });
         },
         [enable_history_copy] noexcept { return enable_history_copy; });
-    if (enable_history_copy) {
-        original.SetCopyHistoryOnReplace(true);
-    }
+    std::ranges::for_each(values::borrowed(enable_history_copy ? &original : nullptr), [](const CRhinoObject& object) static { object.SetCopyHistoryOnReplace(true); });
     const auto installed = [&] -> std::optional<const CRhinoObject&> {
         const auto* const accepted = staged.release();
         const auto* const live = CRhinoObject::FromRuntimeSerialNumber(document, serial);
@@ -767,9 +761,7 @@ auto show_captive_grips(const CRhinoMorphControl& control, std::span<const ON_UU
                             const auto record = boost::scope::make_scope_exit([&] noexcept {
                                 values::contain([&] {
                                     remember(target);
-                                    if (track_owner) {
-                                        remember(added_owner_grips);
-                                    }
+                                    std::ranges::for_each(values::borrowed(track_owner ? &added_owner_grips : nullptr), remember);
                                 });
                             });
                             const auto* const installed = RhinoTurnOnCaptiveGrips(&live, &captive);
@@ -789,11 +781,10 @@ auto release_selected(CRhinoDoc& doc, const CRhinoMorphControl& control, std::sp
     const auto serial = control.RuntimeSerialNumber();
     const auto release = [&](const ON_SimpleArray<const CRhinoObject*>& targets) {
         auto selection = selected_in(document, [](auto selected) static { return selected | std::views::transform(selection_of) | std::ranges::to<std::vector>(); });
-        std::ranges::for_each(targets | std::views::transform(values::borrowed<const CRhinoObject>) | std::views::join, [&](const CRhinoObject& target) {
-            if (target.IsSelected(true) == 0 && target.IsHighlighted(true) != 0) {
-                selection.push_back(selection_of(target));
-            }
+        auto highlighted = targets | std::views::transform(values::borrowed<const CRhinoObject>) | std::views::join | std::views::filter([](const CRhinoObject& target) static {
+            return target.IsSelected(true) == 0 && target.IsHighlighted(true) != 0;
         });
+        selection.append_range(highlighted | std::views::transform(selection_of));
         const auto restore = boost::scope::make_scope_exit([&] noexcept { values::contain([&] { restore_selection(document, selection); }); });
         doc.SetSelectedObjects(targets, true, false, true, false, false);
         const auto selected_count = selected_in(document, std::ranges::distance);

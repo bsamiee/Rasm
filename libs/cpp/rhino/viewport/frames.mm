@@ -34,9 +34,6 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct rhino_prior_frame {
-    explicit rhino_prior_frame(CRhinoDisplayPipeline& target)
-        : pipeline{&target}, pass{target} {}
-
     static inline thread_local rhino_prior_frame* current{};
     CRhinoDisplayPipeline* pipeline;
     rhino::viewport::Frame_pass pass;
@@ -44,6 +41,9 @@ struct rhino_prior_frame {
     bool saves_back{};
     bool saves_depth{};
     std::vector<std::function<std::expected<void, rhino::values::Rhino_error>()>> actions{};
+
+    explicit rhino_prior_frame(CRhinoDisplayPipeline& target)
+        : pipeline{&target}, pass{target} {}
 
     auto remember(auto reverse) -> void {
         actions.emplace_back([undo = std::move(reverse)] { return rhino::values::build_from(std::cref(undo)); });
@@ -111,15 +111,21 @@ auto draw_mask(CRhinoDisplayPipeline& pipeline, CRhinoDib& drawn, const CDisplay
 }
 
 auto pass_of(const CRhinoDisplayPipeline& pipeline) -> rhino_frame_pass {
+    struct Layout {
+        ON_2iSize full;
+        ON_4iRect tile;
+    };
+
     const auto size = pipeline.GetFrameSize();
     const auto& view = pipeline.VP();
     const auto viewport = active_viewport_of(pipeline).transform(&CRhinoViewport::ViewportId);
     const auto port = screen_port_of(view);
-    ON_2iSize full = size;
-    ON_4iRect tile = ON_4iRect::Zero;
-    if (pipeline.m_nLayoutWidth > 0 && pipeline.m_nLayoutHeight > 0) {
-        pipeline.GetTiledFrameInfo(full, tile);
-    }
+    const auto tiled = [&pipeline](Layout layout) {
+        pipeline.GetTiledFrameInfo(layout.full, layout.tile);
+        return layout;
+    };
+    const Layout whole{.full = size, .tile = ON_4iRect::Zero};
+    const auto [full, tile] = pipeline.m_nLayoutWidth > 0 && pipeline.m_nLayoutHeight > 0 ? tiled(whole) : whole;
     ON_Xform world_to_clip;
     const bool projected = view.GetXform(ON::world_cs, ON::clip_cs, world_to_clip);
     return {

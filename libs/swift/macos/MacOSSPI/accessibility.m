@@ -6,13 +6,13 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static bool process_trusted(id _Nullable targets, bool prompt) {
+static bool process_trusted(CFTypeRef _Nullable targets, bool prompt) {
     @autoreleasepool {
 #ifdef __MAC_27_3
         if (@available(macOS 27.3, *)) {
             return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef) @{
                 (__bridge NSString*)kAXTrustedCheckOptionPrompt : @(prompt),
-                (__bridge NSString*)kAXTrustedCheckOptionTargetBundleIdentifier : targets != nil ? targets : (__bridge NSString*)kAXTrustedCheckTargetAllApplications
+                (__bridge NSString*)kAXTrustedCheckOptionTargetBundleIdentifier : (__bridge id)(targets != nullptr ? targets : kAXTrustedCheckTargetAllApplications)
             }) != 0U;
         }
 #else
@@ -22,8 +22,8 @@ static bool process_trusted(id _Nullable targets, bool prompt) {
     }
 }
 
-bool ax_is_process_trusted(CFStringRef _Nullable bundle_identifier, bool prompt) { return process_trusted((__bridge NSString*)bundle_identifier, prompt); }
+bool ax_is_process_trusted(CFStringRef _Nullable bundle_identifier, bool prompt) { return process_trusted(bundle_identifier, prompt); }
 
 #ifdef __MAC_27_3
-bool ax_is_process_trusted_for_applications(NSArray<NSString*>* bundle_identifiers, bool prompt) { return process_trusted(bundle_identifiers, prompt); }
+bool ax_is_process_trusted_for_applications(NSArray<NSString*>* bundle_identifiers, bool prompt) { return process_trusted((__bridge CFArrayRef)bundle_identifiers, prompt); }
 #endif

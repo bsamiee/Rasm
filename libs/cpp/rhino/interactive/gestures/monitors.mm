@@ -93,12 +93,7 @@ auto steer(Holding& held, const rhino_motion& motion, const CRhinoViewport& view
     return framed ? steer_plane() : steer_values();
 }
 
-auto continue_gesture(Gesture& gesture, NSEvent* event, scene::Clock::time_point now) -> bool {
-    const auto tracking = gesture.tracking;
-    if (tracking->sampling) {
-        return true;
-    }
-    tracking->sampling = true;
+auto advance_gesture(Gesture& gesture, const std::shared_ptr<Gesture::Tracking>& tracking, NSEvent* event, scene::Clock::time_point now) -> bool {
     const auto restore = boost::scope::make_scope_exit([&tracking] noexcept { tracking->sampling = false; });
     Holding& held = *tracking->held;
     const Drag& captured = *held.drag;
@@ -106,38 +101,40 @@ auto continue_gesture(Gesture& gesture, NSEvent* event, scene::Clock::time_point
     const bool scoped = held.authority->active() && viewport && std::invoke(gesture.shows, *viewport)
                         && held.part().transform([&](std::uint32_t part) { return scene::belongs_to(held.list->rows->parts[part], viewport->ViewportId()); }).value_or(false);
     const NSEventPhase phase = event.phase;
-    if (!scoped || (phase & NSEventPhaseCancelled) != 0U) {
-        if (gesture.tracking == tracking) {
-            gesture.tracking.reset();
-        }
-        return true;
-    }
     const NSEventMask kind = NSEventMaskFromType(event.type);
     const bool ended = (phase & NSEventPhaseEnded) != 0U;
-    const auto motion = motion_for(*captured.base.snapshot.rows, captured.part, event);
-    if (!motion || (ended && (tracking->phases & kind) == 0U)) {
-        return false;
-    }
-    const auto outcome = pointer_over(*viewport, event, now).and_then([&](const Pointer& pointer) {
-        record(held, *viewport, pointer);
-        return steer(held, *motion, *viewport, event, now);
-    });
-    if (gesture.tracking != tracking) {
+    const auto settle = [&](NSEventMask phases) {
+        tracking->phases = phases;
+        gesture.tracking = gesture.tracking == tracking && phases == 0U ? nullptr : gesture.tracking;
+    };
+    const auto abandon = [&] {
+        settle(NSEventMask{});
         return true;
-    }
-    if (!held.authority->active()) {
-        gesture.tracking.reset();
-        return true;
-    }
-    tracking->phases = ended ? tracking->phases & ~kind : phase == NSEventPhaseNone ? tracking->phases : tracking->phases | kind;
-    if (tracking->phases == 0U) {
-        gesture.tracking.reset();
-        const bool changed = std::ranges::any_of(held.increments.keys(), [&](std::uint32_t column) { return !scene::identical(captured.initials[column], held.list->values[column].current); });
-        if (outcome && changed) {
-            std::invoke(gesture.ended, std::move(tracking->held), now);
-        }
-    }
-    return true;
+    };
+    const auto follow = [&](const rhino_motion& motion) {
+        const auto outcome = pointer_over(*viewport, event, now).and_then([&](const Pointer& pointer) {
+            record(held, *viewport, pointer);
+            return steer(held, motion, *viewport, event, now);
+        });
+        const bool live = gesture.tracking == tracking && held.authority->active();
+        settle(!live ? NSEventMask{} : ended ? tracking->phases & ~kind : phase == NSEventPhaseNone ? tracking->phases : tracking->phases | kind);
+        const auto changed = [&] {
+            return std::ranges::any_of(held.increments.keys(), [&](std::uint32_t column) { return !scene::identical(captured.initials[column], held.list->values[column].current); });
+        };
+        auto completed = live && tracking->phases == 0U && outcome && changed() ? std::optional{std::move(tracking->held)} : std::nullopt;
+        std::ranges::for_each(completed, [&](Hold& hold) { std::invoke(gesture.ended, std::move(hold), now); });
+    };
+    const auto advance = [&] {
+        const auto motion = !ended || (tracking->phases & kind) != 0U ? motion_for(*captured.base.snapshot.rows, captured.part, event) : std::nullopt;
+        std::ranges::for_each(motion, follow);
+        return motion.has_value();
+    };
+    return !scoped || (phase & NSEventPhaseCancelled) != 0U ? abandon() : advance();
+}
+
+auto continue_gesture(Gesture& gesture, NSEvent* event, scene::Clock::time_point now) -> bool {
+    const auto tracking = gesture.tracking;
+    return std::exchange(tracking->sampling, true) || advance_gesture(gesture, tracking, event, now);
 }
 
 auto handle_event(Gesture& gesture, NSEvent* event, scene::Clock::time_point now) -> bool {
@@ -149,17 +146,15 @@ auto handle_event(Gesture& gesture, NSEvent* event, scene::Clock::time_point now
             const CRhinoMouseEventArgs mouse{ON_Round(pointer.screen.x), ON_Round(pointer.screen.y), CRhinoMouseCallback::mouse_button::no_mouse_button, &viewport};
             return std::invoke(gesture.entered, part, mouse, now);
         };
+        const auto track = [&](Hold accepted) {
+            const auto tracking = std::make_shared<Gesture::Tracking>(Gesture::Tracking{.held = std::move(accepted)});
+            gesture.tracking = tracking;
+            tracking->held->authority->announce();
+            return gesture.tracking != tracking || continue_gesture(gesture, event, now);
+        };
         const auto take = [&] {
             return press(list, part, pointer, viewport.DocumentRuntimeSerialNumber(), viewport)
-                .transform([&](Hold accepted) {
-                    if (!gesture.attached || gesture.tracking || !accepted->authority->active()) {
-                        return false;
-                    }
-                    const auto tracking = std::make_shared<Gesture::Tracking>(Gesture::Tracking{.held = std::move(accepted)});
-                    gesture.tracking = tracking;
-                    tracking->held->authority->announce();
-                    return gesture.tracking != tracking || continue_gesture(gesture, event, now);
-                })
+                .transform([&](Hold accepted) { return gesture.attached && !gesture.tracking && accepted->authority->active() && track(std::move(accepted)); })
                 .value_or(false);
         };
         return presses ? enter() : take();
@@ -197,9 +192,8 @@ Gestures::~Gestures() {
 }
 
 auto Gestures::interrupt(std::uint64_t hold) -> void {
-    if (gesture_->tracking && gesture_->tracking->held->authority->contact.hold == hold) {
-        gesture_->tracking.reset();
-    }
+    const auto& tracking = gesture_->tracking;
+    gesture_->tracking = tracking && tracking->held->authority->contact.hold == hold ? nullptr : tracking;
 }
 
 auto monitor_of(NSEventMask mask, std::function<bool(NSEvent* _Nonnull, scene::Clock::time_point)> consumes) -> boost::scope::unique_resource<id, Remove_monitor> {

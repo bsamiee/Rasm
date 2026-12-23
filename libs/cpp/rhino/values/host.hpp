@@ -239,11 +239,11 @@ public:
                     return std::invoke(write, buffer).transform([buffer] -> std::span<const ON__UINT32> { return buffer; });
                 };
                 const auto output = [this](std::size_t count, auto write) -> std::expected<std::span<const std::uint16_t>, Rhino_error> {
-                    if (count == 0UZ) {
-                        return std::span{empty_text}.first(0UZ);
-                    }
-                    const auto buffer = std::views::counted(std::pmr::polymorphic_allocator<std::uint16_t>{&units_}.allocate(count), static_cast<std::ptrdiff_t>(count));
-                    return std::invoke(write, buffer).transform([buffer] -> std::span<const std::uint16_t> { return buffer; });
+                    const auto fill = [&] {
+                        const auto buffer = std::views::counted(std::pmr::polymorphic_allocator<std::uint16_t>{&units_}.allocate(count), static_cast<std::ptrdiff_t>(count));
+                        return std::invoke(write, buffer).transform([buffer] -> std::span<const std::uint16_t> { return buffer; });
+                    };
+                    return count == 0UZ ? std::span{empty_text}.first(0UZ) : fill();
                 };
                 constexpr auto max_units = static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()) / sizeof(std::uint16_t);
                 return transcode_text<&ON_ConvertWideCharToUTF32, ON__UINT32>(std::span{text}, codepoints_.max_size(), stage).and_then([&](std::span<const ON__UINT32> codepoints) {
@@ -277,13 +277,13 @@ inline auto wide_text(const rhino_text& text) -> std::expected<ON_wString, Rhino
     return elements_of(text.units, text.count).and_then([](std::span<const std::uint16_t> units) static {
         constexpr auto max_wide = static_cast<std::size_t>(std::numeric_limits<int>::max());
         return transcode_text<&ON_ConvertUTF16ToWideChar, wchar_t>(units, max_wide, [](std::size_t total, auto write) static -> std::expected<ON_wString, Rhino_error> {
-            ON_wString wide;
-            if (total == 0UZ) {
-                return wide;
-            }
-            return present(wide.SetLength(total), Rhino_error::out_of_memory)
-                .and_then([&](wchar_t& first) { return std::invoke(write, std::views::counted(&first, static_cast<std::ptrdiff_t>(total))); })
-                .transform([&wide] { return std::move(wide); });
+            const auto fill = [&] {
+                ON_wString wide;
+                return present(wide.SetLength(total), Rhino_error::out_of_memory)
+                    .and_then([&](wchar_t& first) { return std::invoke(write, std::views::counted(&first, static_cast<std::ptrdiff_t>(total))); })
+                    .transform([&wide] { return std::move(wide); });
+            };
+            return total == 0UZ ? ON_wString{} : fill();
         });
     });
 }

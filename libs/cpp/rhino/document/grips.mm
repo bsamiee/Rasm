@@ -11,6 +11,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -31,9 +32,9 @@
 
 namespace rhino::document {
 
-namespace {
-
 // --- [TYPES] ---------------------------------------------------------------------------
+
+namespace {
 
 struct Grip_owner {
     rhino_uuid id;
@@ -187,9 +188,7 @@ auto with_indices(const rhino_object& owner, std::span<const std::int32_t> indic
         return values::each(indices, [&](std::int32_t index) {
             return grip_at(grips, index).transform([&](const CRhinoGripObject& grip) {
                 const auto serial = grip.RuntimeSerialNumber();
-                if (seen.insert(serial).second) {
-                    serials.push_back(serial);
-                }
+                serials.append_range(seen.insert(serial).second ? std::optional{serial} : std::nullopt);
             });
         }).and_then([&] { return std::invoke(use, serials); });
     });
@@ -270,9 +269,8 @@ auto delete_grips(const CRhinoObject& owner, std::span<const std::int32_t> indic
                         return live_owner(document, revision)
                             .and_then([&](const CRhinoObject& current) {
                                 return values::require(&current == installed && current.ModelObjectId() == id, values::Rhino_error::mismatched).transform([&] {
-                                    if (current.GripsOn() == 0) {
-                                        enabler != nullptr ? enabler->TurnOnGrips(installed) : installed->EnableGrips(true);
-                                    }
+                                    std::ranges::for_each(values::borrowed(current.GripsOn() == 0 ? installed : nullptr),
+                                        [enabler](CRhinoObject& bare) { enabler != nullptr ? enabler->TurnOnGrips(&bare) : bare.EnableGrips(true); });
                                 });
                             })
                             .and_then([&] { return values::all(live_owner(document, revision)); });

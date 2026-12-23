@@ -267,18 +267,21 @@ template <One_of<rhino_rows, rhino_owned_rows> Receiver, std::derived_from<ON_Ge
 auto deliver_owned(const Receiver& receiver, std::ranges::contiguous_range auto&& rows, std::span<std::unique_ptr<Geometry>, Extent> copies) -> std::expected<void, Rhino_error> {
     const std::span metadata{rows};
     return require(metadata.size() == copies.size(), Rhino_error::mismatched).and_then([&] {
-        if constexpr (std::same_as<Receiver, rhino_rows>) {
-            deliver(receiver, metadata);
-            std::ranges::for_each(copies, [](std::unique_ptr<Geometry>& copy) static { static_cast<void>(copy.release()); });
-            return std::expected<void, Rhino_error>{};
-        } else {
-            const auto extract = [](const void* _Nonnull const span, std::size_t index) static noexcept -> std::unique_ptr<ON_Geometry> {
-                const auto& slots = *static_cast<const std::span<std::unique_ptr<Geometry>, Extent>* _Nonnull>(span);
-                return index < slots.size() ? std::move(slots[index]) : nullptr;
-            };
-            const Geometry_batch batch{&copies, extract};
-            return outcome_of(receiver.receive(receiver.context, static_cast<const void*>(metadata.data()), metadata.size(), &batch, take_geometry_row));
-        }
+        return Overloaded{
+            [&](const rhino_rows& plain) {
+                deliver(plain, metadata);
+                std::ranges::for_each(copies, [](std::unique_ptr<Geometry>& copy) static { static_cast<void>(copy.release()); });
+                return std::expected<void, Rhino_error>{};
+            },
+            [&](const rhino_owned_rows& owned) {
+                const auto extract = [](const void* _Nonnull const span, std::size_t index) static noexcept -> std::unique_ptr<ON_Geometry> {
+                    const auto& slots = *static_cast<const std::span<std::unique_ptr<Geometry>, Extent>* _Nonnull>(span);
+                    return index < slots.size() ? std::move(slots[index]) : nullptr;
+                };
+                const Geometry_batch batch{&copies, extract};
+                return outcome_of(owned.receive(owned.context, static_cast<const void*>(metadata.data()), metadata.size(), &batch, take_geometry_row));
+            }
+        }(receiver);
     });
 }
 

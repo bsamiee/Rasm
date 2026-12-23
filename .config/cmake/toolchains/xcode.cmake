@@ -7,7 +7,7 @@ cmake_policy(VERSION 4.5)
 
 set(llvm_standard_archives libc++experimental.a)
 set(llvm_system_libraries -lc++ -lc++abi)
-string(APPEND CMAKE_CXX_FLAGS_INIT " -imacros \"$ENV{SDKROOT}/usr/include/c++/v1/__config_site\"")
+string(APPEND CMAKE_CXX_FLAGS_INIT " -imacros c++/v1/__config_site")
 string(APPEND CMAKE_CXX_FLAGS_INIT " -D_LIBCPP_ASSERTION_SEMANTIC=_LIBCPP_ASSERTION_SEMANTIC_ENFORCE")
 
 # --- [BASE_TOOLCHAIN]

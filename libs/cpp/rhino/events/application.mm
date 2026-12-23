@@ -39,9 +39,8 @@ public:
         std::atomic<bool> active{true};
 
         auto notify(CRhinoDoc& doc, std::uint32_t serial) const noexcept -> void {
-            if (document.value_or(serial) == serial && active.load(std::memory_order_acquire)) {
-                values::contain(std::bind_front(std::cref(callback), std::ref(doc)));
-            }
+            const bool listening = document.value_or(serial) == serial && active.load(std::memory_order_acquire);
+            std::ranges::for_each(values::borrowed(listening ? &callback : nullptr), [&doc](const auto& held) { values::contain(std::bind_front(std::cref(held), std::ref(doc))); });
         }
     };
 
@@ -88,12 +87,12 @@ public:
         deliver(rhino_event_kind_alias_table, [&] {
             return alias_events.encode(event).and_then([&](rhino_alias_event encoded) -> std::optional<rhino::events::Event> {
                 const auto value = std::to_underlying(encoded);
-                if (previous == nullptr) {
-                    return rhino::events::Event{.value = value, .index = index};
-                }
-                return Event_text::from(previous->m_alias, previous->m_macro).transform([&](Event_text text) {
-                    return rhino::events::Event{.rows = std::move(text), .value = value, .previous = 1U, .index = index, .flag = previous->IsInstant()};
-                });
+                const auto changed_from = [&](const CRhinoCommandAlias& prior) {
+                    return Event_text::from(prior.m_alias, prior.m_macro).transform([&](Event_text text) {
+                        return rhino::events::Event{.rows = std::move(text), .value = value, .previous = 1U, .index = index, .flag = prior.IsInstant()};
+                    });
+                };
+                return previous != nullptr ? changed_from(*previous) : std::optional{rhino::events::Event{.value = value, .index = index}};
             });
         });
     }
@@ -124,14 +123,7 @@ public:
 
     auto OnCloseDocument(CRhinoDoc& doc) -> void override {
         protect([&] {
-            if (const auto observers = close_gate_.run([this] noexcept { return close_entries_; })) {
-                const auto serial = doc.RuntimeSerialNumber();
-                std::ranges::for_each(*observers, [&](const auto& weak) {
-                    if (const auto listener = weak.lock()) {
-                        listener->notify(doc, serial);
-                    }
-                });
-            }
+            notify_closing(doc);
             deliver(rhino_event_kind_document_closing, [&] { return rhino::events::Event{.document = Document_origin::from(doc)}; });
         });
     }
@@ -151,6 +143,17 @@ public:
     }
 
 private:
+    auto notify_closing(CRhinoDoc& doc) const -> void {
+        const auto observers = close_gate_.run([this] noexcept { return close_entries_; });
+        std::ranges::for_each(values::borrowed(observers.get()), [&doc](const auto& entries) {
+            const auto serial = doc.RuntimeSerialNumber();
+            std::ranges::for_each(entries, [&doc, serial](const auto& weak) {
+                const auto listener = weak.lock();
+                std::ranges::for_each(values::borrowed(listener.get()), [&doc, serial](const auto& held) { held.notify(doc, serial); });
+            });
+        });
+    }
+
     std::shared_ptr<const std::vector<std::weak_ptr<Close_registration::Observer>>> close_entries_{};
     values::Unfair_lock close_gate_{};
 };

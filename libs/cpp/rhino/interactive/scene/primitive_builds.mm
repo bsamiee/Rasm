@@ -69,14 +69,6 @@ public:
 
     auto SetUseAxisColors(bool) -> bool override { return false; }
 
-private:
-    CRhWidgetDrawAttr attribute_ = [] {
-        CRhWidgetDrawAttr seeded;
-        seeded.m_col = ON_Color::UnsetColor;
-        return seeded;
-    }();
-
-public:
     auto AddArc(const ON_Arc& arc, const UUID&) -> void override { add(std::make_unique<ON_ArcCurve>(arc)); }
 
     auto AddCircle(const ON_Circle& circle, const UUID&) -> void override { add(std::make_unique<ON_ArcCurve>(circle)); }
@@ -99,19 +91,23 @@ public:
 
     auto take() && -> std::vector<Stroke> { return std::move(strokes_); }
 
-private:
-    auto add(std::unique_ptr<ON_Curve> curve, ON_Arrowhead::arrow_type head = ON_Arrowhead::arrow_type::None) -> void {
-        strokes_.append_range(stroke_of(std::move(curve), {ON_Arrowhead::arrow_type::None, head}, !ON_Color{attribute_.m_col}.IsUnset()) | std::views::as_rvalue);
-    }
-
-    std::vector<Stroke> strokes_;
-
-public:
     auto SetInterestObject(const UUID&) -> void override {}
 
     auto SnapTo(const CRhinoSnapContext&, CRhinoSnapEvent&, const ON_Xform&) const -> bool override { return false; }
 
     auto AddObject(CRhWidgetGeometryCustomObjectRef&, const UUID&) -> void override {}
+
+private:
+    auto add(std::unique_ptr<ON_Curve> curve, ON_Arrowhead::arrow_type head = ON_Arrowhead::arrow_type::None) -> void {
+        strokes_.append_range(stroke_of(std::move(curve), {ON_Arrowhead::arrow_type::None, head}, !ON_Color{attribute_.m_col}.IsUnset()) | std::views::as_rvalue);
+    }
+
+    CRhWidgetDrawAttr attribute_ = [] {
+        CRhWidgetDrawAttr seeded;
+        seeded.m_col = ON_Color::UnsetColor;
+        return seeded;
+    }();
+    std::vector<Stroke> strokes_;
 };
 
 auto normal_of(const rhino_shape& shape) noexcept -> CRhinoWidgetGeometry::eDrawNormal {

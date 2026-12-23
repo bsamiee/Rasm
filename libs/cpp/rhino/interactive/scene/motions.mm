@@ -21,9 +21,9 @@
 
 namespace rhino::interactive::scene {
 
-namespace {
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
 
 auto valid_number(double value) -> std::optional<double> { return ON_IsValid(value) ? std::optional{value} : std::nullopt; }
 

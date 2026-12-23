@@ -176,9 +176,7 @@ auto rasterize(CRhinoDisplayEngine& engine, const ON_4iRect& region, std::invoca
         });
         engine.DrawBitmap(pixels.data(), region.Width(), region.Height(), CRhinoDisplayEngine::PixelFormat::RGBA8, region.left, region.top, region.Width(), region.Height());
     };
-    if (context) {
-        submit(context.get());
-    }
+    std::ranges::for_each(context ? std::optional{context.get()} : std::nullopt, submit);
 }
 
 }
@@ -261,12 +259,12 @@ auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
                 const auto line_at = [&] { return anchor.glyphs.empty() ? Placed_glyph{.at = at(ON_2dPoint{line.origin}), .angle = anchor.angle} : *placed++; };
                 const auto whole = [&] {
                     const Placed_glyph glyph = line_at();
-                    if (line.shape) {
+                    std::ranges::for_each(line.shape ? std::optional{line.shape.get()} : std::nullopt, [&](CTLineRef shape) {
                         paint(glyph, color, [&] {
                             CGContextSetTextPosition(context, 0.0, 0.0);
-                            CTLineDraw(line.shape.get(), context);
+                            CTLineDraw(shape, context);
                         });
-                    }
+                    });
                 };
                 const auto spread = [&] {
                     std::ranges::for_each(line.glyphs, [&](const Glyph& glyph) {

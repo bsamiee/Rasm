@@ -34,9 +34,9 @@
 
 namespace rhino::interactive::scene {
 
-namespace {
-
 // --- [TYPES] ---------------------------------------------------------------------------
+
+namespace {
 
 template <typename Stage>
 auto functions_of(id<MTLLibrary> library) {
@@ -120,9 +120,9 @@ auto Shaders::program(Vertex vertex, id<MTLFunction> fragment, const Render_pass
         color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
         NSError* error = nil;
         const id<MTLRenderPipelineState> state = [device newRenderPipelineStateWithDescriptor:description error:&error];
-        if (state == nil && found == pipelines.end()) {
-            os_log_error(OS_LOG_DEFAULT, "viewport Metal pipeline %{public}@, channel %u: %{public}@", fragment.name, pass.metadata.get().channel, error);
-        }
+        const auto failure = state == nil && found == pipelines.end() ? std::optional{error} : std::nullopt;
+        std::ranges::for_each(
+            failure, [&](NSError* cause) { os_log_error(OS_LOG_DEFAULT, "viewport Metal pipeline %{public}@, channel %u: %{public}@", fragment.name, pass.metadata.get().channel, cause); });
         Pipeline next{.fragment = fragment, .destination = destination, .state = state, .format = format, .attempted = serial, .vertex = vertex};
         const auto stored = found == pipelines.end() ? pipelines.emplace_back(std::move(next)).state : (*found = std::move(next)).state;
         std::erase_if(pipelines, [](const Pipeline& held) static { return held.fragment == nil; });
@@ -191,9 +191,8 @@ auto library_of(id<MTLDevice> device) -> id<MTLLibrary> {
     const dispatch_data_t data = dispatch_data_create(archive.data(), archive.size(), nullptr, ^{});
     NSError* error = nil;
     const id<MTLLibrary> library = data != nil ? [device newLibraryWithData:data error:&error] : nil;
-    if (library == nil) {
-        os_log_error(OS_LOG_DEFAULT, "viewport Metal library: %{public}@", error);
-    }
+    const auto failure = library == nil ? std::optional{error} : std::nullopt;
+    std::ranges::for_each(failure, [](NSError* cause) static { os_log_error(OS_LOG_DEFAULT, "viewport Metal library: %{public}@", cause); });
     return library;
 }
 

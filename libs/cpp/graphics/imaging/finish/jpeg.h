@@ -86,14 +86,26 @@ inline auto jpeg_rgb(const float3 ycbcr) -> float3 {
 }
 
 static inline constexpr auto jpeg_layout(const Jpeg_color_code color) -> uint4 {
-    const uint2 chroma = color == jpeg_color_code_ratio422   ? uint2(1U, 0U)
-                         : color == jpeg_color_code_ratio420 ? uint2(1U, 1U)
-                         : color == jpeg_color_code_ratio411 ? uint2(2U, 0U)
-                         : color == jpeg_color_code_ratio410 ? uint2(2U, 1U)
-                                                             : uint2(0U);
-    const uint channels = color == jpeg_color_code_luminance ? 1U : color == jpeg_color_code_cmyk || color == jpeg_color_code_ycck ? 4U : 3U;
-    const bool luma = color != jpeg_color_code_rgb && color != jpeg_color_code_cmyk;
-    return uint4(chroma, channels, uint(luma));
+    switch (color) {
+    case jpeg_color_code_luminance:
+        return uint4(0U, 0U, 1U, 1U);
+    case jpeg_color_code_ratio444:
+        return uint4(0U, 0U, 3U, 1U);
+    case jpeg_color_code_ratio422:
+        return uint4(1U, 0U, 3U, 1U);
+    case jpeg_color_code_ratio420:
+        return uint4(1U, 1U, 3U, 1U);
+    case jpeg_color_code_ratio411:
+        return uint4(2U, 0U, 3U, 1U);
+    case jpeg_color_code_ratio410:
+        return uint4(2U, 1U, 3U, 1U);
+    case jpeg_color_code_rgb:
+        return uint4(0U, 0U, 3U, 0U);
+    case jpeg_color_code_cmyk:
+        return uint4(0U, 0U, 4U, 0U);
+    case jpeg_color_code_ycck:
+        return uint4(0U, 0U, 4U, 1U);
+    }
 }
 
 inline auto jpeg_shift(const uint4 layout, const uint component) -> uint2 { return metal::select(layout.xy, uint2(0U), bool2(component == 0U)); }

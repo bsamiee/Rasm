@@ -151,21 +151,27 @@ auto ensure_slot(std::vector<Element, Allocator>& items) -> void {
 
 template <std::ranges::input_range Rows, typename Step, typename Out = std::remove_cvref_t<std::invoke_result_t<Step&, std::ranges::range_reference_t<Rows>>>>
 constexpr auto each(Rows&& rows, Step step) -> Out {
-    for (auto&& row : std::forward<Rows>(rows)) {
-        auto outcome = std::invoke(step, std::forward<decltype(row)>(row));
-        if (!outcome) {
-            return outcome;
-        }
+    auto source = std::views::all(std::forward<Rows>(rows));
+    auto row = std::ranges::begin(source);
+    const auto last = std::ranges::end(source);
+    Out outcome{};
+    while (row != last && (outcome = std::invoke(step, *row))) {
+        std::ranges::advance(row, 1);
     }
-    return {};
+    return outcome ? Out{} : std::move(outcome);
+}
+
+template <typename Held, std::invocable<Held&> Next>
+constexpr auto exhaust(std::optional<Held> pending, Next next) -> void {
+    while (pending) {
+        pending = std::invoke(next, *pending);
+    }
 }
 
 template <std::ranges::input_range Rows, typename Decode, typename Out = std::invoke_result_t<Decode&, std::ranges::range_reference_t<Rows>>>
 constexpr auto traverse(Rows&& rows, Decode decode) -> std::expected<std::vector<typename Out::value_type>, typename Out::error_type> {
     std::vector<typename Out::value_type> values;
-    if constexpr (std::ranges::sized_range<Rows>) {
-        values.reserve(std::ranges::size(rows));
-    }
+    values.reserve(Overloaded{[](std::ranges::sized_range auto& sized) static { return static_cast<std::size_t>(std::ranges::size(sized)); }, [](auto&) static { return 0UZ; }}(rows));
     return each(std::forward<Rows>(rows), [&](auto&& row) {
         return std::invoke(decode, std::forward<decltype(row)>(row)).transform([&values](auto&& value) { values.emplace_back(std::forward<decltype(value)>(value)); });
     }).transform([&values] { return std::move(values); });
@@ -183,12 +189,13 @@ constexpr auto all(const std::expected<Value, Rhino_error>& first, const std::ex
 template <typename Build, typename... Values>
     requires std::invocable<Build&, Values...>
 constexpr auto build_from(Build build, std::expected<Values, Rhino_error>... parts) {
-    const auto apply = [&] { return std::invoke(build, *std::move(parts)...); };
-    if constexpr (Outcome<std::invoke_result_t<Build&, Values...>>) {
-        return all(parts...).and_then(apply);
-    } else {
-        return all(parts...).transform(apply);
-    }
+    return all(parts...).transform([&] { return std::invoke(build, *std::move(parts)...); });
+}
+
+template <typename Build, typename... Values>
+    requires std::invocable<Build&, Values...> && Outcome<std::invoke_result_t<Build&, Values...>>
+constexpr auto build_from(Build build, std::expected<Values, Rhino_error>... parts) {
+    return all(parts...).and_then([&] { return std::invoke(build, *std::move(parts)...); });
 }
 
 }

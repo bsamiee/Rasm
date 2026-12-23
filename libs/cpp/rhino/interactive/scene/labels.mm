@@ -37,9 +37,9 @@
 
 namespace rhino::interactive::scene {
 
-namespace {
-
 // --- [TYPES] ---------------------------------------------------------------------------
+
+namespace {
 
 template <typename Alignment>
 struct Share {
@@ -584,22 +584,22 @@ auto refresh_candidates(const List& list, Evaluation& held, CRhinoDisplayPipelin
 auto Panel_footprint::overlaps(ON_BoundingBox other) const -> bool {
     other.m_min.z = 0.0;
     other.m_max.z = 0.0;
-    if (!other.Intersection(box)) {
-        return false;
-    }
-    const ON_3dVector extent = box.Diagonal();
-    const double limit = 0.5 * std::min(extent.x, extent.y);
-    const std::array tips{box.m_min, ON_3dPoint{box.m_max.x, box.m_min.y, 0.0}, box.m_max, ON_3dPoint{box.m_min.x, box.m_max.y, 0.0}};
-    const std::array inward{ON_3dVector{1.0, 1.0, 0.0}, ON_3dVector{-1.0, 1.0, 0.0}, ON_3dVector{-1.0, -1.0, 0.0}, ON_3dVector{1.0, -1.0, 0.0}};
-    return std::ranges::none_of(std::views::zip(tips, inward, corners), [&](const auto& corner) {
-        const auto& [tip, inside, radius] = corner;
-        const double r = std::clamp(radius, 0.0, limit);
-        const ON_3dPoint center = tip + r * inside;
-        const ON_3dPoint near = other.ClosestPoint(center);
-        const ON_3dVector offset = near - center;
-        const bool in_corner = offset.x * inside.x <= 0.0 && offset.y * inside.y <= 0.0;
-        return in_corner && std::hypot(offset.x, offset.y) > r;
-    });
+    const auto meets = [&] {
+        const ON_3dVector extent = box.Diagonal();
+        const double limit = 0.5 * std::min(extent.x, extent.y);
+        const std::array tips{box.m_min, ON_3dPoint{box.m_max.x, box.m_min.y, 0.0}, box.m_max, ON_3dPoint{box.m_min.x, box.m_max.y, 0.0}};
+        const std::array inward{ON_3dVector{1.0, 1.0, 0.0}, ON_3dVector{-1.0, 1.0, 0.0}, ON_3dVector{-1.0, -1.0, 0.0}, ON_3dVector{1.0, -1.0, 0.0}};
+        return std::ranges::none_of(std::views::zip(tips, inward, corners), [&](const auto& corner) {
+            const auto& [tip, inside, radius] = corner;
+            const double r = std::clamp(radius, 0.0, limit);
+            const ON_3dPoint center = tip + r * inside;
+            const ON_3dPoint near = other.ClosestPoint(center);
+            const ON_3dVector offset = near - center;
+            const bool in_corner = offset.x * inside.x <= 0.0 && offset.y * inside.y <= 0.0;
+            return in_corner && std::hypot(offset.x, offset.y) > r;
+        });
+    };
+    return other.Intersection(box) && meets();
 }
 
 auto resolve_candidates(std::span<Label_slot> board, std::span<const Cover> covers, std::span<const Panel_footprint> panels, const View& view) -> void {

@@ -169,9 +169,7 @@ auto drawn_of(const Rows& rows, const Programs& programs, const rhino_part& part
     const auto rail = [&](const rhino_rail& track) {
         add(track.degree, track.flags, track.path_flags, track.curve.kind, track.curve.parameter, track.places.count, track.mappings.count);
         std::ranges::for_each(slice(rows.rail_maps, track.mappings), [&](const rhino_rail_map& map) { add(map.curve.kind, map.curve.parameter, map.domain.t0, map.domain.t1); });
-        if (track.places.count == 0U) {
-            geometry(track.geometry);
-        }
+        std::ranges::for_each(track.places.count == 0U ? std::optional{track.geometry} : std::nullopt, geometry);
     };
     const Scalar_walk walk{rows, [&](const rhino_scalar& scalar) { add(scalar.constant, programs.reads.at(std::bit_cast<std::uint64_t>(scalar.program)).digest); }};
     const auto text = [&](rhino_range range) { add(text_of(rows, range).DataCRC(0U)); };
@@ -236,9 +234,7 @@ auto drawn_of(const Rows& rows, const Programs& programs, const rhino_part& part
             form(shape.viewport);
             form(shape.mode);
             placements(shape.places);
-            if (shape.clip != 0U) {
-                geometry(shape.clip - 1U);
-            }
+            std::ranges::for_each(shape.clip != 0U ? std::optional{shape.clip - 1U} : std::nullopt, geometry);
             sources(shape.objects, shape.geometry);
             std::ranges::for_each(slice(rows.inset_layers, shape.layers), [&](const rhino_inset_layer& layer) {
                 form(layer.mode);

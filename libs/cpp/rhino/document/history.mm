@@ -36,9 +36,9 @@
 
 namespace rhino::document {
 
-namespace {
-
 // --- [TYPES] ---------------------------------------------------------------------------
+
+namespace {
 
 struct Value_slot {
     std::reference_wrapper<const CRhinoHistoryRecord> record;
@@ -61,9 +61,7 @@ protected:
         const int depth = IndentCount();
         const bool heading = depth == 0 && chunk == heading_;
         const bool kind = depth == 1 && awaiting_label_ && chunk.find_first_not_of("\r\n\t ") != std::string_view::npos;
-        if (heading || kind) {
-            error_ = kind && chunk == label_ ? std::nullopt : std::optional{values::Rhino_error::mismatched};
-        }
+        error_ = kind && chunk == label_ ? std::nullopt : heading || kind ? std::optional{values::Rhino_error::mismatched} : error_;
         awaiting_label_ = heading || (awaiting_label_ && !kind && (depth != 0 || chunk == "\n"));
     }
 

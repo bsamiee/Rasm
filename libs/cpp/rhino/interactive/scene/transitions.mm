@@ -140,11 +140,8 @@ auto rest(List& list, double Value::* at, std::ranges::input_range auto&& compon
 }
 
 auto rest(List& list, double Value::* at) noexcept -> void {
-    if (const auto edit = list.editing.lock()) {
-        rest(list, at, edit->components);
-    } else {
-        rest(list, at, indices_of(list.values));
-    }
+    const auto edit = list.editing.lock();
+    edit ? rest(list, at, edit->components) : rest(list, at, indices_of(list.values));
 }
 
 auto changed(List& list, Clock::time_point now, double duration) -> void {
@@ -195,9 +192,8 @@ auto sample(List& list, const rhino_value_samples& input, Clock::time_point now)
         values::enumerator_of(input.kind),
         values::elements_of(input.rows, input.count))
         .transform([&](bool updated) {
-            if (updated) {
-                changed(list, now, 0.0);
-            }
+            const auto accepted = updated ? std::optional{now} : std::nullopt;
+            std::ranges::for_each(accepted, [&list](Clock::time_point at) { changed(list, at, 0.0); });
         });
 }
 

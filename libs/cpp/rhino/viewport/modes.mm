@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <compare>
 #include <cstddef>
@@ -82,10 +83,11 @@ public:
             return values::build_from(
                 [this, &lights_changed](const ON_wString& section, const ON_wString& key, ON_wString value) {
                     Key name{.section = std::wstring{values::view_of(section)}, .entry = std::wstring{values::view_of(key)}};
-                    if (!lights_changed && lamp(name)) {
+                    const auto replaces = [&] {
                         const auto previous = rows_.find(name);
-                        lights_changed = previous == rows_.end() || previous->second != value;
-                    }
+                        return previous == rows_.end() || previous->second != value;
+                    };
+                    lights_changed = lights_changed || (lamp(name) && replaces());
                     rows_.insert_or_assign(std::move(name), std::move(value));
                 },
                 values::terminated_text(row.section),
@@ -159,6 +161,11 @@ private:
     bool post_gamma_;
 };
 
+struct Mode_edit {
+    bool due;
+    void (*_Nonnull apply)(CDisplayPipelineAttributes& held, const CDisplayPipelineAttributes& stated);
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto mode_of(const rhino_uuid& mode) -> std::expected<std::reference_wrapper<DisplayAttrsMgrListDesc>, values::Rhino_error> {
@@ -224,32 +231,36 @@ auto equal_lights(const ON_ObjectArray<ON_Light>& current, const ON_ObjectArray<
 
 auto publish_mode(const DisplayAttrsMgrListDesc& live, const DisplayAttrsMgrListDesc& draft) -> std::expected<rhino_mode_publication, values::Rhino_error> {
     return values::build_from(
-        [&](CDisplayPipelineAttributes& current, const CDisplayPipelineAttributes& target) -> std::expected<rhino_mode_publication, values::Rhino_error> {
-            if (!(live == draft)) {
+        [&](CDisplayPipelineAttributes& current, const CDisplayPipelineAttributes& target) {
+            const auto publish_host = [&] {
                 return values::require(CRhinoDisplayAttrsMgr::UpdateAttributes(draft), values::Rhino_error::declined).transform([] static { return rhino_mode_publication_host; });
-            }
-            const Runtime_appearance prior{current};
-            const Runtime_appearance desired{target};
-            const bool runtime_changed = !(prior == desired);
-            const bool rendering_changed = current.DynamicRangeQuality() != target.DynamicRangeQuality() || current.SurfaceColorWriting() != target.SurfaceColorWriting();
-            return equal_lights(current.m_Lights, target.m_Lights).transform([&](bool same_lights) {
-                if (same_lights && !runtime_changed && !rendering_changed) {
-                    return rhino_mode_publication_unchanged;
-                }
-                if (!same_lights) {
-                    ON_ObjectArray<ON_Light> replacement{target.m_Lights};
-                    current.m_Lights = std::move(replacement);
-                }
-                if (runtime_changed) {
-                    desired.apply(current);
-                }
-                if (rendering_changed) {
-                    current.SetDynamicRangeQuality(target.DynamicRangeQuality());
-                    current.EnableSurfaceColorWriting(target.SurfaceColorWriting());
-                }
-                CRhinoDisplayAttrsMgr::SetIsModified(true);
-                return rhino_mode_publication_payload;
-            });
+            };
+            const auto publish_payload = [&] {
+                const bool runtime_changed = !(Runtime_appearance{current} == Runtime_appearance{target});
+                const bool rendering_changed = current.DynamicRangeQuality() != target.DynamicRangeQuality() || current.SurfaceColorWriting() != target.SurfaceColorWriting();
+                return equal_lights(current.m_Lights, target.m_Lights).transform([&](bool same_lights) {
+                    const bool changed = !same_lights || runtime_changed || rendering_changed;
+                    const std::array edits{
+                        Mode_edit{
+                            .due = !same_lights,
+                            .apply = [](CDisplayPipelineAttributes& held, const CDisplayPipelineAttributes& stated) static { held.m_Lights = ON_ObjectArray<ON_Light>{stated.m_Lights}; }
+                        },
+                        Mode_edit{.due = runtime_changed, .apply = [](CDisplayPipelineAttributes& held, const CDisplayPipelineAttributes& stated) static { Runtime_appearance{stated}.apply(held); }},
+                        Mode_edit{
+                            .due = rendering_changed,
+                            .apply =
+                                [](CDisplayPipelineAttributes& held, const CDisplayPipelineAttributes& stated) static {
+                                    held.SetDynamicRangeQuality(stated.DynamicRangeQuality());
+                                    held.EnableSurfaceColorWriting(stated.SurfaceColorWriting());
+                                }
+                        },
+                        Mode_edit{.due = changed, .apply = [](CDisplayPipelineAttributes&, const CDisplayPipelineAttributes&) static { CRhinoDisplayAttrsMgr::SetIsModified(true); }}
+                    };
+                    std::ranges::for_each(edits | std::views::filter(&Mode_edit::due), [&](const Mode_edit& edit) { std::invoke(edit.apply, current, target); });
+                    return changed ? rhino_mode_publication_payload : rhino_mode_publication_unchanged;
+                });
+            };
+            return live == draft ? publish_payload() : publish_host();
         },
         attributes_of(live),
         attributes_of(draft));
@@ -315,14 +326,16 @@ auto overlay_rows(const DisplayAttrsMgrListDesc& mode, const rhino_uuid& id, std
                 return values::filled(mode, values::Rhino_error::mismatched, [&](DisplayAttrsMgrListDesc& held) {
                     held.LoadProfile(section, profile, defaults);
                     held.m_bProfilePersistent = mode.m_bProfilePersistent;
-                    if (held.m_pAttrs == nullptr || held.m_pAttrs->Id() != std::bit_cast<ON_UUID>(id)) {
-                        return false;
-                    }
-                    if (!lights) {
-                        held.m_pAttrs->m_Lights = std::move(preserved);
-                    }
-                    runtime.apply(*held.m_pAttrs);
-                    return lights.transform([&held](int count) { return held.m_pAttrs->m_Lights.Count() == count; }).value_or(true);
+                    const auto complete = [&](CDisplayPipelineAttributes& loaded) {
+                        const auto keep = [&] {
+                            loaded.m_Lights = std::move(preserved);
+                            return true;
+                        };
+                        const bool matched = lights ? loaded.m_Lights.Count() == *lights : keep();
+                        runtime.apply(loaded);
+                        return matched;
+                    };
+                    return held.m_pAttrs != nullptr && held.m_pAttrs->Id() == std::bit_cast<ON_UUID>(id) && complete(*held.m_pAttrs);
                 });
             });
         },
@@ -394,9 +407,8 @@ auto replace_lights(CDisplayPipelineAttributes& attributes, std::span<const void
                 const auto* const prior = attributes.m_Lights.At(lights.Count());
                 auto& copy = lights.AppendNew();
                 copy = light;
-                if (ON_UuidIsNil(copy.m_light_id)) {
-                    copy.m_light_id = prior != nullptr && !ON_UuidIsNil(prior->m_light_id) ? prior->m_light_id : ON_CreateId();
-                }
+                const auto assigned = [prior] { return prior != nullptr && !ON_UuidIsNil(prior->m_light_id) ? prior->m_light_id : ON_CreateId(); };
+                copy.m_light_id = ON_UuidIsNil(light.m_light_id) ? assigned() : light.m_light_id;
             });
         });
     };
@@ -477,7 +489,7 @@ extern "C" rhino_status rhino_display_mode_draft_rendering_write(void* draft, rh
 namespace {
 
 auto iso_of(const CRhinoIsoDrawEffect& effect, const rhino_rows& receiver) -> rhino_mode_iso {
-    const auto colors = std::views::iota(0, static_cast<int>(rhino_mode_iso_capacity_bands))
+    const auto colors = std::views::indices(static_cast<int>(rhino_mode_iso_capacity_bands))
                         | std::views::transform([&effect](int band) { return rhino_color{.argb = values::argb_of(effect.GetBandColor(band))}; })
                         | std::ranges::to<std::vector>();
     values::deliver(receiver, colors);
@@ -552,11 +564,7 @@ extern "C" rhino_status rhino_display_mode_draft_iso_write(void* draft, const rh
                 const auto applied = [&](const rhino_mode_iso& held) {
                     return values::elements_of(bands, count).and_then([&](std::span<const rhino_color> colors) { return replace_iso(attributes, held, colors); });
                 };
-                return appearance.transform(applied).value_or(std::expected<void, values::Rhino_error>{}).transform([&] {
-                    if (!appearance) {
-                        attributes.SetIsoDrawEffectSettings(nullptr);
-                    }
-                });
+                return appearance ? applied(*appearance) : values::all().transform([&attributes] { attributes.SetIsoDrawEffectSettings(nullptr); });
             });
         },
         values::borrowed(static_cast<DisplayAttrsMgrListDesc*>(draft)));

@@ -143,6 +143,18 @@ typedef struct rhino_mode_iso {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [PIPELINES]
+
+[[gnu::nothrow]] rhino_status rhino_display_mode_pipeline_read(rhino_uuid mode, rhino_uuid* pipeline);
+
+[[gnu::nothrow]] rhino_status rhino_display_mode_pipelines_read(rhino_rows rows);
+
+[[gnu::nothrow]] rhino_status rhino_display_pipeline_require(rhino_uuid pipeline);
+
+[[gnu::nothrow]] rhino_status rhino_display_pipelines_reset(uint32_t document);
+
+[[gnu::nothrow]] rhino_status rhino_viewport_frame_rate_read(rhino_uuid viewport, uint32_t* frames_per_second);
+
 // --- [MODES]
 
 [[gnu::nothrow]] rhino_status rhino_display_mode_rows_read(rhino_uuid mode, bool factory, rhino_rows rows);
@@ -178,18 +190,6 @@ typedef struct rhino_mode_iso {
 [[gnu::nothrow]] rhino_status rhino_display_mode_draft_iso_read(const void* draft, rhino_mode_iso* iso, rhino_rows bands);
 
 [[gnu::nothrow]] rhino_status rhino_display_mode_draft_iso_write(void* draft, const rhino_mode_iso* _Nullable iso, const rhino_color* _Nullable bands, size_t count);
-
-// --- [PIPELINES]
-
-[[gnu::nothrow]] rhino_status rhino_display_mode_pipeline_read(rhino_uuid mode, rhino_uuid* pipeline);
-
-[[gnu::nothrow]] rhino_status rhino_display_mode_pipelines_read(rhino_rows rows);
-
-[[gnu::nothrow]] rhino_status rhino_display_pipeline_require(rhino_uuid pipeline);
-
-[[gnu::nothrow]] rhino_status rhino_display_pipelines_reset(uint32_t document);
-
-[[gnu::nothrow]] rhino_status rhino_viewport_frame_rate_read(rhino_uuid viewport, uint32_t* frames_per_second);
 
 #pragma clang assume_nonnull end
 
