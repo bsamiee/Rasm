@@ -20,7 +20,7 @@ const configureZone = ({ domain, hosts, publicServices, cloudflare: { accountId 
         zoneId,
         dnssec: new ZoneDnssec(domain, { zoneId, status: 'active' }),
         http3: new ZoneSetting(`${domain}-http3`, { zoneId, settingId: 'http3', value: 'on' }),
-        services: Record.collect(publicServices, (name, content) => new DnsRecord(name, { zoneId, name, content, type: 'CNAME', ttl: 1, proxied: false })),
+        services: Record.collect(publicServices, (name, { target, proxied }) => new DnsRecord(name, { zoneId, name, content: target, type: 'CNAME', ttl: 1, proxied })),
         records: Record.collect(hosts, (label, { records, ingress }) => {
             const host = `${label}.${domain}`;
             const common = { zoneId, name: host, ttl: 1, proxied: false };

@@ -75,23 +75,6 @@
               variables.HDF5_DIR = "@native@";
             }
             // lib.optionalAttrs isDarwin { compiler = llvm.stdenv.cc; };
-            gungraunRunner =
-              let
-                locked =
-                  lib.findFirst (crate: crate.name == "gungraun-runner") null
-                    (lib.importTOML ./Cargo.lock).package;
-              in
-              pkgs.rustPlatform.buildRustPackage (finalAttrs: {
-                pname = locked.name;
-                inherit (locked) version;
-                src = pkgs.fetchCrate {
-                  inherit (finalAttrs) pname version;
-                  unpack = false;
-                  sha256 = locked.checksum;
-                };
-                cargoHash = "sha256-mIQjRNBRddKMwPMpFZyIWX+wYDWxQK0eHnXoFaHG/H0=";
-                doCheck = false;
-              });
             nodeSea =
               let
                 release = "node-v${node.package.version}-darwin-arm64";
@@ -230,14 +213,18 @@
                   pkgs.local.cargo-dylint
                   pkgs.sqlite
                 ]
-                ++ lib.optionals isLinux [
-                  pkgs.valgrind
-                  gungraunRunner
-                ];
+                ++ lib.optional isLinux pkgs.valgrind;
                 variables = {
                   DYLINT_HOME = "@cache@/dylint";
                   CLANG_PATH = lib.getExe' sysroot "clang";
                   LIBCLANG_PATH = "${sysroot}/lib";
+                }
+                // lib.optionalAttrs isLinux { GUNGRAUN_RUNNER = "@cache@/gungraun/bin/gungraun-runner"; };
+                setup = lib.optionalAttrs isLinux {
+                  gungraun = ''
+                    locked=$(cargo pkgid gungraun-runner)
+                    cargo install --locked --root "''${GUNGRAUN_RUNNER%/bin/*}" "''${locked##*#}"
+                  '';
                 };
               };
 

@@ -64,7 +64,7 @@ Suites group workloads by domain. Graph dependencies, layout and network analysi
 - Timing runs Criterion rounds alternating with the merge base, with `counters` on macOS and `instructions` on Linux
 - `-c <profile>` runs one profile, and each run writes one report per target, `<outputDir>/<target>.json`
 - Merge-base builds share the workspace's Cargo build directory, so registry crates compile once
-- `instructions` need Valgrind and `gungraun-runner` at the version `Cargo.lock` holds, both in the default shell on Linux
+- `instructions` need Linux, with Valgrind from the default shell and `gungraun-runner` from its setup, which installs the version `Cargo.lock` holds
 - `counters` need a host with hardware counters, with `kernel.perf_event_paranoid` at 2 or below on Linux
 - `derang` and `muxer` cases run their product as a child process, which counters and Callgrind leave out, so `wall_ns` alone moves
 

@@ -40,6 +40,7 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 
 - Public Nix reads use the Cloudflare domain on the existing `nix-cache` R2 bucket. Only Derby's niks3 service needs the signing key and write credentials. Its local PostgreSQL database tracks references for daily garbage collection with a 30-day retention period
 - Forge enables niks3 automatic upload on NixOS and macOS. CI pushes paths to the public niks3 route with GitHub OIDC tokens through `Mic92/niks3-action`, bound to the repository owner and `main`. Hosts push with the niks3 API token that Pulumi generates in 1Password
+- Nx tasks share one cache on Derby. Machines reach it at `nx-cache` directly, and GitHub runners at `nx-cache-ci` through Cloudflare, as some runners cannot connect to Derby's provider. Cloudflare refuses entries above 100 MB, which `nx-cache` accepts
 - Objects from the former writer need separate accounting because they predate the niks3 database. R2 aborts incomplete multipart uploads in both caches. Only the `nx-cache` bucket has age-based object expiry
 
 ## [05]-[GOOGLE_CLOUD]
