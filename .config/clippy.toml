@@ -66,7 +66,6 @@ disallowed-macros = [
 
     # --- [STANDARD_LIBRARY]
 
-    { path = "cfg_if::cfg_if", reason = "Use `core::cfg_select!` for conditional expansion" },
     { path = "futures_util::pin_mut", reason = "Use `core::pin::pin!` to bind a pinned value" },
     { path = "pin_utils::pin_mut", reason = "Use `core::pin::pin!` to bind a pinned value" },
     { path = "scopeguard::defer", reason = "Use `core::mem::DropGuard::new` to attach cleanup to a scope" },
@@ -295,10 +294,20 @@ disallowed-methods = [
     # --- [TELEMETRY_EXPORT]
 
     { path = "opentelemetry_otlp::MetricExporterBuilder::with_temporality", reason = "Set `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` in the process environment" },
+    { path = "opentelemetry_otlp::WithExportConfig::with_endpoint", reason = "Set `OTEL_EXPORTER_OTLP_ENDPOINT` or its signal-specific variant in the process environment" },
     { path = "opentelemetry_otlp::WithExportConfig::with_protocol", reason = "Set `OTEL_EXPORTER_OTLP_PROTOCOL` or its signal-specific variant in the process environment" },
+    { path = "opentelemetry_otlp::WithExportConfig::with_timeout", reason = "Set `OTEL_EXPORTER_OTLP_TIMEOUT` or its signal-specific variant in the process environment" },
     { path = "opentelemetry_otlp::WithHttpConfig::with_compression", reason = "Set `OTEL_EXPORTER_OTLP_COMPRESSION` or its signal-specific variant in the process environment" },
+    { path = "opentelemetry_otlp::WithHttpConfig::with_headers", reason = "Set `OTEL_EXPORTER_OTLP_HEADERS` or its signal-specific variant in the process environment" },
+    { path = "opentelemetry_otlp::WithTonicConfig::with_compression", reason = "Set `OTEL_EXPORTER_OTLP_COMPRESSION` or its signal-specific variant in the process environment" },
+    { path = "opentelemetry_otlp::WithTonicConfig::with_metadata", reason = "Set `OTEL_EXPORTER_OTLP_HEADERS` or its signal-specific variant in the process environment" },
     { path = "opentelemetry_sdk::logs::BatchConfigBuilder::with_max_export_batch_size", reason = "Set `OTEL_BLRP_MAX_EXPORT_BATCH_SIZE` in the process environment" },
     { path = "opentelemetry_sdk::logs::BatchConfigBuilder::with_max_queue_size", reason = "Set `OTEL_BLRP_MAX_QUEUE_SIZE` in the process environment" },
+    { path = "opentelemetry_sdk::logs::BatchConfigBuilder::with_scheduled_delay", reason = "Set `OTEL_BLRP_SCHEDULE_DELAY` in the process environment" },
+    { path = "opentelemetry_sdk::metrics::PeriodicReaderBuilder::with_interval", reason = "Set `OTEL_METRIC_EXPORT_INTERVAL` in the process environment" },
+    { path = "opentelemetry_sdk::trace::BatchConfigBuilder::with_max_export_batch_size", reason = "Set `OTEL_BSP_MAX_EXPORT_BATCH_SIZE` in the process environment" },
+    { path = "opentelemetry_sdk::trace::BatchConfigBuilder::with_max_queue_size", reason = "Set `OTEL_BSP_MAX_QUEUE_SIZE` in the process environment" },
+    { path = "opentelemetry_sdk::trace::BatchConfigBuilder::with_scheduled_delay", reason = "Set `OTEL_BSP_SCHEDULE_DELAY` in the process environment" },
     { path = "opentelemetry_sdk::trace::TracerProviderBuilder::with_max_attributes_per_span", reason = "Set `OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT` in the process environment" },
     { path = "opentelemetry_sdk::trace::TracerProviderBuilder::with_max_events_per_span", reason = "Set `OTEL_SPAN_EVENT_COUNT_LIMIT` in the process environment" },
     { path = "opentelemetry_sdk::trace::TracerProviderBuilder::with_max_links_per_span", reason = "Set `OTEL_SPAN_LINK_COUNT_LIMIT` in the process environment" },
