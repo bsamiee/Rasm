@@ -26,14 +26,13 @@ public struct ImageParticles: Sendable {
             let low = Double(depth.lowerBound)
             let high = Double(depth.upperBound)
             let emitter = layer.emitter
-            let (left, columns, rows, phase, lead): (Double, Double, Double, SIMD4<Float>, Double)
-            switch emitter.z > 0 {
-            case true:
+            func around() -> (left: Double, columns: Double, rows: Double, phase: SIMD4<Float>, lead: Double) {
                 let reach = Double(emitter.z)
                 let x = floor((Double(emitter.x) - reach) / cell) - 1
                 let y = floor((Double(emitter.y) - reach) / cell) - 1
-                (left, columns, rows, phase, lead) = (x, floor((Double(emitter.x) + reach) / cell) - x + 1, floor((Double(emitter.y) + reach) / cell) - y + 1, .zero, 0)
-            case false:
+                return (x, floor((Double(emitter.x) + reach) / cell) - x + 1, floor((Double(emitter.y) + reach) / cell) - y + 1, .zero, 0)
+            }
+            func across() -> (left: Double, columns: Double, rows: Double, phase: SIMD4<Float>, lead: Double) {
                 let near = pow(Double(layer.depth), -low)
                 let far = pow(Double(layer.depth), -high)
                 let scale = max(near, far)
@@ -67,12 +66,13 @@ public struct ImageParticles: Sendable {
                 let residual = SIMD2(travel.x.addingProduct(-shift.x, cell), travel.y.addingProduct(-shift.y, cell))
                 let span = Double(1 << (Float.significandBitCount + 1))
                 let half = Double(extent.x) * 0.5 * pixel + support.x
-                left = floor((-half - residual.x - after.x) / cell) - 1
-                columns = floor((half - residual.x - before.x) / cell) - left + 1
-                rows = ceil((Double(layer.band) * pixel + after.y - before.y + 2 * support.y) / cell) + 2
-                phase = SIMD4(Float(shift.x.remainder(dividingBy: span)), Float(shift.y.remainder(dividingBy: span)), Float(residual.x), Float(residual.y))
-                lead = support.y + residual.y + after.y
+                let left = floor((-half - residual.x - after.x) / cell) - 1
+                let columns = floor((half - residual.x - before.x) / cell) - left + 1
+                let rows = ceil((Double(layer.band) * pixel + after.y - before.y + 2 * support.y) / cell) + 2
+                let phase = SIMD4(Float(shift.x.remainder(dividingBy: span)), Float(shift.y.remainder(dividingBy: span)), Float(residual.x), Float(residual.y))
+                return (left, columns, rows, phase, support.y + residual.y + after.y)
             }
+            let (left, columns, rows, phase, lead) = emitter.z > 0 ? around() : across()
             switch (Int32(exactly: left), UInt16(exactly: columns), UInt16(exactly: rows)) {
             case (let first?, let width?, let height?) where cell > 0 && side > 0 && width > 0 && height > 0 && Float(exactly: first) != nil:
                 self.init(spacing: spacing, firstColumn: first, count: SIMD2(width, height), travel: phase, depthSlice: SIMD3(Float(lead), depth.lowerBound, Float(high - low)))
