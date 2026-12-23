@@ -7,7 +7,6 @@
         "mode": { "type": "string", "enum": ["bench", "stacks", "executable"], "description": "Merge-base comparison, allocation stacks, or a companion executable", "default": "bench" },
         "target": { "type": "string", "minLength": 1, "description": "Regular expression selecting benchmark targets" },
         "executable": { "type": "string", "minLength": 1, "description": "Companion executable target run in release mode when mode is executable" },
-        "buildCachePath": { "type": "string", "minLength": 1, "description": "Workspace-relative SwiftPM CAS compilation cache directory shared across benchmark builds" },
         "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root where the suite report is written" },
         "base": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD the run measures against, defaulting to the nx.json base" },
         "dryRun": { "type": "boolean", "description": "Default from NX_DRY_RUN" },

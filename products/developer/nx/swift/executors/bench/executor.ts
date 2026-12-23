@@ -154,17 +154,15 @@ const bench = Object.assign(
             mode: executor.defaulted(Schema.Literals(['bench', 'stacks', 'executable']), 'bench', 'Merge-base comparison, allocation stacks, or a companion executable'),
             target: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Regular expression selecting benchmark targets' }),
             executable: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Companion executable target run in release mode when mode is executable' }),
-            buildCachePath: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Workspace-relative SwiftPM CAS compilation cache directory shared across benchmark builds' }),
             outputDir: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Directory relative to the workspace root where the suite report is written' }),
             base: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Ref whose merge base with HEAD the run measures against, defaulting to the nx.json base' }),
             dryRun: executor.dryRun,
             ...BenchGate.options({ alpha: 0.01, minDeltaRatio: 0.05, instructionMinDeltaRatio: 0.01, noiseFloorNs: 50, tailRatio: 0.1, allocTolerance: 0.01 }),
         }).annotate({ description: 'Measures Swift Release benchmarks in interleaved merge-base and head rounds of instruction, allocation, and timing phases and compares the two sides with @rasm/benchmark statistics' }),
-        function* ({ packagePath, mode, target, executable, buildCachePath, outputDir, base, dryRun, __unparsed__: words, ...gating }, context) {
+        function* ({ packagePath, mode, target, executable, outputDir, base, dryRun, __unparsed__: words, ...gating }, context) {
             const { root, project, nxJsonConfiguration } = context;
             const cwd = join(root, packagePath);
             const scratch = resolve(root, SwiftPackage.scratch(yield* SwiftPackage.cacheRoot)(packagePath));
-            const buildCache = buildCachePath === undefined ? Array.empty<string>() : (yield* SwiftPackage.buildCache(root))(resolve(root, buildCachePath));
             const fs = yield* FileSystem.FileSystem;
             const report = outputDir === undefined ? undefined : resolve(root, outputDir);
             const execute = Effect.fnUntraced(function* (argv: readonly [string, ...string[]], environment: string, directory: string) {
@@ -182,7 +180,7 @@ const bench = Object.assign(
             const invoke = (selected: keyof typeof MODES, exported: readonly string[], at = head) => {
                 const { environment, traits, flags } = MODES[selected];
                 const traited = SwiftPackage.traited(at.scratch, traits);
-                const argv = ['swift', 'package', ...traited.flags, '--disable-sandbox', '--scratch-path', traited.scratch, '--force-resolved-versions', ...buildCache, 'benchmark', ...flags, ...exported, ...Array.fromNullishOr(target).flatMap((pattern) => ['--target', pattern]), ...words] as const;
+                const argv = ['swift', 'package', ...traited.flags, '--disable-sandbox', '--scratch-path', traited.scratch, '--force-resolved-versions', SwiftPackage.caching, 'benchmark', ...flags, ...exported, ...Array.fromNullishOr(target).flatMap((pattern) => ['--target', pattern]), ...words] as const;
                 return dryRun ? Effect.as(Console.log(`would run: BENCHMARK_MODE=${environment} ${CommandLine.display(argv)}`), Option.none<string[]>()) : Effect.asSome(execute(argv, environment, at.cwd));
             };
             const measure = (phases: readonly (keyof typeof MODES)[], at = head) =>
@@ -216,7 +214,7 @@ const bench = Object.assign(
                     Effect.fromNullishOr(executable).pipe(
                         Effect.mapError(BenchmarkError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath)),
                         Effect.flatMap((companion) => {
-                            const argv = ['swift', 'run', '--scratch-path', scratch, '--force-resolved-versions', ...buildCache, '-c', 'release', companion, ...words] as const;
+                            const argv = ['swift', 'run', '--scratch-path', scratch, '--force-resolved-versions', SwiftPackage.caching, '-c', 'release', companion, ...words] as const;
                             return dryRun ? Console.log(`would run: ${CommandLine.display(argv)}`) : Effect.asVoid(runSanitized(argv, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }));
                         }),
                     ),

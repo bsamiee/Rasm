@@ -60,7 +60,7 @@ Workspace configuration and operations for Nx plugins.
 - A discrete task reserves its `weight` in slots, capped at the run’s `--parallel` limit. Tasks that fit can start while a heavier task waits. Batch and continuous tasks use separate scheduling
 - Plugins use `context.cores` for tools that use every available CPU and the configured worker count for smaller pools. Only the local inference cache depends on host capacity
 - Playwright targets use their resolved worker count and set `parallelism: false` unless they wait on a `webServer` task
-- SwiftPM owns its scratch directory. Xcode builds and runs its test schemes through `xcodebuild test`
+- SwiftPM locks its scratch directory, and `lockf` gives each checkout one `xcodebuild` run at a time
 - After `nx clean rasm -c cache` succeeds, `nx reset` clears the shared Nx cache and database, and this checkout’s workspace data and daemon state
 - Graph and plugin state stay per checkout in the ignored `.nx/workspace-data`
 - To isolate a run, set `NX_WORKSPACE_DATA_DIRECTORY="$dir/workspace-data"` and `NX_CACHE_DIRECTORY="$dir/cache"` under one scratch directory

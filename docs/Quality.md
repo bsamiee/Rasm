@@ -178,7 +178,7 @@ Owners in order: `ty`, `mypy`, Ruff, refurb plugin, `ast-grep`, review. Checkers
 
 Owners in order: compiler, swift-format, SwiftLint, `ast-grep`, review:
 - `swift-format` owns trailing commas through `multilineTrailingCommaBehavior`
-- `hk` runs `swiftlint lint` on changed files, and Nx `check` runs analyzer rules through `swiftlint analyze` over the build's compiler log
+- `hk` runs `swiftlint lint` on changed files, and Nx `check` runs analyzer rules through `swiftlint analyze` over the build's compiler invocations
 - `plutil` checks property lists and entitlements, and `xcprojformatter` formats Xcode project files
 
 ### [04.7]-[CPP]
