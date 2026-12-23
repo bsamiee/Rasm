@@ -119,15 +119,16 @@ public closed partial record MachinePower {
 
     private static IO<T> Inhibited<T>(string reason, AwakeScope awake, IO<T> body) {
         string program = AppDomain.CurrentDomain.FriendlyName;
-        (string File, string[] Arguments) command = awake switch {
-            AwakeScope.System => ("systemd-inhibit", ["--what=sleep:idle", $"--who={program}", $"--why={reason}", "cat"]),
-            AwakeScope.Display => ("gnome-session-inhibit", ["--inhibit=idle:suspend", $"--app-id={program}", $"--reason={reason}", "cat"]),
+        IO<(string File, string[] Arguments)> inhibitor = awake switch {
+            AwakeScope.System => RunCommand("systemd-inhibit", "--what=sleep:idle", "true").Map(static _ => "sleep:idle").Catch(static _ => IO.pure("idle")).As()
+                .Map(locks => ("systemd-inhibit", new[] { $"--what={locks}", $"--who={program}", $"--why={reason}", "cat" })),
+            AwakeScope.Display => IO.pure(("gnome-session-inhibit", new[] { "--inhibit=idle:suspend", $"--app-id={program}", $"--reason={reason}", "cat" })),
         };
-        return WithChild(command.File, command.Arguments,
+        return inhibitor.Bind(command => WithChild(command.File, command.Arguments,
             static (process, output) => Exited(process, output).Bind<T>(_ => new HostingReason.Unstarted(Command(process.StartInfo))),
             async (process, environment) => await ReadyAsync(process, environment.Token).ConfigureAwait(false)
                 ? await WhileInhibitedAsync(process, body, environment).ConfigureAwait(false)
-                : unit);
+                : unit));
     }
 
     private static IO<T> WithChild<T>(string executable, string[] arguments, Func<Process, string, Fin<T>> exited, Func<Process, EnvIO, ValueTask<Either<Unit, T>>>? held = null)
