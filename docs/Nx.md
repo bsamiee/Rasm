@@ -11,7 +11,7 @@ Workspace configuration and operations for Nx plugins.
 - `variant` separates rows of one tool on different systems or programs
 - Set `merge` where another tool can contribute, as a second executor under one name replaces the first. Other rows are the operation itself
 - Tasks reading another task's files depend on the row writing them (`targetName('build', 'typescript')`), as a join writes nothing
-- Executors of suites, benchmarks and rows stating `channels` end in `.with(Launch)`, which prepares the home, channels and seed a target states
+- Rows of suites, benchmarks and stated `channels` name `@rasm/nx/launch` in `metadata.launch`, which prepares their home, channels and seed
 - `hk check` runs file checks. Nx runs TypeScript programs and project checkers
 - TypeScript projects type-check through their emit, which runs apart from the bundle of a project with a Vite config
 - Editor suggestions require the TypeScript language service
@@ -41,7 +41,7 @@ Workspace configuration and operations for Nx plugins.
 - Declare external dependencies and hash tool identities such as compiler versions or SDK builds
 - `Plugin` adds modules and packages an executor loads to its inputs. Manifest targets take them through `"..."` among their inputs
 - Declared `externalDependencies` add to what an executor loads, and an empty list states that a command reads no package
-- Plain executors import no launch code, so an edit to it reruns suites and leaves builds, packs and checks cached
+- Only targets with a launch policy load and hash that module, so an edit to it reruns suites and leaves builds, packs and checks cached
 - Nx applies an exclusion to every fileset of its scope, so a row states exclusions of its own files and a join drops them
 - Executor import closures follow static and dynamic imports, skip type-only imports and declarations, and hold only modules a task runs
 - `@rasm/nx:codegen` targets hash the generator, `flake.{nix,lock}`, the package file and its patches. Nix decides reuse of the package itself

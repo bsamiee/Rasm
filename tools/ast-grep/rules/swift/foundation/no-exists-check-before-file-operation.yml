@@ -1,4 +1,4 @@
-language: swiftlang
+language: swift
 severity: error
 utils:
     subject: { any: [{ pattern: $SUBJECT.path }, { pattern: $SUBJECT.path() }, { pattern: '$SUBJECT.path(percentEncoded: $_)' }, { pattern: $SUBJECT }] }

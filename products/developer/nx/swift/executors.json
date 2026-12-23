@@ -17,7 +17,6 @@
             "implementation": "./dist/executors/upgrade/executor#upgrade",
             "schema": "./executors/upgrade/schema.json",
             "description": "Moves each remote requirement of Package.swift with a range up to the next major or minor to the highest semver tag of its repository inside the ranges every other package of the resolved graph states for it, holding and reporting a requirement whose newer tags a dependent excludes, updates Package.resolved via swift package update, and resolves Xcode container package dependencies"
-        },
-        "test": { "implementation": "./dist/executors/test/executor#runTests", "schema": "./executors/test/schema.json", "description": "Runs prerequisites in order without NX_ variables and with git status.branch off, collecting all failures across independent tests and checks" }
+        }
     }
 }

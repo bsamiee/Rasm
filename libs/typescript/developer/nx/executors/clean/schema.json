@@ -51,7 +51,7 @@
             }
         },
         "cachePatterns": { "type": "array", "description": "Additional globs removed when cache is true, joining patterns and its ! exclusions", "default": [], "items": { "type": "string" } },
-        "dryRun": { "type": "boolean", "description": "Prints planned commands and removals without modifying files, default from NX_DRY_RUN" },
+        "dryRun": { "type": "boolean", "description": "Default from NX_DRY_RUN" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "additionalProperties": true,

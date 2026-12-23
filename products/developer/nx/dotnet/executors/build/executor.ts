@@ -1,6 +1,6 @@
 import { dirname, join, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { MsbuildAnalyzer } from '@rasm/nx/msbuild-analyzer';
+import { MSBuild } from '@rasm/nx/msbuild';
 import { Reach } from '@rasm/nx/reach';
 import { run } from '@rasm/process/child/run';
 import { Array, Config, Effect, Equal, FileSystem, Function, Option, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
@@ -39,12 +39,12 @@ const build = executor.batch(
             return Option.getOrElse(Array.modify(grouped, at, Array.append(task)), () => [...grouped, Array.of(task)]);
         });
         return Effect.gen(function* () {
-            const { enableBinlog, maxCpuCount } = yield* Effect.all({ enableBinlog: Config.Boolean('NX_DOTNET_BINLOG').pipe(Config.option), maxCpuCount: MsbuildAnalyzer.maxCpuCount });
+            const { enableBinlog, maxCpuCount } = yield* Effect.all({ enableBinlog: Config.Boolean('NX_DOTNET_BINLOG').pipe(Config.option), maxCpuCount: MSBuild.maxCpuCount });
             const wantsBinlog = (group: (typeof batches)[number]) => {
                 const { command, __unparsed__ } = Array.headNonEmpty(group).options;
                 return Option.getOrElse(enableBinlog, () => group.length > 1 || __unparsed__.length > 0) && ![...command, ...__unparsed__].some((arg) => /^(?:--?|\/)(?:binarylogger|bl)(?=[:=]|$)/iv.test(arg));
             };
-            const analyzer = batches.some((group) => group.length > 1 && wantsBinlog(group)) ? yield* MsbuildAnalyzer.results(root) : undefined;
+            const analyzer = batches.some((group) => group.length > 1 && wantsBinlog(group)) ? yield* MSBuild.results(root) : undefined;
             const execute = Effect.fnUntraced(function* (group: (typeof batches)[number]) {
                 const fs = yield* FileSystem.FileSystem;
                 const projects = Array.map(group, ({ options }) => resolve(root, options.project));

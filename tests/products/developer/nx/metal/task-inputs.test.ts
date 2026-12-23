@@ -12,7 +12,7 @@ test.for([
     { file: '.config/metal.cfg', rehashed: true },
     { file: 'libs/swift/ui/Effects/Metal/README.md', rehashed: true },
 ])('check of a target rehashes when $file changes: $rehashed', async ({ file, rehashed }, { workspace, graphed }) => {
-    const hashed = async () => workspace.hashed({ graph: await graphed(), project: 'Effects', target: 'check' });
+    const hashed = async () => workspace.hashed({ graph: await graphed(), project: 'Effects', target: 'check--metal' });
     const before = await hashed();
 
     workspace.write({ [file]: '// edited\n' });

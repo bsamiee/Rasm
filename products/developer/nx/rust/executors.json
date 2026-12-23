@@ -7,13 +7,6 @@
             "preferBatch": true,
             "schema": "./executors/cargo/schema.json",
             "description": "Runs Cargo commands, batching tasks with matching invocations into one process and attributing compiler and nextest events per crate"
-        },
-        "test": {
-            "implementation": "./dist/executors/test/executor#runTests",
-            "batchImplementation": "./dist/executors/test/executor#runTests",
-            "preferBatch": true,
-            "schema": "./executors/test/schema.json",
-            "description": "Runs Cargo commands, batching tasks with matching invocations into one process and attributing compiler and nextest events per crate"
         }
     }
 }

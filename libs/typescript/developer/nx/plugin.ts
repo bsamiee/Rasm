@@ -70,7 +70,6 @@ const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as c
 const PROJECT_MANIFESTS = ['project.json', 'package.json'] as const;
 const RELEASE_PUBLISH = 'nx-release-publish';
 const RUN = `${NxWorkspace.library.name}:run`;
-const LAUNCH = `${NxWorkspace.library.name}:launch`;
 const SEQUENCED_EXECUTORS = new Set(['clean', 'upgrade'].map((n) => `${NxWorkspace.library.name}:${n}`));
 const SPREAD_OPTION_KEYS = new Set(['commands', 'patterns', 'cacheCommands', 'cachePatterns']);
 const SUITES = new Set(['test', 'test-host']);
@@ -115,6 +114,7 @@ const DigestEntry = Schema.Struct({ files: Schema.Array(Schema.String), hashes: 
 const decodeTargetOverrides = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.NonEmptyString));
 const decodeDigestCache = Schema.decodeUnknownOption(DigestEntry);
 const decodeStatedOutputs = Schema.decodeUnknownOption(Schema.Struct({ outputs: Schema.Array(Schema.Unknown) }));
+const decodePolicy = Schema.decodeUnknownOption(Schema.Struct({ module: Schema.NonEmptyString }));
 const decodePlatforms = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown));
 const isPlatform = Schema.is(NxWorkspace.Platform);
 const decodeTsconfig = Schema.decodeUnknownOption(
@@ -179,7 +179,7 @@ const computeStamps = Effect.fnUntraced(function* (workspaceRoot: string, entrie
 // --- [TARGETS]
 
 const extendDependencies = <A>(items: readonly A[]): (A | '...')[] => (items[0] === '...' ? [...items] : ['...', ...items]);
-const describe = ({ description, help }: Described): NonNullable<TargetConfiguration['metadata']> => ({ ...(description !== undefined && { description }), ...(help !== undefined && { help: { command: help, example: { options: { dryRun: true } } } }) });
+const describe = ({ description, help }: Described, example = {}): NonNullable<TargetConfiguration['metadata']> => ({ ...(description !== undefined && { description }), ...(help !== undefined && { help: { command: help, example } }) });
 const resolveTargetName = (options: unknown, verb: string, part?: string): string => {
     const custom = Predicate.isObject(options) ? options[`${String.camelCase(verb)}TargetName`] : undefined;
     const name = Predicate.isString(custom) && String.isNonEmpty(custom) ? custom : verb;
@@ -355,22 +355,19 @@ const executors = ({ executor, options }: { readonly executor?: unknown; readonl
     ...(Predicate.hasProperty(options, 'commands') && Array.isArray(options.commands) ? options.commands.filter(Predicate.isObject).flatMap(executors) : []),
 ];
 
-const implementation = ({ workspaceRoot, executor, isProject }: { readonly workspaceRoot: string; readonly executor: string; readonly isProject: (root: string) => boolean }): { readonly folders: readonly string[]; readonly files: readonly string[]; readonly packages: readonly string[] } => {
-    const [provider, name] = parseExecutor(executor);
+// Everything an executor (`package:name`) or a module a launch policy names (`package/module`) loads
+const implementation = ({ workspaceRoot, specifier, isProject }: { readonly workspaceRoot: string; readonly specifier: string; readonly isProject: (root: string) => boolean }): { readonly folders: readonly string[]; readonly files: readonly string[]; readonly packages: readonly string[] } => {
+    const [provider, name] = specifier.includes(':') ? parseExecutor(specifier) : [specifier, undefined];
     const manifest = UndefinedOr.map(NxWorkspace.findManifest(provider, join(workspaceRoot, 'package.json')), realpathMemo);
     const stated = UndefinedOr.map(manifest, (at) => readJsonFile<PackageJson>(at));
-    const owned = manifest !== undefined && Predicate.and(NxWorkspace.isWorkspacePath, isProject)(NxWorkspace.relativize(realpathMemo(workspaceRoot), dirname(manifest)));
-    const listed = owned && stated?.executors !== undefined ? join(dirname(manifest), stated.executors) : undefined;
-    const definition = listed === undefined ? undefined : readJsonFile<ExecutorsJson>(listed).executors?.[name];
-    const folder = listed !== undefined && definition !== undefined && !Predicate.isString(definition) ? dirname(join(dirname(listed), definition.schema)) : undefined;
-    return UndefinedOr.match(folder, {
-        onUndefined: () => ({ folders: [], files: [], packages: !owned && manifest !== undefined && manifest.split(sep).includes('node_modules') && String.isNonEmpty(stated?.version ?? '') ? [provider] : [] }),
-        onDefined: (at) => {
-            const entries = readdirSync(at, { recursive: true, withFileTypes: true }).flatMap((entry) => (entry.isFile() ? [join(entry.parentPath, entry.name)] : []));
-            const { files, packages } = imports({ workspaceRoot, files: entries, follow: true });
-            return { folders: [NxWorkspace.relativize(workspaceRoot, at)], files: files.map((file) => NxWorkspace.relativize(workspaceRoot, file)), packages };
-        },
-    });
+    const home = manifest !== undefined && Predicate.and(NxWorkspace.isWorkspacePath, isProject)(NxWorkspace.relativize(realpathMemo(workspaceRoot), dirname(manifest))) ? manifest : undefined;
+    const listed = home !== undefined && name !== undefined && stated?.executors !== undefined ? join(dirname(home), stated.executors) : undefined;
+    const definition = listed === undefined || name === undefined ? undefined : readJsonFile<ExecutorsJson>(listed).executors?.[name];
+    const folders = listed !== undefined && definition !== undefined && !Predicate.isString(definition) ? [dirname(join(dirname(listed), definition.schema))] : [];
+    const entries = home !== undefined && name === undefined ? [createRequire(home).resolve(specifier)] : folders.flatMap((at) => readdirSync(at, { recursive: true, withFileTypes: true }).flatMap((entry) => (entry.isFile() ? [join(entry.parentPath, entry.name)] : [])));
+    const installed = home === undefined && manifest?.split(sep).includes('node_modules') === true && String.isNonEmpty(stated?.version ?? '') ? [stated?.name ?? provider] : [];
+    const { files, packages } = entries.length === 0 ? { files: [], packages: installed } : imports({ workspaceRoot, files: entries, follow: true });
+    return { folders: folders.map((at) => NxWorkspace.relativize(workspaceRoot, at)), files: files.map((file) => NxWorkspace.relativize(workspaceRoot, file)), packages };
 };
 
 // --- [PLUGIN]
@@ -491,13 +488,13 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
                 ...(row.dependsOn !== undefined && { dependsOn: [...row.dependsOn] }),
                 ...(row.files !== undefined && { inputs: row.files.map((g) => ({ dependentTasksOutputFiles: g })) }),
                 options: row.options,
-                metadata: describe(row),
+                metadata: describe(row, { options: { dryRun: true } }),
             },
         }),
         upgrade: (row: Described & Pick<TargetConfiguration, 'parallelism' | 'weight'> & { readonly dependsOn?: NonNullable<TargetConfiguration['dependsOn']>; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly options: (typeof upgrade)['options']['Encoded'] }): TargetRow => ({
             ...Struct.pick(row, ['technology']),
             verb: 'upgrade',
-            target: { executor: `${NxWorkspace.library.name}:upgrade`, ...(row.dependsOn !== undefined && { dependsOn: [...row.dependsOn] }), ...Struct.pick(row, ['parallelism', 'weight']), inputs: [...row.inputs], options: row.options, metadata: describe(row) },
+            target: { executor: `${NxWorkspace.library.name}:upgrade`, ...(row.dependsOn !== undefined && { dependsOn: [...row.dependsOn] }), ...Struct.pick(row, ['parallelism', 'weight']), inputs: [...row.inputs], options: row.options, metadata: describe(row, { options: { dryRun: true } }) },
         }),
     };
 };
@@ -649,10 +646,10 @@ const Plugin = Object.assign(
                         const suite = SUITES.has(verb);
                         const launch = (suite || verb === 'bench' || row.channels !== undefined) && executor !== undefined && !executor.startsWith('nx:');
                         const settings = { ...((launch || verb === 'check') && executor === RUN && { keepGoing: true }), ...(Predicate.isObject(options) && options), ...(row.channels !== undefined && { channels: executor === undefined ? extendDependencies(row.channels) : row.channels }) };
-                        const whole = { ...row.target, ...(launch && executor === RUN && { executor: LAUNCH }), ...(Struct.keys(settings).length > 0 && { options: settings }) };
+                        const whole = { ...row.target, ...(Struct.keys(settings).length > 0 && { options: settings }) };
                         const base = executor !== undefined && SEQUENCED_EXECUTORS.has(executor) ? spreadTarget(whole) : whole;
                         const annotated = { ...(row.technology !== undefined && row.technology !== null && { technologies: [row.technology] }), ...base.metadata };
-                        const policy = Struct.pick(row, ['sampling', 'toolchain']);
+                        const policy = { module: `${NxWorkspace.library.name}/launch`, ...Struct.pick(row, ['sampling', 'toolchain']) };
                         const details = launch ? { ...annotated, launch: policy } : annotated;
                         const entry = { ...place(verb), target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true, suppressed: row.technology === null };
                         return launch && suite && row.sampling !== undefined ? [entry, { ...entry, ...place('explore'), target: { ...base, cache: false, metadata: { ...annotated, launch: { ...policy, fresh: true } } } }] : [entry];
@@ -697,7 +694,9 @@ const Plugin = Object.assign(
                     const finalizedRows = Record.toEntries(combined).map(([name, row]) => {
                         const quoted = row.executor === 'nx:run-commands' ? Struct.evolve(row, { options: quoteCommands, configurations: (held = {}) => Record.map(held, quoteCommands) }) : row;
                         const states = [quoted.options, ...Record.values<string, unknown>(quoted.configurations ?? {})];
-                        const targetClosures = Array.dedupe(states.flatMap((options) => executors({ executor: quoted.executor, options }))).map((executor) => closures.getOrInsertComputed(executor, () => implementation({ workspaceRoot, executor, isProject })));
+                        const targetClosures = Array.dedupe([...states.flatMap((options) => executors({ executor: quoted.executor, options })), ...Option.toArray(decodePolicy(quoted.metadata?.['launch'])).map(Struct.get('module'))]).map((specifier) =>
+                            closures.getOrInsertComputed(specifier, () => implementation({ workspaceRoot, specifier, isProject })),
+                        );
                         const folders = Array.dedupe(targetClosures.flatMap(Struct.get('folders')));
                         const ownModules = [...folders.map((at) => posix.join(at, '**/*')), ...Array.dedupe(targetClosures.flatMap(Struct.get('files'))).filter((held) => !folders.some((at) => NxWorkspace.isContained(posix.relative(at, held))))];
                         const moduleInputs = ownModules.map((at) => posix.join('{workspaceRoot}', at));

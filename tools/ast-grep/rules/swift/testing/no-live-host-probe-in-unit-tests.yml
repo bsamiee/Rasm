@@ -1,4 +1,4 @@
-language: swiftlang
+language: swift
 severity: error
 utils:
     host-type: { regex: '^((OSLog(\.|::))?OSLogStore|(Foundation(\.|::))?Process|(Network(\.|::))?NWListener|(ScreenCaptureKit(\.|::))?SCShareableContent)$' }

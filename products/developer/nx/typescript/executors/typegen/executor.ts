@@ -12,8 +12,7 @@ const typegen = executor(
         includeRuntime: Schema.Boolean.annotate({ description: 'Include workerd runtime declarations' }),
         mode: Schema.optionalKey(Schema.String).annotate({ description: 'Mode passed to the Cloudflare configuration' }),
     }).annotate({ description: 'Generates Cloudflare Worker binding declarations and optional workerd runtime types' }),
-    function* ({ outputPath, includeRuntime, mode, dryRun }, { project, root }) {
-        yield* dryRun ? Cause.done(`would generate: ${outputPath}`) : Effect.void;
+    function* ({ outputPath, includeRuntime, mode }, { project, root }) {
         const fs = yield* FileSystem.FileSystem;
         const configPath = posix.join(project.data.root, 'cloudflare.config.ts');
         const source = resolve(root, configPath);

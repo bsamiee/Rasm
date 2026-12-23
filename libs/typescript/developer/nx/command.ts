@@ -1,9 +1,12 @@
-import { resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
 import process from 'node:process';
+import type { ExecutorContext } from '@nx/devkit';
+import { getExecutorInformation, parseExecutor } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
-import { Array, Console, Effect, Function, Option, Predicate, type Record, Schema, SchemaTransformation } from 'effect';
+import { Array, Cause, Console, Effect, Function, Option, Predicate, type Record, Schema, SchemaTransformation, Stream } from 'effect';
 import { CommandLine } from 'effect/process';
 import { npmRunPathEnv } from 'npm-run-path';
+import { combineOptionsForExecutor } from 'nx/src/devkit-internals';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -21,12 +24,12 @@ class ExecutorCommand extends Schema.Opaque<ExecutorCommand>()(
         const held = entries.some(readsFile) ? yield* files : [];
         return entries.flatMap((entry): readonly (typeof entry)[] => (readsFile(entry) ? held.map((file) => ({ ...entry, command: Array.map(entry.command, (word) => word.replaceAll(FILE_TOKEN, resolve(root, file))) })) : [entry]));
     });
-    static readonly run = Effect.fnUntraced(function* (stated: ExecutorCommand, options: { readonly root: string; readonly cwd: string; readonly env?: Record.ReadonlyRecord<string, string> | undefined; readonly dryRun: boolean; readonly __unparsed__: readonly string[] }) {
+    static readonly run = Effect.fnUntraced(function* (stated: ExecutorCommand, options: { readonly root: string; readonly cwd: string; readonly env?: Record.ReadonlyRecord<string, string> | undefined; readonly dryRun?: boolean; readonly __unparsed__: readonly string[] }) {
         const argv = (stated.forwardAllArgs ?? true) ? Array.appendAll(stated.command, options.__unparsed__) : stated.command;
         const cwd = resolve(options.root, stated.cwd ?? options.cwd);
         const spawned = { cwd, env: npmRunPathEnv({ cwd, env: { ...process.env, ...options.env, ...stated.env } }) };
         const when = Option.fromUndefinedOr(stated.when);
-        yield* options.dryRun
+        yield* options.dryRun === true
             ? Console.log(`would run: ${CommandLine.display(argv)}${Option.match(when, { onNone: () => '', onSome: (probe) => ` when ${CommandLine.display(probe)} succeeds` })}`)
             : Effect.gen(function* () {
                   const allowed = yield* Option.match(when, {
@@ -42,6 +45,38 @@ class ExecutorCommand extends Schema.Opaque<ExecutorCommand>()(
     });
 }
 
+const Options = Schema.Record(Schema.String, Schema.Unknown);
+
+class ExecutorStep extends Schema.Opaque<ExecutorStep>()(Schema.Struct({ executor: Schema.NonEmptyString, options: Options.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))), forwardAllArgs: Schema.optionalKey(Schema.Boolean) })) {
+    static readonly run = Effect.fnUntraced(function* (stated: ExecutorStep, { context, dryRun = false, __unparsed__ }: { readonly context: ExecutorContext; readonly dryRun?: boolean; readonly __unparsed__: readonly string[] }) {
+        const [provider, name] = parseExecutor(stated.executor);
+        const { implementationFactory, schema } = getExecutorInformation(provider, name, context.root, context.projectsConfigurations.projects);
+        const combined = yield* decodeStepOptions(combineOptionsForExecutor(dryRun ? { dryRun: true } : {}, undefined, { options: stated.options }, schema, context.projectName ?? null, relative(context.root, context.cwd), context.isVerbose));
+        const forwarded = (stated.forwardAllArgs ?? true) && Array.isReadonlyArrayNonEmpty(__unparsed__) ? { ...combined, __unparsed__ } : combined;
+        const previewed = dryRun && !Predicate.hasProperty(schema.properties, 'dryRun');
+        const failed = (cause?: unknown) => new Cause.UnknownError(cause, `${stated.executor} failed for ${context.projectName ?? context.root}`);
+        const outcomes = yield* previewed
+            ? Effect.as(Console.log(`would run: ${stated.executor}`), [])
+            : Effect.try({
+                  try: () => {
+                      const produced = implementationFactory()(forwarded, { ...context, target: { ...context.target, executor: stated.executor, options: forwarded } });
+                      return Symbol.asyncIterator in produced ? Stream.fromAsyncIterable(produced, failed) : Stream.fromEffect(Effect.tryPromise({ try: () => produced, catch: failed }));
+                  },
+                  catch: failed,
+              }).pipe(Stream.unwrap, Stream.runCollect);
+        return outcomes.every(({ success }) => success) ? undefined : yield* failed();
+    });
+    static readonly Entry = Schema.Union([ExecutorCommand.Entry, ExecutorStep]);
+    static readonly perform = Effect.fnUntraced(function* (entry: ExecutorCommand | ExecutorStep, options: Parameters<typeof ExecutorCommand.run>[1] & Parameters<typeof ExecutorStep.run>[1]) {
+        return yield* isStep(entry) ? ExecutorStep.run(entry, options) : Effect.asVoid(ExecutorCommand.run(entry, options));
+    });
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeStepOptions = Schema.decodeUnknownEffect(Options);
+const isStep = Schema.is(ExecutorStep);
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ExecutorCommand };
+export { ExecutorCommand, ExecutorStep };

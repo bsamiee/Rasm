@@ -210,7 +210,6 @@ const plugin = Plugin({
                                     row('check', `Checks ${base} through ${build} and Fab store rules`, { ...checked, options: { ...packaging, builds: posix.join(output, 'package'), checkFab: true } }),
                                     row('test', `Runs test of ${base} through UnrealEditor-Cmd Automation RunTests`, {
                                         ...compiled,
-                                        executor: executor('test'),
                                         inputs: [...compiled.inputs, ...loaders.map((loader) => ({ input: input(loader.root), projects: loader.name }))],
                                         dependsOn: [install, ...producers],
                                         outputs: [NxWorkspace.fileset(output, 'report')],

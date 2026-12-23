@@ -1,7 +1,6 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, posix, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { type ConformanceViolation, createConformanceRule } from '@nx/conformance';
 import { escapeGlob, getOutputsForTargetAndConfiguration, readNxJson, type Task } from '@nx/devkit';
 import { createProjectRootMappings, createTaskId, findProjectForPath, getExecutorNameForTask, isCacheableTask, resolveNxTokensInOptions } from '@nx/devkit/internal';
@@ -27,6 +26,7 @@ const SCRIPT = /\.[cm]?[jt]sx?$/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodePolicy = Schema.decodeUnknownOption(Schema.Struct({ module: Schema.NonEmptyString }));
 const decodeCwd = Schema.decodeUnknownOption(Schema.Struct({ cwd: Schema.String }));
 
 const collectStrings = (value: unknown, at: string): readonly (readonly [at: string, text: string])[] =>
@@ -100,7 +100,7 @@ const rule = createConformanceRule({
     name: 'tasks',
     category: 'reliability',
     description:
-        'Checks cacheable tasks in every configuration for clean dependencies, untracked or overlapping outputs, .gitignore/.nxignore output consistency, workspace containment, hashing of every module and package an executor or its steps load, inputs an exclusion drops, generated files read without their producer, launch policies an executor never applies, self-output contamination, and machine-specific paths, runtime commands, or environment variables.',
+        'Checks cacheable tasks in every configuration for clean dependencies, untracked or overlapping outputs, .gitignore/.nxignore output consistency, workspace containment, hashing of every module and package an executor or its steps load, inputs an exclusion drops, generated files read without their producer, self-output contamination, and machine-specific paths, runtime commands, or environment variables.',
     implementation: ({ tree, projectGraph }) =>
         Effect.gen(function* () {
             const { root } = tree;
@@ -199,14 +199,13 @@ const rule = createConformanceRule({
             );
             const implementations = new Map<string, ReturnType<typeof Plugin.implementation>>();
             const packaged = new Set(Record.values(projectGraph.externalNodes ?? {}).map(({ data }) => data.packageName));
-            const implementationOf = (executor: string) => implementations.getOrInsertComputed(executor, () => Plugin.implementation({ workspaceRoot: root, executor, isProject: (at) => roots.has(at) }));
             const unhashed = inspected.flatMap(({ task, files, external }) => {
                 const held = projectGraph.nodes[task.target.project]?.data.targets?.[task.target.target];
                 const named: unknown = task.target.configuration === undefined ? undefined : held?.configurations?.[task.target.configuration];
                 const hashed = new Set(files);
                 const versions = new Set(external.map((name) => name.replace(/(?<=.)@[^\/@]+$/v, '')));
-                return Array.dedupe(Plugin.executors({ executor: held?.executor, options: { ...held?.options, ...(Predicate.isObject(named) && named) } })).flatMap((name) => {
-                    const { files: modules, packages } = implementationOf(name);
+                return Array.dedupe([...Plugin.executors({ executor: held?.executor, options: { ...held?.options, ...(Predicate.isObject(named) && named) } }), ...Option.toArray(decodePolicy(held?.metadata?.['launch'])).map(Struct.get('module'))]).flatMap((name) => {
+                    const { files: modules, packages } = implementations.getOrInsertComputed(name, () => Plugin.implementation({ workspaceRoot: root, specifier: name, isProject: (at) => roots.has(at) }));
                     const missing = [
                         ...Array.sort(
                             modules.filter((file) => !hashed.has(file)),
@@ -217,15 +216,6 @@ const rule = createConformanceRule({
                     return missing.length === 0 ? [] : [{ sourceProject: task.target.project, message: `${task.id} runs ${name} and hashes no ${missing.join(', ')}, state every module and package it loads in its inputs` }];
                 });
             });
-            const launch = NxWorkspace.relativize(realRoot, fileURLToPath(import.meta.resolve('@rasm/nx/launch')));
-            const unlaunched = declared.flatMap(({ node, configuration: { executor, metadata }, id }) =>
-                Array.fromNullishOr(metadata?.['launch'] === undefined ? undefined : executor)
-                    .filter((name) => {
-                        const { files, packages } = implementationOf(name);
-                        return !files.includes(launch) && !packages.includes(NxWorkspace.library.name);
-                    })
-                    .map((name) => ({ sourceProject: node.name, message: `${id} states a launch policy ${name} never applies, give that executor .with(Launch)` })),
-            );
             // Generated files each hashed script imports, whichever task writes them
             const { edges } = Plugin.imports({ workspaceRoot: root, files: [...owners.keys()].filter((file) => SCRIPT.test(file)), follow: (at) => basename(at) === 'package.json' || (NxWorkspace.isWorkspacePath(NxWorkspace.relativize(realRoot, at)) && isGitIgnored(NxWorkspace.relativize(realRoot, at))) });
             const generated = Map.groupBy(
@@ -278,7 +268,6 @@ const rule = createConformanceRule({
                     .map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base}, which .gitignore ignores but .nxignore re-includes, align .nxignore with .gitignore` })),
                 ...overlaps.map(({ inner, outer }) => ({ sourceProject: outer.project, message: `${outer.label} writes ${outer.base}, which holds ${inner.base} of ${inner.label}` })),
                 ...unhashed,
-                ...unlaunched,
                 ...unproduced,
                 ...cached.flatMap(({ node, id, read }) =>
                     Array.difference(
