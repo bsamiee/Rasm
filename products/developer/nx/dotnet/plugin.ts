@@ -26,6 +26,7 @@ const Options = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const literal = (path: string) => escapeGlob(path).replaceAll(',', '[,]');
 const isProject = (file: string) => PROJECTS.includes(posix.extname(file).toLowerCase());
 const formatExternalName = ({ id, version }: { readonly id: string; readonly version: string }) => `nuget:${id}@${version}`;
 
@@ -148,22 +149,19 @@ const plugin = Plugin({
                                 const releases = Array.flatMapNullishOr(unreleased.reach([node]), Struct.get('releases'));
                                 const inputs = Array.dedupe(closure.flatMap(Struct.get('inputs')));
                                 const produced = (paths: readonly string[]) =>
-                                    Array.match(Array.dedupe(paths), {
-                                        onEmpty: Array.empty<{ dependentTasksOutputFiles: string; transitive: boolean }>,
-                                        onNonEmpty: (files) => [{ dependentTasksOutputFiles: files.length === 1 ? files[0] : `{${files.map((file) => file.replaceAll(',', '[,]')).join(',')}}`, transitive: true }],
-                                    });
-                                const nativeInputs = produced(closure.flatMap(Struct.get('nativeAssets')).map(escapeGlob));
+                                    Array.match(Array.dedupe(paths), { onEmpty: Array.empty<{ dependentTasksOutputFiles: string; transitive: boolean }>, onNonEmpty: (globs) => [{ dependentTasksOutputFiles: globs.length === 1 ? globs[0] : `{${globs.join(',')}}`, transitive: true }] });
+                                const nativeInputs = produced(closure.flatMap(Struct.get('nativeAssets')).map(literal));
                                 const linked = linkingsOf.get(node) ?? [];
                                 const compiles = compiled.reach([node], 'outgoing', true);
                                 const compileInputs = [
                                     ...(node.implicit.some(Struct.get('linked')) ? ['^default'] : []),
                                     ...produced([
-                                        ...compiles.flatMap(Struct.get('assemblies')).map(escapeGlob),
+                                        ...compiles.flatMap(Struct.get('assemblies')).map(literal),
                                         ...linked
                                             .filter((reference) => !reference.linked)
                                             .flatMap(({ target }) => [target.evaluated, ...target.declared])
                                             .flatMap(({ outputs, published }) => [...outputs, ...published])
-                                            .map((at) => `${escapeGlob(at)}{,/**}`),
+                                            .flatMap((at) => [literal(at), `${literal(at)}/**`]),
                                     ]),
                                 ];
                                 const compileFiles = [...node.inputs, ...compiles.flatMap(Struct.get('supplied'))];
