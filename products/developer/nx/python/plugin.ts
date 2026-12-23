@@ -199,7 +199,7 @@ const plugin = Plugin({
             const parents = new Set(Array.dedupe([...memberRoots, root]).flatMap(NxWorkspace.ancestors));
             const publishIndex = flag('--index', index.find((r) => r['publish-url'] !== undefined)?.name);
             const rootRange = rootParsed?.project?.['requires-python'];
-            const interpreter = ['uv', 'python', 'find', '--project', root, ...(Option.contains(context.env('UV_PYTHON_PREFERENCE'), 'only-system') ? ['--system'] : []), ...Option.toArray(context.env('UV_PYTHON'))].map(quoteShellArg).join(' ');
+            const interpreter = ['uv', 'python', 'find', '--project', root, '--system', ...Option.toArray(context.env('UV_PYTHON'))].map(quoteShellArg).join(' ');
             const interpreterInputs = [...['.python-version', '.python-versions', 'uv.toml'].map((f) => NxWorkspace.fileset(root, f)), { runtime: `${interpreter} --show-version` }];
             const frozenInputs = [NxWorkspace.fileset(lock), ...interpreterInputs];
             const lockedInputs = [...Array.dedupe([root, ...discoveredDirs, ...localRoots]).map((d) => NxWorkspace.fileset(d, MANIFEST)), ...RESOLUTION.map((name) => ({ env: name })), { runtime: 'uv --color never --project . self version --short' }, ...frozenInputs];
@@ -208,7 +208,7 @@ const plugin = Plugin({
             return {
                 sources,
                 listings: [`**/${posix.basename(lock)}`, ...memberPatterns, ...allEditables.map((d) => posix.join(escapeGlob(d), '**'))],
-                environment: ['UV_PYTHON', 'UV_PYTHON_PREFERENCE'],
+                environment: ['UV_PYTHON'],
                 executables: ['uv'],
                 warnings: Array.fromNullishOr(stale).map((reason) => `no checker, test, or build target from ${lock}: ${reason}`),
                 members: projects.map((member) => {
@@ -328,7 +328,7 @@ const plugin = Plugin({
                                 ...(portable ? [] : [context.platformInput]),
                                 ...(strict ? lockedInputs : frozenInputs),
                                 ...(scoped && others.length > 0 ? [{ input: 'default', projects: Array.dedupe(others.map((o) => context.readProjectName(o.root, o.name))).toSorted() }] : []),
-                                ...(resolves ? [...importInputs, `^${namedInput}`] : []),
+                                ...(resolves ? [...importInputs, ...(scoped ? [] : [`^${namedInput}`])] : []),
                                 ...(resolves && plugins.length > 0
                                     ? [
                                           { input: namedInput, projects: [...plugins] },
