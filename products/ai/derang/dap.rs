@@ -158,7 +158,7 @@ impl Decoder for Framing {
             decoded::<Envelope>(&frame).and_then(|Envelope { event }| match event.as_deref() {
                 Some(events::Breakpoint::EVENT) => {
                     let Signed { body } = decoded(&frame)?;
-                    serde_path_to_error::deserialize(body).map(|changed| Message::Event(Box::new(Events::Breakpoint(changed))))
+                    serde_path_to_error::deserialize(body).map(Events::Breakpoint).map(Box::new).map(Message::Event)
                 }
                 _ => decoded(&frame),
             })
