@@ -150,8 +150,6 @@
         "nix-darwin": [],
         "nix-index-database": [],
         "nix-wrapper-modules": "nix-wrapper-modules",
-        "nixos-apple-silicon": [],
-        "nixos-wsl": [],
         "nixpkgs": "nixpkgs",
         "opnix": [],
         "pyproject-nix": "pyproject-nix",
@@ -160,11 +158,11 @@
         "uv2nix": "uv2nix"
       },
       "locked": {
-        "lastModified": 1797987943,
-        "narHash": "sha256-OcafBIRzvat9DWjIxccFsEc4BATIKcqjxrD9lVhbsZI=",
+        "lastModified": 1797991599,
+        "narHash": "sha256-vo8JdSOxD1gzr3DuQMnjtgYKSQ3uIzOjKmUvLI4jQVI=",
         "owner": "bsamiee",
         "repo": "Parametric_Forge",
-        "rev": "452fc291c5667f3652c17cbe6f5dd5f91c721b8e",
+        "rev": "25f65cd033734af7a30af465b4edb8d48b2acd0b",
         "type": "github"
       },
       "original": {

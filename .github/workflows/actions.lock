@@ -5,7 +5,7 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/deploy.yml':
         - 'actions/checkout@v7.0.1'
-        - 'bsamiee/parametric_forge@452fc291c5667f3652c17cbe6f5dd5f91c721b8e'
+        - 'bsamiee/parametric_forge@25f65cd033734af7a30af465b4edb8d48b2acd0b'
         - 'google-github-actions/auth@v3.0.0'
     '.github/workflows/release.yml':
         - 'actions/attest@v4.2.2'
@@ -13,7 +13,7 @@ workflows:
         - 'actions/download-artifact@v8.0.2'
         - 'actions/upload-artifact@v7.0.2'
         - 'apple-actions/import-codesign-certs@v7.2.0'
-        - 'bsamiee/parametric_forge@452fc291c5667f3652c17cbe6f5dd5f91c721b8e'
+        - 'bsamiee/parametric_forge@25f65cd033734af7a30af465b4edb8d48b2acd0b'
         - 'google-github-actions/auth@v3.0.0'
         - 'nuget/login@v1.2.0'
         - 'rust-lang/crates-io-auth-action@v1.0.6'
@@ -48,9 +48,9 @@ dependencies:
         commit: 'sha1-288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c'
         owner_id: 60242489
         repo_id: 235022350
-    'bsamiee/parametric_forge@452fc291c5667f3652c17cbe6f5dd5f91c721b8e':
+    'bsamiee/parametric_forge@25f65cd033734af7a30af465b4edb8d48b2acd0b':
         ref: 'main'
-        commit: 'sha1-452fc291c5667f3652c17cbe6f5dd5f91c721b8e'
+        commit: 'sha1-25f65cd033734af7a30af465b4edb8d48b2acd0b'
         owner_id: 155845508
         repo_id: 1044457900
         uses:
