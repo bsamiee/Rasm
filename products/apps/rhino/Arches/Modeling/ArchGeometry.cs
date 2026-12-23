@@ -94,7 +94,7 @@ internal static class ArchGeometry {
         Func<double, Point3d> point, Option<Interval> lengths) {
         Seq<double> ordered = toSeq(stations.Distinct().Order()).Strict();
         return lengths.Bind(span => Optional(rail.NormalizedLengthParameters([.. ordered.Map(at => double.Clamp(span.NormalizedParameterAt(at), 0d, 1d))],
-                tolerances.Absolute, tolerances.Relative)).Filter(found => found.Length == ordered.Count)).Match<Fin<Seq<double>>>(
+                tolerances.Absolute, tolerances.Relative)).Filter(found => found.Length == ordered.Count)).Match(
                 Some: found => toSeq(found),
                 None: () => Calls.Each(ordered, (at, index) => rail.ClosestPoint(point(at), out double parameter, tolerances.Absolute)
                     ? Fin.Succ(parameter) : Fault.Of(ArchReason.JointMissed, point(at), index)))

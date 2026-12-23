@@ -75,7 +75,7 @@ internal closed record Look(Guid Id, string Name, LookPlace Place) {
                 ? EffectChain.Validated(saved.Effects.Effects.Map(effect => Prepared(effect, device)), saved.Effects.Unread)
                 : saved.Effects),
             Single { Effect: var effect } =>
-                target.Match<Fin<Option<Effect>>>(
+                target.Match(
                     Some: id => from found in stack.Find(id).ToFin(Fault.Of(DarkroomReason.Missing, id))
                                 from matches in Fault.Unless(found.Kind == effect.Kind, ImagingReason.Mismatch, found.Kind.Name)
                                 select Some(found),

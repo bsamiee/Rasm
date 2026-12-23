@@ -37,12 +37,12 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
             float alongside = context.Width * 0.47f - gap;
             View caption = Caption.Stretched(PhysicalAxis.Horizontal);
             return alongside >= context.Theme.Points(new Metric.Controls(2.75f))
-                ? new View.Flex(PhysicalAxis.Horizontal, caption, Sized(picture, float.Min(alongside, cap))) { Gap = Gap.Inset, Align = UnitPoint.Center }
-                : new View.Flex(PhysicalAxis.Vertical, caption, Sized(picture, float.Min(context.Width, cap))) { Gap = Gap.Inner };
-        }).Map<View>(static row => row.Stretched(PhysicalAxis.Horizontal)).IfNone(() => Caption.Stretched(PhysicalAxis.Horizontal));
+                ? new Flex(PhysicalAxis.Horizontal, caption, Sized(picture, float.Min(alongside, cap))) { Gap = Gap.Inset, Align = UnitPoint.Center }
+                : new Flex(PhysicalAxis.Vertical, caption, Sized(picture, float.Min(context.Width, cap))) { Gap = Gap.Inner };
+        }).Map(static row => row.Stretched(PhysicalAxis.Horizontal)).IfNone(() => Caption.Stretched(PhysicalAxis.Horizontal));
 
     private View Sized(View picture, float width) {
-        View card = new View.Layers(picture.Grown() with {
+        View card = new Layers(picture.Grown() with {
             Style = picture.Style with {
                 Opacity = Enabled || Selected ? Fraction.MaxValue : Fraction.Half,
             }
@@ -50,13 +50,13 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
             Style = new(s_edge) { Rules = s_plate, States = Selected ? [StyleState.Chosen] : Near ? [StyleState.Hovered] : [] },
             Behavior = Behavior.None with {
                 Part = Inspection.Map<Part>(held => new Part.Press(_ => held.Run)),
-                Help = Inspection.Map<View>(static held => new View.Text(held.Name)),
+                Help = Inspection.Map<View>(static held => new Text(held.Name)),
             },
             Spoken = Inspection.Map(held => Accessible.Derived with { Role = AccessRole.Button, Label = held.Name })
                 .IfNone(Accessible.Derived),
         };
         return ProjectedCard.Fit(Aspect, s_tilt, new SKSize(float.Max(0f, width - 2f), width))
-            .Map<View>(sheet => sheet.Drawn(card, inset: new SKSize(1f, 3f))).IfNone(static () => new View.Layers());
+            .Map<View>(sheet => sheet.Drawn(card, inset: new SKSize(1f, 3f))).IfNone(static () => new Layers());
     }
 }
 

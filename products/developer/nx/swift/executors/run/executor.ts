@@ -1,9 +1,9 @@
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, FileSystem, Function, Option, Schema, Sink, Stdio, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, FileSystem, Option, Schema, Sink, Stdio, Stream, String, Struct, UndefinedOr } from 'effect';
 import type { ChildProcess } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
 
@@ -53,12 +53,12 @@ const run = executor(
         stage: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Folder Xcode leaves unwatched, on the volume of the results paths, where xcodebuild writes each result bundle before it moves to its results path, the folder of that path when absent' }),
         sdk: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Apple SDK name used to resolve the compiler sysroot and resource directory via xcrun for clang-tidy invocations' }),
         log: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Workspace-relative file holding the newest Swift compiler invocation of each source the runs of every task naming it compiled' }),
-        recorded: Schema.Struct({ sources: Invocation, folders: Schema.Array(Schema.String), rounds: Invocation.pipe(Schema.NonEmptyArray, Schema.NonEmptyArray) })
+        record: Schema.Struct({ folders: Schema.Array(Schema.String), rounds: Invocation.pipe(Schema.Array, Schema.Array) })
             .pipe(Schema.optionalKey)
-            .annotate({ description: 'Sources log must hold an invocation for ahead of the checks, which name them by absolute path, folders of the modules those sources read, and rounds of invocations run in turn while log lacks an invocation or a source it lists below folders changed after it' }),
+            .annotate({ description: 'Folders of the modules the Swift sources of the checks read, and rounds of invocations run in turn while log lacks the invocation of a checked source or a source it lists below folders changed after it' }),
         outputs: executor.outputs,
     }).annotate({ description: 'Runs prerequisites in order without NX_ variables and with git status.branch off, collecting all failures across independent tests and checks' }),
-    function* ({ runs, checks, results = [], stage, sdk, log, recorded, __unparsed__: unparsed }, { root }) {
+    function* ({ runs, checks, results = [], stage, sdk, log, record, __unparsed__: unparsed }, { root }) {
         const fs = yield* FileSystem.FileSystem;
         const terminal = (yield* Stdio.Stdio).stdout({ endOnDone: false });
         const invocations = UndefinedOr.map(log, (at) => resolve(root, at));
@@ -66,6 +66,7 @@ const run = executor(
             const kept = resolve(root, at);
             const staging = resolve(root, stage ?? dirname(kept));
             return Effect.forEach(Array.dedupe([dirname(kept), staging]), (folder) => fs.makeDirectory(folder, { recursive: true }), { discard: true }).pipe(
+                Effect.andThen(fs.remove(kept, { recursive: true, force: true })),
                 Effect.andThen(fs.makeTempDirectoryScoped({ directory: staging })),
                 Effect.map((scoped) => ({ written: join(scoped, `${index}.xcresult`), kept })),
             );
@@ -80,54 +81,43 @@ const run = executor(
             const compilerFlags = sdkFlags.length > 0 && basename(program) === 'clang-tidy' ? [...(args.includes('--') ? [] : ['--']), ...sdkFlags] : [];
             return runSanitized([program, ...args, ...compilerFlags, ...unparsed, ...extra], { cwd: root, stdin: 'inherit', stdout, stderr: 'inherit' });
         };
-        const folders = (recorded?.folders ?? []).map((folder) => resolve(root, folder));
-        const located = new Map((recorded?.sources ?? []).map((source) => [source, resolve(root, source)]));
-        const compile = (round: readonly Array.NonEmptyReadonlyArray<string>[]) =>
-            invocations === undefined
-                ? Effect.forEach(round, (argv) => invoke(argv), { discard: true })
-                : Effect.gen(function* () {
-                      const staging = yield* fs.makeTempDirectoryScoped({ directory: dirname(invocations) });
-                      const printed = join(staging, 'printed');
-                      const teed = fs.sink(printed, { flag: 'a' }).pipe(
-                          Sink.mapInputEffect((chunk: Uint8Array) => Stream.run(Stream.succeed(chunk), terminal).pipe(Effect.as(chunk))),
-                          Sink.as(new Uint8Array()),
+        const located = new Map((record === undefined ? [] : checks.flat().filter((word) => extname(word) === '.swift')).map((source) => [source, resolve(root, source)]));
+        yield* UndefinedOr.match(invocations, {
+            onUndefined: () => Effect.forEach(runs, (argv) => invoke(argv), { discard: true }),
+            onDefined: Effect.fnUntraced(function* (at) {
+                const folder = dirname(at);
+                yield* fs.makeDirectory(folder, { recursive: true });
+                yield* Runtime.hold(`${at}.lock`);
+                const compile = Effect.fnUntraced(function* (round: readonly Array.NonEmptyReadonlyArray<string>[]) {
+                    const staging = yield* fs.makeTempDirectoryScoped({ directory: folder });
+                    const printed = join(staging, 'printed');
+                    const merged = join(staging, 'merged');
+                    const teed = fs.sink(printed, { flag: 'a' }).pipe(
+                        Sink.mapInputEffect((chunk: Uint8Array) => Stream.run(Stream.succeed(chunk), terminal).pipe(Effect.as(chunk))),
+                        Sink.as(new Uint8Array()),
+                    );
+                    const merge = readInvocations(printed, at).pipe(
+                        Effect.flatMap(Effect.filter(({ sources }) => Effect.map(listChanged(sources), (gone) => sources.length > 0 && gone.length === 0))),
+                        Effect.flatMap((current) => fs.writeFileString(merged, current.map(({ line }) => `${line}\n`).join(''))),
+                        Effect.andThen(fs.rename(merged, at)),
+                    );
+                    yield* Effect.forEach(round, (argv) => invoke(argv, [], teed), { discard: true }).pipe(Effect.ensuring(Effect.orDie(merge)));
+                }, Effect.scoped);
+                yield* runs.length === 0 ? Effect.void : compile(runs);
+                const missing = Effect.gen(function* () {
+                    const compiled = (yield* readInvocations(at)).flatMap(Struct.get('sources'));
+                    const written = Option.flatMap(yield* Effect.option(fs.stat(at)), ({ mtime }) => Option.map(mtime, (date) => date.getTime()));
+                    const read = compiled.filter((source) => record?.folders.some((held) => NxWorkspace.isContained(relative(resolve(root, held), source))) === true);
+                    return [...Array.difference(located.values(), compiled), ...(yield* listChanged(read, Option.getOrUndefined(written)))];
+                });
+                yield* located.size === 0
+                    ? Effect.void
+                    : Effect.forEach(record?.rounds ?? [], (round) => Effect.flatMap(missing, (found) => (found.length === 0 ? Effect.void : compile(round))), { discard: true }).pipe(
+                          Effect.andThen(missing),
+                          Effect.flatMap((searched) => (searched.length === 0 ? Effect.void : NxError.of({ _tag: 'Missing', expected: 'a current Swift compiler invocation of each source', searched }, at))),
                       );
-                      const outcome = yield* Effect.exit(Effect.forEach(round, (argv) => invoke(argv, [], teed), { discard: true }));
-                      const current = yield* Effect.filter(yield* readInvocations(printed, invocations), ({ sources }) => Effect.map(listChanged(sources), (gone) => sources.length > 0 && gone.length === 0));
-                      const merged = join(staging, 'merged');
-                      yield* fs.writeFileString(merged, current.map(({ line }) => `${line}\n`).join(''));
-                      yield* fs.rename(merged, invocations);
-                      yield* outcome;
-                  }).pipe(Effect.scoped);
-        yield* Effect.forEach([...bundles.map(({ kept }) => fs.remove(kept, { recursive: true, force: true })), ...Array.fromNullishOr(invocations).map((at) => fs.makeDirectory(dirname(at), { recursive: true }))], Function.identity, { concurrency: 'unbounded', discard: true });
-        yield* Effect.gen(function* () {
-            yield* invocations === undefined ? Effect.void : Runtime.hold(`${invocations}.lock`);
-            yield* runs.length === 0 ? Effect.void : compile(runs);
-            const list =
-                invocations === undefined || located.size === 0
-                    ? Effect.succeed(Array.empty<string>())
-                    : Effect.gen(function* () {
-                          const compiled = (yield* readInvocations(invocations)).flatMap(Struct.get('sources'));
-                          const written = yield* fs.stat(invocations).pipe(
-                              Effect.map(({ mtime }) => Option.map(mtime, (date) => date.getTime())),
-                              Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
-                          );
-                          return [
-                              ...Array.difference(located.values(), compiled),
-                              ...(yield* listChanged(
-                                  compiled.filter((source) => folders.some((folder) => NxWorkspace.isContained(relative(folder, source)))),
-                                  Option.getOrUndefined(written),
-                              )),
-                          ];
-                      });
-            const missing = yield* list;
-            const unrecorded = yield* Effect.reduce(
-                recorded?.rounds ?? [],
-                () => missing,
-                (found, round) => (found.length === 0 ? Effect.succeed(found) : Effect.andThen(compile(round), list)),
-            );
-            yield* unrecorded.length === 0 ? Effect.void : NxError.of({ _tag: 'Missing', expected: 'a current Swift compiler invocation of each source', searched: unrecorded }, log ?? root);
-        }).pipe(Effect.scoped);
+            }, Effect.scoped),
+        });
         yield* Effect.validate(
             checks,
             (argv, index) =>

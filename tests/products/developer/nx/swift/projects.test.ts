@@ -281,7 +281,6 @@ describe('Xcode containers the plugin cannot read', () => {
 describe('hosts lacking a tool the plugin reads', () => {
     it('infers no project and warns once, naming each manifest, where swift is absent', async ({ workspace, swiftpm }) => {
         const warned = vi.spyOn(console, 'warn').mockReturnValue(undefined);
-        vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', undefined);
         vi.stubEnv('npm_config_user_agent', undefined);
         workspace.write(swiftpm({ 'proj/Package.swift': library('Proj'), 'other/Package.swift': library('Other') })).commands({}, { folder: 'empty', path: '' });
 
@@ -294,7 +293,6 @@ describe('hosts lacking a tool the plugin reads', () => {
         const warned = vi.spyOn(console, 'warn').mockReturnValue(undefined);
         const containers = ['apps/Other/Other.xcodeproj', 'apps/Viewer/Viewer.xcodeproj'];
         workspace.commands({ swift: `export DEVELOPER_DIR='${execFileSync('xcode-select', ['--print-path'], { encoding: 'utf-8' }).trim()}'\nPATH="\${PATH#*:}"\nexec swift "$@"` }, { folder: scratch('swift-') });
-        vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', undefined);
         vi.stubEnv('DEVELOPER_DIR', join(workspace.root, 'Developer'));
         workspace.write({
             ...swiftpm({ 'apps/Viewer/Package.swift': 'let package = Package(name: "Viewer", platforms: [.macOS(.v27)], targets: [.executableTarget(name: "Probe", path: "Probe")])\n' }),

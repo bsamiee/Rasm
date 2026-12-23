@@ -196,7 +196,7 @@ internal static class DarkroomPanes {
     };
 
     public static Pane<DarkroomState> Corner { get; } = Overlay(nameof(Corner), new Place.Floating(UnitPoint.BottomTrailing) { Region = Region.Active },
-        static (room, state, session, _) => room.Picture.Frame.Map<View>(_ => room.StackFor(session).Match<View>(
+        static (room, state, session, _) => room.Picture.Frame.Map(_ => room.StackFor(session).Match<View>(
             Succ: stack => CornerPrint(room, stack, state.Format.Culture),
             Fail: error => GradeRefusal(room, error, state.Format.Culture)))) with {
         Width = s_cornerWidth,

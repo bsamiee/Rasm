@@ -45,10 +45,10 @@ internal sealed partial class LayeredMode {
 
 [SmartEnum<string>]
 internal sealed partial class MatteKind {
-    public static readonly MatteKind Objects = new("objects", Rhino.Render.RenderWindow.StandardChannels.ObjectIds);
-    public static readonly MatteKind Materials = new("materials", Rhino.Render.RenderWindow.StandardChannels.MaterialIds);
+    public static readonly MatteKind Objects = new("objects", RenderWindow.StandardChannels.ObjectIds);
+    public static readonly MatteKind Materials = new("materials", RenderWindow.StandardChannels.MaterialIds);
 
-    public Rhino.Render.RenderWindow.StandardChannels Channel { get; }
+    public RenderWindow.StandardChannels Channel { get; }
 }
 
 internal closed record LayerKey {
@@ -67,7 +67,7 @@ internal closed record LayerKey {
             Raw => DarkroomWords.Write(culture, "Files.Layer.Render"),
             Effect { Id: var id } => stack.Find(id).Map(static effect => effect.Kind.Name).IfNone(() => id.ToString("D")),
             Stage { Value: var stage } => DarkroomWords.Write(culture, stage == EffectStage.SceneLight ? "Files.Layer.Light" : "Files.Layer.Print"),
-            Channel { Source: RenderChannel.Standard { Channel: Rhino.Render.RenderWindow.StandardChannels.DistanceFromCamera } } =>
+            Channel { Source: RenderChannel.Standard { Channel: RenderWindow.StandardChannels.DistanceFromCamera } } =>
                 DarkroomWords.Write(culture, "Files.Layer.Distance"),
             Channel { Source: RenderChannel.Standard { Channel: var standard } } => standard.ToString(),
             Channel { Source: RenderChannel.Custom { Name: var name } } => name,

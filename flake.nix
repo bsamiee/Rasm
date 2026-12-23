@@ -365,10 +365,7 @@
               swift = {
                 requires = [ "base" ];
                 swift = { };
-                variables = {
-                  NX_SWIFT_REQUIRE_PROJECT_GRAPH = "true";
-                }
-                // lib.optionalAttrs isDarwin {
+                variables = lib.optionalAttrs isDarwin {
                   NODE_SEA_EXECUTABLE = lib.getExe pkgs.local.nodejs-standalone;
                 };
               };
