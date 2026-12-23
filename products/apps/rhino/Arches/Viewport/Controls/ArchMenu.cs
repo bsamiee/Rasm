@@ -118,7 +118,7 @@ internal static class ArchMenu {
     private static (StripTile Tile, Option<Seq<ArchState>> Proposal) Edit(WidgetState<ArchState> state, SolvedTheme theme, WidgetStyle style, double pad, Key key, string label,
         string help, Func<ArchState, Fin<ArchState>> change, bool stay, Option<string> reason = default) {
         Fin<ArchState> Apply(ArchState held) => change(held).Map(next => next with { Menu = stay ? held.Menu : None });
-        Fin<Seq<ArchState>> proposal = reason.Match<Fin<Seq<ArchState>>>(static error => Error.New(error), () => state.Targets.Traverse(Apply).As());
+        Fin<Seq<ArchState>> proposal = reason.Match(static error => Error.New(error), () => state.Targets.Traverse(Apply).As());
         Option<Seq<ArchState>> available = proposal.ToOption();
         return (Choice(key, 2d * pad + WidthOf(theme, label, style), label, proposal.Match(_ => help, static error => error.Head.Message),
             available.Map(_ => state.Press(stay ? help : label, Apply)), style), available);

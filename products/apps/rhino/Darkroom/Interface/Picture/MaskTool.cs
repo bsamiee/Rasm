@@ -143,7 +143,7 @@ internal static class MaskTool {
             });
 
     private static Property<DarkroomState, (UnitsNet.Length Near, UnitsNet.Length Far)> PartDistance(CultureInfo culture, PictureTool.Part tool, UnitsNet.Length start)
-        => DarkroomState.Control<(UnitsNet.Length Near, UnitsNet.Length Far)>(tool.Effect, PartKey(tool),
+        => DarkroomState.Control(tool.Effect, PartKey(tool),
             DarkroomWords.Write(culture, "Pill.Distance"), CoverageControls.DistanceScale,
             effect => {
                 (UnitsNet.Length near, UnitsNet.Length far) = CoverageControls.DistanceEnds(DistanceLayer(effect.Where, tool, start));

@@ -33,9 +33,9 @@ internal sealed record EffectVariation(Property<Effect> Value) {
             return parent.Bind(path => {
                 Key value = s_value.Under(new Key.Path(path));
                 return members.Find(property => property.Key == value)
-                    .Map(property => new EffectVariation(property.Under<Effect>(State<TCase>, Written<TCase>)) {
-                        Follows = Some(Property.Of<TCase, Option<Coverage>>(path.Add(s_follows)).Under<Effect>(State<TCase>, Written<TCase>)),
-                        Least = Some(Property.Of<TCase, float>(path.Add(s_least)).Under<Effect>(State<TCase>, Written<TCase>)),
+                    .Map(property => new EffectVariation(property.Under<Effect>(State<TCase>, Written)) {
+                        Follows = Some(Property.Of<TCase, Option<Coverage>>(path.Add(s_follows)).Under<Effect>(State<TCase>, Written)),
+                        Least = Some(Property.Of<TCase, float>(path.Add(s_least)).Under<Effect>(State<TCase>, Written)),
                     });
             }) || members.Find(property => property.Key == Setting || s_value.Under(property.Key) == Setting).Bind(property => property switch {
                 Property<TCase, Option<Varying<float>>> number => Some(OptionalVariation(number)),
@@ -54,7 +54,7 @@ internal sealed record EffectVariation(Property<Effect> Value) {
             Property<TCase, Option<Varying<TValue>>> selected, Property<Varying<TValue>, TMember> member)
             where TCase : notnull where TValue : notnull where TMember : notnull
             => member.Under<TCase>(state => selected.Read(state).Flatten(), (state, next) => selected.Written(state, Some(next)))
-                .Under<Effect>(State<TCase>, Written<TCase>) with { Key = member.Key.Under(selected.Key), Name = selected.Name };
+                .Under<Effect>(State<TCase>, Written) with { Key = member.Key.Under(selected.Key), Name = selected.Name };
 
         private static Key Parent(Seq<Key> path) => path.Count is 1 ? path[0] : new Key.Path(path);
 

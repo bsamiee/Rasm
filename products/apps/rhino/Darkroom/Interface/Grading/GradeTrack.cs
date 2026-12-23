@@ -25,7 +25,7 @@ internal static class GradeTrack {
         float height = proof ? 26f : 15f;
         float inset = proof ? 0f : 4f / height;
         AxisRange band = AxisRange.Validated(inset, 1f - inset).ThrowIfFail();
-        View caption = bound.Refused.Match<View>(
+        View caption = bound.Refused.Match(
             Some: static error => new View.Text(error.Message) { Style = new(StyleRole.Caption) { States = [StyleState.Refused] }, MaxLines = 1 },
             None: () => label.IfNone(() => new View.Text(bound.Name) { Role = TypeRole.Label, MaxLines = 1 }));
         return new Bar<T>(bound) {
