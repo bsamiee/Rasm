@@ -1,12 +1,11 @@
 import { existsSync, globSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { dirname, extname, join, relative, resolve, sep } from 'node:path';
-import { debuglog } from 'node:util';
 import { quoteShellArg } from '@nx/devkit/internal';
 import type { SwiftPackage } from '@rasm/nx-swift/swift-package';
 import { Reach } from '@rasm/nx/reach';
 import { run } from '@rasm/process/child/run';
-import { Array, Config, Effect, Graph, Option, Predicate, Record, Struct, UndefinedOr } from 'effect';
+import { Array, Config, Effect, Graph, Option, Predicate, Record, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -34,8 +33,6 @@ interface ShaderGroup {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const debug = debuglog('metal');
 
 const under = (at: string, root: string) => at === root || at.startsWith(`${root}${sep}`);
 const packageNames = (groups: readonly Pick<ShaderGroup, 'pkgConfig'>[]) => Array.dedupe(groups.flatMap(Struct.get('pkgConfig')));
@@ -138,38 +135,34 @@ const Metal = {
     analyze: Effect.fnUntraced(function* ({ cwd, config, groups }: { readonly cwd: string; readonly config: string; readonly groups: readonly Pick<ShaderGroup, 'units' | 'includes' | 'pkgConfig'>[] }) {
         const concurrency = availableParallelism();
         const paths = new Map(yield* Effect.forEach(packageNames(groups), (name) => Effect.map(searchOptions(cwd, name), (options) => [name, options] as const), { concurrency }));
-        const selected = groups.flatMap(Struct.get('units'));
-        debug('selected %j', selected);
-        const width = Math.ceil(selected.length / concurrency);
+        const width = Math.ceil(groups.flatMap(Struct.get('units')).length / concurrency);
         const tasks = groups.flatMap(({ units, includes, pkgConfig }) => {
             const search = Array.dedupe([...includes.map((at) => `-I${at}`), ...pkgConfig.flatMap((name) => paths.get(name) ?? [])]);
-            const compiler = ['xcrun', '--sdk', 'macosx', 'metal', '--config', config, ...search, '-x', 'metal'] as const;
-            return Array.chunksOf(units, width).flatMap((chunk) => [{ compiler, chunk, lowered: false }, ...chunk.map((unit) => ({ compiler, chunk: [unit], lowered: true }))]);
+            const compile = (...args: readonly string[]) => run(['xcrun', '--sdk', 'macosx', 'metal', '--config', config, ...search, '-x', 'metal', ...args], { cwd });
+            return Array.chunksOf(units, width).flatMap((chunk) => [
+                compile('--analyze', ...chunk).pipe(Effect.map(({ stderr }) => ({ diagnostics: stderr, passed: true }))),
+                ...chunk.map((unit) =>
+                    compile('-S', '-emit-llvm', '-gline-tables-only', '-o', '-', unit).pipe(
+                        Effect.map(({ stdout, stderr }) => {
+                            const captured = (pattern: RegExp) => [...stdout.matchAll(pattern)].map((match) => match.groups ?? {});
+                            const sources = new Map(captured(SOURCE).map(({ file, path = '' }) => [file, relative(cwd, resolve(cwd, path))]));
+                            const places = new Map(captured(SUBPROGRAM).map(({ scope, file, line }) => [scope, `${sources.get(file)}:${line}`]));
+                            const functions = [...stdout.matchAll(DEFINITION)].map(([body, name, scope]) => ({ name, place: places.get(scope), calls: new Set([...body.matchAll(CALL)].map(([, callee]) => callee)) }));
+                            const indices = new Map(functions.map(({ name }, index) => [name, index]));
+                            const calls = functions.flatMap((caller, source) => [...caller.calls].flatMap((callee) => Array.fromNullishOr(indices.get(callee)).map((target) => ({ source, target }))));
+                            const graph = Graph.fromSnapshot({ type: 'directed', nodes: functions.map((data, index) => ({ index, data })), edges: calls.map((edge, index) => ({ ...edge, data: undefined, index })) });
+                            const recursive = Graph.stronglyConnectedComponents(graph)
+                                .filter(([first, ...rest]) => first !== undefined && (rest.length > 0 || Graph.hasEdge(graph, first, first)))
+                                .map(([first = 0]) => `${functions[first]?.place}:1: error: recursion survives compilation of ${unit} and can exceed maxCallStackDepth. Return a scalar or vector from the fold or move the final transformation into its terminal branch.\n`);
+                            return { diagnostics: [stderr, ...recursive].join(''), passed: recursive.length === 0 };
+                        }),
+                    ),
+                ),
+            ]);
         });
         const reports = yield* Effect.forEach(
             tasks,
-            ({ compiler, chunk, lowered }) =>
-                run([...compiler, ...(lowered ? ['-S', '-emit-llvm', '-gline-tables-only', '-o', '-'] : ['--analyze']), ...chunk], { cwd }).pipe(
-                    Effect.map(({ stdout, stderr }) => {
-                        const recursive = UndefinedOr.match(lowered ? stdout : undefined, {
-                            onUndefined: () => [],
-                            onDefined: (air) => {
-                                const captured = (pattern: RegExp) => [...air.matchAll(pattern)].map((match) => match.groups ?? {});
-                                const sources = new Map(captured(SOURCE).map(({ file, path = '' }) => [file, relative(cwd, resolve(cwd, path))]));
-                                const places = new Map(captured(SUBPROGRAM).map(({ scope, file, line }) => [scope, `${sources.get(file)}:${line}`]));
-                                const functions = [...air.matchAll(DEFINITION)].map(([body, name, scope]) => ({ name, place: places.get(scope), calls: new Set([...body.matchAll(CALL)].map(([, callee]) => callee)) }));
-                                const indices = new Map(functions.map(({ name }, index) => [name, index]));
-                                const calls = functions.flatMap((caller, source) => [...caller.calls].flatMap((callee) => Array.fromNullishOr(indices.get(callee)).map((target) => ({ source, target }))));
-                                const graph = Graph.fromSnapshot({ type: 'directed', nodes: functions.map((data, index) => ({ index, data })), edges: calls.map((edge, index) => ({ ...edge, data: undefined, index })) });
-                                return Graph.stronglyConnectedComponents(graph)
-                                    .filter(([first, ...rest]) => first !== undefined && (rest.length > 0 || Graph.hasEdge(graph, first, first)))
-                                    .map(([first = 0]) => `${functions[first]?.place}:1: error: recursion survives compilation of ${chunk[0]} and can exceed maxCallStackDepth. Return a scalar or vector from the fold or move the final transformation into its terminal branch.\n`);
-                            },
-                        });
-                        return { diagnostics: [stderr, ...recursive].join(''), passed: recursive.length === 0 };
-                    }),
-                    Effect.catchTag('ExitError', ({ stderr, message }) => Effect.succeed({ diagnostics: stderr || `${message}\n`, passed: false })),
-                ),
+            Effect.catchTag('ExitError', ({ stderr, message }) => Effect.succeed({ diagnostics: stderr || `${message}\n`, passed: false })),
             { concurrency },
         );
         const uniqueDiagnostics = new Map(
