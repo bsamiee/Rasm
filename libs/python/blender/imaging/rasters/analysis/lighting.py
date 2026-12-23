@@ -159,7 +159,7 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
 
             count = min(self.palette_size, found.size)
             seeds = numpy.stack(tuple(colors[ordered[ranks((index / count, (index + 1) / count))]].mean(axis=0) for index in range(count)))
-            centers, _ = kmeans(colors, seeds, thresh=0.0, check_finite=False)
+            centers, _ = kmeans(colors, seeds, thresh=0.0, check_finite=False, rng=0)
             labels, _ = vq(colors, centers, check_finite=False)
             counts = numpy.bincount(labels, minlength=centers.shape[0])
             clusters = numpy.argsort(-counts, stable=True)
