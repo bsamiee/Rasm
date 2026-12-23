@@ -24,7 +24,6 @@ linker = "rust-lld"
 # --- [ENV] ------------------------------------------------------------------------------
 
 [env]
-CARGO_REGISTRY_TOKEN                 = { value = "", force = true }           # sccache keys every crate on it, and Cargo reads its own before this table
 CLIPPY_CONF_DIR                      = { value = ".config", relative = true }
 DYLINT_RUSTFLAGS                     = "-Zflatten-format-args=no"             # clippy_utils format-argument helpers read unflattened HIR, which clippy-driver sets and dylint-driver does not
 INSTA_UPDATE                         = "no"                                   # Ordinary tests report snapshot differences without writing them
