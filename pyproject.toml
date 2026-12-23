@@ -403,7 +403,7 @@ required-environments = [
 
 dependency-metadata = [
     { name = "honeybee-radiance-postprocess", requires-dist = ["cupy-cuda12x; platform_system != 'Darwin'", "honeybee-radiance", "numpy"] },
-] # Releases pin `numpy==2.1.0` and `cupy-cuda12x==13.6.0`, which hold every Ladybug Tools package at the last release before those pins
+]                                                                                                                                            # Releases pin `numpy==2.1.0` and `cupy-cuda12x==13.6.0`, which hold every Ladybug Tools package at the last release before those pins
 
 # --- [BUILDS]
 
@@ -412,7 +412,7 @@ extra-build-variables    = { pdal = { CXXFLAGS = "-D_LIBCPP_KEEP_TRANSITIVE_INCL
 
 [tool.uv.workspace]
 members = ["libs/python/*/*", "products/cli/*", "products/developer/refurb/*", "tests/benchmarks/python/libraries/*", "tests/libs/python/*/*", "tests/products/cli/*", "tests/products/developer/refurb/*", "tests/support/python/*"]
-exclude = ["**/__pycache__", "**/blender*", "tests/libs/python/stubs/*"]                                                                                                                                                                                # Each Blender uv root member sits below a `blender*` folder, and `*` crosses `/` in uv exclusion globs
+exclude = ["**/__pycache__", "**/blender*", "tests/libs/python/stubs/*"]                                                                                                                                                              # Each Blender uv root member sits below a `blender*` folder, and `*` crosses `/` in uv exclusion globs
 
 [tool.uv.sources]
 imaging-stubs   = { workspace = true }
