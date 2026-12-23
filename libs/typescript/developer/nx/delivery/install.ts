@@ -9,7 +9,7 @@ import { Array, Effect, Exit, FileSystem, Option, Path, PathFilter, PlatformErro
 const FILES = PathFilter.select(['**', PathFilter.exclude('**', { directoryOnly: true, subtree: 'self' })], { dot: true });
 const LOCK_FLAGS = 6;
 const LOCK_RETRY = Schedule.spaced('20 millis');
-const NATIVE_PLATFORM = { darwin: { errno: '__error', rename: 'renameatx_np', cwd: -2, excl: 4, copyfileFlags: 0xf | (1 << 15) | (1 << 24) }, linux: { errno: '__errno_location', rename: 'renameat2', cwd: -100, excl: 1, copyfileFlags: undefined } } as const;
+const NATIVE_PLATFORM = { darwin: { errno: '__error', rename: 'renameatx_np', cwd: -2, excl: 4, copyfileFlags: 0xf | (1 << 15) }, linux: { errno: '__errno_location', rename: 'renameat2', cwd: -100, excl: 1, copyfileFlags: undefined } } as const;
 const RENAME_EXCHANGE = 2;
 const STAGING = '.nx-install-';
 
