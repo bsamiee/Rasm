@@ -109,7 +109,7 @@ New rules go to the first owner of their language able to express them, and each
 
 | [INDEX] | [LANGUAGE] | [COMPILER]                    | [LINTER]                       | [CUSTOM_RULES]                    | [FORMATTER]           |
 | :-----: | :--------- | :---------------------------- | :----------------------------- | :-------------------------------- | :-------------------- |
-|  [01]   | TypeScript | `tsconfig.base.json`          | `oxlint.config.ts`             | Oxlint plugin product             | `.oxfmtrc.json`       |
+|  [01]   | TypeScript | `.config/tsconfig.base.json`  | `oxlint.config.ts`             | Oxlint plugin product             | `.oxfmtrc.json`       |
 |  [02]   | CSS        | None                          | `.config/stylelint.config.ts`  | Stylelint plugin product          | `.config/dprint.json` |
 |  [03]   | C#         | `Directory.Build.props`       | `.config/dotnet/.globalconfig` | Roslyn analyzer product           | `.editorconfig`       |
 |  [04]   | Rust       | `[workspace.lints.rust]`      | `[workspace.lints.clippy]`     | Dylint library product            | `.rustfmt.toml`       |
@@ -127,7 +127,7 @@ Settings with an owner outside their linter:
 
 ### [04.1]-[TYPESCRIPT]
 
-Owners in order: `tsconfig.base.json` option, oxlint native row, `effecttsgo` row, restriction row, oxlint product rule, review.
+Owners in order: `.config/tsconfig.base.json` option, oxlint native row, `effecttsgo` row, restriction row, oxlint product rule, review.
 
 Each checker reads one kind of input and owns defects visible in it:
 

@@ -42,7 +42,7 @@ Workspace configuration and operations for Nx plugins.
 - Use JSON field inputs for commands that read specific manifest fields
 - `.nxignore` names `nx.json`, `.gitignore` and itself, as Nx hashes all three into every task it finds them for
 - Tasks reading one of those files state it with `includeIgnored: true`. Target configuration and named inputs are in each key already
-- Nx hashes `tsconfig.base.json` into every task of every language
+- Nx hashes the root `tsconfig.json` into every task of every language, which holds references alone
 - Use `^` or `{ input, projects }` when the task reads a dependency or an explicit group of projects
 - Declare external dependencies and hash tool identities such as compiler versions or SDK builds
 - `Plugin` adds modules and packages an executor loads to its inputs. Manifest targets take them through `"..."` among their inputs

@@ -80,24 +80,24 @@ Root configs hold one TypeScript program per runtime, and packages hold none. Vi
 | [INDEX] | [CONFIG]                       | [LISTS]                                                                  |
 | :-----: | :----------------------------- | :----------------------------------------------------------------------- |
 |  [01]   | `tsconfig.json`                | References to every runtime config with `files: []`                      |
-|  [02]   | `tsconfig.base.json`           | Options every runtime extends                                            |
-|  [03]   | `.config/tsconfig.effect.json` | Effect language service options the base extends, left out of task keys  |
-|  [04]   | `tsconfig.universal.json`      | Library code for every host, without DOM or Node types                   |
-|  [05]   | `tsconfig.browser.json`        | Library code for web pages                                               |
-|  [06]   | `tsconfig.vite.json`           | Web apps, browser tests and benchmarks Vite compiles                     |
-|  [07]   | `tsconfig.extension.json`      | Chrome extensions                                                        |
-|  [08]   | `tsconfig.workerd.json`        | Cloudflare Workers and their tests                                       |
-|  [09]   | `tsconfig.node.json`           | Tooling, Node libraries, tests, `*.node.ts` and `*.config.ts`            |
-|  [10]   | `tsconfig.page.json`           | Node code reading page or extension types (Playwright, DOM replacements) |
-|  [11]   | `tsconfig.extendscript.json`   | `*.es5.ts` for ExtendScript                                              |
-|  [12]   | `tsconfig.uxp.json`            | UXP plugins and each shared library they load                            |
-|  [13]   | `@rasm/uxp/tsconfig.base.json` | Published UXP options, extending nothing outside the tarball             |
+|  [02]   | `.config/tsconfig.base.json`   | Options every runtime extends, with those of the Effect service           |
+|  [03]   | `tsconfig.universal.json`      | Library code for every host, without DOM or Node types                   |
+|  [04]   | `tsconfig.browser.json`        | Library code for web pages                                               |
+|  [05]   | `tsconfig.vite.json`           | Web apps, browser tests and benchmarks Vite compiles                     |
+|  [06]   | `tsconfig.extension.json`      | Chrome extensions                                                        |
+|  [07]   | `tsconfig.workerd.json`        | Cloudflare Workers and their tests                                       |
+|  [08]   | `tsconfig.node.json`           | Tooling, Node libraries, tests, `*.node.ts` and `*.config.ts`            |
+|  [09]   | `tsconfig.page.json`           | Node code reading page or extension types (Playwright, DOM replacements) |
+|  [10]   | `tsconfig.extendscript.json`   | `*.es5.ts` for ExtendScript                                              |
+|  [11]   | `tsconfig.uxp.json`            | UXP plugins and each shared library they load                            |
+|  [12]   | `@rasm/uxp/tsconfig.base.json` | Published UXP options, extending nothing outside the tarball             |
 
 Each check compiles the files one project owns under each runtime listing them:
 - Files take their runtime from their folder or suffix. A file more than one runtime lists is checked under each
 - Runtimes list in `references` those holding files their own files import. An import of a file in any other runtime of the package fails with TS6307
 - Projects receive the ambient declarations (`*.d.ts`) of the packages they depend on, and of no other package
 - New folders of a runtime other than their parent's take an `include` line there and an `exclude` line in the config listing the parent
+- Nx hashes the first of a root `tsconfig.base.json` and `tsconfig.json` into every task of every language, so options sit outside both
 - Editors and Oxlint pick a file's program through the references of `tsconfig.json`, which requires `composite` in each runtime
 
 | [INDEX] | [OPTION]                             | [VALUE]                   | [REASON]                                                        |

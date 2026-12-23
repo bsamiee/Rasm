@@ -1,6 +1,24 @@
 {
     "$schema": "../node_modules/@effect/tsgo/schema.json",
     "compilerOptions": {
+        "composite": true,
+        "declarationDir": "${configDir}/.cache/.build/tsc",
+        "emitDeclarationOnly": true,
+        "noErrorTruncation": true,
+        "lib": ["esnext"],
+        "target": "esnext",
+        "module": "nodenext",
+        "allowUnreachableCode": false,
+        "allowUnusedLabels": false,
+        "exactOptionalPropertyTypes": true,
+        "noFallthroughCasesInSwitch": true,
+        "noImplicitOverride": true,
+        "noImplicitReturns": true,
+        "noPropertyAccessFromIndexSignature": true,
+        "noUncheckedIndexedAccess": true,
+        "erasableSyntaxOnly": true,
+        "verbatimModuleSyntax": true,
+        "skipLibCheck": true,
         "plugins": [
             {
                 "name": "@effect/language-service",
