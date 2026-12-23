@@ -1,0 +1,33 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Clangd configuration fragment",
+    "type": "object",
+    "properties": {
+        "CompileFlags": {
+            "title": "Compilation flags",
+            "description": "Flags clangd uses to parse source files\nhttps://clangd.llvm.org/config#compileflags",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "Add": { "$ref": "https://json.schemastore.org/clangd.json#/properties/CompileFlags/properties/Add" },
+                "BuiltinHeaders": { "$ref": "https://json.schemastore.org/clangd.json#/properties/CompileFlags/properties/BuiltinHeaders" },
+                "CompilationDatabase": {
+                    "description": "Directory containing compile_commands.json, or a search policy\nhttps://clangd.llvm.org/config#compilationdatabase",
+                    "default": "Ancestors",
+                    "anyOf": [{ "$ref": "https://json.schemastore.org/base.json#/definitions/path" }, { "enum": ["Ancestors", "None"], "enumDescriptions": ["Search parent directories.", "Use default compiler flags."] }]
+                },
+                "Compiler": { "$ref": "https://json.schemastore.org/clangd.json#/properties/CompileFlags/properties/Compiler" },
+                "Remove": { "$ref": "https://json.schemastore.org/clangd.json#/properties/CompileFlags/properties/Remove" }
+            }
+        },
+        "Completion": { "$ref": "https://json.schemastore.org/clangd.json#/properties/Completion" },
+        "Diagnostics": { "$ref": "https://json.schemastore.org/clangd.json#/properties/Diagnostics" },
+        "Documentation": { "$ref": "https://json.schemastore.org/clangd.json#/properties/Documentation" },
+        "Hover": { "$ref": "https://json.schemastore.org/clangd.json#/properties/Hover" },
+        "If": { "$ref": "https://json.schemastore.org/clangd.json#/properties/If" },
+        "Index": { "$ref": "https://json.schemastore.org/clangd.json#/properties/Index" },
+        "InlayHints": { "$ref": "https://json.schemastore.org/clangd.json#/properties/InlayHints" },
+        "SemanticTokens": { "$ref": "https://json.schemastore.org/clangd.json#/properties/SemanticTokens" },
+        "Style": { "$ref": "https://json.schemastore.org/clangd.json#/properties/Style" }
+    }
+}

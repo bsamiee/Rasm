@@ -28,10 +28,6 @@
     "dotnet.server.sourceGeneratorExecution": "Automatic",
     "dotnet.server.useServerGC": false,
 
-    // --- [DPRINT] ----------------------------------------------------------------------
-
-    "[css][html]": { "editor.defaultFormatter": "dprint.dprint" },
-
     // --- [EXPLORER] --------------------------------------------------------------------
 
     "explorer.fileNesting.patterns": {
@@ -62,10 +58,7 @@
     // --- [ASSOCIATIONS]
 
     "files.associations": {
-        ".clang-format": "yaml",
-        ".clang-tidy": "yaml",
         ".clangd": "yaml",
-        "_clang-format": "yaml",
         "*.apinotes": "yaml",
         "*.globalconfig": "properties",
         "*.ips": "jsonl",
@@ -110,6 +103,11 @@
         "products/apps/unreal/**/{Binaries,DerivedDataCache,Intermediate,Saved}/**": true
     },
 
+    // --- [FORMATTING] ------------------------------------------------------------------
+
+    "[css][html]": { "editor.defaultFormatter": "dprint.dprint" },
+    "[javascript][javascriptreact][json][jsonc][typescript][typescriptreact][yaml]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
+
     // --- [GIT] -------------------------------------------------------------------------
 
     "git.autoRepositoryDetection": false,
@@ -141,17 +139,13 @@
     },
     "material-icon-theme.files.customClones": [{ "base": "json", "color": "teal-400", "fileExtensions": ["jq"], "lightColor": "teal-700", "name": "jq" }],
 
-    // --- [METAL] -----------------------------------------------------------------------
+    // --- [METAL_ANALYZER] --------------------------------------------------------------
 
     "metal-analyzer.compiler.extraFlags": ["--config", ".config/metal.cfg"],
     "metal-analyzer.compiler.includePaths": ["libs/cpp", "libs/swift/graphics/Rendering/Metal", "libs/swift/macos/OverlayLayout", "libs/swift/macos/WindowControl/Metal", "libs/swift/ui/Effects/Metal"],
     "metal-analyzer.indexing.excludePaths": [".artifacts", ".cache", ".nx", "assets", "docs", "node_modules"],
     "metal-analyzer.serverPath": ".cache/editor-tools/bin/metal-analyzer",
     "metal-analyzer.threadPool.workerThreads": 2,
-
-    // --- [OXC] -------------------------------------------------------------------------
-
-    "[javascript][javascriptreact][json][jsonc][typescript][typescriptreact][yaml]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
 
     // --- [RUFF] ------------------------------------------------------------------------
 
@@ -182,13 +176,14 @@
     // --- [YAML] ------------------------------------------------------------------------
 
     "yaml.schemas": {
-        "https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/project.json": ["sgconfig.yml"],
-        "https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json": ["tools/ast-grep/{rules,utils}/**"],
-        "https://raw.githubusercontent.com/siradel-oss/horizon/81de886a7be5a24f4567bd1d3c4f326b0e47bfca/tools/clang_format_schema/clang-format-23.1.7.json": [".clang-format", "_clang-format"],
-        "https://www.schemastore.org/clang-tidy.json": [".clang-tidy"],
-        "https://www.schemastore.org/clangd.json": [".clangd"],
-        "https://www.schemastore.org/github-action.json": [".github/actions/*/action.yml"],
-        "https://www.schemastore.org/pnpm-workspace.json": ["pnpm-workspace.yaml"]
+        "./.config/clangd.schema.json": ".clangd",
+        "https://json.schemastore.org/clang-format-23.x.json": [".clang-format", "_clang-format"],
+        "https://json.schemastore.org/clang-tidy.json": ".clang-tidy",
+        "https://json.schemastore.org/github-action.json": ".github/actions/*/action.{yaml,yml}",
+        "https://json.schemastore.org/pnpm-workspace.json": "pnpm-workspace.yaml",
+        "https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/project.json": "sgconfig.yml",
+        "https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json": "tools/ast-grep/{rules,utils}/**",
+        "https://raw.githubusercontent.com/jdx/arbitre/main/schema/arbitre-config.json": ".github/arbitre.yaml"
     },
     "yaml.schemaStore.enable": false
 }

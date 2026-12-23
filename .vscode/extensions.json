@@ -2,52 +2,83 @@
     // --- [RECOMMENDATIONS] -------------------------------------------------------------
 
     "recommendations": [
+        // --- [BUILD_CONFIGURATION]
+
+        "jnoortheen.nix-ide",
+        "ms-vscode.cmake-tools",
+        "xyqjay.vscode-xcconfig",
+
+        // --- [DATA_FORMATS]
+
+        "redhat.vscode-yaml",
+        "tombi-toml.tombi",
+
+        // --- [EDITOR]
+
+        "ctcuff.font-preview",
+        "ms-vscode.hexeditor",
+        "pkief.material-icon-theme",
+
+        // --- [LANGUAGES]
+
         "ast-grep.ast-grep-vscode",
         "astral-sh.ty",
         "charliermarsh.ruff",
-        "ctcuff.font-preview",
-        "dprint.dprint",
         "eugenebokhan.metal-analyzer",
         "jq-syntax-highlighting.jq-syntax-highlighting",
         "justinwme.swiftlint-vsx",
         "llvm-vs-code-extensions.vscode-clangd",
         "mads-hartmann.bash-ide-vscode",
         "ms-dotnettools.csharp",
-        "ms-vscode.cmake-tools",
-        "ms-vscode.hexeditor",
         "oxc.oxc-vscode",
-        "pkief.material-icon-theme",
-        "pkl.pkl-vscode",
-        "redhat.vscode-yaml",
-        "stylelint.vscode-stylelint",
-        "tombi-toml.tombi",
         "typescriptteam.native-preview",
-        "xyqjay.vscode-xcconfig"
+
+        // --- [WEB]
+
+        "dprint.dprint",
+        "stylelint.vscode-stylelint"
     ],
 
     // --- [UNWANTED_RECOMMENDATIONS] ----------------------------------------------------
 
     "unwantedRecommendations": [
-        "christian-kohler.npm-intellisense",
-        "davidanson.vscode-markdownlint",
-        "firefox-devtools.vscode-firefox-debug",
-        "github.vscode-github-actions",
+        // --- [ADOBE]
+
         "jaroslavbereza.uxpvalidator",
-        "mechatroner.rainbow-csv",
+
+        // --- [BROWSERS]
+
+        "firefox-devtools.vscode-firefox-debug",
         "ms-edgedevtools.vscode-edge-devtools",
         "ms-playwright.playwright",
-        "ms-python.debugpy",
-        "ms-python.vscode-pylance",
-        "ms-python.vscode-python-envs",
+
+        // --- [JAVA]
+
         "redhat.java",
-        "ricardofrantz.pdf-preview-next",
-        "swiftlang.swift-vscode",
-        "tamasfe.even-better-toml",
         "vscjava.vscode-gradle",
         "vscjava.vscode-java-debug",
         "vscjava.vscode-java-dependency",
         "vscjava.vscode-java-pack",
         "vscjava.vscode-java-test",
-        "vscjava.vscode-maven"
+        "vscjava.vscode-maven",
+
+        // --- [PYTHON]
+
+        "ms-python.debugpy",
+        "ms-python.vscode-pylance",
+        "ms-python.vscode-python-envs",
+
+        // --- [SWIFT]
+
+        "swiftlang.swift-vscode",
+
+        // --- [WORKSPACE_FILES]
+
+        "christian-kohler.npm-intellisense",
+        "davidanson.vscode-markdownlint",
+        "github.vscode-github-actions",
+        "mechatroner.rainbow-csv",
+        "ricardofrantz.pdf-preview-next",
+        "tamasfe.even-better-toml"
     ]
 }
