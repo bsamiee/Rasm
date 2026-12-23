@@ -446,6 +446,26 @@ index 71cfe8e..7a77d3c 100644
  }
  function getTargetConfigurationForTask(task, projectGraph) {
      const node = projectGraph.nodes[task.target.project];
+diff --git a/dist/src/utils/db-connection.js b/dist/src/utils/db-connection.js
+index d38a357..7f0e24c 100644
+--- a/dist/src/utils/db-connection.js
++++ b/dist/src/utils/db-connection.js
+@@ -4,6 +4,7 @@ exports.sharedWorkspaceDataDirectory = sharedWorkspaceDataDirectory;
+ exports.getDbConnection = getDbConnection;
+ exports.getLocalDbConnection = getLocalDbConnection;
+ exports.removeDbConnections = removeDbConnections;
++const worker_threads_1 = require("worker_threads");
+ const native_1 = require("../native");
+ const cache_directory_1 = require("./cache-directory");
+ const workspace_root_1 = require("./workspace-root");
+@@ -48,4 +49,6 @@ function removeDbConnections() {
+     // Absent under WASM, which has no db
+     (0, native_1.closeDbConnections)?.();
+ }
+-process.on('exit', removeDbConnections);
++if (worker_threads_1.isMainThread) {
++    process.on('exit', removeDbConnections);
++}
 diff --git a/schemas/nx-schema.json b/schemas/nx-schema.json
 index a6f290c..ab33e2c 100644
 --- a/schemas/nx-schema.json
