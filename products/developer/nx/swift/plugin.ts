@@ -764,7 +764,7 @@ const plugin = Plugin({
                         },
                     }));
                     const generating = masters.map(() => codegenTarget);
-                    const compiling = [...(released ? [`^${buildTarget}`] : []), ...generating];
+                    const compiling = [...(released ? [`^${buildTarget}`, `^${codegenTarget}`] : []), ...generating];
                     const sparklePublish: readonly TargetRow[] =
                         released && Array.isReadonlyArrayNonEmpty(feeds)
                             ? [
@@ -823,7 +823,7 @@ const plugin = Plugin({
                                   runTarget('xcode', 'archive', {
                                       ...xcodeRun,
                                       inputs: packInputs,
-                                      dependsOn: [`^${buildTarget}`, ...generating],
+                                      dependsOn: compiling,
                                       options: { runs: archived.map(Struct.get('archiveRun')), outputs: archived.map(Struct.get('archiveOutput')) },
                                       metadata: { description: 'Archives each scheme its archive action builds for release under the artifacts folder of this project', help: Plugin.help('xcodebuild archive -help', '-archivePath') },
                                   }),
@@ -912,7 +912,7 @@ const plugin = Plugin({
                                       target: {
                                           executor: executor('install'),
                                           ...compilation,
-                                          dependsOn: [`^${buildTarget}`, ...generating],
+                                          dependsOn: compiling,
                                           inputs: packInputs,
                                           options: { runs: installable.map(Struct.get('installed')), ...(resolvedOutput !== undefined && { symbols: join(resolvedOutput, 'dSYMs') }) },
                                           configurations: Record.map(debugged, (rows) => ({ runs: rows.map(Struct.get('installed')) })),

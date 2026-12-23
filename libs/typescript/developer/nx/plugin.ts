@@ -108,6 +108,7 @@ const ProjectName = Schema.Struct({ name: Schema.NonEmptyString });
 const PackageName = Schema.Union([Schema.Struct({ nx: ProjectName }), ProjectName]);
 const DeclaredTargets = Schema.Struct({ targets: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
 const PackageTargets = Schema.Struct({ nx: DeclaredTargets.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ targets: {} }))) });
+const Limits = Schema.Struct({ os: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) });
 const Words = Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^(?!.*\{args)/sv)));
 const Surroundings = Schema.Struct({ cwd: Schema.optionalKey(Schema.String), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) });
 const DigestEntry = Schema.Struct({ files: Schema.Array(Schema.String), hashes: Schema.String.pipe(Schema.NullOr, Schema.Array), manifest: Schema.optionalKey(Schema.String), manifestHash: Schema.String, code: Schema.String });
@@ -405,7 +406,8 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
     const generatorOf = (manifest: string) =>
         generators.getOrInsertComputed(manifest, () => {
             const root = rootOf(manifest);
-            return Record.get(readDeclaredTargets(root), codegen).pipe(Option.map((target) => Option.match(decodeStatedOutputs(target), { onNone: Array.empty<string>, onSome: ({ outputs }) => outputs.filter(Predicate.isString).map((template) => resolveOutput(template, root)) })));
+            const generates = readJson(manifest, Limits).pipe(Option.exists(({ os }) => NxWorkspace.platforms(os).some((system) => system === process.platform)));
+            return generates ? Record.get(readDeclaredTargets(root), codegen).pipe(Option.map((target) => Option.match(decodeStatedOutputs(target), { onNone: Array.empty<string>, onSome: ({ outputs }) => outputs.filter(Predicate.isString).map((template) => resolveOutput(template, root)) }))) : Option.none();
         });
     const leading = new Map<string, boolean>();
     const leads = (manifest: string) => leading.getOrInsertComputed(manifest, () => Reach.from([manifest], linked).some((at) => Option.isSome(generatorOf(at))));
