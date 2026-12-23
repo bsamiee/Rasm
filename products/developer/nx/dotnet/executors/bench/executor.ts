@@ -36,10 +36,9 @@ const bench = Object.assign(
             benchHost: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Optional host runtime declared via MSBuild BenchHost property' }),
             profile: executor.defaulted(Schema.Literals(PROFILES), 'default', 'BenchmarkDotNet execution profile'),
             base: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Ref whose merge base with HEAD the default profile measures against, defaulting to the nx.json base' }),
-            assets: BenchGate.assets,
             ...BenchGate.options({ alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 50, tailRatio: 0.1, allocTolerance: 0.01, allocToleranceBytes: 64 }),
         }).annotate({ description: 'Runs BenchmarkDotNet with full reports and iteration samples, comparing the default profile with the merge base in interleaved rounds' }),
-        function* ({ project, configuration, frameworks, arguments: stated, suite, outputDir, benchHost, profile, base, assets, __unparsed__: words, ...gating }, context) {
+        function* ({ project, configuration, frameworks, arguments: stated, suite, outputDir, benchHost, profile, base, __unparsed__: words, ...gating }, context) {
             const { root, project: node, nxJsonConfiguration } = context;
             const fs = yield* FileSystem.FileSystem;
             const { ecosystem, profiles } = runnable(benchHost);
@@ -98,7 +97,7 @@ const bench = Object.assign(
                 return measured;
             });
             return yield* profile === 'default'
-                ? BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), assets, prepare: restore(context) }).pipe(Effect.flatMap(({ tree, sha }) => gate.paired({ base: (index) => round(tree, `base-${index}`), head: (index) => round(root, `head-${index}`), baseCommit: sha })))
+                ? BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: restore(context) }).pipe(Effect.flatMap(({ tree, sha }) => gate.paired({ base: (index) => round(tree, `base-${index}`), head: (index) => round(root, `head-${index}`), baseCommit: sha })))
                 : Effect.flatMap(round(root, profile), gate.publish);
         },
     ),
