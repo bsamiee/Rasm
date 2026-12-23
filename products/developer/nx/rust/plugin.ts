@@ -30,7 +30,6 @@ const TARGET_KINDS = [
     ['test', 'autotests', 'tests', true, false],
     ['bench', 'autobenches', 'benches', false, false],
 ] as const;
-const TRIPLE_SYSTEMS: Record.ReadonlyRecord<string, string> = { windows: 'win32', apple: 'darwin', darwin: 'darwin', wasm: 'wasm' };
 const BUILTIN_PARENTS: Record.ReadonlyRecord<string, string> = { test: 'dev', bench: 'release' };
 const README_NAMES = ['README.md', 'README.txt', 'README'] as const;
 const DEP_TABLES = { dependencies: null, 'dev-dependencies': 'dev', dev_dependencies: 'dev', 'build-dependencies': 'build', build_dependencies: 'build' } as const;
@@ -327,13 +326,7 @@ const plugin = Plugin({
                 const products = uplifted.flatMap((target) =>
                     target.crateTypes.flatMap((type) =>
                         config.targets.flatMap(({ folder, spec }) => {
-                            const os =
-                                spec === undefined
-                                    ? process.platform
-                                    : Option.match(
-                                          Record.findFirst(TRIPLE_SYSTEMS, (_, part) => spec.includes(part)),
-                                          { onNone: () => 'linux', onSome: ([, system]) => system },
-                                      );
+                            const os = spec === undefined ? process.platform : Option.getOrElse(NxWorkspace.platform(spec), () => (spec.includes('wasm') ? 'wasm' : 'linux'));
                             const pair = os === 'win32' && type === 'staticlib' && spec?.includes('gnu') === true ? (['lib', '.a'] as const) : ARTIFACTS[os]?.[type];
                             return pair === undefined ? [] : [{ folder, file: `${pair[0]}${type === 'bin' ? target.name : target.name.replaceAll('-', '_')}${pair[1]}` }];
                         }),
