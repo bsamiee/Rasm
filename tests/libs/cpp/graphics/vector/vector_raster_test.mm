@@ -139,7 +139,7 @@ struct Raster {
     auto resolve(Pipeline pipeline, std::span<const vector_primitive> primitives, std::span<const std::uint32_t> points, std::span<const vector_clip> clips = {}) const
         -> std::vector<std::array<float, 4>> {
         @autoreleasepool {
-            const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+            const auto harness = checked(Compute_harness::open());
             const auto settings = uniforms(primitives.size());
             const auto extent = MTLSizeMake(viewport.x, viewport.y, 1);
             const auto uniform = bound(harness, 0U, std::views::single(settings));
@@ -187,7 +187,7 @@ TEST_CASE("Tile bins preserve painter order and exact compact extents across thr
     const auto width = GENERATE(45U, 269U);
     CAPTURE(count, width);
     @autoreleasepool {
-        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto harness = checked(Compute_harness::open());
         const Raster raster{.viewport = {width, 29}, .tile_size = 8, .background = {}};
         const auto columns = (width + raster.tile_size - 1) / raster.tile_size;
         const auto rows = (raster.viewport.y + raster.tile_size - 1) / raster.tile_size;

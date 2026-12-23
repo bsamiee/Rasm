@@ -72,7 +72,6 @@ const plugin = Plugin({
                                               executor: executor('analyze'),
                                               weight: context.cores,
                                               cache: rootGroups.every((group) => Metal.cacheable(workspaceRoot, { config: configFile, group, environment })),
-                                              parallelism: false,
                                               inputs,
                                               options: { config: configFile, groups: Array.map(rootGroups, Struct.pick(['units', 'includes', 'pkgConfig'])) },
                                               metadata: { description: 'Runs Metal static analysis and LLVM AIR recursion checks over shader translation units' },

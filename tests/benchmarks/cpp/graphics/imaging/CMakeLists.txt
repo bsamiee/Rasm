@@ -19,4 +19,4 @@ add_executable(
 )
 target_sources(rasm-imaging-shaders-bench PRIVATE FILE_SET HEADERS FILES surfaces.hpp)
 target_link_libraries(rasm-imaging-shaders-bench PRIVATE rasm-imaging-shaders rasm-shading rasm-bench rasm-bench-metal)
-target_metallib(rasm-imaging-shaders-bench DEFINITION IMAGING_METALLIB INCLUDE_TARGETS rasm-imaging-shaders)
+target_metallib(rasm-imaging-shaders-bench INCLUDE_TARGETS rasm-imaging-shaders)

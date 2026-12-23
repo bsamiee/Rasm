@@ -245,7 +245,7 @@ index db0740c..196dddb 100644
          if (runTasks !== 'yes') {
              process.exit(1);
 diff --git a/dist/src/tasks-runner/task-orchestrator.js b/dist/src/tasks-runner/task-orchestrator.js
-index 2dcb50e..b087357 100644
+index 2dcb50e..cba05ba 100644
 --- a/dist/src/tasks-runner/task-orchestrator.js
 +++ b/dist/src/tasks-runner/task-orchestrator.js
 @@ -5,6 +5,7 @@ exports.getThreadPoolSize = getThreadPoolSize;
@@ -256,16 +256,17 @@ index 2dcb50e..b087357 100644
  const path_1 = require("path");
  const perf_hooks_1 = require("perf_hooks");
  const pc = tslib_1.__importStar(require("picocolors"));
-@@ -166,6 +167,8 @@ class TaskOrchestrator {
+@@ -166,6 +167,9 @@ class TaskOrchestrator {
          this.completedTasks = new Map();
          this.waitingForTasks = [];
          this.pendingDiscreteWorkers = new Set();
 +        // The `--parallel` slots those workers hold
 +        this.reservedSlots = 0;
++        this.batchCacheWrites = new Map();
          this.groups = [];
          this.overflowGroupStart = 0;
          this.continuousTasksStarted = 0;
-@@ -266,16 +269,17 @@ class TaskOrchestrator {
+@@ -266,16 +270,17 @@ class TaskOrchestrator {
          // task id. Internal state is a Map for faster lookup.
          return Object.fromEntries(this.completedTasks);
      }
@@ -289,7 +290,7 @@ index 2dcb50e..b087357 100644
       * worker can run during it. So all tasks picked up by nextTask()
       * are guaranteed to be in processedTasks from step 1.
       */
-@@ -334,24 +338,19 @@ class TaskOrchestrator {
+@@ -334,24 +339,19 @@ class TaskOrchestrator {
              }
              // 3. Process remaining scheduled tasks (cache misses + non-cacheable).
              this.processAllScheduledTasks();
@@ -323,7 +324,7 @@ index 2dcb50e..b087357 100644
              }
              // 6. Nothing left to dispatch and nothing in flight — done.
              if (!this.tasksSchedule.hasTasks() &&
-@@ -765,8 +764,11 @@ class TaskOrchestrator {
+@@ -765,8 +765,11 @@ class TaskOrchestrator {
          const tasks = Object.values(batch.taskGraph.tasks);
          const { cachedResults, tasksToRun: wave, rehashAfterRun, } = await this.applyBatchCachedResults(batch, doNotSkipCache, groupId);
          // Cached tasks were started and completed inside applyBatchCachedResults;
@@ -337,7 +338,7 @@ index 2dcb50e..b087357 100644
          if (tasksToRun.length > 0) {
              await Promise.all(tasksToRun.map((task) => this.options.lifeCycle.scheduleTask?.(task)));
              await this.preRunSteps(tasksToRun, { groupId });
-@@ -775,7 +777,7 @@ class TaskOrchestrator {
+@@ -775,7 +778,7 @@ class TaskOrchestrator {
          let batchResults = [];
          // Read again: a member can be skipped while the hooks above ran
          const runIds = new Set(tasksToRun.filter((t) => !this.completedTasks.has(t.id)).map((t) => t.id));
@@ -346,7 +347,25 @@ index 2dcb50e..b087357 100644
              const runGraph = (0, utils_1.removeTasksFromTaskGraph)(batch.taskGraph, tasks.filter((t) => !runIds.has(t.id)).map((t) => t.id));
              for (const task of Object.values(runGraph.tasks)) {
                  this.detectTaskInvocationLoop(task);
-@@ -837,7 +839,7 @@ class TaskOrchestrator {
+@@ -784,7 +787,7 @@ class TaskOrchestrator {
+                 id: batch.id,
+                 executorName: batch.executorName,
+                 taskGraph: runGraph,
+-            }, this.batchEnv, groupId);
++            }, this.batchEnv, groupId, (task) => doNotSkipCache && !rehashAfterRun.has(task.id) && this.shouldCacheTaskResult(task, 0));
+             // Re-hash tasks that read dep outputs — those outputs are now on disk
+             const tasksToRehash = batchResults
+                 .filter((r) => rehashAfterRun.has(r.task.id) &&
+@@ -805,7 +808,7 @@ class TaskOrchestrator {
+         }
+         return [...cachedResults, ...batchResults];
+     }
+-    async runBatch(batch, env, groupId) {
++    async runBatch(batch, env, groupId, cachesOnArrival) {
+         const runBatchStart = perf_hooks_1.performance.mark('TaskOrchestrator-run-batch:start');
+         let batchProcess;
+         let workerLogAnnounced = false;
+@@ -837,18 +840,20 @@ class TaskOrchestrator {
                  if (status !== 'skipped' && !(0, output_1.shouldGroupBatchOutput)()) {
                      this.options.lifeCycle.printTaskTerminalOutput?.(task, status, result.terminalOutput ?? '');
                  }
@@ -355,7 +374,12 @@ index 2dcb50e..b087357 100644
                  task.endTime = result.endTime;
                  if (result.startTime && result.endTime) {
                      this.options.lifeCycle.setTaskTiming?.(taskId, result.startTime, result.endTime);
-@@ -848,7 +850,7 @@ class TaskOrchestrator {
+                 }
+                 this.options.lifeCycle.setTaskStatus?.(taskId, (0, native_1.parseTaskStatus)(status));
++                if (status === 'success' && cachesOnArrival(task))
++                    this.batchCacheWrites.set(taskId, this.cache.put(task, result.terminalOutput ?? '', task.outputs, 0).catch(() => undefined));
+             });
+             const results = await batchProcess.getResults();
              const batchResultEntries = Object.entries(results);
              const taskResults = batchResultEntries.map(([taskId, result]) => {
                  const task = this.taskGraph.tasks[taskId];
@@ -364,7 +388,7 @@ index 2dcb50e..b087357 100644
                  task.endTime = result.endTime;
                  const status = resolveBatchTaskStatus(result);
                  return {
-@@ -1113,24 +1115,48 @@ class TaskOrchestrator {
+@@ -1113,24 +1118,48 @@ class TaskOrchestrator {
          return results;
      }
      /**
@@ -422,7 +446,16 @@ index 2dcb50e..b087357 100644
      }
      /**
       * Route a worker rejection (e.g. remote cache errors) through the normal
-@@ -2436,6 +2462,15 @@ class TaskOrchestrator {
+@@ -1894,7 +1923,7 @@ class TaskOrchestrator {
+                 if (terminalOutput === undefined) {
+                     throw new Error(`Task ${task.id} has no terminal output to cache.`);
+                 }
+-                const files = await this.cache.put(task, terminalOutput, outputs, code);
++                const files = (await this.batchCacheWrites.get(task.id)) ?? (await this.cache.put(task, terminalOutput, outputs, code));
+                 if (files)
+                     this.copiedOutputFiles.set(task.id, files);
+             }));
+@@ -2436,6 +2465,15 @@ class TaskOrchestrator {
      }
  }
  exports.TaskOrchestrator = TaskOrchestrator;

@@ -452,7 +452,8 @@ auto rendering_of(const CDisplayPipelineAttributes& attributes) -> rhino_mode_re
         .dynamic_range = static_cast<rhino_mode_dynamic_range>(attributes.DynamicRangeQuality()),
         .custom_render_meshes = attributes.SupportsCustomRenderMeshes(),
         .post_gamma = attributes.m_customLinearWorkflowSettings.PostProcessGammaOn(),
-        .surface_color = attributes.SurfaceColorWriting()
+        .surface_color = attributes.SurfaceColorWriting(),
+        .reserved = 0U
     };
 }
 
@@ -503,7 +504,8 @@ auto iso_of(const CRhinoIsoDrawEffect& effect, const rhino_rows& receiver) -> rh
         .mode = static_cast<std::int32_t>(effect.DrawMode()),
         .frequency = effect.Frequency(),
         .used_band_count = effect.UsedBandCount(),
-        .discard_gap = effect.DiscardGap()
+        .discard_gap = effect.DiscardGap(),
+        .reserved = {}
     };
 }
 

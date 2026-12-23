@@ -77,6 +77,7 @@ typedef struct rhino_look_wireframe {
     float face_opacity;
     rhino_wireframe_lines lines;
     bool override_lines;
+    uint8_t reserved[3];
 } rhino_look_wireframe;
 
 typedef union rhino_look_data {

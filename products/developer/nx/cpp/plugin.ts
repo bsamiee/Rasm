@@ -12,6 +12,7 @@ import type { CMakeTree } from '#/cmake-tree';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SOURCES = ['default', '^default'] as const;
+const HEADERS = ['**', '*.{h,hh,hpp,hxx,inc,inl,ipp,tpp,modulemap}'] as const;
 const DEFAULT_HOST_PACKAGES: Record.ReadonlyRecord<string, string> = { Vulkan: 'metal', CUDA: 'metal', OpenCL: 'metal', OpenGL: 'metal' };
 const DEFAULT_HOST_LINKS: Record.ReadonlyRecord<string, string> = { '-framework\\s+(?:Metal(?:FX)?|AppKit|UIKit)\\b|\\.app/Contents/+(?:Frameworks|MacOS)(?:[/;"]|$)': 'metal' };
 const UNBOUNDED = { concurrency: 'unbounded' } as const;
@@ -68,9 +69,8 @@ const readPreset = Effect.fnUntraced(function* (
     const { workspaceRoot } = context;
     const reply = yield* source.reply(binaryDir);
     const [tested, vcpkg] = yield* Effect.all([reply.failed === undefined && testable.has(preset) ? reply.tested : Effect.succeed(new Map<string, boolean>()), reply.vcpkg(environment)], UNBOUNDED);
-    const { ports, triplets, tripletRoots } = Option.getOrElse(vcpkg, () => ({ ports: [], triplets: [], tripletRoots: [] }));
-    const selectedTriplets = new Set(triplets);
-    const overlayRoots = new Set(tripletRoots);
+    const { ports, triplets, tripletRoots } = Option.getOrElse(vcpkg, () => ({ ports: [], triplets: Array.empty<string>(), tripletRoots: Array.empty<string>() }));
+    const recorded = Array.dedupe([...reply.recorded, ...triplets]);
     const rooted = [
         ...reply.projects.map(({ directories, ...p }) => ({ ...p, manifest: posix.join(p.root, CMakeLists.filename), artifacts: Array.empty<string>(), tested: directories.some(({ directory }) => tested.has(directory)), appRuntimeTests: directories.some(({ directory }) => tested.get(directory) === true) })),
         ...ports.map((port) => ({ ...port, install: false, tested: false, appRuntimeTests: false })),
@@ -81,7 +81,7 @@ const readPreset = Effect.fnUntraced(function* (
         const ancestors = NxWorkspace.ancestorsOrSelf(at);
         return NxWorkspace.isWorkspacePath(at) && (folder === '.' || !ancestors.includes(folder)) && !Option.exists(reply.manifest, ({ installed }) => ancestors.includes(installed));
     };
-    const allObserved = Array.dedupe([...rooted.map(Struct.get('manifest')), ...reply.recorded, ...triplets, ...targets.flatMap(({ files, linkFiles, backtraceGraph }) => [...files, ...linkFiles, ...backtraceGraph.files.map(reply.source)])]);
+    const allObserved = Array.dedupe([...rooted.map(Struct.get('manifest')), ...recorded, ...targets.flatMap(({ files, linkFiles, backtraceGraph }) => [...files, ...linkFiles, ...backtraceGraph.files.map(reply.source)])]);
     const observed = allObserved.filter(sourcePath).map(escapeGlob);
     const held = new Set(observed.length === 0 ? [] : yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [...observed])));
     const kept = rooted.filter((m) => held.has(m.manifest));
@@ -102,7 +102,7 @@ const readPreset = Effect.fnUntraced(function* (
             return root === target || !roots.has(root) || !roots.has(target) ? [] : [sourceFile === undefined ? { source: root, target, type: DependencyType.implicit } : { source: root, target, type: DependencyType.static, sourceFile }];
         });
     });
-    const inputs = Array.dedupe([...reply.recorded, ...triplets]).filter((at) => held.has(at));
+    const inputs = recorded.filter((at) => held.has(at));
     const manifest = Option.filter(reply.manifest, (s) => inputs.includes(s.manifest));
     const members = yield* Effect.forEach(
         kept,
@@ -141,6 +141,7 @@ const readPreset = Effect.fnUntraced(function* (
                 ]),
                 inputs: Array.dedupe([...own.flatMap(({ files, linkFiles, backtraceGraph }) => [...files, ...linkFiles, ...backtraceGraph.files.map(reply.source)]), ...usage.flatMap(Struct.get('interfaceFiles'))]).filter((at) => held.has(at)),
                 includeInputs,
+                headerRoots: Array.dedupe(usage.map(Struct.get('root'))).filter((root) => root !== member.root && roots.has(root)),
             };
         }),
         UNBOUNDED,
@@ -151,10 +152,9 @@ const readPreset = Effect.fnUntraced(function* (
         buildType: reply.buildType,
         compileJobs: reply.compileJobs,
         inputs,
-        memberInputs: inputs.filter((at) => selectedTriplets.has(at) || posix.extname(at) !== '.cmake' || !overlayRoots.has(posix.dirname(at))),
+        memberInputs: inputs.filter((at) => triplets.includes(at) || !tripletRoots.includes(posix.dirname(at))),
         failed: reply.failed,
-        recorded: reply.recorded,
-        graphInputs: [...reply.graphInputs, ...triplets],
+        recorded,
         listed: reply.globbed.map(Struct.get('glob')).filter(NxWorkspace.isContained),
         staleInputs: reply.failed === undefined ? yield* reply.staleInputs(context.glob) : [],
         tidy: reply.tidy,
@@ -185,9 +185,15 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
     });
     const orphans = yield* source.prune(presets.declared);
     const { configures, planned } = presets;
+    const ports = new Map(yield* Effect.forEach(configures, (configure) => Effect.map(presets.ports(configure), (layout) => [configure, layout] as const), UNBOUNDED));
+    const toolchainInputs = (tidy: boolean) =>
+        Array.dedupe(configures.filter((name) => presets.tidy(name) === tidy).flatMap((name) => ports.get(name)?.sources ?? []))
+            .filter(NxWorkspace.isContained)
+            .toSorted()
+            .map((at) => NxWorkspace.fileset(at));
     const testable = new Set(planned.filter(({ test }) => test !== undefined).map(Struct.get('configure')));
     const hostPackages: Record.ReadonlyRecord<string, string> = { ...DEFAULT_HOST_PACKAGES, ...options.hostPackages };
-    const readings = Array.getSomes(yield* Effect.forEach(configures, (preset) => presets.replyFolder(preset).pipe(Effect.flatMap((folder) => readPreset(preset, folder, (key) => presets.environmentValue(preset, key), source, testable, hostPackages, options.hostLinks, context))), UNBOUNDED));
+    const readings = Array.getSomes(yield* Effect.forEach(configures, (preset) => readPreset(preset, presets.binaryDir(preset), (key) => presets.environmentValue(preset, key), source, testable, hostPackages, options.hostLinks, context), UNBOUNDED));
     const byPreset = new Map(readings.map((r) => [r.preset, r] as const));
     const caches = readings.flatMap(({ folder, cachePatterns }) => [folder, ...cachePatterns]);
     const claimed = new Set([...caches, ...configures.map((name) => NxWorkspace.relativize(workspaceRoot, presets.binaryDir(name)))].flatMap(NxWorkspace.ancestorsOrSelf));
@@ -202,14 +208,15 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
     const buildJobs = (preset: string | undefined) => slots(preset === undefined ? undefined : presets.buildJobs(preset));
     const sanitized = new Set(configures.filter(presets.sanitized));
     const compareSanitizers = (left: string, right: string) => Number(sanitized.has(left)) - Number(sanitized.has(right));
-    const hostSpecific = new Set(configures.filter((name) => Option.isSome(presets.platforms(name))));
+    const portable = new Set(configures.filter((name) => Option.isNone(presets.platforms(name))));
+    const comparePortable = (left: string, right: string) => Number(portable.has(left)) - Number(portable.has(right));
     const cold = planned
         .flatMap(({ name, configure, build, package: preset }) =>
             byPreset.has(configure) || presets.tidy(configure)
                 ? []
                 : [NxWorkspace.relativize(workspaceRoot, presets.binaryDir(configure))].filter(NxWorkspace.isContained).map((folder) => ({ configuration: { name, folder, buildJobs: buildJobs(build) }, preset, step: { configure, build: build === undefined ? [locate(tree, folder)] : ['--preset', build] } })),
         )
-        .toSorted((left, right) => compareSanitizers(left.step.configure, right.step.configure) || Number(hostSpecific.has(right.step.configure)) - Number(hostSpecific.has(left.step.configure)) || Number(right.preset !== undefined) - Number(left.preset !== undefined));
+        .toSorted((left, right) => compareSanitizers(left.step.configure, right.step.configure) || comparePortable(left.step.configure, right.step.configure) || Number(right.preset !== undefined) - Number(left.preset !== undefined));
     const listed = Array.isReadonlyArrayEmpty(cold) ? [] : yield* declareMembers(workspaceRoot, cmakeLists);
     const declarations = yield* Effect.forEach(
         listed.flatMap(({ root, binary, lists }) =>
@@ -224,12 +231,11 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
     );
     const declared = new Map(declarations);
     const rootBuilds = declared.get(tree)?.versioned === true || cmakeLists.calls('add_library', 'add_executable', 'add_custom_target');
-    const unresolved = Array.dedupe(cold.map(({ step }) => step.configure));
-    const ports = new Map(yield* Effect.forEach(unresolved, (configure) => Effect.map(presets.ports(configure), (layout) => [configure, layout] as const), UNBOUNDED));
     const overlays = new Map([...ports.values()].flatMap(({ members }) => members.map(({ root, name }) => [root, name] as const)));
+    const packaging = new Set(planned.flatMap(({ configure, package: preset }) => (preset === undefined ? [] : [configure])));
+    const read = new Set(readings.filter(({ tidy }) => tidy.length === 0).map(Struct.get('preset')));
     const toolchains = new Map(configures.map((name) => [name, presets.toolchain(name)] as const));
-    const packageToolchains = planned.filter(({ package: preset }) => preset !== undefined).map(({ configure }) => toolchains.get(configure));
-    const siblings = new Map(unresolved.map((configure) => [configure, readings.filter((reading) => reading.tidy.length === 0 && Equal.equals(toolchains.get(configure), toolchains.get(reading.preset)))] as const));
+    const sharesToolchain = (configure: string, others: ReadonlySet<string>) => others.values().some((other) => Equal.equals(toolchains.get(configure), toolchains.get(other)));
 
     const [top] = cmakeLists.project;
     const named = top === undefined || /\$(?:CACHE|ENV)?\{/v.test(top.value) ? basename(dirname(join(workspaceRoot, file))).toLowerCase() : top.value;
@@ -282,18 +288,21 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
         const covered = Array.dedupe(tested.flatMap(({ configuration, member }) => configuration.members.filter((o) => o.tested && o.targets.length > 0 && o.directory !== member.directory && NxWorkspace.ancestors(o.directory).includes(member.directory)).map(Struct.get('name'))));
         const runner = testHost ?? Option.getOrUndefined(Array.findFirst(benchmarking, ({ member }) => Option.fromUndefinedOr(member.benchmarkHost)));
         const cachedTests = testHost === undefined && !tested.some(({ member, configuration }) => member.appRuntimeTests || configuration.members.some((o) => covered.includes(o.name) && o.appRuntimeTests));
-        const packing = runnable.flatMap((row) => Array.fromNullishOr(row.member.packed ? row.configuration.package : undefined).map((preset) => ({ ...row, preset })));
+        const packing = runnable.flatMap((row) => Array.fromNullishOr(row.member.packed ? row.configuration.package : undefined).map((preset) => ({ ...row, preset }))).toSorted((l, r) => comparePortable(l.configuration.configure, r.configuration.configure));
         const manifests = Array.dedupeWith(
             configurations.flatMap(({ vcpkg }) => Option.toArray(vcpkg)).filter(({ manifest }) => findProjectForPath(manifest, roots) === root),
             (l, r) => l.manifest === r.manifest,
         );
         const outputAt = (dir: string, fallback: string, namedSub: string) => (options.outputPath === undefined ? posix.join(dir, fallback) : posix.join(context.resolveOutput(options.outputPath, root, name), namedSub));
+        const own = getNamedInputs(join(workspaceRoot, root), context)['default'] ?? ['{projectRoot}/**/*', '!{projectRoot}/**/*.md'];
         const ownedInputs = (selected: readonly (typeof rows)[number][], ...filesets: NonNullable<TargetConfiguration['inputs']>) => [
-            ...Array.dedupe([...presetInputs, ...selected.flatMap(({ inputs }) => inputs.map((at) => NxWorkspace.fileset(at))), ...selected.flatMap(({ member }) => member.includeInputs), ...filesets]),
+            ...presetInputs,
+            ...Array.dedupe(selected.flatMap(({ inputs, member }) => [...inputs.map((at) => NxWorkspace.fileset(at)), ...member.includeInputs])).toSorted(),
+            ...filesets,
             ...host,
             ...(platform === 'darwin' && selected.some(({ inputs }) => inputs.some((input) => input.endsWith('.metal'))) ? [{ runtime: 'xcrun --sdk macosx --show-sdk-build-version && xcrun --sdk macosx metal --version | head -n 1' }] : []),
         ];
-        const taskInputs = (selected: readonly (typeof rows)[number][], ...filesets: NonNullable<TargetConfiguration['inputs']>) => [...SOURCES, ...ownedInputs(selected, ...filesets)];
+        const taskInputs = (selected: readonly (typeof rows)[number][], ...filesets: NonNullable<TargetConfiguration['inputs']>) => [...SOURCES, ...ownedInputs(selected, ...toolchainInputs(false), ...filesets)];
         const tidy = (selected: readonly (typeof rows)[number][], verb: string, target: Pick<TargetConfiguration, 'cache' | 'metadata' | 'parallelism'>) =>
             when(selected, (held) => {
                 const checks = held.flatMap(({ configuration, member }) => configuration.tidy.filter(({ language }) => member.languages.includes(language)));
@@ -316,7 +325,18 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                         weight: buildWeight(held),
                         options: { tree, presets: steps },
                         configurations: Record.fromIterableWith(held, ({ configuration }) => [configuration.name, { presets: [configuration.step] }] as const),
-                        inputs: [...taskInputs(held, ...tidyFiles), ...launchers.map((p) => ({ runtime: `${quoteShellArg(p)} --version` }))],
+                        inputs: [
+                            ...own,
+                            ...ownedInputs(
+                                held,
+                                ...toolchainInputs(true),
+                                ...Array.dedupe(held.flatMap(({ member }) => member.headerRoots))
+                                    .toSorted()
+                                    .map((at) => NxWorkspace.fileset(at, ...HEADERS)),
+                                ...tidyFiles,
+                            ),
+                            ...launchers.map((p) => ({ runtime: `${quoteShellArg(p)} --version` })),
+                        ],
                     },
                     { merge: configuring },
                 );
@@ -345,13 +365,12 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
             ]),
             ...host,
         ];
-        const pending = cold.flatMap((plan) => {
+        const literal = rows.length === 0 && declaration !== undefined && !overlays.has(root) && (root !== tree || rootBuilds);
+        const pending = (building.length > 0 ? [] : cold).flatMap((plan) => {
             const { configure } = plan.step;
-            const known = siblings.get(configure) ?? [];
-            const packaged = declaration?.versioned !== true || packageToolchains.length === 0 || packageToolchains.some((toolchain) => Equal.equals(toolchain, toolchains.get(configure)));
-            const candidate = Array.isReadonlyArrayNonEmpty(known) ? known.some(({ members }) => members.some((member) => member.root === root && (member.targets.length + member.artifacts.length > 0 || member.packed))) : declaration !== undefined && rows.length === 0 && (root !== tree || rootBuilds) && packaged;
-            const port = ports.get(configure)?.members.some((member) => member.root === root) === true;
-            return port || (candidate && !overlays.has(root)) ? [{ ...plan, step: port ? { configure } : plan.step }] : [];
+            const layout = Option.filter(Option.fromUndefinedOr(ports.get(configure)), ({ members }) => members.some((member) => member.root === root));
+            const evident = literal && ![read, portable].some((held) => sharesToolchain(configure, held)) && (!declaration.versioned || packaging.size === 0 || sharesToolchain(configure, packaging));
+            return Option.isSome(layout) || evident ? [{ ...plan, step: Option.isSome(layout) ? { configure } : plan.step, sources: Option.map(layout, Struct.get('sources')) }] : [];
         });
         const coldPacks = Array.fromNullishOr(declaration?.versioned === true ? declaration.binary : undefined).flatMap((binary) => pending.flatMap(({ configuration, preset, step }) => (preset === undefined ? [] : [{ configuration, preset, step, directory: posix.join(configuration.folder, binary) }])));
         const packs = [...packing.map(({ preset, builtStep, member, configuration }) => ({ configuration, preset, step: builtStep, directory: member.directory })), ...coldPacks];
@@ -359,7 +378,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
         const builds = [...building.map(({ configuration, builtStep, member }) => ({ configuration, step: builtStep, artifacts: member.artifacts })), ...pending.map(({ configuration, step }) => ({ configuration, step, artifacts: Array.empty<string>() }))].toSorted((left, right) =>
             compareSanitizers(left.step.configure, right.step.configure),
         );
-        const pendingInputs = pending.length === 0 ? [] : [NxWorkspace.fileset('.', '**/*'), `!${NxWorkspace.fileset('.', '**/*.md')}`];
+        const pendingInputs = Array.dedupe(pending.flatMap(({ sources }) => Option.match(sources, { onNone: () => [NxWorkspace.fileset('.', '**/*'), `!${NxWorkspace.fileset('.', '**/*.md')}`], onSome: (files) => files.filter(NxWorkspace.isContained).map((at) => NxWorkspace.fileset(at)) })));
         const targets = [
             ...when(builds, (held) =>
                 rowOf('build', {
@@ -390,7 +409,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                         weight: held.reduce((peak, { preset }) => Math.max(peak, slots(presets.testJobs(preset) ?? 1)), 1),
                         cache: cachedTests,
                         ...configured(held, ({ preset, member, configuration }) => ({ tree, presets: [{ configure: configuration.configure }], commands: [['ctest', '--preset', preset, '--test-dir', locate(tree, member.directory)]] })),
-                        dependsOn: [`^${buildTarget}`, ...(building.length > 0 ? [buildTarget] : []), ...(covered.length > 0 ? [{ projects: covered, target: buildTarget }] : [])],
+                        dependsOn: [...(building.length > 0 ? [buildTarget] : []), ...(covered.length > 0 ? [{ projects: covered, target: buildTarget }] : [])],
                         inputs: [...taskInputs(held), ...Array.dedupe(held.flatMap(({ configuration }) => configuration.testEnvironment)).map((variable) => ({ env: variable })), ...(covered.length > 0 ? [{ input: 'default', projects: covered }] : [])],
                         metadata: describe(`Runs ${testHost === undefined ? '' : `${testHost} host `}CTest suites of ${name}`, 'ctest --help', '--output-on-failure'),
                     },
@@ -415,9 +434,10 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                 const prerequisites = Array.dedupe(held.flatMap(({ member, configuration }) => configuration.members.filter((o) => o.install && member.interfaceRoots.has(o.root)).map(Struct.get('name'))));
                 const dependsOn = [...(separateBuild ? [buildTarget] : []), ...(prerequisites.length > 0 ? [{ projects: [...prerequisites], target: installTarget, params: 'forward' as const }] : [])];
                 return rowOf('install', {
+                    executor: context.executor('install'),
                     weight: separateBuild ? 1 : buildWeight(held),
                     cache: false,
-                    ...configured(held, ({ member, builtStep }) => ({ tree, presets: [separateBuild ? { configure: builtStep.configure } : builtStep], installDirectory: locate(tree, member.directory) })),
+                    ...configured(held, ({ member, builtStep }) => ({ tree, preset: separateBuild ? { configure: builtStep.configure } : builtStep, directory: locate(tree, member.directory) })),
                     ...(dependsOn.length > 0 && { dependsOn }),
                     inputs: taskInputs(held),
                     metadata: describe(`Installs ${name} under the install prefix of its configure preset or a --prefix argument`, 'cmake --install', '--prefix', 'stage'),
@@ -469,7 +489,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
             name,
             ...((platforms !== undefined || runner !== undefined) && { metadata: { ...(platforms !== undefined && { platforms }), ...(runner !== undefined && { host: runner }) } }),
             ...(versioned && { release: {} }),
-            ...(builds.length > 0 && { namedInputs: { default: [...(getNamedInputs(join(workspaceRoot, root), context)['default'] ?? ['{projectRoot}/**/*', '!{projectRoot}/**/*.md']), ...ownedInputs(building, ...pendingInputs)] } }),
+            ...(builds.length > 0 && { namedInputs: { default: [...own, ...ownedInputs(building, ...toolchainInputs(false), ...pendingInputs)] } }),
             ...(root === tree && { clean: { ...(patterns.length > 0 && { patterns }), ...(cachePatterns.length > 0 && { cachePatterns }) } }),
             targets,
         };
@@ -478,7 +498,6 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
     const graphed = Record.getSomes(projects);
     const refresh = `nx ${configureTarget} ${graphed[tree]?.name ?? named}`;
     const recorded = Array.dedupe(readings.flatMap(Struct.get('recorded')));
-    const graphInputs = Array.dedupe(readings.flatMap(Struct.get('graphInputs')));
     const staleReadings = readings.filter(({ staleInputs }) => Array.isReadonlyArrayNonEmpty(staleInputs));
     const allEdges = readings.flatMap(Struct.get('edges')).toSorted((l, r) => Number(l.type !== DependencyType.static) - Number(r.type !== DependencyType.static));
     return {
@@ -499,12 +518,12 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
             ...[...ports.values()].flatMap(Struct.get('sources')).filter(NxWorkspace.isContained),
             ...[...ports.values()].flatMap(({ members }) => members.map(Struct.get('manifest'))),
             ...readings.flatMap(({ members }) => members.map(Struct.get('manifest'))),
-            ...graphInputs.filter(NxWorkspace.isContained),
+            ...recorded.filter(NxWorkspace.isContained),
         ]),
-        listings: Array.dedupe([...readings.flatMap(Struct.get('listed')), ...Array.difference(recorded, graphInputs).filter(NxWorkspace.isContained).map(escapeGlob)]),
+        listings: Array.dedupe(readings.flatMap(Struct.get('listed'))),
         installed: Array.dedupe([
             ...Array.difference(Array.dedupe([presets.user, ...presetFiles]), presets.tracked).map((at) => join(workspaceRoot, at)),
-            ...configures.flatMap((preset) => [presets.record(preset), join(presets.binaryDir(preset), 'CMakeCache.txt')]),
+            ...configures.map(presets.binaryDir).flatMap((folder) => [presets.record(folder), join(folder, 'CMakeCache.txt')]),
             ...readings.flatMap(Struct.get('stamps')),
             ...orphans.map(({ folder }) => join(workspaceRoot, folder, 'CMakeCache.txt')),
             ...recorded.filter(Predicate.not(NxWorkspace.isContained)).map((at) => join(workspaceRoot, at)),
