@@ -1,18 +1,12 @@
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
-import { run } from '@rasm/process/child/run';
-import { Array, Cause, Codegen, Config, Effect, FileSystem, Function, Number, Option, Order, Path, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Codegen, Effect, FileSystem, Function, Number, Option, Order, Path, Predicate, Record, Result, Schema, Stdio, Stream, Struct } from 'effect';
 import { Xml, Yaml } from 'effect/encoding';
 import type { PatternData } from 'justif/hyphenate/liang';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SOURCE = {
-    repository: 'https://github.com/hyphenation/tex-hyphen.git',
-    revision: '5684c0f51c0b81133db2efbe60a408b4155a3ff5',
-    folders: { patterns: 'hyph-utf8/tex/generic/hyph-utf8/patterns/txt', headers: 'hyph-utf8/tex/generic/hyph-utf8/patterns/tex', mappings: 'collaboration/source/conversion-to-xml/org/tug/texhyphen' },
-    headerEnds: [String.raw`\patterns`, '='.repeat(42)],
-} as const;
+const SOURCE = { folders: { patterns: 'hyph-utf8/tex/generic/hyph-utf8/patterns/txt', headers: 'hyph-utf8/tex/generic/hyph-utf8/patterns/tex', mappings: 'collaboration/source/conversion-to-xml/org/tug/texhyphen' }, headerEnds: [String.raw`\patterns`, '='.repeat(42)] } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,6 +22,7 @@ const words = (text: string) => text.split(/\s+/v).filter((word) => word.length 
 
 const canonical = (tag: string) => Effect.try({ try: () => new Intl.Locale(tag).toString(), catch: (cause) => new Cause.UnknownError(cause, `${tag} is not a BCP 47 language tag`) });
 
+const decodeArguments = Schema.decodeUnknownEffect(Schema.Tuple([Schema.NonEmptyString, Schema.NonEmptyString]));
 const decodePatternFile = Schema.decodeUnknownResult(PatternFile);
 const decodeHeader = Schema.decodeUnknownEffect(Header);
 const decodeCodeMapping = Schema.decodeUnknownEffect(CodeMapping);
@@ -36,21 +31,9 @@ const encodePattern = Schema.encodeEffect(PatternJson);
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const main = Effect.gen(function* () {
-    const [fs, path, cache] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.NonEmptyString('CACHE_DIR')]);
-    const cacheRoot = path.join(cache, 'tex-hyphen');
-    const checkout = path.join(cacheRoot, SOURCE.revision);
-    const at = (folder: keyof typeof SOURCE.folders, name: string) => path.join(checkout, SOURCE.folders[folder], name);
-    yield* Effect.when(
-        Effect.gen(function* () {
-            yield* fs.makeDirectory(cacheRoot, { recursive: true });
-            const staging = yield* fs.makeTempDirectoryScoped({ directory: cacheRoot, prefix: '.staging-' });
-            yield* run(['git', '-c', 'advice.detachedHead=false', 'clone', '--quiet', '--depth', '1', '--revision', SOURCE.revision, '--filter', 'blob:none', '--sparse', SOURCE.repository, staging]);
-            yield* run(['git', '-c', 'advice.detachedHead=false', '-C', staging, 'sparse-checkout', 'set', '--no-cone', ...Record.values(SOURCE.folders).map((folder) => `/${folder}/`)]);
-            yield* fs.rename(staging, checkout).pipe(Effect.catchReasons('PlatformError', { AlreadyExists: () => Effect.void, DirectoryNotEmpty: () => Effect.void }));
-        }).pipe(Effect.scoped),
-        Effect.map(fs.exists(at('mappings', 'codemapping.xml')), (present) => !present),
-    );
-    const tags = Array.filterMap(yield* fs.readDirectory(path.join(checkout, SOURCE.folders.patterns)), (name) => decodePatternFile(name)).map(([, tag]) => tag);
+    const [fs, path, [folder, product]] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Stdio.Stdio.use(({ args }) => Effect.flatMap(args, decodeArguments))]);
+    const at = (kind: keyof typeof SOURCE.folders, ...name: readonly string[]) => path.join(product, 'tex-hyphen', SOURCE.folders[kind], ...name);
+    const tags = Array.filterMap(yield* fs.readDirectory(at('patterns')), (name) => decodePatternFile(name)).map(([, tag]) => tag);
     const sources = yield* Effect.forEach(
         tags,
         Effect.fnUntraced(function* (tag) {
@@ -111,19 +94,12 @@ const main = Effect.gen(function* () {
         const targets = Array.dedupe(group.map(Struct.get('target')));
         return Predicate.isTupleOf(targets, 1) ? Effect.succeed({ key, target: targets[0] }) : Effect.fail(new Cause.UnknownError(group, `${key} names ${targets.join(' and ')}`));
     });
-    const tables = path.join('hyphenation', 'tables');
-    yield* fs.remove(tables, { recursive: true, force: true });
+    const hyphenation = path.join(folder, 'hyphenation');
+    const tables = path.join(hyphenation, 'tables');
     yield* fs.makeDirectory(tables, { recursive: true });
-    yield* Effect.forEach(
-        chosen,
-        Effect.fnUntraced(function* ({ key, data }) {
-            const json = yield* encodePattern(data);
-            yield* fs.writeFileString(path.join(tables, `${key}.json`), json);
-        }),
-        { concurrency: 'unbounded', discard: true },
-    );
+    yield* Effect.forEach(chosen, ({ key, data }) => Effect.flatMap(encodePattern(data), (json) => fs.writeFileString(path.join(tables, `${key}.json`), json)), { concurrency: 'unbounded', discard: true });
     yield* fs.writeFileString(
-        path.join('hyphenation', 'languages.ts'),
+        path.join(hyphenation, 'languages.ts'),
         new Codegen.Module()
             .add(
                 Codegen.join(
@@ -140,7 +116,6 @@ const main = Effect.gen(function* () {
             .print(),
     );
     yield* Effect.annotateLogs(Effect.logInfo('wrote tex-hyphen pattern tables'), {
-        revision: SOURCE.revision,
         languages: chosen.length,
         aliases: Record.fromIterableWith(aliases, ({ key, target }) => [key, target]),
         dropped: Array.difference(tags, chosen.map(Struct.get('tag'))),

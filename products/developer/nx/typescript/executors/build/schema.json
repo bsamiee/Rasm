@@ -3,18 +3,24 @@
     "version": 2,
     "type": "object",
     "properties": {
-        "commands": {
+        "programs": {
             "type": "array",
             "minItems": 1,
-            "description": "TypeScript compiler commands run serially from cwd",
-            "items": [{ "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } }],
-            "additionalItems": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } }
+            "description": "Programs compiled in order, each config relative to cwd and its private build information relative to the workspace root",
+            "items": [{ "type": "object", "properties": { "config": { "type": "string", "minLength": 1 }, "state": { "type": "string", "minLength": 1 } }, "required": ["config", "state"], "additionalProperties": true }],
+            "additionalItems": { "type": "object", "properties": { "config": { "type": "string", "minLength": 1 }, "state": { "type": "string", "minLength": 1 } }, "required": ["config", "state"], "additionalProperties": true }
         },
-        "stale": { "type": "array", "description": "Output and build information globs inside cwd removed before compiling, so deleted sources leave no earlier emit", "default": [], "items": { "type": "string" } },
+        "emit": {
+            "type": "object",
+            "properties": { "compiler": { "type": "string", "minLength": 1 }, "products": { "type": "string", "minLength": 1 } },
+            "required": ["compiler", "products"],
+            "additionalProperties": true,
+            "description": "Compiler package whose API lists what the programs emit, and the workspace-relative record of those files that a later build retires dropped ones by"
+        },
         "cwd": { "type": "string", "description": "Working directory relative to the workspace root", "default": "." },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
-    "required": ["commands"],
+    "required": ["programs"],
     "additionalProperties": true,
-    "description": "Removes declared outputs of earlier runs, then runs TypeScript compiler commands"
+    "description": "Compiles TypeScript programs from their retained build information, then removes each file only an earlier build emitted"
 }

@@ -1,13 +1,11 @@
+import { hostname } from 'node:os';
 import { workspaceRoot } from '@nx/devkit';
 import { run } from '@rasm/process/child/run';
-import { Effect, Schema, Struct } from 'effect';
+import { Effect, Option, Record, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const read = <A, E>(schema: Schema.Codec<A, E>, field = '') =>
-    run(['nix', 'eval', '--no-update-lock-file', '--inputs-from', '.', '--json', `platform#lib.infrastructure${field}`], { cwd: workspaceRoot }).pipe(Effect.map(Struct.get('stdout')), Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(schema))), Effect.cached, Effect.runSync);
 const tags = Schema.Array(Schema.NonEmptyString);
-const docker = Schema.Struct({ engines: Schema.Array(Schema.NonEmptyString), preview: Schema.Struct({ address: Schema.NonEmptyString, socket: Schema.NonEmptyString, ports: Schema.Struct(Struct.Record(['web', 'websecure'], Schema.Port)) }) });
 
 class Inventory extends Schema.Opaque<Inventory>()(
     Schema.Struct({
@@ -26,11 +24,26 @@ class Inventory extends Schema.Opaque<Inventory>()(
         nxCacheUrl: Schema.NonEmptyString,
         ciRunners: Schema.Record(Schema.NonEmptyString, Schema.Struct({ runner: Schema.NonEmptyString, timeout: Schema.Int })),
         repositories: Schema.Record(Schema.NonEmptyString, Schema.Struct({ doppler: Schema.NullOr(Schema.Struct(Struct.Record(['project', 'config'], Schema.NonEmptyString))) })),
+        docker: Schema.Struct({
+            engines: tags,
+            machines: Schema.Record(Schema.NonEmptyString, Schema.Struct({ dockerHost: Schema.NullOr(Schema.NonEmptyString), ...Struct.Record(['fqdn', 'user'], Schema.NonEmptyString) })),
+            preview: Schema.Struct({ address: Schema.NonEmptyString, socket: Schema.NonEmptyString, ports: Schema.Struct(Struct.Record(['web', 'websecure'], Schema.Port)) }),
+        }),
     }),
 ) {
-    static readonly read = read(Inventory);
-    static readonly accountId = read(Schema.NonEmptyString, '.cloudflare.accountId');
-    static readonly docker = read(docker, '.docker');
+    static readonly read = run(['nix', 'eval', '--no-update-lock-file', '--inputs-from', '.', '--json', 'platform#lib', '--apply', 'lib: lib.infrastructure // { docker = lib.infrastructure.docker // { machines = builtins.mapAttrs (_: host: { inherit (host) dockerHost fqdn user; }) lib.inventory.hosts; }; }'], {
+        cwd: workspaceRoot,
+    }).pipe(Effect.map(Struct.get('stdout')), Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Inventory))), Effect.cached, Effect.runSync);
+    static readonly accountId = Effect.map(Inventory.read, ({ cloudflare }) => cloudflare.accountId);
+    static readonly docker = Effect.map(Inventory.read, ({ docker: { engines, machines, preview } }) => ({
+        engines,
+        preview,
+        endpoint: Record.get(machines, hostname()).pipe(
+            Option.flatMapNullishOr(Struct.get('dockerHost')),
+            Option.flatMap((name) => Record.get(machines, name)),
+            Option.match({ onNone: () => `unix://${preview.socket}`, onSome: ({ fqdn, user }) => `ssh://${user}@${fqdn}` }),
+        ),
+    }));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

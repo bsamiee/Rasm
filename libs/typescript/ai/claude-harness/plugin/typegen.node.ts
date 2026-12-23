@@ -3,7 +3,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { spawn } from '@rasm/process/child/spawn';
 import { systemError } from '@rasm/process/posix/errno';
 import { ProcessTree } from '@rasm/process/tree';
-import { Config, Deferred, Effect, Fiber, FileSystem, HashSet, Option, Path, Record, Result, Schema, Stream } from 'effect';
+import { Config, Deferred, Effect, Fiber, FileSystem, HashSet, Option, Path, Record, Result, Schema, Stdio, Stream } from 'effect';
 import { type ChildProcessSpawner, CommandLine } from 'effect/process';
 import { HarnessError } from '#/errors';
 import { Mod } from '#/plugin/mod';
@@ -18,6 +18,7 @@ const Trusted = Schema.fromJsonString(Schema.Struct({ projects: Schema.Record(Sc
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeArguments = Schema.decodeUnknownEffect(Schema.Tuple([Schema.NonEmptyString, Schema.NonEmptyString]));
 const encodeTrusted = Schema.encodeEffect(Trusted);
 
 const TERMINAL: Record.ReadonlyRecord<string, (argv: readonly [program: string, ...args: readonly string[]]) => Result.Result<readonly [program: string, ...args: readonly string[]], CommandLine.CommandLineError>> = {
@@ -28,7 +29,7 @@ const TERMINAL: Record.ReadonlyRecord<string, (argv: readonly [program: string, 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const main = Effect.gen(function* () {
-    const [fs, path, artifacts, project] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.NonEmptyString('ARTIFACTS_DIR'), Config.NonEmptyString('NX_TASK_TARGET_PROJECT')]);
+    const [fs, path, project, [output, product]] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.NonEmptyString('NX_TASK_TARGET_PROJECT'), Stdio.Stdio.use(({ args }) => Effect.flatMap(args, decodeArguments))]);
     const terminal = yield* Effect.fromOption(Record.get(TERMINAL, process.platform), () => HarnessError.of({ _tag: 'Unconfigured' }, `platform ${process.platform}`));
     const folder = yield* fs.makeTempDirectoryScoped({ prefix: 'claude-code-typegen-' }).pipe(Effect.flatMap(fs.realPath));
     const mod = path.join(folder, 'mod');
@@ -55,7 +56,7 @@ const main = Effect.gen(function* () {
             Effect.forkScoped,
         );
     yield* Deferred.await(ready).pipe(Effect.raceFirst(Fiber.join(watcher)));
-    const argv = yield* Effect.fromResult(terminal(['claude', '--plugin-dir', mod, '--strict-mcp-config', '--setting-sources', '']));
+    const argv = yield* Effect.fromResult(terminal([path.join(product, 'bin', 'claude'), '--plugin-dir', mod, '--strict-mcp-config', '--setting-sources', '']));
     const session = yield* Effect.acquireRelease(
         spawn(argv, { cwd: folder, env: { CLAUDE_CONFIG_DIR: folder }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: false }),
         Effect.fnUntraced(function* (started: ChildProcessSpawner.ChildProcessHandle) {
@@ -70,10 +71,9 @@ const main = Effect.gen(function* () {
     );
     const written = yield* watcher.pipe(Fiber.join, Effect.raceFirst(Effect.as(session.exitStatus, Option.none())));
     yield* Effect.fromOption(written, () => HarnessError.of({ _tag: 'Failed', event: 'typegen' }, Record.keys(declarations).join(', ')));
-    const into = path.join(artifacts, 'claude-code', project);
+    const into = path.join(output, '.artifacts', 'claude-code', project);
     yield* fs.makeDirectory(into, { recursive: true });
     yield* Effect.forEach(Record.toEntries(declarations), ([laid, file]) => fs.copyFile(path.join(mod, laid), path.join(into, file)), { discard: true });
-    yield* Effect.logInfo(`declarations: ${into}`);
 }).pipe(Effect.scoped);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

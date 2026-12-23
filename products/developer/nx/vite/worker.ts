@@ -12,7 +12,7 @@ const loadId = MutableRef.make(0);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const decodeDeclared = Schema.decodeUnknownEffect(Schema.Struct({ inputs: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey), outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey), readySignal: Schema.optionalKey(Schema.Boolean) }));
+const decodeDeclared = Schema.decodeUnknownEffect(Schema.Struct({ inputs: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey), outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey), mode: Schema.optionalKey(Schema.NonEmptyString), readySignal: Schema.optionalKey(Schema.Boolean) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -56,9 +56,8 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir }: { readonly entry:
     );
     const entryUrl = pathToFileURL(entry);
     entryUrl.searchParams.set('load', String(MutableRef.updateAndGet(loadId, Number.increment)));
-    const resolveFor = (command: 'build' | 'serve', exported: UserConfig | UserConfigFn) => {
-        const mode = command === 'build' ? 'production' : undefined;
-        const configEnv = { mode: mode ?? 'development', command, isSsrBuild: false, isPreview: false } satisfies ConfigEnv;
+    const resolveFor = (command: 'build' | 'serve', exported: UserConfig | UserConfigFn, mode = command === 'build' ? 'production' : 'development') => {
+        const configEnv = { mode, command, isSsrBuild: false, isPreview: false } satisfies ConfigEnv;
         return withNodeEnv(
             command === 'build' ? 'production' : 'development',
             Effect.tryPromise({ try: () => Promise.resolve(Predicate.isFunction(exported) ? exported(configEnv) : exported), catch: fail(`vite.resolveConfig(${command}) failed`) }).pipe(
@@ -83,39 +82,46 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir }: { readonly entry:
             (input) => decodeDeclared(input),
         );
     const declared = yield* declare(config);
-    const built = config.builder === undefined ? Array.fromNullishOr(config.environments[Predicate.isTruthy(config.build.ssr) ? 'ssr' : 'client']) : Record.values(config.environments);
+    const builtBy = (resolved: typeof config) => (resolved.builder === undefined ? Array.fromNullishOr(resolved.environments[Predicate.isTruthy(resolved.build.ssr) ? 'ssr' : 'client']) : Record.values(resolved.environments));
+    const envOf = (resolved: typeof config) => {
+        const { envDir, mode, env } = resolved;
+        const prefixes = vite.resolveEnvPrefix(Struct.pick(resolved, ['envPrefix']));
+        return { files: envDir === false ? [] : ['.env', '.env.local', `.env.${mode}`, `.env.${mode}.local`].map((name) => join(envDir, name)), prefixes, keys: Record.keys(env).filter((key) => prefixes.some((prefix) => key.startsWith(prefix))) };
+    };
+    const buildOf = (resolved: typeof config, stated: typeof declared) => ({
+        inputs: stated.flatMap(({ inputs = [] }) => inputs),
+        written: Array.dedupe([
+            ...builtBy(resolved)
+                .filter(({ build }) => build.write)
+                .map(({ build }) => resolve(resolved.root, build.outDir)),
+            ...stated.flatMap(({ outputs = [] }) => outputs.map((at) => resolve(resolved.root, at))),
+        ]),
+        ...envOf(resolved),
+    });
     const library = config.build.lib !== false;
     const page = join(config.root, 'index.html');
     const paged = existsSync(page);
-    const buildable = library || paged || config.builder !== undefined || built.some(({ input, build }) => input !== undefined || Predicate.isString(build.ssr) || build.rolldownOptions.input !== undefined);
+    const buildable = library || paged || config.builder !== undefined || builtBy(config).some(({ input, build }) => input !== undefined || Predicate.isString(build.ssr) || build.rolldownOptions.input !== undefined);
     const signals = declared.some(({ readySignal }) => readySignal === true);
     const buildServed = MutableRef.get(serves) || (!library && (paged || signals));
     const serveHeld =
         buildable && !buildServed && (Predicate.isFunction(exported) || (yield* flattenPlugins(raw.plugins)).some(({ apply }) => apply === 'serve' || Predicate.isFunction(apply)))
             ? yield* Effect.sync(() => MutableRef.set(serves, false)).pipe(Effect.andThen(resolveFor('serve', Predicate.isFunction(exported) ? exported : raw)), Effect.map(Struct.get('config')), Effect.option, Effect.map(Option.getOrUndefined))
             : undefined;
-    const configs = [config, ...Array.fromNullishOr(serveHeld)];
-    const envs = configs.map((resolved) => {
-        const prefixes = vite.resolveEnvPrefix(Struct.pick(resolved, ['envPrefix']));
-        return {
-            files: resolved.envDir === false ? [] : ['.env', '.env.local', `.env.${resolved.mode}`, `.env.${resolved.mode}.local`].map((name) => join(resolved.envDir === false ? '' : resolved.envDir, name)),
-            prefixes,
-            keys: Record.keys(resolved.env).filter((key) => prefixes.some((prefix) => key.startsWith(prefix))),
-        };
-    });
     const active = serveHeld ?? config;
     const serveDeclared = serveHeld === undefined ? [] : yield* declare(serveHeld);
+    const served = buildServed || MutableRef.get(serves);
+    const variants = yield* Effect.forEach(Array.dedupe(declared.flatMap(({ mode }) => Array.fromNullishOr(mode))), (mode) => resolveFor('build', exported, mode).pipe(Effect.flatMap(({ config: resolved }) => Effect.map(declare(resolved), (stated) => ({ mode, ...buildOf(resolved, stated) })))));
     return {
         page,
         cache: config.cacheDir,
         library,
         buildable,
         signals: signals || serveDeclared.some(({ readySignal }) => readySignal === true),
-        served: buildServed || MutableRef.get(serves),
+        served,
         servers: Record.map({ serve: active.server, preview: active.preview }, ({ port, host }) => ({ port, ...(Predicate.isString(host) && { host }) })),
-        inputs: declared.flatMap(({ inputs = [] }) => inputs),
-        written: Array.dedupe([...built.filter(({ build }) => build.write).map(({ build }) => resolve(config.root, build.outDir)), ...declared.flatMap(({ outputs = [] }) => outputs.map((at) => resolve(config.root, at)))]),
-        env: { ...(config.envDir !== false && { directory: config.envDir }), files: Array.dedupe(envs.flatMap(Struct.get('files'))), prefixes: Array.dedupe(envs.flatMap(Struct.get('prefixes'))), keys: Array.dedupe(envs.flatMap(Struct.get('keys'))) },
+        builds: [buildOf(config, declared), ...variants],
+        serving: Array.fromNullishOr(serveHeld).map(envOf),
     };
 }, Effect.scoped);
 

@@ -1,5 +1,5 @@
 import { homedir, userInfo } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import process, { platform } from 'node:process';
 import { type ExecutorContext, hashArray, type ProjectGraphProjectNode } from '@nx/devkit';
 import { Array, Cause, Console, Effect, FileSystem, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
@@ -12,7 +12,6 @@ const CHANNELS = { containers: /^(?:docker|testcontainers)_/iv, display: /^(?:db
 const HOST_CHANNELS: Record.ReadonlyRecord<string, readonly (typeof Channel.Type)[]> = { appkit: ['display'], blender: ['gpu'], metal: ['gpu', 'display'], rhino: ['profile', 'display'], vision: ['gpu'], wpf: ['display'] };
 const PRIVATE =
     /^(?:appdata$|bash_env$|browser$|cffixed_user_home$|chrome_(?:config_home|user_data_dir)|dbus_|dotnet_cli_home$|env$|firefox_profile|git_(?:askpass|ssh)|gnupghome$|gpg|home$|homedrive$|homepath$|host_(?:application_support|user_home)$|launchd_|localappdata$|moz_profile|npm_config_userconfig$|onepassword_|op_|pythonuserbase$|securitysessionid$|ssh_|temp$|tmp$|tmpdir$|userprofile$|vscode_|xdg_|zdotdir$|__cf_user_text_encoding)/iv;
-// Keep the shared seed in the nonnegative signed 32-bit range supported by every runner
 const SEED_BITS = 31;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -20,7 +19,7 @@ const SEED_BITS = 31;
 const Channel = Schema.Literals(['containers', 'display', 'gpu', 'profile']);
 const Sampling = Schema.Struct({ environment: Schema.optionalKey(Schema.NonEmptyString), flags: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) });
 const Toolchain = Schema.Struct({ variable: Schema.NonEmptyString, links: Schema.NonEmptyArray(Schema.NonEmptyString), copies: Schema.NonEmptyArray(Schema.NonEmptyString) });
-const Policy = Schema.Struct({ suite: Schema.optionalKey(Schema.NonEmptyString), sampling: Schema.optionalKey(Sampling), toolchain: Schema.optionalKey(Toolchain), fresh: Schema.optionalKey(Schema.Literal(true)) });
+const Policy = Schema.Struct({ sampling: Schema.optionalKey(Sampling), toolchain: Schema.optionalKey(Toolchain), fresh: Schema.optionalKey(Schema.Literal(true)) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -57,7 +56,19 @@ const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.
     const excluded = Record.collect(CHANNELS, (channel, pattern) => (channels.includes(channel) ? [] : [pattern])).flat();
     const allowed = (name: string) => !PRIVATE.test(name) && !excluded.some((pattern) => pattern.test(name));
     const owner = platform === 'darwin' && channels.includes('profile') ? userInfo().homedir : undefined;
-    const environment = { HOME: home, USERPROFILE: home, CFFIXED_USER_HOME: home, APPDATA: home, LOCALAPPDATA: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp, BROWSER: 'true', ...(owner !== undefined && { HOST_USER_HOME: owner, HOST_APPLICATION_SUPPORT: join(owner, 'Library', 'Application Support') }) };
+    const environment = {
+        HOME: home,
+        USERPROFILE: home,
+        CFFIXED_USER_HOME: home,
+        APPDATA: home,
+        LOCALAPPDATA: home,
+        TMPDIR: tmp,
+        TMP: tmp,
+        TEMP: tmp,
+        BROWSER: 'true',
+        ...(channels.includes('containers') && { DOCKER_CONFIG: resolve(process.env['DOCKER_CONFIG'] ?? join(homedir(), '.docker')) }),
+        ...(owner !== undefined && { HOST_USER_HOME: owner, HOST_APPLICATION_SUPPORT: join(owner, 'Library', 'Application Support') }),
+    };
     const ambient = Record.filter(process.env, (_, name) => allowed(name));
     const own = (command: ChildProcess.Command): ChildProcess.Command =>
         ChildProcess.isPipedCommand(command)
@@ -84,9 +95,7 @@ const Launch = {
                   const host: unknown = project.data.metadata?.['host'];
                   const variant = context.taskGraph?.tasks[id]?.target.configuration ?? context.configurationName;
                   const configuration: unknown = variant === undefined ? undefined : declared?.configurations?.[variant];
-                  const suite: unknown = policy.suite === undefined ? undefined : project.data.targets?.[policy.suite]?.options;
-                  const sources: readonly unknown[] = [suite, declared?.options, configuration];
-                  const extra = yield* Effect.forEach(sources, (source) => (Predicate.hasProperty(source, 'channels') ? decodeChannels(source.channels) : Effect.succeed([])));
+                  const extra = yield* Effect.forEach([project.data.metadata, declared?.options, configuration], (source: unknown) => (Predicate.hasProperty(source, 'channels') ? decodeChannels(source.channels) : Effect.succeed([])));
                   const channels = Array.dedupe([...extra.flat(), ...(Predicate.isString(host) ? Option.getOrElse(Record.get(HOST_CHANNELS, host), () => []) : [])]);
                   return yield* UndefinedOr.match(policy.sampling, {
                       onUndefined: () => Effect.map(spawner(channels, {}, policy.toolchain), (made) => ({ spawner: made, seed: undefined, flags: [], channels })),

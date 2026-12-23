@@ -47,25 +47,35 @@
     "nx": {
         "targets": {
             "codegen": {
-                "command": "node codegen.ts",
+                "executor": "@rasm/nx:codegen",
                 "options": {
-                    "cwd": "{projectRoot}"
+                    "package": "carapace-exports",
+                    "commands": [
+                        [
+                            "node",
+                            "codegen.ts"
+                        ]
+                    ]
                 },
                 "cache": true,
                 "inputs": [
                     "{projectRoot}/codegen.ts",
                     "{projectRoot}/errors.ts",
-                    "{projectRoot}/programs/carapace.ts",
+                    "{projectRoot}/programs/carapace.{nix,ts}",
                     "{projectRoot}/programs/usage.ts",
+                    "{workspaceRoot}/flake.{nix,lock}",
+                    {
+                        "input": "codegen",
+                        "projects": [
+                            "@rasm/nx"
+                        ]
+                    },
                     {
                         "input": "production",
                         "projects": [
                             "@rasm/errors",
                             "@rasm/process"
                         ]
-                    },
-                    {
-                        "runtime": "carapace --version"
                     },
                     "platform",
                     {
@@ -79,7 +89,7 @@
                     "{projectRoot}/programs/catalog"
                 ],
                 "metadata": {
-                    "description": "Writes the usage of each program the installed carapace completes outside its bridges to JSON chunks in programs/catalog, with a manifest mapping each program to its chunk"
+                    "description": "Encodes the program exports of the carapace-exports flake package as JSON chunks in programs/catalog, with a manifest mapping each program to its chunk"
                 }
             }
         }

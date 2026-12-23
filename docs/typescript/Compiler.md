@@ -21,7 +21,7 @@ Coupling and configuration constraints:
 - `@rasm/nx-typescript` `supported` reads those releases from `components` of `lib/upstream.json` in `@effect/tsgo-<platform>`, keyed by registry name
 - Root `prepare` runs `effect-tsgo patch --typescript --oxlint --tsrs`
 - `npm:@effect/tsgo/replacements` holds a digest of the installed files that patch replaces, and tasks naming a patched tool hash it
-- `tsconfig.base.json` sets `"diagnostics": false` on `@effect/language-service` so `tsc` serves LSP inlays while Oxlint owns Effect lints
+- `.config/tsconfig.effect.json` sets `"diagnostics": false` on `@effect/language-service` so `tsc` serves LSP inlays while Oxlint owns Effect lints
 - Native `tsc` rejects removed options: `baseUrl`, `outFile`, `importsNotUsedAsValues`, `preserveValueImports`, `suppressImplicitAnyIndexErrors`
 
 ## [02]-[PARALLEL_FLAGS]
@@ -41,7 +41,7 @@ Flag behavior in workspace builds:
 - `--checkers 1` or `--singleThreaded` isolates nondeterministic cache contention during profiling
 - Nx targets run `tsc -p` per program in reference order, as `--build` also builds referenced projects inside the task
 - `--build` skips a program whose sources predate its build information, though a dependency changed
-- Build targets with a separate `outDir` remove earlier outputs and build information first, so deleted sources leave no emit
+- Build targets keep build information outside `outDir` while the files it describes are intact, and remove files only an earlier build emitted
 - `--pprofDir` writes profiles inspectable with `go tool pprof` without recompiling `tsc`
 - `rewriteRelativeImportExtensions` stays unset, as it rejects `#/` specifiers (TS2877), so `--disableDynamicImportExtensionRewriting` acts on nothing
 

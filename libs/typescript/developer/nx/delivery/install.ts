@@ -97,6 +97,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         Effect.fnUntraced(function* ({ from, to, directory, destination }) {
             const retain = yield* Ref.make(false);
             const temporary = yield* Effect.acquireRelease(fs.makeTempDirectory({ directory, prefix: `.${basename(to)}-` }), (folder) => Effect.when(fs.remove(folder, { recursive: true, force: true }).pipe(Effect.orDie), retain.pipe(Ref.get, Effect.map(Boolean.not))));
+            yield* fs.writeFileString(join(temporary, '.gitignore'), '*\n');
             const artifact = join(temporary, basename(to));
             const previous = join(temporary, `${basename(to)}.previous`);
             const preserve = (undo: Effect.Effect<void, PlatformError.PlatformError>, kept: string) => undo.pipe(Effect.catchCause((cause) => Ref.set(retain, true).pipe(Effect.andThen(Effect.die(new Error(`Could not restore ${to}. Previous installation remains at ${kept}`, { cause }))))));
@@ -154,18 +155,10 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
 
 const install = Object.assign(replace, {
     files: (root: string) => FileSystem.FileSystem.use((fs) => fs.glob(FILES, { root })).pipe(Effect.map((found) => found.toSorted())),
-    stage: Effect.fnUntraced(function* <E = never, R = never>(entries: Iterable<readonly [entry: string, source: string | ((at: string) => Effect.Effect<unknown, E, R>)]>) {
+    stage: Effect.fnUntraced(function* (entries: Iterable<readonly [entry: string, source: string]>) {
         const [fs, { dirname, join }] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const folder = yield* fs.makeTempDirectoryScoped();
-        yield* Effect.forEach(
-            entries,
-            Effect.fnUntraced(function* ([name, source]) {
-                const at = join(folder, name);
-                yield* fs.makeDirectory(dirname(at), { recursive: true });
-                yield* Predicate.isString(source) ? fs.copyFile(source, at) : source(at);
-            }),
-            { concurrency: 'unbounded', discard: true },
-        );
+        yield* Effect.forEach(entries, ([at, source]) => Effect.andThen(fs.makeDirectory(dirname(join(folder, at)), { recursive: true }), fs.copyFile(source, join(folder, at))), { concurrency: 'unbounded', discard: true });
         return folder;
     }),
 });
