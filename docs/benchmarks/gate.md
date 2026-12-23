@@ -18,6 +18,7 @@ Nx plugins infer `bench` without caching or parallelism, and CI runs none of the
 - Paths below the workspace in inherited variables (`CACHE_DIR`, `ARTIFACTS_DIR`) point into the worktree on the base side
 - `@rasm/nx/restore` runs the base's locked install and its Nx prerequisites outside the private `HOME` of timed rounds
 - Prerequisites sharing a target and configuration run in one `nx run-many`
+- `benchmarkAssets` of a plugin pins the SHA-256 of each file outside Git a suite reads, and other bytes at that path refuse the comparison
 - Executors launch the built output of each tree, and runners generating their own harness compile it inside each tree
 - Pairs alternate which build runs first, starting with the base, and the first pair's metrics with `alpha` decide the pair count
 - Executors with a round floor option raise the pair count to that floor, and a case erroring in the first pair ends the run there

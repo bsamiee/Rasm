@@ -1,3 +1,4 @@
+import { hash } from 'node:crypto';
 import { availableParallelism, cpus } from 'node:os';
 import { basename, delimiter, dirname, join, relative, sep } from 'node:path';
 import process, { arch, platform } from 'node:process';
@@ -16,6 +17,7 @@ const Report = Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite), com
 const encodeReport = Schema.encodeSync(Report);
 
 const BenchGate = {
+    assets: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).annotate({ description: 'SHA-256 of each file outside Git the benchmarks read, by its path relative to the workspace root' }).pipe(Schema.optionalKey),
     options: <const K extends keyof typeof Policy.thresholds>(defaults: Readonly<Record<K, number>>) => ({
         ...pipe(
             Policy.thresholds,
@@ -27,16 +29,29 @@ const BenchGate = {
     base: Effect.fnUntraced(function* <E = never, R = never>({
         root,
         ref,
+        assets = {},
         prepare,
     }: {
         readonly root: string;
         readonly ref: string;
+        readonly assets?: Record.ReadonlyRecord<string, string> | undefined;
         readonly prepare?: ((tree: string, environment: Record.ReadonlyRecord<string, string>) => Effect.Effect<unknown, E, R>) | undefined;
     }) {
         const fs = yield* FileSystem.FileSystem;
         const sha = (yield* run(['git', 'merge-base', '--', 'HEAD', ref], { cwd: root })).stdout.trim();
         const tree = join(yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: 'bench-base-' })), basename(root));
         yield* Effect.acquireRelease(run(['git', 'worktree', 'add', '--quiet', '--detach', tree, sha], { cwd: root }), () => Effect.orDie(run(['git', 'worktree', 'remove', '--force', tree], { cwd: root })));
+        yield* Effect.forEach(
+            Record.toEntries(assets),
+            Effect.fnUntraced(function* ([path, expected]) {
+                const bytes = yield* fs.readFile(join(root, path)).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(BenchmarkError.of({ _tag: 'Missing', expected: path }, root, cause))));
+                const actual = hash('sha256', bytes);
+                yield* actual === expected ? Effect.void : BenchmarkError.of({ _tag: 'Mismatch', field: path, expected, actual }, root);
+                yield* fs.makeDirectory(dirname(join(tree, path)), { recursive: true });
+                yield* fs.writeFile(join(tree, path), bytes);
+            }),
+            { discard: true },
+        );
         const environment = Record.filterMap(process.env, (value = '') => (!value.includes(delimiter) && `${value}${sep}`.startsWith(`${root}${sep}`) ? Result.succeed(join(tree, relative(root, value))) : Result.failVoid));
         yield* prepare?.(tree, environment) ?? Effect.void;
         return { sha, tree, environment };
