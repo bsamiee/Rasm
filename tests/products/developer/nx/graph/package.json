@@ -21,6 +21,10 @@
                 "inputs": [
                     "...",
                     {
+                        "fileset": "{workspaceRoot}/nx.json",
+                        "includeIgnored": true
+                    },
+                    {
                         "input": "production",
                         "projects": [
                             "@rasm/nx-*"

@@ -44,8 +44,7 @@ const Supported = {
                     onEmpty: Array.empty<{ readonly dependency: string; readonly file: string }>,
                     onNonEmpty: ([own, ...platforms]) => {
                         const { name = '', version = '', types } = readJsonFile<Tool>(own);
-                        const native = platforms.flatMap(filesBeside).filter((at) => provided.has(basename(at)));
-                        return (versions[name]?.includes(version) === true ? [...Array.fromNullishOr(types).map((at) => join(dirname(own), at)), ...native] : []).map((file) => ({ dependency, file }));
+                        return (versions[name]?.includes(version) === true ? [...Array.fromNullishOr(types).map((at) => join(dirname(own), at)), ...platforms.flatMap(filesBeside).filter((at) => provided.has(basename(at)))] : []).map((file) => ({ dependency, file }));
                     },
                 }),
             );

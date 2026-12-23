@@ -8,10 +8,8 @@ import { recordTasks } from '#/record-tasks';
 
 const UPGRADE_INPUTS = ['flake.nix', '.github/workflows/actions.lock', '.github/workflows/*.{yml,yaml}', '**/action.{yml,yaml}'];
 const FOLLOW_LOCK = String.raw`set -euo pipefail
-runners=.github/workflows/runners.json
-(( $# == 0 )) || jq -r '.nodes as $nodes | $nodes[.root].inputs[] | strings | $nodes[.].locked | select(.type == "github") | "(\(.owner)/\(.repo | gsub("[.]"; "[.]"))(?:/[^@\\s]+)?)@[0-9a-f]{40}\t$1@\(.rev)"' flake.lock |
-    while IFS=$'\t' read -r pattern replacement; do sd -- "$pattern" "$replacement" "$@"; done
-[[ ! -f $runners ]] || nix eval --json --inputs-from . platform#lib.ciPlan.runners | oxfmt --stdin-filepath "$runners" >"$runners"`;
+jq -r '.nodes as $nodes | $nodes[.root].inputs[] | strings | $nodes[.].locked | select(.type == "github") | "(\(.owner)/\(.repo | gsub("[.]"; "[.]"))(?:/[^@\\s]+)?)@[0-9a-f]{40}\t$1@\(.rev)"' flake.lock |
+    while IFS=$'\t' read -r pattern replacement; do sd -- "$pattern" "$replacement" "$@"; done`;
 const RELOCK = { apply: ['gh-actions-lock', '--no-narrow', '--no-interactive'], preview: ['gh-actions-lock', '--no-fix', '--no-narrow', '--no-interactive'] } as const;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -32,7 +30,7 @@ const plugin = Plugin({
                           ...Array.map(flakes, () => ({ apply: ['nix', 'flake', 'update'], preview: ['nix', 'flake', 'update', '--output-lock-file', '/dev/null'] }) as const),
                           ...Array.map(locks, (lock) => ({ apply: ['rm', lock] }) as const),
                           ...(actions.length > 0 ? [{ apply: ['arbitre', 'update', '--apply'], preview: ['arbitre', 'update', '--diff'] } as const] : []),
-                          ...Array.map(flakes, () => ({ apply: ['bash', '-c', FOLLOW_LOCK, 'follow-lock', ...actions] }) as const),
+                          ...Array.map(actions.length > 0 ? flakes : [], () => ({ apply: ['bash', '-c', FOLLOW_LOCK, 'follow-lock', ...actions] }) as const),
                           ...Array.map(locks, () => RELOCK),
                       ];
                       return {
