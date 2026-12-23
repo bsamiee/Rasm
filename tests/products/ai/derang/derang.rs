@@ -7,7 +7,7 @@ use core::str::Utf8Error;
 use core::time::Duration;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::{env, io, panic};
+use std::{io, panic};
 
 use backon::{BlockingRetryable as _, ConstantBuilder};
 use futures::FutureExt as _;
@@ -270,7 +270,7 @@ async fn statement_breakpoint(
     )
         -> Result<(), TestError>,
 ) -> Result<(), Scope> {
-    scoped(&env::temp_dir(), async |held: &Path| -> Result<(), TestError> {
+    scoped(Path::new("/tmp"), async |held: &Path| -> Result<(), TestError> {
         let folder = fs_err::tokio::canonicalize(held).await?;
         let name = language.to_string();
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures").join(&name).join(filename);
