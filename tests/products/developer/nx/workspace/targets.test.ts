@@ -49,14 +49,14 @@ describe('upgrade target', () => {
     });
 
     test('writes no workflow in a dry run', async ({ workspace, inferred }) => {
-        workspace.commands({ jactionlint: `printf '%s' '${checkout(5)}' > .github/workflows/ci.yml` });
+        workspace.commands({ jactionlint: `[ "$2" = --diff ] || printf '%s' '${checkout(5)}' > .github/workflows/ci.yml` });
         await inferred.upgrade({ ...manifest, '.github/workflows/ci.yml': checkout(4) }, true);
 
         expect(inferred.read('.github/workflows/ci.yml')).toBe(checkout(4));
     });
 
-    test('writes the Actions lock afresh from the moved workflows', async ({ workspace, inferred }) => {
-        workspace.commands({ jactionlint: `[ ! -e .github/workflows/actions.lock ] && printf '%s' '${checkout(5)}' > .github/workflows/ci.yml`, 'gh-actions-lock': 'cat .github/workflows/ci.yml > .github/workflows/actions.lock' });
+    test('locks the actions of the moved workflows', async ({ workspace, inferred }) => {
+        workspace.commands({ jactionlint: `printf '%s' '${checkout(5)}' > .github/workflows/ci.yml`, 'gh-actions-lock': 'cat .github/workflows/ci.yml > .github/workflows/actions.lock' });
         await inferred.upgrade({ ...manifest, '.github/workflows/ci.yml': checkout(4), '.github/workflows/actions.lock': 'stale\n' });
 
         expect([inferred.read('.github/workflows/ci.yml'), inferred.read('.github/workflows/actions.lock')]).toStrictEqual([checkout(5), checkout(5)]);
@@ -65,8 +65,8 @@ describe('upgrade target', () => {
     test('pins the actions of each GitHub flake input to its locked revision and leaves other actions alone', async ({ workspace, inferred }) => {
         const lock = { version: 7, root: 'root', nodes: { root: { inputs: { forge: 'forge', local: 'local' } }, forge: { locked: { type: 'github', owner: 'acme', repo: 'forge.nix', rev: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' } }, local: { locked: { type: 'path', path: '/opt/local' } } } };
         const uses = (revision: string) => `uses: acme/forge.nix/setup@${revision}\nuses: acme/forge@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nuses: other/tool@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n`;
-        workspace.commands({ jactionlint: 'true' });
-        await inferred.upgrade({ ...manifest, 'flake.lock': Formatter.formatJson(lock), '.github/workflows/ci.yml': uses('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa') });
+        workspace.commands({ nix: 'true', jactionlint: 'true' });
+        await inferred.upgrade({ ...manifest, 'flake.nix': '{ outputs = _: { }; }\n', 'flake.lock': Formatter.formatJson(lock), '.github/workflows/ci.yml': uses('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa') });
 
         expect(inferred.read('.github/workflows/ci.yml')).toBe(uses('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'));
     });
@@ -76,7 +76,7 @@ describe('upgrade target', () => {
         { dryRun: true, pinned: '1.0.0' },
     ])('pins the hk packages of the hooks to the hk release of the flake ($pinned) where dryRun is $dryRun', async ({ dryRun, pinned }, { workspace, inferred }) => {
         const hooks = (version: string) => `amends "https://github.com/jdx/hk/releases/download/v${version}/hk@${version}#/Config.pkl"\nimport "https://github.com/jdx/hk/releases/download/v${version}/hk@${version}#/Builtins.pkl"\n`;
-        workspace.commands({ nix: 'case "$1" in flake) printf "{}" > "$4" ;; eval) printf 1.2.0 ;; esac' });
+        workspace.commands({ nix: '[ "$1" != eval ] || printf 1.2.0' });
         await inferred.upgrade({ ...manifest, 'flake.nix': '{ outputs = _: { }; }\n', '.config/hk.pkl': hooks('1.0.0') }, dryRun);
 
         expect(inferred.read('.config/hk.pkl')).toBe(hooks(pinned));

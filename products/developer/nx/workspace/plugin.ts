@@ -6,42 +6,19 @@ import { recordTasks } from '#/record-tasks';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const UPGRADE_INPUTS = ['flake.nix', '.config/hk.pkl', '.github/workflows/*.{yml,yaml}', '**/action.{yml,yaml}'];
-const UPDATE_PINS = String.raw`set -euo pipefail
-mode=$1
-hooks=$4
-actions=("${'$'}{@:5:$2}")
-files=("${'$'}{@:5:$(( $2 + $3 ))}")
-shift "$(( 4 + $2 + $3 ))"
-root=$PWD
-lock=.github/workflows/actions.lock
+const UPGRADE_INPUTS = ['flake.nix', '.config/hk.pkl', '.github/workflows/actions.lock', '.github/workflows/*.{yml,yaml}', '**/action.{yml,yaml}'];
+const FOLLOW_LOCK = String.raw`set -euo pipefail
+hooks=$1
+shift
 runners=.github/workflows/runners.json
-stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT
-for path in flake.lock "$lock" "$runners"; do [[ ! -f $path ]] || files+=("$path"); done
-tar -cf - "${'$'}{files[@]}" | tar -xf - -C "$stage"
-cd "$stage"
-git init --quiet
-git add --all
-rm -f "$lock"
-[[ ! -f flake.nix ]] || (
-    cd "$root"
-    nix flake update "$@" --output-lock-file "$stage/flake.lock"
-)
-[[ ${'$'}{#actions[@]} == 0 || $# -gt 0 ]] || jactionlint update --apply
-[[ ! -f flake.lock || ${'$'}{#actions[@]} == 0 ]] || jq -r '.nodes as $nodes | $nodes[.root].inputs[] | strings | $nodes[.].locked | select(.type == "github") | "(\(.owner)/\(.repo | gsub("[.]"; "[.]"))(?:/[^@\\s]+)?)@[0-9a-f]{40}\t$1@\(.rev)"' flake.lock |
-    while IFS=$'\t' read -r pattern replacement; do sd -- "$pattern" "$replacement" "${'$'}{actions[@]}"; done
-[[ ! -f $runners ]] || nix eval --json --inputs-from "path:$stage" platform#lib.ciPlan.runners | (cd "$root" && oxfmt --stdin-filepath "$runners") >"$runners"
-[[ ! -f $root/$lock ]] || gh-actions-lock --no-narrow --no-interactive
-[[ ! -f flake.lock || ! -f $hooks ]] || {
-    version=$(cd "$root" && nix eval --reference-lock-file "$stage/flake.lock" --raw .#hk.version)
+(( $# == 0 )) || jq -r '.nodes as $nodes | $nodes[.root].inputs[] | strings | $nodes[.].locked | select(.type == "github") | "(\(.owner)/\(.repo | gsub("[.]"; "[.]"))(?:/[^@\\s]+)?)@[0-9a-f]{40}\t$1@\(.rev)"' flake.lock |
+    while IFS=$'\t' read -r pattern replacement; do sd -- "$pattern" "$replacement" "$@"; done
+[[ ! -f $runners ]] || nix eval --json --inputs-from . platform#lib.ciPlan.runners | oxfmt --stdin-filepath "$runners" >"$runners"
+[[ ! -f $hooks ]] || {
+    version=$(nix eval --raw .#hk.version)
     sd -- 'download/v[^/]+/hk@[^#]+' "download/v$version/hk@$version" "$hooks"
-}
-git add -N --all
-case $mode in
-    apply) git diff --name-only -z | rsync -a --ignore-times --from0 --files-from=- ./ "$root/" ;;
-    preview) git --no-pager diff ;;
-esac`;
+}`;
+const RELOCK = { apply: ['gh-actions-lock', '--relock', '--no-narrow', '--no-interactive'], preview: ['gh-actions-lock', '--no-fix', '--no-narrow', '--no-interactive'] } as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -54,11 +31,15 @@ const plugin = Plugin({
         (file: string) =>
             file === (configFiles.includes('project.json') ? 'project.json' : 'package.json')
                 ? Effect.gen(function* () {
-                      const [flakeFiles = [], hooks = [], ...actionGlobs] = yield* glob(UPGRADE_INPUTS);
+                      const [flakes = [], [hooks = ''] = [], locks = [], ...actionGlobs] = yield* glob(UPGRADE_INPUTS);
                       const actions = actionGlobs.flat();
-                      const stagedConfigs = [...flakeFiles, ...hooks];
-                      const flake = flakeFiles.length > 0;
-                      const command = (mode: 'apply' | 'preview') => Array.make('bash', '-c', UPDATE_PINS, 'pins', mode, String(actions.length), String(stagedConfigs.length), hooks[0] ?? '', ...actions, ...stagedConfigs);
+                      const flake = flakes.length > 0;
+                      const moves = [
+                          ...Array.map(flakes, () => ({ apply: ['nix', 'flake', 'update'], preview: ['nix', 'flake', 'update', '--no-write-lock-file'], forwardAllArgs: true }) as const),
+                          ...(actions.length > 0 ? [{ apply: ['jactionlint', 'update', '--apply'], preview: ['jactionlint', 'update', '--diff'] } as const] : []),
+                          ...Array.map(flakes, () => ({ apply: ['bash', '-c', FOLLOW_LOCK, 'follow-lock', hooks, ...actions] }) as const),
+                          ...Array.map(locks, () => RELOCK),
+                      ];
                       return {
                           ...unregistered('.'),
                           listings: UPGRADE_INPUTS,
@@ -70,18 +51,18 @@ const plugin = Plugin({
                                       parallelism: false,
                                       metadata: { description: 'Clears workspace outputs and artifacts. The cache configuration also clears unowned entries in CACHE_DIR and resets Nx.', help: { command: 'nx reset --help', example: { options: { dryRun: true } } } },
                                   },
-                                  targets:
-                                      flake || actions.length > 0
-                                          ? [
-                                                upgrade({
-                                                    technology: flake ? 'nix' : 'github-actions',
-                                                    options: { commands: [{ apply: command('apply'), preview: command('preview'), forwardAllArgs: true }] },
-                                                    inputs: [],
-                                                    description: 'Updates flake inputs, action references and the Actions lock, then pins hk to the selected release',
-                                                    help: flake ? 'nix flake update --help' : 'jactionlint update --help',
-                                                }),
-                                            ]
-                                          : [],
+                                  targets: Array.match(moves, {
+                                      onEmpty: Array.empty,
+                                      onNonEmpty: (commands) => [
+                                          upgrade({
+                                              technology: flake ? 'nix' : 'github-actions',
+                                              options: { commands },
+                                              inputs: [],
+                                              description: 'Updates flake inputs, or the inputs its arguments name, and action references, then moves what the flake lock decides: actions of its GitHub inputs, the runner plan and the hk release, and last the Actions lock',
+                                              help: flake ? 'nix flake update --help' : 'jactionlint update --help',
+                                          }),
+                                      ],
+                                  }),
                               },
                           },
                       };
