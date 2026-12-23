@@ -51,6 +51,10 @@ utils:
                         not: { has: { nthChild: { position: 2, ofRule: *code } } }
             - precedes: { stopBy: { not: { kind: comment } }, matches: tail-return }
     recovered-keyword:
+        not:
+            all:
+                - follows: &quote { stopBy: { not: { kind: identifier } }, regex: '^"$' }
+                - precedes: *quote
         any:
             - { kind: 'identifier, type_identifier, field_identifier, statement_identifier', regex: '^(?:if|switch|for|while|do)$' }
             - { any: [{ pattern: if }, { pattern: switch }, { pattern: for }, { pattern: while }, { pattern: do }], inside: { kind: ERROR } }
