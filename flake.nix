@@ -293,8 +293,6 @@
                 };
               };
 
-              rust-src.rust.components = [ "rust-src" ];
-
               unreal.requires = [ "native-build" ];
 
               # --- [DOTNET]
@@ -376,7 +374,6 @@
               apple = {
                 requires = [
                   "ts"
-                  "wasm"
                   "cpp-llvm"
                   "swift"
                 ];
@@ -446,21 +443,8 @@
 
               # --- [WEB]
 
-              wasm = {
-                requires = [
-                  "base"
-                  "rust-src"
-                ];
-                packages = [
-                  pkgs.coreutils
-                  pkgs.sd
-                  pkgs.local.icu4x-datagen
-                  wasmTools.emscripten
-                ];
-              };
-
               browser = {
-                requires = [ "wasm" ];
+                requires = [ "base" ];
                 variables = {
                   PLAYWRIGHT_BROWSERS_PATH =
                     if isDarwin then
@@ -610,6 +594,7 @@
             }
             // lib.optionalAttrs linuxX64 {
               harfbuzz = product ./libs/typescript/typography/harfbuzz/harfbuzz.nix { };
+              icu4x = product ./libs/typescript/typography/icu/icu4x.nix { inherit (pkgs.local) icu4x-datagen; };
               page-validation = product ./libs/typescript/documents/pdf/page-validation.nix { };
             };
 
