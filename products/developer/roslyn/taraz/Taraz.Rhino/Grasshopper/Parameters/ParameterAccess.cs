@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -127,11 +126,10 @@ file sealed class ParameterLayouts(CompilationStart host, GrasshopperSymbols sdk
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class MismatchedAccessRule() : CompilationStartAnalyzer(Descriptors.MismatchedAccess, Descriptors.MismatchedItem) {
+public sealed class MismatchedAccessRule() : CompilationStartAnalyzer(Descriptors.MismatchedAccess) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         GrasshopperSymbols sdk = host.Table(static start => new GrasshopperSymbols(start));
         ParameterLayouts layouts = new(host, sdk);
-        ImmutableArray<IMethodSymbol> items = GetMethods(sdk.DataAccess, "GetItem");
         ImmutableArray<IMethodSymbol> plane = GetMethods(sdk.DataAccess, "GetPointsInPlane");
         ImmutableArray<ISymbol> levels = host.Members("F:Grasshopper2.Parameters.Access.Item", "F:Grasshopper2.Parameters.Access.Twig");
         return sdk.DataAccess is null ? [] : [Rule(input: true), Rule(input: false)];
@@ -165,15 +163,9 @@ public sealed class MismatchedAccessRule() : CompilationStartAnalyzer(Descriptor
                         && !flow.Guarded(call, (condition, outcome) => Excludes(condition, outcome, access, call, index, tests, flow))) is { } required
                         && (slot.Accesses.Length is 1 ? rows.First(row => IsSame(row.Access, required)).Methods.FirstOrDefault() : tests.FirstOrDefault()) is { } preferred
                         => [Diagnostic.Create(Descriptors.MismatchedAccess, NameLocation(call), call.TargetMethod.Name, index, required.Name, preferred.Name)],
-                    { Item: { } item } when IsOneOf(call.TargetMethod, items) && call.TargetMethod.TypeArguments is [var type] && !CanRead(item, type)
-                        => [Diagnostic.Create(Descriptors.MismatchedItem, NameLocation(call), type.ToDisplayString(s_displayFormat), index, item.ToDisplayString(s_displayFormat))],
                     _ => [],
                 };
         }
-
-        bool CanRead(ITypeSymbol item, ITypeSymbol type)
-            => !Closed(item) || !Closed(type) || (Unwrap(item).SpecialType is SpecialType.System_Int32 && type is INamedTypeSymbol { EnumUnderlyingType.SpecialType: SpecialType.System_Int32 })
-                || host.Compilation.ClassifyConversion(Unwrap(item), Unwrap(type)) is { IsIdentity: true } or { IsReference: true } or { IsBoxing: true } or { IsUnboxing: true };
     }
 
     private static bool FromBatch(IOperation value, IParameterSymbol data, DataFlow flow)
@@ -208,15 +200,4 @@ public sealed class MismatchedAccessRule() : CompilationStartAnalyzer(Descriptor
             && flow.ReachingDefinitions(first) is [IArrayElementReferenceOperation { ArrayReference: var left, Indices: [{ ConstantValue.Value: int leftIndex }] }]
             && flow.ReachingDefinitions(second) is [IArrayElementReferenceOperation { ArrayReference: var right, Indices: [{ ConstantValue.Value: int rightIndex }] }]
             && leftIndex == rightIndex && flow.SameOrigin(left, right, static _ => false));
-
-    private static ITypeSymbol Unwrap(ITypeSymbol type)
-        => type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments: [var value] } ? value : type;
-
-    private static bool Closed(ITypeSymbol type)
-        => type switch {
-            INamedTypeSymbol { TypeKind: not (TypeKind.Error or TypeKind.Dynamic), IsUnboundGenericType: false } named
-                => named.TypeArguments.All(Closed) && (named.ContainingType is null || Closed(named.ContainingType)),
-            IArrayTypeSymbol array => Closed(array.ElementType),
-            _ => false,
-        };
 }

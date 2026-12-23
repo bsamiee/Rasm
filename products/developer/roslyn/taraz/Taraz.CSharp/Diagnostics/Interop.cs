@@ -27,10 +27,4 @@ internal static partial class Descriptors {
         "AppKit state built in a static initializer, build it on the main thread",
         "`{0}` builds AppKit state through `{1}` in a static initializer, which runs on whichever thread first touches its type, build it on the main thread where it is read",
         "A static initializer or constructor can run before NSApplication exists or off the main thread. Members marked `ThreadSafe` are left alone.");
-
-    public static readonly DiagnosticDescriptor DesktopAfterSta = Create(
-        "TNET0704", InteropCategory,
-        "Desktop selected after COM creates a window",
-        "Attach `{0}` to the new desktop before entering the single-threaded apartment",
-        "Starting a thread in a single-threaded apartment gives it a hidden COM window. SetThreadDesktop cannot move a thread that owns a window to a different desktop.");
 }

@@ -220,18 +220,6 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
         => argument is { Parameter: { Ordinal: var ordinal, Type.TypeKind: TypeKind.Delegate }, Parent: IInvocationOperation { TargetMethod: var method } }
             && ((ordinal is 1 && IsOneOf(method, Acquisitions)) || (ordinal == method.Parameters.Length - 1 && IsOneOf(method, _cleanups))) ? method : null;
 
-    internal IInvocationOperation? AcquiringCall(IOperation read, CancellationToken token)
-        => read.Parent is IPropertyReferenceOperation { Syntax: var outer } && outer == read.Syntax ? null
-            : Iterate(BoundSource(read, token), source => NarrowedOperand(source) ?? (SkipConversions(source) is var operand && operand != source ? operand : null))
-                .OfType<IInvocationOperation>().FirstOrDefault(call => IsOneOf(call.TargetMethod, Acquisitions));
-
-    internal IOperation? AcquiredValue(IOperation acquisition)
-        => Lambda(acquisition) is { } function ? SingleOperation(function.Body)
-            : SkipConversions(acquisition) is not IInvocationOperation { Arguments: [{ Value: var argument }], TargetMethod: var lift } ? null
-            : IsOneOf(lift, Pures) ? SkipConversions(argument)
-            : IsOneOf(lift, Lifts) && Lambda(argument) is { } thunk ? SingleOperation(thunk.Body)
-            : null;
-
     internal IInvocationOperation? EnclosingScope(IOperation acquisition)
         => Iterate(acquisition.Parent, ancestor => IsScopeEnd(ancestor) || !IsSequenced(ancestor) ? null : ancestor.Parent).OfType<IInvocationOperation>().FirstOrDefault(IsScopeEnd);
 

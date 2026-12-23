@@ -65,18 +65,4 @@ internal static partial class Descriptors {
         "`{0}` indexes `{2}` using a position recorded before `{1}`, resolve the index again",
         "Compacting a Brep or mesh renumbers its components. Removing a named view shifts later positions. Resolve the index after the edit and before " +
         "subscripting the edited collection.");
-
-    public static readonly DiagnosticDescriptor SingleUseInstance = Create(
-        "TRH0209", DocumentsCategory,
-        "Value built for one use, hold it across calls",
-        "`{0}` builds {1}, {2}",
-        "`Region.ContainsFast` builds a lookup table on its first call, which a region tested once discards. `TryCopyFrameBuffer` fills an array its caller owns " +
-        "and `VideoWriter.AddFrame` keeps no reference to it, so one array serves every frame of a recording.");
-
-    public static readonly DiagnosticDescriptor ActiveCountBound = Create(
-        "TRH0210", DocumentsCategory,
-        "Table index bounded by `ActiveCount`, bound it by `Count`",
-        "`{0}` leaves out deleted entries that keep their index, and `{1}` reads by index, bound the index with `Count` and test `IsDeleted`",
-        "Deleted table entries keep their index. `ActiveCount` is the number of remaining entries, so an index bounded by it misses the " +
-        "last entries once one is deleted.");
 }

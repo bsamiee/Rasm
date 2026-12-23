@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
-using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 using Taraz.CSharp.ControlFlow;
 using Taraz.CSharp.LanguageExt;
@@ -81,73 +80,6 @@ public sealed class TeardownConstructionRule() : CompilationStartAnalyzer(Descri
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
         => [new AnalyzerAction.Operation([OperationKind.PropertyReference], host.Table(static start => new LazyProperties(start)).ReleaseConstructions)];
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class FinalizerDisposeRule() : CompilationStartAnalyzer(Descriptors.FinalizerDispose) {
-    private sealed class Finalizers(CompilationStart host) {
-        private readonly Ownership _ownership = host.Table(static start => new Ownership(start));
-        private readonly INamedTypeSymbol? _critical = host.Type("T:System.Runtime.ConstrainedExecution.CriticalFinalizerObject");
-
-        internal IEnumerable<Diagnostic> Find(IOperation operation, OperationAnalysisContext analysis)
-            => analysis.ContainingSymbol is IMethodSymbol { Name: nameof(IDisposable.Dispose), Parameters: [{ Type.SpecialType: SpecialType.System_Boolean } disposing] } method
-                && (ReleasedReceiver(operation) is not null || Helpers(operation).Any())
-                && OverriddenMembersAndSelf(method).Last().ContainingType is { } root && FinalizableTypes(method.ContainingType).Any(type => InheritsFrom(type, root))
-                && !Iterate(operation, static ancestor => ancestor.Parent).Any(ancestor => ancestor is IInvocationOperation && ancestor.Descendants().Any(read
-                    => IsSame(Variable(read), disposing) && !(ExplicitParent(read) is IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var callee } }
-                        && OverriddenMembersAndSelf(method).Any(overridden => IsSame(overridden, callee)))))
-                && TargetSymbol(operation) is { } target && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                && !flow.Guarded(operation, (condition, outcome) => outcome && IsSame(Variable(SkipConversions(condition)), disposing))
-                && ReleasedMembers(operation, flow)
-                    .Where(member => !flow.Guarded(member, (condition, outcome) => outcome && IsSame(Variable(SkipConversions(condition)), disposing)))
-                    .Concat(
-                        from body in TraverseBreadthFirst<IMethodSymbol>(
-                                Helpers(operation), helper => host.Declaration(helper, analysis.CancellationToken)?.Descendants().SelectMany(Helpers) ?? [], SymbolEqualityComparer.Default)
-                            .Select(helper => host.Declaration(helper, analysis.CancellationToken)).OfType<IMethodBodyOperation>()
-                        let graph = ControlFlowGraph.Create(body, analysis.CancellationToken)
-                        from step in body.Descendants()
-                        where ReleasedReceiver(step) is not null
-                        from member in ReleasedMembers(step, host.Flow(step, graph, analysis.CancellationToken))
-                        select member).FirstOrDefault() is { } released
-                    ? [Diagnostic.Create(Descriptors.FinalizerDispose, operation.Syntax.GetLocation(), DisplayName(target), released.Member.Name, disposing.Name)]
-                    : [];
-
-        private IEnumerable<IMemberReferenceOperation> ReleasedMembers(IOperation operation, DataFlow flow)
-            => ReleasedReceiver(operation) is { } receiver
-                ? TraverseBreadthFirst([receiver], value => flow.ReachingDefinitions(value).SelectMany(origin => Owners(origin).Prepend(origin)))
-                    .OfType<IMemberReferenceOperation>().Where(static reference => reference is {
-                        Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }, Member: IFieldSymbol or IPropertySymbol,
-                    })
-                : [];
-
-        private IOperation? ReleasedReceiver(IOperation operation)
-            => operation switch {
-                IInvocationOperation call when _ownership.IsRelease(call.TargetMethod) => Receiver(call),
-                IMethodReferenceOperation { Method: var method, Instance: var instance } when _ownership.IsRelease(method) => instance,
-                _ => null,
-            } is { Type: { IsReferenceType: true } type } receiver && FinalizableTypes(type).Any() && !InheritsFrom(type, _critical) ? receiver : null;
-
-        private static IEnumerable<IMethodSymbol> Helpers(IOperation operation)
-            => operation is IInvocationOperation { Instance: IInstanceReferenceOperation, TargetMethod: var helper } && IsNonVirtual(helper) ? [helper] : [];
-
-        private static IEnumerable<ITypeSymbol> FinalizableTypes(ITypeSymbol type)
-            => BaseTypesAndSelf(type).Where(static ancestor => ancestor.SpecialType is not SpecialType.System_Object && ancestor.GetMembers(WellKnownMemberNames.DestructorName)
-                .Any(static member => member is IMethodSymbol { MethodKind: MethodKind.Destructor } or IMethodSymbol { IsOverride: true, Parameters: [] }));
-
-        private IEnumerable<IOperation> Owners(IOperation origin)
-            => origin switch {
-                IMemberReferenceOperation { Instance: { } owner and not IInstanceReferenceOperation } => [owner],
-                IInvocationOperation call when Receiver(call) is { } source && _ownership.ContainsDisposable(source.Type) => [source],
-                IParameterReferenceOperation { Parameter.ContainingSymbol: var function }
-                    when FirstAncestor<IAnonymousFunctionOperation>(origin, ancestor => IsSame(ancestor.Symbol, function)) is { } lambda
-                        && DeclaredOperations.DelegateArgument(lambda) is { Parent: IInvocationOperation call } && Receiver(call) is { } source
-                        && _ownership.ContainsDisposable(source.Type) => [source],
-                _ => [],
-            };
-    }
-
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => [new AnalyzerAction.Operation([OperationKind.Invocation, OperationKind.MethodReference], host.Table(static start => new Finalizers(start)).Find)];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]

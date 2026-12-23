@@ -1,7 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
-using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.CSharp.State;
 
@@ -53,22 +52,4 @@ public sealed class MutableStateRule() : CompilationStartAnalyzer(Descriptors.Mu
         && !ImplementedInterfaceMembers(property).OfType<IPropertySymbol>().Any(static contract => contract.SetMethod is not null);
 
     private static bool HoldsState(INamedTypeSymbol type) => type is { TypeKind: TypeKind.Class or TypeKind.Struct, IsRefLikeType: false };
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class EventReplacementRule() : CompilationStartAnalyzer(Descriptors.EventReplacement) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => [
-            new AnalyzerAction.Operation([OperationKind.SimpleAssignment], static (operation, analysis)
-                => operation is ISimpleAssignmentOperation {
-                    Target: IEventReferenceOperation { Event: var raised, Instance: null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } target,
-                    Value: var value,
-                }
-                && SkipConversions(value) is var assigned && !IsNullConstant(assigned) && assigned is not IDefaultValueOperation
-                && !(assigned is IDelegateCreationOperation { Target: IAnonymousFunctionOperation { Body: var body } } && body.Descendants().All(static step => step.IsImplicit))
-                && analysis.ContainingSymbol is not IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor }
-                && !Root(operation).Descendants().Any(other => other != target && other is IEventReferenceOperation { Event: var read } && IsSame(read, raised))
-                    ? [Diagnostic.Create(Descriptors.EventReplacement, operation.Syntax.GetLocation(), raised.Name)]
-                    : []),
-        ];
 }

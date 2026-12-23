@@ -146,65 +146,6 @@ public sealed class StaleInitializerRule() : CompilationStartAnalyzer(Descriptor
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class UnassignedMemberReadRule() : CompilationStartAnalyzer(Descriptors.UnassignedMemberRead) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        SourceGraph<ISymbol, ImmutableArray<ISymbol>> graph = new((member, cancellation) => {
-            ImmutableArray<IOperation> reads = member is not IFieldSymbol && host.ReturnedValue(member, cancellation) is { } value
-                ? [.. TraverseBreadthFirst([value], static node => node.ChildOperations.Where(static child
-                    => !IsConditionallyEvaluated(child) && child is not (INameOfOperation or IAnonymousFunctionOperation or ILocalFunctionOperation)))]
-                : [];
-            return ([.. reads.Where(IsDereferenced).Select(OwnMember).OfType<ISymbol>()], [.. reads.Select(OwnMember).OfType<ISymbol>().Where(static symbol => symbol is not IFieldSymbol)]);
-        });
-        return [
-            new AnalyzerAction.Operation([OperationKind.PropertyReference, OperationKind.Invocation], (read, analysis)
-                => analysis.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: { TypeKind: TypeKind.Class } type }
-                    && OwnMember(read) is { } member && !IsWriteOnly(read) && !IsInside<INameOfOperation>(read) && !IsInside<ILoopOperation>(read)
-                    && ContainingBody(read) is IConstructorBodyOperation body
-                    && ((body.Initializer is IExpressionStatementOperation { Operation: var initializer } ? initializer : body.Initializer)
-                        is not IInvocationOperation { TargetMethod: { MethodKind: MethodKind.Constructor, ContainingType: var chained } } || !IsSame(chained, type))
-                    && graph.From(member, analysis.CancellationToken).SelectMany(static members => members)
-                        .Where(state => IsUninitialized(state, type, analysis.CancellationToken)).Distinct(SymbolEqualityComparer.Default).ToImmutableArray() is { IsEmpty: false } candidates
-                    && host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                    && candidates.FirstOrDefault(state => flow.Before(read, write => write switch {
-                        IAssignmentOperation { Target: var target } => (target is ITupleOperation
-                            ? target.Descendants().Where(static part => part is not ITupleOperation && part.Parent is ITupleOperation)
-                            : [target]).Any(part => IsSame(OwnMember(part), state)),
-                        IArgumentOperation { Parameter.RefKind: RefKind.Out or RefKind.Ref, Value: var target } => IsSame(OwnMember(target), state),
-                        _ => false,
-                    }).FromEntry) is { } unassigned
-                        ? [Diagnostic.Create(Descriptors.UnassignedMemberRead, read.Syntax.GetLocation(), member.Name, unassigned.Name)]
-                        : []),
-        ];
-    }
-
-    private static ISymbol? OwnMember(IOperation operation)
-        => operation switch {
-            IInvocationOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }, TargetMethod: var method }
-                when IsNonVirtual(method) => method.OriginalDefinition,
-            IPropertyReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }, Property: { GetMethod: { } getter } property }
-                when IsNonVirtual(getter) => property.OriginalDefinition,
-            IFieldReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }, Field: var field } => field.OriginalDefinition,
-            _ => null,
-        };
-
-    private static bool IsUninitialized(ISymbol member, INamedTypeSymbol type, CancellationToken token)
-        => IsSame(member.ContainingType, type) && MemberType(member) is { IsReferenceType: true } && member.DeclaringSyntaxReferences is [var declaration]
-        && (member, declaration.GetSyntax(token)) switch {
-            (IFieldSymbol { IsReadOnly: true }, VariableDeclaratorSyntax { Initializer: null }) => true,
-            (IPropertySymbol { SetMethod: null or { IsInitOnly: true } }, PropertyDeclarationSyntax { Initializer: null, ExpressionBody: null, AccessorList.Accessors: var accessors })
-                => accessors.All(static accessor => accessor is { Body: null, ExpressionBody: null }),
-            _ => false,
-        };
-
-    private static bool IsDereferenced(IOperation read)
-        => ExplicitParent(read) switch {
-            IArrayElementReferenceOperation { ArrayReference: var array } => SkipConversions(array) == read,
-            { } call => CallGraph.Instance(call) is { } instance && SkipConversions(instance) == read,
-            _ => false,
-        };
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RecursiveToStringRule() : CompilationStartAnalyzer(Descriptors.RecursiveToString) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
         => [

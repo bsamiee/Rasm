@@ -39,12 +39,6 @@ internal static partial class Descriptors {
         "Errors.Cancelled is an Expected error, so a test for expected errors accepts it and its handler turns cancellation into success. " +
             "Exclude it, or return the error from the handler.");
 
-    public static readonly DiagnosticDescriptor DroppedRelease = Create(
-        "TNET0906", LanguageExtEffectsCategory,
-        "Resource leaked by `BracketFail`, close its scope with `Bracket`",
-        "`{0}` registers a release `BracketFail` drops on success, and nothing outside its scope holds the `{1}`, close the scope with `Bracket()`",
-        "BracketFail releases resources on failure alone. Use it to hand a resource to its next owner, and Bracket where every read of the resource stays inside its scope.");
-
     public static readonly DiagnosticDescriptor SynchronousRelease = Create(
         "TNET0907", LanguageExtEffectsCategory,
         "Synchronous registration blocks on asynchronous disposal",
@@ -58,22 +52,4 @@ internal static partial class Descriptors {
         "Resources keys each release by the acquired value's Equals and GetHashCode and ignores a key it already holds. Unit and other structs without fields equal every value " +
             "of their type. Types with a `ContentEquality` row in MemberRoles.txt or MemberRoles.<name>.txt, and types deriving from them, compare by content, so equal values share one release, " +
             "and a type whose hash disagrees with its equality corrupts the table.");
-
-    public static readonly DiagnosticDescriptor UnjoinedRace = Create(
-        "TNET0909", LanguageExtEffectsCategory,
-        "Race returns while a losing branch still uses a released resource",
-        "`{0}` returns at its first result while other branches still use `{1}`, cancel and await each branch before releasing it",
-        "WhenAny and awaitAny complete with the first branch and never wait for the rest. A resource released after the race must outlive every branch that reads it.");
-
-    public static readonly DiagnosticDescriptor StagedRelease = Create(
-        "TNET0910", LanguageExtEffectsCategory,
-        "Release registered by an effect its creating effect returns",
-        "`{0}` registers the release of `{1}` inside a returned effect, so a failure before that effect runs leaks it, register it with `use` where it is created",
-        "An effect that yields another effect gives no guarantee that anyone runs the inner one. A resource created by the outer effect needs its release registered there.");
-
-    public static readonly DiagnosticDescriptor CancelledRun = Create(
-        "TNET0911", LanguageExtEffectsCategory,
-        "Cancellation can interrupt the run before it returns a failure",
-        "`{0}` uses the token being cancelled, so it can throw before returning `Errors.Cancelled`, observe cancellation outside that scope",
-        "RunSafe and RunSafeAsync execute the error handler in the supplied environment. Cancelling its token can interrupt the handler itself.");
 }

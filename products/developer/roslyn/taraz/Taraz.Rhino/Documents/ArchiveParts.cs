@@ -8,7 +8,7 @@ namespace Taraz.Rhino.Documents;
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ArchiveRule() : CompilationStartAnalyzer(Descriptors.ArchivePart, Descriptors.UnpassedOptions) {
+public sealed class ArchiveRule() : CompilationStartAnalyzer(Descriptors.ArchivePart) {
     private static readonly ImmutableArray<(string Reader, ImmutableArray<string> Properties)> s_parts = [
         ("ReadNotes", ["Notes"]),
         ("ReadArchiveVersion", ["ArchiveVersion"]),
@@ -30,13 +30,6 @@ public sealed class ArchiveRule() : CompilationStartAnalyzer(Descriptors.Archive
             from property in row.Properties.SelectMany(name => archive.GetMembers(name)).OfType<IPropertySymbol>()
             select (Property: OriginalDeclaration(property), Reader: reader))
             .ToImmutableDictionary(static row => row.Property, static IMethodSymbol? (row) => row.Reader, SymbolEqualityComparer.Default);
-        INamedTypeSymbol? dictionary = host.Type("T:Rhino.Collections.ArchivableDictionary");
-        ImmutableArray<ISymbol> constructors = [
-            .. from type in archive.ContainingNamespace.GetTypeMembers()
-               where GetMethods(type, "ToDictionary").Any(method => method is { IsStatic: false, Parameters.IsEmpty: true } && IsSame(method.ReturnType, dictionary))
-               from constructor in type.InstanceConstructors
-               select constructor,
-        ];
 
         string Remedy(IInvocationOperation read, IPropertyReferenceOperation part, IMethodSymbol? reader)
             => (reader, IsSame(reader, read.TargetMethod), IsOneOf(reader, noteReaders) && !(AccessedProperty(part) is { Property: var text } && IsOneOf(text, notes))) switch {
@@ -74,13 +67,6 @@ public sealed class ArchiveRule() : CompilationStartAnalyzer(Descriptors.Archive
                     && (AccessedProperty(read) ?? LocalProjection(read, host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken))) is { } part
                     && readers.TryGetValue(part.Property.OriginalDefinition, out IMethodSymbol? reader)
                     ? [Diagnostic.Create(Descriptors.ArchivePart, read.Syntax.GetLocation(), read.Syntax, Remedy(read, part, reader))]
-                    : []),
-            new AnalyzerAction.MemberReference(constructors, (operation, _)
-                => operation is IObjectCreationOperation creation
-                    && ExplicitParent(creation) is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: var options } declaration }
-                    && Usages(creation) is var uses && (!uses.IsEmpty || creation.Initializer is { Initializers.IsEmpty: false })
-                    && uses.All(static use => use.Parent is IMemberReferenceOperation member && member.Instance == use && IsWrite(member))
-                    ? [Diagnostic.Create(Descriptors.UnpassedOptions, declaration.Syntax.GetLocation(), options.Name)]
                     : []),
         ];
     }
