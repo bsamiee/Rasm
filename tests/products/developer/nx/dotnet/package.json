@@ -21,9 +21,18 @@
             "test": {
                 "inputs": [
                     "...",
-                    "{workspaceRoot}/{Directory.Build.props,Directory.Packages.props,global.json}",
+                    "{workspaceRoot}/{Directory.Build.props,Directory.Build.targets,Directory.Packages.props,NuGet.config,global.json}",
                     "{workspaceRoot}/tests/{Directory.Build.props,Directory.Build.targets,testconfig.json}",
-                    "{workspaceRoot}/libs/typescript/developer/nx/msbuild/{*.cs,MsbuildAnalyzer.csproj,packages.lock.json}"
+                    "{workspaceRoot}/libs/typescript/developer/nx/msbuild/{*.cs,MsbuildAnalyzer.csproj,packages.lock.json}",
+                    {
+                        "runtime": "dotnet --version"
+                    },
+                    {
+                        "env": "NUGET_LOCAL_SOURCE"
+                    },
+                    {
+                        "env": "NUGET_FALLBACK_PACKAGES"
+                    }
                 ]
             }
         }

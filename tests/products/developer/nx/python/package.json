@@ -17,5 +17,17 @@
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"
+    },
+    "nx": {
+        "targets": {
+            "test": {
+                "inputs": [
+                    "...",
+                    {
+                        "runtime": "uv --color never self version --short && uv python find --system --show-version"
+                    }
+                ]
+            }
+        }
     }
 }

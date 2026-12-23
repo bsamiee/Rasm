@@ -35,9 +35,9 @@ test.for([
         },
         folder,
     );
+    const graph = await workspace.graph(python, OPTIONS);
     const transcript = join(workspace.root, 'environment.txt');
     workspace.commands({ ...RESTORED, uv: `printf '%s\t%s|%s|%s|%s|%s\n' "$PWD" "$VECLIB_MAXIMUM_THREADS" "$OMP_NUM_THREADS" "$OPENBLAS_NUM_THREADS" "$PYTHONHASHSEED" "$CUSTOM" >> '${transcript}'\nPATH="\${PATH#*:}" exec uv "$@"` });
-    const graph = await workspace.graph(python, OPTIONS);
     workspace.committed();
 
     await expect(workspace.execute(bench, { graph, project: 'library', target: 'bench' }, overrides)).resolves.toMatchObject({ success: true });

@@ -19,12 +19,12 @@ const CHECKS = { path: 'proj/checks', table: { project: { 'entry-points': { 'ref
 
 test.for([
     ...[
-        { project: 'application', target: 'check--python' },
-        { project: 'uv-tutorial', target: 'check--python' },
+        { project: 'application', target: 'check' },
+        { project: 'uv-tutorial', target: 'check' },
         { project: 'application', target: 'build' },
     ].map((task) => ({ edit: '.python-version appears at the uv root', groups: { dev: ['mypy'] }, members: [APPLICATION], ...task, appended: { '.python-version': '3.13\n' }, changes: true })),
-    { edit: 'mypy.ini appears in the member Refurb runs mypy from', groups: { dev: ['refurb'] }, project: 'library', target: 'check--python', appended: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' }, changes: true },
-    { edit: 'a member manifest, which ty reads through uv, gains a table', groups: { dev: ['ty'] }, project: 'uv-tutorial', target: 'check--python', appended: { 'proj/library/pyproject.toml': '\n[project.urls]\nSource = "https://example.invalid"\n' }, changes: true },
+    { edit: 'mypy.ini appears in the member Refurb runs mypy from', groups: { dev: ['refurb'] }, project: 'library', target: 'check', appended: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' }, changes: true },
+    { edit: 'a member manifest, which ty reads through uv, gains a table', groups: { dev: ['ty'] }, project: 'uv-tutorial', target: 'check', appended: { 'proj/library/pyproject.toml': '\n[project.urls]\nSource = "https://example.invalid"\n' }, changes: true },
     { edit: 'a sibling manifest gains a table', groups: { test: ['pytest>=8'] }, members: [APPLICATION], files: TESTED, project: 'library', target: 'test', appended: { 'proj/application/pyproject.toml': '\n[project.urls]\nSource = "https://example.invalid"\n' }, changes: true },
     { edit: 'the member README', groups: { test: ['pytest>=8'] }, files: { ...TESTED, 'proj/library/README.md': '# library\n' }, project: 'library', target: 'test', appended: { 'proj/library/README.md': 'updated\n' }, changes: false },
     { edit: 'a conftest.py in a folder above the member', groups: { test: ['pytest>=8'] }, files: TESTED, project: 'library', target: 'test', appended: { 'proj/conftest.py': '' }, changes: true },
@@ -45,9 +45,9 @@ test.for([
     ...[
         { edit: 'a Refurb plugin a mypy-only check never loads', checker: 'mypy', changes: false },
         { edit: 'a Refurb plugin the Refurb check loads', checker: 'refurb', changes: true },
-    ].map(({ edit, checker, changes }) => ({ edit, groups: { dev: [checker, 'checks'] }, sources: ['checks'], members: [CHECKS], project: 'library', target: 'check--python', appended: { 'proj/checks/src/checks/__init__.py': 'NAME = "renamed"\n' }, changes })),
+    ].map(({ edit, checker, changes }) => ({ edit, groups: { dev: [checker, 'checks'] }, sources: ['checks'], members: [CHECKS], project: 'library', target: 'check', appended: { 'proj/checks/src/checks/__init__.py': 'NAME = "renamed"\n' }, changes })),
     ...[
-        { target: 'check--python', changes: true },
+        { target: 'check', changes: true },
         { target: 'test', changes: false },
     ].map(({ target, changes }) => ({
         edit: 'a stub-only package',
@@ -87,7 +87,7 @@ test.for([
 test('keeps the check hash when the python on PATH changes while UV_PYTHON names the interpreter', async ({ workspace, lock, root, member }) => {
     lock({ ...root({ dev: ['mypy'] }), ...member('proj/library', {}, ONE) });
     vi.stubEnv('UV_PYTHON', execFileSync(...workspace.spawned('uv', ['python', 'find', '--system'], { encoding: 'utf-8' })).trim());
-    const task = { graph: await workspace.graph(python), project: 'library', target: 'check--python' };
+    const task = { graph: await workspace.graph(python), project: 'library', target: 'check' };
     const before = await workspace.hashed(task);
 
     workspace.commands({ python: 'exit 1' }, { folder: join('tmp', 'bin') });
@@ -98,16 +98,16 @@ test('keeps the check hash when the python on PATH changes while UV_PYTHON names
 test('keeps the check hash of a member after a .python-version in its folder, whose minor uv run never picks', async ({ workspace, lock, root, member }) => {
     lock({ ...root({ dev: ['mypy'] }), ...member('proj/library', {}, ONE) });
     const picked = () => execFileSync(...workspace.spawned('uv', ['run', '--no-active', '--quiet', 'python', '-c', 'import sys; print(sys.version_info[:2])'], { cwd: join(workspace.root, 'proj/library'), encoding: 'utf-8' }));
-    const before = [picked(), await workspace.hashed({ graph: await workspace.graph(python), project: 'library', target: 'check--python' })];
+    const before = [picked(), await workspace.hashed({ graph: await workspace.graph(python), project: 'library', target: 'check' })];
 
     const graph = await workspace.write({ 'proj/library/.python-version': '3.14\n' }).graph(python);
 
-    expect([picked(), await workspace.hashed({ graph, project: 'library', target: 'check--python' })]).toStrictEqual(before);
+    expect([picked(), await workspace.hashed({ graph, project: 'library', target: 'check' })]).toStrictEqual(before);
 });
 
 test.for([
-    { file: 'mypy.ini in the member folder', project: 'library', target: 'check--python', files: { 'proj/library/src/library/__init__.py': 'def one():\n    return 1\n' }, added: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' } },
-    { file: 'ty.toml at the uv root', project: 'uv-tutorial', target: 'check--python', files: { '.ignore': 'proj/library/src/library/generated.py\n', 'proj/library/src/library/generated.py': 'def decoded() -> int:\n    return "invalid"\n' }, added: { 'ty.toml': '[src]\nrespect-ignore-files = false\n' } },
+    { file: 'mypy.ini in the member folder', project: 'library', target: 'check', files: { 'proj/library/src/library/__init__.py': 'def one():\n    return 1\n' }, added: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' } },
+    { file: 'ty.toml at the uv root', project: 'uv-tutorial', target: 'check', files: { '.ignore': 'proj/library/src/library/generated.py\n', 'proj/library/src/library/generated.py': 'def decoded() -> int:\n    return "invalid"\n' }, added: { 'ty.toml': '[src]\nrespect-ignore-files = false\n' } },
 ])('hashes apart and fails $project:$target of a graph built before $file appears', async ({ project, target, files, added }, { workspace, lock, root, member }) => {
     lock({ ...root({ dev: ['mypy', 'ty'] }), ...member('proj/library', {}, ONE), ...files });
     const task = { graph: await workspace.graph(python), project, target };
@@ -124,7 +124,7 @@ test.for([
 test('hashes the check of the uv workspace typeCheckFiles names apart after an edit to the shared source', async ({ workspace, lock, root }) => {
     lock({ ...Record.mapKeys(root({ dev: ['ty'] }), (file) => posix.join('host', file)), 'shared/plugin.py': 'value: int = 1\n' }, 'host');
     const options = { typeCheckFiles: { host: ['shared/plugin.py'] } };
-    const task = { project: 'uv-tutorial', target: 'check--python' };
+    const task = { project: 'uv-tutorial', target: 'check' };
     const before = await workspace.hashed({ graph: await workspace.graph(python, options), ...task });
 
     const graph = await workspace.write({ 'shared/plugin.py': 'value: int = 2\n' }).graph(python, options);
@@ -173,7 +173,7 @@ test('hashes the sources behind editable links and PEP 561 markers in the checks
     symlinkSync(join(workspace.root, 'sources/first'), link, 'junction');
     const hashes = async () => {
         const graph = await workspace.graph(python);
-        return Promise.all(['library', 'application', 'words'].map((project) => workspace.hashed({ graph, project, target: 'check--python' })));
+        return Promise.all(['library', 'application', 'words'].map((project) => workspace.hashed({ graph, project, target: 'check' })));
     };
     const before = await hashes();
 
@@ -204,7 +204,7 @@ test('hashes the check of a uv root apart after a source edit in its nested memb
         },
         'nested/owner',
     );
-    const hashed = async () => workspace.hashed({ graph: await workspace.graph(python), project: 'owner', target: 'check--python' });
+    const hashed = async () => workspace.hashed({ graph: await workspace.graph(python), project: 'owner', target: 'check' });
     const before = await hashed();
 
     write({ 'nested/owner/child/README.md': '# updated\n' });
@@ -215,12 +215,12 @@ test('hashes the check of a uv root apart after a source edit in its nested memb
     expect([documented === before, edited === before]).toStrictEqual([true, false]);
 });
 
-test('keeps the test hash of a member after an edit inside a uv workspace nested in its folder', async ({ workspace, write, lock, root, member }) => {
+test('keeps the check and test hashes of a member after an edit inside a uv workspace nested in its folder', async ({ workspace, write, lock, root, member }) => {
     lock({ ...root({ dev: ['mypy', 'vulture', 'pytest>=8'] }), ...member('proj/library', {}, ONE), ...TESTED });
     lock({ ...member('proj/library/foreign', { tool: { uv: { workspace: { members: [] } } } }, 'X = 1\n') }, 'proj/library/foreign');
     const hashed = async () => {
         const graph = await workspace.graph(python);
-        return workspace.hashed({ graph, project: 'library', target: 'test' });
+        return Promise.all(['check', 'test'].map((target) => workspace.hashed({ graph, project: 'library', target })));
     };
     const before = await hashed();
 

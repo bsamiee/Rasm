@@ -243,7 +243,7 @@ Clang tooling:
 - `nx check <project>` runs `custom-*` on the translation units of the lint preset, and `clangd` reads the standard checks
 - `.clangd` reads `.cache/.build/cmake/xcode-lint` for `graphics`, `rhino`, test support, and benchmarks, and `.cache/.build/cmake/lint` for `data`
 - `.clangd` uses `/usr/bin/clang` for standalone Apple sources and headers. `QueryDriver` and `-nobuiltininc` select its built-in headers once
-- `nx check @rasm/darwin` runs clang-tidy on the C++ SDK generator after `codegen`, through the `.artifacts/darwin` database clangd reads
+- `libs/typescript/macos/darwin/compile_flags.txt` holds the arguments its generator, `nx check @rasm/darwin`, and `clangd` compile `sdk.cpp` with
 - `.clangd` selects C++2d for fixtures and C2y with ARC for Objective-C templates. It skips background indexing of `.hpp` files
 - It reads the shared declarations in `tests/libs/cpp/graphics/shading/math.metal` as C2y
 - `.clangd` and `.clang-tidy` leave Rhino SDK headers out of include analysis, as SDK names arrive through its precompile headers
