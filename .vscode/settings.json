@@ -99,12 +99,14 @@
         "**/.cloudflare/**": true,
         "**/.nx/**": true,
         "**/.swiftpm/**": true,
+        "**/.tmp/**": true,
         "**/.types/**": true,
         "**/.venv/**": true,
         "**/__pycache__/**": true,
         "**/dist/**": true,
         "**/node_modules/**": true,
         "**/xcuserdata/**": true,
+        "assets/**": true,
         "products/apps/unreal/**/{Binaries,DerivedDataCache,Intermediate,Saved}/**": true
     },
 

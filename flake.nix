@@ -111,7 +111,15 @@
                   postBuild = "${lib.getExe pkgs.lndir} -silent ${rust}/lib/rustlib/src/rust/library/vendor $out/source-registry-0";
                 };
             };
-            product = lib.callPackageWith (pkgs // wasmTools);
+            product = lib.callPackageWith (
+              pkgs
+              // wasmTools
+              // {
+                fetchFromGitHub = pkgs.fetchFromGitHub.override {
+                  repoRevToNameMaybe = lib.repoRevToName "full";
+                };
+              }
+            );
           in
           {
 
@@ -192,6 +200,36 @@
                 ];
               };
 
+              # --- [TEXT]
+
+              fonts.variables.FONTCONFIG_FILE =
+                let
+                  portable = inputs.nixpkgs.legacyPackages.x86_64-linux;
+                  fonts = pkgs.makeFontsConf.override { inherit (portable) dejavu_fonts; } {
+                    fontDirectories = lib.attrValues {
+                      inherit (portable)
+                        dejavu_fonts
+                        freefont_ttf
+                        gyre-fonts
+                        liberation_ttf
+                        noto-fonts-cjk-sans
+                        noto-fonts-color-emoji
+                        unifont
+                        ;
+                    };
+                    impureFontDirectories = [ ];
+                  };
+                in
+                "${fonts.overrideAttrs (previous: {
+                  buildCommand = ''
+                    shopt -s extglob
+                    includes=$(echo ${pkgs.fontconfig.out}/etc/fonts/conf.d/!(05-macos|50-user|51-local).conf)
+                    ${previous.buildCommand}
+                    conf=$(sed '/<dir prefix="xdg">/d' "$out")
+                    echo "$conf" >"$out"
+                  '';
+                })}";
+
               # --- [JAVA]
 
               java = {
@@ -269,7 +307,7 @@
 
               rust = {
                 requires = [ "native-build" ];
-                rust.aliases.stable.channel = "stable";
+                rust = { };
                 packages = [
                   pkgs.cargo-edit
                   pkgs.cargo-insta
@@ -295,24 +333,33 @@
               # --- [DOTNET]
 
               dotnet = {
-                dotnet = { };
+                requires = [ "fonts" ];
+                dotnet = lib.optionalAttrs isLinux {
+                  sdk = pkgs.local.dotnet-sdk.override (previous: {
+                    buildEnv =
+                      args:
+                      previous.buildEnv (
+                        args
+                        // {
+                          postBuild = args.postBuild + ''
+                            chmod u+w "$out/share/dotnet/dotnet"
+                            ${lib.getExe pkgs.patchelf} --force-rpath --add-rpath ${
+                              lib.makeLibraryPath [ pkgs.fontconfig ]
+                            } "$out/share/dotnet/dotnet"
+                          '';
+                        }
+                      );
+                  });
+                };
                 packages = [
                   pkgs.local.yak
                   pkgs.local.svg_to_ico
                   pkgs.local.clangsharp
                   pkgs.resvg
-                ]
-                ++ lib.optional isLinux (
-                  lib.hiPrio (
-                    pkgs.runCommandLocal "dotnet-fontconfig" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
-                      makeWrapper ${pkgs.local.dotnet-sdk}/bin/dotnet "$out/bin/dotnet" \
-                        --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ pkgs.fontconfig ]}
-                    ''
-                  )
-                );
+                ];
                 path = lib.optional isDarwin applications.rhino;
                 variables = rec {
-                  MonoGac = "${pkgs.mono}/lib/mono/gac";
+                  MonoWindowsForms = "${config.packages.mono-windows-forms}/System.Windows.Forms.dll";
                   NUGET_FALLBACK_PACKAGES = NUGET_LOCAL_SOURCE;
                   NUGET_LOCAL_SOURCE = "${config.packages.nuget-local}";
                   NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
@@ -330,7 +377,14 @@
                 };
               };
 
-              dotnet-crash = {
+              dotnet-diagnostics = {
+                packages = [
+                  pkgs.local.dotnet-dump
+                  pkgs.local.dotnet-counters
+                  pkgs.local.dotnet-stack
+                  pkgs.local.dotnet-trace
+                  pkgs.local.ilspycmd
+                ];
                 variables = {
                   DOTNET_DbgEnableMiniDump = "1";
                   DOTNET_DbgMiniDumpName.command = "mkdir -p .artifacts/dotnet && printf %s @root@/.artifacts/dotnet/%e.dmp";
@@ -390,7 +444,10 @@
               };
 
               python = {
-                requires = [ "python-tools" ];
+                requires = [
+                  "python-tools"
+                  "fonts"
+                ];
                 python = pythonBuild // {
                   nativeLibs =
                     pythonBuild.nativeLibs
@@ -409,23 +466,6 @@
                     ];
                 };
                 packages = lib.optional (isDarwin || linuxX64) pkgs.local.fontspector;
-                variables.FONTCONFIG_FILE =
-                  let
-                    rules = pkgs.runCommandLocal "font-rules" { } ''
-                      mkdir "$out"
-                      ln -s ${pkgs.fontconfig.out}/etc/fonts/conf.d/*.conf "$out"
-                      rm "$out"/{50-user,51-local}.conf
-                    '';
-                  in
-                  "${pkgs.writeText "fonts.conf" ''
-                    <?xml version="1.0"?>
-                    <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
-                    <fontconfig>
-                      <dir>${pkgs.dejavu_fonts}</dir>
-                      <cachedir prefix="xdg">fontconfig</cachedir>
-                      <include>${rules}</include>
-                    </fontconfig>
-                  ''}";
               };
 
               blender-ext.packages = [ pkgs.local.blender-ext ];
@@ -454,7 +494,10 @@
               # --- [WEB]
 
               browser = {
-                requires = [ "base" ];
+                requires = [
+                  "base"
+                  "fonts"
+                ];
                 variables = {
                   PLAYWRIGHT_BROWSERS_PATH =
                     if isDarwin then
@@ -473,9 +516,7 @@
               };
 
               ts = {
-                requires = [
-                  "base"
-                ];
+                requires = [ "base" ];
                 packages = [
                   pkgs.local.mq
                   pkgs.local.docker-client
@@ -517,17 +558,18 @@
               debugging.variables.DERANG_DEV_SHELL = "debug";
 
               derang = {
+                requires = [
+                  "rust"
+                  "dotnet"
+                  "python"
+                ];
                 packages = [
+                  pkgs.local.flakenv
                   pkgs.local.lldb
                   pkgs.local.codelldb
                   pkgs.local.dncdbg
                   pkgs.local.extendscript-debug
                   pkgs.vscode-js-debug
-                  pkgs.local.dotnet-dump
-                  pkgs.local.dotnet-counters
-                  pkgs.local.dotnet-stack
-                  pkgs.local.dotnet-trace
-                  pkgs.local.ilspycmd
                 ];
                 variables = {
                   DERANG_DEV_SHELL = null;
@@ -545,7 +587,7 @@
                 "java"
                 "rust"
                 "dotnet"
-                "dotnet-crash"
+                "dotnet-diagnostics"
                 "python"
                 "blender-ext"
                 "cpp"
@@ -567,14 +609,14 @@
               ];
               metal = [
                 "dotnet"
-                "dotnet-crash"
+                "dotnet-diagnostics"
                 "cpp"
                 "apple"
               ];
               rhino = [
                 "cpp-llvm"
                 "dotnet"
-                "dotnet-crash"
+                "dotnet-diagnostics"
               ]
               ++ lib.optional isDarwin "cpp";
             };
@@ -589,6 +631,9 @@
                   pkgs.local.rhino-sdk-dotnet
                 ];
               };
+              mono-windows-forms = pkgs.runCommand "mono-windows-forms-${pkgs.mono.version}" { } ''
+                install -D -m 444 -t "$out" ${pkgs.mono}/lib/mono/gac/System.Windows.Forms/*/System.Windows.Forms.dll
+              '';
               rhino-mac-assemblies =
                 let
                   inherit (lib.importJSON "${inputs.platform}/modules/packages/pins.json") rhino-mac;

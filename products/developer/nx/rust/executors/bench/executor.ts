@@ -4,6 +4,7 @@ import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { Suite } from '@rasm/benchmark/suite';
 import { executor } from '@rasm/nx/executor';
+import { restore } from '@rasm/nx/restore';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Match, Number, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
@@ -92,10 +93,9 @@ const bench = Object.assign(
                 }),
             );
             const mergeBase = yield* Effect.cached(
-                Effect.all([
-                    BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: NxWorkspace.restore(context) }),
-                    run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: directory }).pipe(Effect.flatMap(({ stdout }) => BenchmarkError.decode(CargoMetadata, directory)(stdout))),
-                ]).pipe(Effect.flatMap(([{ sha, tree }, { build_directory }]) => fs.realPath(tree).pipe(Effect.map((realTree) => ({ sha, cwd: resolve(tree, cwd), env: { CARGO_BUILD_BUILD_DIR: build_directory, ...NxWorkspace.sccacheBasedirs(tree, realTree) } }))))),
+                Effect.all([BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: restore(context) }), run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: directory }).pipe(Effect.flatMap(({ stdout }) => BenchmarkError.decode(CargoMetadata, directory)(stdout)))]).pipe(
+                    Effect.flatMap(([{ sha, tree }, { build_directory }]) => fs.realPath(tree).pipe(Effect.map((realTree) => ({ sha, cwd: resolve(tree, cwd), env: { CARGO_BUILD_BUILD_DIR: build_directory, ...NxWorkspace.sccacheBasedirs(tree, realTree) } })))),
+                ),
             );
             yield* fs.remove(reports, { recursive: true, force: true });
 

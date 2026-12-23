@@ -31,7 +31,6 @@
                 "additionalProperties": true
             }
         },
-        "dryRun": { "type": "boolean", "description": "Default from NX_DRY_RUN" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "required": ["config", "groups"],

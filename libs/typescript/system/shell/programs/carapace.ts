@@ -41,12 +41,9 @@ const SpecFlags = Schema.Record(Schema.String, Schema.Unknown).pipe(
     Schema.NullOr,
     Schema.optionalKey,
 );
-const Spec: Schema.Codec<Usage, unknown> = Schema.Struct({
-    name: Schema.String,
-    aliases: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
-    ...Struct.Record(['flags', 'persistentflags'], SpecFlags),
-    commands: Schema.suspend(() => Spec).pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
-}).pipe(Schema.decodeTo(Schema.toType(Usage), { decode: SchemaGetter.transform(({ name, aliases, flags, persistentflags, commands }) => Usage.from({ name, aliases: aliases ?? [], flags: flags ?? [], inherited: persistentflags ?? [], commands: commands ?? [] })), encode: SchemaGetter.forbiddenEncoding }));
+const Spec: Schema.Codec<Usage, unknown> = Schema.Struct({ name: Schema.String, aliases: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.optionalKey), ...Struct.Record(['flags', 'persistentflags'], SpecFlags), commands: Schema.suspend(() => Spec).pipe(Schema.Array, Schema.NullOr, Schema.optionalKey) }).pipe(
+    Schema.decodeTo(Schema.toType(Usage), { decode: SchemaGetter.transform(({ name, aliases, flags, persistentflags, commands }) => Usage.from({ name, aliases: aliases ?? [], flags: flags ?? [], inherited: persistentflags ?? [], commands: commands ?? [] })), encode: SchemaGetter.forbiddenEncoding }),
+);
 const Completer = Schema.Struct({ group: Schema.String, ...Struct.Record(['overlay', 'spec'], Schema.optionalKey(Schema.String)) });
 const decodeExport = Schema.decodeEffect(Schema.fromJsonString(Command));
 const decodeSpec = Schema.decodeUnknownEffect(Spec);
@@ -63,13 +60,12 @@ class Carapace extends Schema.Opaque<Carapace>()(Schema.Struct({ version: Schema
     );
 
     static readonly describe = (program: string) =>
-        Carapace.#run([program, 'export'], { XDG_CONFIG_HOME: '/' }).pipe(
-            Effect.flatMap(flow(String.trim, Option.liftPredicate(String.isNonEmpty), Option.map(decodeExport), Effect.transposeOption)),
-            Effect.mapError(ShellError.from({ _tag: 'Host' }, CommandLine.display(['carapace', program, 'export']))),
-        );
+        Carapace.#run([program, 'export'], { XDG_CONFIG_HOME: '/' }).pipe(Effect.flatMap(flow(String.trim, Option.liftPredicate(String.isNonEmpty), Option.map(decodeExport), Effect.transposeOption)), Effect.mapError(ShellError.from({ _tag: 'Host' }, CommandLine.display(['carapace', program, 'export']))));
 
     static readonly personal = (variants: Carapace['completers'][string]) =>
-        Effect.forEach(Array.dedupe(variants.flatMap(({ overlay, spec }) => [...Array.fromNullishOr(spec), ...Array.fromNullishOr(overlay)])), (at) => FileSystem.FileSystem.use((fs) => fs.readFileString(at)).pipe(Effect.flatMap(flow(Yaml.parse, Effect.fromResult)), Effect.flatMap(decodeSpec), Effect.mapError(ShellError.from({ _tag: 'Host' }, at))));
+        Effect.forEach(Array.dedupe(variants.flatMap(({ overlay, spec }) => [...Array.fromNullishOr(spec), ...Array.fromNullishOr(overlay)])), (at) =>
+            FileSystem.FileSystem.use((fs) => fs.readFileString(at)).pipe(Effect.flatMap(flow(Yaml.parse, Effect.fromResult)), Effect.flatMap(decodeSpec), Effect.mapError(ShellError.from({ _tag: 'Host' }, at))),
+        );
 
     static readonly groups = ({ completers }: Carapace): readonly string[] =>
         pipe(

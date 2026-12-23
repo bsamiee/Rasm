@@ -236,6 +236,7 @@ catalog:
     eslint: 10.17.0 # Peer of the oxlint jsPlugins
     eslint-plugin-playwright: 2.12.3
     eslint-plugin-regexp: 3.3.3
+    refa: 0.12.1
     knip: 6.57.0 # Unused files, internal exports, and dependencies per package, catalog rows never reported
     oxlint: 1.98.0
     postcss-selector-parser: 7.2.1 # Spec-compliant CSS selector AST parser for Shadow DOM, :nth-child, and variant selectors

@@ -4,7 +4,8 @@ import { execPath } from 'node:process';
 import { runCommands } from '@rasm/nx/executors/run/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { describe, expect } from 'vitest';
+import { Formatter } from 'effect';
+import { describe, expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -42,16 +43,27 @@ describe('run executor', () => {
         expect([failure, ...['conditional.txt', 'after.txt'].map((file) => existsSync(join(workspace.root, file)))]).toStrictEqual([undefined, runs, true]);
     });
 
+    test('runs a command holding {args.file} once per dependency output its target hashes, as an absolute path', async ({ workspace }) => {
+        const commands = [[execPath, '--eval', "fs.appendFileSync('read.txt', `${process.argv[1]}\\n`)", '{args.file}'], exiting(0)];
+        const targets = { emit: { executor: 'nx:noop', outputs: ['{projectRoot}/out'] }, run: { executor: '@rasm/nx:run', dependsOn: ['emit'], inputs: [{ dependentTasksOutputFiles: '**/*.txt' }], options: { commands } } };
+        const graph = await workspace.write({ '.gitignore': 'out/\n', 'package.json': Formatter.formatJson({ name: 'repo', nx: { targets } }), 'out/b.txt': '', 'out/a.txt': '', 'out/c.bin': '' }).graph({});
+
+        await workspace.execute(runCommands, { graph, project: 'repo', target: 'run' });
+
+        expect(readFileSync(join(workspace.root, 'read.txt'), 'utf-8')).toBe(['out/a.txt', 'out/b.txt'].map((file) => `${join(workspace.root, file)}\n`).join(''));
+    });
+
+    test('runs its commands where NX_DRY_RUN is set, as a cached task would store a preview as its result', async ({ workspace, ran }) => {
+        vi.stubEnv('NX_DRY_RUN', 'true');
+
+        await expect(ran((recorded) => ({ commands: [recorded('written.txt')] }))).resolves.toBeUndefined();
+        expect(existsSync(join(workspace.root, 'written.txt'))).toBe(true);
+    });
+
     test('creates the folders its commands write to before running them', async ({ workspace, ran }) => {
         const failure = await ran((recorded) => ({ directories: ['out/deep', 'out/deep'], commands: [recorded('out/deep/written.txt')] }));
 
         expect([failure, existsSync(join(workspace.root, 'out/deep/written.txt'))]).toStrictEqual([undefined, true]);
-    });
-
-    test('creates no folder and runs no command in a dry run', async ({ workspace, ran }) => {
-        const failure = await ran((recorded) => ({ directories: ['out'], commands: [recorded('written.txt'), { command: recorded('conditional.txt'), when: recorded('condition.txt') }], dryRun: true }));
-
-        expect([failure, ...['out', 'written.txt', 'conditional.txt', 'condition.txt'].filter((file) => existsSync(join(workspace.root, file)))]).toStrictEqual([undefined]);
     });
 
     test.for([

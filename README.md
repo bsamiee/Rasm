@@ -113,7 +113,6 @@ nix develop
 - Forge-managed shells use `flakenv` for directory activation
 - `flakenv exec -- <command>` runs one command in the directory’s development environment without changing the current shell
 - `devEnvs.routes` in `flake.nix` sends Blender lock members to shell `blender` and every other path to `default`
-- `flakenv exec --dev-shell debug -- <command>` adds debuggers, `ilspycmd` and `dotnet-*` diagnostic tools to `default`. `derang` enters it itself
 - `nix run .#<shell>-setup` prepares another shell (`blender`), and `dev-setup <step>` inside a shell reruns one setup step
 - `nix build .#rustc-source --no-link --print-out-paths` prints Rust tool sources beside the toolchain's compiler and library sources
 - Use `docs/Workflows.md` for deployment and release runners
@@ -160,7 +159,7 @@ Nx plugins infer every target from project manifests, projects hold no `project.
 - `typegen` writes declarations, and `codegen` generates SDKs, bindings, and Icon Composer documents
 - `serve` and `preview` run local servers and DevTools workbenches
 - `upgrade` moves dependency pins and lockfiles forward
-- `clean` removes declared outputs, root `rasm` clears `ARTIFACTS_DIR`, and its `cache` configuration clears `CACHE_DIR` and resets Nx
+- `clean` removes declared outputs, `-c cache` also tool caches of the project, and on root `rasm` the checkout's Nx graph data
 
 Root workspace commands:
 - `nx sync` -> updates executor schemas, plugin marketplaces, Xcode package schemes, and tsconfig `references` (never `--skip-sync`)

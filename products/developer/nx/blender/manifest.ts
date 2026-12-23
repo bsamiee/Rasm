@@ -1,30 +1,19 @@
 import { hash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { delimiter, join, posix } from 'node:path';
+import { delimiter, join } from 'node:path';
 import process, { arch, platform } from 'node:process';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, Option, Path, Predicate, Record, Result, Schema, SchemaGetter, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, identity, Option, Path, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SYSTEMS = { darwin: { blender: 'macos', triple: 'apple-darwin' }, linux: { blender: 'linux', triple: 'unknown-linux-gnu' }, win32: { blender: 'windows', triple: 'pc-windows-msvc' } } as const;
-const ARM64 = { blender: 'arm64', triple: 'aarch64' } as const;
-const X64 = { blender: 'x64', triple: 'x86_64' } as const;
-const MACHINES = { arm64: ARM64, aarch64: ARM64, x86_64: X64, AMD64: X64 } as const;
 const PYTHON = ['run', '--no-project', 'python', '-c'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-const System = Schema.Literals(Struct.keys(SYSTEMS));
-const isSystem = Schema.is(System);
-const target = (system: (typeof SYSTEMS)[keyof typeof SYSTEMS], machine: (typeof MACHINES)[keyof typeof MACHINES]) => ({ platform: `${system.blender}-${machine.blender}`, triple: `${machine.triple}-${system.triple}` });
-const Target = Schema.TemplateLiteralParser(["platform_machine == '", Schema.Literals(Struct.keys(MACHINES)), Schema.Literals(["' and platform_python_implementation == 'CPython' and sys_platform == '", "' and sys_platform == '"]), System, "'"]).pipe(
-    Schema.decodeTo(Schema.Struct({ platform: Schema.NonEmptyString, triple: Schema.NonEmptyString }), { decode: SchemaGetter.transform(([, machine, , system]) => target(SYSTEMS[system], MACHINES[machine])), encode: SchemaGetter.forbiddenEncoding }),
-);
 
 class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>('Manifest')({
     id: Schema.NonEmptyString,
@@ -44,38 +33,24 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
 
     // --- [DECODING]
 
+    static readonly platform = (target: string) => Option.map(Option.all([NxWorkspace.platform(target), NxWorkspace.architecture(target)]), ([system, architecture]) => `${{ darwin: 'macos', linux: 'linux', win32: 'windows' }[system]}-${architecture}`);
     static readonly Lock = Schema.Struct({
-        'required-markers': Target.pipe(Schema.Array, Schema.optionalKey),
+        'required-markers': Schema.String.check(Schema.makeFilter((marker: string) => Option.isSome(Manifest.platform(marker)) || 'an environment naming the sys_platform and platform_machine of one Blender platform')).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
         options: Schema.optionalKey(Schema.Struct({ 'minimum-libc-version': Schema.optionalKey(Schema.Struct({ glibc: Schema.optionalKey(Schema.NonEmptyString) })) })),
-        manifest: Schema.Struct({ members: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey), constraints: Schema.Struct({ name: Schema.NonEmptyString, specifier: Schema.optionalKey(Schema.String), marker: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey) }).pipe(
-            Schema.optionalKey,
-        ),
-        package: Schema.Struct({ name: Schema.NonEmptyString, source: Schema.optionalKey(Schema.Struct({ editable: Schema.optionalKey(Schema.String), virtual: Schema.optionalKey(Schema.String) })) }).pipe(Schema.Array, Schema.optionalKey),
+        manifest: Schema.optionalKey(Schema.Struct({ constraints: Schema.Struct({ name: Schema.NonEmptyString, specifier: Schema.optionalKey(Schema.String), marker: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey) })),
     });
-    static readonly members = (root: string, lock: typeof Manifest.Lock.Type) => {
-        const names = new Set(lock.manifest?.members);
-        return [root, ...(lock.package ?? []).flatMap(({ name, source }) => (names.has(name) ? Array.fromNullishOr(source?.editable ?? source?.virtual).map((at) => posix.join(root, at)) : []))];
-    };
     static readonly decoding = { parse: (text: string) => Result.map(Toml.parse(text), (document) => ({ ...document, document })) };
 
-    // --- [PLATFORMS]
+    // --- [ARCHIVES]
 
-    static readonly targets = Array.cartesianWith(Record.values(SYSTEMS), Array.dedupe(Record.values(MACHINES)), target);
-    static readonly hosts = (platforms: readonly string[]) => Struct.keys(SYSTEMS).filter((system) => platforms.some((entry) => entry.startsWith(`${SYSTEMS[system].blender}-`)));
+    locked(lock: typeof Manifest.Lock.Type | undefined) {
+        const environments = Record.fromEntries((lock?.['required-markers'] ?? []).flatMap((marker) => Option.toArray(Manifest.platform(marker)).map((supported) => [supported, marker] as const)));
+        return { environments, platforms: Array.match(Record.keys(environments), { onEmpty: () => this.platforms ?? [], onNonEmpty: identity }) };
+    }
 
     supported() {
         return this.build?.generated?.platforms ?? this.platforms;
     }
-
-    foreign() {
-        return this.supported()?.includes(`${isSystem(platform) ? SYSTEMS[platform].blender : platform}-${arch}`) === false;
-    }
-
-    locked(lock: typeof Manifest.Lock.Type | undefined) {
-        return lock?.['required-markers']?.map(Struct.get('platform')) ?? this.platforms;
-    }
-
-    // --- [ARCHIVES]
 
     static readonly extract = (archive: string) =>
         run(['uv', '--color', 'never', ...PYTHON, 'import sys, zipfile\nwith zipfile.ZipFile(sys.argv[1]) as archive:\n    sys.stdout.buffer.write(archive.read(sys.argv[2]))', archive, Manifest.file]).pipe(
@@ -84,13 +59,14 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
         );
 
     archive(root: string, files: readonly string[], subject: string) {
+        const host = Manifest.platform(`${platform}-${arch}`);
         return Effect.flatMap(Path.Path, (path) =>
             Effect.filter(
                 files
                     .values()
                     .filter(ZipArchive.isFinished)
                     .map((file) => path.resolve(root, file)),
-                (archive) => Effect.map(Manifest.extract(archive), (found) => found.id === this.id && found.version === this.version && !found.foreign()),
+                (archive) => Effect.map(Manifest.extract(archive), (found) => found.id === this.id && found.version === this.version && (found.supported()?.some((supported) => Option.contains(host, supported)) ?? true)),
                 { concurrency: 'unbounded' },
             ),
         ).pipe(

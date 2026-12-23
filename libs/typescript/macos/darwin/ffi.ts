@@ -9,7 +9,7 @@ import { getSystemErrorMap } from 'node:util';
 import { Format } from '@rasm/format/format';
 import { systemError } from '@rasm/process/posix/errno';
 import { Context, Effect, Function, Match, Option, PlatformError, Record, Struct, UndefinedOr } from 'effect';
-import { sdk } from '#/sdk';
+import { sdk } from '#/sdk/bindings';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -50,7 +50,7 @@ const TAGS: Record.ReadonlyRecord<string, PlatformError.SystemErrorTag> = {
     errSecCSSignatureFailed: 'InvalidData',
     errSecCSReqFailed: 'InvalidData',
     NOTIFY_STATUS_NOT_AUTHORIZED: 'PermissionDenied',
-} satisfies Partial<Record.ReadonlyRecord<keyof typeof sdk.enumerations.kern_return_t | keyof typeof sdk.enumerations.OSStatus | keyof typeof sdk.enumerations.notify_status, PlatformError.SystemErrorTag>>;
+} satisfies Partial<Record.ReadonlyRecord<keyof (typeof sdk.enumerations.kern_return_t & typeof sdk.enumerations.OSStatus & typeof sdk.enumerations.notify_status), PlatformError.SystemErrorTag>>;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -70,7 +70,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
     make: Effect.gen(function* () {
         const ffi = yield* Effect.tryPromise({ try: () => import('node:ffi'), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', module: Ffi.key, method: 'make', pathOrDescriptor: 'node:ffi', cause }) });
         const images = yield* Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
-        const directory = isSea() ? join(dirname(execPath), '..', 'Frameworks') : UndefinedOr.map(findPackageJSON(import.meta.url), dirname);
+        const directory = isSea() ? join(dirname(execPath), '..', 'Frameworks') : UndefinedOr.map(findPackageJSON(import.meta.url), (manifest) => join(dirname(manifest), 'sdk'));
         const opened = new Map<string, DynamicLibrary>();
         const library = (image: string) => opened.getOrInsertComputed(image, (installed) => images.use(new ffi.DynamicLibrary(isAbsolute(installed) || directory === undefined ? installed : join(directory, relative('@rpath', installed)))));
         const resolve = Function.memoize((definition: Definition) => library(definition.image).getFunction<FunctionSignature>(definition.symbol, definition));

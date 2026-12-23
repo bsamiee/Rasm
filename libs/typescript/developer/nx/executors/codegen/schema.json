@@ -6,7 +6,7 @@
         "package": { "type": "string", "minLength": 1, "description": "Flake attribute built before the commands, each taking its store path as last argument; published itself when no command is stated" },
         "commands": {
             "type": "array",
-            "description": "Commands run in order in the project root, each taking a private folder that stands for the project root and writing the declared outputs there",
+            "description": "Commands run in order in the project root, one holding {args.file} once per dependency output the task hashes, each taking a private folder that stands for the project root and writing the declared outputs there",
             "default": [],
             "items": {
                 "anyOf": [
@@ -27,7 +27,6 @@
             }
         },
         "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Environment variables supplied to the commands" },
-        "dryRun": { "type": "boolean", "description": "Prints commands and outputs without running or publishing them, default from NX_DRY_RUN" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "additionalProperties": true,

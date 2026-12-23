@@ -87,18 +87,16 @@ describe('check', () => {
         { tool: 'rustdoc alone', link: 'missing_item', body: '1', clippy: true, rustdoc: false },
         { tool: 'Clippy alone', link: 'one', body: '1 + 0', clippy: false, rustdoc: true },
         { tool: 'both tools', link: 'missing_item', body: '1 + 0', clippy: false, rustdoc: false },
-    ])('prints every finding of $tool where warnings are denied, the clippy configuration failing on those of Clippy', async ({ link, body, clippy, rustdoc }, { workspace, crates, cargo }) => {
+    ])('prints every finding of $tool where warnings are denied', async ({ link, body, clippy, rustdoc }, { workspace, crates, cargo }) => {
         const graph = await crates({ kit: { files: { 'src/lib.rs': `/// See [${link}].\npub fn one() -> u32 { ${body} }\n` } } })
             .write({ '.cargo/config.toml': '[build]\nwarnings = "deny"\n' })
             .graph(rust);
         cargo('generate-lockfile');
 
         const { 'kit:check': checked } = await workspace.batch(runCargo, { graph, projects: ['kit'], target: 'check' });
-        const linted = await workspace.execute(runCargo, { graph, project: 'kit', target: 'check', configuration: 'clippy' });
 
         expect(checked?.success).toBe(false);
         expect([checked?.terminalOutput.includes('identity_op'), checked?.terminalOutput.includes('unresolved link')]).toStrictEqual([!clippy, !rustdoc]);
-        expect(linted.success).toBe(clippy);
     });
 
     test.for([

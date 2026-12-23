@@ -90,15 +90,10 @@
                 },
                 "cache": true,
                 "inputs": [
+                    "...",
                     "{projectRoot}/codegen/{hyphenation,unicode}.ts",
                     "{projectRoot}/typography-data.nix",
                     "{workspaceRoot}/flake.{nix,lock}",
-                    {
-                        "input": "codegen",
-                        "projects": [
-                            "@rasm/nx"
-                        ]
-                    },
                     {
                         "externalDependencies": [
                             "@effect/platform-node",

@@ -1,7 +1,7 @@
 import { existsSync, globSync, realpathSync } from 'node:fs';
 import { basename, dirname, extname, join, posix, relative, resolve } from 'node:path';
 import { escapeGlob, normalizePath, type TargetConfiguration } from '@nx/devkit';
-import { createTsModuleResolver, findProjectForPath, isRelativePath, readFileIfExisting, readTsConfigWithoutFiles, tsEnums } from '@nx/devkit/internal';
+import { createTsModuleResolver, findProjectForPath, readFileIfExisting, readTsConfigWithoutFiles, tsEnums } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -113,7 +113,6 @@ const Tsconfig = {
                                               return Reach.from(files.filter(existsSync), (current) =>
                                                   findImports({ tsconfig: [current] })
                                                       .flatMap(({ staticImportExpressions, dynamicImportExpressions }) => [...staticImportExpressions, ...dynamicImportExpressions])
-                                                      .filter(isRelativePath)
                                                       .flatMap((spec) => Array.fromNullishOr(resolveModule(spec, current)))
                                                       .filter((at) => NxWorkspace.isWorkspacePath(relativize(at)) && !isUnderAny(at, externalDirs)),
                                               );
@@ -166,12 +165,14 @@ const Tsconfig = {
                                 holding.flatMap((cfg) => cfg.references.flatMap((ref) => Array.fromNullishOr(byPath.get(ref)).map((upstream) => [upstream, cfg] as const))),
                             ).topo();
                             const isServiced = !entries.every(({ options }) => isQuiet(options['plugins']));
+                            const rootsOf = (files: readonly string[]) => Array.dedupe(files.flatMap((at) => Array.fromNullishOr(findProjectForPath(at, owners))));
                             return {
+                                reached: rootsOf([...externalPaths.map(relativize), ...trackedFiles.flatMap(Struct.get('tracedSources'))]),
                                 sources: Array.dedupe([...workspaceConfigs, ...missing.values().map(relativize).filter(NxWorkspace.isWorkspacePath), ...trackedFiles.flatMap(Struct.get('tracedSources')), posix.join(owner, NxWorkspace.MANIFESTS[0])]).map(escapeGlob),
                                 programs: (checked.length > 0 ? checked : ordered).map(({ file, state }) => ({ config: normalizePath(relative(home, file)), state })),
                                 outputs: Array.dedupe(placed.flatMap(Struct.get('emitted'))).filter((at, _, all) => !all.some((other) => other !== at && NxWorkspace.isContained(posix.relative(other, at)))),
                                 configs: workspaceConfigs.map((at) => NxWorkspace.fileset(at)),
-                                upstream: Array.dedupe(referenced.flatMap((at) => Array.fromNullishOr(findProjectForPath(relativize(at), owners)))),
+                                upstream: rootsOf(referenced.map(relativize)),
                                 inputs: Plugin.joinInputs([
                                     'manifest' in namedInputs ? manifestInput : NxWorkspace.fileset(posix.join(owner, NxWorkspace.MANIFESTS[0])),
                                     ...workspaceConfigs.map((at) => (isServiced ? NxWorkspace.fileset(at) : { json: NxWorkspace.fileset(at), excludeFields: ['compilerOptions.plugins'] })),

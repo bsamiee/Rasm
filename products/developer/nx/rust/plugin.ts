@@ -297,8 +297,8 @@ const plugin = Plugin({
             const workspaceTargets: readonly Plugin['TargetRow'][] = [
                 ...(sheared
                     ? [
-                          { verb: 'check', merge: true, target: { cache: true, ...shear([]) } },
-                          { verb: 'fix', merge: true, target: shear(['--fix']) },
+                          { verb: 'check', merge: true, technology: 'cargo-shear', target: { cache: true, ...shear([]) } },
+                          { verb: 'fix', merge: true, technology: 'cargo-shear', target: shear(['--fix']) },
                       ]
                     : []),
                 ...(resolved ? [{ verb: 'resolve', target: resolution }] : []),
@@ -383,7 +383,7 @@ const plugin = Plugin({
                 const testInputs = [...developed, ...snapshots, ...mutation.pipe(Option.map(Struct.get('input')), Option.toArray), ...(nextested ? [...nextest.map((at) => NxWorkspace.fileset(at)), { env: 'NEXTEST_PROFILE' }, { runtime: 'cargo nextest --version' }] : [])];
                 const snapConfig = { commands: [{ args: Array.make('tree', '--locked', '--depth', '0') }, { args: Array.make('insta', 'test', ...FEATURES, '--test-runner', 'nextest', '--disable-nextest-doctest', '--check', '--unreferenced', 'reject') }] };
                 const testConfigs = { ...(nextested && snapshots.length > 0 && { snapshots: snapConfig }), ...mutantsConfig };
-                const checkConfigs = { clippy: { commands: [{ args: Array.make('clippy', ...selection) }] }, ...Record.fromIterableWith(released.has(root) ? strategies : [], (panicked) => [panicked, { commands: lint([...productFlags, ...FEATURES, '--profile', panicked, ...COMPILER_FLAGS]) }]) };
+                const checkConfigs = Record.fromIterableWith(released.has(root) ? strategies : [], (panicked) => [panicked, { commands: lint([...productFlags, ...FEATURES, '--profile', panicked, ...COMPILER_FLAGS]) }]);
                 const sampling = crate.dependencies.some((dependency) => dependency.name === 'proptest') ? { sampling: { environment: 'PROPTEST_RNG_SEED' } } : {};
                 const documented = built ? [{ args: Array.make('doc', '--no-deps', ...(kinds.has('example') ? [] : [...productFlags, '--examples']), ...FEATURES, ...COMPILER_FLAGS) }] : [];
                 const checkInputs = [...developed, ...Array.take(nearest(CONFIGS.clippy, clippyDirs[0] ?? root), 1).map((at) => NxWorkspace.fileset(at)), ...lintInputs];
