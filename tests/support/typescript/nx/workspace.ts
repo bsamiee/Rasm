@@ -255,6 +255,8 @@ class Workspace {
             nxJsonConfiguration: readNxJsonFromDisk(this.root),
         };
     }
+    execute<O, R>(executor: (options: O, context: ExecutorContext) => AsyncIterable<R>, task: Task, overrides?: object): Promise<R>;
+    execute<O>(executor: (options: O, context: ExecutorContext) => Promise<{ readonly success: boolean }> | AsyncIterable<{ readonly success: boolean }>, task: Task, overrides?: object): Promise<{ readonly success: boolean }>;
     execute<O, R>(executor: (options: O, context: ExecutorContext) => Promise<R> | AsyncIterable<R>, task: Task, overrides: object = {}): Promise<R | { readonly success: boolean }> {
         const running = Array.map(scheduled(task).rows, (row): Promise<R | { readonly success: boolean }> => {
             const { target } = row;
