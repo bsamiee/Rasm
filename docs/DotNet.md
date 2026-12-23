@@ -323,6 +323,7 @@ Project kinds under `tests/` derive from names in `tests/Directory.Build.props`:
 - `test` and `test-host` seed xUnit from the task hash, `explore` prints a fresh seed uncached, and `--seed=<n>` on `test` replays it
 - Each run stages reports privately, then the SDK's per-module results replace `.artifacts/dotnet/test/<project path>/<configuration>`
 - `tests/support/dotnet/Rasm.Testing` owns test scope and assertions, and `Rasm.Benchmarking` owns benchmark execution and profiles
+- `Rasm.Testing.Containers` owns image pins and the server fixtures several suites read, and its cases hand out connection strings, buckets, and clients
 - Suites referencing a plug-in set `ReferenceOutputAssembly="false"`, `Private="false"`, and `OutputItemType="RhinoPlugIn"`
 - `ResolvePlugInBody="true"` on a plug-in `ProjectReference` references the plug-in's body assembly in place of its `.rhp`
 
