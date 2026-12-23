@@ -1,19 +1,11 @@
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
-import { Array, Codegen, Effect, FileSystem, Match, Order, Record, Result, Schema, Struct } from 'effect';
-import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
+import { Array, Codegen, Effect, FileSystem, Match, Order, Path, Record, Result, Schema, Stdio, Struct } from 'effect';
 import { type DefaultTreeAdapterTypes, defaultTreeAdapter, parseFragment } from 'parse5';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SOURCE = {
-    tables: 'https://raw.githubusercontent.com/w3c/mathml-core/41fc7bb115190397debcdfe00512759cf9c354b2/tables/',
-    files: { entries: 'operator-dictionary.html', categories: 'operator-dictionary-compact.html', inline: 'inline-axis-operators.txt', italic: 'mathvariants-italic.html' },
-    properties: ['stretchy', 'symmetric', 'largeop', 'movablelimits'],
-    fallback: 'Default',
-    mac: 'https://www.unicode.org/Public/MAPPINGS/VENDORS/APPLE/',
-    scripts: ['ROMAN', 'ICELAND', 'TURKISH', 'CROATIAN', 'CENTEURO', 'ROMANIAN', 'GREEK', 'CYRILLIC', 'JAPANESE', 'CHINTRAD', 'KOREAN', 'CHINSIMP'],
-} as const;
+const SOURCE = { files: { entries: 'operator-dictionary.html', categories: 'operator-dictionary-compact.html', inline: 'inline-axis-operators.txt', italic: 'mathvariants-italic.html' }, properties: ['stretchy', 'symmetric', 'largeop', 'movablelimits'], fallback: 'Default' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -47,10 +39,10 @@ const childText = Match.type<DefaultTreeAdapterTypes.ChildNode>().pipe(
 
 const entry = ({ lspace: [lspace], rspace: [rspace], properties }: typeof Row.Type) => ({ lspace, rspace, ...Record.fromIterableWith(SOURCE.properties, (property) => [property, properties.split(' ').includes(property)] as const) });
 
-const fetched = (url: URL) => HttpClient.get(url).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(Struct.get('text')));
+const decodeArguments = Schema.decodeUnknownEffect(Schema.Tuple([Schema.NonEmptyString, Schema.NonEmptyString]));
 
-const table = <Fields extends Schema.Struct.Fields>(file: keyof typeof SOURCE.files, row: Schema.Struct<Fields>) =>
-    fetched(new URL(SOURCE.files[file], SOURCE.tables)).pipe(
+const table = <Fields extends Schema.Struct.Fields>(file: string, row: Schema.Struct<Fields>) =>
+    FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(
         Effect.flatMap((html) =>
             Effect.fromOption(
                 Array.findFirst(
@@ -84,14 +76,19 @@ const table = <Fields extends Schema.Struct.Fields>(file: keyof typeof SOURCE.fi
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const main = Effect.gen(function* () {
-    const [fs, entries, categories, inline, italic, scripts] = yield* Effect.all(
+    const [fs, path, [folder, product]] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Stdio.Stdio.use(({ args }) => Effect.flatMap(args, decodeArguments))]);
+    const mappings = path.join(product, 'apple-mappings');
+    const files = Record.map(SOURCE.files, (name) => path.join(product, 'mathml-core', 'tables', name));
+    const [entries, categories, inline, italic, scripts] = yield* Effect.all(
         [
-            FileSystem.FileSystem,
-            table('entries', Operator),
-            table('categories', Category),
-            fetched(new URL(SOURCE.files.inline, SOURCE.tables)),
-            table('italic', Mapping),
-            Effect.forEach(SOURCE.scripts, (name) => Effect.map(fetched(new URL(`${name}.TXT`, SOURCE.mac)), (mapping) => ({ name, mapping })), { concurrency: 'unbounded' }),
+            table(files.entries, Operator),
+            table(files.categories, Category),
+            fs.readFileString(files.inline),
+            table(files.italic, Mapping),
+            Effect.flatMap(
+                fs.readDirectory(mappings),
+                Effect.forEach((file) => Effect.map(fs.readFileString(path.join(mappings, file)), (mapping) => ({ name: path.parse(file).name, mapping })), { concurrency: 'unbounded' }),
+            ),
         ],
         { concurrency: 'unbounded' },
     );
@@ -123,7 +120,7 @@ const main = Effect.gen(function* () {
             ]),
             'text/italic-mappings.ts': render([`const ItalicMappings: ReadonlyMap<string, string> = new Map([\n${italic.map((row) => `    [${Codegen.literal(character(row.original))}, ${Codegen.literal(character(row.italic))}],`).join('\n')}\n]);`, 'export { ItalicMappings };']),
             'font/mac-encodings.ts': render([
-                `const MacEncodings: { readonly [script in ${SOURCE.scripts.map(Codegen.literal).join(' | ')}]: { readonly characters: string; readonly leads: ReadonlySet<number> } } = {\n${scripts
+                `const MacEncodings: { readonly [script in ${scripts.map(({ name }) => Codegen.literal(name)).join(' | ')}]: { readonly characters: string; readonly leads: ReadonlySet<number> } } = {\n${scripts
                     .map(({ name, mapping }) => {
                         const [leads, singles] = Array.partition(
                             mapping
@@ -139,9 +136,12 @@ const main = Effect.gen(function* () {
                 'export { MacEncodings };',
             ]),
         }),
-        ([file, module]) => fs.writeFileString(file, module),
+        ([name, module]) => {
+            const file = path.join(folder, name);
+            return Effect.andThen(fs.makeDirectory(path.dirname(file), { recursive: true }), fs.writeFileString(file, module));
+        },
         { concurrency: 'unbounded', discard: true },
     );
 });
 
-runMain(main.pipe(Effect.provide([FetchHttpClient.layer, layer])));
+runMain(main.pipe(Effect.provide(layer)));

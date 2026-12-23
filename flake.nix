@@ -591,6 +591,7 @@
                 toolchain = ./rust-toolchain.toml;
                 hash = "sha256-TSjsDysM35eCnMcddOQunzxeZDrGzdF+tYB1ZOmIdRE=";
               };
+              typography-data = product ./libs/typescript/typography/typesetting/typography-data.nix { };
             }
             // lib.optionalAttrs linuxX64 {
               harfbuzz = product ./libs/typescript/typography/harfbuzz/harfbuzz.nix { };
