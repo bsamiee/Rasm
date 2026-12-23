@@ -288,7 +288,8 @@ Inference rules:
 - Project names are the `PackageId` of packable projects and the project file name of others
 - Configurations come from each project's `Configurations` property, lowercased (`-c debug`, `-c interface`, `-c xcode-asan`)
 - Task hashes hold every MSBuild file a project imports but `Directory.Packages.props`, its items, lock files, `dotnet --version`, and `DOTNET_ROOT`
-- Library builds and every `check` hash reference assemblies of referenced projects, so an edit inside a method body leaves them cached
+- Library builds and every `check` hash reference assemblies of referenced projects, so an edit inside a method body keeps their keys
+- Dependents Nx batches with an edited project build again in that run, and later runs restore them
 - Builds that copy references or native libraries, and packs, hash the sources of the projects below them
 - Bindings hash the headers they read, so an edit in a native source leaves library builds cached
 - Analyzer, generator and plug-in references hash their whole output, and `buildTransitive/` files hash in each consumer
