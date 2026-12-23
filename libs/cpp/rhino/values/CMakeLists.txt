@@ -1,31 +1,10 @@
-project(rasm-rhino-values LANGUAGES CXX)
+project(rasm-rhino-values LANGUAGES CXX OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-option(REQUIRE_RHINO_RUNTIME "Require the Rhino application for native runtime tests" OFF)
-set(architectures "${CMAKE_OSX_ARCHITECTURES}")
-if(NOT architectures)
-    set(architectures "${CMAKE_SYSTEM_PROCESSOR}")
-endif()
-set(build_sdk FALSE)
-if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND architectures STREQUAL "arm64" AND TARGET rasm-handles AND magic-enum IN_LIST VCPKG_MANIFEST_FEATURES AND unordered-dense IN_LIST VCPKG_MANIFEST_FEATURES)
-    set(build_sdk TRUE)
-endif()
-if(REQUIRE_RHINO_RUNTIME)
-    if(NOT build_sdk)
-        message(FATAL_ERROR "REQUIRE_RHINO_RUNTIME requires the arm64 macOS Rhino SDK build")
-    endif()
-    find_package(rhino_sdk_cpp REQUIRED GLOBAL COMPONENTS Runtime)
-elseif(build_sdk)
-    find_package(rhino_sdk_cpp REQUIRED GLOBAL OPTIONAL_COMPONENTS Runtime)
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND benchmark IN_LIST VCPKG_MANIFEST_FEATURES)
-    find_package(rhino_sdk_cpp QUIET OPTIONAL GLOBAL OPTIONAL_COMPONENTS Runtime)
-endif()
-
-if(NOT TARGET rasm-handles OR NOT magic-enum IN_LIST VCPKG_MANIFEST_FEATURES)
-    return()
-endif()
 find_package(magic_enum CONFIG REQUIRED GLOBAL)
+find_package(rhino_sdk_cpp REQUIRED GLOBAL)
+find_package(unordered_dense CONFIG REQUIRED GLOBAL)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -35,13 +14,7 @@ add_library(rasm-rhino-abi INTERFACE)
 target_sources(rasm-rhino-abi INTERFACE FILE_SET HEADERS BASE_DIRS ../.. FILES errors.hpp)
 target_link_libraries(rasm-rhino-abi INTERFACE rasm-handles magic_enum::magic_enum)
 
-if(NOT build_sdk)
-    return()
-endif()
-
 # --- [SDK]
-
-find_package(unordered_dense CONFIG REQUIRED GLOBAL)
 
 add_library(rasm-rhino-values OBJECT callbacks.mm pixels.mm)
 set_target_properties(rasm-rhino-values PROPERTIES POSITION_INDEPENDENT_CODE ON)

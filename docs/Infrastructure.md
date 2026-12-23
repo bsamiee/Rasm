@@ -20,8 +20,7 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 - One `App.Binding.Webhook` supplies the production URL and binding name. The Worker reads the signing value from the infrastructure stack
 - `main` in `infra/package.json` names the module exporting `program`, which returns the name, variables and resources of a run's stack
 - `--operation=destroy` removes a stack in place of applying it, `--exclude=<urn>` leaves a resource alone, and `--dryRun` previews either
-- On a workflow runner, each stack operation appends its result, change summary, link and public outputs to `$RUNNER_TEMP/stacks/<stack>.ndjson` for the run summary. Pulumi Cloud keeps the history of every update
-- Cloud operations refresh provider state first, once per stack in a workflow job
+- Cloud operations refresh provider state first. Pulumi Cloud keeps the history of every update
 
 ## [02]-[LOCAL_CONTAINERS]
 
@@ -52,7 +51,6 @@ Each host runs an OpenTelemetry Collector on loopback, the one endpoint `OTEL_EX
 - Run `nix run .#install -- --force-wipe --from file:///absolute/path/to/store derby`. The store supplies disko and the system closure
 - Apply the tailnet policy before enrollment. The installer retires the previous node by ID before reboot. The installer empties the one-time enrollment key once the new machine is online
 - `redeploy switch` activates the calling host and managed peers. `redeploy switch <host>` selects one. Compare the path each switch prints with `nix eval --json .#lib.deployment`. Host telemetry records the running revision. An error during cleanup can follow a successful switch
-- Unreal jobs mount the runner group's cache directory at the same path in the container. The Nix profile lives under the selected runner's temporary work directory until the job ends
 
 ## [04]-[CACHES]
 

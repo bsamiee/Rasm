@@ -13,7 +13,7 @@ const pins = { policy: main, secrets: ['PINS_APP_CLIENT_ID', 'PINS_APP_PRIVATE_K
 const deploy = { policy: main, secrets: ['NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN'] };
 const configs = {
     dev: ['AUTHELIA_OWNER_PASSWORD_HASH', 'AUTHELIA_SESSION_SECRET', 'AUTHELIA_STORAGE_ENCRYPTION_KEY', 'CLOUDFLARE_API_TOKEN', 'DOCKERHUB_TOKEN', 'DOCKERHUB_USERNAME'],
-    release: ['ASC_API_ISSUER_ID', 'ASC_API_KEY_ID', 'ASC_API_KEY_P8', 'BLENDER_EXTENSIONS_TOKEN', 'GH_PROJECTS_TOKEN', 'SPARKLE_ED_PRIVATE_KEY', 'YAK_TOKEN'],
+    release: ['ASC_API_ISSUER_ID', 'ASC_API_KEY_ID', 'ASC_API_KEY_P8', 'BLENDER_EXTENSIONS_TOKEN', 'SPARKLE_ED_PRIVATE_KEY', 'YAK_TOKEN'],
     deploy: ['CLOUDFLARE_API_TOKEN', 'DOPPLER_IAC_TOKEN', 'GITHUB_TOKEN', 'OP_SERVICE_ACCOUNT_TOKEN', 'PULUMI_ACCESS_TOKEN', 'TAILSCALE_OAUTH_CLIENT_ID', 'TAILSCALE_OAUTH_CLIENT_SECRET'],
 };
 const names = Array.dedupe([...pins.secrets, ...deploy.secrets, ...Record.values(configs).flat()]);
@@ -82,10 +82,6 @@ const createRepositories = Effect.fnUntraced(function* ({ owner, name, project, 
             },
             { ...resource, ...describe(settings) },
         );
-        const runners = Record.mapEntries(
-            Record.filter(inventory.selfHostedRunners, (runner) => runner.repository === key),
-            ({ root, workDir, extraLabels }, runner) => [`${runner.toUpperCase()}_RUNNER`, jsonStringify({ root, temp: `${workDir.replaceAll('%N', '{0}')}/_temp`, labels: ['self-hosted', ...extraLabels] })],
-        );
         return {
             key,
             ...resource,
@@ -99,7 +95,7 @@ const createRepositories = Effect.fnUntraced(function* ({ owner, name, project, 
                     secrets: secrets.map((secretName) => new github.ActionsEnvironmentSecret(`${prefix}-${environment}-${secretName}`, { repository, environment: created, secretName, value: values.apply(Struct.get(secretName)) }, { ...resource, ...written })),
                 };
             }),
-            variables: Record.map<string, Input<string>, github.ActionsVariable>({ ...variables, ...runners }, (value, variableName) => new github.ActionsVariable(`${prefix}-${variableName}`, { repository, variableName, value }, resource)),
+            variables: Record.map<string, Input<string>, github.ActionsVariable>(variables, (value, variableName) => new github.ActionsVariable(`${prefix}-${variableName}`, { repository, variableName, value }, resource)),
             vulnerabilityAlerts: new github.RepositoryVulnerabilityAlerts(`${key}-vulnerability-alerts`, { repository, enabled: false }, resource),
             workflowPermissions: new github.WorkflowRepositoryPermissions(`${key}-workflow-permissions`, { repository, defaultWorkflowPermissions: 'read', canApprovePullRequestReviews: true }, resource),
         };

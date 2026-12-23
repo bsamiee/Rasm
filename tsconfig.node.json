@@ -5,7 +5,6 @@
         "*.ts",
         ".config/*.mjs",
         ".config/*.ts",
-        ".github/*.ts",
         "infra/**/*.ts",
         "libs/typescript/**/codegen.ts",
         "libs/typescript/adobe/platform/extendscript/**/*.ts",

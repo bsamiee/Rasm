@@ -9,6 +9,15 @@
     ]
   },
   "builtin-baseline": "025f64ff187b985db8d04905c2f9528845697ff5",
+  "default-features": [
+    "benchmark",
+    "boost-scope",
+    "catch2",
+    "magic-enum",
+    "oidn",
+    "sqlite-vec",
+    "unordered-dense"
+  ],
   "features": {
     "benchmark": {
       "description": "C++ microbenchmark harness with allocation call sites, result digests, and JSON metrics",
