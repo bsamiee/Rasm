@@ -1,6 +1,6 @@
 import { assert } from '@effect/vitest';
-import createQpdf from '@neslinesli93/qpdf-wasm';
-import { Chunk, Effect, MutableRef, Option, Predicate, Record, Schema } from 'effect';
+import { Qpdf } from '@rasm/pdf/qpdf';
+import { Effect, Option, Predicate, Record, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -13,24 +13,11 @@ const Report = Schema.fromJsonString(
 const decodeReport = Schema.decodeEffect(Report);
 
 const qpdf = Effect.fnUntraced(function* (bytes: Uint8Array, password = '') {
-    const input = 'input.pdf';
-    const run = (mode: '--check' | '--json=2') =>
-        Effect.promise(async () => {
-            const output = MutableRef.make(Chunk.empty<string>());
-            const errors = MutableRef.make(Chunk.empty<string>());
-            const module = await createQpdf({
-                print: (line) => {
-                    MutableRef.update(output, Chunk.append(line));
-                },
-                printErr: (line) => {
-                    MutableRef.update(errors, Chunk.append(line));
-                },
-            });
-            module.FS.writeFile(input, bytes);
-            const code = module.callMain([input, `--password=${password}`, mode]);
-            assert.strictEqual(code, 0, output.pipe(MutableRef.get, Chunk.appendAll(MutableRef.get(errors)), Chunk.join('\n')));
-            return output.pipe(MutableRef.get, Chunk.join('\n'));
-        });
+    const run = Effect.fnUntraced(function* (mode: '--check' | '--json=2') {
+        const { code, stdout, stderr } = yield* Qpdf.run({ mode: 'Inspect', arguments: [`--password=${password}`, mode], input: bytes }).pipe(Effect.orDie);
+        assert.strictEqual(code, 0, [...stdout, ...stderr].join('\n'));
+        return stdout.join('\n');
+    });
     yield* run('--check');
     const {
         qpdf: [, objects],

@@ -74,40 +74,6 @@ diff --git c/dist/index.mjs i/dist/index.mjs
 index 6e86c4a..68e2bb6 100644
 --- c/dist/index.mjs
 +++ i/dist/index.mjs
-@@ -3804,14 +3804,14 @@ const paintShading = (name) => Operator.of(Op.PaintShading, normalizeName(name))
- *
- * @param tag - Content tag name (e.g., "Artifact", "Figure")
- */
--const designateMarkedContentPoint = (tag) => Operator.of(Op.DesignateMarkedContentPoint, tag);
-+const designateMarkedContentPoint = (tag) => Operator.of(Op.DesignateMarkedContentPoint, normalizeName(tag));
- /**
- * Designate a marked content point with properties.
- *
- * @param tag - Content tag name
- * @param props - Property dictionary or property list name
- */
--const designateMarkedContentPointProps = (tag, props) => Operator.of(Op.DesignateMarkedContentPointProps, tag, props);
-+const designateMarkedContentPointProps = (tag, props) => Operator.of(Op.DesignateMarkedContentPointProps, normalizeName(tag), typeof props === "string" ? normalizeName(props) : props);
- /**
- * Begin a marked content sequence.
- *
-@@ -3820,14 +3820,14 @@ const designateMarkedContentPointProps = (tag, props) => Operator.of(Op.Designat
- *
- * @param tag - Content tag name (e.g., "P" for paragraph, "Span")
- */
--const beginMarkedContent = (tag) => Operator.of(Op.BeginMarkedContent, tag);
-+const beginMarkedContent = (tag) => Operator.of(Op.BeginMarkedContent, normalizeName(tag));
- /**
- * Begin a marked content sequence with properties.
- *
- * @param tag - Content tag name
- * @param props - Property dictionary or property list name
- */
--const beginMarkedContentProps = (tag, props) => Operator.of(Op.BeginMarkedContentProps, tag, props);
-+const beginMarkedContentProps = (tag, props) => Operator.of(Op.BeginMarkedContentProps, normalizeName(tag), typeof props === "string" ? normalizeName(props) : props);
- /** End the current marked content sequence. */
- const endMarkedContent = () => Operator.of(Op.EndMarkedContent);
- //#endregion
 @@ -42369,7 +42369,26 @@ var PDFSignature = class {
  		if (resolved.reason) signatureDict.set("Reason", PdfString.fromString(escapePdfString(resolved.reason)));
  		if (resolved.location) signatureDict.set("Location", PdfString.fromString(escapePdfString(resolved.location)));

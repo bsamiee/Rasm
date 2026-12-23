@@ -12,14 +12,13 @@ type Exports = { readonly memory: WebAssembly.Memory } & Readonly<Record<(typeof
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const tagFromString = (text: string): number => {
-    const [held = ''] = text.slice(0, 4).split('\0', 1);
-    return held === '' ? 0 : new DataView(Uint8Array.from(held.padEnd(4), (character) => character.charCodeAt(0)).buffer).getUint32(0);
-};
-
 const decodeMemory = Schema.decodeUnknownSync(Schema.Struct({ memory: Schema.instanceOf(WebAssembly.Memory) }));
 
 const Memory = {
+    tag: (text: string): number => {
+        const [held = ''] = text.slice(0, 4).split('\0', 1);
+        return held === '' ? 0 : new DataView(Uint8Array.from(held.padEnd(4), (character) => character.charCodeAt(0)).buffer).getUint32(0);
+    },
     calls: <const Name extends string>(exports: object, names: readonly Name[]) => ({ ...decodeMemory(exports), ...Schema.decodeUnknownSync(Schema.Struct(Struct.Record([...SHARED, ...names], Call)))(exports) }),
     words: <A>(wasm: Exports, count: number, use: (pointer: number, view: () => DataView) => A): A => {
         const pointer = wasm.malloc(count * 4);
@@ -51,4 +50,4 @@ const Memory = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Memory, tagFromString };
+export { Memory };

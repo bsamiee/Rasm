@@ -137,7 +137,8 @@ Family toolchains:
 - Hidden preset `llvm` and preset `xcode` select features through `VCPKG_MANIFEST_FEATURES`, and `xcode-tsan` restates the `xcode` list without `oidn`
 - Features no preset selects install nowhere, and a member reading one adds it to the presets of its family
 - `configuration` names the overlay roots, and root `CMakeLists.txt` reads both keys and makes every overlay file a configure input
-- Overlay port `oidn` builds Open Image Denoise's Metal device alone, dynamic and unversioned as `liboidn-metal`, through its patches
+- Overlay port `oidn` builds Open Image Denoise's Metal device alone, dynamic and unversioned as `liboidn-metal`
+- `oidn` patches stream the Metal network in row strips, as the unpatched device takes several times its `maxMemoryMB`
 - Overlay port `sqlite-vec` builds `vec0.dll` for Windows ARM64. The registry port supplies only a static library
 - Overlay port `benchmark` lets [all-skipped complexity families](https://github.com/google/benchmark/pull/2365) report errors in place of crashing
 

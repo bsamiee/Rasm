@@ -1,6 +1,6 @@
-import { AlgorithmRegistry, getCrypto, parsePublicKey, SSH, SshCertificate, type SshCertificateType, type SshDigestAlgorithm, SshPrivateKey, SshPublicKey, SshReader } from '@peculiar/ssh';
+import { AlgorithmRegistry, getCrypto, parsePublicKey, SSH, SshCertificate, type SshCertificateType, type SshDigestAlgorithm, SshPrivateKey, SshPublicKey, SshReader, SshWriter } from '@peculiar/ssh';
 import { run } from '@rasm/process/child/run';
-import { Array, DateTime, Duration, Effect, flow, Function, Match, Option, Order, pipe, Predicate, Record, Redacted, Result, Schema, String, UndefinedOr } from 'effect';
+import { Array, Bytes, DateTime, Duration, Effect, flow, Function, Match, Option, Order, pipe, Predicate, Record, Redacted, Result, Schema, String, UndefinedOr } from 'effect';
 import { Digest, Mac, SecureRandom } from 'effect/crypto';
 import { Host } from 'effect/net';
 import { SshError } from '#/errors';
@@ -33,7 +33,29 @@ const parseValidPublicKey = (line: string) =>
 
 const validOption = (value: string, name: string) => printableToken.test(name) && !value.includes('\0');
 
-const sortOptions = (options: Record.ReadonlyRecord<string, string>): Record<string, string> => Record.fromEntries(Array.sortWith(Record.toEntries(options), ([name]) => name, Order.String));
+const wire = (...fields: readonly (string | number | bigint | Uint8Array)[]): Uint8Array => {
+    const writer = new SshWriter();
+    fields.forEach(
+        Match.type<string | number | bigint | Uint8Array>().pipe(
+            Match.when(Match.string, (text) => {
+                writer.writeString(text);
+            }),
+            Match.when(Match.number, (count) => {
+                writer.writeUint32(count);
+            }),
+            Match.when(Match.bigint, (count) => {
+                writer.writeUint64(count);
+            }),
+            Match.orElse((bytes) => {
+                writer.writeUint32(bytes.length);
+                writer.writeBytes(bytes);
+            }),
+        ),
+    );
+    return writer.toUint8Array().slice();
+};
+
+const optionFields = (options: Record.ReadonlyRecord<string, string>) => wire(...Array.sortWith(Record.toEntries(options), ([name]) => name, Order.String).flatMap(([name, value]) => [name, value === '' ? '' : wire(value)]));
 
 const decodeCertDate = (date: Date): Effect.Effect<Option.Option<DateTime.Utc>, SshError> => (Number.isNaN(date.getTime()) ? Effect.succeedNone : Effect.fromOption(DateTime.make(date), keyError('certificate timestamp out of range')).pipe(Effect.asSome));
 
@@ -68,7 +90,21 @@ const SshKey = {
         const [validAfter, validBefore, publicKey, signatureKey] = yield* Effect.all([decodeCertDate(parsed.validAfter), decodeCertDate(parsed.validBefore), tryKey('certificate public key export', () => parsed.publicKey.toSSH()), tryKey('certificate signature key export', () => parsed.signatureKey.toSSH())], {
             concurrency: 'unbounded',
         });
-        return { type: parsed.certType, keyId: parsed.keyId, serial: parsed.serial, principals: parsed.principals, validAfter, validBefore, publicKey, signatureKey, criticalOptions: parsed.criticalOptions, extensions: parsed.extensions, raw: certificate.trim() };
+        const { criticalOptions, extensions } = yield* Effect.try({
+            try: () => {
+                const reader = new SshReader(parsed.toBlob().keyData);
+                const field = () => reader.readBytes(reader.readUint32());
+                const options = () => Record.fromEntries(Array.unfold(new SshReader(field()), (held) => (held.remaining() === 0 ? Option.none() : Option.some([[held.readString(), held.readUint32() === 0 ? '' : held.readString()] as const, held] as const))));
+                Array.makeBy(2, field);
+                AlgorithmRegistry.get(parsed.publicKey.keyType).parsePublicKey(reader);
+                reader.seek(reader.getOffset() + 12);
+                Array.makeBy(2, field);
+                reader.seek(reader.getOffset() + 16);
+                return { criticalOptions: options(), extensions: options() };
+            },
+            catch: keyError('invalid certificate'),
+        });
+        return { type: parsed.certType, keyId: parsed.keyId, serial: parsed.serial, principals: parsed.principals, validAfter, validBefore, publicKey, signatureKey, criticalOptions, extensions, raw: certificate.trim() };
     }),
     issueCertificate: Effect.fn('SshKey.issueCertificate')(function* (options: {
         readonly publicKey: string;
@@ -124,19 +160,25 @@ const SshKey = {
                     ),
                 ),
         });
-        const serial = options.serial ?? new SshReader(yield* Option.match(yield* Effect.serviceOption(SecureRandom.SecureRandom), { onNone: () => Effect.sync(() => SecureRandom.randomBytesUnsafe(8)), onSome: (service) => service.randomBytes(8) })).readUint64();
+        const entropy = new SshReader(yield* Option.match(yield* Effect.serviceOption(SecureRandom.SecureRandom), { onNone: () => Effect.sync(() => SecureRandom.randomBytesUnsafe(40)), onSome: (service) => service.randomBytes(40) }));
+        const nonce = entropy.readBytes(32);
+        const serial = options.serial ?? entropy.readUint64();
         const [subjectPub, caPrivate] = yield* Effect.all([tryKey('invalid subject public key', () => SshPublicKey.fromSSH(options.publicKey)), tryKey('invalid CA private key', () => SshPrivateKey.fromSSH(Redacted.value(options.caPrivateKey)))], { concurrency: 'unbounded' });
         const caPublic = yield* tryKey('CA public key derivation', () => caPrivate.getPublicKey());
-        const builder = SSH.createCertificate(subjectPub)
-            .setSerial(serial)
-            .setType(certType)
-            .setKeyId(options.keyId)
-            .setValidPrincipals([...options.principals])
-            .setValidity(afterSec, beforeSec)
-            .setCriticalOptions(sortOptions(criticalOptions))
-            .setExtensions(sortOptions(extensions));
-        const signed = yield* tryKey('certificate signing', () => builder.sign({ signatureKey: caPublic, privateKey: caPrivate.toWebCrypto(), crypto: getCrypto() }));
-        return yield* tryKey('certificate export', () => signed.toSSH());
+        const { authority, type, stated } = yield* Effect.try({
+            try: () => {
+                const { type: keyType, keyData } = subjectPub.getBlob();
+                const certificateType = AlgorithmRegistry.get(keyType).getCertificateType();
+                return {
+                    authority: AlgorithmRegistry.get(caPublic.keyType),
+                    type: certificateType,
+                    stated: Bytes.concat([wire(certificateType, nonce), keyData.subarray(wire(keyType).length), wire(serial, certType === 'user' ? 1 : 2, options.keyId, wire(...options.principals), afterSec, beforeSec, optionFields(criticalOptions), optionFields(extensions), '', caPublic.getBlob().keyData)]),
+                };
+            },
+            catch: keyError('certificate signing'),
+        });
+        const signature = yield* tryKey('certificate signing', () => authority.sign({ privateKey: caPrivate.toWebCrypto(), data: stated, crypto: getCrypto() }));
+        return `${type} ${Bytes.concat([stated, wire(authority.encodeSignature({ signature: new Uint8Array(signature), algo: authority.getSignatureAlgo() }))]).toBase64()}`;
     }),
     verifyCertificate: Effect.fn('SshKey.verifyCertificate')(function* (
         certificate: string,
