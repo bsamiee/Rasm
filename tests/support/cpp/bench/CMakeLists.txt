@@ -127,7 +127,7 @@ if(counting_available)
             target_compile_definitions(rasm-bench-interposer PRIVATE _GNU_SOURCE)
         endif()
         add_dependencies(rasm-bench rasm-bench-interposer)
-        set(counting_value "$<TARGET_FILE:rasm-bench-interposer>")
+        set(counting_value "$<TARGET_FILE_NAME:rasm-bench-interposer>")
     endif()
 endif()
 

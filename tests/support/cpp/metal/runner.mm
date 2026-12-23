@@ -332,7 +332,7 @@ auto record_gpu_context() -> void {
     std::ranges::for_each(test::metal::default_device().transform(described_by).value_or({}), [](const auto& row) { benchmark::AddCustomContext(row.first, row.second); });
 }
 
-auto open_context(const std::filesystem::path& metallib, std::function<std::chrono::steady_clock::time_point()> now_fn) -> std::expected<std::shared_ptr<Bench_context>, std::string> {
+auto open_context(std::function<std::chrono::steady_clock::time_point()> now_fn, const std::filesystem::path& metallib) -> std::expected<std::shared_ptr<Bench_context>, std::string> {
     const auto clock = now_fn ? std::expected<void, std::string>{} : std::unexpected{std::string{"GPU benchmark requires a host clock"}};
     return clock.and_then([&] { return test::metal::Compute_harness::open(metallib).transform_error(described); }).transform([&now_fn](test::metal::Compute_harness harness) {
         auto inspector = test::metal::Pipeline_inspector::open(harness);

@@ -2,7 +2,7 @@ use core::fmt::Display;
 use core::iter;
 use std::path;
 
-use cargo_metadata::{DependencyKind, MetadataCommand};
+use cargo_metadata::DependencyKind;
 use clippy_utils::macros::{MacroCall, find_assert_args, find_assert_eq_args, first_node_macro_backtrace};
 use clippy_utils::res::MaybeResPath as _;
 use clippy_utils::{is_in_cfg_test, is_in_test_function, is_inside_always_const_context, sym};
@@ -14,7 +14,7 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 use rustc_span::{FileName, Symbol};
 
-use crate::origins::{assertions, cargo_test_target, expanded_externally};
+use crate::origins::{METADATA, assertions, cargo_test_target, expanded_externally};
 use crate::report::emit;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -29,7 +29,7 @@ fn development_target(cx: &LateContext<'_>) -> bool {
         emit(cx, ASSERTIONS_OUTSIDE_TESTS, CRATE_HIR_ID, cx.tcx.def_span(CRATE_DEF_ID), error.to_string(), |_| ());
         true
     };
-    match local.map(path::absolute).transpose().map(|absolute| (MetadataCommand::new().no_deps().exec(), absolute)) {
+    match local.map(path::absolute).transpose().map(|absolute| (METADATA.as_ref(), absolute)) {
         Err(error) => failed(&error),
         Ok((Err(error), _)) => failed(&error),
         Ok((Ok(metadata), absolute)) => {

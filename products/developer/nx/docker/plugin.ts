@@ -45,9 +45,7 @@ const plugin = Plugin({
                           .filter(context.isProject)
                           .map(read);
                       return {
-                          projects: Record.fromEntries(
-                              members.filter(({ engine, images }) => engine || images).map(({ root: at, manifest, engine, images }): readonly [string, Plugin['ProjectDefinition']] => [at, { ...(engine && { metadata: { channels: ['containers'] } }), ...(images && { targets: [upgrade(at, manifest)] }) }]),
-                          ),
+                          projects: Record.fromEntries(members.filter(({ engine, images }) => engine || images).map(({ root: at, manifest, engine, images }) => [at, { ...(engine && { metadata: { channels: ['containers'] as const } }), ...(images && { targets: [upgrade(at, manifest)] }) }] as const)),
                           sources: [file, ...members.map(({ manifest }) => manifest)].map(escapeGlob),
                           listings: ['**/package.json', ...members.filter(({ images }) => images).map(({ root: at }) => beside(at))],
                       };

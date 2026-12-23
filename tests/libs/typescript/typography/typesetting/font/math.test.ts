@@ -4,7 +4,7 @@ import { Face } from '@rasm/typography/font/face';
 import { MathTable } from '@rasm/typography/font/math';
 import { Array, Effect, Layer, Option, Record } from 'effect';
 import { Digest } from 'effect/crypto';
-import { MathConstant } from 'harfbuzzjs/constants';
+import { MathConstant } from 'harfbuzzjs/font';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

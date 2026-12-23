@@ -29,6 +29,7 @@ typedef struct metal_denoise_plane {
     uint64_t byte_offset;
     uint64_t row_bytes;
     metal_pixel_format format;
+    uint32_t reserved;
 } metal_denoise_plane;
 
 typedef struct metal_denoise_request {

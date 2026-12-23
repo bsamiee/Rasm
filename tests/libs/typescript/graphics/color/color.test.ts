@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
-import { MapToAdaptiveCuspL, MapToAdaptiveGray } from '@texel/color';
+import { MapToCuspL, MapToGray } from '@texel/color';
 import { spaces } from 'colorjs.io/fn';
 import { ErrorReporter, Option, Result, Schema, flow } from 'effect';
 import { deviations } from '#/deviations';
@@ -158,8 +158,8 @@ describe(Color, () => {
 
     it('maps a yellow below its cusp darker toward gray and lighter toward the cusp', () => {
         const yellow = Color.of(spaces.OKLCH, [0.72, 0.3, 109]);
-        const towardGray = yellow.toGamut({ gamut: Color.gamuts.sRGB, method: MapToAdaptiveGray });
-        const towardCusp = yellow.toGamut({ gamut: Color.gamuts.sRGB, method: MapToAdaptiveCuspL });
+        const towardGray = yellow.toGamut({ gamut: Color.gamuts.sRGB, method: MapToGray });
+        const towardCusp = yellow.toGamut({ gamut: Color.gamuts.sRGB, method: MapToCuspL });
         assert.isBelow(oklch(towardGray).lightness, 0.72);
         assert.isAbove(oklch(towardCusp).lightness, 0.72);
         [towardGray, towardCusp].forEach((mapped) => {

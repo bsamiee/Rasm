@@ -38,6 +38,7 @@
 #include "bench/metric.hpp"
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
+#include "graphics/denoising/interface_digest.h"
 #include "metal/buffer.hpp"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
@@ -320,7 +321,7 @@ auto scene_of(id<MTLDevice> _Nonnull device, Extent extent, Fixture_spec spec) -
             });
         });
         const auto plane = [format = spec.format](
-                               id<MTLBuffer> _Nullable buffer) { return metal_denoise_plane{.buffer = (__bridge void*)buffer, .byte_offset = 0U, .row_bytes = 0U, .format = format}; };
+                               id<MTLBuffer> _Nullable buffer) { return metal_denoise_plane{.buffer = (__bridge void*)buffer, .byte_offset = 0U, .row_bytes = 0U, .format = format, .reserved = 0U}; };
         const auto frame = [&](id<MTLBuffer> color, const Exposure& exposure) {
             const metal_denoise_request request{
                 .image = plane(color),

@@ -10,6 +10,12 @@ const ASCII_LAYOUT: ReadonlyMap<string, string> = new Map([
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+declare global {
+    interface Navigator {
+        readonly keyboard?: { getLayoutMap(): Promise<ReadonlyMap<string, string>> };
+    }
+}
+
 const Options = Schema.Struct({ armDelay: Schema.Duration });
 
 const State = Schema.TaggedUnion({ Idle: {}, Arming: { startedAt: Schema.Finite }, Holding: { revealedAt: Schema.Finite }, Latched: { query: Schema.String }, Committed: { reason: Schema.Literals(['tap', 'release', 'enter', 'click']) }, Cancelled: { reason: Schema.Literals(['escape', 'blur', 'external']) } });

@@ -190,15 +190,6 @@
           "Testcontainers": "4.17.0"
         }
       },
-      "Testcontainers.Redis": {
-        "type": "Direct",
-        "requested": "[4.17.0, )",
-        "resolved": "4.17.0",
-        "contentHash": "4AEr8/FE4myGzo7SkCXUpGH+7OrflIio1amGxAf1oeLFEYRgfr4crrdiRRE4DgqVzNa4dyqdfpPGu5N4JObD+Q==",
-        "dependencies": {
-          "Testcontainers": "4.17.0"
-        }
-      },
       "Testcontainers.XunitV3": {
         "type": "Direct",
         "requested": "[4.17.0, )",
@@ -219,6 +210,11 @@
           "xunit.v3.assert": "[4.0.4]",
           "xunit.v3.core.mtp-v2": "[4.0.4]"
         }
+      },
+      "AWSSDK.Extensions.Numerics": {
+        "type": "Transitive",
+        "resolved": "4.1.100",
+        "contentHash": "NrBfkUSdDNYI3HmFqPiK0RDVbEnTaXiu29JIPUCqftLhLxaFAy1DaZCzSMQeMSYPI22u+C6mUW6GVOSp7L+lRA=="
       },
       "BouncyCastle.Cryptography": {
         "type": "Transitive",
@@ -495,11 +491,43 @@
           "xunit.v3.extensibility.core": "[4.0.4, )"
         }
       },
+      "rasm.testing.containers": {
+        "type": "Project",
+        "dependencies": {
+          "AWSSDK.Core": "[4.1.100.3, )",
+          "AWSSDK.S3": "[4.1.100.2, )",
+          "Npgsql": "[11.0.0, )",
+          "Testcontainers": "[4.17.0, )",
+          "Testcontainers.PostgreSql": "[4.17.0, )",
+          "Testcontainers.Redis": "[4.17.0, )",
+          "Testcontainers.XunitV3": "[4.17.0, )",
+          "xunit.v3.common": "[4.0.4, )"
+        }
+      },
       "rasm.traversals": {
         "type": "Project",
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
           "QuikGraph": "[2.5.0, )"
+        }
+      },
+      "AWSSDK.Core": {
+        "type": "CentralTransitive",
+        "requested": "[4.1.100.3, )",
+        "resolved": "4.1.100.3",
+        "contentHash": "tt2X1DJ07KJYHZJLZX8hRBYBDubYq9rm41SZco+yZT5IeLHL3ucAT6CG24TG80nyMb/Y/G1Mti6DxgK2hgVxqg==",
+        "dependencies": {
+          "AWSSDK.Extensions.Numerics": "[4.1.100, 5.0.0)",
+          "System.IO.Hashing": "11.0.0"
+        }
+      },
+      "AWSSDK.S3": {
+        "type": "CentralTransitive",
+        "requested": "[4.1.100.2, )",
+        "resolved": "4.1.100.2",
+        "contentHash": "taRPmS9MAKsL7mbwaeWDq/VHVcSQOUEqC7G7FgztEJP0Ihfc9DTGFUXfRmlYZRo8e1Wo53U0y/KR8WoTR4RLpQ==",
+        "dependencies": {
+          "AWSSDK.Core": "[4.1.100.2, 5.0.0)"
         }
       },
       "BitFaster.Caching": {
@@ -757,6 +785,15 @@
         "requested": "[11.0.1, )",
         "resolved": "11.0.1",
         "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv+FDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
+      },
+      "Testcontainers.Redis": {
+        "type": "CentralTransitive",
+        "requested": "[4.17.0, )",
+        "resolved": "4.17.0",
+        "contentHash": "4AEr8/FE4myGzo7SkCXUpGH+7OrflIio1amGxAf1oeLFEYRgfr4crrdiRRE4DgqVzNa4dyqdfpPGu5N4JObD+Q==",
+        "dependencies": {
+          "Testcontainers": "4.17.0"
+        }
       },
       "Thinktecture.Runtime.Extensions": {
         "type": "CentralTransitive",

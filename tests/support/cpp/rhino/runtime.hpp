@@ -21,6 +21,7 @@
 #include "rhino/geometry_kernel.hpp"
 #include "rhino/headless_document.hpp"
 #include "rhino/session/interface.h"
+#include "rhino/session/interface_digest.h"
 #include "rhino/session/library.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/host.hpp"

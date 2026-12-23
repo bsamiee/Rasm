@@ -312,7 +312,7 @@ static inline auto reprojected(
 
 static inline auto illumination(const metal_projection_parameters lens, const float2 pixel) -> float {
     const float3 heading = direction(lens, window_of(lens), pixel);
-    return relative_illumination(heading.z * heading.z, metal::length_squared(heading.xy));
+    return present(relative_illumination(heading.z * heading.z, metal::length_squared(heading.xy)), present(heading));
 }
 
 // --- [CAMERAS]

@@ -5,7 +5,6 @@ use std::io::{self, ErrorKind};
 use std::path::{self, Path, PathBuf};
 use std::sync::Arc;
 
-use cargo_metadata::MetadataCommand;
 use clippy_utils::tokenize_with_text;
 use itertools::Itertools as _;
 use rustc_ast::visit;
@@ -27,6 +26,7 @@ use rustc_session::parse::ParseSess;
 use rustc_span::{BytePos, FileName, Ident, Pos as _, RelativeBytePos, SourceFile, Span, Symbol, kw, sym};
 
 use super::ORPHAN_MODULE;
+use crate::origins::METADATA;
 use crate::report::emit;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -95,7 +95,7 @@ impl Sources {
             let mut known = ids.into_iter().collect::<FxHashSet<_>>();
 
             let rooted = local(&crate_file.name).map(path::absolute).transpose().inspect_err(|error| failed(error)).ok()?;
-            let metadata = MetadataCommand::new().no_deps().exec().inspect_err(|error| failed(error)).ok()?;
+            let metadata = METADATA.as_ref().inspect_err(|error| failed(error)).ok()?;
             let package = metadata.packages.iter().find(|package| package.targets.iter().any(|target| rooted.as_deref() == Some(target.src_path.as_std_path()))).or_else(|| {
                 failed(&format_args!("no package of the workspace at `{}` names this crate root as a target", metadata.workspace_root));
                 None

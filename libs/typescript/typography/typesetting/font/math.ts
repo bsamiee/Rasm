@@ -1,6 +1,7 @@
 import { Array, Data, Function, Number, Option, Order, Record, Result, Struct } from 'effect';
 import type { GlyphExtents } from 'harfbuzzjs';
-import { Direction, MathConstant, MathKernCorner } from 'harfbuzzjs/constants';
+import { Direction } from 'harfbuzzjs/engine/buffer';
+import { MathConstant, MathKernCorner } from 'harfbuzzjs/font';
 import type { Face } from '#/font/face';
 
 // --- [VALUES] --------------------------------------------------------------------------

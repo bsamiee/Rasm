@@ -19,13 +19,13 @@ import { configureZone } from '#/zone';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const createCloudResources = Effect.fnUntraced(function* ({ description, owner, name, project, hosting, localDomain }: Readonly<Record<'description' | 'owner' | 'name' | 'project' | 'localDomain', string>> & { readonly hosting: readonly string[] }) {
+const createCloudResources = Effect.fnUntraced(function* ({ description, owner, name, project, hosted, localDomain }: Readonly<Record<'description' | 'owner' | 'name' | 'project' | 'localDomain', string>> & { readonly hosted: readonly string[] }) {
     const inventory = yield* Inventory.read;
     const {
         cloudflare: { accountId },
         secretReferences,
     } = inventory;
-    const receiver = yield* Hosting.webhook(hosting);
+    const receiver = yield* Hosting.webhook(hosted);
     const feedHostname = yield* Xcconfig.setting(workspaceRoot, '.config/xcode/app.xcconfig', 'SPARKLE_FEED_URL').pipe(
         Effect.flatMap((feed) =>
             Effect.fromOption(

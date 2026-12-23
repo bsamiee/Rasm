@@ -23,6 +23,7 @@
 #include <cstdlib>
 #include <exception>
 #include <expected>
+#include <filesystem>
 #include <format>
 #include <functional>
 #include <limits>
@@ -243,8 +244,11 @@ auto contain(std::invocable auto operation, std::invocable<std::string_view> aut
 }
 
 auto counting_environment() -> std::string {
-    constexpr std::array stated{std::pair<std::string_view, std::string_view>{BENCH_COUNTING_VARIABLE, BENCH_COUNTING_VALUE}};
-    return glz::ex::write_json(stated | std::views::filter([](const auto& row) static { return !row.second.empty(); }) | std::ranges::to<std::map>());
+    constexpr std::string_view stated{BENCH_COUNTING_VALUE};
+    const auto ledger = cpptrace::raw_trace{.frames = {std::bit_cast<cpptrace::frame_ptr>(&bench_ledger_start)}}.resolve_object_trace();
+    const auto interposer = std::filesystem::path{ledger.frames.front().object_path}.replace_filename(stated);
+    const std::array rows{std::pair<std::string_view, std::string>{BENCH_COUNTING_VARIABLE, std::filesystem::is_regular_file(interposer) ? interposer.string() : std::string{stated}}};
+    return glz::ex::write_json(rows | std::views::filter([](const auto& row) static { return !row.second.empty(); }) | std::ranges::to<std::map>());
 }
 
 }

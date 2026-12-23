@@ -1,6 +1,7 @@
 import { Option, Record, Schema, Struct } from 'effect';
-import type { Font } from 'harfbuzzjs';
-import { BaselineTag, Direction, MetricsTag, StyleTag } from 'harfbuzzjs/constants';
+import { Direction } from 'harfbuzzjs/engine/buffer';
+import { MetricsTag } from 'harfbuzzjs/engine/font';
+import { BaselineTag, type Font, StyleTag } from 'harfbuzzjs/font';
 import type { Tables } from '#/font/tables';
 
 // --- [VALUES] --------------------------------------------------------------------------

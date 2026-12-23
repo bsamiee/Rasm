@@ -43,7 +43,7 @@ auto subscribe(const test::Library_session& library, Listener& listener, rhino_e
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(test::Headless_document, "Each replacement reaches exactly the eligible listeners still subscribed when the queue drains", "[rhino][events]") {
+TEST_CASE_METHOD(test::Headless_document, "Each replacement reaches exactly the eligible listeners still subscribed when the queue drains", "[isolated][rhino][events]") {
     REQUIRE(ready());
 
     struct Listener {
@@ -100,7 +100,7 @@ TEST_CASE_METHOD(test::Headless_document, "Each replacement reaches exactly the 
     CHECK(std::array{kept.releases, detached.releases, late.releases, visible.releases} == std::array{1U, 1U, 1U, 1U});
 }
 
-TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent vetoes and discards a vote withdrawn during its callback", "[rhino][events]") {
+TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent vetoes and discards a vote withdrawn during its callback", "[isolated][rhino][events]") {
     REQUIRE(ready());
     auto& table = document()->m_layer_table;
     const std::array layers{table.AddLayer(), table.AddLayer(), table.AddLayer()};

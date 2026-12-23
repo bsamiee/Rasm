@@ -5,7 +5,7 @@ import { Point } from '@rasm/vector/primitives/point';
 import { Transform } from '@rasm/vector/primitives/transform';
 import { Array, Chunk, Data, Effect, Equal, Option, Order, pipe, Record, Schema, Struct } from 'effect';
 import { type ColorLine, type ColorStop, type GlyphExtents, PaintFuncs } from 'harfbuzzjs';
-import { PaintCompositeMode, PaintExtend } from 'harfbuzzjs/constants';
+import { PaintCompositeMode, PaintExtend } from 'harfbuzzjs/engine/types';
 import { TypographyError } from '#/errors';
 import type { Face } from '#/font/face';
 import { Outline } from '#/shaping/outline';

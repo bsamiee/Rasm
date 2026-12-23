@@ -112,7 +112,7 @@ extern "C" auto LLVMFuzzerTestOneInput(const std::uint8_t* bytes, std::size_t le
 }
 
 TEST_CASE("every corpus input keeps the model") {
-    const auto path = GENERATE(from_range(files_of(SEED_CORPUS)));
+    const auto path = GENERATE(from_range(files_of("corpus")));
     CAPTURE(path.string());
     CHECK(violation(bytes_of(path)) == std::nullopt);
 }
@@ -238,7 +238,7 @@ TEST_CASE("doubled values fill their range and leave both guards untouched", "[g
     const auto step = GENERATE(-1, 0, 1);
     @autoreleasepool {
         constexpr int guard = std::numeric_limits<int>::min();
-        const auto gpu = checked(Gpu::open(TEST_METALLIB));
+        const auto gpu = checked(Gpu::open(beside_executable("kernels.metallib")));
         const auto count = checked(gpu.execution_width("doubled")) + step;
         CAPTURE(count);
         const auto source = std::views::iota(1, count + 1) | std::ranges::to<std::vector>();

@@ -102,6 +102,8 @@ int pthread_mutex_lock(pthread_mutex_t* mutex) {
 
 static constexpr char interposer_marker = 0;
 
-[[gnu::constructor]] static void register_interposer(void) { bench_register_interposer(&interposer_marker); }
+static void register_interposer(void) { bench_register_interposer(&interposer_marker); }
+
+[[gnu::section(".init_array"), gnu::used]] static void (*const registration)(void) = register_interposer;
 
 #pragma clang assume_nonnull end

@@ -1,8 +1,8 @@
-diff --git a/rules/properties-order/checkNodeForOrder.js b/rules/properties-order/checkNodeForOrder.js
-index a776eb1ef9a6fa643380db2dc4add6d79a4a3c57..52dccbbb82cdd7f9939081b0aa8c8efc4c467b8f 100644
---- a/rules/properties-order/checkNodeForOrder.js
-+++ b/rules/properties-order/checkNodeForOrder.js
-@@ -1,85 +1,91 @@
+diff --git c/rules/properties-order/checkNodeForOrder.js i/rules/properties-order/checkNodeForOrder.js
+index a776eb1..816e2ee 100644
+--- c/rules/properties-order/checkNodeForOrder.js
++++ i/rules/properties-order/checkNodeForOrder.js
+@@ -1,13 +1,45 @@
 +import postcss from 'postcss';
  import stylelint from 'stylelint';
  import { sortNodeProperties } from 'postcss-sorting';
@@ -15,168 +15,80 @@ index a776eb1ef9a6fa643380db2dc4add6d79a4a3c57..52dccbbb82cdd7f9939081b0aa8c8efc
  import { messages } from './messages.js';
  
 -export function checkNodeForOrder({ node, primaryOption, unspecified, result, expectedOrder }) {
--	/*
--		Solution is not ideal.
--
--		1. Stylelint requires to use `fix` function for every report since 16.8.2 https://stylelint.io/user-guide/options/#fix:~:text=When%20a%20rule%20relies%20on%20the%20deprecated%20context.fix%20and%20a%20source%20contains%3A Otherwise it will not run fixer if disabled comments present anywhere in the source.
--
--		2. PostCSS Sorting sometimes can't fix order, because fixing could break the code. https://github.com/hudochenkov/postcss-sorting?tab=readme-ov-file#caveats
--
--		3. Fixing an order piece by piece is complicated, because it affects multiple properties. With fixing one by one it is possible that one property if fixed, but then another property, which related to the first one, is fixed, and that introduce a new error with the first property.
--
--		Given all that this is what code does:
--
--		- Check order of properties
--		- If order is correct, do nothing
--		- If order is incorrect, run fixer
--		- Fixer fixes the WHOLE file
--		- Check order of properties again and report violations WITHOUT fixer
--		- Because Stylelint runs fixer for every violation, but we already fixed the whole file, skip the fixer for the next violations
--	*/
--	let hasRunFixer = false;
--
--	checkAndReport(fixer);
--
--	function checkAndReport(fix) {
--		const allPropertiesData = node.nodes
--			.filter((item) => isProperty(item))
--			.map((item) => getNodeData(item, expectedOrder));
--
--		allPropertiesData.forEach((propertyData, index, listOfProperties) => {
--			// Skip first decl
--			if (index === 0) {
--				return;
--			}
-+const affected = (name, path = []) => path.includes(name)
-+	? []
-+	: [name, ...(Object.hasOwn(shorthandData, name)
-+		? shorthandData[name].flatMap((longhand) => affected(longhand, [...path, name]))
-+		: [])];
-+const effects = new Map(Object.keys(shorthandData).map((name) => [name, [...new Set(affected(name))]]));
- 
--			const previousPropertyData = listOfProperties[index - 1];
-+export function checkNodeForOrder({ node, primaryOption, unspecified, result, expectedOrder }) {
-+	const barriers = node.nodes.flatMap((child, index) =>
-+		child.type === 'rule' || child.type === 'atrule' || (child.type === 'decl' && child.prop.toLowerCase() === 'all') ? [index] : [],
-+	);
-+	const order = {
-+		order: createFlatOrder(primaryOption),
-+		unspecifiedPropertiesPosition: unspecified === 'ignore' ? 'bottom' : unspecified,
-+	};
++const affected = (name, path = []) => path.includes(name) ? [] : [name, ...(Object.hasOwn(shorthandData, name) ? shorthandData[name].flatMap((longhand) => affected(longhand, [...path, name])) : [])];
 +
-+	const ranges = [...barriers, node.nodes.length].flatMap((end, index) => {
-+		const start = (barriers[index - 1] ?? -1) + 1;
-+		const writes = node.nodes.slice(start, end).flatMap((child, offset) => {
++// Runs whose order never changes the cascade: a nested rule or `all` ends one, and so does a second write of a property under another name
++function cascadeRuns({ nodes }, expectedOrder) {
++	const barriers = nodes.flatMap((child, index) => child.type === 'rule' || child.type === 'atrule' || child.prop?.toLowerCase() === 'all' ? [index] : []);
++	return [...barriers, nodes.length].flatMap((end, at) => {
++		const start = (barriers[at - 1] ?? -1) + 1;
++		const writes = nodes.slice(start, end).flatMap((child, offset) => {
 +			const { name, unprefixedName } = getNodeData(child, expectedOrder);
-+			return name === undefined ? [] : (effects.get(unprefixedName) ?? [unprefixedName]).map((property) => ({
-+				key: child.important ? `${property}!` : property,
-+				name: name.toLowerCase(),
-+				index: start + offset,
-+			}));
++			return name === undefined ? [] : affected(unprefixedName).map((property) => ({ key: `${property}${child.important ? '!' : ''}`, name: name.toLowerCase(), index: start + offset }));
 +		});
-+		const cuts = Map.groupBy(writes, ({ key }) => key).values().flatMap((group) =>
-+			group.flatMap(({ name, index }, at) => at && group[at - 1].name !== name ? [index] : []),
-+		);
-+		const starts = [start, ...new Set(cuts)].toSorted((left, right) => left - right);
-+
-+		return starts.map((begin, at) => [begin, starts[at + 1] ?? end]);
++		const cuts = [...Map.groupBy(writes, ({ key }) => key).values()].flatMap((group) => group.flatMap(({ name, index }, i) => i > 0 && group[i - 1].name !== name ? [index] : []));
++		const starts = [...new Set([start, ...cuts])].toSorted((a, b) => a - b);
++		return starts.map((begin, i) => [begin, starts[i + 1] ?? end]);
 +	});
++}
 +
-+	ranges.forEach(([start, end]) => {
-+		let hasRunFixer = false;
++function sortRun(node, start, end, order) {
++	if (start === 0 && end === node.nodes.length) return sortNodeProperties(node, order);
++	const next = node.nodes[end];
++	const run = node.type === 'atrule' ? postcss.atRule({ name: node.name, nodes: [] }) : postcss.rule({ selector: node.selector ?? '', nodes: [] });
++	run.append(node.nodes.slice(start, end));
++	sortNodeProperties(run, order);
++	[...run.nodes].forEach((child) => (next ? node.insertBefore(next, child) : node.append(child)));
++}
 +
-+		checkAndReport(fixer);
++export function checkNodeForOrder(options) {
++	cascadeRuns(options.node, options.expectedOrder).forEach(([start, end]) => checkRun({ ...options, start, end }));
++}
 +
-+		function checkAndReport(fix) {
-+			const properties = node.nodes.slice(start, end).filter(isProperty).map((item) => getNodeData(item, expectedOrder));
-+
-+			properties.slice(1).forEach((propertyData, index) => {
-+				const { isCorrect, firstNode, secondNode } = checkOrder({
-+					firstPropertyData: properties[index],
-+					secondPropertyData: propertyData,
-+					unspecified,
-+					allPropertiesData: properties.slice(0, index + 1),
-+				});
++function checkRun({ node, primaryOption, unspecified, result, expectedOrder, start, end }) {
+ 	/*
+ 		Solution is not ideal.
  
--			const checkedOrder = checkOrder({
--				firstPropertyData: previousPropertyData,
--				secondPropertyData: propertyData,
--				unspecified,
--				allPropertiesData: listOfProperties.slice(0, index),
-+				if (!isCorrect) {
-+					stylelint.utils.report({
-+						message: messages.expected(secondNode.name, firstNode.name, secondNode.orderData?.groupName),
-+						node: secondNode.node, result, ruleName, fix,
-+					});
-+				}
- 			});
-+		}
+@@ -31,7 +63,7 @@ export function checkNodeForOrder({ node, primaryOption, unspecified, result, ex
+ 	checkAndReport(fixer);
  
--			if (!checkedOrder.isCorrect) {
--				const { orderData } = checkedOrder.secondNode;
--
--				stylelint.utils.report({
--					message: messages.expected(
--						checkedOrder.secondNode.name,
--						checkedOrder.firstNode.name,
--						orderData && orderData.groupName,
--					),
--					node: checkedOrder.secondNode.node,
--					result,
--					ruleName,
--					fix,
--				});
-+		function fixer() {
-+			if (hasRunFixer) return;
-+			hasRunFixer = true;
-+
-+			if (start === 0 && end === node.nodes.length) {
-+				sortNodeProperties(node, order);
-+			} else {
-+				const boundary = node.nodes[end];
-+				const group = node.type === 'atrule' ? postcss.atRule({ name: node.name, nodes: [] }) : postcss.rule({ selector: node.selector ?? '', nodes: [] });
-+
-+				group.append(node.nodes.slice(start, end));
-+				sortNodeProperties(group, order);
-+				[...group.nodes].forEach((decl) =>
-+					boundary ? node.insertBefore(boundary, decl) : node.append(decl),
-+				);
- 			}
--		});
--	}
+ 	function checkAndReport(fix) {
+-		const allPropertiesData = node.nodes
++		const allPropertiesData = node.nodes.slice(start, end)
+ 			.filter((item) => isProperty(item))
+ 			.map((item) => getNodeData(item, expectedOrder));
  
--	function fixer() {
--		if (hasRunFixer) {
--			return;
-+			checkAndReport();
+@@ -73,7 +105,7 @@ export function checkNodeForOrder({ node, primaryOption, unspecified, result, ex
+ 			return;
  		}
--
+ 
 -		sortNodeProperties(node, {
--			order: createFlatOrder(primaryOption),
--			unspecifiedPropertiesPosition: unspecified === 'ignore' ? 'bottom' : unspecified,
--		});
--
--		hasRunFixer = true;
--
--		checkAndReport();
--	}
-+	});
- }
-diff --git a/utils/shorthandData.js b/utils/shorthandData.js
-index ccf8ee838ac6497b01f895d724000e63b1aa91e4..a134b48f53511f716e2e869597af9fcbcf6727c6 100644
---- a/utils/shorthandData.js
-+++ b/utils/shorthandData.js
-@@ -1,2 +1,6 @@
++		sortRun(node, start, end, {
+ 			order: createFlatOrder(primaryOption),
+ 			unspecifiedPropertiesPosition: unspecified === 'ignore' ? 'bottom' : unspecified,
+ 		});
+diff --git c/utils/shorthandData.js i/utils/shorthandData.js
+index ccf8ee8..f9dc5ce 100644
+--- c/utils/shorthandData.js
++++ i/utils/shorthandData.js
+@@ -1,5 +1,9 @@
  /** @type {Record<string, string[]>} */
  export const shorthandData = {
 +	...Object.fromEntries(['', 'min-', 'max-', 'contain-intrinsic-'].flatMap((prefix) =>
 +		['inline', 'block'].map((axis) => [`${prefix}${axis}-size`, [`${prefix}width`, `${prefix}height`]]),
 +	)),
 +	'word-wrap': ['overflow-wrap'],
-@@ -183 +187,2 @@ export const shorthandData = {
--		'font-synthesis-small-caps',
-+		'font-synthesis-small-caps',
+ 	margin: [
+ 		'margin-top',
+ 		'margin-bottom',
+@@ -181,6 +185,7 @@ export const shorthandData = {
+ 		'font-synthesis-weight',
+ 		'font-synthesis-style',
+ 		'font-synthesis-small-caps',
 +		'font-synthesis-position',
+ 	],
+ 	'font-variant': [
+ 		'font-variant-ligatures',
 @@ -192,6 +197,7 @@ export const shorthandData = {
  		'font-variant-emoji',
  	],
@@ -185,7 +97,11 @@ index ccf8ee838ac6497b01f895d724000e63b1aa91e4..a134b48f53511f716e2e869597af9fcb
  		'border-inline',
  		'border-block',
  		'border-top',
-@@ -472 +478,2 @@ export const shorthandData = {
--	mask: [
-+	mask: [
+@@ -470,6 +476,7 @@ export const shorthandData = {
+ 	'white-space': ['white-space-collapse', 'text-wrap-mode'],
+ 	'line-clamp': ['max-lines', 'block-ellipsis', 'continue'],
+ 	mask: [
 +		'mask-border',
+ 		'mask-image',
+ 		'mask-mode',
+ 		'mask-position',

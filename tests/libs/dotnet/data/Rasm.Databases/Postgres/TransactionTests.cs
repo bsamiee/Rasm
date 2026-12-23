@@ -6,6 +6,7 @@ using JasperFx.Events.Projections;
 using JasperFx.Events.Tags;
 using LinqToDB.Mapping;
 using Marten.Events.Aggregation;
+using NodaTime;
 using Npgsql;
 using Rasm.Databases.Postgres;
 using Rasm.Storage.Documents;
@@ -34,15 +35,16 @@ public sealed class StatementProjection : SingleStreamProjection<Statement, Guid
 public sealed class TransactionTests(PostgresCluster cluster) {
     private sealed record Account(string Name, long Amount);
 
+    private static readonly IO<Instant> s_now = IO.pure(Instant.FromUtc(2026, 1, 1, 0, 0));
     private static readonly StoreSchema s_accounts = StoreSchema.Empty.Entity<Account>(static map => map
         .HasAttribute(new TableAttribute("accounts") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Name));
 
     [Fact(Timeout = 60_000)]
     public async Task ASerializableRetryRecomputesTheBalanceFromTheWinningCommit() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token, s_accounts);
-        await using Store writer = await address.Open(PostgresServer.Now).RunAsync(token);
-        await using Store reader = await address.Open(PostgresServer.Now, new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(1)))).RunAsync(token);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token, s_accounts);
+        await using Store writer = await address.Open(s_now).RunAsync(token);
+        await using Store reader = await address.Open(s_now, new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(1)))).RunAsync(token);
         _ = await writer.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         _ = await writer.Run(Tables.Write(WriteMode.Insert, Seq(new Account("cash", 5)))).RunAsync(token);
         Atom<int> attempts = Atom(0);
@@ -65,8 +67,8 @@ public sealed class TransactionTests(PostgresCluster cluster) {
     [InlineData(ConflictAction.Update)]
     public async Task ConcurrentUpsertsReturnOneInsertAndTheActualPredecessorOfTheOtherWriter(ConflictAction action) {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token, s_accounts);
-        await using Store store = await address.Open(PostgresServer.Now).RunAsync(token);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token, s_accounts);
+        await using Store store = await address.Open(s_now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using NpgsqlCommand observe = db.CreateCommand("""
@@ -101,8 +103,8 @@ public sealed class TransactionTests(PostgresCluster cluster) {
     [Fact]
     public async Task FilteredCopyCountsJsonRecordsAcrossBufferBoundariesEvenWithEmbeddedLineBreaks() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token, s_accounts);
-        await using Store store = await address.Open(PostgresServer.Now).RunAsync(token);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token, s_accounts);
+        await using Store store = await address.Open(s_now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using NpgsqlCommand seed = db.CreateCommand("""
@@ -120,16 +122,16 @@ public sealed class TransactionTests(PostgresCluster cluster) {
     [Fact(Timeout = 60_000)]
     public async Task ACommittedEventCannotAdvanceTheLogPastAnEarlierUncommittedSequence() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
         PostgresAddress projected = address with {
             StreamIdentity = StreamIdentity.AsGuid,
             EventTypes = [typeof(Posted)],
             Projections = [(new StatementProjection(), ProjectionLifecycle.Async)],
         };
-        await using (Store setup = await projected.Open(PostgresServer.Now).RunAsync(token))
+        await using (Store setup = await projected.Open(s_now).RunAsync(token))
             _ = await setup.Run(StoreSchema.Reconcile(SchemaMode.ApplyAllowRebuild)).RunAsync(token);
 
-        await using Store store = await (projected with { Daemon = DaemonMode.Solo }).Open(PostgresServer.Now).RunAsync(token);
+        await using Store store = await (projected with { Daemon = DaemonMode.Solo }).Open(s_now).RunAsync(token);
         Guid first = Guid.NewGuid();
         Guid other = Guid.NewGuid();
         Guid second = Guid.NewGuid();
@@ -154,9 +156,9 @@ public sealed class TransactionTests(PostgresCluster cluster) {
     [Fact]
     public async Task AStringStreamPageFiltersByEventTypeTagsAndCursorBeforeTakingItsLimit() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string _, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
+        (string _, PostgresAddress address) = await cluster.DatabaseAsync(token);
         await using Store store = await (address with { StreamIdentity = StreamIdentity.AsString, EventTypes = [typeof(Posted), typeof(MemoAdded)] })
-            .Open(PostgresServer.Now).RunAsync(token);
+            .Open(s_now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         StreamKey stream = new("cash");
         Guid id = Guid.NewGuid();
@@ -187,18 +189,18 @@ public sealed class TransactionTests(PostgresCluster cluster) {
     [MemberData(nameof(InvalidAppends), DisableDiscoveryEnumeration = true)]
     public async Task AnInvalidEventBatchIsRefusedBeforeOpeningAWriteSession(Operation<StreamReceipt> append) {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string _, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
+        (string _, PostgresAddress address) = await cluster.DatabaseAsync(token);
         await using Store store = await (address with { StreamIdentity = StreamIdentity.AsGuid, EventTypes = [typeof(Posted)] })
-            .Open(PostgresServer.Now).RunAsync(token);
+            .Open(s_now).RunAsync(token);
         _ = Expect.FailedReason(store.Check(append), StorageReason.Invalid);
     }
 
     [Fact]
     public async Task AStreamCanBeReadWithoutADaemonButItsGlobalPositionCannotBePromised() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string _, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
+        (string _, PostgresAddress address) = await cluster.DatabaseAsync(token);
         await using Store store = await (address with { StreamIdentity = StreamIdentity.AsGuid, EventTypes = [typeof(Posted)] })
-            .Open(PostgresServer.Now).RunAsync(token);
+            .Open(s_now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         Guid id = Guid.NewGuid();
         StreamKey stream = new(id);
@@ -211,12 +213,12 @@ public sealed class TransactionTests(PostgresCluster cluster) {
     [Fact]
     public async Task ADecisionUsesTheLatestBalanceWithoutRewritingHistoricalAggregates() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
         await using Store store = await (address with {
             StreamIdentity = StreamIdentity.AsGuid,
             EventTypes = [typeof(Posted)],
             Projections = [(new StatementProjection(), ProjectionLifecycle.Inline)],
-        }).Open(PostgresServer.Now).RunAsync(token);
+        }).Open(s_now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplyAllowRebuild)).RunAsync(token);
         Guid id = Guid.NewGuid();
         StreamKey stream = new(id);
@@ -237,13 +239,13 @@ public sealed class TransactionTests(PostgresCluster cluster) {
     [Fact]
     public async Task ARefusedTagDecisionPreservesTheDomainFailureAndAppendsNothing() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
         await using Store store = await (address with {
             StreamIdentity = StreamIdentity.AsGuid,
             EventTypes = [typeof(Posted)],
             EventTagTypes = [static options => options.RegisterTagType<BookTag, Guid>(static tag => tag.Id, "book")],
             Projections = [(new StatementProjection(), ProjectionLifecycle.Live)],
-        }).Open(PostgresServer.Now).RunAsync(token);
+        }).Open(s_now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplyAllowRebuild)).RunAsync(token);
         Guid id = Guid.NewGuid();
         _ = await store.Run(Events.Append(new StreamKey(id), Seq(new Posted(id, 7)))).RunAsync(token);
@@ -259,12 +261,12 @@ public sealed class TransactionTests(PostgresCluster cluster) {
     [Fact]
     public async Task AProjectionRebuildRestoresDeletedStateWithoutDuplicatingHistory() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
         await using Store store = await (address with {
             StreamIdentity = StreamIdentity.AsGuid,
             EventTypes = [typeof(Posted)],
             Projections = [(new StatementProjection(), ProjectionLifecycle.Async)],
-        }).Open(PostgresServer.Now).RunAsync(token);
+        }).Open(s_now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplyAllowRebuild)).RunAsync(token);
         Guid id = Guid.NewGuid();
         _ = await store.Run(Events.Append(new StreamKey(id), Seq(new Posted(id, 7), new Posted(id, -2)))).RunAsync(token);
@@ -284,11 +286,11 @@ public sealed class TransactionTests(PostgresCluster cluster) {
     [Fact]
     public async Task ARejectedDocumentChangeRollsBackItsEventAndLeavesTheExpectedVersionReusable() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (string _, PostgresAddress address) = await cluster.Primary.DatabaseAsync(token);
+        (string _, PostgresAddress address) = await cluster.DatabaseAsync(token);
         await using Store store = await (address with {
             StreamIdentity = StreamIdentity.AsGuid,
             EventTypes = [typeof(Posted)],
-        }).Open(PostgresServer.Now).RunAsync(token);
+        }).Open(s_now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         Guid id = Guid.NewGuid();
         StreamKey stream = new(id);

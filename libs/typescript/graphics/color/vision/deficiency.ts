@@ -19,7 +19,8 @@ const REDISTRIBUTION = [
     [0.7, 0, 1],
 ];
 
-const FUNDAMENTALS = Array.chunksOf(lms.matrix.SS2000, Struct.keys(CONES).length);
+const { matrix } = Schema.decodeUnknownSync(Schema.Struct({ matrix: Schema.Struct({ SS2000: Schema.Array(Schema.Finite) }) }))(lms);
+const FUNDAMENTALS = Array.chunksOf(matrix.SS2000, Struct.keys(CONES).length);
 const FUNDAMENTALS_INV = inv(FUNDAMENTALS);
 
 const LMS = new ColorSpace({
