@@ -16,6 +16,7 @@ minimumReleaseAge: 0 # Allows pnpm to select same-day prereleases during resolut
 modulesCacheMaxAge: 0 # Reclaims orphaned packages from the modules directory on install
 pnpmfile: .config/pnpmfile.mjs
 saveExact: true
+verifyDepsBeforeRun: error
 
 # --- [CATALOGS] -------------------------------------------------------------------------
 

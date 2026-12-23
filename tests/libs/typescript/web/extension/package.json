@@ -17,5 +17,10 @@
         "effect": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
+    },
+    "nx": {
+        "metadata": {
+            "host": "browser"
+        }
     }
 }

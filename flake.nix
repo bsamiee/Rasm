@@ -438,11 +438,15 @@
               browser = {
                 requires = [ "wasm" ];
                 variables = {
-                  PLAYWRIGHT_BROWSERS_PATH = "@root@/.cache/.build/playwright/browsers";
+                  PLAYWRIGHT_BROWSERS_PATH =
+                    if isDarwin then
+                      { command = ''printf %s "$HOME/Library/Caches/ms-playwright"''; }
+                    else
+                      "@cache@/ms-playwright";
                   PLAYWRIGHT_TRANSFORM_CACHE_DIR = "@root@/.cache/.build/playwright/transform";
                 };
                 setup = {
-                  browsers = "pnpm exec playwright install chromium firefox";
+                  browsers = "playwright install chromium firefox";
                   playwright = [
                     "pnpm"
                     "browsers"

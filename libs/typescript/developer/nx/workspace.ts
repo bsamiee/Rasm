@@ -97,15 +97,12 @@ const NxWorkspace = {
     isolatedDirectories: (root: string) => ({ NX_WORKSPACE_DATA_DIRECTORY: join(root, 'workspace-data'), NX_CACHE_DIRECTORY: join(root, 'cache') }),
     restore: ({ root, taskGraph, projectName = '', targetName = '', configurationName }: Pick<ExecutorContext, 'root' | 'taskGraph' | 'projectName' | 'targetName' | 'configurationName'>) => {
         const prerequisites = taskGraph?.dependencies[createTaskId(projectName, targetName, configurationName)] ?? [];
-        const manager = detectPackageManager(root);
-        const { exec, ciInstall } = getPackageManagerCommand(manager, root);
-
         return (tree: string) =>
             Effect.gen(function* () {
                 const { run } = yield* Effect.promise(() => import('@rasm/process/child/run'));
+                const { exec, ciInstall } = getPackageManagerCommand(detectPackageManager(tree), tree);
                 const env = { NX_CACHE_DIRECTORY: sharedDataDirectory(root, 'cache'), NX_WORKSPACE_DATA_DIRECTORY: sharedDataDirectory(root, 'workspace-data'), NX_PROJECT_GRAPH_CACHE_DIRECTORY: undefined, CACHE_DIR: join(tree, '.cache'), ARTIFACTS_DIR: join(tree, '.artifacts') };
-                const install = manager === 'pnpm' ? (['pnpm', 'install', '--frozen-lockfile', '--offline', '--frozen-store', '--store-dir', (yield* run(['pnpm', 'store', 'path'], { cwd: root })).stdout.trim()] as const) : String.split(ciInstall, ' ');
-                yield* run(install, { cwd: tree });
+                yield* run(String.split(ciInstall, ' '), { cwd: tree, env });
                 yield* Effect.forEach(prerequisites, ({ id }) => run([...String.split(exec, ' '), 'nx', 'run', id], { cwd: tree, env, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
             });
     },

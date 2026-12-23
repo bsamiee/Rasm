@@ -385,7 +385,6 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
         readProjectName,
         resolveOutput,
         exec: () => readExec(context),
-        execWords: () => readExec(context).split(/\s+/v).filter(String.isNonEmpty),
         executor: (n: string) => `${pluginName}:${n}`,
         nxExecutor: (n: string) => `${NxWorkspace.library.name}:${n}`,
         targetName: (v: string) => resolveTargetName(raw, v),

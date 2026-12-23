@@ -121,18 +121,18 @@ const plugin = Plugin({
                                       jsonCache: sharedJsonCache,
                                   });
                                   const providers = Array.dedupe(group.flatMap(Struct.get('providers')));
+                                  const { metadata: { host } = {}, implicitDependencies = [] } = Option.orElse(readJson(posix.join(root, 'project.json'), ProjectSettings), () => readJson(posix.join(root, 'package.json'), PackageSettings).pipe(Option.map(Struct.get('nx')))).pipe(
+                                      Option.getOrElse((): typeof ProjectSettings.Type => ({})),
+                                  );
                                   const sharedInputs = Array.dedupe([
                                       ...Array.dedupe(group.flatMap(({ home }) => (home !== root && NxWorkspace.isContained(home) ? [home] : []))).flatMap((home) => [NxWorkspace.fileset(home, '**/*'), `!${NxWorkspace.fileset(home, '**/*.md')}`]),
                                       ...triggers.map((trigger) => posix.join('{workspaceRoot}', trigger)),
                                       ...configInput.inputs,
-                                      platformInput,
+                                      (providers.length > 0 || host === 'browser') && 'browser' in (nxJsonConfiguration.namedInputs ?? {}) ? 'browser' : platformInput,
                                       { env: 'NODE_ENV' },
                                   ]);
                                   const hasMatches = ({ positive, exclude }: ReturnType<typeof toPatterns>) => HashMap.get(matched, exclude).pipe(Option.exists((found) => positive.some((pattern) => found.has(pattern))));
                                   const benched = benches.filter(hasMatches);
-                                  const { metadata: { host } = {}, implicitDependencies = [] } = Option.orElse(readJson(posix.join(root, 'project.json'), ProjectSettings), () => readJson(posix.join(root, 'package.json'), PackageSettings).pipe(Option.map(Struct.get('nx')))).pipe(
-                                      Option.getOrElse((): typeof ProjectSettings.Type => ({})),
-                                  );
                                   const builtProjects = implicitDependencies.filter((name) => !name.startsWith('!'));
                                   const benchExecutor = decodeTarget(readDeclaredTargets(root)[targetName('bench')]).pipe(Option.map(Struct.get('executor')));
                                   const benchmarkProviders = Array.dedupe(group.flatMap(providerFile));

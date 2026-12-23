@@ -31,7 +31,7 @@ const plugin = Plugin({
     technology: 'playwright',
     options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     nodes: (_missed, context) => {
-        const { options, workspaceRoot, exec, execWords, nxExecutor, targetName, isProject, relativize, readJson, resolveOutput, unregistered, platformInput } = context;
+        const { options, workspaceRoot, exec, nxExecutor, targetName, isProject, relativize, readJson, resolveOutput, unregistered, platformInput } = context;
         return (file: string) => {
             const home = posix.dirname(file);
             return isProject(home)
@@ -83,7 +83,6 @@ const plugin = Plugin({
                               chosen: tested,
                               flags: resolvedOutput === undefined ? [] : [`--output=${posix.join(to, 'test-results')}`],
                               variables: UndefinedOr.map(located, (held) => ({ ...held, ...Record.fromIterableWith(resolved.routes, (name) => [`PLAYWRIGHT_${name.toUpperCase()}_OUTPUT_DIR`, posix.join(to, name)]) })),
-                              inputs: [],
                               outputs: [...outputFolders, ...(resolvedOutput === undefined ? tested.map(Struct.get('outputDir')) : []), ...reported.filter(apart)],
                               description: `Runs every Playwright project a run without --project selects and ${targetName('pack')} does not run, with the projects each depends on and its teardown, after builds of dependencies and once each reused webServer task is ready`,
                           },
@@ -93,7 +92,6 @@ const plugin = Plugin({
                               chosen: packed,
                               flags: resolved.routes.length > 0 || resolved.reported.length > 0 ? [`--reporter=${resolved.quiet.join(',')}`] : [],
                               variables: located,
-                              inputs: [platformInput],
                               outputs: reach(packed).map(Struct.get('outputDir')),
                               description: `Writes files of Playwright projects ${packed.map(({ name }) => name).join(', ')} into their outputDir, which playwright test empties first, with the projects each depends on and its teardown, reporting through the config reporters that write no files, else the Playwright default reporter`,
                           },
@@ -102,23 +100,23 @@ const plugin = Plugin({
                           .filter(({ chosen }) => chosen.length > 0)
                           .map((row) => ({ ...row, files: new Set(reach(row.chosen).flatMap(Struct.get('files'))) }))
                           .toArray();
-                      const targets = rows.map(({ verb, merge, chosen, flags, variables, inputs, outputs, description, files }) => ({
+                      const targets = rows.map(({ verb, merge, chosen, flags, variables, outputs, description, files }) => ({
                           verb,
                           channels: [],
                           merge,
                           target: {
                               executor: nxExecutor('run'),
                               weight: resolved.workers,
-                              options: { commands: [[...execWords(), 'playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags]], cwd: home, ...(variables !== undefined && { env: variables }) },
+                              options: { commands: [['playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags]], cwd: home, ...(variables !== undefined && { env: variables }) },
                               dependsOn,
                               cache: true,
                               ...(tasks.length === 0 && { parallelism: false }),
                               inputs: [
                                   'default',
+                                  'browser' in (context.nxJsonConfiguration.namedInputs ?? {}) ? 'browser' : platformInput,
                                   ...outsideTestDirs,
                                   ...config.inputs,
                                   ...envInputs,
-                                  ...inputs,
                                   ...rows
                                       .flatMap((other) => (other.verb === verb ? [] : [...other.files.difference(files)]))
                                       .map((at) => {

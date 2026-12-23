@@ -163,8 +163,11 @@ jobs:
               uses: *nix-env
               with:
                   dev-shell: ci-browser
-            - name: Install browser dependencies
-              run: dev-setup playwright
+            - name: Install workspace dependencies
+              run: dev-setup pnpm
+            - name: Install Chromium for extension media
+              if: ${{ env.ATTACH != '' }}
+              run: playwright install --with-deps --no-shell chromium
 
             # --- [PUBLISH]
 
