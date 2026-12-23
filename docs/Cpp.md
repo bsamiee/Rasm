@@ -346,7 +346,8 @@ CMake’s File API lists binaries for dependents under `artifacts`. The separate
 - `.config/dotnet/ClangSharp.targets` runs `digest.cmake` in script mode for the `InterfaceDigest` a C# binding compares at load
 - Bindings fail their build on a built `.digest` that differs from the headers they read
 - `Package.swift` C targets compile or import `libs/cpp/graphics` package folders through each folder's `module.modulemap`
-- Each `.uplugin` entry in `nx.packages` maps a `Source/ThirdParty/` folder to the `root` of a C++ project and a `configuration` preset, `unreal` by default
+- Each `.uplugin` entry in `nx.packages` maps a `Source/ThirdParty/` folder to the `root` of a C++ project and a `configuration` preset
+- Omitted presets default to `unreal`
 - `@rasm/nx-unreal` adds cached target `install--<preset>-<engine release>` to that project, and plug-ins stating the project share its prefix
 - That target builds the project folder alone in a temporary tree, unsetting preset output directories with `-U`
 - Compiles copy each prefix into the plug-in under the engine's host folder first
