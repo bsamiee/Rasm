@@ -59,17 +59,12 @@
                 },
                 "cache": true,
                 "inputs": [
+                    "...",
                     "{projectRoot}/codegen.ts",
                     "{projectRoot}/errors.ts",
                     "{projectRoot}/programs/carapace.{nix,ts}",
                     "{projectRoot}/programs/usage.ts",
                     "{workspaceRoot}/flake.{nix,lock}",
-                    {
-                        "input": "codegen",
-                        "projects": [
-                            "@rasm/nx"
-                        ]
-                    },
                     {
                         "input": "production",
                         "projects": [

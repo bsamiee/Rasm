@@ -178,17 +178,12 @@
                 },
                 "cache": true,
                 "inputs": [
+                    "...",
                     "{projectRoot}/codegen.sh",
                     "{projectRoot}/page-validation.nix",
                     "{workspaceRoot}/.config/patches/git/page-validation.patch",
                     "{workspaceRoot}/flake.{nix,lock}",
                     "{workspaceRoot}/rust-toolchain.toml",
-                    {
-                        "input": "codegen",
-                        "projects": [
-                            "@rasm/nx"
-                        ]
-                    },
                     {
                         "input": "production",
                         "projects": [

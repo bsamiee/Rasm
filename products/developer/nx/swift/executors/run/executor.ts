@@ -52,7 +52,7 @@ const run = executor(
             const command = [program, ...args, ...compilerFlags, ...unparsed, ...resultFlags] as const;
             yield* dryRun ? Console.log(`would run: ${CommandLine.display(command)}`) : runSanitized(command, { cwd: root, stdin: 'inherit', stdout: output, stderr: 'inherit' });
         });
-        const execute = launch?.channels === undefined ? Effect.forEach(runs, invocation, { discard: true }).pipe(Effect.andThen(Effect.validate(checks, (argv, at) => invocation(argv, runs.length + at), { discard: true }))) : Effect.validate([...runs, ...checks], invocation, { discard: true });
+        const execute = launch.channels === undefined ? Effect.forEach(runs, invocation, { discard: true }).pipe(Effect.andThen(Effect.validate(checks, (argv, at) => invocation(argv, runs.length + at), { discard: true }))) : Effect.validate([...runs, ...checks], invocation, { discard: true });
         yield* dryRun
             ? execute
             : Effect.all([Effect.forEach(bundles, ({ kept }) => fs.remove(kept, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true }), Effect.forEach(logged, (at) => fs.makeDirectory(dirname(at), { recursive: true }).pipe(Effect.andThen(fs.writeFileString(at, ''))), { discard: true })], {

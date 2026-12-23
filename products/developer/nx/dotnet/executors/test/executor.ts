@@ -1,6 +1,6 @@
 import { platform } from 'node:process';
 import { executor } from '@rasm/nx/executor';
-import { NxWorkspace } from '@rasm/nx/workspace';
+import { Launch } from '@rasm/nx/launch';
 import { run } from '@rasm/process/child/run';
 import { Cause, Config, Console, Effect, FileSystem, Option, Path, Schema } from 'effect';
 
@@ -15,7 +15,7 @@ const runTests = executor(
     function* ({ configuration, project, resultsDirectory, __unparsed__ }, { root }) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const projectFile = path.resolve(root, project);
-        const reports = yield* Effect.fromOption(path.resolveWithin(root, resultsDirectory).pipe(Option.filter((at) => !NxWorkspace.isContained(path.relative(at, projectFile)))), () => new Cause.NoSuchElementError(`Expected a report directory inside the workspace and separate from ${project}: ${resultsDirectory}`));
+        const reports = yield* Effect.fromOption(path.resolveWithin(root, resultsDirectory).pipe(Option.filter((at) => Option.isNone(path.resolveWithin(at, path.relative(at, projectFile))))), () => new Cause.NoSuchElementError(`Expected a report directory inside the workspace and separate from ${project}: ${resultsDirectory}`));
         const directory = path.dirname(reports);
         yield* fs.makeDirectory(directory, { recursive: true });
         const stage = yield* fs.makeTempDirectoryScoped({ directory });
@@ -34,7 +34,7 @@ const runTests = executor(
             stderr: 'inherit',
         }).pipe(Effect.onExit(() => publish));
     },
-);
+).with(Launch);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

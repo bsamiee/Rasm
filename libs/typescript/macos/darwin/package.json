@@ -67,32 +67,34 @@
         }
     },
     "nx": {
+        "namedInputs": {
+            "probe": [
+                "{projectRoot}/sdk.cpp",
+                "{projectRoot}/codegen.ts",
+                "{workspaceRoot}/.clang-tidy"
+            ]
+        },
         "targets": {
             "check": {
-                "options": {
-                    "commands": [
-                        "...",
-                        [
-                            "clang-tidy",
-                            "-p",
-                            ".artifacts/darwin",
-                            "--experimental-custom-checks",
-                            "--allow-enabling-analyzer-alpha-checkers",
-                            "--checks=custom-*",
-                            "--quiet",
-                            "{projectRoot}/sdk.cpp"
-                        ]
-                    ]
-                },
-                "dependsOn": [
-                    "...",
-                    "codegen"
-                ],
                 "inputs": [
                     "...",
-                    "{projectRoot}/sdk.cpp",
-                    "{projectRoot}/codegen.ts",
-                    "{workspaceRoot}/.clang-tidy",
+                    "probe",
+                    {
+                        "input": "default",
+                        "projects": [
+                            "DarwinExportsABI"
+                        ]
+                    }
+                ]
+            },
+            "check--clang-tidy": {
+                "command": "clang-tidy -p .artifacts/darwin --experimental-custom-checks --allow-enabling-analyzer-alpha-checkers '--checks=custom-*' --quiet {projectRoot}/sdk.cpp",
+                "dependsOn": [
+                    "codegen"
+                ],
+                "cache": true,
+                "inputs": [
+                    "probe",
                     {
                         "input": "default",
                         "projects": [
@@ -103,8 +105,17 @@
                         "runtime": "clang-tidy --version"
                     },
                     "xcode",
-                    "platform"
-                ]
+                    "platform",
+                    {
+                        "externalDependencies": []
+                    }
+                ],
+                "metadata": {
+                    "technologies": [
+                        "clang-tidy"
+                    ],
+                    "description": "Checks sdk.cpp with clang-tidy over the compilation database codegen writes"
+                }
             },
             "codegen": {
                 "command": "node codegen.ts",

@@ -37,10 +37,9 @@ internal sealed class MountedPanel : IDisposable {
         "ایوان", "حیاط", "ستون", "پلان", "برش", "نما", "طراحی", "هندسه",
     ];
 
-    private static readonly SKTypeface s_typeface = SKTypeface.FromFile(FontPath(new DirectoryInfo(AppContext.BaseDirectory))
-        ?? FontPath(new DirectoryInfo(Environment.CurrentDirectory))
-        ?? throw new FileNotFoundException("The benchmark needs the Mansub font from the assets checkout.", Font))
-        ?? throw new InvalidDataException("The Mansub benchmark font is unreadable.");
+    private static readonly SKTypeface s_typeface = Optional(Environment.GetEnvironmentVariable("NX_WORKSPACE_ROOT"))
+        .Bind(static root => Optional(SKTypeface.FromFile(Path.Combine(root, Font))))
+        .IfNone(static () => throw new FileNotFoundException("The benchmark reads the Mansub font below the workspace root Nx states.", Font));
 
     internal static Key Pane { get; } = new Key.Named(nameof(Queue));
     internal static SKSize Viewport { get; } = new(960f, 640f);
@@ -71,13 +70,6 @@ internal sealed class MountedPanel : IDisposable {
             throw;
         }
     }
-
-    private static string? FontPath(DirectoryInfo? directory)
-        => directory switch {
-            null => null,
-            _ when Path.Combine(directory.FullName, Font) is var path && File.Exists(path) => path,
-            _ => FontPath(directory.Parent),
-        };
 
     // --- [CONTENT]
 

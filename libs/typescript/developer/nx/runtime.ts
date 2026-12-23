@@ -7,7 +7,6 @@ import { Array, Cause, ConfigProvider, Effect, Formatter, Inspectable, Layer, Lo
 import { SecureRandom } from 'effect/crypto';
 import { FetchHttpClient } from 'effect/http';
 import { ChildProcessSpawner } from 'effect/process';
-import { NxError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -30,7 +29,7 @@ const normalizeError = (error: unknown): Error =>
     );
 
 // Effect aborts each pending Node subscription when the run or another signal wins
-const cancellation = Effect.raceAllFirst(SIGNALS.map((name) => Effect.promise((signal) => once(process, name, { signal })).pipe(Effect.andThen(Effect.fail(NxError.of({ _tag: 'Refused', detail: 'task cancelled' }, name))))));
+const cancellation = Effect.raceAllFirst(SIGNALS.map((name) => Effect.promise((signal) => once(process, name, { signal })).pipe(Effect.andThen(new Cause.UnknownError(name, `task cancelled by ${name}`)))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
