@@ -188,7 +188,7 @@ Settings in force that depart from tool defaults, root meaning `pyproject.toml`,
 |  [09]   | Preview `extra-build-dependencies`                         | Root                   | Build inputs added to one sdist's isolated build |
 |  [10]   | `extra-build-dependencies`, `extra-build-variables`        | Root                   | `cmake` and `CXXFLAGS` of named sdists alone     |
 |  [11]   | Preview `minimum-libc-version`                             | Blender root           | Linux glibc minimum of bundled wheels            |
-|  [12]   | `environments`, `required-environments`                    | Both roots             | CPython platforms, each fully resolvable         |
+|  [12]   | `environments`, `required-environments`                    | Both roots             | CPython platforms, and Blender's oldest macOS    |
 |  [13]   | `default-groups = ["dev", "test"]`                         | Both roots             | Checkers and test plugins in every `.venv`       |
 |  [14]   | `constraint-dependencies`                                  | Blender root           | Versions Blender bundles, wherever requested     |
 |  [15]   | `[tool.uv.workspace] exclude = ["**/blender*"]`            | Root                   | Blender folders outside root member globs        |
@@ -245,7 +245,7 @@ Tool behavior that decides where each setting sits:
 | [INDEX] | [TARGET]             | [PROJECTS]         | [RUNS]                                                           |
 | :-----: | :------------------- | :----------------- | :--------------------------------------------------------------- |
 |  [01]   | `pack`               | Extension          | Staged wheels, `blender_ext.py build` into `.artifacts/blender/` |
-|  [02]   | `check--blender`     | Extension          | `blender_ext.py validate`                                        |
+|  [02]   | `check`              | Extension          | `blender_ext.py validate`                                        |
 |  [03]   | `install`            | Released extension | `blender --command extension install-file`                       |
 |  [04]   | `nx-release-publish` | Released extension | Archive upload to `extensions.blender.org`                       |
 |  [05]   | `test-host`          | Hosted suite       | `rasm-blender-pytest` over the packed archive                    |
@@ -256,8 +256,7 @@ Inference rules:
 - Each graph reads a lock through one `uv workspace metadata` call. Locks lacking a member get a warning and no checker, test, or build target
 - Tasks sync their environment through `uv run --exact`, and uv's lock on it orders tasks sharing one
 - Members installing equal package sets share an environment. Native build variables key only environments that compile a package
-- `check--mypy` requests the workers mypy starts, and `check--refurb` and `check--vulture` request one
-- `check--vulture` installs the `dev` group alone, as Vulture resolves no import
+- Mypy requests the workers it starts, and refurb and Vulture one. Vulture installs the `dev` group alone, as it resolves no import
 - `typeCheckFiles` in `nx.json` gives Blender's ty check the shared `tests/support/python/testing/ocio.py` fixture and its cache input
 - Tasks without `environmentPath` use `--isolated`
 - Each tool runs with the dependency group of its member or uv root whose closure holds it, and a tool outside every group gets no target
@@ -297,7 +296,7 @@ Suites, support distributions, and Blender host runs:
 - `rasm.testing.plugin` layers profiles `default` and `thorough` on Hypothesis's own, and `--hypothesis-profile thorough` selects the wider one
 - `rasm-blender-pytest` installs the packed archive into an isolated offline profile. Blender's bootstrap loads pytest with `-p rasm.blender_host.plugin`
 - `test-host` launches pytest from an environment its suite owns, which later launches reuse. Each launch gets its own profile, `HOME`, and extensions
-- `test-host` keeps failure reports under `.artifacts/test/blender` and removes scratch after a pass. Set `artifactsPath` or `BLENDER_TEST_ARTIFACTS` to keep successful reports too
+- `test-host` prints the Blender log, pytest report and crash report, and its folder ends with the run. Set `artifactsPath` or `BLENDER_TEST_ARTIFACTS` to keep the last run's evidence
 - Probe extension `tests/support/python/blender_host/probe_extension` hosts suites of libraries without an extension of their own
 - Use `docs/benchmarks/python.md` for Python benchmarks
 
@@ -314,7 +313,7 @@ Release rules:
 Extension archives of `pack`:
 - `pack` exports the owning lock to a pylock, omitting packages in the lock's `constraint-dependencies`, which Blender bundles
 - `vendored.py` selects wheels of that pylock through `Pylock.select` per platform of the lock's `required-markers`, keeping each wheel once
-- Wheel tags follow the lock's `requires-python` and `minimum-libc-version` and option `macosDeploymentTarget`
+- Each platform takes the newest wheels its oldest system loads, which `requires-python`, `minimum-libc-version` and `platform_release` of `required-environments` state
 - Packages without a fitting wheel stop `pack`, as Blender builds no sdist
 - `vendored.py` stages first-party wheel portions under the extension's private package, out of site-packages, and rewrites `import` statements
 - `pack` keeps member `pyproject.toml` and `uv.lock` out of the stage and writes `platforms` and `wheels` into the staged manifest
@@ -368,7 +367,7 @@ Change a setting:
 Upgrade:
 1. Run `nx upgrade rasm` for the root lock, its script locks, and every other catalog `rasm` holds, then `nx upgrade rasm-blender-workspace`
 2. Match the standalone `imaging-stubs` build pins for `openexr` and `numpy` to the root lock
-3. For a Blender upgrade, set its bundled constraints, update `imaging-stubs` build requirements and delete each stub correction the release holds
+3. For a Blender upgrade, set its bundled constraints and the Darwin release of the oldest macOS it runs on, update `imaging-stubs` build requirements and delete each stub correction the release holds
 4. Run `uv lock` in `libs/python/blender`
 5. For a new Blender Python minor, move Blender root `requires-python` and Ruff `per-file-target-version`
 6. In the same change, move shared lower bounds, the `rasm-testing` `ocio` extra marker, and both locks
