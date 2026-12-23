@@ -172,7 +172,7 @@ Owners in order: `ty`, `mypy`, Ruff, refurb plugin, `ast-grep`, review. Checkers
 - `refurb` checks a `mypy` build for aliases, re-exports, existence tests, and `bpy` traps, skipping untyped receivers
 - Ruff `D` and `DOC` stay on, as `help()` and `__doc__` read docstrings at run time
 - `vulture` reports dead private names, as public names are API
-- `hk` steps run `mypy`, `refurb`, and `vulture` on files outside every uv member, each PEP 723 script against its own lock
+- `hk` steps run `mypy`, `refurb`, and `vulture` on files outside every uv member, and `mypy`, `refurb`, and `ty` on each PEP 723 script
 
 ### [04.6]-[SWIFT]
 
@@ -228,7 +228,10 @@ Clangd reads its own configuration. The editor uses `.config/clangd.schema.json`
 - Leave `cache` off for a check that reads configuration, definitions, an environment, a file mode or the Git index, as tools keep their own caches
 - Omit `cache_inputs`, which replaces the selected files in the key and hashes every match in the repository for each selection
 - Use `hk check --all` to include unchanged files after configuration changes
-- PMD reads the class files from `javac`, so `pmd` depends on `javac` in both hooks
+- Producers prepare what other steps read, once per run: `javac` classes and the Ghidra class path for `pmd`, `uv-sync` script environments
+- Producers write under `$HK_CACHE_DIR/runs/$PPID`, the running `hk` process, and the hook's `report` removes the folder
+- Steps with a `write` check and no `fix` are producers, and `depends` on one holds in both hooks
+- Name a producer beside its reader under `--step` (`hk check --step javac --step pmd`), as a reader fails without it
 - Formatters depend on each step whose fix writes their files (`ruff-format` on `ruff` and `ast-grep`), so `hk fix` formats last
 - Tools skip paths their own configuration ignores, and a step derives an `exclude` only where a tool fails a run whose files it all ignores
 - `diagnostic_format` prefers SARIF, then the builtin's format, then `gcc` where the tool writes a trailing rule id

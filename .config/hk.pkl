@@ -9,11 +9,14 @@ display_skip_reasons = List()
 fail_fast = false
 recheck_after_fix = true
 
+local invocation = "${HK_CACHE_DIR:?}/runs/$PPID"
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 // --- [STEPS]
 
 local configured: Mapping<String, Step> = new {
+  local bash = "bash -o errexit -o pipefail -c"
   local cmakeFiles = "{CMakeLists.txt,*.cmake}{,.in}"
 
   local function command(run: String | List<String>, access: CommandEffect): CommandSpec = new CommandSpec {
@@ -143,9 +146,7 @@ local configured: Mapping<String, Step> = new {
 
   // --- [JAVA]
 
-  local ghidraClasspath =
-    "$(fd --type f --full-path --glob '**/lib/*.jar' --absolute-path \"${GHIDRA_INSTALL_DIR:?Ghidra missing, enter nix devShell (flakenv sync)}/Ghidra\" | paste -sd: -)"
-  local javacClasses = "${ARTIFACTS_DIR:?}/javac"
+  local java = "\(invocation)/java"
 
   ["google-java-format"] = (Builtins.google_java_format) {
     local formatter = List("google-java-format", "--aosp")
@@ -173,77 +174,43 @@ local configured: Mapping<String, Step> = new {
         "Var",
       )
     glob = "**/*.java"
-    check = new CommandSpec {
-      command =
+    shell = bash
+    check =
+      command(
         #"""
+        mkdir -p "\#(java)/classes"
+        fd --type f --full-path --glob '**/lib/*.jar' --absolute-path "${GHIDRA_INSTALL_DIR:?Ghidra missing, enter nix devShell (flakenv sync)}/Ghidra" | paste -sd: - >"\#(java)/classpath"
         javac \#((exports + opens).join(" ")) -XDcompilePolicy=simple --should-stop=ifError=FLOW \
           -processorpath "${JAVAC_PLUGINS:?javac plugin classpath missing, enter nix devShell (flakenv sync)}" \
           "-Xplugin:ErrorProne -XepAllDisabledChecksAsWarnings -XepAllSuggestionsAsWarnings \#(off.map((check) -> "-Xep:\(check):OFF").join(" ")) -XepOpt:NullAway:AnnotatedPackages=[^.]+$,headless" \
-          -Xlint:all,-path -Werror -d "\#(javacClasses)" -cp "\#(ghidraClasspath):${JAVAC_PLUGINS}" \
+          -Xlint:all,-path -Werror -d "\#(java)/classes" -cp "$(<"\#(java)/classpath"):${JAVAC_PLUGINS}" \
           -sourcepath plugins/shared/tool/skills/ghidra/scripts {{files}}
-        """#
-      effect = "write"
-    }
+        """#,
+        "write",
+      )
     diagnostic_format = "gcc"
   }
 
   ["pmd"] = new Step {
-    local ruleset = ".config/pmd.xml"
     glob = "**/*.java"
     depends = "javac"
-    check = new CommandSpec {
-      command =
-        "mkdir -p \"${CACHE_DIR:?}/pmd\" && pmd check --rulesets \(ruleset) --format sarif --cache \"${CACHE_DIR:?}/pmd/analysis.bin\" --no-progress --aux-classpath \"\(javacClasses):${JAVA_HOME:?}/lib/jrt-fs.jar:\(ghidraClasspath)\" {{files}}"
-      effect = "read"
-    }
+    shell = bash
+    check =
+      command(
+        #"""
+        classpath=$(<"\#(java)/classpath")
+        pmd check --rulesets .config/pmd.xml --format sarif --no-cache --no-progress \
+          --aux-classpath "\#(java)/classes:${JAVA_HOME:?}/lib/jrt-fs.jar:$classpath" {{files}}
+        """#,
+        "read",
+      )
     diagnostic_format = "sarif"
   }
 
   // --- [PYTHON]
 
+  local python = "\(invocation)/python"
   local scriptFiles = List("**/*.py", "**/*.py.lock")
-  local python = new Step {
-    depends = "ruff-format"
-  }
-
-  local selectScripts =
-    #"""
-    shopt -s lastpipe
-    paths=({{files}})
-    {
-      rg --files-with-matches --null '^# /// script$' -- "${paths[@]}" || [[ $? == 1 ]] || exit 1
-      printf '%s\0' "${paths[@]}" | rg --null-data --only-matching --replace '$1' '^(.+\.py)\.lock$' || [[ $? == 1 ]]
-    } | sort -zu | mapfile -t -d '' scripts
-    """#
-
-  local function outsideMembers(run: String): Step = (python) {
-    glob = scriptFiles
-    workspace_indicator = "pyproject.toml"
-    shell = "bash -o errexit -o pipefail -c"
-    check = new CommandSpec {
-      command =
-        #"""
-        [ "{{workspace}}" = . ] || exit 0
-        \#(selectScripts)
-        declare -A groups interpreters
-        status=0
-        interpreter=$(uv python find)
-        for file in "${scripts[@]}"; do
-          interpreters[$file]=$(uv sync --locked --quiet --script "$file" && uv python find --script "$file") || status=1
-        done
-        printf '%s\0' "${paths[@]%.lock}" | sort -zu | while IFS= read -r -d '' file; do
-          python=${interpreters[$file]-$interpreter}
-          [[ -z $python ]] || groups[$python]+=" ${file@Q}"
-        done
-        for python in "${!groups[@]}"; do
-          declare -a files="(${groups[$python]})"
-          \#(run) || status=$?
-        done
-        exit "$status"
-        """#
-      effect = "read"
-    }
-  }
 
   ["ruff"] = (Builtins.ruff) {
     apply_check_diff = false
@@ -253,46 +220,72 @@ local configured: Mapping<String, Step> = new {
     depends = List("ruff", "ast-grep")
   }
 
-  ["mypy"] = (
-    outsideMembers(
-      #"mypy --cache-dir "${CACHE_DIR:?}/mypy/scripts" --python-executable "$python" "${files[@]}""#,
+  ["uv-sync"] = new Step {
+    glob = scriptFiles
+    depends = "ruff-format"
+    workspace_indicator = "pyproject.toml"
+    shell = bash
+    check =
+      command(
+        #"""
+        mkdir -p "\#(python)"
+        paths=({{files}})
+        selected="\#(python)/selected.$$"
+        {
+          rg --files-with-matches --null '^# /// script$' -- "${paths[@]}" || [[ $? == 1 ]]
+          printf '%s\0' "${paths[@]}" | rg --null-data --only-matching --replace '$1' '^(.+\.py)\.lock$' || [[ $? == 1 ]]
+        } | sort -zu >"$selected"
+        {
+          [[ "{{workspace}}" != . ]] || printf '%s\0' "${paths[@]%.lock}" | sort -zu | comm -z -23 - "$selected" |
+            xargs -0 -r bash -c 'python=$(uv python find) && printf "%s\t%s\n" "${python@Q}" "${*@Q}"' uv
+        } >"\#(python)/modules.$$"
+        xargs -0 -r -n 1 -P 0 bash -c 'python=$(uv sync --locked --quiet --script "$1" && uv python find --script "$1") && printf "%s\t%s\n" "${python@Q}" "${1@Q}"' uv \
+          <"$selected" >"\#(python)/scripts.$$"
+        """#,
+        "write",
+      )
+  }
+
+  local scripts = new Step {
+    glob = scriptFiles
+    depends = "uv-sync"
+    shell = bash
+  }
+
+  local function perEnvironment(checker: String): CommandSpec =
+    command(
+      #"sort -u "\#(python)"/{modules,scripts}.* | xargs -r -L 1 \#(checker) --python-executable"#,
+      "read",
     )
-  ) {
+
+  ["mypy"] = (scripts) {
+    check = perEnvironment(#"mypy --cache-dir "${CACHE_DIR:?}/mypy/scripts""#)
     diagnostic_format = Builtins.mypy.diagnostic_format
   }
 
-  ["refurb"] =
-    outsideMembers(
-      #"MYPY_CACHE_DIR="${CACHE_DIR:?}/refurb/scripts" refurb "${files[@]}" -- -n0 --python-executable "$python""#,
-    )
+  ["refurb"] = (scripts) {
+    check = perEnvironment("refurb -- -n0 --cache-dir /dev/null")
+  }
 
-  ["ty-scripts"] = (python) {
-    glob = scriptFiles
-    batch = true
-    shell = "bash -o errexit -o pipefail -c"
-    check = new CommandSpec {
-      command =
+  ["ty-scripts"] = (scripts) {
+    check =
+      command(
         #"""
-        \#(selectScripts)
-        [ -n "${scripts[*]}" ] || exit 0
-        status=0
-        printf '%s\0' "${scripts[@]}" | xargs -0 -r -n 1 uv lock --quiet --check --script || status=$?
-        yq --input-format toml --output-format tsv '.tool.uv.environments[]' pyproject.toml | rg --only-matching --replace '$1' "sys_platform == '([^']+)'" | sort -u | xargs -I '{}' ty check --python-platform '{}' "${scripts[@]}"
-        exit "$status"
-        """#
-      effect = "read"
-    }
+        scripts=$(sort -u "\#(python)"/scripts.* | cut -f 2)
+        declare -a files="($scripts)"
+        [[ -z $scripts ]] || yq --input-format toml --output-format tsv '.tool.uv.environments[]' pyproject.toml |
+          rg --only-matching --replace '$1' "sys_platform == '([^']+)'" | sort -u | xargs -I '{}' ty check --python-platform '{}' "${files[@]}"
+        """#,
+        "read",
+      )
     diagnostic_format = Builtins.ty.diagnostic_format
   }
 
-  ["vulture"] = (python) {
+  ["vulture"] = new Step {
     glob = "**/*.py"
+    depends = "ruff-format"
     workspace_indicator = "pyproject.toml"
-    shell = "bash -o errexit -c"
-    check = new CommandSpec {
-      command = #"[ "{{workspace}}" != . ] || vulture {{files}}"#
-      effect = "read"
-    }
+    check = command(#"[ "{{workspace}}" != . ] || vulture {{files}}"#, "read")
     diagnostic_format = "gcc"
   }
 
@@ -444,13 +437,23 @@ local configured: Mapping<String, Step> = new {
 // --- [HOOKS]
 
 hooks {
+  default {
+    report = new CommandSpec {
+      command = #"rm -rf -- "\#(invocation)""#
+      effect = "read"
+    }
+  }
+
   ["check"] {
     fix = false
     steps = new {
       for (name, step in configured) {
         when (step.check != null || step.check_diff != null || step.check_list_files != null) {
           [name] = (step) {
-            depends = if (name == "pmd") step.depends else List()
+            depends =
+              (if (step.depends is String) List(step.depends) else step.depends).filter((producer) ->
+                configured[producer].fix == null && configured[producer].check.effect == "write"
+              )
           }
         }
       }
