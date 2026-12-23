@@ -3,7 +3,7 @@ import { readFileSync, symlinkSync, unlinkSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { runCommandsExecutor } from '@nx/devkit/internal';
 import python from '@rasm/nx-python';
-import { runCommands } from '@rasm/nx/executors/run/executor';
+import { run } from '@rasm/nx-python/executors/run/executor';
 import { Record, String } from 'effect';
 import { expect, vi } from 'vitest';
 import { test } from '#/uv-workspace';
@@ -19,10 +19,10 @@ const CHECKS = { path: 'proj/checks', table: { project: { 'entry-points': { 'ref
 
 test.for([
     ...[
-        { project: 'application', target: 'check' },
-        { project: 'uv-tutorial', target: 'check' },
-        { project: 'application', target: 'build' },
-    ].map((task) => ({ edit: '.python-version appears at the uv root', groups: { dev: ['mypy'] }, members: [APPLICATION], ...task, appended: { '.python-version': '3.13\n' }, changes: true })),
+        { project: 'application', target: 'check', changes: true },
+        { project: 'uv-tutorial', target: 'check', changes: true },
+        { project: 'application', target: 'build', changes: false },
+    ].map((task) => ({ edit: '.python-version appears at the uv root', groups: { dev: ['mypy'] }, members: [APPLICATION], ...task, appended: { '.python-version': '3.13\n' } })),
     { edit: 'mypy.ini appears in the member Refurb runs mypy from', groups: { dev: ['refurb'] }, project: 'library', target: 'check', appended: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' }, changes: true },
     { edit: 'a member manifest, which ty reads through uv, gains a table', groups: { dev: ['ty'] }, project: 'uv-tutorial', target: 'check', appended: { 'proj/library/pyproject.toml': '\n[project.urls]\nSource = "https://example.invalid"\n' }, changes: true },
     { edit: 'a sibling manifest gains a table', groups: { test: ['pytest>=8'] }, members: [APPLICATION], files: TESTED, project: 'library', target: 'test', appended: { 'proj/application/pyproject.toml': '\n[project.urls]\nSource = "https://example.invalid"\n' }, changes: true },
@@ -108,17 +108,17 @@ test('keeps the check hash of a member after a .python-version in its folder, wh
 test.for([
     { file: 'mypy.ini in the member folder', project: 'library', target: 'check', files: { 'proj/library/src/library/__init__.py': 'def one():\n    return 1\n' }, added: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' } },
     { file: 'ty.toml at the uv root', project: 'uv-tutorial', target: 'check', files: { '.ignore': 'proj/library/src/library/generated.py\n', 'proj/library/src/library/generated.py': 'def decoded() -> int:\n    return "invalid"\n' }, added: { 'ty.toml': '[src]\nrespect-ignore-files = false\n' } },
-])('hashes apart and fails $project:$target of a graph built before $file appears', async ({ project, target, files, added }, { workspace, lock, root, member }) => {
+])('hashes apart and fails $project:$target once $file appears', async ({ project, target, files, added }, { workspace, lock, root, member }) => {
     lock({ ...root({ dev: ['mypy', 'ty'] }), ...member('proj/library', {}, ONE), ...files });
     const task = { graph: await workspace.graph(python), project, target };
     const before = await workspace.hashed(task);
 
-    await expect(workspace.execute(runCommands, task)).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(run, task)).resolves.toMatchObject({ success: true });
 
-    await workspace.write(added).graph(python);
+    const graph = await workspace.write(added).graph(python);
 
-    await expect(workspace.hashed(task)).resolves.not.toBe(before);
-    await expect(workspace.execute(runCommands, task)).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Exited', code: 1 } }] });
+    await expect(workspace.hashed({ ...task, graph })).resolves.not.toBe(before);
+    await expect(workspace.execute(run, { ...task, graph })).resolves.toMatchObject({ success: false });
 });
 
 test('hashes the check of the uv workspace typeCheckFiles names apart after an edit to the shared source', async ({ workspace, lock, root }) => {

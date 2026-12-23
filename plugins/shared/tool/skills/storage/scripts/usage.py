@@ -1,19 +1,10 @@
-#!/usr/bin/env -S uv run --locked --script
+#!/usr/bin/env -S uv run --no-config --locked --script
 # /// script
 # requires-python = ">=3.15"
 # dependencies = ["anyio>=4.14", "cyclopts", "expression", "more-itertools", "msgspec", "xxhash"]
 #
 # [tool.uv]
 # prerelease = "allow"
-#
-# [tool.ty.environment]
-# python-platform = "darwin"
-#
-# [tool.ty.project-manager]
-# script = "uv"
-#
-# [tool.ty.rules]
-# all = "error"
 # ///
 """Reports one APFS tree's bytes, clones, duplicates, litter, and refused paths, or clones its duplicates."""
 

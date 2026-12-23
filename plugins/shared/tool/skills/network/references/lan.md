@@ -99,8 +99,8 @@ Per-network MAC randomization preserves Wi-Fi privacy while keeping home DHCP re
 `network.py lan` joins DHCP leases, ARP and NDP neighbors, OUI vendors, PTR and mDNS names, Bonjour models and services, and device classes into one baseline-diffed inventory:
 
 ```bash
-uv run --locked --script scripts/network.py lan --active --save <inventory>.json
-uv run --locked --script scripts/network.py lan --no-dns --baseline <inventory>.json
+uv run --no-config --locked --script scripts/network.py lan --active --save <inventory>.json
+uv run --no-config --locked --script scripts/network.py lan --no-dns --baseline <inventory>.json
 ```
 
 Fields and findings deciding classification and drift:

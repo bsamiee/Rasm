@@ -1,4 +1,4 @@
-"""Reads of module names and class members across every file of one Refurb run, from source text a typed tree leaves out."""
+"""Reads of module names and class members across the files of one project, from source text a typed tree leaves out."""
 
 import ast
 from collections import Counter
@@ -25,7 +25,7 @@ from refurb_taraz.edits import dotted
 class Project(msgspec.Struct, frozen=True, kw_only=True):
     """Names files load, import, and publish, each keyed by its module or class and its own name, and the names strings spell, whose readers no tree resolves.
 
-    `modules` maps each name an import gives a file of the run, its installed path included, to the module mypy checks the file as.
+    `modules` maps each name an import gives a file of the project, its installed path included, to the module mypy checks the file as.
     """
 
     modules: Mapping[str, str]
@@ -94,7 +94,7 @@ def _manifest(folder: Path, /) -> _Manifest:
 
 @lru_cache(maxsize=1)
 def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str, ...], /) -> Project:
-    """Reads the files one mypy build checks, once per build."""
+    """Reads the files under the roots of a project, once per build."""
 
     def members(nodes: tuple[ast.AST, ...]) -> Iterator[str]:
         """Members read past a method's own receiver."""

@@ -26,10 +26,6 @@ requirements = [
     { name = "wcwidth" },
 ]
 
-[[manifest.dependency-metadata]]
-name = "honeybee-radiance-postprocess"
-requires-dist = ["cupy-cuda12x ; sys_platform != 'darwin'", "honeybee-radiance", "numpy"]
-
 [[package]]
 name = "attrs"
 version = "26.1.0"

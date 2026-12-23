@@ -7,7 +7,7 @@ Wi-Fi throughput and latency depend on negotiated PHY rate, channel airtime cont
 `network.py wifi` merges unredacted CoreWLAN telemetry from `wifi.js` with `sudo -n wdutil info`, the sole source of client CCA, guard interval, Bluetooth coexistence mode, and AWDL schedule, falling back to AP QBSS `channelUtilPct` when `sudo -n` is unavailable:
 
 ```bash
-uv run --locked --script scripts/network.py wifi --scan cached
+uv run --no-config --locked --script scripts/network.py wifi --scan cached
 /usr/bin/osascript -l JavaScript scripts/wifi.js --cached
 ```
 

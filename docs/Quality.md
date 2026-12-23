@@ -167,7 +167,7 @@ Owners in order: rustc lint, Clippy lint or `clippy.toml` key, Dylint lint, revi
 ### [04.5]-[PYTHON]
 
 Owners in order: `ty`, `mypy`, Ruff, refurb plugin, `ast-grep`, review. Checkers divide by what each one resolves:
-- `ty` owns types per uv root, and `mypy` owns what `ty` lacks (explicit `Any`, `Any` returned through a typed boundary, `exhaustive-match`)
+- `ty` owns types and exhaustive matches per uv root, and `mypy` owns what `ty` lacks (explicit `Any`, `Any` returned through a typed boundary)
 - Ruff owns syntax, style, and members banned by name, and `flake8-tidy-imports` owns lazy, eager, and relative imports
 - `refurb` checks a `mypy` build for aliases, re-exports, existence tests, and `bpy` traps, skipping untyped receivers
 - Ruff `D` and `DOC` stay on, as `help()` and `__doc__` read docstrings at run time

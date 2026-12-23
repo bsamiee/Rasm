@@ -283,7 +283,7 @@ Ordered build sequence across `Local LAN <-> Router <-> Remote VPS` prevents loc
 `network.py remote <ssh-host>` runs one pipelined non-interactive `ssh -o BatchMode=yes` read-only probe over Linux VPS hosts, VMs, and routers (`ip`, `tc`, `ethtool`, `sysctl`, `ss`, `/proc/net/dev`, `/proc/net/softnet_stat`, `nf_conntrack`, `nft`/`ufw`, and `tailscale` when present):
 
 ```bash
-uv run --locked --script scripts/network.py remote <ssh-host>
+uv run --no-config --locked --script scripts/network.py remote <ssh-host>
 ```
 
 Finding codes (`layer="linux"` for `[01]`–`[07]`, `layer="host_security"` for `[08]`) route directly to corrective settings:

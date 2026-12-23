@@ -51,13 +51,13 @@ Cumulative interface errors require a delta to prove active faults, and ICMP tim
 `network.py` emits one JSON object per subcommand with `findings` rows (`layer`, `severity`, `code`, `summary`, `evidence`, `action`), read whole in one Read:
 
 ```bash
-uv run --locked --script scripts/network.py diagnose [--speed] [--family-split] [--count <n>] [--targets <host>...] [--interface <if>] [--save <f>] [--baseline <f>]
-uv run --locked --script scripts/network.py wifi [--scan active|cached|none] [--interface <if>]
-uv run --locked --script scripts/network.py monitor [--duration <s>] [--interval-ms <ms>] [--targets <host>...] [--wifi] [--out <f>]
-uv run --locked --script scripts/network.py audit [--dns-domain <name>] [--interface <if>]
-uv run --locked --script scripts/network.py lan [--active] [--no-dns] [--interface <if>] [--save <f>] [--baseline <f>]
-uv run --locked --script scripts/network.py tailscale [--probe] [--peers <peer>...] [--api]
-uv run --locked --script scripts/network.py remote <ssh-host>
+uv run --no-config --locked --script scripts/network.py diagnose [--speed] [--family-split] [--count <n>] [--targets <host>...] [--interface <if>] [--save <f>] [--baseline <f>]
+uv run --no-config --locked --script scripts/network.py wifi [--scan active|cached|none] [--interface <if>]
+uv run --no-config --locked --script scripts/network.py monitor [--duration <s>] [--interval-ms <ms>] [--targets <host>...] [--wifi] [--out <f>]
+uv run --no-config --locked --script scripts/network.py audit [--dns-domain <name>] [--interface <if>]
+uv run --no-config --locked --script scripts/network.py lan [--active] [--no-dns] [--interface <if>] [--save <f>] [--baseline <f>]
+uv run --no-config --locked --script scripts/network.py tailscale [--probe] [--peers <peer>...] [--api]
+uv run --no-config --locked --script scripts/network.py remote <ssh-host>
 ```
 
 Cross-subcommand rules:
