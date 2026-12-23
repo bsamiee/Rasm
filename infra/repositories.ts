@@ -10,7 +10,7 @@ import { Inventory } from '#/inventory';
 
 const main = { branchPattern: 'main' };
 const pins = { policy: main, secrets: ['PINS_APP_CLIENT_ID', 'PINS_APP_PRIVATE_KEY'] };
-const deploy = { policy: main, secrets: ['NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN'] };
+const deploy = { policy: main, secrets: ['NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN'] };
 const configs = {
     dev: ['AUTHELIA_OWNER_PASSWORD_HASH', 'AUTHELIA_SESSION_SECRET', 'AUTHELIA_STORAGE_ENCRYPTION_KEY', 'CLOUDFLARE_API_TOKEN', 'DOCKERHUB_TOKEN', 'DOCKERHUB_USERNAME'],
     release: ['APPLE_DEVELOPMENT_P12', 'APPLE_DEVELOPMENT_P12_PASSWORD', 'ASC_API_ISSUER_ID', 'ASC_API_KEY_ID', 'ASC_API_KEY_P8', 'BLENDER_EXTENSIONS_TOKEN', 'DEVELOPER_ID_P12', 'DEVELOPER_ID_P12_PASSWORD', 'GH_PROJECTS_TOKEN', 'SPARKLE_ED_PRIVATE_KEY', 'YAK_TOKEN'],

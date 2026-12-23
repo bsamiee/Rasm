@@ -33,9 +33,9 @@ Quit all running Rhino instances before `nx install <plug-in>`, then reopen Rhin
 
 ## [03]-[RUNNERS]
 
-- Linux and macOS use Forge's [Nix action](../.github/actions/nix-env/action.yml). Projects get tools and dependencies from their flake shell
+- Linux and macOS use Forge's [Nix action](https://github.com/bsamiee/Parametric_Forge/blob/main/.github/actions/nix-env/action.yml). Projects get tools and dependencies from their flake shell
 - [Apple toolchain action](../.github/actions/apple-toolchain/action.yml) selects Xcode and installs Metal when missing
-- Deploy can read the Nx task cache. Release uses its own builds and can reuse artifacts from earlier attempts of the same run
+- Deploy reads and writes the Nx task cache. Release uses its own builds and can reuse artifacts from earlier attempts of the same run
 - Run native, browser, Blender, and Rhino suites through `nx test` and `nx test-host` in the environment each suite declares
 
 ## [04]-[MAINTENANCE]

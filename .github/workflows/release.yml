@@ -83,7 +83,7 @@ jobs:
             - &setup-release
               name: Set up Nix
               timeout-minutes: *net-timeout
-              uses: $/.github/actions/nix-env
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@13128bbbf705d4b9aa15f2291ede2055bb5ed752 # main
               with:
                   dev-shell: ci-release
             - name: Install workspace dependencies
@@ -158,7 +158,7 @@ jobs:
                   ref: ${{ needs.version.outputs.commit }}
             - name: Set up Nix
               timeout-minutes: *net-timeout
-              uses: $/.github/actions/nix-env
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@13128bbbf705d4b9aa15f2291ede2055bb5ed752 # main
               with:
                   dev-shell: ci-browser
             - name: Install browser dependencies
@@ -176,7 +176,7 @@ jobs:
               name: Get Chrome Web Store token
               if: ${{ env.PUBLISH != '' }}
               timeout-minutes: *net-timeout
-              uses: google-github-actions/auth@v3.0.0
+              uses: google-github-actions/auth@v3.1.0
               with:
                   access_token_scopes: https://www.googleapis.com/auth/chromewebstore
                   create_credentials_file: false
@@ -392,7 +392,7 @@ jobs:
             - *checkout
             - name: Set up Nix
               timeout-minutes: *net-timeout
-              uses: $/.github/actions/nix-env
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@13128bbbf705d4b9aa15f2291ede2055bb5ed752 # main
               env:
                   NIX_JOB_TEMP: ${{ format(fromJSON(vars.UNREAL_RUNNER).temp, runner.name) }}
               with:

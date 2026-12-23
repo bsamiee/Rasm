@@ -442,7 +442,6 @@
                 requires = [
                   "base"
                   "pulumi"
-                  "wasm"
                 ];
                 packages = [
                   pkgs._1password-cli
