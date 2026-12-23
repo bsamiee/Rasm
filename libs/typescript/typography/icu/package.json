@@ -38,10 +38,10 @@
                         "runtime": "icu4x-datagen --version"
                     },
                     {
-                        "runtime": "rustc -vV"
+                        "runtime": "rustc -V"
                     },
                     {
-                        "runtime": "em-config BINARYEN_ROOT"
+                        "runtime": "\"$(em-config BINARYEN_ROOT)/bin/wasm-opt\" --version"
                     },
                     {
                         "runtime": "ast-grep --version"
