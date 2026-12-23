@@ -55,7 +55,7 @@ Sources of each tool and variable:
 |  [06]   | Shell `ci-release`              | `rclone` and Sparkle tools (`generate_appcast`) for `nx-release-publish`                         |
 |  [07]   | Shell `default` `editorTools`   | `clangd`, Forge's patched `metal-analyzer` and `swiftlint`, run with the shell environment       |
 
-On macOS the default shell includes `apple`. The same slice supplies `ci-apple` with Swift, C++, TypeScript and the WebAssembly tools the embedded servers need.
+On macOS the default shell includes `apple`. The same slice supplies `ci-apple` with Swift, C++ and TypeScript tools.
 - `swift`, `swift format`, and compilers `xcodebuild` runs come from the toolchain bundle, and other Swift tools go in slice `apple`
 - `flake.lock` pins SwiftLint, Sparkle tools, `app-store-connect`, and `metal-analyzer` through Forge
 - Shell `default` links its `editorTools` at `.cache/editor-tools` on activation, where editors outside any shell run them

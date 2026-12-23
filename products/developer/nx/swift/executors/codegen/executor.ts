@@ -1,7 +1,8 @@
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { IconComposer } from '@rasm/iconography/platforms/apple';
+import { install } from '@rasm/nx/delivery/install';
 import { executor } from '@rasm/nx/executor';
-import { Effect, Schema } from 'effect';
+import { Effect, FileSystem, Schema } from 'effect';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -16,7 +17,10 @@ const codegen = executor(
         background: IconComposer.Options.fields.background.annotate({ description: 'Document fill color, or light and dark fill colors' }),
     }).annotate({ description: 'Replaces each Icon Composer document with the one IconComposer builds from the master in the masters folder' }),
     function* ({ documents, masters, stem, ...options }, { root }) {
-        return yield* Effect.promise(() => import('@rasm/iconography/platforms/apple.node')).pipe(Effect.flatMap(({ AppleIcons }) => AppleIcons.write({ iconsDir: resolve(root, masters), stem, documents: documents.map((document) => resolve(root, document)), ...options })));
+        const [fs, { AppleIcons }] = yield* Effect.all([FileSystem.FileSystem, Effect.promise(() => import('@rasm/iconography/platforms/apple.node'))]);
+        const document = join(yield* fs.makeTempDirectoryScoped(), `${stem}.icon`);
+        yield* AppleIcons.write({ iconsDir: resolve(root, masters), stem, document, ...options });
+        yield* install(documents.map((at) => [document, resolve(root, at)]));
     },
 );
 

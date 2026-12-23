@@ -38,6 +38,7 @@ Workspace configuration and operations for Nx plugins.
 - Executor import closures follow static and dynamic imports, skip type-only imports and declarations, and hold only modules a task runs
 - `@rasm/nx:codegen` targets hash the generator, `flake.{nix,lock}`, the package file and its patches. Nix decides reuse of the package itself
 - Generators import nothing from `@rasm/nx`, as a manifest dependency keys each consumer of the generated package on the plugin SDK
+- Vitest, Vite and Playwright targets run `codegen` of each package with a declared output their modules import, directly or through other packages
 - Runtime inputs hash stdout and stderr. Environment inputs hash the selected variable’s value
 - `{ fileset, includeIgnored: true }` hashes gitignored or symlinked paths on disk and affects `nx affected` only where it overlaps declared outputs
 - Projects owning no tracked file hold no file-map entry and fail hashing if reached through a graph edge

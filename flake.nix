@@ -295,8 +295,6 @@
                 };
               };
 
-              rust-src.rust.components = [ "rust-src" ];
-
               unreal.requires = [ "native-build" ];
 
               # --- [DOTNET]
@@ -378,7 +376,6 @@
               apple = {
                 requires = [
                   "ts"
-                  "wasm"
                   "cpp-llvm"
                   "swift"
                 ];
@@ -462,21 +459,8 @@
 
               # --- [WEB]
 
-              wasm = {
-                requires = [
-                  "base"
-                  "rust-src"
-                ];
-                packages = [
-                  pkgs.coreutils
-                  pkgs.sd
-                  pkgs.local.icu4x-datagen
-                  wasmTools.emscripten
-                ];
-              };
-
               browser = {
-                requires = [ "wasm" ];
+                requires = [ "base" ];
                 variables = {
                   PLAYWRIGHT_BROWSERS_PATH =
                     if isDarwin then
@@ -494,15 +478,9 @@
                 };
               };
 
-              codegen.packages = lib.optionals isLinux [
-                pkgs.carapace
-                pkgs.claude-code
-              ];
-
               ts = {
                 requires = [
                   "base"
-                  "codegen"
                 ];
                 packages = [
                   pkgs.local.mq
@@ -534,7 +512,6 @@
                   "blender-ext"
                   "dotnet"
                   "cpp"
-                  "codegen"
                 ];
                 packages = lib.optional isDarwin pkgs.local.sparkle-tools;
               };
@@ -632,9 +609,18 @@
                 toolchain = ./rust-toolchain.toml;
                 hash = "sha256-TSjsDysM35eCnMcddOQunzxeZDrGzdF+tYB1ZOmIdRE=";
               };
+              inherit (pkgs) claude-code;
+              carapace-exports = product ./libs/typescript/system/shell/programs/carapace.nix {
+                specs = [
+                  { name = "google"; }
+                  { name = "redeploy"; }
+                ];
+              };
+              typography-data = product ./libs/typescript/typography/typesetting/typography-data.nix { };
             }
             // lib.optionalAttrs linuxX64 {
               harfbuzz = product ./libs/typescript/typography/harfbuzz/harfbuzz.nix { };
+              icu4x = product ./libs/typescript/typography/icu/icu4x.nix { inherit (pkgs.local) icu4x-datagen; };
               page-validation = product ./libs/typescript/documents/pdf/page-validation.nix { };
             };
 

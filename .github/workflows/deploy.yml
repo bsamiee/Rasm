@@ -57,7 +57,7 @@ jobs:
                   persist-credentials: false
                   ref: ${{ github.ref }}
             - name: Set up Nix
-              uses: &nix-env bsamiee/Parametric_Forge/.github/actions/nix-env@22ff3808165370efb7e859cab0612d474c10969e # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@22ff3808165370efb7e859cab0612d474c10969e # main
               with:
                   dev-shell: ci-deploy
             - name: Set up the deployment graph
@@ -92,21 +92,14 @@ jobs:
               with:
                   service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
                   workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
-            - parallel:
-                  - name: Apply infrastructure
-                    id: infrastructure
-                    if: ${{ inputs.preview != true && steps.cloud.outputs.infra != '' }}
-                    env:
-                        INFRA: ${{ steps.cloud.outputs.infra }}
-                    run: |-
-                        DEFER_WEBHOOK_ENDPOINT=true nx run "${INFRA}:deploy"
-                        jq -r --arg project "${INFRA}" 'select(.project == $project) | "receiver=\(.outputs.pendingReceiver.value)"' "${ARTIFACTS_DIR}"/pulumi/*.json >> "${GITHUB_OUTPUT}"
-                  - name: Set up WebAssembly tools
-                    if: ${{ steps.cloud.outputs.projects != '' }}
-                    uses: *nix-env
-                    with:
-                        dev-shell: ci-wasm
-                        install: skip
+            - name: Apply infrastructure
+              id: infrastructure
+              if: ${{ inputs.preview != true && steps.cloud.outputs.infra != '' }}
+              env:
+                  INFRA: ${{ steps.cloud.outputs.infra }}
+              run: |-
+                  DEFER_WEBHOOK_ENDPOINT=true nx run "${INFRA}:deploy"
+                  jq -r --arg project "${INFRA}" 'select(.project == $project) | "receiver=\(.outputs.pendingReceiver.value)"' "${ARTIFACTS_DIR}"/pulumi/*.json >> "${GITHUB_OUTPUT}"
             - name: ${{ steps.cloud.outputs.title }}
               if: ${{ inputs.preview == true && steps.cloud.outputs.projects != '' }}
               env:
