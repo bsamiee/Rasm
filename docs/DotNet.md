@@ -87,8 +87,8 @@ Shells and workloads:
 - CMake and LLVM follow the guest architecture’s Scoop channels. Projects sharing a guest need compatible tool requests
 - Shell `default` composes every slice above, and shells `ci-derang` and `ci-release` compose `dotnet`
 - Shell `ci-dotnet` composes `dotnet` alone, and shell `rhino` adds `dotnet-crash`, `cpp-llvm`, and `cpp` on macOS
-- `dev-setup workloads` installs the macOS workload `.config/dotnet/workloads.json` pins, then `dotnet workload clean` removes older packs
-- `upgrade` of the solution above the file plugin option `workloads` names moves each pinned manifest to the newest release of its feature band
+- `nx upgrade rasm` updates each manifest in `.config/dotnet/workloads.json` to the newest release in its feature band
+- `dev-setup workloads` installs the selected macOS workload, then `dotnet workload clean` removes older packs
 - Hosted Metal projects derive their target platform version from that workload and their minimum runtime version from `xcode.xcconfig`
 
 Nix and NuGet ownership:
