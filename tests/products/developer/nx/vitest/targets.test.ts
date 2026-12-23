@@ -67,10 +67,9 @@ test('infers separate targets and runs only tests under the test target of a ben
 
 test('runs Vitest as one step of the test target beside a playwright config, alone under its own configuration', async ({ workspace }) => {
     const graph = await workspace.write({ ...ROOT, ...A, 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/playwright.config.ts': 'export default {};\n' }).graph(plugin);
-    const { options, configurations } = graph.nodes['a']?.data.targets?.['test'] ?? {};
     const steps = { commands: [{ executor: '@rasm/nx-vitest:run', options: { config: 'libs/a/vitest.config.ts', projects: [''] } }] };
 
-    expect([options, configurations]).toMatchObject([steps, { vitest: steps }]);
+    expect(graph.nodes['a']?.data.targets?.['test']).toMatchObject({ options: steps, configurations: { vitest: steps } });
 });
 
 test.for([

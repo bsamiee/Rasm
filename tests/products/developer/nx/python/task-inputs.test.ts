@@ -18,7 +18,11 @@ const CHECKS = { path: 'proj/checks', table: { project: { 'entry-points': { 'ref
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 test.for([
-    ...Record.collect({ check: 'application', check: 'uv-tutorial', build: 'application' }, (target, project) => ({ edit: '.python-version appears at the uv root', groups: { dev: ['mypy'] }, members: [APPLICATION], project, target, appended: { '.python-version': '3.13\n' }, changes: true })),
+    ...[
+        { project: 'application', target: 'check' },
+        { project: 'uv-tutorial', target: 'check' },
+        { project: 'application', target: 'build' },
+    ].map((task) => ({ edit: '.python-version appears at the uv root', groups: { dev: ['mypy'] }, members: [APPLICATION], ...task, appended: { '.python-version': '3.13\n' }, changes: true })),
     { edit: 'mypy.ini appears in the member Refurb runs mypy from', groups: { dev: ['refurb'] }, project: 'library', target: 'check', appended: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' }, changes: true },
     { edit: 'a member manifest, which ty reads through uv, gains a table', groups: { dev: ['ty'] }, project: 'uv-tutorial', target: 'check', appended: { 'proj/library/pyproject.toml': '\n[project.urls]\nSource = "https://example.invalid"\n' }, changes: true },
     { edit: 'a sibling manifest gains a table', groups: { test: ['pytest>=8'] }, members: [APPLICATION], files: TESTED, project: 'library', target: 'test', appended: { 'proj/application/pyproject.toml': '\n[project.urls]\nSource = "https://example.invalid"\n' }, changes: true },

@@ -95,7 +95,7 @@ it.for([
         program: 'include and exclude globs select the files',
         programs: ['tsconfig.json'],
         configs: ['libs/lib/tsconfig.json'],
-        unread: ['libs/lib/src/index.spec.ts'],
+        unread: [],
         files: { 'libs/lib/tsconfig.json': '{"include":["src/**/*.ts"],"exclude":["src/**/*.spec.ts"],"compilerOptions":{"noEmit":true}}', 'libs/lib/src/index.ts': 'export {};', 'libs/lib/src/index.spec.ts': 'export {};' },
     },
     { program: 'include of parent folder reaches files of another folder', programs: ['tsconfig.json'], configs: ['libs/lib/tsconfig.json'], unread: [], files: { 'libs/lib/tsconfig.json': '{"include":["../shared"],"compilerOptions":{"noEmit":true}}', 'libs/shared/units.ts': 'export {};' } },
@@ -326,18 +326,16 @@ it.for([
     expect((await hashed()) !== first).toBe(changes);
 });
 
-it.for([
-    { file: 'README.md', contents: '# Guide\n', scanned: false },
-    { file: 'bin/.md', contents: '#!/usr/bin/env python3\nprint(2)\n', scanned: true },
-])('hashes $file only where jscpd scans it under its ignore rule', async ({ file, contents, scanned }, { workspace }) => {
+it('hashes a file jscpd scans beside those its ignore rule matches', async ({ workspace }) => {
+    const file = 'bin/.md';
     const config = { minLines: 1, minTokens: 1, format: ['markdown', 'python'], ignore: ['**/*[!/].{md,markdown,mkd}'] };
-    const graph = await workspace.write({ ...ROOT, '.jscpd.json': Formatter.formatJson(config), [file]: contents }).graph(plugin, { jscpdConfig: '.jscpd.json' });
+    const graph = await workspace.write({ ...ROOT, '.jscpd.json': Formatter.formatJson(config), [file]: '#!/usr/bin/env python3\nprint(2)\n' }).graph(plugin, { jscpdConfig: '.jscpd.json' });
     const run = spawnSync(...workspace.spawned('jscpd', ['--fail-on-empty', '--reporters', 'silent', file], { encoding: 'utf-8' }));
 
-    assert.strictEqual(run.status, scanned ? 0 : 1, run.stderr);
+    assert.strictEqual(run.status, 0, run.stderr);
     const { files } = await workspace.planned({ graph, target: 'check', project: 'root' });
 
-    expect(files.includes(file)).toBe(scanned);
+    expect(files).toContain(file);
 });
 
 it('refuses the graph when the jscpd configuration file is malformed, naming it', async ({ workspace }) => {

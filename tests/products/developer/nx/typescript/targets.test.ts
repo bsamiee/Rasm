@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { type ProjectGraph, workspaceRoot } from '@nx/devkit';
+import { workspaceRoot } from '@nx/devkit';
 import { getExecutorInformation } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-typescript';
 import { build } from '@rasm/nx-typescript/executors/build/executor';
@@ -26,8 +26,6 @@ const oxlintPlugin = () => {
 };
 
 const lint = (workspace: Workspace) => getExecutorInformation('@nx/oxlint', 'lint', workspace.root, {}).implementationFactory();
-
-const tools = ({ nodes }: ProjectGraph, project: string, target: string) => Record.keys(nodes[project]?.data.targets?.[target]?.configurations ?? {}).toSorted();
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -112,7 +110,7 @@ it('checks and fixes each project with the checkers its files call for, leaving 
         .graph(plugin, { stylelintConfig: '.config/stylelint.config.ts' });
     const nested: unknown = expect.arrayContaining(['--ignore-pattern', 'child/**']);
 
-    expect(Record.map({ ui: '@test/ui', stylesOnly: '@test/styles-only', plain: '@test/plain' }, (project) => ['check', 'fix'].map((target) => tools(graph, project, target)))).toStrictEqual({
+    expect(Record.map({ ui: '@test/ui', stylesOnly: '@test/styles-only', plain: '@test/plain' }, (project) => ['check', 'fix'].map((target) => Record.keys(graph.nodes[project]?.data.targets?.[target]?.configurations ?? {}).toSorted()))).toStrictEqual({
         ui: [
             ['oxlint', 'publint', 'stylelint'],
             ['oxlint', 'stylelint'],

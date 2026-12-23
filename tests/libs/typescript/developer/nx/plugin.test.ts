@@ -65,20 +65,23 @@ const refusing = Plugin({
     nodes: (_missed, context) => (file) => (file.startsWith('refused/') ? Effect.fail(new Cause.NoSuchElementError(file)) : { projects: { [dirname(file)]: { metadata: { description: context.input(dirname(file)) } } } }),
 });
 
-const pluginSource = (pluginName: string, app: object, upgrades: readonly object[] = []) =>
+const contributing = (tool: string, upgrade: object) =>
     `import { Plugin } from ${Formatter.formatJson(import.meta.resolve('@rasm/nx/plugin'))};
 import { Schema } from ${Formatter.formatJson(import.meta.resolve('effect'))};
-const { targets = [], ...app } = ${Formatter.formatJson(app)};
 export const { name, createNodes } = Plugin({
-    name: ${Formatter.formatJson(pluginName)},
+    name: ${Formatter.formatJson(tool)},
     module: import.meta.url,
     glob: 'app/package.json',
     options: Schema.Struct({}),
-    nodes: (_missed, { upgrade }) => () => ({ projects: { app: { ...app, targets: Array.isArray(targets) ? [...targets, ...${Formatter.formatJson(upgrades)}.map(upgrade)] : targets } } }),
+    nodes: (_missed, { upgrade }) => () => ({
+        projects: {
+            app: {
+                clean: ${Formatter.formatJson({ commands: [[tool, 'clean']], cachePatterns: [`app/*.${tool}`] })},
+                targets: [${Formatter.formatJson({ verb: 'check', merge: true, target: { executor: `${manifest.name}:run`, options: { commands: [[tool, 'check']] } } })}, upgrade(${Formatter.formatJson({ inputs: [], options: { commands: [{ apply: [tool, 'upgrade'] }] }, ...upgrade })})],
+            },
+        },
+    }),
 });\n`;
-
-const contributing = (tool: string, upgrade: object) =>
-    pluginSource(tool, { clean: { commands: [[tool, 'clean']], cachePatterns: [`app/*.${tool}`] }, targets: [{ verb: 'check', merge: true, target: { executor: `${manifest.name}:run`, options: { commands: [[tool, 'check']] } } }] }, [{ inputs: [], options: { commands: [{ apply: [tool, 'upgrade'] }] }, ...upgrade }]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

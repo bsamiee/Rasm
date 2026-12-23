@@ -282,7 +282,8 @@ class Workspace {
         }).pipe(Effect.scoped, Effect.runPromise);
     }
     targetOptions<S extends Schema.Constraint>(schema: S, task: Task) {
-        return Schema.decodeUnknownPromise(Schema.toEncoded(schema))(stated(scheduled(task).task, this.context(task)));
+        const options: unknown = stated(scheduled(task).task, this.context(task));
+        return Schema.decodeUnknownPromise(Schema.toEncoded(schema))(options);
     }
     context({ graph, project, target, configuration }: Task): ExecutorContext {
         return {

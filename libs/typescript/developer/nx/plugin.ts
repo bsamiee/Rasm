@@ -565,10 +565,10 @@ const Plugin = Object.assign(
                         const channels = row.target.executor === undefined && row.channels !== undefined ? extendDependencies(row.channels) : row.channels;
                         const grouped = (held: TargetConfiguration): TargetConfiguration => ((launch || verb === 'check') && held.executor === RUN ? { ...held, options: { keepGoing: true, ...(Predicate.isObject(held.options) && held.options) } } : held);
                         const stepped = row.merge === true && row.target.executor !== undefined && (!SCOPED_EXECUTORS.has(row.target.executor) || (Predicate.hasProperty(row.target.options, 'parallel') && row.target.options.parallel === true));
-                        const own = grouped(row.target);
-                        const options = Predicate.isObject(own.options) ? own.options : {};
-                        const step = (selected: unknown) => ({ commands: [{ executor: own.executor, options: { ...options, ...(Predicate.isObject(selected) && selected) }, ...(row.sampling?.flags !== undefined && { seedFlags: row.sampling.flags }) }] });
-                        const whole = stepped ? grouped({ ...own, executor: RUN, options: step({}), ...(own.configurations !== undefined && { configurations: Record.map(own.configurations, step) }) }) : own;
+                        const launched = grouped(row.target);
+                        const options = Predicate.isObject(launched.options) ? launched.options : {};
+                        const step = (selected: unknown) => ({ commands: [{ executor: launched.executor, options: { ...options, ...(Predicate.isObject(selected) && selected) }, ...(row.sampling?.flags !== undefined && { seedFlags: row.sampling.flags }) }] });
+                        const whole = stepped ? grouped({ ...launched, executor: RUN, options: step({}), ...(launched.configurations !== undefined && { configurations: Record.map(launched.configurations, step) }) }) : launched;
                         const target = channels === undefined ? whole : { ...whole, options: { ...(Predicate.isObject(whole.options) && whole.options), channels } };
                         const spread = row.merge === true ? spreadTarget({ ...target, ...(target.inputs !== undefined && { inputs: target.inputs.filter((entry) => !Predicate.isString(entry) || !entry.startsWith('!{workspaceRoot}')) }) }) : target;
                         const technology = row.technology === undefined ? spec.technology : row.technology;
@@ -589,7 +589,7 @@ const Plugin = Object.assign(
                                 const same = earlier.executor !== undefined && earlier.executor === target.executor;
                                 const next = mergeTargetConfigurations(same ? spreadTarget(target, true) : target, earlier, undefined, undefined, undefined, false);
                                 const technologies = Array.dedupe([...(earlier.metadata?.technologies ?? []), ...(target.metadata?.technologies ?? [])]);
-                                const descriptions = Array.dedupe([earlier, target].flatMap((held) => Array.fromNullishOr(held.metadata?.description)));
+                                const descriptions = Array.dedupe([earlier, target].flatMap((described) => Array.fromNullishOr(described.metadata?.description)));
                                 return {
                                     ...next,
                                     ...(next.dependsOn !== undefined && { dependsOn: Array.dedupe(next.dependsOn) }),
