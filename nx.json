@@ -8,16 +8,7 @@
         "@rasm/nx-workspace",
         {
             "plugin": "@rasm/nx-python",
-            "options": {
-                "typeCheckFiles": { "libs/python/blender": ["tests/support/python/testing/ocio.py"] },
-                "hostedManifests": ["blender_manifest.toml"],
-                "outputPath": ".artifacts/uv/{projectName}",
-                "environmentPath": ".cache/.build/uv/envs",
-                "benchmarkPath": ".artifacts/pytest-benchmark/{projectName}",
-                "benchmarkAssets": {
-                    "tests/benchmarks/python/libraries/graphics": { "assets/fonts/perso-arabic/corpus.toml": "038f377c3186c05e639c53529dd2d3dad9b2a3a1f7dd9e5b13b78006d2a7188d", "assets/fonts/perso-arabic/naskh/Bawwab/Bawwab-Regular.ttf": "e7d901369efbe5fbc8a1a8082264a2adc61acf3e37bef01501e14c5508f4c84f" }
-                }
-            }
+            "options": { "typeCheckFiles": { "libs/python/blender": ["tests/support/python/testing/ocio.py"] }, "hostedManifests": ["blender_manifest.toml"], "outputPath": ".artifacts/uv/{projectName}", "environmentPath": ".cache/.build/uv/envs", "benchmarkPath": ".artifacts/pytest-benchmark/{projectName}" }
         },
         {
             "plugin": "@rasm/nx-blender",
@@ -41,7 +32,7 @@
         },
         "@rasm/nx-rust",
         { "plugin": "@rasm/nx-cpp", "options": { "outputPath": ".artifacts/cmake/projects/{projectName}", "artifactSuffixes": { ".dylib": [".dSYM", ".digest"] }, "hostPackages": { "rhino_sdk_cpp": "rhino" } } },
-        { "plugin": "@rasm/nx-dotnet", "options": { "workloads": ".config/dotnet/workloads.json", "benchmarkAssets": { "tests/benchmarks/dotnet/ui/Rasm.Skia": { "assets/fonts/perso-arabic/naskh/Mansub/Mansub-Regular.ttf": "f59c7c9fba722e695edb8b6145385221707f5dba73af8a8c1952048bdb5ec6a9" } } } },
+        { "plugin": "@rasm/nx-dotnet", "options": { "workloads": ".config/dotnet/workloads.json" } },
         { "plugin": "@rasm/nx-rhino", "options": { "outputPath": ".artifacts/dotnet/package/{projectName}/{version}" } },
         { "plugin": "@rasm/nx-chrome", "options": { "outputPath": ".artifacts/chrome/{projectName}" } },
         { "plugin": "@rasm/nx-claude-code", "options": { "outputPath": ".artifacts/claude-plugins/{projectName}" } },
@@ -74,14 +65,8 @@
         "production": ["default", "!{projectRoot}/**/*.{spec,test,bench,media}.*", "!{projectRoot}/**/__snapshots__/**"],
         "test": ["default", "!{projectRoot}/**/*.bench.*"],
         "manifest": [{ "json": "{projectRoot}/package.json", "fields": ["name", "type", "exports", "imports", "main", "module", "types", "typings", "typesVersions"] }],
-        "platform": [{ "runtime": "uname -sm" }, { "env": "PROCESSOR_ARCHITECTURE" }],
-        "browser": [
-            "platform",
-            { "env": "FONTCONFIG_FILE" },
-            { "externalDependencies": ["playwright-core"] },
-            "{workspaceRoot}/.config/patches/pnpm/playwright-core@*.patch",
-            { "runtime": "node -p \"process.env.NIX_LD_LIBRARY_PATH?.split(require('node:path').delimiter).map(p=>require('node:fs').realpathSync(p))??require('node:os').release()\"" }
-        ],
+        "platform": [{ "runtime": "node -p process.platform+process.arch" }],
+        "browser": ["platform", { "env": "FONTCONFIG_FILE" }, { "externalDependencies": ["playwright-core"] }, { "runtime": "node -p \"process.platform === 'linux' || os.release()\"" }],
         "xcode": [{ "runtime": "xcodebuild -version" }, { "runtime": "xcrun --sdk macosx --show-sdk-build-version" }]
     },
     "targetDefaults": {
@@ -100,7 +85,7 @@
         "projectsRelationship": "independent",
         "releaseTag": { "pattern": "{projectName}@{version}", "strictPreid": false },
         "conventionalCommits": { "useCommitScope": false },
-        "version": { "conventionalCommits": true, "fallbackCurrentVersionResolver": "disk", "applyPreidToDependents": true, "releaseBoundaryCheck": "warn" },
+        "version": { "conventionalCommits": true, "fallbackCurrentVersionResolver": "disk", "applyPreidToDependents": true },
         "changelog": { "automaticFromRef": true, "projectChangelogs": { "createRelease": "github", "file": false, "renderOptions": { "authors": false } } },
         "git": { "commitMessage": "chore: publish" }
     },

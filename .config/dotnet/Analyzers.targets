@@ -21,7 +21,6 @@
                 or @(PackageReference->AnyHaveMetadataValue('Identity', 'RhinoCommon'))
                 or @(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))
                 or @(PackageReference->AnyHaveMetadataValue('Identity', 'Eto.Forms'))" />
-        <AdditionalFiles Include="$(RepositoryRoot)libs/dotnet/*/*/buildTransitive/MemberRoles.*.txt" Exclude="@(AdditionalFiles)" Visible="false" />
     </ItemGroup>
 
     <ItemGroup Label="Symbol Lists" Condition="'$(IsRoslynComponent)' != 'true'">
@@ -30,4 +29,15 @@
         <AdditionalFiles Remove="@(AdditionalFiles->WithMetadataValue('DefiningProjectName', 'Taraz.Rhino'))"
             Condition="!@(ProjectReference->WithMetadataValue('OutputItemType', 'Analyzer')->AnyHaveMetadataValue('Filename', 'Taraz.Rhino'))" />
     </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="CollectMemberRoles" BeforeTargets="CoreCompile" Condition="@(AdditionalFiles->AnyHaveMetadataValue('Filename', 'MemberRoles'))">
+        <ItemGroup>
+            <_MemberRoles Include="$(MSBuildProjectDirectory)/buildTransitive/MemberRoles.$(MSBuildProjectName).txt" />
+            <_MemberRoles Include="@(ProjectReference->'%(RootDir)%(Directory)buildTransitive/MemberRoles.%(Filename).txt')" /> <!-- NuGet imports these tables with the packed library, and a project reference brings its own, transitive ones included -->
+            <_MemberRoles Remove="@(AdditionalFiles->'%(FullPath)')" />
+            <AdditionalFiles Include="@(_MemberRoles->Exists())" Visible="false" />
+        </ItemGroup>
+    </Target>
 </Project>

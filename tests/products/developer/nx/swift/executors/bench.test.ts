@@ -41,8 +41,8 @@ instructions) { printf 'Instructions \\n'; seq 10000 10019; } > "$run.instructio
 esac
 case "\${BENCH_BASE_ONLY:-}\${out##*/}" in 1base-*) for file in "$run".*; do cp "$file" "$out/Current_run.PreviousBenchmarks.Basic_n=16.\${file#"$run".}"; done ;; esac
 `,
-        ...Record.fromIterableWith(['npm', 'npx', 'pnpm'], (name) => [name, 'exit 0'] as const),
     });
+    installed.nested(suite);
     return {
         graph,
         sha: () => installed.committed()('rev-parse', 'HEAD').toString().trim(),
@@ -76,7 +76,7 @@ describe(bench, () => {
         { case: 'an allocation count with a scale', overrides: {}, variables: { BENCH_MALLOC_HEADER: 'Malloc (total) (K)' }, refusal: /undecodable/v },
         { case: 'a target the merge base measures and the workspace dropped', overrides: {}, variables: { BENCH_BASE_ONLY: '1' }, refusal: /dropped from the candidate.*PreviousBenchmarks/v },
         { case: 'a run its host refuses, naming the reason', overrides: {}, variables: { BENCH_REFUSAL: 'host busy: thermal state 2, low power false' }, refusal: /refused by its host.*host busy/v },
-        { case: 'a benchmark the run reports failed', overrides: {}, variables: { BENCH_FAILED: 'Flaky (n: 4)' }, refusal: /Flaky_\(n:_4\).*failed in base-1-timed run/v },
+        { case: 'a benchmark the run reports failed', overrides: {}, variables: { BENCH_FAILED: 'Flaky (n: 4)' }, refusal: /Flaky_\(n:_4\).*failed in base-0-timed run/v },
         { case: 'an executable mode naming no executable', overrides: { mode: 'executable' }, variables: {}, refusal: /executable option/v },
     ])('refuses $case', async ({ overrides, variables, refusal }, { installed, suite: { measured } }) => {
         installed.committed();

@@ -19,35 +19,24 @@
     "dependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/benchmark": "workspace:*",
-        "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/testing": "workspace:*"
     },
     "devDependencies": {
-        "@nx/devkit": "catalog:",
         "@types/node": "catalog:",
         "@vitest/browser-playwright": "catalog:",
         "effect": "catalog:",
-        "nx": "catalog:",
         "tinybench": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     },
     "peerDependencies": {
-        "@nx/devkit": "catalog:peers",
         "effect": "catalog:peers",
-        "nx": "catalog:peers",
         "tinybench": "catalog:peers",
         "vite": "catalog:peers",
         "vitest": "catalog:peers"
     },
     "peerDependenciesMeta": {
-        "@nx/devkit": {
-            "optional": true
-        },
-        "nx": {
-            "optional": true
-        },
         "tinybench": {
             "optional": true
         },

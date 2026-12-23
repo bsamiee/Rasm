@@ -277,7 +277,7 @@ const plugin = Plugin({
             const lockInputs = [...(unification === 'workspace' ? manifests : [manifest]), lockfile];
             const workspaceNamedInputs = [...[...(resolved ? [] : lockInputs), ...configs].map((at) => NxWorkspace.fileset(at)), ...toolchain];
             const shearInputs = [...graphInputs, ...roots.map((root) => NxWorkspace.fileset(root, '**/*.rs')), { runtime: 'cargo shear --version' }];
-            const shear = (fix: readonly string[]) => ({ executor: nxExecutor('run'), weight: context.cores, options: { cwd, commands: [Array.make('cargo', 'shear', '--locked', '--deny-warnings', ...fix)] }, inputs: shearInputs, metadata: { help: Plugin.help('cargo shear --help', '--expand') } });
+            const shear = (fix: readonly string[]) => ({ executor: nxExecutor('run'), options: { cwd, commands: [Array.make('cargo', 'shear', '--locked', '--deny-warnings', ...fix)] }, inputs: shearInputs, metadata: { help: Plugin.help('cargo shear --help', '--expand') } });
             const lintInputs = [{ env: 'CLIPPY_CONF_DIR' }, ...(dylint ? [...localLints.flatMap(Struct.get('inputs')), ...['DYLINT_LIBRARY_PATH', 'DYLINT_RUSTFLAGS'].map((env) => ({ env })), { runtime: 'cargo dylint --version' }] : [])];
             const clean = { cwd, commands: [['cargo', 'clean'] as const], parallelism: false, metadata: { description: 'Removes the build and target folders of the workspace', help: Plugin.help('cargo clean --help', '--dry-run') } };
             const baseUpgrade = [

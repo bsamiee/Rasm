@@ -364,8 +364,8 @@ describe('inferred projects', () => {
                 inputs: [{ fileset: '{projectRoot}/**/*' }, { fileset: '{workspaceRoot}/app/alpha.lock' }, none, { fileset: '{projectRoot}/**/*' }, { dependentTasksOutputFiles: 'app/beta.d.ts', transitive: true }, none],
                 metadata: { technologies: ['alpha', 'beta'] },
             },
-            'check--alpha': { cache: true, options: { commands: [['alpha', 'check']] }, inputs: ['default', '!{projectRoot}/*.md', '{workspaceRoot}/app/alpha.lock', none] },
-            'check--beta': { cache: true, options: { commands: [['beta', 'check']] }, inputs: ['default', { dependentTasksOutputFiles: 'app/beta.d.ts' }, none] },
+            'check--alpha': { cache: true, executor: 'nx:run-commands', options: { command: 'alpha check' }, inputs: ['default', '!{projectRoot}/*.md', '{workspaceRoot}/app/alpha.lock', none] },
+            'check--beta': { cache: true, executor: 'nx:run-commands', options: { command: 'beta check' }, inputs: ['default', { dependentTasksOutputFiles: 'app/beta.d.ts' }, none] },
             upgrade: { parallelism: false, options: { commands: [{ apply: ['alpha', 'upgrade'] }, { apply: ['beta', 'upgrade'] }] } },
         });
     });
