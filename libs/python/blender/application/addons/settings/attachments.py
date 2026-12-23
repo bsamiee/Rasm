@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import AbstractContextManager, contextmanager, ExitStack
-from dataclasses import dataclass
 import datetime
 from functools import partial
 import inspect
@@ -37,18 +36,19 @@ if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
 
-@dataclass(frozen=True, kw_only=True, slots=True, eq=False)
 class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
     """Registered pointer property over its target class and the form group it holds, with locks and snapshot history."""
 
-    # --- [STATE]
-
-    form: type[G]
-    name: str
-    owner: type[Host]
+    __slots__ = ("form", "name", "owner")
 
     lock_store: ClassVar[Stored[frozenset[str]]] = Stored(name=".locks", decoder=msgspec.msgpack.Decoder(frozenset[str]))
     history_store: ClassVar[Stored[History[Snapshot]]] = Stored(name=".history", decoder=msgspec.msgpack.Decoder(History[Snapshot]))
+
+    def __init__(self, *, form: type[G], name: str, owner: type[Host]) -> None:
+        """Binds the registered pointer name to its owner class and form."""
+        self.form: Final = form
+        self.name: Final = name
+        self.owner: Final = owner
 
     # --- [VALUES]
 

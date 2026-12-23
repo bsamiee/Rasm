@@ -31,6 +31,6 @@ def test_unproject_returns_world_point_at_camera_depth(scene: bpy.types.Scene, k
     samples = ((0.19, 0.81, 4.5), (1.08, 0.26, 1.75))
     for u, v, depth in samples:
         position = settled(projection.unproject((u, v), depth))
-        assert tuple(world_to_camera_view(scene, camera, position)) == pytest.approx((u, v, depth), abs=1e-5)
+        assert world_to_camera_view(scene, camera, position).to_tuple() == pytest.approx((u, v, depth), abs=1e-5)
 
     refused(projection.unproject((0.19, 0.81), 0.0), Reason.OUTSIDE)

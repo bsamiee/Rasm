@@ -50,7 +50,7 @@ def test_image_loupe_moved(benchmark: BenchmarkFixture, identity: Identity, inst
     with ExitStack() as editor:
         image = bpy.data.images.new("Loupe Preview", width, height, alpha=True, float_buffer=True, is_data=True)
         editor.callback(bpy.data.images.remove, image)
-        image.pixels.foreach_set(plate.ravel())
+        image.pixels.foreach_set(memoryview(plate.ravel()))
         del plate
         image.update()
         temporary(editor, space, image=image)

@@ -136,7 +136,7 @@ def test_snapshot_refines_light_subtype_resizes_collections_and_projects_locks(r
     curve.points.remove(curve.points[1])
     settled(three_pt.apply(curve_map).outcome)
     assert len(curve.points) == 3
-    assert tuple(curve.points[1].location) == pytest.approx((0.4, 0.7), abs=1e-5)
+    assert curve.points[1].location.to_tuple() == pytest.approx((0.4, 0.7), abs=1e-5)
 
     attachment = Attachment(key="rows_probe", form=_RuntimeSettings, owner=bpy.types.Scene)
     active = registered((attachment,))

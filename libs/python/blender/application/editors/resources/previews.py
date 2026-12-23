@@ -114,8 +114,8 @@ def filled_u8(preview: bpy.types.ImagePreview, rgba_u8: NDArray[numpy.uint8], /)
     height, width, _ = rgba_u8.shape
     packed = numpy.ascontiguousarray(rgba_u8, dtype=numpy.uint8).reshape(height, width, 4).view(numpy.int32).ravel()
     preview.image_size = preview.icon_size = width, height
-    preview.image_pixels.foreach_set(packed)
-    preview.icon_pixels.foreach_set(packed)
+    preview.image_pixels.foreach_set(memoryview(packed))
+    preview.icon_pixels.foreach_set(memoryview(packed))
 
 
 def _notify(callback: Option[Callable[[], Outcome[None]]], /) -> Outcome[None]:

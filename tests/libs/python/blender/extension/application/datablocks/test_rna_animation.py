@@ -112,12 +112,12 @@ def test_animation_slotted_actions_drivers_modifiers_and_sampled_projection(regi
     assert settled(driven.apply(target)) is True
     assert settled(driven.apply(target)) is False
     scene.frame_set(7)
-    assert tuple(target.evaluated_get(depsgraph).location) == (14.0, -3.0, 4.0)
+    assert target.evaluated_get(depsgraph).location.to_tuple() == (14.0, -3.0, 4.0)
 
     settled(driven.clear(target))
     target.location.x = -4.0
     scene.frame_set(9)
-    assert tuple(target.evaluated_get(depsgraph).location) == (-4.0, -3.0, 4.0)
+    assert target.evaluated_get(depsgraph).location.to_tuple() == (-4.0, -3.0, 4.0)
 
 
 def test_conditions_algebra_and_scopes_skip_runtime_scenes(scene: bpy.types.Scene) -> None:

@@ -48,7 +48,7 @@ def build_hdr_plate_image(name: str, height: int, width: int, /, *, seed: int = 
     """Creates a `float_buffer=True` Blender `Image` filled via `foreach_set` with a deterministic HDR RGBA32F plate."""
     plane = synthetic_hdr_grid(height, width, channels=4, seed=seed)
     image = bpy.data.images.new(name=name, width=width, height=height, alpha=True, float_buffer=True)
-    image.pixels.foreach_set(plane.reshape(-1))
+    image.pixels.foreach_set(memoryview(plane.reshape(-1)))
     return image, plane
 
 

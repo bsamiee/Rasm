@@ -64,7 +64,7 @@ def filled(image: bpy.types.Image, plane: NDArray[numpy.float32], *, alpha_chann
         if alpha_channel is not None or source.shape[-1] < channels:
             source = rgba(source, alpha_channel=alpha_channel)[..., :channels] if channels >= 3 else numpy.pad(source, ((0, 0), (0, 0), (0, channels - source.shape[-1])))
         buffer = _unassociated(source) if straight_alpha(image) else numpy.ascontiguousarray(source, dtype=numpy.float32)
-        return attempt(image, image.pixels.foreach_set, buffer.reshape(-1)).bind(lambda _: attempt(image, image.update))
+        return attempt(image, image.pixels.foreach_set, memoryview(buffer.reshape(-1))).bind(lambda _: attempt(image, image.update))
 
     return _shape(image).bind(copied)
 

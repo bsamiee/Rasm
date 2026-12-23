@@ -58,7 +58,7 @@ def _triangle_vertices(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) ->
     with meshed(obj, depsgraph) as held:
         mesh = settled(held)
         (face,) = mesh.polygons
-        return {tuple(mesh.vertices[index].co) for index in face.vertices}
+        return {mesh.vertices[index].co.to_tuple() for index in face.vertices}
 
 
 def test_geometry_reconciliation_preserves_modifier_inputs_and_bystander_nodes(identity: Identity, scene: bpy.types.Scene) -> None:
@@ -231,12 +231,12 @@ def test_menu_items_preserve_identifiers_and_edited_content_preserves_manual_edi
     assert isinstance(menu_input, bpy.types.NodeSocketMenu)
     assert menu_input.default_value == second_item.name
     assert ramp_node.color_ramp.elements[1].position == pytest.approx(0.72, abs=1e-5)
-    assert tuple(curve_node.mapping.curves[0].points[1].location) == (0.5, 0.375)
+    assert curve_node.mapping.curves[0].points[1].location.to_tuple() == (0.5, 0.375)
 
     settled(install_group(build_group(reordered, ramp_v2, curves_v2), identity.manifest.id))
     assert len(ramp_node.color_ramp.elements) == 2
     assert tuple(ramp_node.color_ramp.elements[0].color) == pytest.approx((0.1, 0.1, 0.1, 1.0))
-    assert tuple(tuple(point.location) for point in curve_node.mapping.curves[0].points) == curves_v2.maps[0]
+    assert tuple(point.location.to_tuple() for point in curve_node.mapping.curves[0].points) == curves_v2.maps[0]
 
 
 def test_generated_image_reuses_same_datablock_across_reconciles(identity: Identity) -> None:

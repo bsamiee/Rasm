@@ -107,7 +107,7 @@ def test_instance_geometry_and_update_are_observed_at_native_boundaries(register
     ray = settled(hit(cube, depsgraph, origin, 10.0, Some(down))).value
     native_hit, point, normal, face = cube.ray_cast(origin, down, distance=10.0, depsgraph=depsgraph)
     assert native_hit
-    assert (ray.location, ray.normal, ray.face) == (tuple(point), tuple(normal), face)
+    assert (ray.location, ray.normal, ray.face) == (point.to_tuple(), normal.to_tuple(), face)
     assert settled(hit(cube, depsgraph, origin, 0.5, Some(down))) == NOTHING
     nearest = settled(hit(cube, depsgraph, Vector((4.0, -0.25, 0.5)), 10.0)).value
     assert nearest.location == pytest.approx((1.0, -0.25, 0.5))

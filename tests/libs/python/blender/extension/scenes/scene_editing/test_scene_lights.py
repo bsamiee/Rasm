@@ -171,7 +171,7 @@ def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, cal
     directions = set()
     for frame in range(scene.frame_start, scene.frame_end + 1):
         scene.frame_set(frame)
-        directions.add(tuple(sun.evaluated_get(depsgraph).matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))))
+        directions.add((sun.evaluated_get(depsgraph).matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))).to_tuple())
     assert len(directions) == 3
     settled(call_op(active, sun_remove.key))
     assert not any(isinstance(obj.data, bpy.types.SunLight) for obj in scene.objects)

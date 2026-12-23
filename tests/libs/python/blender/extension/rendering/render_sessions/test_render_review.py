@@ -80,9 +80,9 @@ def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothin
     assert settled(content_fingerprint(tree)).value != nodes
 
     img = bpy.data.images.new("HashImg", width=2, height=2, alpha=True, float_buffer=True)
-    img.pixels.foreach_set(numpy.full(16, 0.25, dtype=numpy.float32))
+    img.pixels.foreach_set(memoryview(numpy.full(16, 0.25, dtype=numpy.float32)))
     pixels = settled(content_fingerprint(img)).value
-    img.pixels.foreach_set(numpy.full(16, 0.75, dtype=numpy.float32))
+    img.pixels.foreach_set(memoryview(numpy.full(16, 0.75, dtype=numpy.float32)))
     assert settled(content_fingerprint(img)).value != pixels
 
     seq_img = bpy.data.images.new("SeqImg", width=2, height=2)
@@ -133,7 +133,7 @@ def test_render_history_deduplicates_identical_renders_and_isolates_selected(reg
     assert len({item.value for item in (newest, changed_pixels, earliest)}) == 3
     for entry, shade in ((newest, 0.8), (changed_pixels, 0.8), (earliest, 0.4)):
         image = settled(history.output(active, entry.value, ocio_config, Some("ViewLayer")))
-        numpy.testing.assert_allclose(image.pixels, uniform_rgba((shade,) * 3), atol=1e-6)
+        numpy.testing.assert_allclose(image.pixels, uniform_rgba((shade, shade, shade)), atol=1e-6)
 
     plain_img = bpy.data.images.new("PlainImage", width=2, height=2)
     assert settled(history.opened(active, plain_img, ocio_config)) == NOTHING

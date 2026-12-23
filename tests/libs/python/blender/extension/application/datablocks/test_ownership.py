@@ -156,4 +156,4 @@ def test_appended_scene_remaps_its_world_to_existing_singleton(registered: Regis
     imported = bpy.data.scenes[scene_name]
     assert imported.world == local
     assert exported_name not in bpy.data.worlds
-    assert tuple(local.color) == pytest.approx((0.8, 0.7, 0.6))
+    assert local.color[:] == pytest.approx((0.8, 0.7, 0.6))

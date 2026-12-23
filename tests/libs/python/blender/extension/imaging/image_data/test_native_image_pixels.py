@@ -22,7 +22,7 @@ def test_native_non_color_read_preserves_rows_and_reuses_the_destination() -> No
     bottom_first = numpy.array(
         [[[0.05, 0.15, 0.25, 0.25], [0.35, 0.45, 0.55, 0.75], [0.65, 0.75, 0.85, 1.00]], [[0.10, 0.20, 0.30, 0.50], [0.40, 0.50, 0.60, 0.50], [0.70, 0.80, 0.90, 1.00]]], dtype=numpy.float32
     )
-    image.pixels.foreach_set(bottom_first.reshape(-1))
+    image.pixels.foreach_set(memoryview(bottom_first.reshape(-1)))
     image.display_aspect = (2.0, 1.0)
     assert settled(aspect(image)) == pytest.approx(3.0)
 

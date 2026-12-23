@@ -22,7 +22,7 @@ def test_mesh_updates_mixed_faces_and_preserves_attributes_for_vertex_edits(scen
     moved = numpy.add(vertices, (1.0, 2.0, 3.0))
     settled(shaped(mesh, moved.astype(numpy.float32), faces, edges=((5, 4),)))
     assert mesh.polygons[0].use_smooth
-    numpy.testing.assert_array_equal([tuple(vertex.co) for vertex in mesh.vertices], moved)
+    numpy.testing.assert_array_equal([vertex.co.to_tuple() for vertex in mesh.vertices], moved)
 
     rewound = (faces[0], (1, 2, 4))
     settled(shaped(mesh, vertices, rewound, edges=((3, 5),)))
