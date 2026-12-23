@@ -23,13 +23,13 @@ edition    = "2024"
 
 # --- [ASYNC]
 
-backon          = "1.7.0"
+backon          = "1.7.1"
 blocking        = "1.7.0"
 futures         = "0.3.34"
 futures-channel = "0.3.34"
-futures-core    = "0.3.34"                                                                   # Defines futures types
-spin            = { version = "0.9.9", default-features = false, features = ["spin_mutex"] }
-tokio           = "1.54.2"
+futures-core    = "0.3.34"                                                                    # Defines futures types
+spin            = { version = "0.12.3", default-features = false, features = ["spin_mutex"] }
+tokio           = "1.55.0"
 tokio-stream    = "0.1.19"
 tokio-util      = "0.7.20"
 
@@ -46,7 +46,7 @@ moka = { version = "0.12.16", features = ["future", "sync"] }
 
 block2                = "0.6.2"
 dirs                  = "7.0.0"
-libc                  = "0.2.191"
+libc                  = "1.0.0-alpha.5"
 libproc               = "0.15.0"
 netstat2              = "0.11.2"
 nix                   = { version = "0.32.0", features = ["resource", "user"] }
@@ -58,7 +58,7 @@ objc2-security        = { version = "0.3.2", default-features = false, features 
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std"] }
 perf-event2           = "0.7.4"
 process-wrap          = { version = "11.1.0", features = ["tokio1"] }
-rustix                = { version = "1.1.6", features = ["fs", "process"] }
+rustix                = { version = "1.1.7", features = ["fs", "process"] }
 socket2               = "0.6.7"
 which                 = "8.0.7"
 windows               = "0.101.0"
@@ -88,7 +88,7 @@ hashbrown    = "0.17.2"                                      # `entry_ref` inser
 indexmap     = { version = "2.15.0", features = ["serde"] }
 itertools    = "0.16.0"
 either       = "1.19.0"                                      # Defines itertools types
-smallvec     = "1.16.6"                                      # Defines kurbo types
+smallvec     = "1.16.7"                                      # Defines kurbo types
 
 # --- [SERIALIZATION]
 
@@ -115,13 +115,13 @@ yoke                = { version = "0.8.4", features = ["derive"] }
 
 # --- [SCHEMA]
 
-jsonschema = { version = "0.66.1", default-features = false, features = ["resolve-file", "idna"] }        # Default `resolve-http` makes sync `validator_for` panic inside tokio on a remote `$ref`, and adds `tls-aws-lc-rs`
+jsonschema = { version = "0.67.0", default-features = false, features = ["resolve-file", "idna"] }        # Default `resolve-http` makes sync `validator_for` panic inside tokio on a remote `$ref`, and adds `tls-aws-lc-rs`
 schemars   = { version = "1.2.3", features = ["uuid1", "indexmap2", "url2", "bytes1", "preserve_order"] }
 
 # --- [NEWTYPES]
 
 bounded-integer = { version = "0.6.2", features = ["std", "serde1", "schemars1"] }
-nutype          = { version = "0.8.0", features = ["serde", "rust_decimal"] }
+nutype          = { version = "0.8.1", features = ["serde", "rust_decimal"] }
 ordered-float   = { version = "5.5.1", features = ["serde"] }
 strict-num      = { version = "0.2.0", default-features = false, features = ["serde"] } # Default `approx-eq` adds float-cmp
 typed_floats    = { version = "1.0.7", features = ["serde"] }
@@ -134,7 +134,7 @@ jiff = { version = "1.1.1", features = ["serde"] }
 
 newtype-uuid        = { version = "1.4.0", features = ["v4", "v7", "serde"] }
 newtype-uuid-macros = "0.1.1"
-uuid                = { version = "1.29.3", features = ["v4", "v7", "serde"] }
+uuid                = { version = "1.30.0", features = ["v4", "v7", "serde"] }
 
 # --- [TEXT]
 
@@ -148,7 +148,7 @@ regex = "1.13.2"
 
 # --- [MARKUP]
 
-quick-xml = { version = "0.42.0", features = ["serialize", "encoding"] }
+quick-xml = { version = "0.43.0", features = ["serialize", "encoding"] }
 roxmltree = "0.21.3"
 xot       = "0.31.2"
 
@@ -159,14 +159,14 @@ cap-std      = { version = "4.0.3", features = ["fs_utf8"] }
 cap-tempfile = "4.0.3"
 dunce        = "1.0.5"
 file-id      = "0.2.3"
-fs-err       = "3.3.2"
+fs-err       = "3.3.3"
 tempfile     = "3.27.0"
 walkdir      = "3.1.1"
 typed-path   = "0.13.0"
 
 # --- [COMPRESSION]
 
-zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] } # Defaults add AES, bzip2, deflate64, LZMA, XZ, PPMd, zstd, and `time`
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] } # Defaults add AES, bzip2, deflate64, LZMA, XZ, PPMd, zstd, and `time`
 
 # --- [CRYPTOGRAPHY]
 
@@ -194,8 +194,8 @@ url               = { version = "2.5.9", features = ["serde"] }
 
 dap-types  = { git = "https://github.com/zed-industries/dap-types", rev = "1b461b310481d01e02b2603c16d7144b926339f8" } # Revision Zed pins
 prost      = "0.14.6"
-rmcp       = { version = "3.16.0", default-features = false }                                                          # Default `chrono` adds chrono beside jiff, and consumers name their roles and transports
-sse-stream = "0.2.6"
+rmcp       = { version = "3.17.0", default-features = false }                                                          # Default `chrono` adds chrono beside jiff, and consumers name their roles and transports
+sse-stream = "0.3.0"
 
 # --- [OBSERVABILITY]
 
@@ -248,7 +248,7 @@ average      = { version = "0.17.0", default-features = false, features = ["std"
 bilby        = "0.3.0"
 bytemuck     = "1.25.2"
 csaps        = "0.5.0"                                                                                                # Adds a second itertools, older approx and num-complex through the `alga` default of its sprs, and LGPL-2.1 sprs-ldl
-dashu        = { version = "0.6.3", features = ["num-traits"] }
+dashu        = { version = "0.6.4", features = ["num-traits"] }
 faer         = { version = "0.24.4", default-features = false, features = ["std", "rayon", "sparse-linalg"] }         # Default `rand` adds an older rand beside the catalog's, and `npy` NumPy file reads
 gauss-quad   = { version = "0.3.2", default-features = false, features = ["rayon"] }                                  # Default `libm` swaps std math for libm
 glamx        = { version = "0.3.1", features = ["nalgebra"] }
@@ -278,22 +278,22 @@ rustfft      = "6.4.1"
 
 # --- [SOLVERS]
 
-basin      = "4.1.0"
+basin      = "4.2.0"
 clarabel   = { version = "0.11.1", features = ["sdp", "blas-src", "lapack-src"] }                                                                                       # Conic optimization supplies its native BLAS and LAPACK provider
 diffsol    = "0.20.3"
 diffsol-la = "0.3.1"                                                                                                                                                    # Defines diffsol types
-fmi        = { git = "https://github.com/jondo2010/rust-fmi", rev = "2ffb3e69a15f442f64817eb9129b614236a1f85b", default-features = false, features = ["fmi2", "fmi3"] } # Commit linking the catalog's zip ahead of any release; default `ls-bus` adds the FMI 3 bus layer and bytes, and fmi-sys runs bindgen on libclang whatever the features
-fmi-schema = { git = "https://github.com/jondo2010/rust-fmi", rev = "2ffb3e69a15f442f64817eb9129b614236a1f85b" }                                                        # Defines fmi types, at fmi's commit
+fmi        = { git = "https://github.com/jondo2010/rust-fmi", rev = "4bbde9eace170ab5a29d95a7d0c1e4c64697e1a4", default-features = false, features = ["fmi2", "fmi3"] } # Commit linking the catalog's zip ahead of any release; default `ls-bus` adds the FMI 3 bus layer and bytes, and fmi-sys runs bindgen on libclang whatever the features
+fmi-schema = { git = "https://github.com/jondo2010/rust-fmi", rev = "4bbde9eace170ab5a29d95a7d0c1e4c64697e1a4" }                                                        # Defines fmi types, at fmi's commit
 good_lp    = { version = "1.16.0", default-features = false, features = ["highs"] }                                                                                     # HiGHS builds with CMake and bindgen on libclang, so `rasm-optimization` gates it behind its default `linear` feature; default `coin_cbc` links CBC
 nlopt      = "0.8.1"                                                                                                                                                    # NLopt links static, its Luksan algorithms under LGPL
 nuts-rs    = "0.19.1"
 
 # --- [GRAPHS]
 
-dugong          = "0.12.4"
-dugong-graphlib = "0.12.4"                                                              # Defines dugong types
+dugong          = "0.13.1"
+dugong-graphlib = "0.13.1"                                                              # Defines dugong types
 leiden-rs       = { version = "0.8.1", default-features = false, features = ["rayon"] } # Default `cli` adds clap, and `gryf` a second graph library
-manatee         = "0.12.4"
+manatee         = "0.13.1"
 petgraph        = "0.8.3"
 rustworkx-core  = "0.18.1"
 
@@ -303,9 +303,9 @@ cavalier_contours   = "0.9.0"
 fidget              = { version = "0.6.0", default-features = false, features = ["jit", "mesh", "shapes"] } # Defaults `gui`, `rhai`, `wgpu`, and `raster` add UI, scripting, GPU, and raster stacks
 fidget-core         = "0.6.0"                                                                               # Defines fidget types
 fidget-jit          = "0.6.0"                                                                               # Defines fidget types
-i_overlay           = { version = "9.3.0", features = ["allow_multithreading"] }
+i_overlay           = { version = "9.4.0", features = ["allow_multithreading"] }
 kiddo               = { version = "6.4.0", default-features = false, features = ["multi-threaded"] }        # Default `fixed` adds fixed-point coordinates
-manifold-rust       = { version = "0.19.9", features = ["parallel"] }
+manifold-rust       = { version = "0.19.10", features = ["parallel"] }
 meshopt             = "0.7.0"
 parry3d-f64         = { version = "0.31.1", features = ["parallel"] }
 spade               = "2.15.1"
@@ -321,12 +321,12 @@ pcd-rs   = "0.13.0"
 geo               = { version = "0.34.0", features = ["serde"] }
 geo-types         = { version = "0.7.21", features = ["serde"] }
 geographiclib-rs  = { version = "0.2.7", default-features = false }                                                                                                        # Default `accurate` adds exact summation for polygon areas
-grib              = { version = "0.21.1", default-features = false, features = ["jpeg2000-unpack-with-hayro", "png-unpack-with-png-crate", "ccsds-unpack-with-rust-aec"] } # Defaults `jpeg2000-unpack-with-openjpeg` and `ccsds-unpack-with-libaec` build C
+grib              = { version = "0.21.2", default-features = false, features = ["jpeg2000-unpack-with-hayro", "png-unpack-with-png-crate", "ccsds-unpack-with-rust-aec"] } # Defaults `jpeg2000-unpack-with-openjpeg` and `ccsds-unpack-with-libaec` build C
 proj              = "0.32.0"                                                                                                                                               # Links system PROJ through pkg-config, else builds it from source with `cmake` and a `sqlite3` binary
 proj-sys          = "0.28.0"                                                                                                                                               # PROJ calls `proj` wraps none of (`proj_factors`)
 rstar             = "0.14.0"
-solar-positioning = "0.8.0"
-thermalcomfort    = "4.8.1"                                                                                                                                                # Adds a newer heapless beside the older copies
+solar-positioning = "0.8.1"
+thermalcomfort    = "4.9.1"                                                                                                                                                # Adds a newer heapless beside the older copies
 
 # --- [COLOR]
 
@@ -356,16 +356,16 @@ ttf-parser                 = "0.25.1"                                           
 
 # --- [GRAPHICS]
 
-kurbo        = { version = "0.13.1", features = ["serde"] }
+kurbo        = { version = "0.13.2", features = ["serde"] }
 linesweeper  = "0.5.0"
 usvg         = { version = ">=0.47.0, <0.48", default-features = false, features = ["text"] } # Capped at the release krilla-svg and typst link; defaults `system-fonts` and `memmap-fonts` scan system fonts
 vello_common = "0.5.0"
 
 # --- [VISUALIZATION]
 
-merman        = { version = "0.12.4", default-features = false, features = ["all-diagrams", "svg", "layout-cytoscape", "layout-dagre", "native-fonts"] } # Defaults add the ELK layout
-merman-export = "0.12.4"                                                                                                                                 # Defines merman types
-merman-model  = "0.12.4"                                                                                                                                 # Defines merman types
+merman        = { version = "0.13.1", default-features = false, features = ["all-diagrams", "svg", "layout-cytoscape", "layout-dagre", "native-fonts"] } # Defaults add the ELK layout
+merman-export = "0.13.1"                                                                                                                                 # Defines merman types
+merman-model  = "0.13.1"                                                                                                                                 # Defines merman types
 
 # --- [DOCUMENTS]
 
@@ -381,11 +381,11 @@ ironcalc_base    = "0.9.1"                                                      
 krilla           = { version = "0.8.2", features = ["pdf", "rayon"] }                                                          # Defaults stay, as krilla-svg requests them
 krilla-svg       = "0.8.1"                                                                                                     # Turns on krilla defaults (rustybuzz) and usvg and fontdb defaults (system-font code)
 lopdf            = { version = "0.48.0", default-features = false, features = ["rayon"] }                                      # Default `chrono-clock` adds chrono beside jiff
-pdf-writer       = "0.15.0"
+pdf-writer       = "0.16.0"
 msoffice-crypto  = { version = "0.1.1", features = ["legacy-binary"] }
 pdf_oxide        = { version = "0.3.78", default-features = false, features = ["icc", "signatures", "jpeg2000", "ocr-tract"] } # Default `legacy-crypto` stays off; adds chrono and env_logger beside jiff and tracing, and `icc` adds qcms beside moxcms
-rust_xlsxwriter  = "0.106.0"                                                                                                   # `jiff` dates go unchecked against the year range Excel holds
-rustc-hash       = "2.1.4"                                                                                                     # Defines typst types
+rust_xlsxwriter  = "0.107.0"                                                                                                   # `jiff` dates go unchecked against the year range Excel holds
+rustc-hash       = "2.1.5"                                                                                                     # Defines typst types
 typst            = "0.15.1"                                                                                                    # typst-library adds `time` beside jiff, an older toml, syntect, and hayagriva with biblatex, and turns on image `gif` and `webp`
 typst-assets     = { version = "0.15.1", features = ["fonts"] }
 typst-bundle     = "0.15.1"
@@ -398,7 +398,7 @@ typst-render     = "0.15.1"
 typst-svg        = "0.15.1"
 typst-syntax     = "0.15.1"                                                                                                    # Defines typst types
 typst-utils      = "0.15.1"                                                                                                    # Defines typst types
-umya-spreadsheet = { git = "https://github.com/MathNya/umya-spreadsheet", rev = "1fba1b2ef936a75711cbce2890c6e66c6be0e864" }
+umya-spreadsheet = { git = "https://github.com/MathNya/umya-spreadsheet", rev = "08ef4df65c9a05a4fa6a996bf5613f626e341a9e" }
 
 # --- [BUILD]
 
@@ -407,13 +407,13 @@ cargo_metadata = "0.23.1"
 # --- [LINTING]
 
 clippy_utils   = { git = "https://github.com/rust-lang/rust-clippy", rev = "2dd71153b54873bce06a89b65653f346fb528d13" }
-dylint_linting = "6.6.0"
+dylint_linting = "6.7.0"
 
 # --- [TESTING]
 
 approx                 = { version = "0.7.0", features = ["vec_impl"] }
 criterion              = { version = "0.8.2", features = ["async_tokio"] }
-gungraun               = "0.20.1"
+gungraun               = "0.20.2"
 xxhash-rust            = { version = "0.8.21", features = ["xxh3"] }
 insta                  = { version = "1.49.0", features = ["json", "redactions", "filters"] }
 http-body-util         = "0.1.5"
@@ -662,7 +662,7 @@ libraries = [{ path = "products/developer/dylint/taraz" }]
 # --- [PATCHES] --------------------------------------------------------------------------
 
 [patch.crates-io]
-citationberg = { git = "https://github.com/typst/citationberg", rev = "8966cf7c178b38b621d297c9eb6d0bb81e14be5e" } # hayagriva's CSL styles at a commit linking a newer quick-xml than the release
+citationberg = { git = "https://github.com/typst/citationberg", rev = "ffb668014966f7c70cfdbb9ae1588b6b5f4d9ea4" } # hayagriva's CSL styles at a commit linking a newer quick-xml than the release
 
 # --- [PROFILES] -------------------------------------------------------------------------
 
