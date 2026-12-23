@@ -34,20 +34,8 @@
     "nx": {
         "targets": {
             "codegen": {
-                "executor": "@rasm/nx:run",
+                "command": "bash codegen.sh emscripten && bash codegen.sh tsdown",
                 "options": {
-                    "commands": [
-                        [
-                            "bash",
-                            "codegen.sh",
-                            "emscripten"
-                        ],
-                        [
-                            "bash",
-                            "codegen.sh",
-                            "tsdown"
-                        ]
-                    ],
                     "cwd": "{projectRoot}"
                 },
                 "cache": true,
