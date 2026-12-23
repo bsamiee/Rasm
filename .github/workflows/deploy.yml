@@ -119,9 +119,8 @@ jobs:
                   NIKS3_SERVER_URL: ${{ steps.nix.outputs.upload-url }}
                   TOKEN: ${{ steps.cache.outputs.auth-token-script }}
               run: |-
-                  git ls-files -z '*package.json' | xargs -0 jq -r '.nx?.targets?.codegen?.options?.package? | strings | select(startswith("packages."))' |
-                      while read -r package; do
-                          path="$(nix build --no-link --print-out-paths ".#${package}")"
-                          "${NIKS3}" push --auth-token-script "${TOKEN}" "${path}"
-                          "${NIKS3}" pins create --auth-token-script "${TOKEN}" "${GITHUB_REPOSITORY#*/}-${package##*.}" "${path}"
-                      done
+                  for package in harfbuzz icu4x page-validation; do
+                      path="$(nix build --no-link --print-out-paths ".#packages.x86_64-linux.${package}")"
+                      "${NIKS3}" push --auth-token-script "${TOKEN}" "${path}"
+                      "${NIKS3}" pins create --auth-token-script "${TOKEN}" "${GITHUB_REPOSITORY#*/}-${package}" "${path}"
+                  done

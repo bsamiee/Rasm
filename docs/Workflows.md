@@ -19,7 +19,7 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 - Infrastructure applies before the apps, which read its outputs. Tailscale repeats a webhook event for 24 hours, so a moved path loses none while its app deploys
 - `NX_ENABLED_PLUGINS` limits the graph to the plugins whose tools shell `deploy` holds
 - Google workload identity uses environment `deploy`
-- Daily runs push and pin the flake packages `codegen` targets name for a fixed system, as the Nix cache drops unpinned paths after 30 days
+- Daily runs push and pin the three flake packages generators build for Linux alone, as the Nix cache drops unpinned paths after 30 days
 - Cloud previews and applies refresh provider state, and their log links the update in Pulumi Cloud
 
 ## [02]-[RELEASE]
