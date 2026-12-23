@@ -3,7 +3,8 @@ import { arch, platform } from 'node:process';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { executor } from '@rasm/nx/executor';
-import { NxWorkspace } from '@rasm/nx/workspace';
+import { Launch } from '@rasm/nx/launch';
+import { restore } from '@rasm/nx/restore';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Order, Schema } from 'effect';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
@@ -36,9 +37,10 @@ const bench = Object.assign(
             benchHost: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Optional host runtime declared via MSBuild BenchHost property' }),
             profile: executor.defaulted(Schema.Literals(PROFILES), 'default', 'BenchmarkDotNet execution profile'),
             base: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Ref whose merge base with HEAD the default profile measures against, defaulting to the nx.json base' }),
+            assets: BenchGate.assets,
             ...BenchGate.options({ alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 50, tailRatio: 0.1, allocTolerance: 0.01, allocToleranceBytes: 64 }),
         }).annotate({ description: 'Runs BenchmarkDotNet with full reports and iteration samples, comparing the default profile with the merge base in interleaved rounds' }),
-        function* ({ project, configuration, frameworks, arguments: stated, suite, outputDir, benchHost, profile, base, __unparsed__: words, ...gating }, context) {
+        function* ({ project, configuration, frameworks, arguments: stated, suite, outputDir, benchHost, profile, base, assets, __unparsed__: words, ...gating }, context) {
             const { root, project: node, nxJsonConfiguration } = context;
             const fs = yield* FileSystem.FileSystem;
             const { ecosystem, profiles } = runnable(benchHost);
@@ -56,7 +58,7 @@ const bench = Object.assign(
                         const manifest = resolve(at, project);
                         const program = ['dotnet', 'run', '--no-build', '--project', manifest, '--configuration', configuration, '--framework', framework, '--', '--artifacts', folder, '--exporters', 'fulljson', ...stated, ...words] as const;
                         const invocation = platform === 'darwin' ? (['caffeinate', '-dims', ...program] as const) : program;
-                        yield* run(invocation, { cwd: dirname(manifest), env: { ARTIFACTS_DIR: folder, BENCH_PROFILE: profile }, ...STDIO });
+                        yield* run(invocation, { cwd: dirname(manifest), env: { NX_WORKSPACE_ROOT: at, ARTIFACTS_DIR: folder, BENCH_PROFILE: profile }, ...STDIO });
                         const paths = yield* fs.glob(`**/{*${FULL_REPORT},*${SAMPLE_MARKER}*.json}`, { root: folder });
                         const grouped = Map.groupBy(
                             paths.values().map((path) => join(folder, path)),
@@ -97,10 +99,10 @@ const bench = Object.assign(
                 return measured;
             });
             return yield* profile === 'default'
-                ? BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: NxWorkspace.restore(context) }).pipe(Effect.flatMap(({ tree, sha }) => gate.paired({ base: (index) => round(tree, `base-${index}`), head: (index) => round(root, `head-${index}`), baseCommit: sha })))
+                ? BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), assets, prepare: restore(context) }).pipe(Effect.flatMap(({ tree, sha }) => gate.paired({ base: (index) => round(tree, `base-${index}`), head: (index) => round(root, `head-${index}`), baseCommit: sha })))
                 : Effect.flatMap(round(root, profile), gate.publish);
         },
-    ),
+    ).with(Launch),
     { runnable },
 );
 

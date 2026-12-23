@@ -204,7 +204,7 @@ const plugin = Plugin({
                   const { options, workspaceRoot, configFiles, glob, relativize, executor, targetName, resolveOutput, publish, upgrade, cacheRoot } = context;
                   const fs = yield* FileSystem.FileSystem;
                   const compilation = { parallelism: false, weight: context.cores };
-                  const runTarget = (technology: ProjectPart['technology'], verb: string, target: TargetConfiguration): TargetRow => ({ verb, technology, target: { executor: executor('run'), cache: true, ...target } });
+                  const runTarget = (technology: ProjectPart['technology'], verb: string, target: TargetConfiguration): TargetRow => ({ verb, technology, merge: verb === 'check', target: { executor: executor(['test', 'test-host'].includes(verb) ? 'test' : 'run'), cache: true, ...target } });
                   const allFiles = new Set(configFiles);
                   const manifests = configFiles.filter((file) => basename(file) === 'Package.swift').toSorted();
                   const legacyProjects = configFiles.filter((file) => basename(file) === 'project.pbxproj' && !allFiles.has(join(dirname(file), 'project.xcproj')));
@@ -477,7 +477,7 @@ const plugin = Plugin({
                                             ],
                                             options: { sdk: 'macosx', runs: [], checks: lint() },
                                         }),
-                                        { verb: 'fix', technology: 'swift', target: { executor: executor('run'), options: { sdk: 'macosx', runs: lint('--fix', '--warnings-as-errors=-*') } } },
+                                        { verb: 'fix', technology: 'swift', merge: true, target: { executor: executor('run'), options: { sdk: 'macosx', runs: lint('--fix', '--warnings-as-errors=-*') } } },
                                     ];
                           };
                           const mainTarget = targets.find((t) => t.name === title);

@@ -4,6 +4,8 @@ import { BenchGate } from '@rasm/benchmark/gate';
 import { Suite } from '@rasm/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
+import { Launch } from '@rasm/nx/launch';
+import { restore } from '@rasm/nx/restore';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { spawn } from '@rasm/process/child/spawn';
@@ -234,7 +236,7 @@ const bench = Object.assign(
                                   const gpu = project.data.metadata?.['host'] === 'metal' ? yield* gpuIdentity : undefined;
                                   const toolchain = yield* runSanitized(['swift', '--version'], { cwd }).pipe(Effect.flatMap(({ stdout }) => Effect.fromOption(Iterable.head(String.linesIterator(stdout.trim())), () => NxError.of({ _tag: 'Unavailable' }, 'Swift compiler version'))));
                                   const gate = yield* BenchGate.open({ ecosystem: 'swift', suite: project.name, gpu, toolchain, ...(report !== undefined && { artifact: join(report, `${project.name}.json`) }), ...gating });
-                                  const { sha, tree } = yield* BenchGate.base({ root, ref, prepare: NxWorkspace.restore(context) });
+                                  const { sha, tree } = yield* BenchGate.base({ root, ref, prepare: restore(context) });
                                   const prior = { cwd: join(tree, packagePath), scratch: join(tree, '.cache', packagePath, basename(scratch)) };
                                   const side = (label: string, at: typeof head) => (index: number) =>
                                       measure(phases, at)(join(folder, `${label}-${index + 1}`)).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.fail(BenchmarkError.of({ _tag: 'Missing', expected: 'histogramSamples exports' }, label)), onSome: Effect.succeed })));
@@ -246,7 +248,7 @@ const bench = Object.assign(
                 Match.exhaustive,
             );
         },
-    ),
+    ).with(Launch),
     { modes: MODES },
 );
 
