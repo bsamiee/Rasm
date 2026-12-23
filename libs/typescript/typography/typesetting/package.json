@@ -119,11 +119,8 @@
                 "configurations": {
                     "cache": {
                         "cache": true,
-                        "cacheFolders": [
-                            {
-                                "variable": "CACHE_DIR",
-                                "directory": "tex-hyphen"
-                            }
+                        "cachePatterns": [
+                            ".cache/.build/tex-hyphen"
                         ]
                     }
                 }

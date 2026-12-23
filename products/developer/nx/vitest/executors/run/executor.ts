@@ -9,6 +9,7 @@ import { format, promisify } from 'node:util';
 import { deserialize, serialize } from 'node:v8';
 import { Suite } from '@rasm/benchmark/suite';
 import { executor } from '@rasm/nx/executor';
+import { Launch } from '@rasm/nx/launch';
 import { Array, Cause, Clock, Effect, Logger, Match, Number, Option, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { readParallelFromArgsAndEnv } from 'nx/src/command-line/yargs-utils/shared-options';
@@ -164,23 +165,25 @@ const fork = Effect.fnUntraced(function* (request: typeof Request.Type, environm
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const run = Object.assign(
-    executor.batch(Options.annotate({ description: 'Runs each Nx task in its own Vitest process with a shared worker budget across the batch' }), (tasks, { root, nxJsonConfiguration, taskGraph }) => {
-        const slots = readParallelFromArgsAndEnv({}) ?? nxJsonConfiguration.parallel ?? readParallelFromArgsAndEnv({ parallel: true }) ?? 1;
-        const budget = Number.max(1, Math.floor(availableParallelism() / slots));
-        const concurrency = Number.min(Number.max(1, tasks.length), budget);
-        const workers = Math.floor(budget / concurrency);
-        return Stream.fromIterable(tasks).pipe(
-            Stream.mapEffect(
-                Effect.fnUntraced(function* ({ id, launch, options }) {
-                    const maxWorkers = taskGraph?.tasks[id]?.parallelism === false ? 1 : workers;
-                    const forked = fork({ ...options, root, words: options.__unparsed__, maxWorkers }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner), Effect.catchCause(failure));
-                    const [startTime, result, endTime] = yield* Effect.all([Clock.currentTimeMillis, forked, Clock.currentTimeMillis]);
-                    return { task: id, result: { startTime, endTime, ...result } };
-                }),
-                { concurrency, unordered: true },
-            ),
-        );
-    }),
+    executor
+        .batch(Options.annotate({ description: 'Runs each Nx task in its own Vitest process with a shared worker budget across the batch' }), (tasks, { root, nxJsonConfiguration, taskGraph }) => {
+            const slots = readParallelFromArgsAndEnv({}) ?? nxJsonConfiguration.parallel ?? readParallelFromArgsAndEnv({ parallel: true }) ?? 1;
+            const budget = Number.max(1, Math.floor(availableParallelism() / slots));
+            const concurrency = Number.min(Number.max(1, tasks.length), budget);
+            const workers = Math.floor(budget / concurrency);
+            return Stream.fromIterable(tasks).pipe(
+                Stream.mapEffect(
+                    Effect.fnUntraced(function* ({ id, launch, options }) {
+                        const maxWorkers = taskGraph?.tasks[id]?.parallelism === false ? 1 : workers;
+                        const forked = fork({ ...options, root, words: options.__unparsed__, maxWorkers }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner), Effect.catchCause(failure));
+                        const [startTime, result, endTime] = yield* Effect.all([Clock.currentTimeMillis, forked, Clock.currentTimeMillis]);
+                        return { task: id, result: { startTime, endTime, ...result } };
+                    }),
+                    { concurrency, unordered: true },
+                ),
+            );
+        })
+        .with(Launch),
     { fork },
 );
 

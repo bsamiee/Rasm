@@ -306,12 +306,8 @@ const plugin = Plugin({
             const targetScopes = Array.dedupe([...Option.toArray(CargoConfig.hostTriple()), ...config.targets.flatMap(Struct.get('folder'))]).map((triple) => `CARGO_TARGET_${triple.toUpperCase().replaceAll(/[\-.]/gv, '_')}`);
             const envList = Array.dedupe([...TOOLCHAIN_ENVS, ...CargoConfig.envVars.filter((v) => !v.endsWith('_DIR')), ...Array.cartesianWith(targetScopes, ['LINKER', 'RUNNER', 'RUSTFLAGS', 'RUSTDOCFLAGS'], (s, k) => `${s}_${k}`)]);
             const workspaceNamedInputs = [...Array.dedupe([lockfile, manifest, ...configs]).map((at) => NxWorkspace.fileset(at)), { runtime: 'rustc -vV' }, ...envList.map((env) => ({ env }))];
-            const drivers = linted ? [{ variable: 'DYLINT_HOME', directory: 'drivers' }] : [];
-            const cleanMeta = {
-                description: `Removes the build and target folders of the workspace${drivers.map(({ variable }) => ` and the Dylint drivers under ${variable}`).join('')}, and under configuration cache the CARGO_HOME downloads and checkouts no workspace used within Cargo's gc ages`,
-                help: Plugin.help('cargo clean --help', '--dry-run'),
-            };
-            const clean = { cwd, commands: [['cargo', 'clean'] as const], cacheCommands: [{ command: ['cargo', '-Zgc', 'clean', 'gc'] as const, env: { RUSTC_BOOTSTRAP: '1' } }], folders: drivers, parallelism: false, metadata: cleanMeta };
+            const cleanMeta = { description: `Removes the build and target folders of the workspace, and under configuration cache the CARGO_HOME downloads and checkouts no workspace used within Cargo's gc ages`, help: Plugin.help('cargo clean --help', '--dry-run') };
+            const clean = { cwd, commands: [['cargo', 'clean'] as const], cacheCommands: [{ command: ['cargo', '-Zgc', 'clean', 'gc'] as const, env: { RUSTC_BOOTSTRAP: '1' } }], parallelism: false, metadata: cleanMeta };
             const baseUpgrade = [
                 { apply: ['cargo', 'upgrade', '--incompatible', 'allow', '--ignore-rust-version', '--recursive=false'] as const, preview: ['cargo', 'upgrade', '--incompatible', 'allow', '--ignore-rust-version', '--recursive=false', '--dry-run'] as const },
                 { apply: ['cargo', 'update'] as const, preview: ['cargo', 'update', '--dry-run'] as const },
@@ -320,8 +316,8 @@ const plugin = Plugin({
             const workspaceTargets: readonly Plugin['TargetRow'][] = [
                 ...(sheared
                     ? [
-                          { verb: 'check', merge: true, target: { cache: true, ...shear([]) } },
-                          { verb: 'fix', merge: true, target: shear(['--fix']) },
+                          { verb: 'check', merge: true, technology: 'cargo-shear', target: { cache: true, ...shear([]) } },
+                          { verb: 'fix', merge: true, technology: 'cargo-shear', target: shear(['--fix']) },
                       ]
                     : []),
                 context.upgrade({
@@ -393,7 +389,7 @@ const plugin = Plugin({
                     onNonEmpty: (targets) => [
                         durable
                             ? Plugin.bench(context, { weight: context.cores, inputs: SOURCES, options: { cwd, package: name, targets, outputDir: benchOutputDir }, configurations: Record.fromIterableWith(benchProfiles, (mode) => [mode, { profile: mode }]) })
-                            : { verb: 'bench', target: cargoTarget('bench', { ...selected, commands: [{ args: Array.make('bench', '--locked', '--benches') }] }, { cache: false, parallelism: false }) },
+                            : { verb: 'bench', target: cargoTarget('bench', { ...selected, commands: [{ args: Array.make('bench', '--locked', '--benches') }] }, { executor: executor('test'), cache: false, parallelism: false }) },
                     ],
                 });
                 const buildConfigs = Record.map({ ...Record.fromIterableBy(profiles, Function.identity), release: releaseProfile }, (held) => ({ commands: [{ args: Array.make('build', ...COMPILER_FLAGS, '--profile', held) }], outputs: outputs(products, held) }));
@@ -436,7 +432,7 @@ const plugin = Plugin({
                               {
                                   verb: 'test',
                                   ...(crate.dependencies.some((dependency) => dependency.name === 'proptest') && { sampling: { environment: 'PROPTEST_RNG_SEED' } }),
-                                  target: cargoTarget(nextested ? 'nextest run' : 'test', { ...selected, commands: testCommands }, { cache: true, inputs: testInputs, configurations: testConfigs }),
+                                  target: cargoTarget(nextested ? 'nextest run' : 'test', { ...selected, commands: testCommands }, { executor: executor('test'), cache: true, inputs: testInputs, configurations: testConfigs }),
                               },
                           ]
                         : []),

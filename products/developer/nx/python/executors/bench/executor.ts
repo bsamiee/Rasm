@@ -2,7 +2,9 @@ import { join, resolve } from 'node:path';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { Pytest } from '@rasm/benchmark/pytest';
-import { executor, ExecutorCommand } from '@rasm/nx/executor';
+import { ExecutorCommand } from '@rasm/nx/command';
+import { executor } from '@rasm/nx/executor';
+import { Launch } from '@rasm/nx/launch';
 import { restore } from '@rasm/nx/restore';
 import { Array, Effect, FileSystem, Schema } from 'effect';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
@@ -70,7 +72,7 @@ const bench = executor(
         });
         yield* dryRun ? pytest(root, timing(join(rounds, 'head.json'))) : compare;
     },
-);
+).with(Launch);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

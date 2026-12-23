@@ -3,6 +3,7 @@ import process from 'node:process';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { executor } from '@rasm/nx/executor';
+import { Launch } from '@rasm/nx/launch';
 import { restore } from '@rasm/nx/restore';
 import { run } from '@rasm/process/child/run';
 import { Array, Console, Effect, FileSystem, Record, Ref, Schema, Struct } from 'effect';
@@ -103,7 +104,7 @@ const runBench = executor(
             { discard: true },
         );
     },
-);
+).with(Launch);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -123,7 +123,7 @@ const plugin = Plugin({
                                               metadata: { description: `Generates and compiles a Node SDK per ${PulumiProject.file} packages row into ${PulumiProject.sdks}/<name>/${PulumiProject.language}` },
                                           } satisfies TargetConfiguration,
                                       },
-                                      ...['check', 'fix', ...(inspected.needsSelfBuild ? ['build'] : [])].map((verb) => ({ verb, technology: null, target: { dependsOn: ['...', codegen] } })),
+                                      ...(inspected.needsSelfBuild ? [{ verb: 'build', technology: null, target: { dependsOn: ['...', codegen] } }] : []),
                                   ]
                                 : []),
                             ...(hasPackages || !Record.isEmptyRecord(assets)

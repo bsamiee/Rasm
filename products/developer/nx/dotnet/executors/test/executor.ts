@@ -1,5 +1,6 @@
 import { platform } from 'node:process';
 import { executor } from '@rasm/nx/executor';
+import { Launch } from '@rasm/nx/launch';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Cause, Config, Console, Effect, FileSystem, Option, Path, Schema } from 'effect';
@@ -34,7 +35,7 @@ const runTests = executor(
             stderr: 'inherit',
         }).pipe(Effect.onExit(() => publish));
     },
-);
+).with(Launch);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

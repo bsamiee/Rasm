@@ -297,7 +297,7 @@ const plugin = Plugin({
                                 ...[...(root === '.' ? unowned : []), ...configFiles].map((at) => NxWorkspace.fileset(at)),
                                 ...workspace.map((at) => NxWorkspace.fileset(at, WORKSPACE_SOURCES)),
                                 ...(root === '.' ? [] : [posix.join('{projectRoot}', SCRIPTS)]),
-                                { externalDependencies: Array.dedupe(['oxlint', ...backends, ...held.flatMap(Struct.get('packages')), ...activeOverrides.flatMap(Struct.get('packages'))]) },
+                                { externalDependencies: Array.dedupe(['oxlint', ...backends, ...Array.fromNullishOr(context.options.supported?.package), ...held.flatMap(Struct.get('packages')), ...activeOverrides.flatMap(Struct.get('packages'))]) },
                             ],
                             sources: [...configFiles, ...workspace.map((at) => posix.join(escapeGlob(at), WORKSPACE_SOURCES))],
                             installed: Array.dedupe([manifest, ...held.flatMap(Struct.get('installed')), ...activeOverrides.flatMap(Struct.get('installed'))]),
@@ -359,14 +359,15 @@ const plugin = Plugin({
                 const published = root !== '.' && member?.publishable === true;
                 const publint = published ? NxWorkspace.findManifest('publint', join(workspaceRoot, root, NxWorkspace.MANIFESTS[0])) : undefined;
                 const linted = activeSub ? Option.flatMap(linter, (forProject) => forProject(root)) : Option.none();
-                const checkDependsOn = emitting ? [...dependsOn, targetName('build')] : dependsOn;
+                const bundled = Plugin.hasConfig(join(workspaceRoot, root), 'vite');
+                const checkDependsOn = emitting ? [...dependsOn, bundled ? targetName('build', 'typescript') : targetName('build')] : dependsOn;
                 const stylelint = stylelintTargets(root);
                 const targets: readonly Plugin['TargetRow'][] = [
                     ...(emitting
                         ? [
                               {
                                   verb: 'build',
-                                  merge: true,
+                                  merge: bundled,
                                   technology: 'typescript',
                                   target: {
                                       executor: executor('build'),
@@ -392,7 +393,7 @@ const plugin = Plugin({
                 return {
                     ...(Array.isReadonlyArrayNonEmpty(targets) && { projects: { [root]: { ...(member === undefined && { metadata: { technologies: ['typescript'] } }), targets } } }),
                     sources: Array.dedupe([...program.sources, ...(member?.sources ?? []), ...Option.toArray(linted).flatMap(Struct.get('sources')), ...(context.options.oxlintConfig === undefined && Option.isSome(linted) ? [OXLINT_GLOB] : []), ...stylelint.sources]),
-                    listings: Array.dedupe([posix.join(escapeGlob(root), `**/{${NxWorkspace.MANIFESTS[0]},${Tsconfig.file},project.json}`), ...overrideGlobs]),
+                    listings: Array.dedupe([posix.join(escapeGlob(root), `**/{${NxWorkspace.MANIFESTS[0]},${Tsconfig.file},project.json}`), posix.join(escapeGlob(root), 'vite.config.{js,mjs,ts,cjs,mts,cts}'), ...overrideGlobs]),
                     installed: Array.dedupe([...program.installed, ...Option.toArray(linted).flatMap(Struct.get('installed')), ...stylelint.installed, ...Array.fromNullishOr(publint)]),
                 };
             }),
@@ -484,8 +485,6 @@ const plugin = Plugin({
                 });
                 const rootProgram = yield* UndefinedOr.match(programs[Tsconfig.file], { onUndefined: () => Effect.succeedNone, onDefined: (result) => result.pipe(Effect.fromResult, Effect.asSome) });
                 const rootOxlint = Option.flatMap(linter, (forProject) => forProject('.'));
-                const prune: Array.NonEmptyReadonlyArray<string> = [manager, ...row.prune];
-                const knipCache = knip.pipe(Option.as(posix.join(context.cacheRoot, 'knip')), Option.toArray);
                 return {
                     projects: {
                         '.': {
@@ -510,7 +509,7 @@ const plugin = Plugin({
                                                     lock: row.lock.map(Array.prepend(manager)),
                                                     unscripted: [managerCommands.ignoreScriptsFlag ?? '--mode=skip-build'],
                                                     pending: row.pending.map(Array.prepend(manager)),
-                                                    ...(row.exact && { prune: [prune] }),
+                                                    ...(row.exact && { prune: [[manager, ...row.prune]] }),
                                                 },
                                             },
                                         ],
@@ -520,12 +519,7 @@ const plugin = Plugin({
                                     help: `${context.exec()} nx run --help`,
                                 }),
                             ],
-                            clean: {
-                                cacheCommands: [prune],
-                                cacheFolders: [{ variable: 'NODE_COMPILE_CACHE' }],
-                                cachePatterns: knipCache,
-                                metadata: { description: `Under configuration cache, runs ${prune.join(' ')} and empties NODE_COMPILE_CACHE${knipCache.map((at) => ` and ${at}`).join('')}`, help: Plugin.help(`${prune.join(' ')} --help`) },
-                            },
+                            ...(Option.isSome(knip) && { clean: { cachePatterns: [posix.join(context.cacheRoot, 'knip')] } }),
                         },
                     },
                     sources: Array.dedupe([

@@ -62,12 +62,11 @@ const plugin = Plugin({
                           ? [
                                 {
                                     verb: 'build',
-                                    merge: tsEmit.emitting,
                                     target: {
                                         executor: context.nxExecutor('run'),
                                         weight: context.cores,
                                         options: { cwd: root, commands: [['vite', 'build', '--configLoader', 'native', ...outDirArgs, ...(outDir === undefined ? [] : ['--emptyOutDir'])]] },
-                                        dependsOn: [...loaded.dependsOn, `^${build}`],
+                                        dependsOn: [...loaded.dependsOn, `^${build}`, ...(tsEmit.emitting ? [targetName('build', 'typescript')] : [])],
                                         cache: true,
                                         inputs: buildInputs,
                                         outputs: folders.filter((to) => !folders.some((other) => other !== to && NxWorkspace.ancestors(to).includes(other))).map((at) => NxWorkspace.fileset(at)),

@@ -66,11 +66,8 @@
                 "configurations": {
                     "cache": {
                         "cache": true,
-                        "cacheFolders": [
-                            {
-                                "variable": "CACHE_DIR",
-                                "directory": "harfbuzzjs"
-                            }
+                        "cachePatterns": [
+                            ".cache/.build/harfbuzzjs"
                         ]
                     }
                 }

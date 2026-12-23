@@ -61,11 +61,8 @@
                 "configurations": {
                     "cache": {
                         "cache": true,
-                        "cacheFolders": [
-                            {
-                                "variable": "CACHE_DIR",
-                                "directory": "icu4x"
-                            }
+                        "cachePatterns": [
+                            ".cache/.build/icu4x"
                         ]
                     }
                 }

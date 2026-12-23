@@ -194,11 +194,8 @@
                 "configurations": {
                     "cache": {
                         "cache": true,
-                        "cacheFolders": [
-                            {
-                                "variable": "CACHE_DIR",
-                                "directory": "page-validation"
-                            }
+                        "cachePatterns": [
+                            ".cache/.build/page-validation"
                         ]
                     }
                 }

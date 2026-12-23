@@ -5,6 +5,7 @@ import { BenchGate } from '@rasm/benchmark/gate';
 import { Policy } from '@rasm/benchmark/policy';
 import { Suite } from '@rasm/benchmark/suite';
 import { executor } from '@rasm/nx/executor';
+import { Launch } from '@rasm/nx/launch';
 import { restore } from '@rasm/nx/restore';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Effect, FileSystem, Schema, Struct } from 'effect';
@@ -38,7 +39,7 @@ const bench = executor(
             return yield* gate.paired({ base: () => round(tree), head: () => round(root), baseCommit: sha });
         }).pipe(Effect.scoped);
     },
-);
+).with(Launch);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
