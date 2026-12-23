@@ -123,7 +123,7 @@ public closed record EditorExtension {
 
     private static bool HasContext(CanvasCommand command)
         => command.Places.Exists(static place => place is CommandPlace.Context)
-            || command.Action is CanvasAction.Group group && group.Commands.Exists(HasContext);
+            || (command.Action is CanvasAction.Group group && group.Commands.Exists(HasContext));
 
     private static Option<CanvasCommand> Placed(CanvasCommand command, Func<CommandPlace, bool> include, bool inherited = false) {
         bool present = command.Places.IsEmpty ? inherited : command.Places.Exists(include);
@@ -198,8 +198,12 @@ public closed record EditorExtension {
     private static Unit Discarded(ContextMenu menu, Seq<MenuItem> items) {
         void Closed(object? sender, EventArgs args) {
             menu.Closed -= Closed;
-            Application.Instance.AsyncInvoke(() => items.Iter(item => menu.Items.Remove(item)).Return(items.Iter(static item => item.Dispose())));
+            Application.Instance.AsyncInvoke(() => {
+                items.Iter(item => menu.Items.Remove(item));
+                items.Iter(static item => item.Dispose());
+            });
         }
+
         menu.Closed += Closed;
         return unit;
     }

@@ -254,7 +254,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
                            || toSeq(file.AllLayers).Find(static current => !current.IsDeleted)).Map(static current => current.Index).IfNone(0),
                    },
                }), subject: Process)))
-           let options = Pattern with { Group = false, Layer = string.Empty }
+           let options = Pattern with { Group = false, Layer = "" }
            from styled in IO.lift(() => target switch {
                RhinoDoc document => fun(() => options.AssignToAttributes(attributes, document))(),
                File3dm file => fun(() => options.AssignToAttributes(attributes, file))(),

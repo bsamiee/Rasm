@@ -52,7 +52,7 @@ public sealed record MetaField<T>(MetaName Name) where T : notnull {
     public Fin<Pear<TItem>> On<TItem>(Pear<TItem> pear, T value) => Write(pear.Meta ?? MetaData.Empty, value).Map(pear.WithMeta);
 
     public Fin<Tree<TItem>> On<TItem>(Tree<TItem> tree, Func<Site, Pear<TItem>, Fin<T>> value, CancellationToken cancellationToken = default) where TItem : notnull
-        => tree.MapPears((Site site, Pear<TItem> pear) => value(site, pear).Bind(held => On(pear, held)), cancellationToken);
+        => tree.MapPears((site, pear) => value(site, pear).Bind(held => On(pear, held)), cancellationToken);
 }
 
 public sealed record Tagged<T, TMeta>(T Value, TMeta Meta) where T : notnull where TMeta : notnull {

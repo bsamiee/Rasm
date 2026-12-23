@@ -216,9 +216,9 @@ public closed record DocumentEdit {
     }
 
     private static Unit Respond(Document document, ActionList actions, bool modified) {
-        (Effects response, HashMap<Guid, Effects> responses) = toSeq(actions.Actions).Fold((Effects.None, HashMap<Guid, Effects>.Empty),
-            static (held, action) => (held.Item1 | action.Response,
-                action is ObjectAction target ? held.Item2.AddOrUpdate(target.Id, held.Item2.Find(target.Id).IfNone(Effects.None) | target.Response) : held.Item2));
+        (Effects response, HashMap<Guid, Effects> responses) = toSeq(actions.Actions).Fold((Combined: Effects.None, Members: HashMap<Guid, Effects>()),
+            static (held, action) => (held.Combined | action.Response,
+                action is ObjectAction target ? held.Members.AddOrUpdate(target.Id, held.Members.Find(target.Id).IfNone(Effects.None) | target.Response) : held.Members));
         Seq<(IDocumentObject Member, Effects Effects)> touched = toSeq(responses.AsIterable())
             .Choose(row => Optional(document.Objects.Find(row.Key)).Map(member => (member, row.Value))).Strict();
         _ = modified ? unit : touched.Choose(static row => Optional(row.Member.ParentObject as IDeclaredHost))
@@ -277,18 +277,18 @@ public closed record DocumentEdit {
 
     private static IO<HashMap<Guid, Guid>> MergeFrom(Document document, GrasshopperSource content, PointF point, PasteBehaviour connections, ActionList actions)
         => content.Open(new Opening()).Bind(merged => IO.lift(() => {
-                ObjectList source = merged.Objects;
-                int count = source.Count;
-                HashMap<Guid, Guid> mapping = toHashMap(source.ChangeAllIds().Select(static pair => (pair.Key, pair.Value)));
-                toSeq(source.Forwards).Iter(static member => {
-                    member.SetCreationInfo();
-                    member.Attributes.Layout(Shape.Default);
-                });
-                PointF offset = point - source.AttributeBounds.Center;
-                toSeq(source.Attributes).Iter(attributes => attributes.Move(offset.X, offset.Y));
-                return Fault.Unless(count > 0 && document.Objects.Absorb(source, connections.HasFlag(PasteBehaviour.ReinstateInputs),
-                    connections.HasFlag(PasteBehaviour.ReinstateOutputs), actions) == count, RhinoReason.Declined, content).Map(_ => mapping);
-            }).OnMainThread).Bracket();
+            ObjectList source = merged.Objects;
+            int count = source.Count;
+            HashMap<Guid, Guid> mapping = toHashMap(source.ChangeAllIds().Select(static pair => (pair.Key, pair.Value)));
+            toSeq(source.Forwards).Iter(static member => {
+                member.SetCreationInfo();
+                member.Attributes.Layout(Shape.Default);
+            });
+            PointF offset = point - source.AttributeBounds.Center;
+            toSeq(source.Attributes).Iter(attributes => attributes.Move(offset.X, offset.Y));
+            return Fault.Unless(count > 0 && document.Objects.Absorb(source, connections.HasFlag(PasteBehaviour.ReinstateInputs),
+                connections.HasFlag(PasteBehaviour.ReinstateOutputs), actions) == count, RhinoReason.Declined, content).Map(_ => mapping);
+        }).OnMainThread).Bracket();
 
     internal static Fin<Unit> Member(Document document, IDocumentObject member)
         => Fault.Unless(member.Document == document && (ReferenceEquals(document.Objects.Find(member.InstanceId), member)

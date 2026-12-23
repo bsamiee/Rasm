@@ -493,6 +493,7 @@ public closed record ObjectPlacement {
                 (toSeq(groups[component.Key]) + toSeq(component).Map(at => Kept(at, anchor == Some(at) ? Strength.Medium : weak))).Iter(solver.AddConstraint);
                 solver.Solve();
             }
+
             toSeq(_indices.Filter(at => components.Contains(pivots[at])).GroupBy(at => components.FindSet(pivots[at]))).Iter(Settled);
             return pivots.Map((pivot, at) => components.Contains(pivot) ? (float)pivot.Value : Coordinate(at)).Strict();
         }

@@ -88,7 +88,7 @@ public sealed record SynchronizedFrame<T>(ArchiveFrame<T> RhinoFrame, DocumentVa
 
         internal IO<Unit> Queue(object source, T value)
             => _state.Exchange(state => !state.Open || state.Pending.Last.Exists(value.Equals)
-                    || ReferenceEquals(source, state.Writing) && state.Pending.Head.Exists(value.Equals)
+                    || (ReferenceEquals(source, state.Writing) && state.Pending.Head.Exists(value.Equals))
                 ? state : state with { Pending = state.Pending.Add(value) })
                 .Bind(prior => prior.Open && prior.Pending.IsEmpty ? Apply(value) : unitIO).Uninterrupted;
 
@@ -218,5 +218,5 @@ public static class DocumentBags {
         => IO.lift(() => bag.RegisterRejectHandler(document, handler)).OnMainThread;
 
     public static IO<Unit> FlushModifiedAutoSavesForShutdown(DocumentBag bag)
-        => IO.lift(() => { bag.FlushModifiedAutoSavesForShutdown(); }).OnMainThread;
+        => IO.lift(bag.FlushModifiedAutoSavesForShutdown).OnMainThread;
 }

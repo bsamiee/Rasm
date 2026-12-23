@@ -58,7 +58,7 @@ public static class TreeValues {
                select (Selected(tree, branches, RemovalMethod.RemoveWhenFalse), Selected(tree, branches, RemovalMethod.RemoveWhenTrue));
 
         public IO<Tree<TOut>> Each<TOut>(Func<T, IO<TOut>> body) where TOut : notnull
-            => tree.Each((Site _, Pear<T> pear) => body(pear.Item).Map(value => Garden.Pear(value, pear.Meta)));
+            => tree.Each((_, pear) => body(pear.Item).Map(value => Garden.Pear(value, pear.Meta)));
 
         public IO<Tree<TOut>> Each<TOut>(Func<Site, Pear<T>, IO<Pear<TOut>>> body) where TOut : notnull {
             IO<Twig<TOut>> Branch(Grasshopper2.Data.Path path, Twig<T> twig)

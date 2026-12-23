@@ -72,7 +72,7 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
         Option<(IParameter Source, IParameter Target)> sockets = endpoints || (Active?.Value.Bind(frame => frame.Find(source, target)) ?? default);
         Polyline points = sockets.Bind(pair => Between(pair.Source, pair.Target)).IfNone(() => Path(source, target));
         Polyline path = points is { Count: >= 2 } && points[0] == first && points[^1] == last && points.All(static point => point.IsValid && point.Z is 0d)
-            ? new Polyline(points.Where((point, index) => index is 0 || point != points[index - 1]))
+            ? [.. points.Where((point, index) => index is 0 || point != points[index - 1])]
             : [first, last];
         Polyline drawn = (path.Count, Radius) switch {
             ( > 2, > 0f and < float.PositiveInfinity) => Rounded(path),
@@ -121,7 +121,7 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
     public IO<Unit> Install
         => Scopes.Acquired(
                 IO.lift(() => Fault.Unless(WireShape.ShapeType is null && s_installed.Value.IsNone, RhinoReason.Taken, Optional(WireShape.ShapeType).IfNone(typeof(RoutedWire))))
-                >> IO.lift(() => s_installed.Swap(_ => Some(this)))
+                >> IO.lift(() => s_installed.Swap(_ => Some(this))).Map(unit)
                 >> IO.lift(static () => ignore(WireShape.ShapeType = typeof(RoutedWire))),
                 _ => (when(WireShape.ShapeType == typeof(RoutedWire), IO.lift(static () => ignore(WireShape.ShapeType = null))).As()
                     >> IO.lift(() => s_installed.Swap(held => held.Filter(route => !ReferenceEquals(route, this))))).Map(unit).OnMainThread

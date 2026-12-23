@@ -93,9 +93,9 @@ public static class Solutions {
 
     private static IEnumerable<Message> MessagesAt(ObjectSolutionState state)
         => state.Phase switch {
-            Phase.Completed => NativeMessages(state.Data.Messages),
-            Phase.Faulted => NativeMessages(Messages.FromException(state.FaultException)),
-            Phase.Cancelled => [Message.Error(state.Phase.ToString(), state.ProcessId.ToString())],
+            Grasshopper2.Doc.Phase.Completed => NativeMessages(state.Data.Messages),
+            Grasshopper2.Doc.Phase.Faulted => NativeMessages(Messages.FromException(state.FaultException)),
+            Grasshopper2.Doc.Phase.Cancelled => [Message.Error(state.Phase.ToString(), state.ProcessId.ToString())],
             _ => [],
         };
 
@@ -176,7 +176,6 @@ public static class Solutions {
         Error Combined(Error error) => errors.IsEmpty ? error : Error.Many(errors.Add(error));
 
         return solution.Match(
-            None: () => Combined(stopped),
             Some: solved => solved switch {
                 _ when solved.Token != token => Fault.Of(RhinoReason.Taken, solved.Id),
                 _ when cancelled => Errors.Cancelled,
@@ -184,7 +183,8 @@ public static class Solutions {
                 _ when captured.IsNone && solved.Document.Solution.State.RelevantId > solved.Id => Combined(Fault.Of(RhinoReason.Taken, solved.Id)),
                 { Phase: SolutionPhase.Completed } when errors.IsEmpty => captured.IfNone(() => Report(solved)),
                 _ => captured.IfNone(() => Report(solved)).Valid.Match<Fin<SolutionReport>>(Succ: _ => Error.Many(errors), Fail: error => Combined(error)),
-            });
+            },
+            None: () => Combined(stopped));
     }
 
     public static IO<(Map<string, ITree> Outputs, SolutionReport Report)> Evaluate(Document document, Map<string, ITree> inputs, RhinoDoc? model = null)

@@ -238,7 +238,7 @@ public closed record SideEdit {
         Fin<Unit> Sort(Order order)
             => Conversions.Known(order.Side).Bind(side => {
                 double[] ranks = [.. (side is Side.Input ? parameters.Inputs : parameters.Outputs).Select(order.Rank)];
-                return Fault.Unless(ranks.Length == 0 || TensorPrimitives.IsFiniteAll(ranks), RhinoReason.Invalid, side).Map(_ => {
+                return Fault.Unless(ranks.Length is 0 || TensorPrimitives.IsFiniteAll(ranks), RhinoReason.Invalid, side).Map(_ => {
                     actions.Add(new ParameterOrderAction(component, side));
                     Action<double[]> sort = side is Side.Input ? parameters.SortInputs : parameters.SortOutputs;
                     sort(ranks);

@@ -64,7 +64,7 @@ public closed record GrasshopperSource {
             HashSet<Guid> selected = toHashSet((roots + descendants).Map(static member => member.InstanceId));
             return Fault.Unless(!selected.IsEmpty, RhinoReason.Missing, objects).Map(_ => {
                 Node root = Node.Create(nameof(Document));
-                IWriter writer = root;
+                GrasshopperIO.IWriter writer = root;
                 document.Objects.Store(writer.CreateWriter(nameof(Document.Objects)), member => selected.Contains(member.InstanceId));
                 string? pathHint = document.File.Path;
                 return new Fragment(GrasshopperIO.IO.WriteNodeToByteArray(root, pathHint), pathHint);
