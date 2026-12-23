@@ -8,32 +8,19 @@
 
 #include "bench/trace.hpp"
 
-// --- [LINKAGE] -------------------------------------------------------------------------
-
 #pragma clang assume_nonnull begin
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [ALLOCATIONS]
 
 extern void* _Nullable system_malloc(size_t size) __asm__("__libc_malloc");
 extern void* _Nullable system_calloc(size_t count, size_t size) __asm__("__libc_calloc");
-extern void* _Nullable system_realloc(void* _Nullable block, size_t size) __asm__("__libc_realloc");
 extern void* _Nullable system_memalign(size_t alignment, size_t size) __asm__("__libc_memalign");
 extern void* _Nullable system_valloc(size_t size) __asm__("__libc_valloc");
 extern void* _Nullable system_pvalloc(size_t size) __asm__("__libc_pvalloc");
+extern void* _Nullable system_realloc(void* _Nullable block, size_t size) __asm__("__libc_realloc");
 extern void system_free(void* _Nullable block) __asm__("__libc_free");
-
-extern int system_mutex_lock(pthread_mutex_t* mutex);
-#if defined(__aarch64__)
-__asm__(".symver system_mutex_lock, __pthread_mutex_lock@GLIBC_2.17");
-#elif defined(__x86_64__) && !defined(__ILP32__)
-__asm__(".symver system_mutex_lock, __pthread_mutex_lock@GLIBC_2.2.5");
-#else
-#error Unsupported glibc mutex ABI
-#endif
-
-static constexpr char interposer_marker = 0;
-
-[[gnu::constructor]] static void register_interposer(void) { bench_register_interposer(&interposer_marker); }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static void* _Nullable observe_movement(void* _Nullable taken, size_t released, uint64_t interval) {
     int* const error = &errno;
@@ -53,13 +40,9 @@ void* _Nullable malloc(size_t size) { return allocated(system_malloc(size)); }
 
 void* _Nullable calloc(size_t count, size_t size) { return allocated(system_calloc(count, size)); }
 
-void* _Nullable memalign(size_t alignment, size_t size) { return allocated(system_memalign(alignment, size)); }
-
 void* _Nullable aligned_alloc(size_t alignment, size_t size) { return stdc_has_single_bit(alignment) ? allocated(system_memalign(alignment, size)) : ((void)(errno = EINVAL), nullptr); }
 
-void* _Nullable valloc(size_t size) { return allocated(system_valloc(size)); }
-
-void* _Nullable pvalloc(size_t size) { return allocated(system_pvalloc(size)); }
+void* _Nullable memalign(size_t alignment, size_t size) { return allocated(system_memalign(alignment, size)); }
 
 int posix_memalign(void* _Nullable* _Nonnull block, size_t alignment, size_t size) {
     const bool valid = alignment >= sizeof(void*) && stdc_has_single_bit(alignment);
@@ -67,6 +50,10 @@ int posix_memalign(void* _Nullable* _Nonnull block, size_t alignment, size_t siz
     const int failure = valid ? ENOMEM : EINVAL;
     return aligned != nullptr ? ((void)(*block = allocated(aligned)), 0) : failure;
 }
+
+void* _Nullable valloc(size_t size) { return allocated(system_valloc(size)); }
+
+void* _Nullable pvalloc(size_t size) { return allocated(system_pvalloc(size)); }
 
 void* _Nullable realloc(void* _Nullable block, size_t size) {
     const uint64_t interval = bench_trace_interval();
@@ -81,6 +68,17 @@ void free(void* _Nullable block) {
     (void)record_movement(nullptr, released, interval);
     system_free(block);
 }
+
+// --- [CONTENTION]
+
+extern int system_mutex_lock(pthread_mutex_t* mutex);
+#if defined(__aarch64__)
+__asm__(".symver system_mutex_lock, __pthread_mutex_lock@GLIBC_2.17");
+#elif defined(__x86_64__) && !defined(__ILP32__)
+__asm__(".symver system_mutex_lock, __pthread_mutex_lock@GLIBC_2.2.5");
+#else
+#error Unsupported glibc mutex ABI
+#endif
 
 static int record_contention(uint64_t interval) {
     int* const error = &errno;
@@ -99,5 +97,11 @@ int pthread_mutex_lock(pthread_mutex_t* mutex) {
     const int acquired = contended ? system_mutex_lock(mutex) : status;
     return contended && acquired == 0 ? record_contention(interval) : acquired;
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+static constexpr char interposer_marker = 0;
+
+[[gnu::constructor]] static void register_interposer(void) { bench_register_interposer(&interposer_marker); }
 
 #pragma clang assume_nonnull end

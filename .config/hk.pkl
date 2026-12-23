@@ -5,87 +5,26 @@ import "pkl:platform"
 
 // --- [SETTINGS] ------------------------------------------------------------------------
 
-// cache_inputs replaces the selected files. Only glob selectors can describe every source here
-local function inputs(pattern: (String | List<String> | Regex)?): List<String> =
-  List("flake.nix", "flake.lock")
-    + (if (pattern is String) List(pattern) else (pattern as List<String>))
+// --- [EXECUTION]
 
-local scriptFiles = List("**/*.py", "**/*.py.lock")
-local pythonInputs =
-  inputs(scriptFiles)
-    + List("**/*.pyi", "**/pyproject.toml", "**/py.typed", "**/uv.lock", "**/.gitignore")
+display_skip_reasons = List()
+fail_fast = false
+recheck_after_fix = true
 
-local selectScripts =
-  #"""
-  shopt -s lastpipe
-  paths=({{files}})
-  {
-    rg --files-with-matches --null '^# /// script$' -- "${paths[@]}" || [[ $? == 1 ]] || exit 1
-    printf '%s\0' "${paths[@]}" | rg --null-data --only-matching --replace '$1' '^(.+\.py)\.lock$' || [[ $? == 1 ]]
-  } | sort -zu | mapfile -t -d '' scripts
-  """#
-
-local function outsideMembers(run: String): Step = new Step {
-  glob = scriptFiles
-  workspace_indicator = "pyproject.toml"
-  cache = true
-  cache_inputs = pythonInputs
-  depends = "ruff-format"
-  shell = "bash -o errexit -o pipefail -c"
-  check = new CommandSpec {
-    command =
-      #"""
-      [ "{{workspace}}" = . ] || exit 0
-      \#(selectScripts)
-      declare -A groups interpreters
-      status=0
-      interpreter=$(uv python find)
-      for file in "${scripts[@]}"; do
-        interpreters[$file]=$(uv sync --locked --quiet --script "$file" && uv python find --script "$file") || status=1
-      done
-      printf '%s\0' "${paths[@]%.lock}" | sort -zu | while IFS= read -r -d '' file; do
-        python=${interpreters[$file]-$interpreter}
-        [[ -z $python ]] || groups[$python]+=" ${file@Q}"
-      done
-      for python in "${!groups[@]}"; do
-        declare -a files="(${groups[$python]})"
-        \#(run) || status=$?
-      done
-      exit "$status"
-      """#
-    effect = "read"
-  }
-}
-
-local function standaloneClang(pattern: String, flags: List<String>): Step = new Step {
-  glob = pattern
-  cache = true
-  cache_inputs = inputs(glob) + List("**/.clang-tidy")
-  check = new CommandSpec {
-    command = new Command {
-      argv =
-        List(
-          "clang-tidy",
-          "--experimental-custom-checks",
-          "--allow-enabling-analyzer-alpha-checkers",
-          "--checks=custom-*",
-          "--quiet",
-          "{{files}}",
-          "--",
-        ) + flags
-    }
-    effect = "read"
-  }
-  diagnostic_format = "gcc"
-}
+// --- [PLATFORM]
 
 local macOS = platform.current.operatingSystem.name == "macOS"
+
+// --- [FILES]
+
 local clangFormatConfig = "**/{.clang-format,_clang-format}"
 local clangConfigs = List(clangFormatConfig, "**/.clang-tidy", "**/.clangd")
 local cmakeFiles = "{CMakeLists.txt,*.cmake}{,.in}"
-fail_fast = false
-recheck_after_fix = true
-display_skip_reasons = List()
+
+// `cache_inputs` replaces the selected files. Globs cover the complete source set
+local function inputs(pattern: (String | List<String> | Regex)?): List<String> =
+  List("flake.nix", "flake.lock")
+    + (if (pattern is String) List(pattern) else (pattern as List<String>))
 
 // --- [STEPS] ---------------------------------------------------------------------------
 
@@ -115,34 +54,31 @@ local configured: Mapping<String, Step> = new {
       effect = "write"
     }
   }
+
   ["check-case-conflict"] = Builtins.check_case_conflict
   ["check-executables-have-shebangs"] = (Builtins.check_executables_have_shebangs) {
     cache = true
     types = List("executable")
   }
+
   ["check-merge-conflict"] = (Builtins.check_merge_conflict) { cache = true }
   ["check-shebang-scripts-are-executable"] = Builtins.check_shebang_scripts_are_executable
   ["check-symlinks"] = (Builtins.check_symlinks) {
     types = List("symlink")
   }
+
   ["destroyed-symlinks"] = (Builtins.destroyed_symlinks) {
     check = new CommandSpec {
       command = new Command { argv = List("hk", "util", "destroyed-symlinks", "{{files}}") }
       effect = "read"
     }
   }
-  ["dprint"] = (Builtins.dprint) {
-    glob = "**/*.{css,html}"
-    cache_inputs =
-      inputs(glob) + List(".config/dprint.json", "pnpm-workspace.yaml", "pnpm-lock.yaml")
-    cache = true
-    depends = "stylelint"
-  }
+
   ["editorconfig-checker"] = (Builtins.editorconfig_checker) {
     glob =
       List(
         "**/*.{cfg,config,csproj,entitlements,fsproj,globalconfig,jq,jsonl,lic,modulemap,mq,pkl,plist,props,runConfig,slnx,targets,template,txt,typed,vbproj,xcconfig,xcscheme,xcstrings,xctestplan,xcworkspacedata,xml}",
-        "**/{.editorconfig,.gitattributes,.gitignore,__config_site,LICENSE}",
+        "**/{.editorconfig,.gitattributes,.gitignore,LICENSE}",
       )
     cache_inputs = inputs(glob)
     exclude = List("**/fixtures/**", "**/\(cmakeFiles)")
@@ -152,6 +88,17 @@ local configured: Mapping<String, Step> = new {
     fix { command = new Command { argv = checker + List("-fix", "{{files}}") } }
     diagnostic_format = "gcc"
   }
+
+  // --- [FORMATS]
+
+  ["dprint"] = (Builtins.dprint) {
+    glob = "**/*.{css,html}"
+    cache = true
+    cache_inputs =
+      inputs(glob) + List(".config/dprint.json", "pnpm-workspace.yaml", "pnpm-lock.yaml")
+    depends = "stylelint"
+  }
+
   ["jactionlint"] = (Builtins.jactionlint) {
     local jactionlint = List("jactionlint", "--strict-exit", "--ruff=ruff")
     check { command = new Command { argv = jactionlint + List("--format", "gcc", "{{files}}") } }
@@ -165,19 +112,12 @@ local configured: Mapping<String, Step> = new {
     }
     fix { command = new Command { argv = jactionlint + List("--fix", "{{files}}") } }
   }
+
   ["nix-fmt"] = (Builtins.nix_fmt) {
     cache = true
     cache_inputs = inputs(glob)
   }
-  ["oxfmt"] = (Builtins.oxfmt) {
-    glob =
-      (super.glob as List<String>).filter((pattern) -> pattern != Builtins.tombi_format.glob)
-        + clangConfigs
-    cache_inputs = inputs(glob) + List("**/.editorconfig", "**/.gitignore")
-    cache = true
-    check_diff = null
-    depends = List("ryl", "ast-grep", "oxlint")
-  }
+
   ["pkl-format"] = (Builtins.pkl_format) {
     cache = true
     cache_inputs = inputs("**/*.pkl")
@@ -188,12 +128,13 @@ local configured: Mapping<String, Step> = new {
       effect = "write"
     }
   }
+
   ["ryl"] = (Builtins.ryl) {
-    cache_inputs = inputs(glob) + List(".config/ryl.toml")
     local ryl = List("ryl", "check", "--no-progress")
+    glob = List("**/*.{yaml,yml,apinotes}") + clangConfigs
     types = null
     cache = true
-    glob = List("**/*.{yaml,yml,apinotes}") + clangConfigs
+    cache_inputs = inputs(glob) + List(".config/ryl.toml")
     depends = "jactionlint"
     check {
       command = new Command { argv = ryl + List("--output-format", "standard", "{{files}}") }
@@ -203,10 +144,17 @@ local configured: Mapping<String, Step> = new {
     fix { command = new Command { argv = ryl + List("--fix", "{{files}}") } }
     diagnostic_format = "stylish"
   }
-  ["shellcheck"] = Builtins.shellcheck
-  ["shfmt"] = (Builtins.shfmt) {
-    depends = List("shellcheck", "ast-grep")
+
+  ["oxfmt"] = (Builtins.oxfmt) {
+    glob =
+      (super.glob as List<String>).filter((pattern) -> pattern != Builtins.tombi_format.glob)
+        + clangConfigs
+    cache = true
+    cache_inputs = inputs(glob) + List("**/.editorconfig", "**/.gitignore")
+    depends = List("ryl", "ast-grep", "oxlint")
+    check_diff = null
   }
+
   ["tombi"] = (Builtins.tombi) {
     check {
       command = new Command {
@@ -226,15 +174,24 @@ local configured: Mapping<String, Step> = new {
     }
     diagnostic_format = "sarif"
   }
+
   ["tombi-format"] = (Builtins.tombi_format) {
     apply_check_diff = false
   }
 
+  // --- [SHELL]
+
+  ["shellcheck"] = Builtins.shellcheck
+  ["shfmt"] = (Builtins.shfmt) {
+    depends = List("shellcheck", "ast-grep")
+  }
+
   // --- [JAVA]
 
-  local javacClasses = "${ARTIFACTS_DIR:?}/javac"
   local ghidraClasspath =
     "$(fd --type f --full-path --glob '**/lib/*.jar' --absolute-path \"${GHIDRA_INSTALL_DIR:?Ghidra missing, enter nix devShell (flakenv sync)}/Ghidra\" | paste -sd: -)"
+  local javacClasses = "${ARTIFACTS_DIR:?}/javac"
+
   ["google-java-format"] = (Builtins.google_java_format) {
     cache = true
     cache_inputs = inputs(glob)
@@ -247,6 +204,7 @@ local configured: Mapping<String, Step> = new {
     check_list_files { command = new Command { argv = formatter + List("--dry-run", "{{files}}") } }
     fix { command = new Command { argv = formatter + List("--replace", "{{files}}") } }
   }
+
   ["javac"] = new Step {
     glob = "**/*.java"
     local off =
@@ -268,6 +226,7 @@ local configured: Mapping<String, Step> = new {
     }
     diagnostic_format = "gcc"
   }
+
   ["pmd"] = new Step {
     local ruleset = ".config/pmd.xml"
     glob = "**/*.java"
@@ -284,12 +243,74 @@ local configured: Mapping<String, Step> = new {
 
   // --- [PYTHON]
 
+  local scriptFiles = List("**/*.py", "**/*.py.lock")
+  local pythonInputs =
+    inputs(scriptFiles)
+      + List("**/*.pyi", "**/pyproject.toml", "**/py.typed", "**/uv.lock", "**/.gitignore")
+
+  local selectScripts =
+    #"""
+    shopt -s lastpipe
+    paths=({{files}})
+    {
+      rg --files-with-matches --null '^# /// script$' -- "${paths[@]}" || [[ $? == 1 ]] || exit 1
+      printf '%s\0' "${paths[@]}" | rg --null-data --only-matching --replace '$1' '^(.+\.py)\.lock$' || [[ $? == 1 ]]
+    } | sort -zu | mapfile -t -d '' scripts
+    """#
+
+  local function outsideMembers(run: String): Step = new Step {
+    glob = scriptFiles
+    workspace_indicator = "pyproject.toml"
+    cache = true
+    cache_inputs = pythonInputs
+    depends = "ruff-format"
+    shell = "bash -o errexit -o pipefail -c"
+    check = new CommandSpec {
+      command =
+        #"""
+        [ "{{workspace}}" = . ] || exit 0
+        \#(selectScripts)
+        declare -A groups interpreters
+        status=0
+        interpreter=$(uv python find)
+        for file in "${scripts[@]}"; do
+          interpreters[$file]=$(uv sync --locked --quiet --script "$file" && uv python find --script "$file") || status=1
+        done
+        printf '%s\0' "${paths[@]%.lock}" | sort -zu | while IFS= read -r -d '' file; do
+          python=${interpreters[$file]-$interpreter}
+          [[ -z $python ]] || groups[$python]+=" ${file@Q}"
+        done
+        for python in "${!groups[@]}"; do
+          declare -a files="(${groups[$python]})"
+          \#(run) || status=$?
+        done
+        exit "$status"
+        """#
+      effect = "read"
+    }
+  }
+
   ["ruff"] = (Builtins.ruff) {
     apply_check_diff = false
   }
+
   ["ruff-format"] = (Builtins.ruff_format) {
     depends = List("ruff", "ast-grep")
   }
+
+  ["mypy"] = (
+    outsideMembers(
+      #"mypy --cache-dir "${CACHE_DIR:?}/mypy/scripts" --python-executable "$python" "${files[@]}""#,
+    )
+  ) {
+    diagnostic_format = Builtins.mypy.diagnostic_format
+  }
+
+  ["refurb"] =
+    outsideMembers(
+      #"MYPY_CACHE_DIR="${CACHE_DIR:?}/refurb/scripts" refurb "${files[@]}" -- -n0 --python-executable "$python""#,
+    )
+
   ["ty-scripts"] = new Step {
     glob = scriptFiles
     batch = true
@@ -311,17 +332,7 @@ local configured: Mapping<String, Step> = new {
     }
     diagnostic_format = Builtins.ty.diagnostic_format
   }
-  ["mypy"] = (
-    outsideMembers(
-      #"mypy --cache-dir "${CACHE_DIR:?}/mypy/scripts" --python-executable "$python" "${files[@]}""#,
-    )
-  ) {
-    diagnostic_format = Builtins.mypy.diagnostic_format
-  }
-  ["refurb"] =
-    outsideMembers(
-      #"MYPY_CACHE_DIR="${CACHE_DIR:?}/refurb/scripts" refurb "${files[@]}" -- -n0 --python-executable "$python""#,
-    )
+
   ["vulture"] = new Step {
     glob = "**/*.py"
     workspace_indicator = "pyproject.toml"
@@ -381,14 +392,38 @@ local configured: Mapping<String, Step> = new {
     }
     fix { command = new Command { argv = clangFormat + List("-i", "{{files}}") } }
   }
+
+  local function standaloneClang(pattern: String, flags: List<String>): Step = new Step {
+    glob = pattern
+    cache = true
+    cache_inputs = inputs(glob) + List("**/.clang-tidy")
+    check = new CommandSpec {
+      command = new Command {
+        argv =
+          List(
+            "clang-tidy",
+            "--experimental-custom-checks",
+            "--allow-enabling-analyzer-alpha-checkers",
+            "--checks=custom-*",
+            "--quiet",
+            "{{files}}",
+            "--",
+          ) + flags
+      }
+      effect = "read"
+    }
+    diagnostic_format = "gcc"
+  }
+
   ["clang-tidy-fixtures"] = standaloneClang("tests/**/fixtures/cpp/**/*.cpp", List("-std=c++26"))
   when (macOS) {
     ["clang-tidy-templates"] =
       standaloneClang(
         "plugins/**/templates/**/*.m",
-        List("-fobjc-arc", "-O2", "-Wall", "-Werror"),
+        List("-std=c23", "-fobjc-arc", "-fobjc-arc-exceptions", "-O2", "-Wall", "-Werror"),
       )
   }
+
   ["gersemi"] = new Step {
     local definitions = List(".config/cmake", "libs/cpp/rhino/values", "tests/support/cpp")
     glob = "**/\(cmakeFiles)"
@@ -407,6 +442,7 @@ local configured: Mapping<String, Step> = new {
       effect = "write"
     }
   }
+
   ["vcpkg"] = new Step {
     glob = "**/vcpkg.json"
     cache = true
@@ -448,9 +484,8 @@ local configured: Mapping<String, Step> = new {
     fix { command = new Command { argv = rustfmt + List("{{files}}") } }
   }
 
-  // --- [SWIFT]
+  // --- [APPLE]
 
-  local swiftlintConfig = ".config/swiftlint.yml"
   when (macOS) {
     ["plutil"] = new Step {
       glob = "**/*.{plist,entitlements}"
@@ -460,7 +495,9 @@ local configured: Mapping<String, Step> = new {
         effect = "read"
       }
     }
+
     ["swiftlint"] = (Builtins.swiftlint) {
+      local swiftlintConfig = ".config/swiftlint.yml"
       cache_inputs = inputs(glob) + List(swiftlintConfig)
       cache = true
       local swiftlint =
@@ -476,6 +513,7 @@ local configured: Mapping<String, Step> = new {
       fix { command = new Command { argv = swiftlint + List("--fix", "{{files}}") } }
       diagnostic_format = "gcc-paren"
     }
+
     ["swift-format"] = new Step {
       glob = "**/*.swift"
       cache = true
@@ -494,6 +532,7 @@ local configured: Mapping<String, Step> = new {
       }
       diagnostic_format = "gcc"
     }
+
     ["xcprojformatter"] = new Step {
       glob = "**/project.xcproj"
       cache = true
@@ -506,24 +545,23 @@ local configured: Mapping<String, Step> = new {
     }
   }
 
-  // --- [TYPESCRIPT]
+  // --- [WEB]
 
-  local stylelintConfig = ".config/stylelint.config.ts"
-  local oxlintConfig = "oxlint.config.ts"
+  ["oxlint"] = (Builtins.ox_lint) {
+    check = null
+    fix {
+      command = new Command {
+        argv = List("oxlint", "--config", "oxlint.config.ts", "--fix", "{{files}}")
+      }
+    }
+  }
+
   ["stylelint"] = (Builtins.stylelint) {
     check = null
     env { ["NODE_OPTIONS"] = "--throw-deprecation" }
     fix {
       command = new Command {
-        argv = List("stylelint", "--config", stylelintConfig, "--fix", "{{files}}")
-      }
-    }
-  }
-  ["oxlint"] = (Builtins.ox_lint) {
-    check = null
-    fix {
-      command = new Command {
-        argv = List("oxlint", "--config", oxlintConfig, "--fix", "{{files}}")
+        argv = List("stylelint", "--config", ".config/stylelint.config.ts", "--fix", "{{files}}")
       }
     }
   }
@@ -544,6 +582,7 @@ hooks {
       }
     }
   }
+
   ["fix"] {
     fix = true
     steps = configured

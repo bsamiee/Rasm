@@ -1,7 +1,17 @@
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+// --- [MESSAGE_SENDS]
+
 BENCH_OBJC_HOOK(objc_msgSend, msg_send)
 BENCH_OBJC_HOOK(objc_msgSendSuper2, msg_send)
+
+// --- [ALLOCATIONS]
+
 BENCH_OBJC_HOOK(objc_alloc, msg_send)
 BENCH_OBJC_HOOK(objc_alloc_init, msg_send)
+
+// --- [REFERENCE_COUNTING]
+
 BENCH_OBJC_HOOK(objc_retain, retain)
 BENCH_OBJC_HOOK(objc_retainAutoreleasedReturnValue, retain)
 BENCH_OBJC_HOOK(objc_claimAutoreleasedReturnValue, retain)
@@ -9,6 +19,8 @@ BENCH_OBJC_HOOK(objc_storeStrong, retain)
 BENCH_OBJC_HOOK(objc_release, release)
 BENCH_OBJC_HOOK(objc_autorelease, autorelease)
 BENCH_OBJC_HOOK(objc_autoreleaseReturnValue, autorelease)
+
+// --- [REGISTER_VARIANTS]
 
 #ifdef __arm64e__
 #define BENCH_OBJC_REGISTER_HOOK(reg) BENCH_OBJC_HOOK(objc_retain_x##reg, retain) BENCH_OBJC_HOOK(objc_release_x##reg, release)

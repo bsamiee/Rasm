@@ -7,11 +7,11 @@
     platform = {
       url = "github:bsamiee/Parametric_Forge";
       inputs = {
-        nix-darwin.follows = "";
-        home-manager.follows = "";
-        nix-index-database.follows = "";
         disko.follows = "";
+        home-manager.follows = "";
         llm-agents.follows = "";
+        nix-darwin.follows = "";
+        nix-index-database.follows = "";
         nixos-apple-silicon.follows = "";
         nixos-wsl.follows = "";
         opnix.follows = "";
@@ -19,12 +19,12 @@
     };
     flake-parts.follows = "platform/flake-parts";
     nixpkgs.follows = "platform/nixpkgs";
-    openpbr-bsdf = {
-      url = "github:adobe/openpbr-bsdf";
-      flake = false;
-    };
     aftereffects-reference = {
       url = "github:AdobeDocs/uxp-after-effects";
+      flake = false;
+    };
+    openpbr-bsdf = {
+      url = "github:adobe/openpbr-bsdf";
       flake = false;
     };
   };
@@ -40,41 +40,35 @@
 
         devEnvs = {
           repository = "Rasm";
+          grammars = ./tools/ast-grep/grammars;
           routes.blender = [ "libs/python/blender" ];
           watch = [ ./Cargo.lock ];
-          grammars = ./tools/ast-grep/grammars;
         };
 
         perSystem =
           { config, pkgs, ... }:
           let
+
+            # --- [PLATFORM]
+
             inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
             linuxX64 = isLinux && pkgs.stdenv.hostPlatform.isx86_64;
+            inherit (inputs.platform.lib.inventory) applications;
+
+            # --- [TOOLCHAINS]
+
+            inherit (config.devShells.default) versions;
+            javaJdk = pkgs.jdk25;
+
             sysroot = pkgs.local.llvm23-sysroot;
             llvm = sysroot.llvmPackages;
-            javaJdk = pkgs.jdk25;
-            inherit (config.devShells.default) versions;
-            inherit (inputs.platform.lib.inventory) applications;
-            inherit (config.devShells.default.languages) node;
-            blenderNative = [
-              pkgs.hdf5_2
-              llvm.openmp
-            ];
-            openpbr = pkgs.writeTextDir "lib/pkgconfig/openpbr-bsdf.pc" ''
-              Name: OpenPBR BSDF
-              Description: Adobe OpenPBR reference shading headers
-              Version: ${inputs.openpbr-bsdf.shortRev}
-              Cflags: -I${inputs.openpbr-bsdf}
-            '';
             cppLlvmPackages = [
               sysroot
               (lib.getBin llvm.llvm)
               pkgs.sqlite
             ];
-            build = {
-              variables.HDF5_DIR = "@native@";
-            }
-            // lib.optionalAttrs isDarwin { compiler = llvm.stdenv.cc; };
+
+            inherit (config.devShells.default.languages) node;
             nodeSea =
               let
                 release = "node-v${node.package.version}-darwin-arm64";
@@ -90,19 +84,36 @@
                   mkdir -p "$out"
                   tar -xzf "$src" -C "$out" --strip-components=1 ${release}/bin/node
                 '';
+
+            # --- [NATIVE_DEPENDENCIES]
+
+            blenderNative = [
+              pkgs.hdf5_2
+              llvm.openmp
+            ];
+
+            pythonBuild = {
+              variables.HDF5_DIR = "@native@";
+            }
+            // lib.optionalAttrs isDarwin { compiler = llvm.stdenv.cc; };
+
+            openpbr = pkgs.writeTextDir "lib/pkgconfig/openpbr-bsdf.pc" ''
+              Name: OpenPBR BSDF
+              Description: Adobe OpenPBR reference shading headers
+              Version: ${inputs.openpbr-bsdf.shortRev}
+              Cflags: -I${inputs.openpbr-bsdf}
+            '';
           in
           {
 
             # --- [SLICES]
 
             devEnvs.slices = {
+
+              # --- [WORKSPACE]
+
               base = {
                 node = { };
-                setup.assets = ''
-                  target=../Rasm-Assets
-                  [[ -d $target ]] || target="$(git rev-parse --path-format=absolute --git-common-dir)/../../Rasm-Assets"
-                  [[ -e assets || -L assets || ! -d $target ]] || ln -s -- "$target" assets
-                '';
                 packages = [
                   pkgs.local.uv
                   pkgs.bash
@@ -114,26 +125,31 @@
                 ];
                 variables = {
                   ARTIFACTS_DIR = "@root@/.artifacts";
+                  BUILDX_EXPERIMENTAL = "1";
+                  CF_QUIET = "1";
                   CLOUDFLARE_DEV_REGISTRY_PATH = "@root@/.cache/.build/cloudflare/registry";
                   DPRINT_CACHE_DIR = "@cache@/dprint";
                   DPRINT_NODE_MODULES_CACHE = "0";
-                  FOUNDRY_OUTPUT_DIR = "@root@/.artifacts/foundry";
                   FOUNDRY_CACHE_DIR = "@root@/.cache/.build/foundry";
+                  FOUNDRY_OUTPUT_DIR = "@root@/.artifacts/foundry";
                   HK_CACHE_DIR = "@root@/.cache/.build/hk";
                   HYPOTHESIS_STORAGE_DIRECTORY = "@root@/.cache/.build/hypothesis";
+                  NX_ISOLATE_PLUGINS = "false";
                   RYL_SCHEMA_ALLOWED_ORIGINS = "https://www.schemastore.org";
                   RYL_SCHEMA_CACHE_DIR = "@cache@/ryl/schemas";
-                  TOMBI_CACHE_HOME = "@cache@/tombi";
-                  UV_CACHE_DIR = "@cache@/uv-abi";
-                  BUILDX_EXPERIMENTAL = "1";
-                  CF_QUIET = "1";
-                  NX_ISOLATE_PLUGINS = "false";
                   SHELLCHECK_OPTS = "--enable=all --exclude=SC2249 --external-sources --shell=bash";
                   SWIFT_BACKTRACE = "enable=yes,interactive=no,warnings=suppressed";
+                  TOMBI_CACHE_HOME = "@cache@/tombi";
+                  UV_CACHE_DIR = "@cache@/uv-abi";
                 }
                 // lib.optionalAttrs isDarwin {
                   AFTER_EFFECTS_REFERENCE = "${inputs.aftereffects-reference}/src/pages/after-effects-api";
                 };
+                setup.assets = ''
+                  target=../Rasm-Assets
+                  [[ -d $target ]] || target="$(git rev-parse --path-format=absolute --git-common-dir)/../../Rasm-Assets"
+                  [[ -e assets || -L assets || ! -d $target ]] || ln -s -- "$target" assets
+                '';
               };
 
               interactive = {
@@ -167,6 +183,8 @@
                 ];
               };
 
+              # --- [JAVA]
+
               java = {
                 requires = [ "base" ];
                 java = {
@@ -187,6 +205,8 @@
                 };
               };
 
+              # --- [NATIVE]
+
               native-build = {
                 requires = [ "base" ];
                 cpp.vcpkg = false;
@@ -200,7 +220,35 @@
                   XCODE_XCCONFIG_FILE = "@root@/.config/xcode/xcode.xcconfig";
                 };
               };
-              rust-src.rust.components = [ "rust-src" ];
+
+              cpp-format = {
+                cpp = {
+                  vcpkg = false;
+                  environmentPackages = [ pkgs.local.clang-tools ];
+                };
+                packages = [ pkgs.gersemi ];
+                variables.CATCH2_CMAKE = "${pkgs.catch2_3.src}/extras/Catch.cmake";
+              };
+
+              cpp-llvm = {
+                requires = [ "native-build" ];
+                cpp = {
+                  vcpkg = false;
+                  environmentPackages = cppLlvmPackages;
+                };
+                variables.CLANG_NO_DEFAULT_CONFIG = "1";
+              };
+
+              cpp = {
+                requires = [
+                  "cpp-llvm"
+                ]
+                ++ lib.optional isDarwin "swift"
+                ++ lib.optional isLinux "cpp-format";
+                cpp.environmentIdentity = lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
+                variables = lib.optionalAttrs isDarwin { RHINO_SDK_CPP_ROOT = "${pkgs.local.rhino-sdk-cpp}"; };
+              };
+
               rust = {
                 requires = [ "native-build" ];
                 rust.aliases.stable.channel = "stable";
@@ -215,8 +263,8 @@
                 ]
                 ++ lib.optional isLinux pkgs.valgrind;
                 variables = {
-                  DYLINT_HOME = "@cache@/dylint";
                   CLANG_PATH = lib.getExe' sysroot "clang";
+                  DYLINT_HOME = "@cache@/dylint";
                   LIBCLANG_PATH = "${sysroot}/lib";
                 }
                 // lib.optionalAttrs isLinux { GUNGRAUN_RUNNER = "@cache@/gungraun/bin/gungraun-runner"; };
@@ -228,40 +276,12 @@
                 };
               };
 
-              cpp-llvm = {
-                requires = [ "native-build" ];
-                cpp = {
-                  vcpkg = false;
-                  environmentPackages = cppLlvmPackages;
-                };
-                variables.CLANG_NO_DEFAULT_CONFIG = "1";
-              };
-              cpp-format = {
-                cpp = {
-                  vcpkg = false;
-                  environmentPackages = [ pkgs.local.clang-tools ];
-                };
-                packages = [ pkgs.gersemi ];
-                variables.CATCH2_CMAKE = "${pkgs.catch2_3.src}/extras/Catch.cmake";
-              };
-              cpp = {
-                requires = [
-                  "cpp-llvm"
-                ]
-                ++ lib.optional isDarwin "swift"
-                ++ lib.optional isLinux "cpp-format";
-                cpp.environmentIdentity = lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
-                variables = lib.optionalAttrs isDarwin { RHINO_SDK_CPP_ROOT = "${pkgs.local.rhino-sdk-cpp}"; };
-              };
+              rust-src.rust.components = [ "rust-src" ];
 
-              dotnet-crash = {
-                variables = {
-                  DOTNET_DbgEnableMiniDump = "1";
-                  DOTNET_DbgMiniDumpType = "1";
-                  DOTNET_EnableCrashReport = "1";
-                  DOTNET_DbgMiniDumpName.command = "mkdir -p .artifacts/dotnet && printf %s @root@/.artifacts/dotnet/%e.dmp";
-                };
-              };
+              unreal.requires = [ "native-build" ];
+
+              # --- [DOTNET]
+
               dotnet = {
                 dotnet = { };
                 packages = [
@@ -278,9 +298,9 @@
                 path = lib.optional isDarwin "${applications.rhino.path}/Contents/Resources/bin";
                 variables = {
                   MonoGac = "${pkgs.mono}/lib/mono/gac";
-                  NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
-                  NUGET_LOCAL_SOURCE = "${config.packages.nuget-local}";
                   NUGET_FALLBACK_PACKAGES = "${config.packages.nuget-local}";
+                  NUGET_LOCAL_SOURCE = "${config.packages.nuget-local}";
+                  NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
                 }
                 // lib.optionalAttrs isLinux {
                   LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.fontconfig ];
@@ -297,6 +317,18 @@
                   '';
                 };
               };
+
+              dotnet-crash = {
+                variables = {
+                  DOTNET_DbgEnableMiniDump = "1";
+                  DOTNET_DbgMiniDumpName.command = "mkdir -p .artifacts/dotnet && printf %s @root@/.artifacts/dotnet/%e.dmp";
+                  DOTNET_DbgMiniDumpType = "1";
+                  DOTNET_EnableCrashReport = "1";
+                };
+              };
+
+              # --- [APPLE]
+
               swift = {
                 requires = [ "base" ];
                 swift = { };
@@ -305,6 +337,7 @@
                 }
                 // lib.optionalAttrs isDarwin { NODE_SEA_EXECUTABLE = "${nodeSea}/bin/node"; };
               };
+
               apple = {
                 requires = [
                   "ts"
@@ -319,12 +352,13 @@
                 ];
               };
 
-              unreal.requires = [ "native-build" ];
+              # --- [PYTHON]
 
               python-min.python = {
                 sync = false;
                 nativeLibs = lib.optional isLinux pkgs.stdenv.cc.cc;
               };
+
               python-tools = {
                 requires = [ "native-build" ];
                 packages = [
@@ -334,9 +368,10 @@
                 ]
                 ++ lib.optional linuxX64 pkgs.local.blender-daily-linux;
               };
+
               python = {
                 requires = [ "python-tools" ];
-                python = build // {
+                python = pythonBuild // {
                   nativeLibs =
                     blenderNative
                     ++ [
@@ -356,9 +391,10 @@
                 packages = lib.optional (isDarwin || linuxX64) pkgs.local.fontspector;
                 variables.FONTCONFIG_FILE = "${pkgs.fontconfig.out}/etc/fonts/fonts.conf";
               };
+
               blender = {
                 requires = [ "python-tools" ];
-                python = build // {
+                python = pythonBuild // {
                   project = "libs/python/blender";
                   nativeLibs = blenderNative;
                 };
@@ -371,6 +407,8 @@
                   }
                   .${lib.boolToString isDarwin} or (pkgs.local.blender-daily-linux.buildHash or null);
               };
+
+              # --- [WEB]
 
               wasm = {
                 requires = [
@@ -395,6 +433,7 @@
                   })
                 ];
               };
+
               browser = {
                 requires = [ "wasm" ];
                 variables.PLAYWRIGHT_TRANSFORM_CACHE_DIR = "@root@/.cache/.build/playwright/transform";
@@ -406,7 +445,12 @@
                   ];
                 };
               };
-              pulumi.packages = [ pkgs.local.pulumi ];
+
+              codegen.packages = lib.optionals isLinux [
+                pkgs.carapace
+                pkgs.claude-code
+              ];
+
               ts = {
                 requires = [
                   "base"
@@ -421,10 +465,11 @@
                   pkgs.zsh
                 ];
               };
-              codegen.packages = lib.optionals isLinux [
-                pkgs.carapace
-                pkgs.claude-code
-              ];
+
+              # --- [DELIVERY]
+
+              pulumi.packages = [ pkgs.local.pulumi ];
+
               deploy = {
                 requires = [
                   "base"
@@ -435,6 +480,20 @@
                   pkgs.doppler
                 ];
               };
+
+              release = {
+                requires = [
+                  "python"
+                  "dotnet"
+                  "cpp"
+                  "codegen"
+                ];
+                packages = lib.optional isDarwin pkgs.local.sparkle-tools;
+              };
+
+              publish.packages = [ pkgs.local.rclone ];
+
+              # --- [DEBUGGING]
 
               derang = {
                 requires = [
@@ -452,25 +511,11 @@
                 ];
                 variables.EXTENDSCRIPT_DEBUG = "${pkgs.local.extendscript-debug}/share/extendscript-debug";
               };
-              release = {
-                requires = [
-                  "python"
-                  "dotnet"
-                  "cpp"
-                  "codegen"
-                ];
-                packages = lib.optional isDarwin pkgs.local.sparkle-tools;
-              };
-              publish.packages = [ pkgs.local.rclone ];
             };
 
             # --- [SHELLS]
 
             devEnvs.shells = {
-              ci-release = [
-                "release"
-                "publish"
-              ];
               default = [
                 "interactive"
                 "lint"
@@ -487,21 +532,25 @@
                 "interactive"
                 "blender"
               ];
-              rhino = [
-                "cpp-llvm"
-                "dotnet"
-                "dotnet-crash"
-              ]
-              ++ lib.optional isDarwin "cpp";
+              ci-release = [
+                "release"
+                "publish"
+              ];
               metal = [
                 "dotnet"
                 "dotnet-crash"
                 "cpp"
                 "apple"
               ];
+              rhino = [
+                "cpp-llvm"
+                "dotnet"
+                "dotnet-crash"
+              ]
+              ++ lib.optional isDarwin "cpp";
             };
 
-            # --- [OUTPUTS]
+            # --- [PACKAGES]
 
             packages = {
               inherit (pkgs.local) hk;

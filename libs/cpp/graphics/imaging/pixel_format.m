@@ -5,6 +5,22 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [LAYOUT]
+
+static MTLPixelFormat transfer_format(MTLPixelFormat format, MTLBlitOption options) {
+    switch (options) {
+    case MTLBlitOptionNone:
+        return format;
+    case MTLBlitOptionDepthFromDepthStencil:
+        return format == MTLPixelFormatDepth32Float_Stencil8 ? MTLPixelFormatDepth32Float : MTLPixelFormatInvalid;
+    case MTLBlitOptionStencilFromDepthStencil:
+        return format == MTLPixelFormatDepth32Float_Stencil8 ? MTLPixelFormatStencil8 : MTLPixelFormatInvalid;
+    case MTLBlitOptionRowLinearPVRTC:
+    default:
+        return MTLPixelFormatInvalid;
+    }
+}
+
 #define TEXEL(Component, Scalar, Channels, ...) \
     return (pixel_layout) { .block = {sizeof(Scalar) * (Channels), 1, 1}, .component = MTLDataType##Component, .channels = (Channels)__VA_OPT__(, .srgb = __VA_ARGS__) }
 #define BLOCK(Bytes, Width, Height, ...) \
@@ -42,20 +58,6 @@
     case MTLPixelFormatASTC_##Width##x##Height##_LDR: \
     case MTLPixelFormatASTC_##Width##x##Height##_HDR: \
         BLOCK(16, Width, Height)
-
-static MTLPixelFormat transfer_format(MTLPixelFormat format, MTLBlitOption options) {
-    switch (options) {
-    case MTLBlitOptionNone:
-        return format;
-    case MTLBlitOptionDepthFromDepthStencil:
-        return format == MTLPixelFormatDepth32Float_Stencil8 ? MTLPixelFormatDepth32Float : MTLPixelFormatInvalid;
-    case MTLBlitOptionStencilFromDepthStencil:
-        return format == MTLPixelFormatDepth32Float_Stencil8 ? MTLPixelFormatStencil8 : MTLPixelFormatInvalid;
-    case MTLBlitOptionRowLinearPVRTC:
-    default:
-        return MTLPixelFormatInvalid;
-    }
-}
 
 pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
     const NSUInteger plane = transfer_format(format, options);
@@ -104,17 +106,17 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
         COMPRESSED(BC1_RGBA, 8);
         COMPRESSED(BC2_RGBA, 16);
         COMPRESSED(BC3_RGBA, 16);
-        COMPRESSED(BC7_RGBAUnorm, 16);
-        COMPRESSED(ETC2_RGB8, 8);
-        COMPRESSED(ETC2_RGB8A1, 8);
-        COMPRESSED(EAC_RGBA8, 16);
-        COMPRESSED_NORMALIZED(BC5_RG, 16);
         COMPRESSED_NORMALIZED(BC4_R, 8);
+        COMPRESSED_NORMALIZED(BC5_RG, 16);
     case MTLPixelFormatBC6H_RGBFloat:
     case MTLPixelFormatBC6H_RGBUfloat:
         BLOCK(16, 4, 4);
+        COMPRESSED(BC7_RGBAUnorm, 16);
         COMPRESSED_NORMALIZED(EAC_R11, 8);
         COMPRESSED_NORMALIZED(EAC_RG11, 16);
+        COMPRESSED(EAC_RGBA8, 16);
+        COMPRESSED(ETC2_RGB8, 8);
+        COMPRESSED(ETC2_RGB8A1, 8);
         ASTC(4, 4);
         ASTC(5, 4);
         ASTC(5, 5);
@@ -142,6 +144,8 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
 #undef BLOCK
 #undef TEXEL
 
+// --- [FOOTPRINT]
+
 pixel_transfer pixel_transfer_footprint(pixel_block block, MTLSize extent, size_t row_stride, size_t image_stride) {
     size_t row_bytes = 0U;
     const bool row_fits = block.bytes != 0U && block.width != 0U && extent.width != 0U && !ckd_mul(&row_bytes, 1U + (extent.width - 1U) / block.width, block.bytes);
@@ -158,6 +162,8 @@ pixel_transfer pixel_transfer_footprint(pixel_block block, MTLSize extent, size_
                ? (pixel_transfer){.row_stride = pitch, .image_stride = stride, .image_bytes = image_bytes, .required_bytes = required}
                : (pixel_transfer){};
 }
+
+// --- [LIMITS]
 
 size_t pixel_texture_maximum_width(id<MTLDevice> _Nonnull device, MTLTextureType type) {
     const bool apple2 = type != MTLTextureType3D && [device supportsFamily:MTLGPUFamilyApple2] && ![device supportsFamily:MTLGPUFamilyApple3];

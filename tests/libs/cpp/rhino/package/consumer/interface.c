@@ -7,7 +7,7 @@
 #include "rhino/session/library.h"
 #include "rhino/values/errors.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 static bool verify(uint64_t digest, rhino_status expected) {
     const rhino_status actual = rhino_interface_verify(digest);
@@ -16,7 +16,7 @@ static bool verify(uint64_t digest, rhino_status expected) {
 
 static bool reject_single_bit_changes(uint64_t digest, uint64_t bit) { return bit == 0 || (verify(digest ^ bit, rhino_status_unsupported) && reject_single_bit_changes(digest, bit >> 1U)); }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 int main(void) {
     const uint64_t digest = RHINO_INTERFACE_DIGEST;

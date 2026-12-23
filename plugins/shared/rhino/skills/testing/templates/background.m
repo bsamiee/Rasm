@@ -26,24 +26,23 @@ NS_ASSUME_NONNULL_BEGIN
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [INTERFACES]
+
 __attribute__((objc_runtime_visible))
 @interface MRDocumentWindow : NSWindow
-@end
-
-@interface NSBundle (MRAdditions)
-+ (nullable NSBundle*)rhinoApplicationBundle;
 @end
 
 #ifndef BACKGROUND_EMBEDDED
 @interface NSApplication (ModalWindowOrdering)
 - (nonnull instancetype)_orderFrontModalWindow:(nonnull NSWindow*)window relativeToWindow:(nullable NSWindow*)relative_window;
 @end
-
-void rhino_test_install(const char* _Nullable preferences, const char* _Nullable alerts);
-void rhino_test_license_progress_set(int32_t active);
 #endif
 
-// --- [MODELS] --------------------------------------------------------------------------
+@interface NSBundle (MRAdditions)
++ (nullable NSBundle*)rhinoApplicationBundle;
+@end
+
+// --- [STRUCTURES]
 
 struct Background_profile {
     NSString* domain;
@@ -66,7 +65,9 @@ struct Installation {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static bool contain(void (NS_NOESCAPE ^work)()) {
+// --- [SYNCHRONIZATION]
+
+static bool contain(void(NS_NOESCAPE ^ work)()) {
     @try {
         work();
         return true;
@@ -75,7 +76,7 @@ static bool contain(void (NS_NOESCAPE ^work)()) {
     }
 }
 
-static bool locked(os_unfair_lock* lock, void (NS_NOESCAPE ^work)()) {
+static bool locked(os_unfair_lock* lock, void(NS_NOESCAPE ^ work)()) {
     const bool completed = contain(^{
         os_unfair_lock_lock(lock);
         work();
@@ -84,19 +85,16 @@ static bool locked(os_unfair_lock* lock, void (NS_NOESCAPE ^work)()) {
     return completed;
 }
 
-// --- [PREFERENCES]
+// --- [PROFILE]
 
 static struct Installation* installation() {
     static struct Installation state = {.lock = OS_UNFAIR_LOCK_INIT};
     return &state;
 }
 
-static bool* license_progress() {
-    static thread_local bool active;
-    return &active;
-}
-
 static const struct Background_profile* _Nullable active_profile() { return atomic_load_explicit(&installation()->published, memory_order_acquire); }
+
+// --- [BUNDLE]
 
 static const struct Host_application* _Nullable host_application() {
     static struct {
@@ -104,6 +102,7 @@ static const struct Host_application* _Nullable host_application() {
         _Atomic(const struct Host_application* _Nullable) published;
         os_unfair_lock lock;
     } cache = {.lock = OS_UNFAIR_LOCK_INIT};
+
     static thread_local bool resolving;
     const struct Host_application* const resolved = atomic_load_explicit(&cache.published, memory_order_acquire);
     if (resolved != nullptr || resolving) {
@@ -129,6 +128,8 @@ static const struct Host_application* _Nullable host_application() {
     }
     return atomic_load_explicit(&cache.published, memory_order_acquire);
 }
+
+// --- [PREFERENCES]
 
 static bool matches_bundle_identifier(CFStringRef app, NSString* _Nullable identifier) { return identifier != nil && CFEqual(app, (__bridge CFStringRef)identifier) != 0U; }
 
@@ -222,7 +223,7 @@ static void record_refusal(const struct Background_profile* profile, NSString* _
             NSString* const description = describe();
 #ifndef BACKGROUND_EMBEDDED
             const char* const text = description.UTF8String;
-            fprintf(stderr, "[background] %s\n", text != nullptr ? text : "");
+            dprintf(STDERR_FILENO, "[background] %s\n", text != nullptr ? text : "");
 #endif
             write_refusal(profile->alerts, description);
         });
@@ -366,11 +367,16 @@ static void order_document_behind(NSWindow* window, SEL selector, IMP _Nullable 
 
 // --- [INSTALLATION]
 
+static bool* license_progress() {
+    static thread_local bool active;
+    return &active;
+}
+
 static bool stage_method(NSMutableArray<dispatch_block_t>* staged, Class _Nullable owner, SEL selector, id _Nonnull(NS_NOESCAPE ^ _Nonnull prepare)(SEL, IMP)) {
     Method method = class_getInstanceMethod(owner, selector);
     if (method != nullptr) {
         const char* const encoding = method_getTypeEncoding(method);
-        id const replacement = prepare(selector, method_getImplementation(method));
+        const id replacement = prepare(selector, method_getImplementation(method));
         [staged addObject:[^{
             (void)class_replaceMethod(owner, selector, imp_implementationWithBlock(replacement), encoding);
         } copy]];
@@ -393,148 +399,134 @@ static bool stage_method(NSMutableArray<dispatch_block_t>* staged, Class _Nullab
 static bool stage_methods(NSMutableArray<dispatch_block_t>* staged) {
     const SEL order = @selector(orderWindow:relativeTo:);
     const IMP original_order = class_getMethodImplementation(NSWindow.class, order);
-    return METHOD(object_getClass(NSUserDefaults.class), standardUserDefaults, NSUserDefaults*, Class, (), (), return, profile->defaults) &&
-        METHOD(NSUserDefaults.class,
-            persistentDomainForName:,
-            NSDictionary* _Nullable,
-            NSUserDefaults*,
-            (NSString * name),
-            (name),
-            return,
-            (^{
-                NSString* const destination = redirected_name(profile, name);
-                NSDictionary<NSString*, id>* const values = original(receiver, selector, destination);
-                return destination != name && values.count == 0 ? nil : values;
-            })()) &&
-        METHOD(NSUserDefaults.class,
-            setPersistentDomain:forName:,
-            void,
-            NSUserDefaults*,
-            (NSDictionary * values, NSString * name),
-            (values, name),
-            ,
-            original(receiver, selector, values, redirected_name(profile, name))) &&
-        METHOD(NSUserDefaults.class, removePersistentDomainForName:, void, NSUserDefaults*, (NSString * name), (name), , original(receiver, selector, redirected_name(profile, name))) &&
-        METHOD(NSUserDefaults.class,
-            objectIsForcedForKey:inDomain:,
-            BOOL,
-            NSUserDefaults*,
-            (NSString * key, NSString * name),
-            (key, name),
-            return,
-            original(receiver, selector, key, redirected_name(profile, name))) &&
-        METHOD(NSWindow.class,
-            orderWindow:relativeTo:,
-            void,
-            NSWindow*,
-            (NSWindowOrderingMode place, NSInteger relative),
-            (place, relative),
-            ,
-            place == NSWindowOut ? original(receiver, selector, place, relative) : order_document_behind(receiver, selector, implementation)) &&
-        METHOD(NSWindow.class, orderFrontRegardless, void, NSWindow*, (), (), , order_document_behind(receiver, order, original_order)) &&
-        METHOD(NSWindow.class, makeKeyAndOrderFront:, void, NSWindow*, (id _Nullable sender), (sender), , order_document_behind(receiver, order, original_order)) &&
-        METHOD(NSWindow.class, setIsVisible:, void, NSWindow*, (BOOL visible), (visible), , visible ? order_document_behind(receiver, order, original_order) : original(receiver, selector, visible)) &&
-        METHOD(NSWindow.class,
-            beginSheet:completionHandler:,
-            void,
-            NSWindow*,
-            (NSWindow * sheet, void (^_Nullable completion)(NSModalResponse)),
-            (sheet, completion),
-            ,
-            refuse_window(profile, @"sheet", sheet, completion)) &&
-        METHOD(NSWindow.class,
-            beginCriticalSheet:completionHandler:,
-            void,
-            NSWindow*,
-            (NSWindow * sheet, void (^_Nullable completion)(NSModalResponse)),
-            (sheet, completion),
-            ,
-            refuse_window(profile, @"sheet", sheet, completion)) &&
-        METHOD(NSApplication.class,
-            setActivationPolicy:,
-            BOOL,
-            NSApplication*,
-            (NSApplicationActivationPolicy policy),
-            (policy),
-            return,
-            NSThread.isMainThread && original(receiver, selector, NSApplicationActivationPolicyProhibited) && policy == NSApplicationActivationPolicyProhibited) &&
-        METHOD(NSApplication.class, activateIgnoringOtherApps:, void, NSApplication*, (BOOL ignoring), (ignoring), , (void)0) &&
-        METHOD(NSApplication.class, activate, void, NSApplication*, (), (), , (void)0) &&
-        METHOD(NSApplication.class, unhide:, void, NSApplication*, (id _Nullable sender), (sender), , (void)0) &&
-        METHOD(NSApplication.class, unhideWithoutActivation, void, NSApplication*, (), (), , (void)0) &&
-        METHOD(NSApplication.class, runModalForWindow:, NSModalResponse, NSApplication*, (NSWindow * window), (window), return, (^NSModalResponse {
-            refuse_window(profile, @"modal window", window, nil);
-            return NSModalResponseAbort;
-        })()) &&
-        METHOD(NSApplication.class,
-            beginSheet:modalForWindow:modalDelegate:didEndSelector:contextInfo:,
-            void,
-            NSApplication*,
-            (NSWindow * sheet, NSWindow* _Nullable parent, id _Nullable delegate, SEL _Nullable completion, void* _Nullable context),
-            (sheet, parent, delegate, completion, context),
-            ,
-            refuse_window(profile, @"sheet", sheet, delegate_completion(sheet, delegate, completion, context))) &&
-        METHOD(NSApplication.class,
-            runModalSession:,
-            NSModalResponse,
-            NSApplication*,
-            (NSModalSession session),
-            (session),
-            return,
-            *license_progress() ? original(receiver, selector, session) : NSModalResponseAbort) &&
-        METHOD(NSApplication.class,
-            _orderFrontModalWindow:relativeToWindow:,
-            NSApplication*,
-            NSApplication*,
-            (NSWindow * window, NSWindow* _Nullable relative),
-            (window, relative),
-            return,
-            (^NSApplication* {
-                if (!*license_progress()) {
-                    refuse_window(profile, @"modal session", window, nil);
-                }
-                return receiver;
-            })()) &&
-        METHOD(NSRunningApplication.class, activateWithOptions:, BOOL, NSRunningApplication*, (NSApplicationActivationOptions options), (options), return, NO) &&
-        METHOD(NSRunningApplication.class,
-            activateFromApplication:options:,
-            BOOL,
-            NSRunningApplication*,
-            (NSRunningApplication * application, NSApplicationActivationOptions options),
-            (application, options),
-            return,
-            NO) &&
-        METHOD(NSAlert.class, runModal, NSModalResponse, NSAlert*, (), (), return, (^NSModalResponse {
-            refuse_alert(profile, receiver, nil);
-            return NSModalResponseAbort;
-        })()) &&
-        METHOD(NSAlert.class,
-            beginSheetModalForWindow:completionHandler:,
-            void,
-            NSAlert*,
-            (NSWindow * window, void (^_Nullable completion)(NSModalResponse)),
-            (window, completion),
-            ,
-            refuse_alert(profile, receiver, completion)) &&
-        METHOD(NSAlert.class,
-            beginSheetModalForWindow:modalDelegate:didEndSelector:contextInfo:,
-            void,
-            NSAlert*,
-            (NSWindow * window, id _Nullable delegate, SEL _Nullable completion, void* _Nullable context),
-            (window, delegate, completion, context),
-            ,
-            refuse_alert(profile, receiver, delegate_completion(receiver, delegate, completion, context))) &&
-        METHOD(NSDocumentController.class,
-            documentClassForType:,
-            Class _Nullable,
-            NSDocumentController*,
-            (NSString * type),
-            (type),
-            return,
-            (^Class _Nullable {
-                const Class document = original(receiver, selector, type);
-                return document != Nil ? document : host_document_class(type);
-            })());
+    return METHOD(object_getClass(NSUserDefaults.class), standardUserDefaults, NSUserDefaults*, Class, (), (), return, profile->defaults)
+           && METHOD(NSUserDefaults.class, persistentDomainForName:, NSDictionary* _Nullable, NSUserDefaults*, (NSString * name), (name), return, (^{
+                  NSString* const destination = redirected_name(profile, name);
+                  NSDictionary<NSString*, id>* const values = original(receiver, selector, destination);
+                  return destination != name && values.count == 0 ? nil : values;
+              })())
+           && METHOD(NSUserDefaults.class,
+               setPersistentDomain:forName:,
+               void,
+               NSUserDefaults*,
+               (NSDictionary * values, NSString * name),
+               (values, name),
+               ,
+               original(receiver, selector, values, redirected_name(profile, name)))
+           && METHOD(NSUserDefaults.class, removePersistentDomainForName:, void, NSUserDefaults*, (NSString * name), (name), , original(receiver, selector, redirected_name(profile, name)))
+           && METHOD(NSUserDefaults.class,
+               objectIsForcedForKey:inDomain:,
+               BOOL,
+               NSUserDefaults*,
+               (NSString * key, NSString * name),
+               (key, name),
+               return,
+               original(receiver, selector, key, redirected_name(profile, name)))
+           && METHOD(NSWindow.class,
+               orderWindow:relativeTo:,
+               void,
+               NSWindow*,
+               (NSWindowOrderingMode place, NSInteger relative),
+               (place, relative),
+               ,
+               place == NSWindowOut ? original(receiver, selector, place, relative) : order_document_behind(receiver, selector, implementation))
+           && METHOD(NSWindow.class, orderFrontRegardless, void, NSWindow*, (), (), , order_document_behind(receiver, order, original_order))
+           && METHOD(NSWindow.class, makeKeyAndOrderFront:, void, NSWindow*, (id _Nullable sender), (sender), , order_document_behind(receiver, order, original_order))
+           && METHOD(
+               NSWindow.class, setIsVisible:, void, NSWindow*, (BOOL visible), (visible), , visible ? order_document_behind(receiver, order, original_order) : original(receiver, selector, visible))
+           && METHOD(NSWindow.class,
+               beginSheet:completionHandler:,
+               void,
+               NSWindow*,
+               (NSWindow * sheet, void (^_Nullable completion)(NSModalResponse)),
+               (sheet, completion),
+               ,
+               refuse_window(profile, @"sheet", sheet, completion))
+           && METHOD(NSWindow.class,
+               beginCriticalSheet:completionHandler:,
+               void,
+               NSWindow*,
+               (NSWindow * sheet, void (^_Nullable completion)(NSModalResponse)),
+               (sheet, completion),
+               ,
+               refuse_window(profile, @"sheet", sheet, completion))
+           && METHOD(NSApplication.class,
+               setActivationPolicy:,
+               BOOL,
+               NSApplication*,
+               (NSApplicationActivationPolicy policy),
+               (policy),
+               return,
+               NSThread.isMainThread && original(receiver, selector, NSApplicationActivationPolicyProhibited) && policy == NSApplicationActivationPolicyProhibited)
+           && METHOD(NSApplication.class, activateIgnoringOtherApps:, void, NSApplication*, (BOOL ignoring), (ignoring), , (void)0)
+           && METHOD(NSApplication.class, activate, void, NSApplication*, (), (), , (void)0) && METHOD(NSApplication.class, unhide:, void, NSApplication*, (id _Nullable sender), (sender), , (void)0)
+           && METHOD(NSApplication.class, unhideWithoutActivation, void, NSApplication*, (), (), , (void)0)
+           && METHOD(NSApplication.class, runModalForWindow:, NSModalResponse, NSApplication*, (NSWindow * window), (window), return, (^NSModalResponse {
+                  refuse_window(profile, @"modal window", window, nil);
+                  return NSModalResponseAbort;
+              })())
+           && METHOD(NSApplication.class,
+               beginSheet:modalForWindow:modalDelegate:didEndSelector:contextInfo:,
+               void,
+               NSApplication*,
+               (NSWindow * sheet, NSWindow* _Nullable parent, id _Nullable delegate, SEL _Nullable completion, void* _Nullable context),
+               (sheet, parent, delegate, completion, context),
+               ,
+               refuse_window(profile, @"sheet", sheet, delegate_completion(sheet, delegate, completion, context)))
+           && METHOD(NSApplication.class,
+               runModalSession:,
+               NSModalResponse,
+               NSApplication*,
+               (NSModalSession session),
+               (session),
+               return,
+               *license_progress() ? original(receiver, selector, session) : NSModalResponseAbort)
+           && METHOD(NSApplication.class,
+               _orderFrontModalWindow:relativeToWindow:,
+               NSApplication*,
+               NSApplication*,
+               (NSWindow * window, NSWindow* _Nullable relative),
+               (window, relative),
+               return,
+               (^NSApplication* {
+                   if (!*license_progress()) {
+                       refuse_window(profile, @"modal session", window, nil);
+                   }
+                   return receiver;
+               })())
+           && METHOD(NSRunningApplication.class, activateWithOptions:, BOOL, NSRunningApplication*, (NSApplicationActivationOptions options), (options), return, NO)
+           && METHOD(NSRunningApplication.class,
+               activateFromApplication:options:,
+               BOOL,
+               NSRunningApplication*,
+               (NSRunningApplication * application, NSApplicationActivationOptions options),
+               (application, options),
+               return,
+               NO)
+           && METHOD(NSAlert.class, runModal, NSModalResponse, NSAlert*, (), (), return, (^NSModalResponse {
+                  refuse_alert(profile, receiver, nil);
+                  return NSModalResponseAbort;
+              })())
+           && METHOD(NSAlert.class,
+               beginSheetModalForWindow:completionHandler:,
+               void,
+               NSAlert*,
+               (NSWindow * window, void (^_Nullable completion)(NSModalResponse)),
+               (window, completion),
+               ,
+               refuse_alert(profile, receiver, completion))
+           && METHOD(NSAlert.class,
+               beginSheetModalForWindow:modalDelegate:didEndSelector:contextInfo:,
+               void,
+               NSAlert*,
+               (NSWindow * window, id _Nullable delegate, SEL _Nullable completion, void* _Nullable context),
+               (window, delegate, completion, context),
+               ,
+               refuse_alert(profile, receiver, delegate_completion(receiver, delegate, completion, context)))
+           && METHOD(NSDocumentController.class, documentClassForType:, Class _Nullable, NSDocumentController*, (NSString * type), (type), return, (^Class _Nullable {
+                  const Class document = original(receiver, selector, type);
+                  return document != Nil ? document : host_document_class(type);
+              })());
 }
 
 #undef METHOD
@@ -555,9 +547,7 @@ static bool install_profile(struct Installation* state, NSString* domain, NSStri
     return true;
 }
 
-static NSString* _Nullable utf8_string(const char* _Nullable text) {
-    return text == nullptr ? nil : CFBridgingRelease(CFStringCreateWithCString(kCFAllocatorDefault, text, kCFStringEncodingUTF8));
-}
+static NSString* _Nullable utf8_string(const char* _Nullable text) { return text == nullptr ? nil : CFBridgingRelease(CFStringCreateWithCString(kCFAllocatorDefault, text, kCFStringEncodingUTF8)); }
 
 static bool install_background(const char* _Nullable preferences, const char* _Nullable alerts, NSString* _Nonnull(NS_NOESCAPE ^ _Nonnull process)()) {
     struct Installation* const state = installation();
@@ -582,6 +572,8 @@ static bool install_background(const char* _Nullable preferences, const char* _N
     }
 }
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
 static OSStatus replace_process_transform(const ProcessSerialNumber* process, ProcessApplicationTransformState state) {
 #ifdef BACKGROUND_EMBEDDED
     const bool permits_activation = active_profile() == nullptr;
@@ -592,13 +584,11 @@ static OSStatus replace_process_transform(const ProcessSerialNumber* process, Pr
         return TransformProcessType(process, state);
     }
 #ifndef BACKGROUND_EMBEDDED
-    fprintf(stderr, "[background] refused TransformProcessType(%u)\n", state);
+    dprintf(STDERR_FILENO, "[background] refused TransformProcessType(%u)\n", state);
 #endif
     os_log_error(OS_LOG_DEFAULT, "Refused TransformProcessType(%u)", state);
     return noErr;
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 #define INTERPOSE(name, function, ...) {(const void*)redirect_##name, (const void*)function},
 
@@ -610,6 +600,8 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
 #undef INTERPOSE
 #undef PREFERENCES
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 #ifdef BACKGROUND_EMBEDDED
 bool background_install(const char* _Nullable preferences_domain, const char* _Nullable alert_log_path) {
     return install_background(preferences_domain, alert_log_path, ^{
@@ -619,6 +611,9 @@ bool background_install(const char* _Nullable preferences_domain, const char* _N
 
 void background_license_progress_set(int32_t active) { *license_progress() = active != 0; }
 #else
+extern void rhino_test_install(const char* _Nullable preferences, const char* _Nullable alerts);
+extern void rhino_test_license_progress_set(int32_t active);
+
 void rhino_test_install(const char* _Nullable preferences, const char* _Nullable alerts) {
     const bool installed = install_background(preferences, alerts, ^{
         return NSProcessInfo.processInfo.processName;
