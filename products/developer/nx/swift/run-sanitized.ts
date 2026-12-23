@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import process from 'node:process';
 import { Runtime } from '@rasm/nx/runtime';
 import { run } from '@rasm/process/child/run';
-import { Config, Effect, Function, Predicate, Record } from 'effect';
+import { Config, Effect, FileSystem, Function, Predicate, Record } from 'effect';
 import type { ChildProcess, CommandLine } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -22,8 +22,10 @@ const sanitizedEnv = Effect.fnUntraced(function* (overrides?: ChildProcess.Comma
 
 const runSanitized = Object.assign(
     Effect.fnUntraced(function* (argv: readonly [program: string, ...args: readonly CommandLine.Word[]], options?: ChildProcess.CommandOptions) {
-        const written = argv.flatMap((word, index) => (word === '-derivedDataPath' || word === '-testProductsPath' ? argv.slice(index + 1, index + 2).filter(Predicate.isString) : []));
-        yield* Effect.forEach(written, (at) => Runtime.hold(`${resolve(options?.cwd ?? '.', at)}.lock`), { discard: true });
+        const named = (flag: string) => argv.flatMap((word, index) => (word === flag ? argv.slice(index + 1, index + 2).filter(Predicate.isString) : [])).map((at) => resolve(options?.cwd ?? '.', at));
+        const products = named('-testProductsPath');
+        yield* Effect.forEach([...named('-derivedDataPath'), ...products], (at) => Runtime.hold(`${at}.lock`), { discard: true });
+        yield* argv.includes('build-for-testing') ? Effect.forEach(products, (at) => FileSystem.FileSystem.use((fs) => fs.remove(at, { recursive: true, force: true })), { discard: true }) : Effect.void;
         return yield* run(argv, { ...options, env: yield* sanitizedEnv(options?.env) });
     }, Effect.scoped),
     { env: sanitizedEnv },

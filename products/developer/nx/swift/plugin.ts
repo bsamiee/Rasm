@@ -887,7 +887,7 @@ const plugin = Plugin({
                                   runTarget('xcode', 'test', {
                                       ...xcodeRun,
                                       inputs: testInputs,
-                                      dependsOn: [targetName('build-for-testing')],
+                                      dependsOn: [{ target: targetName('build-for-testing'), params: 'forward' }],
                                       options: runTests(portableDefaults),
                                       ...(resolvedOutput !== undefined && { outputs: Array.makeBy(maxTestResults, (i) => `{options.results.${i}}`) }),
                                       configurations: { ...Record.mapEntries({ ...configured, ...SANITIZERS }, (_, variant) => [variant.toLowerCase(), runTests(portableDefaults, variant)]), ...Record.map(plans, (rows) => runTests(rows)) },
