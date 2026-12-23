@@ -17,7 +17,7 @@ from scipy.special import roots_sh_legendre
 
 from rasm.rasters.color.colorimetry import spectral_samples
 from rasm.rasters.color.processors import matching, WorkingSpace
-from rasm.rasters.geometry.arithmetic import Elementwise, Namespace, smoothstep
+from rasm.rasters.geometry.arithmetic import ARRAYS, Elementwise, Namespace, smoothstep
 from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.geometry.lenses import fringed
 from rasm.rasters.geometry.units import Bearing
@@ -80,14 +80,14 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
         positions, weights = roots_sh_legendre(4)
 
         def radial_area(offset: float) -> float:
-            outer, thickness = self._band(numpy.asarray(math.sin(offset)), numpy)
+            outer, thickness = self._band(numpy.asarray(math.sin(offset)), ARRAYS)
             if softness == 0.0:
                 return float(thickness * (outer - thickness / 2.0))
             width = float(thickness)
             cuts = numpy.sort(numpy.clip((0.0, softness, width - softness, width), 0.0, width))
             spans = numpy.diff(cuts)[:, None]
             gaps = cuts[:-1, None] + spans * positions
-            return numpy.sum((outer - gaps) * self._rim(gaps, thickness, softness, numpy) * spans * weights, dtype=numpy.float64).item()
+            return numpy.sum((outer - gaps) * self._rim(gaps, thickness, softness, ARRAYS) * spans * weights, dtype=numpy.float64).item()
 
         sectors = 2 * self.blades
         area, error = quad_vec(radial_area, 0.0, self.sector / 2.0, epsabs=epsabs / sectors, epsrel=epsrel)
@@ -105,7 +105,7 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
         xc = x.mean(axis=0)[None, :]
         yc = y.mean(axis=0)[:, None]
         radius = numpy.hypot(xc, yc)
-        bound = polygon * numpy.hypot(half_edge, radius * self.across(numpy.atan2(yc, xc), numpy)) + self.roundness
+        bound = polygon * numpy.hypot(half_edge, radius * self.across(numpy.atan2(yc, xc), ARRAYS)) + self.roundness
         outer_distance = radius - bound
         inner_distance = radius - self.obstruction * bound
         half_diagonal = numpy.hypot(numpy.diff(xedges)[None, :], numpy.diff(yedges)[:, None]) / 2.0
@@ -153,7 +153,7 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
         def area(angle: NDArray[numpy.float64], index: NDArray[numpy.intp]) -> NDArray[numpy.float64]:
             bounds = limits[:, :, index]
             along = numpy.broadcast_to(parallel[:, index], (2, *angle.shape))
-            outer, thickness = self.band(angle, numpy)
+            outer, thickness = self.band(angle, ARRAYS)
             width = thickness / (1.0 - self.obstruction)
             direction = numpy.stack((numpy.cos(angle), numpy.sin(angle)))
             entering, leaving = numpy.divide(numpy.where(direction >= 0.0, bounds, bounds[::-1]), direction, out=numpy.stack((along, -along)), where=direction != 0.0)
@@ -197,7 +197,7 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
     def psf_kernel(self, radius: float, /, *, chromatic_shift: float = 0.0) -> Option[NDArray[numpy.float32]]:
         """Returns an odd-sided RGB point spread kernel with unit channel energy, absent for a closed iris."""
         if self.obstruction < 1.0:
-            radii = tuple(max(0.0, radius * float(factor)) for factor in fringed(numpy.array(chromatic_shift, dtype=numpy.float64), numpy))
+            radii = tuple(max(0.0, radius * float(factor)) for factor in fringed(numpy.array(chromatic_shift, dtype=numpy.float64), ARRAYS))
             half = math.ceil(max(radii))
             planes = {r: numpy.pad(self._plane(r), half - math.ceil(r)) for r in dict.fromkeys(radii)}
             return Some(numpy.stack(tuple(map(planes.__getitem__, radii)), axis=-1, dtype=numpy.float32))

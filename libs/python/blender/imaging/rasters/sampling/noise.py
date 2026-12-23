@@ -138,7 +138,7 @@ def correlated(plane: NDArray[numpy.float32]) -> NDArray[numpy.float64]:
     """Returns per-channel mean products of width, height, diagonal, and antidiagonal neighbor pairs on a wrapped tile, one row per pair."""
     right, down = numpy.roll(plane, -1, axis=1), numpy.roll(plane, -1, axis=0)
     pairs = ((plane, right), (plane, down), (plane, numpy.roll(right, -1, axis=0)), (right, down))
-    return numpy.stack([numpy.einsum("ijc,ijc->c", a, b, dtype=numpy.float64) for a, b in pairs]) / math.prod(plane.shape[:2])
+    return numpy.stack([numpy.einsum("ijc,ijc->c", a, b, dtype=numpy.float64) for a, b in pairs], dtype=numpy.float64) / math.prod(plane.shape[:2])
 
 
 __all__ = ["SEED_BOUND", "Seed", "Specks", "blue_noise_tile", "correlated", "gaussian_tile", "normal_scores", "ranks", "rng", "stream", "uniforms"]

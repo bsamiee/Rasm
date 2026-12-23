@@ -32,7 +32,7 @@ from rasm.nodes.interfaces.records import decoded
 from rasm.rasters.color.colorimetry import ycbcr_weights
 from rasm.rasters.files.buffers import associated, Depth, located, pixels, rescaled, resized, unassociated
 from rasm.rasters.files.formats import generations, Subsampling
-from rasm.rasters.geometry.arithmetic import Elementwise, gaussian, Namespace
+from rasm.rasters.geometry.arithmetic import ARRAYS, Elementwise, gaussian, Namespace
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import accumulated, combined, joined, Outcome
 from rasm.records.fields import Count
@@ -316,7 +316,7 @@ class Emulation(StagedEffect, frozen=True, kw_only=True):
                 numpy.asarray(item, dtype=numpy.float64)
                 for item in ((data.bounds.bottom + pitch / 2 - camera.bounds.bottom) / extent, (data.bounds.top - pitch / 2 - camera.bounds.bottom) / extent, lines, period)
             )
-            _, _, rows, taps = canvases(lower, upper, count, smoothing, numpy)
+            _, _, rows, taps = canvases(lower, upper, count, smoothing, ARRAYS)
             return accumulated(capacity(stage.scene, (1, int(size))) for size in (taps, rows)).map(lambda _: None)
 
         def coded(compression: Compression) -> Outcome[OpenImageIO.ImageBuf]:

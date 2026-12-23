@@ -48,6 +48,7 @@ from rasm.nodes.interfaces.records import item_key
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.geometry.apertures import Aperture
+from rasm.rasters.geometry.arithmetic import ARRAYS
 from rasm.rasters.geometry.frames import Raster, StMap
 from rasm.rasters.geometry.lenses import Radial
 from rasm.records.faults import Fault, joined, Outcome, paired, Reason
@@ -295,11 +296,11 @@ def export_st_map(call: Call[Named]) -> Outcome[Done]:
         aspect = (bounds.right - bounds.left) / (bounds.top - bounds.bottom)
         smaller = min(aspect, 1.0) / max(aspect, 1.0)
         held = numpy.asarray(coefficient)
-        lens = Radial.fitted(held, float(fit), smaller, numpy, aspect=aspect)
+        lens = Radial.fitted(held, float(fit), smaller, ARRAYS, aspect=aspect)
         forward = lens.to_rectilinear if direction is Direction.DISTORT else lens.to_lens
 
         def mapping(points: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
-            return numpy.stack(forward((points[..., 0], points[..., 1], points[..., 2]), numpy), axis=-1)
+            return numpy.stack(forward((points[..., 0], points[..., 1], points[..., 2]), ARRAYS), axis=-1)
 
         plane = StMap.bake(*size, mapping, (border.wrap, border.wrap), source_size=size).plane
         return ImageFile(pixels=plane, colorspace=PyOpenColorIO.ROLE_DATA).written(call.paths[0], Storage(), {}, PyOpenColorIO.GetCurrentConfig()).map(lambda path: Done.wrote((path,)))

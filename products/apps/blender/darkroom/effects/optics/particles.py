@@ -34,6 +34,7 @@ from rasm.nodes.interfaces.records import decoded, item_key
 from rasm.rasters.color.processors import WorkingSpace
 from rasm.rasters.files.buffers import located, pixels
 from rasm.rasters.geometry.apertures import Aperture
+from rasm.rasters.geometry.arithmetic import ARRAYS
 from rasm.rasters.geometry.frames import Region
 from rasm.rasters.geometry.lenses import fringed
 from rasm.rasters.sampling.integration import Estimate, Population, Precision
@@ -257,7 +258,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         extent = aperture * max(1.0, 1.0 / self.squeeze) + scales * (speed * max(abs(opening), abs(closing))) + 2.0**0.5 * (self.turbulence * scales * reach)
         nearer = overlapping_supports(centers, extent)
         squeeze = (self.squeeze, 1.0)
-        channels = numpy.array(fringed(numpy.asarray(self.fringe), numpy))
+        channels = numpy.array(fringed(numpy.asarray(self.fringe), ARRAYS))
         profile_scale = aperture[:, None] * numpy.where(channels > 0.0, channels, 1.0)
         weight = pi * aperture**2 / self.squeeze / (step[0] * step[1])
         covered = gains[:, None] * numpy.pad(coating, ((0, 0), (0, 1)), constant_values=float(self.coverage is not None))
@@ -287,7 +288,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
 
         def profile(indices: NDArray[numpy.int32 | numpy.intp], offsets: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
             x, y = numpy.moveaxis((offsets * squeeze)[:, None, :] / profile_scale[indices, :, None], -1, 0)
-            return numpy.where(channels > 0.0, self.iris.profile(x, y, self.population.softness, numpy), 0.0)
+            return numpy.where(channels > 0.0, self.iris.profile(x, y, self.population.softness, ARRAYS), 0.0)
 
         def modulated(indices: NDArray[numpy.intp], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
             if flicker is None or not len(indices):

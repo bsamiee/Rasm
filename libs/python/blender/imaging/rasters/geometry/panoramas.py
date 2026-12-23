@@ -2,7 +2,7 @@
 
 import math
 import sys
-from typing import Annotated, ClassVar, Self
+from typing import Annotated, ClassVar, Self, override
 
 from expression import NOTHING, Option, Some
 import msgspec
@@ -11,7 +11,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 from scipy.spatial.transform import RigidTransform, Rotation
 
-from rasm.rasters.geometry.arithmetic import Elementwise, Namespace
+from rasm.rasters.geometry.arithmetic import ARRAYS, Elementwise, Namespace
 from rasm.rasters.geometry.frames import Quad
 from rasm.rasters.geometry.units import Bearing, Inclination
 from rasm.records.fields import Case, Finite, NonNegative, Positive, Unit
@@ -79,6 +79,7 @@ class Equirectangular(Panorama, frozen=True, kw_only=True):
     upright = True
 
     @property
+    @override
     def extension(self) -> tuple[OpenImageIO.Wrap, OpenImageIO.Wrap]:
         """Wraps matching longitude edges and clamps at both poles."""
         start, end = self.longitude
@@ -141,6 +142,7 @@ class CentralCylindrical(Panorama, frozen=True, kw_only=True):
     height_max: Finite = 1.0
 
     @property
+    @override
     def extension(self) -> tuple[OpenImageIO.Wrap, OpenImageIO.Wrap]:
         """Wraps horizontal samples around the cylinder."""
         return OpenImageIO.Wrap.Periodic, OpenImageIO.Wrap.Black
@@ -320,7 +322,7 @@ class Camera(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def to_screen(self, points: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Returns s, t, camera-space depth, and coverage, zero coverage at and behind camera."""
         x, y, z = numpy.moveaxis(self.placement.apply(points, inverse=True), -1, 0)
-        s, t, coverage = self.lens.to_image((x, y, z, numpy.ones_like(z)), numpy)
+        s, t, coverage = self.lens.to_image((x, y, z, numpy.ones_like(z)), ARRAYS)
         return numpy.stack((s, t, -z, coverage), axis=-1)
 
     def to_world(self, screen: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
@@ -352,9 +354,9 @@ class PanoramaView(msgspec.Struct, frozen=True, kw_only=True):
     def to_panorama(self, samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Maps view positions to source, keeping coverage."""
         s, t, coverage = numpy.moveaxis(samples[..., :3], -1, 0)
-        x, y, z, coverage = self.view.to_ray((s, t, coverage), numpy)
+        x, y, z, coverage = self.view.to_ray((s, t, coverage), ARRAYS)
         x, y, z = numpy.moveaxis(self.rotation.apply(numpy.stack((x, y, z), axis=-1)), -1, 0)
-        s, t, held = self.source.to_image((x, y, z, coverage), numpy)
+        s, t, held = self.source.to_image((x, y, z, coverage), ARRAYS)
         origin, scale = self.frame
         return numpy.stack((s / scale[0] + origin, t / scale[1] + origin, held), axis=-1)
 
@@ -362,7 +364,7 @@ class PanoramaView(msgspec.Struct, frozen=True, kw_only=True):
         """Maps source positions into view, zero coverage behind view."""
         rays, coverage = self._source_rays(samples)
         x, y, z = numpy.moveaxis(self.rotation.apply(rays, inverse=True), -1, 0)
-        return numpy.stack(self.view.to_image((x, y, z, coverage), numpy), axis=-1)
+        return numpy.stack(self.view.to_image((x, y, z, coverage), ARRAYS), axis=-1)
 
     def framing(self, quad: Quad, share: float) -> Option[Self]:
         """Aims view at quad filling `share` of frame, `NOTHING` for undefined, rearward, or zero-span corner rays."""
@@ -385,7 +387,7 @@ class PanoramaView(msgspec.Struct, frozen=True, kw_only=True):
     def _source_rays(self, samples: NDArray[numpy.float64]) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64]]:
         origin, scale = self.frame
         s, t, coverage = numpy.moveaxis(samples[..., :3], -1, 0)
-        x, y, z, coverage = self.source.to_ray(((s - origin) * scale[0], (t - origin) * scale[1], coverage), numpy)
+        x, y, z, coverage = self.source.to_ray(((s - origin) * scale[0], (t - origin) * scale[1], coverage), ARRAYS)
         return numpy.stack((x, y, z), axis=-1), coverage
 
 

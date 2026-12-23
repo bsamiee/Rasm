@@ -101,7 +101,7 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
             toe = self.toe_y * powered(numpy.minimum(u, self.toe_x) / self.toe_x, log_toe)
             line = self.up * (numpy.minimum(relative, self.across) / self.across)
             shoulder = (1.0 - self.up) * (1.0 - powered(numpy.minimum((1.0 - relative) / (1.0 - self.across), 1.0), log_shoulder))
-            return toe + (1.0 - self.toe_y) * (line + shoulder)
+            return numpy.asarray(toe + (1.0 - self.toe_y) * (line + shoulder), dtype=numpy.float64)
 
         log_backlight = sensitized(numpy.log2(self.backlight))
         white = density(log_backlight - self.negative.density, self.positive)

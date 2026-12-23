@@ -341,7 +341,7 @@ class _PartEdit(msgspec.Struct, frozen=True):
         return bool(self.names or "dataWindow" in self.windows or (self.compression is not None and self.compression != part.compression()))
 
     def header(self, part: OpenEXR.Part) -> dict[str, object]:
-        header: dict[str, object] = part.header | self.windows | {"compression": self.compression if self.compression is not None else _lossless_compression(part)}
+        header: dict[str, object] = {**part.header, **self.windows, "compression": self.compression if self.compression is not None else _lossless_compression(part)}
         if self.names and (manifest := part.header.get("idManifest")) is not None:
             for index in range(manifest.size()):
                 group = manifest[index]

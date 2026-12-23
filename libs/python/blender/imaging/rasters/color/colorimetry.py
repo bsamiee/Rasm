@@ -34,13 +34,13 @@ D50_ILLUMINANT_XY: Final = (float(_D50[0]), float(_D50[1]))
 
 # --- [TABLES] ---------------------------------------------------------------------------
 
-M_BFD: Final[NDArray[numpy.float64]] = CAT_BRADFORD.copy()
+M_BFD: Final[NDArray[numpy.float64]] = numpy.array(CAT_BRADFORD, dtype=numpy.float64)
 M_BFD.setflags(write=False)
 
-BT709_RGB_TO_XYZ: Final[NDArray[numpy.float64]] = RGB_COLOURSPACE_BT709.matrix_RGB_to_XYZ.copy()
+BT709_RGB_TO_XYZ: Final[NDArray[numpy.float64]] = numpy.array(RGB_COLOURSPACE_BT709.matrix_RGB_to_XYZ, dtype=numpy.float64)
 BT709_RGB_TO_XYZ.setflags(write=False)
 
-BT709_XYZ_TO_RGB: Final[NDArray[numpy.float64]] = RGB_COLOURSPACE_BT709.matrix_XYZ_to_RGB.copy()
+BT709_XYZ_TO_RGB: Final[NDArray[numpy.float64]] = numpy.array(RGB_COLOURSPACE_BT709.matrix_XYZ_to_RGB, dtype=numpy.float64)
 BT709_XYZ_TO_RGB.setflags(write=False)
 
 
@@ -251,7 +251,7 @@ def bradford_matrix(source: NDArray[numpy.float64], target: NDArray[numpy.float6
 def xyz_to_oklab(tristimulus: NDArray[numpy.float32 | numpy.float64]) -> NDArray[numpy.float64]:
     """Converts CIE D65 XYZ tristimulus to Björn Ottosson Oklab `(L, a, b)`."""
     lms = numpy.asarray(tristimulus, dtype=numpy.float64) @ MATRIX_1_XYZ_TO_LMS.T
-    return numpy.cbrt(lms) @ MATRIX_2_LMS_TO_LAB.T
+    return numpy.asarray(numpy.cbrt(lms) @ MATRIX_2_LMS_TO_LAB.T, dtype=numpy.float64)
 
 
 def oklab_to_xyz(lab: NDArray[numpy.float32 | numpy.float64]) -> NDArray[numpy.float64]:

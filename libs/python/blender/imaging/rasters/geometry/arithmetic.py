@@ -1,9 +1,10 @@
 """Elementwise protocols under Array API names, numpy serving as a namespace, and periodic, normal, and Hermite maps over them."""
 
 import math
-from typing import Literal, Protocol
+from typing import Final, Literal, Protocol
 
 import numpy
+from numpy.typing import NDArray
 from optype import CanAddSame, CanModSame, CanMulSame, CanRAddSelf, CanRMulSelf, CanRSubSelf, CanRTruedivSelf, CanSubSame, CanTruedivSame
 
 type WaveProfile = Literal["SIN", "SAW", "TRI"]
@@ -81,6 +82,10 @@ class Namespace[V: Elementwise, B](Protocol):
         """`x1` where `condition` holds, else `x2`."""
 
 
+ARRAYS: Final[Namespace[NDArray[numpy.float64], NDArray[numpy.bool]]] = numpy
+"""numpy over float64 arrays."""
+
+
 def periodic[V: Elementwise, B](profile: WaveProfile, cycles: V, ns: Namespace[V, B]) -> V:
     """Returns the Wave Texture profile in [0, 1] at a cycle coordinate, one period per unit, its identifiers those of `ShaderNodeTexWave.wave_profile`."""
     match profile:
@@ -114,4 +119,4 @@ def smoothstep[V: Elementwise](values: V) -> V:
     return values * values * (3.0 - values * 2.0)
 
 
-__all__ = ["Arithmetic", "Elementwise", "Namespace", "WaveProfile", "gaussian", "periodic", "smoothstep"]
+__all__ = ["ARRAYS", "Arithmetic", "Elementwise", "Namespace", "WaveProfile", "gaussian", "periodic", "smoothstep"]
