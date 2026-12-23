@@ -191,7 +191,7 @@ const plugin = Plugin({
                                 const compile = (hashed: NonNullable<TargetConfiguration['inputs']>, command: (mode: (typeof node)['evaluated']) => object): TargetConfiguration => ({
                                     executor: context.executor('build'),
                                     weight: buildWeight,
-                                    ...configure((mode) => ({ project: node.file, artifacts: node.artifacts, buildProjectReferences: false, ...command(mode) })),
+                                    ...configure((mode) => ({ project: node.file, buildProjectReferences: false, ...command(mode) })),
                                     cache: true,
                                     inputs: hashed,
                                 });

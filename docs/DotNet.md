@@ -59,7 +59,7 @@ Placement rules:
 - Settings of one project go in its project file, and package versions go in `Directory.Packages.props` alone
 - Severities of every C# file go in `.globalconfig`, severities of one path in an `.editorconfig` section naming that path
 - Root targets import Rhino and Grasshopper files for `RhinoHost`, Metal targets for `EmbedMetalLibrary`, and ClangSharp and SQLite targets always
-- `MacOSDeploymentTarget` reads `.config/xcode/xcode.xcconfig` in Rhino, Metal and `NeedsMacOSDeploymentTarget` projects
+- `MacOSDeploymentTarget` reads `.config/xcode/xcode.xcconfig` in projects with `NeedsMacOSDeploymentTarget`, which Rhino and Metal projects set
 - Metal compiles read `.config/metal.cfg`
 - `ArtifactsPath` sends outputs to `.artifacts/dotnet/` (`bin`, `obj`, `publish`, `package`, `test`, `bench`, crash dumps)
 - NuGet uses its per-user package folder. `FetchedResource` stores downloads under `dotnet/fetched/<sha256>` in local application data
@@ -107,8 +107,8 @@ Nix and NuGet ownership:
 - Install `wasm-tools-net11` from Microsoft's daily feed for the .NET 12 preview SDK's `Microsoft.NET.Runtime.MonoTargets.Sdk.net11` import on macOS
 - Metal apps run on CoreCLR
 - Forge's ClangSharp patches bind `flag_enum` as `[Flags]` and escape keyword enum members
-- Each binding set writes `<Set>.inputs`, and a change to it regenerates the set
-- `.inputs` holds tool versions, arguments, interface headers, digest entry and library metadata
+- Each binding set writes `<Set>.inputs` from the resolved path of each tool, its arguments, interface headers and digest entry
+- Generators read `<Set>.inputs`, and a change to it regenerates the set
 
 ## [03]-[MANIFESTS]
 
