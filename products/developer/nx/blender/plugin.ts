@@ -1,8 +1,9 @@
 import { posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
+import { UvWorkspace } from '@rasm/nx-python/workspace';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Option, Order, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Option, Order, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 import { Manifest } from '#/manifest';
 import { Pyproject } from '#/pyproject';
@@ -84,6 +85,7 @@ const plugin = Plugin({
             const projectName = nameOf(root) ?? declared.id;
             const owner = ownerOf(root);
             const ownerRef = NxWorkspace.projectAt(root);
+            const closure = yield* UndefinedOr.match(owner, { onUndefined: () => Effect.succeed([]), onDefined: (at) => Effect.map(UvWorkspace.read(context, at), (workspace) => workspace.localDependencies(root)) });
             const supported = declared.locked(owner === undefined ? undefined : locks.get(owner)?.lock);
             const platforms = Manifest.hosts(supported ?? []);
             const source = input(root);
@@ -120,10 +122,9 @@ const plugin = Plugin({
                                 release: !isProbe,
                                 target: {
                                     executor: executor('pack'),
-                                    ...(owner !== undefined && { weight: context.cores }),
-                                    cache: false,
-                                    ...(nameOf(root) !== undefined && { dependsOn: [`^${targetName('build')}`] }),
-                                    inputs: [{ dependentTasksOutputFiles: '**/*.whl', transitive: true }, source, `^${source}`, ...Array.fromNullishOr(owner).flatMap(locked), { runtime: 'uv --color never --project . self version --short' }, NxWorkspace.fileset('LICENSE'), { env: 'MACOSX_DEPLOYMENT_TARGET' }],
+                                    cache: true,
+                                    ...(closure.length > 0 && { dependsOn: [{ projects: closure.map(NxWorkspace.projectAt), target: targetName('build') }] }),
+                                    inputs: [{ dependentTasksOutputFiles: '**/*.whl' }, '{projectRoot}/**/*', ...Array.fromNullishOr(owner).flatMap(locked), { runtime: 'uv --color never --project . self version --short' }, NxWorkspace.fileset('LICENSE')],
                                     outputs: [NxWorkspace.fileset(outputPath, '{options.platform ?? .}', '*.zip')],
                                     options: { outputPath, wheelStore, ...(owner !== undefined && { workspace: owner }), ...(builderIdentity !== undefined && { builderIdentity }) },
                                     metadata: { description: `Packs ${file} archives through blender_ext.py build`, help: Plugin.help('blender_ext.py build --help') },
