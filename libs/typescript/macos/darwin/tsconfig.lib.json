@@ -1,6 +1,6 @@
 {
     "extends": "../../../../tsconfig.base.json",
     "compilerOptions": { "types": ["node"] },
-    "exclude": ["dist", "codegen.ts"],
+    "exclude": ["dist", "codegen.ts", "sdk.node.ts"],
     "references": [{ "path": "../../graphics/vector" }, { "path": "../../system/process" }, { "path": "../../data/format" }, { "path": "../../observability/telemetry/tsconfig.lib.json" }, { "path": "../../documents/pdf/tsconfig.lib.json" }, { "path": "../../observability/metrics/tsconfig.lib.json" }]
 }

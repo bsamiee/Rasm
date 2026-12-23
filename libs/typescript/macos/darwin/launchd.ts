@@ -7,7 +7,7 @@ import { Array, ConfigProvider, Context, Duration, Effect, Exit, FileSystem, flo
 import { Host } from 'effect/net';
 import { Ffi } from '#/ffi';
 import { CoreFoundation } from '#/frameworks/core-foundation';
-import { sdk } from '#/sdk/bindings';
+import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

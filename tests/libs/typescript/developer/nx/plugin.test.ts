@@ -516,10 +516,13 @@ describe('codegen target', () => {
         expect(Workspace.outputs({ graph, project: 'lib', target: 'codegen' })).toStrictEqual(['out/lib/a.txt']);
     });
 
-    it('refuses the graph where an output is a glob, naming it', async ({ workspace }) => {
-        workspace.install(import.meta.resolve('effect/package.json')).write(writing('logs/*.log'));
+    it.for([
+        { stated: 'an output that is a glob', module: writing('logs/*.log'), message: 'in place of logs/*.log' },
+        { stated: 'no output', module: { ...flake, 'libs/lib/codegen.ts': 'export default {};\n' }, message: 'at least one output' },
+    ])('refuses the graph where a generator names $stated', async ({ module, message }, { workspace }) => {
+        workspace.install(import.meta.resolve('effect/package.json')).write(module);
 
-        await expect(workspace.graph(generating)).rejects.toThrow('in place of logs/*.log');
+        await expect(workspace.graph(generating)).rejects.toThrow(message);
     });
 
     it.for([

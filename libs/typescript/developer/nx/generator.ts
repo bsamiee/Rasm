@@ -34,7 +34,12 @@ const isPath = (output: string) => {
     const path = output.replaceAll(/\{(?:projectName|projectRoot|workspaceRoot)\}/gv, '');
     return path.length > 0 && escapeGlob(path) === path;
 };
-const decodeOutputs = Schema.decodeUnknownSync(Schema.Record(Schema.String, Producer).check(Schema.makeFilter((outputs) => Record.keys(outputs).every(isPath) || `outputs that name one path each, in place of ${Record.keys(outputs).filter(Predicate.not(isPath)).join(', ')}`)));
+const decodeOutputs = Schema.decodeUnknownSync(
+    Schema.Record(Schema.String, Producer).check(
+        Schema.makeFilter((outputs) => !Record.isEmptyRecord(outputs) || 'at least one output, as a generator of none would succeed at nothing'),
+        Schema.makeFilter((outputs) => Record.keys(outputs).every(isPath) || `outputs that name one path each, in place of ${Record.keys(outputs).filter(Predicate.not(isPath)).join(', ')}`),
+    ),
+);
 
 const Generator = {
     file: 'codegen.ts',

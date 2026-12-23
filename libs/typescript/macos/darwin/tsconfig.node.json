@@ -1,6 +1,6 @@
 {
     "extends": "../../../../tsconfig.base.json",
     "compilerOptions": { "composite": false, "noEmit": true, "types": ["node"] },
-    "include": ["codegen.ts"],
+    "include": ["codegen.ts", "sdk.node.ts"],
     "references": [{ "path": "../../graphics/vector" }, { "path": "../../system/process" }, { "path": "../../data/format" }, { "path": "../../observability/telemetry/tsconfig.node.json" }, { "path": "../../documents/pdf/tsconfig.node.json" }, { "path": "../../observability/metrics/tsconfig.node.json" }]
 }

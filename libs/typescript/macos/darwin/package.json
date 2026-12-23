@@ -5,8 +5,7 @@
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
-        "sdk/*.dylib",
-        "sdk/include"
+        "sdk/*.dylib"
     ],
     "os": [
         "darwin"
@@ -26,7 +25,7 @@
         "./launchd": "./launchd.ts",
         "./notifications": "./notifications.ts",
         "./processes": "./processes.ts",
-        "./sdk": "./sdk/bindings.ts",
+        "./sdk": "./sdk.ts",
         "./telemetry/kernel-statistics": "./telemetry/kernel-statistics.ts",
         "./telemetry/unified-log": "./telemetry/unified-log.ts",
         "./package.json": "./package.json"
@@ -38,6 +37,7 @@
         "@rasm/vector": "workspace:*"
     },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
         "@rasm/metrics": "workspace:*",
         "@rasm/pdf": "workspace:*",
         "@rasm/telemetry": "workspace:*",
@@ -66,51 +66,35 @@
         }
     },
     "nx": {
-        "namedInputs": {
-            "probe": [
-                "{projectRoot}/sdk.cpp",
-                "{projectRoot}/compile_flags.txt",
-                "{workspaceRoot}/.clang-tidy"
-            ]
-        },
         "targets": {
-            "check": {
-                "inputs": [
-                    "...",
-                    "probe",
-                    {
-                        "input": "default",
-                        "projects": [
-                            "DarwinExportsABI"
-                        ]
-                    }
-                ]
-            },
-            "check--clang-tidy": {
-                "command": "clang-tidy --experimental-custom-checks --allow-enabling-analyzer-alpha-checkers '--checks=custom-*' --quiet {projectRoot}/sdk.cpp",
-                "cache": true,
-                "inputs": [
-                    "probe",
-                    {
-                        "input": "default",
-                        "projects": [
-                            "DarwinExportsABI"
-                        ]
-                    },
-                    {
-                        "runtime": "clang-tidy --version"
-                    },
-                    "xcode",
-                    "platform",
-                    {
-                        "externalDependencies": []
-                    }
-                ],
+            "upgrade": {
+                "executor": "@rasm/nx:upgrade",
+                "options": {
+                    "commands": [
+                        {
+                            "executor": "@rasm/nx:run",
+                            "options": {
+                                "commands": [
+                                    {
+                                        "command": [
+                                            "node",
+                                            "sdk.node.ts"
+                                        ],
+                                        "when": [
+                                            "test",
+                                            "-x",
+                                            "/usr/bin/xcrun"
+                                        ]
+                                    }
+                                ],
+                                "cwd": "{projectRoot}"
+                            }
+                        }
+                    ]
+                },
+                "inputs": [],
                 "metadata": {
-                    "technologies": [
-                        "clang-tidy"
-                    ],
-                    "description": "Checks sdk.cpp with clang-tidy under the arguments of compile_flags.txt"
+                    "description": "Writes sdk.ts, the layouts, constants, names, node:ffi signatures, and image install names sdk.cpp prints against the macOS SDK and the headers of DarwinExports"
                 }
             }
         }

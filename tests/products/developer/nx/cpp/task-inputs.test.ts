@@ -2,7 +2,7 @@ import { arch } from 'node:os';
 import cpp from '@rasm/nx-cpp';
 import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '#/configured-tree';
+import { test } from '#/tree';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -48,23 +48,9 @@ describe('build', () => {
             read: { 'headers/one.hpp': 'int one() noexcept;\n' },
             unread: { 'headers/README.md': '# headers\n' },
         },
-        {
-            case: 'the module of the one preset that gives it something to build',
-            folder: '.',
-            presets: { headers: {}, sources: { SOURCES: true } },
-            files: {
-                ...CORE,
-                'CMakeLists.txt': `${ROOT}if(SOURCES)\n    include(cmake/sources.cmake)\nelse()\n    include(cmake/headers.cmake)\nendif()\nadd_subdirectory(libs/core)\n`,
-                'cmake/sources.cmake': 'set(KIND sources)\n',
-                'cmake/headers.cmake': 'set(KIND headers)\n',
-                'libs/core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(headers INTERFACE)\nif(SOURCES)\n    add_library(core STATIC core.cpp)\nendif()\n',
-            },
-            read: { 'cmake/sources.cmake': 'set(KIND compiled)\n' },
-            unread: { 'cmake/headers.cmake': 'set(KIND interface)\n' },
-        },
-    ])('hashes $case', async ({ folder, presets, files, read, unread }, { configured, hashed, workspace }) => {
+    ])('hashes $case', async ({ folder, presets, files, read, unread }, { graphed, hashed, workspace }) => {
         workspace.write({ '.gitignore': '.cache/\nbuild/\n', 'nx.json': Formatter.formatJson({ namedInputs: { default: ['{projectRoot}/**/*', '!{projectRoot}/**/*.md'] } }) });
-        await configured(files, { folder, presets });
+        await graphed(files, { folder, presets });
         const before = await hashed('core', 'build', {});
         const graph = await workspace.write(unread).graph(cpp);
         const ignored = await workspace.hashed({ graph, project: 'core', target: 'build' });
@@ -75,12 +61,12 @@ describe('build', () => {
         expect(new Set([before, ...edited]).size).toBe(edited.length + 1);
     });
 
-    it('hashes the overlay triplet a vcpkg port installs under, and no triplet beside it', async ({ configured, hashed }) => {
+    it('hashes the overlay triplet a vcpkg port installs under, and no triplet beside it', async ({ graphed, hashed }) => {
         vi.stubEnv('VCPKG_BINARY_SOURCES', 'clear');
         vi.stubEnv('VCPKG_DISABLE_METRICS', '1');
         vi.stubEnv('VCPKG_OVERLAY_PORTS', undefined);
         const triplet = (linkage: string) => `set(VCPKG_TARGET_ARCHITECTURE ${arch()})\nset(VCPKG_CRT_LINKAGE dynamic)\nset(VCPKG_LIBRARY_LINKAGE ${linkage})\nif(NOT CMAKE_HOST_WIN32)\n    set(VCPKG_CMAKE_SYSTEM_NAME "\${CMAKE_HOST_SYSTEM_NAME}")\nendif()\n`;
-        await configured(
+        await graphed(
             {
                 'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES NONE)\n',
                 'vcpkg.json': Formatter.formatJson({ name: 'kit', dependencies: ['one-port'], configuration: { 'overlay-ports': ['ports'], 'overlay-triplets': ['triplets'] } }),
@@ -117,8 +103,8 @@ describe('check', () => {
         { case: 'the file --config-file names through ${sourceDir}', launcher: 'clang-tidy;--config-file=${sourceDir}/tools/tidy.yaml', read: ['tools/tidy.yaml'], unread: ['.clang-tidy', 'libs/core/.clang-tidy'] },
         { case: 'the file a relative --config-file names from the build folder', launcher: 'clang-tidy;--config-file=../../tools/tidy.yaml', read: ['tools/tidy.yaml'], unread: ['.clang-tidy', 'libs/core/.clang-tidy'] },
         { case: 'each .clang-tidy above and inside its folder', launcher: 'clang-tidy', read: ['.clang-tidy', 'libs/.clang-tidy', 'libs/core/.clang-tidy', 'libs/core/detail/.clang-tidy'], unread: ['libs/other/.clang-tidy', 'tools/tidy.yaml'] },
-    ])('hashes $case', async ({ launcher, read, unread }, { configured, hashed, workspace }) => {
-        await configured(CORE, { presets: { default: { CMAKE_CXX_CLANG_TIDY: launcher } } });
+    ])('hashes $case', async ({ launcher, read, unread }, { graphed, hashed, workspace }) => {
+        await graphed(CORE, { presets: { default: { CMAKE_CXX_CLANG_TIDY: launcher } } });
         const before = await hashed('core', 'check', {});
         const graph = await workspace.write(Record.fromIterableWith(unread, (file) => [file, CHECKS])).graph(cpp);
         const ignored = await workspace.hashed({ graph, project: 'core', target: 'check' });

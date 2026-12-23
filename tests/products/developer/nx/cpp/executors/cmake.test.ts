@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
 import { describe, expect } from 'vitest';
-import { test } from '#/configured-tree';
+import { test } from '#/tree';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -15,22 +15,24 @@ describe('cmake executor', () => {
     test.for([
         { case: 'a list file dropped a target since', extra: false, files: { 'core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\n' } },
         { case: 'the build folder is gone, as a restored graph leaves it', extra: true, change: (root: string) => rmSync(join(root, 'build'), { recursive: true }), files: {} },
-    ])('builds from the graph an earlier configure gave where $case', async ({ change, files, extra }, { workspace, configured }) => {
-        const graph = await configured(TREE);
+    ])('builds again from one graph where $case', async ({ change, files, extra }, { workspace, graphed }) => {
+        const graph = await graphed(TREE);
+        const task = { graph, project: 'core', target: 'build' };
+        await workspace.execute(runCmake, task);
         workspace.write(files);
         change?.(workspace.root);
 
-        const { success } = await workspace.execute(runCmake, { graph, project: 'core', target: 'build' });
+        const { success } = await workspace.execute(runCmake, task);
 
         expect([success, existsSync(join(workspace.root, 'build/default/core/libcore.a'))]).toStrictEqual([true, true]);
         expect(existsSync(join(workspace.root, 'build/default/core/libextra.a'))).toBe(extra);
     });
 
-    test('applies the fixes the fix preset exports to the sources, for a language it learned to check since the graph', async ({ workspace, configured }) => {
+    test('applies the fixes the fix preset exports to the sources, for a language it learned to check since the graph', async ({ workspace, graphed }) => {
         const fixing = { CMAKE_CXX_CLANG_TIDY: LAUNCHER, CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes' };
         const files = { ...TREE, 'core/CMakeLists.txt': 'project(core LANGUAGES C CXX)\nadd_library(core STATIC core.cpp none.c)\n', 'core/none.c': 'int *none_of_c(void) { return 0; }\n' };
-        const graph = await configured(files, { presets: { fix: fixing } });
-        await configured({}, { presets: { fix: { ...fixing, CMAKE_C_CLANG_TIDY: `${LAUNCHER};--extra-arg=-std=c2y`, CMAKE_C_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes-c' } } });
+        const graph = await graphed(files, { presets: { fix: fixing } });
+        await graphed({}, { presets: { fix: { ...fixing, CMAKE_C_CLANG_TIDY: `${LAUNCHER};--extra-arg=-std=c2y`, CMAKE_C_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes-c' } } });
 
         const { success } = await workspace.execute(runCmake, { graph, project: 'core', target: 'fix' });
 

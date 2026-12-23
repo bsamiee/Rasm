@@ -415,13 +415,14 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
     const platformInput = 'platform' in (context.nxJsonConfiguration.namedInputs ?? {}) ? ('platform' as const) : PLATFORM_INPUT;
     const outputs = new Map<string, Option.Option<readonly string[]>>();
     const limitsOf = (root: string) => Option.match(readJson(posix.join(NxWorkspace.normalizeRoot(root), 'package.json'), Limits), { onNone: () => ({ os: Array.empty<string>(), declared: Array.empty<string>() }), onSome: ({ os, ...held }) => ({ os, declared: WorkspaceDependencies.names(held) }) });
-    const generatorAt = (root: string) => Option.liftPredicate(`./${posix.join(root, Generator.file)}`, (at) => existsSync(join(workspaceRoot, at)) && NxWorkspace.platforms(limitsOf(root).os).some((system) => system === process.platform)).pipe(Option.map((module) => ({ module })));
+    const runsHere = (root: string) => NxWorkspace.platforms(limitsOf(root).os).some((system) => system === process.platform);
+    const generatorAt = (root: string) => Option.liftPredicate(`./${posix.join(root, Generator.file)}`, (at) => existsSync(join(workspaceRoot, at)) && runsHere(root)).pipe(Option.map((module) => ({ module })));
     const generatedBy = (manifest: string) =>
         outputs.getOrInsertComputed(manifest, () => {
             const root = rootOf(manifest);
             const made = Option.map(generatorAt(root), (generator) => Record.keys(Generator.load(workspaceRoot, [generator])).map((output) => resolveOutput(Generator.template(output), root)));
             const stated = Option.map(Record.get(readDeclaredTargets(root), codegen), (target) => Option.match(decodeStatedOutputs(target), { onNone: Array.empty<string>, onSome: ({ outputs: written }) => written.filter(Predicate.isString).map((template) => resolveOutput(template, root)) }));
-            return Option.makeReducer(Array.getReadonlyReducerConcat<string>()).combine(made, stated);
+            return runsHere(root) ? Option.makeReducer(Array.getReadonlyReducerConcat<string>()).combine(made, stated) : Option.none();
         });
     const leading = new Map<string, boolean>();
     const leads = (at: string) => leading.getOrInsertComputed(ownerOf(at), (manifest) => Reach.from([manifest], linked).some((held) => Option.isSome(generatedBy(held))));
@@ -482,7 +483,6 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
             const read = imports({ workspaceRoot, files: modules, follow: true });
             const installed = Record.values(made).some((output) => output._tag === 'Tree' && output.tools.length > 0) ? imports({ workspaceRoot, file: manifest, specifiers: declared }).packages : [];
             const tracked = [...flake, ...folders.map(glob), ...links, ...read.files.map((at) => NxWorkspace.relativize(workspaceRoot, at))];
-            const named = context.nxJsonConfiguration.namedInputs ?? {};
             return {
                 row: {
                     name: codegen,
@@ -497,7 +497,6 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
                             ...inputs,
                             ...tracked.map((at) => posix.join('{workspaceRoot}', at)),
                             ...(os.length > 0 || packages.some(({ system }) => system === undefined) ? [platformInput] : []),
-                            ...os.filter((name) => name in named),
                             ...sources.filter(guards.Project).map(({ name }) => ({ input: 'default', projects: [name] })),
                             ...tasks.map(({ output = '*' }) => ({ dependentTasksOutputFiles: `**/${output}` })),
                             { externalDependencies: [...read.packages, ...installed] },

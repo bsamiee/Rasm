@@ -1,4 +1,3 @@
-import { platform } from 'node:process';
 import { createConformanceRule } from '@nx/conformance';
 import { getOutputsForTargetAndConfiguration, joinPathFragments, parseJson } from '@nx/devkit';
 import { Array, Match, Option, Predicate, Record, Result } from 'effect';
@@ -26,7 +25,7 @@ const rule = createConformanceRule({
                 violations: Record.values(projectGraph.nodes).flatMap((node) => {
                     const {
                         name,
-                        data: { root, metadata, targets = {} },
+                        data: { root, targets = {} },
                     } = node;
                     const file = joinPathFragments(root, 'package.json');
                     const exports = Option.fromNullishOr(tree.isFile(file) ? tree.read(file, 'utf-8') : null).pipe(
@@ -35,8 +34,7 @@ const rule = createConformanceRule({
                         Option.map((manifest) => exportTargets(manifest.exports)),
                         Option.getOrElse(Array.empty<string>),
                     );
-                    const platforms: unknown = metadata?.['platforms'];
-                    const missing = Array.dedupe((Array.isArray(platforms) && !platforms.includes(platform) ? [] : exports).map((target) => joinPathFragments(root, target))).filter((target) => {
+                    const missing = Array.dedupe(exports.map((target) => joinPathFragments(root, target))).filter((target) => {
                         const [prefix = '', suffix] = target.split('*');
                         const holds = (at: string): boolean => (tree.isFile(at) ? at.startsWith(prefix) && at.endsWith(suffix ?? '') : tree.children(at).some((child) => child !== 'node_modules' && holds(joinPathFragments(at, child))));
                         return suffix === undefined ? !tree.isFile(target) : !holds(prefix.slice(0, prefix.lastIndexOf('/')));

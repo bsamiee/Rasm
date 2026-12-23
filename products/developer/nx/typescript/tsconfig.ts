@@ -165,14 +165,12 @@ const Tsconfig = {
                                 holding.flatMap((cfg) => cfg.references.flatMap((ref) => Array.fromNullishOr(byPath.get(ref)).map((upstream) => [upstream, cfg] as const))),
                             ).topo();
                             const isServiced = !entries.every(({ options }) => isQuiet(options['plugins']));
-                            const rootsOf = (files: readonly string[]) => Array.dedupe(files.flatMap((at) => Array.fromNullishOr(findProjectForPath(at, owners))));
                             return {
-                                reached: rootsOf([...externalPaths.map(relativize), ...trackedFiles.flatMap(Struct.get('tracedSources'))]),
                                 sources: Array.dedupe([...workspaceConfigs, ...missing.values().map(relativize).filter(NxWorkspace.isWorkspacePath), ...trackedFiles.flatMap(Struct.get('tracedSources')), posix.join(owner, NxWorkspace.MANIFESTS[0])]).map(escapeGlob),
                                 programs: (checked.length > 0 ? checked : ordered).map(({ file, state }) => ({ config: normalizePath(relative(home, file)), state })),
                                 outputs: Array.dedupe(placed.flatMap(Struct.get('emitted'))).filter((at, _, all) => !all.some((other) => other !== at && NxWorkspace.isContained(posix.relative(other, at)))),
                                 configs: workspaceConfigs.map((at) => NxWorkspace.fileset(at)),
-                                upstream: rootsOf(referenced.map(relativize)),
+                                upstream: Array.dedupe(referenced.flatMap((at) => Array.fromNullishOr(findProjectForPath(relativize(at), owners)))),
                                 inputs: Plugin.joinInputs([
                                     'manifest' in namedInputs ? manifestInput : NxWorkspace.fileset(posix.join(owner, NxWorkspace.MANIFESTS[0])),
                                     ...workspaceConfigs.map((at) => (isServiced ? NxWorkspace.fileset(at) : { json: NxWorkspace.fileset(at), excludeFields: ['compilerOptions.plugins'] })),
