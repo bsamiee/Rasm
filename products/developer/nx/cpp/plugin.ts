@@ -127,7 +127,7 @@ const readPreset = Effect.fnUntraced(function* (preset: string, binaryDir: strin
                 hasAbstractTargets: own.length > buildable.length,
                 artifacts: Array.dedupe([
                     ...member.artifacts,
-                    ...buildable.flatMap(({ artifacts = [], generatedArtifacts }) => [...artifacts.map(({ path }) => reply.built(path)).flatMap((file) => [file, ...(context.options.artifactSuffixes?.[posix.extname(file)] ?? []).map((suffix) => file + suffix)]), ...generatedArtifacts]),
+                    ...buildable.flatMap(({ type, artifacts = [], generatedArtifacts }) => [...(type === 'OBJECT_LIBRARY' ? [] : artifacts).map(({ path }) => reply.built(path)).flatMap((file) => [file, ...(context.options.artifactSuffixes?.[posix.extname(file)] ?? []).map((suffix) => file + suffix)]), ...generatedArtifacts]),
                 ]),
                 inputs: Array.dedupe([...own.flatMap(({ files, linkFiles, backtraceGraph }) => [...files, ...linkFiles, ...backtraceGraph.files.map(reply.source)]), ...usage.flatMap(Struct.get('interfaceFiles'))]).filter((at) => held.has(at)),
                 includeInputs,
