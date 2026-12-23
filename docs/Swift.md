@@ -224,7 +224,7 @@ Inference rules:
 - Manifest executable products get `install` into `~/.local/bin` and `pack` when they have an `Info.plist`
 - Suites and benchmarks depending on a target holding `.metal` sources, and benchmarks linking `Metal` or `MetalFX`, take `metadata.host` `metal`
 - `project.pbxproj` without a `project.xcproj` beside it fails the graph
-- `NX_SWIFT_REQUIRE_PROJECT_GRAPH=true` turns a missing toolchain or `xcodebuild` into a graph error in place of a warning
+- `NX_SWIFT_REQUIRE_PROJECT_GRAPH=true` turns a missing toolchain, one older than SwiftPM build caching (6.5), or a missing `xcodebuild` into a graph error in place of a warning
 
 Commands:
 - `hk check --all --step swiftlint --step swift-format` -> lints and checks formatting across Swift sources, including tests and manifests

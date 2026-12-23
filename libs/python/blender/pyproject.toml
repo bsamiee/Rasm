@@ -36,7 +36,7 @@ bench = [{ include-group = "test" }, "rasm-testing[bench]"]
 # --- [BEHAVIOR]
 
 default-groups   = ["dev", "test"]
-preview-features = ["content-addressed-cache", "detect-module-conflicts", "lock-without-metadata", "lockfile-format-check", "lockfile-normalization", "minimum-libc-version", "pylock", "venv-safe-clear", "workspace-list", "workspace-metadata"]
+preview-features = ["detect-module-conflicts", "lock-without-metadata", "lockfile-format-check", "lockfile-normalization", "minimum-libc-version", "pylock", "venv-safe-clear", "workspace-list", "workspace-metadata"]
 
 # --- [RESOLUTION]
 
@@ -94,6 +94,7 @@ members = [
     "../../../tests/products/apps/blender/*",
     "../../../tests/support/python/blender_host",
 ]
+exclude = ["**/__pycache__"]
 
 [tool.uv.sources]
 imaging-stubs        = { path = "../stubs/imaging-stubs", editable = false }

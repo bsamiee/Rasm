@@ -188,10 +188,7 @@ internal sealed class PaneChanges {
                 .Iter(input => ignore(send(new HostSignal.Received(ticket.Pane, input))))
             : unit;
 
-    internal static IO<Unit> Releasing(Seq<IO<Unit>> steps)
-        => steps.FoldM(Option<Error>.None, static (prior, step) => step.Map(_ => prior)
-            .Catch(error => IO.pure(Some(prior.Fold(error, static (next, earlier) => earlier + next)))))
-            .Bind(static errors => errors.Match(Some: IO.fail<Unit>, None: static () => unitIO)).Uninterrupted;
+    internal static IO<Unit> Releasing(Seq<IO<Unit>> steps) => steps.RunEvery().Uninterrupted;
 
     internal void Clear() {
         _closed = true;

@@ -530,10 +530,9 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         Held prior, Held failed, Dispatch dispatch, LivePictures.Plan picturePlan, bool restorePrior, bool hostRestored, EnvIO env) {
         Seq<PaneChange> recovery = hostRestored && restorePrior ? [] : Recovery();
         using EnvIO cleanup = EnvIO.New(env.Resources, CancellationToken.None, env.Source, env.SyncContext);
-        return await recovery.FoldM(Option<Error>.None, (errors, change) =>
-                OnHost(IO.lift(() => _host.Apply([change])).Flatten()).Map(_ => errors)
-                    .Catch(error => IO.pure(Redundant(change, error) ? errors : Some(errors.Fold(error, static (next, earlier) => earlier + next)))))
-            .Bind(static errors => errors.Match(Some: IO.fail<Unit>, None: static () => unitIO))
+        return await recovery.Map(change => OnHost(IO.lift(() => _host.Apply([change])).Flatten()).Map(static _ => unit)
+                .Catch(error => Redundant(change, error) ? unitIO : IO.fail<Unit>(error)).As())
+            .RunEvery()
             .Ensuring(IO.lift(() => picturePlan.Abandon(prior.Pictures)))
             .Ensuring(IO.lift(() => DisposeUnsharedOutlines(failed.Mount.Laid.Trees, prior.Mount.Laid.Trees)))
             .RunSafeAsync(cleanup).ConfigureAwait(false);

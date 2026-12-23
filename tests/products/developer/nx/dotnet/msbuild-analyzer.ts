@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os';
 import { join, parse, posix } from 'node:path';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record, Struct } from 'effect';
@@ -8,6 +9,7 @@ import { vi } from 'vitest';
 const test = Workspace.it
     .extend('serverless', { auto: true }, ({}) => {
         vi.stubEnv('UseSharedCompilation', 'false');
+        vi.stubEnv('TESTINGPLATFORM_PIPE_DIRECTORY', tmpdir());
     })
     .extend(
         'projectFile',
@@ -52,7 +54,7 @@ ${body}`,
                 ...Struct.Record(['test', 'packable', 'publishable'], false),
                 ...Struct.Record(['testHost', 'benchHost', 'version', 'releases'], null),
                 ...Struct.Record(['testResults', 'artifactsName'], ''),
-                ...Struct.Record(['frameworks', 'benchmarks', 'declared', 'references', 'inputs', 'imports', 'testInputs', 'bases', 'packages', 'locks', 'restored', 'solutions', 'platforms', 'implicit', 'testPackages', 'environment', 'runtime', 'checks'], []),
+                ...Struct.Record(['frameworks', 'benchmarks', 'declared', 'references', 'inputs', 'imports', 'testInputs', 'bases', 'packages', 'locks', 'restored', 'solutions', 'platforms', 'implicit', 'nativeAssets', 'testPackages', 'environment', 'runtime', 'checks'], []),
                 ...node,
             })),
             solutions: {},

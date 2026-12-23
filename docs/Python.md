@@ -174,43 +174,43 @@ PEP 723 scripts outside the workspace:
 
 Settings in force that depart from tool defaults, root meaning `pyproject.toml`, Blender root `libs/python/blender/pyproject.toml`, and preview a `[tool.uv] preview-features` entry:
 
-| [INDEX] | [SETTING]                                                    | [FILE]                 | [ENABLES]                                        |
-| :-----: | :----------------------------------------------------------- | :--------------------- | :----------------------------------------------- |
-|  [01]   | `requires-python`                                            | Root                   | Newest CPython minor `interpreters` holds        |
-|  [02]   | `prerelease = "allow"`                                       | Both roots, PEP 723    | Prereleases of every package                     |
-|  [03]   | Preview `workspace-metadata`, `workspace-list`               | Both roots             | `uv workspace metadata` and `uv workspace list`  |
-|  [04]   | Preview `lockfile-format-check`                              | Both roots             | Locked checks refuse non-canonical locks         |
-|  [05]   | Preview `lockfile-normalization`                             | Both roots             | Merged equivalent declarations in each lock      |
-|  [06]   | Preview `content-addressed-cache`, `detect-module-conflicts` | Both roots             | Wheel cache by content, clashing-module warnings |
-|  [07]   | Preview `venv-safe-clear`                                    | Both roots             | `--clear` refuses folders without `pyvenv.cfg`   |
-|  [08]   | Preview `lock-without-metadata`                              | Both roots             | Lock without `package.metadata` tables           |
-|  [09]   | Preview `extra-build-dependencies`                           | Root                   | Build inputs added to one sdist's isolated build |
-|  [10]   | `extra-build-dependencies`, `extra-build-variables`          | Root                   | `cmake` and `CXXFLAGS` of named sdists alone     |
-|  [11]   | Preview `pylock`, `minimum-libc-version`                     | Blender root           | `uv pip sync` of pylocks, Linux glibc minimum    |
-|  [12]   | `environments`, `required-environments`                      | Both roots             | CPython platforms, each fully resolvable         |
-|  [13]   | `default-groups = ["dev", "test"]`                           | Both roots             | Checkers and test plugins in every `.venv`       |
-|  [14]   | `constraint-dependencies`                                    | Blender root           | Versions Blender bundles, wherever requested     |
-|  [15]   | `[tool.uv.workspace] exclude = ["**/blender*"]`              | Root                   | Blender folders outside root member globs        |
-|  [16]   | `strict`, `disallow_any_*`, `warn_unreachable`               | Root `[tool.mypy]`     | Strict checks ty lacks                           |
-|  [17]   | `disable_error_code`, `enable_error_code`                    | Root `[tool.mypy]`     | Codes ty or Ruff own off, `exhaustive-match` on  |
-|  [18]   | `num_workers = "auto"`, `plugins = ["pydantic.mypy"]`        | Root `[tool.mypy]`     | Parallel mypy, typed pydantic signatures         |
-|  [19]   | `enable_all`, `mypy_args = ["-n0"]`                          | Root `[tool.refurb]`   | Every FURB check over a serial mypy build        |
-|  [20]   | `preview`, `select = ["ALL"]`                                | Root `[tool.ruff]`     | Every rule, preview rules included               |
-|  [21]   | `per-file-target-version`                                    | Root `[tool.ruff]`     | Blender's minor under `blender*` directories     |
-|  [22]   | `flake8-tidy-imports` `require-lazy`, `ban-lazy`             | Root `[tool.ruff]`     | PEP 810 `lazy import` of heavy packages          |
-|  [23]   | `cache-dir`, `src`                                           | Root `[tool.ruff]`     | Cache in `.cache/.build/ruff`, first-party roots |
-|  [24]   | `rules.all = "error"`, one run per `environments` platform   | Both roots `[tool.ty]` | Every rule at error on every platform            |
-|  [25]   | `project-manager` `uv`                                       | Both roots `[tool.ty]` | Preview rule `missing-direct-dependency`         |
-|  [26]   | `respect-type-ignore-comments = false`                       | Both roots `[tool.ty]` | `ty: ignore` comments alone                      |
-|  [27]   | `src.exclude`                                                | Root `[tool.ty]`       | Blender folders outside root `ty check`          |
-|  [28]   | `environment.extra-paths`                                    | Blender `[tool.ty]`    | Darkroom, its suite, and the probe as sources    |
-|  [29]   | `--disable-plugin-autoload` with `-p` rows                   | Root `[tool.pytest]`   | Named plugins alone                              |
-|  [30]   | `--import-mode=importlib`                                    | Root `[tool.pytest]`   | Module names without `sys.path` edits            |
-|  [31]   | `collect_imported_tests = false`                             | Root `[tool.pytest]`   | Tests collected from their defining module alone |
-|  [32]   | `--disable-socket`, `--allow-unix-socket`                    | Root `[tool.pytest]`   | No network inside tests                          |
-|  [33]   | `strict`, `filterwarnings`, `empty_parameter_set_mark`       | Root `[tool.pytest]`   | Strict markers, failing warnings and empty sets  |
-|  [34]   | `parametrize_long_str_id_strategy = "disallow"`              | Root `[tool.pytest]`   | Long string parameters need explicit ids         |
-|  [35]   | `cache_dir`, `timeout`, `tmp_path_retention_policy`          | Root `[tool.pytest]`   | Cache folder, deadline, failed-test folders      |
+| [INDEX] | [SETTING]                                                  | [FILE]                 | [ENABLES]                                        |
+| :-----: | :--------------------------------------------------------- | :--------------------- | :----------------------------------------------- |
+|  [01]   | `requires-python`                                          | Root                   | Newest CPython minor `interpreters` holds        |
+|  [02]   | `prerelease = "allow"`                                     | Both roots, PEP 723    | Prereleases of every package                     |
+|  [03]   | Preview `workspace-metadata`, `workspace-list`             | Both roots             | `uv workspace metadata` and `uv workspace list`  |
+|  [04]   | Preview `lockfile-format-check`                            | Both roots             | Locked checks refuse non-canonical locks         |
+|  [05]   | Preview `lockfile-normalization`                           | Both roots             | Merged equivalent declarations in each lock      |
+|  [06]   | Preview `detect-module-conflicts`                          | Both roots             | Clashing-module warnings                         |
+|  [07]   | Preview `venv-safe-clear`                                  | Both roots             | `--clear` refuses folders without `pyvenv.cfg`   |
+|  [08]   | Preview `lock-without-metadata`                            | Both roots             | Lock without `package.metadata` tables           |
+|  [09]   | Preview `extra-build-dependencies`                         | Root                   | Build inputs added to one sdist's isolated build |
+|  [10]   | `extra-build-dependencies`, `extra-build-variables`        | Root                   | `cmake` and `CXXFLAGS` of named sdists alone     |
+|  [11]   | Preview `pylock`, `minimum-libc-version`                   | Blender root           | `uv pip sync` of pylocks, Linux glibc minimum    |
+|  [12]   | `environments`, `required-environments`                    | Both roots             | CPython platforms, each fully resolvable         |
+|  [13]   | `default-groups = ["dev", "test"]`                         | Both roots             | Checkers and test plugins in every `.venv`       |
+|  [14]   | `constraint-dependencies`                                  | Blender root           | Versions Blender bundles, wherever requested     |
+|  [15]   | `[tool.uv.workspace] exclude = ["**/blender*"]`            | Root                   | Blender folders outside root member globs        |
+|  [16]   | `strict`, `disallow_any_*`, `warn_unreachable`             | Root `[tool.mypy]`     | Strict checks ty lacks                           |
+|  [17]   | `disable_error_code`, `enable_error_code`                  | Root `[tool.mypy]`     | Codes ty or Ruff own off, `exhaustive-match` on  |
+|  [18]   | `num_workers = "auto"`, `plugins = ["pydantic.mypy"]`      | Root `[tool.mypy]`     | Parallel mypy, typed pydantic signatures         |
+|  [19]   | `enable_all`, `mypy_args = ["-n0"]`                        | Root `[tool.refurb]`   | Every FURB check over a serial mypy build        |
+|  [20]   | `preview`, `select = ["ALL"]`                              | Root `[tool.ruff]`     | Every rule, preview rules included               |
+|  [21]   | `per-file-target-version`                                  | Root `[tool.ruff]`     | Blender's minor under `blender*` directories     |
+|  [22]   | `flake8-tidy-imports` `require-lazy`, `ban-lazy`           | Root `[tool.ruff]`     | PEP 810 `lazy import` of heavy packages          |
+|  [23]   | `cache-dir`, `src`                                         | Root `[tool.ruff]`     | Cache in `.cache/.build/ruff`, first-party roots |
+|  [24]   | `rules.all = "error"`, one run per `environments` platform | Both roots `[tool.ty]` | Every rule at error on every platform            |
+|  [25]   | `project-manager` `uv`                                     | Both roots `[tool.ty]` | Preview rule `missing-direct-dependency`         |
+|  [26]   | `respect-type-ignore-comments = false`                     | Both roots `[tool.ty]` | `ty: ignore` comments alone                      |
+|  [27]   | `src.exclude`                                              | Root `[tool.ty]`       | Blender folders outside root `ty check`          |
+|  [28]   | `environment.extra-paths`                                  | Blender `[tool.ty]`    | Darkroom, its suite, and the probe as sources    |
+|  [29]   | `--disable-plugin-autoload` with `-p` rows                 | Root `[tool.pytest]`   | Named plugins alone                              |
+|  [30]   | `--import-mode=importlib`                                  | Root `[tool.pytest]`   | Module names without `sys.path` edits            |
+|  [31]   | `collect_imported_tests = false`                           | Root `[tool.pytest]`   | Tests collected from their defining module alone |
+|  [32]   | `--disable-socket`, `--allow-unix-socket`                  | Root `[tool.pytest]`   | No network inside tests                          |
+|  [33]   | `strict`, `filterwarnings`, `empty_parameter_set_mark`     | Root `[tool.pytest]`   | Strict markers, failing warnings and empty sets  |
+|  [34]   | `parametrize_long_str_id_strategy = "disallow"`            | Root `[tool.pytest]`   | Long string parameters need explicit ids         |
+|  [35]   | `cache_dir`, `timeout`, `tmp_path_retention_policy`        | Root `[tool.pytest]`   | Cache folder, deadline, failed-test folders      |
 
 Tool behavior that decides where each setting sits:
 - `ty` reads the first `[tool.ty]` above a file with no inheritance, and each root states `environment`, `project-manager`, `rules`, and `analysis`
@@ -363,7 +363,7 @@ Upgrade:
 5. For a new Blender Python minor, move Blender root `requires-python` and Ruff `per-file-target-version`
 6. In the same change, move shared lower bounds, the `rasm-testing` `ocio` extra marker, and both locks
 7. For a new root Python minor, move root `requires-python`, script headers, and every lock
-8. Run `nix flake update platform` to move uv, Ruff, ty, `blender_ext.py`, and CPython with the Forge revision
+8. Run `nx upgrade rasm -- platform` to move uv, Ruff, ty, `blender_ext.py`, and CPython with the Forge revision
 
 ## [09]-[TRAPS]
 

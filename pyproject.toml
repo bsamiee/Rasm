@@ -383,7 +383,7 @@ visualization  = [
 # --- [BEHAVIOR]
 
 default-groups   = ["dev", "test"]
-preview-features = ["content-addressed-cache", "detect-module-conflicts", "extra-build-dependencies", "lock-without-metadata", "lockfile-format-check", "lockfile-normalization", "venv-safe-clear", "workspace-list", "workspace-metadata"]
+preview-features = ["detect-module-conflicts", "extra-build-dependencies", "lock-without-metadata", "lockfile-format-check", "lockfile-normalization", "venv-safe-clear", "workspace-list", "workspace-metadata"]
 
 # --- [RESOLUTION]
 
@@ -406,7 +406,7 @@ extra-build-variables    = { pdal = { CXXFLAGS = "-D_LIBCPP_KEEP_TRANSITIVE_INCL
 
 [tool.uv.workspace]
 members = ["libs/python/*/*", "products/cli/*", "products/developer/refurb/*", "tests/benchmarks/python/libraries/*", "tests/libs/python/*/*", "tests/products/cli/*", "tests/products/developer/refurb/*", "tests/support/python/*"]
-exclude = ["**/blender*", "tests/libs/python/stubs/*"]                                                                                                                                                                                # Each Blender uv root member sits below a `blender*` folder, and `*` crosses `/` in uv exclusion globs
+exclude = ["**/__pycache__", "**/blender*", "tests/libs/python/stubs/*"]                                                                                                                                                                                # Each Blender uv root member sits below a `blender*` folder, and `*` crosses `/` in uv exclusion globs
 
 [tool.uv.sources]
 imaging-stubs   = { workspace = true }

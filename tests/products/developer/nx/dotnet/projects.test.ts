@@ -35,7 +35,6 @@ const Properties = Schema.Struct({
     TargetPlatformIdentifier: Schema.String,
     OutputPath: Schema.String,
     IntermediateOutputPath: Schema.String,
-    TargetRefPath: Schema.String,
     PublishDir: Schema.String,
 });
 const Evaluated = Schema.fromJsonString(Schema.Struct({ properties: Properties, items: Schema.Struct({ ProjectReference: Schema.Struct({ FullPath: Schema.String }).pipe(Schema.Array, Schema.optionalKey) }) }).pipe(Schema.encodeKeys({ properties: 'Properties', items: 'Items' })));
@@ -48,7 +47,7 @@ const evaluated = (workspace: Workspace, file: string, configuration: string) =>
 const folders = (workspace: Workspace, configuration: string) => {
     const file = 'apps/Tool/Tool.csproj';
     const { properties } = evaluated(workspace, file, configuration);
-    return new Set(Record.values(Struct.pick(properties, ['OutputPath', 'IntermediateOutputPath', 'PublishDir', 'TargetRefPath'])).map((path) => posix.normalize(relative(workspace.root, posix.resolve(workspace.root, posix.dirname(file), path.replaceAll('\\', '/')))).replace(/\/$/v, '')));
+    return new Set(Record.values(Struct.pick(properties, ['OutputPath', 'IntermediateOutputPath', 'PublishDir'])).map((path) => posix.normalize(relative(workspace.root, posix.resolve(workspace.root, posix.dirname(file), path.replaceAll('\\', '/')))).replace(/\/$/v, '')));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

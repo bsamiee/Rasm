@@ -46,6 +46,13 @@ public static partial class Effects {
         public IO<bool> ForAllM(Func<TItem, IO<bool>> predicate) => items.FindM(item => predicate(item).Map(static passed => !passed)).Map(static failed => failed.IsNone);
     }
 
+    extension(IEnumerable<IO<Unit>> steps) {
+        public IO<Unit> RunEvery()
+            => steps.FoldM(Option<Error>.None, static (errors, step) => step.Map(_ => errors)
+                    .Catch(error => IO.pure(Some(errors.Fold(error, static (latest, prior) => prior + latest)))).As())
+                .Bind(static errors => errors.Match(Some: IO.fail<Unit>, None: static () => unitIO));
+    }
+
     // --- [ASYNC_ENUMERATION]
 
     extension<TItem>(IAsyncEnumerable<TItem> items) {

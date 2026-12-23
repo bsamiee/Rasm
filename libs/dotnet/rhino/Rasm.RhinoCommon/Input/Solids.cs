@@ -41,6 +41,10 @@ public abstract record MeshedRequest<TShape> : ShapeRequest<Solid<TShape, MeshDe
     private protected delegate Result MeshGetter<T>(ref int vertical, ref int around, out T shape);
     private protected delegate Result CappedMeshGetter<T>(ref int vertical, ref int around, ref int cap, out T shape);
 
+    private protected IO<(Result Result, Option<Solid<TShape, MeshDensity>> Shape)> From<TGetter>(
+        Seq<Step<TGetter>> steps, Func<TGetter, (Result Result, Option<Solid<TShape, MeshDensity>> Shape)> read, Action<TGetter, (int Vertical, int Around)> least) where TGetter : class, IDisposable, new()
+        => From(steps, read, getter => Mesh.Bind(static density => density.Minimum).Iter(counts => least(getter, counts)));
+
     private protected (Result Result, Option<Solid<TShape, MeshDensity>> Shape) GetSolid<TExact, TMesh>(
         ExactGetter<TExact> exact, Func<TExact, TShape> shape, MeshGetter<TMesh> meshed, Func<TMesh, Either<TShape, Mesh>> geometry, CappedMeshGetter<TMesh>? capped = null)
         => Mesh.Map(static density => (Density: density, density.Vertical, density.Around, Cap: density.CapStyle.IfNone(default(int)))).Match(
@@ -67,19 +71,19 @@ public sealed record EllipsoidRequest(params Seq<Step<GetEllipsoid>> Steps) : Me
 public sealed record TorusRequest(params Seq<Step<GetTorus>> Steps) : MeshedRequest<Torus> {
     private protected override IO<(Result Result, Option<Solid<Torus, MeshDensity>> Shape)> Got(RhinoDoc doc, string prompt)
         => From(Steps, getter => GetSolid<Torus, Torus>(getter.Get, identity, getter.GetMesh, Left<Torus, Mesh>),
-            getter => Mesh.Bind(static density => density.Minimum).Iter(least => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least));
+            static (getter, least) => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least);
 }
 
 public sealed record ConeRequest(params Seq<Step<GetCone>> Steps) : MeshedRequest<Cone> {
     private protected override IO<(Result Result, Option<Solid<Cone, MeshDensity>> Shape)> Got(RhinoDoc doc, string prompt)
         => From(Steps, getter => GetSolid<Cone, Cone>(getter.Get, identity, getter.GetMesh, Left<Cone, Mesh>, getter.GetMesh),
-            getter => Mesh.Bind(static density => density.Minimum).Iter(least => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least));
+            static (getter, least) => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least);
 }
 
 public sealed record TruncatedConeRequest(params Seq<Step<GetTruncatedCone>> Steps) : MeshedRequest<Brep> {
     private protected override IO<(Result Result, Option<Solid<Brep, MeshDensity>> Shape)> Got(RhinoDoc doc, string prompt)
         => From(Steps, getter => GetSolid<Brep, Mesh>(getter.Get, identity, getter.GetMesh, Right<Brep, Mesh>, getter.GetMesh),
-            getter => Mesh.Bind(static density => density.Minimum).Iter(least => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least));
+            static (getter, least) => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least);
 }
 
 public sealed record CylinderRequest(params Seq<Step<GetCylinder>> Steps) : MeshedRequest<Either<Cylinder, Extrusion>> {
@@ -90,5 +94,5 @@ public sealed record CylinderRequest(params Seq<Step<GetCylinder>> Steps) : Mesh
             >> From(Steps, getter => AsExtrusion
                     ? Acquired(getter.Get(out Extrusion extrusion), extrusion, static held => new Solid<Either<Cylinder, Extrusion>, MeshDensity>.Exact(held))
                     : GetSolid<Cylinder, Cylinder>(getter.Get, Left<Cylinder, Extrusion>, getter.GetMesh, static shape => Left<Either<Cylinder, Extrusion>, Mesh>(shape), getter.GetMesh),
-                getter => Mesh.Bind(static density => density.Minimum).Iter(least => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least));
+                static (getter, least) => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least);
 }

@@ -30,15 +30,7 @@ public static class Calls {
 
     public static IO<(Seq<T> Values, TOut Out)> Many<T, TOut>(
         Func<(IEnumerable<T?>? Values, TOut Out)> call, int minimum = 1, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
-        => IO.lift(() =>
-            from valid in Fault.Unless(minimum >= 0, RhinoReason.OutOfRange, minimum)
-            let made = call()
-            from source in Conversions.Required(made.Values, subject: (member, line))
-            let rows = toSeq(source).Strict()
-            from values in Fault.Unless(rows.Count >= minimum, RhinoReason.Missing, (member, line, minimum, rows.Count))
-                .Bind(_ => Each(rows, (row, index) => Validated<T>(row, (member, line), index)))
-                .MapFail(error => Disposed(rows).Return(error))
-            select (values, made.Out));
+        => IO.lift(() => Checked(call, minimum, (member, line)));
 
     public static IO<TOut> Accepted<TOut>(Func<(bool Accepted, TOut Out)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => IO.lift(() => call() switch {
@@ -64,6 +56,16 @@ public static class Calls {
 
     internal static Fin<T> Checked<T>(object? value, object subject, Option<int> index = default) where T : class
         => Validated<T>(value, subject, index).MapFail(error => Disposed(Seq(value)).Return(error));
+
+    private static Fin<(Seq<T> Values, TOut Out)> Checked<T, TOut>(Func<(IEnumerable<T?>? Values, TOut Out)> call, int minimum, (string Member, int Line) subject) where T : class
+        => from valid in Fault.Unless(minimum >= 0, RhinoReason.OutOfRange, minimum)
+           let made = call()
+           from source in Conversions.Required(made.Values, subject: subject)
+           let rows = toSeq(source).Strict()
+           from values in Fault.Unless(rows.Count >= minimum, RhinoReason.Missing, (subject.Member, subject.Line, minimum, rows.Count))
+               .Bind(_ => Each(rows, (row, index) => Validated<T>(row, subject, index)))
+               .MapFail(error => Disposed(rows).Return(error))
+           select (values, made.Out);
 
     public static Fin<T> Validated<T>(object? value, object subject, Option<int> index = default) where T : class
         => value switch {

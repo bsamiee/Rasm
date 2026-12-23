@@ -13,7 +13,7 @@ def inject(*, site: str, host: str, answer: int, folder: str, children: bool) ->
     """Answers the listener's address, an existing adapter, or debugpy's refusal while Derang is waiting, touching the process only once Derang answers the connection."""
     shutil.rmtree(folder)
     with suppress(OSError), socket.create_connection((host, answer)) as answering:
-        sys.path.append(site)
+        sys.path.insert(0, site)
         try:
             import debugpy
 
@@ -25,6 +25,6 @@ def inject(*, site: str, host: str, answer: int, folder: str, children: bool) ->
                     response = {"listening": debugpy.listen((host, 0))}
                 case endpoint:
                     response = {"listening": endpoint}
-        except (ImportError, OSError, RuntimeError) as error:
+        except (AttributeError, ImportError, OSError, RuntimeError) as error:
             response = {"refused": repr(error)}
         answering.sendall(json.dumps(response).encode())

@@ -203,7 +203,7 @@ impl Environment {
     async fn debugpy(&self, interpreter: Option<&Utf8Path>) -> Result<Debugpy, DerangError> {
         let probe = "import json, sys, sysconfig; print(json.dumps(dict(python=sys.executable, version=sys.version_info[:2], site=sysconfig.get_path('purelib'))))";
         let pinned = interpreter.into_iter().flat_map(|python| ["--python", python.as_str()]);
-        let probing = Invocation::new("uvx", iter::chain(pinned, ["--from", "debugpy", "python", "-c", probe]));
+        let probing = Invocation::new("uvx", iter::chain(pinned, ["--from", "debugpy>=2.0.0a2", "python", "-c", probe]));
         probing.decode(&self.folder, &probing.run(self).await?)
     }
 }

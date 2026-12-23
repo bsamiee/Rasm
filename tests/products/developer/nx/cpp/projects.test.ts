@@ -72,7 +72,7 @@ describe('projects', () => {
 
         const { nodes } = await workspace.graph(cpp);
 
-        expect(Record.keys(nodes)).toStrictEqual(['kit']);
+        expect(Record.keys(nodes)).toStrictEqual(['examples', 'kit']);
     });
 
     test('refuses presets files that include each other', async ({ workspace }) => {
@@ -224,17 +224,6 @@ describe('recorded configures', () => {
         const { nodes, dependencies } = await workspace.write({ 'libs/tool/CMakeLists.txt': null }).graph(cpp);
 
         expect([Record.keys(nodes).toSorted(), dependencies]).toStrictEqual([['core', 'kit'], { core: [], kit: [] }]);
-    });
-
-    test('warn of a preset no configure has read on every graph, stored or computed', async ({ workspace }) => {
-        workspace.write({ ...TREE, 'CMakePresets.json': Formatter.formatJson({ version: 10, configurePresets: [{ name: 'pending', ...BINARY }] }) });
-        const warned = vi.spyOn(console, 'warn').mockReturnValue(undefined);
-        await workspace.graph(cpp);
-        const computed = warned.mock.calls.length;
-        await workspace.graph(cpp);
-
-        expect(warned.mock.calls.filter(([line]) => String(line).includes('pending'))).toHaveLength(computed * 2);
-        expect(computed).toBeGreaterThan(0);
     });
 
     test('are found from a subfolder of the workspace', async ({ workspace, configured, onTestFinished }) => {

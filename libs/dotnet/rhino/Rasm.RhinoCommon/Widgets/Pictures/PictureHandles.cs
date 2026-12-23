@@ -71,18 +71,19 @@ public static class PictureHandles {
         public Handle Point(Bound<System.Numerics.Vector2> at, Option<Seq<UnitPoint>> snaps = default) => Handles.Of(sheet.Dragged(at, sheet.SnapsAt(snaps)));
 
         public Widget Line(Bound<UnitLine> line, Option<Seq<UnitPoint>> snaps = default)
-            => sheet.Edited(
-                line.Part(new Key.Named(nameof(UnitLine.From)), static held => held.From, static (held, from) => held with { From = from }),
-                line.Part(new Key.Named(nameof(UnitLine.To)), static held => held.To, static (held, to) => held with { To = to }),
-                closed: false, snaps);
+            => sheet.Edited(line,
+                (nameof(UnitLine.From), static held => held.From, static (held, from) => held with { From = from }),
+                (nameof(UnitLine.To), static held => held.To, static (held, to) => held with { To = to }), closed: false, snaps);
 
         public Widget Area(Bound<UnitRect> area, Option<Seq<UnitPoint>> snaps = default)
-            => sheet.Edited(
-                area.Part(new Key.Named(nameof(UnitRect.Low)), static held => held.Low, static (held, low) => held with { Low = low }),
-                area.Part(new Key.Named(nameof(UnitRect.High)), static held => held.High, static (held, high) => held with { High = high }),
-                closed: true, snaps);
+            => sheet.Edited(area,
+                (nameof(UnitRect.Low), static held => held.Low, static (held, low) => held with { Low = low }),
+                (nameof(UnitRect.High), static held => held.High, static (held, high) => held with { High = high }), closed: true, snaps);
 
-        private Widget Edited(Bound<UnitPoint> from, Bound<UnitPoint> to, bool closed, Option<Seq<UnitPoint>> snaps) {
+        private Widget Edited<T>(Bound<T> edited, (string Name, Func<T, UnitPoint> Read, Func<T, UnitPoint, Fin<T>> Write) start,
+            (string Name, Func<T, UnitPoint> Read, Func<T, UnitPoint, Fin<T>> Write) end, bool closed, Option<Seq<UnitPoint>> snaps) where T : notnull {
+            Bound<UnitPoint> from = edited.Part(new Key.Named(start.Name), start.Read, start.Write);
+            Bound<UnitPoint> to = edited.Part(new Key.Named(end.Name), end.Read, end.Write);
             ScalarPoint first = sheet.Placed(from, from);
             ScalarPoint last = sheet.Placed(to, to);
             Seq<ScalarPoint> vertices = closed ? [first, sheet.Placed(to, from), last, sheet.Placed(from, to)] : [first, last];

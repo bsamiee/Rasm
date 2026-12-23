@@ -133,6 +133,9 @@ public abstract record RadialRequest<TShape> : ShapeRequest<(TShape Shape, Optio
 
     private protected abstract Fin<(Result Status, TShape Shape, bool Deformable, int Degree, int Count)> Managed();
 
+    private protected (bool Allow, bool Deformable, int Degree, int Count, bool Linetype) Deforming(bool allow, bool deformable, int degree, int count, bool linetype)
+        => (AllowDeformable.IfNone(allow), Deformable.IfNone(deformable), Degree.IfNone(degree), PointCount.IfNone(count), UseActiveLayerLinetype.IfNone(linetype));
+
     private protected abstract Fin<rhino_shape_answer> Acquire(RhinoDoc doc, string prompt, rhino_radial_request radial);
 
     private protected abstract TShape Shape(rhino_shape_answer answer);
@@ -190,11 +193,8 @@ public sealed record ArcRequest : RadialRequest<Arc> {
     private (Result, Arc, bool, int, int) Stock() {
         using GetArc getter = new();
         DefaultSize.Iter(size => getter.DefaultRadius = size);
-        AllowDeformable.Iter(allow => getter.AllowDeformable = allow);
-        Deformable.Iter(enabled => getter.Deformable = enabled);
-        Degree.Iter(degree => getter.DeformableDegree = degree);
-        PointCount.Iter(count => getter.DeformablePointCount = count);
-        UseActiveLayerLinetype.Iter(active => getter.UseActiveLayerLinetypeForCurves = active);
+        (getter.AllowDeformable, getter.Deformable, getter.DeformableDegree, getter.DeformablePointCount, getter.UseActiveLayerLinetypeForCurves) = Deforming(
+            getter.AllowDeformable, getter.Deformable, getter.DeformableDegree, getter.DeformablePointCount, getter.UseActiveLayerLinetypeForCurves);
         return (getter.Get(out Arc arc), arc, getter.Deformable, getter.DeformableDegree, getter.DeformablePointCount);
     }
 
@@ -251,11 +251,8 @@ public sealed record CircleRequest : RadialRequest<Circle> {
         using GetCircle getter = new();
         UseDiameter.Iter(diameter => getter.InDiameterMode = diameter);
         DefaultSize.Iter(size => getter.DefaultSize = size);
-        AllowDeformable.Iter(allow => getter.AllowDeformable = allow);
-        Deformable.Iter(enabled => getter.Deformable = enabled);
-        Degree.Iter(degree => getter.DeformableDegree = degree);
-        PointCount.Iter(count => getter.DeformablePointCount = count);
-        UseActiveLayerLinetype.Iter(active => getter.UseActiveLayerLinetypeForCurves = active);
+        (getter.AllowDeformable, getter.Deformable, getter.DeformableDegree, getter.DeformablePointCount, getter.UseActiveLayerLinetypeForCurves) = Deforming(
+            getter.AllowDeformable, getter.Deformable, getter.DeformableDegree, getter.DeformablePointCount, getter.UseActiveLayerLinetypeForCurves);
         return (getter.Get(out Circle circle), circle, getter.Deformable, getter.DeformableDegree, getter.DeformablePointCount);
     }
 

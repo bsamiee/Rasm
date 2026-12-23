@@ -15,7 +15,7 @@ public sealed record PlacedControls<TControl>(
     public HashMap<Key, ((SKRect Frame, SKRect Clip) At, TControl Control)> Controls { get; private init; }
     private (SKPoint Origin, Option<SKRect> Clip) Surface { get; init; }
 
-    public IO<Unit> Released => RunAll(toSeq(Controls.Values).Map(held => Release(held.Control))).Uninterrupted;
+    public IO<Unit> Released => toSeq(Controls.Values).Map(held => Release(held.Control)).RunEvery().Uninterrupted;
 
     public IO<(PlacedControls<TControl> Next, Option<Error> Cleanup)> Settled(
         PaneChange.Placed placed, Option<AccessibilityTree> spoken, Func<PlacedControls<TControl>, IO<Unit>>? adopt = null)
@@ -33,7 +33,7 @@ public sealed record PlacedControls<TControl>(
                 .FoldM(HashMap<Key, ((SKRect Frame, SKRect Clip) At, TControl Control)>(), (placed, next) =>
                     Place(next.Key, next.Value, undo).Map(control => placed.Add(next.Key, (next.Value, control))))
                 .Bind(placed => Committed(this with { Controls = placed, Surface = surface }, undo))
-                .Ensuring(_ => RunAll(undo.Value)));
+                .Ensuring(_ => undo.Value.RunEvery()));
 
         IO<TControl> Place(Key key, (SKRect Frame, SKRect Clip) at, Atom<Seq<IO<Unit>>> undo)
             => Controls.Find(key).Match(
@@ -48,7 +48,7 @@ public sealed record PlacedControls<TControl>(
         IO<(PlacedControls<TControl> Next, Option<Error> Cleanup)> Committed(PlacedControls<TControl> next, Atom<Seq<IO<Unit>>> undo)
             => (from adopted in adopt?.Invoke(next) ?? unitIO
                 from disarmed in undo.SwapIO(static _ => Seq<IO<Unit>>())
-                from cleanup in RunAll(toSeq(Controls.AsIterable()).Filter(held => !wanted.ContainsKey(held.Key)).Map(held => Release(held.Value.Control)))
+                from cleanup in toSeq(Controls.AsIterable()).Filter(held => !wanted.ContainsKey(held.Key)).Map(held => Release(held.Value.Control)).RunEvery()
                     .Map(static _ => Option<Error>.None).Catch(static error => IO.pure(Some(error)))
                 select (next, cleanup)).Uninterrupted;
 
@@ -59,9 +59,4 @@ public sealed record PlacedControls<TControl>(
     }
 
     private IO<Unit> Release(TControl control) => IO.lift(() => Removed(control)).Flatten();
-
-    private static IO<Unit> RunAll(Seq<IO<Unit>> steps)
-        => steps.FoldM(Option<Error>.None, static (errors, step) => step.Map(_ => errors)
-                .Catch(fault => IO.pure(Some(errors.Fold(fault, static (latest, prior) => prior + latest)))))
-            .Bind(static errors => errors.Match(Some: IO.fail<Unit>, None: static () => unitIO)).As();
 }

@@ -168,12 +168,8 @@ public static unsafe class AttributeSteps {
         => Step.Write<ObjectAttributes>(staged => channel.Apply(doc, staged));
 
     public static Step<ObjectAttributes> LinetypeScale(double scale)
-        => Step.Write<ObjectAttributes>(staged => IO.lift(() => Fault.Unless(scale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, scale).Map(_ => {
-            staged.LinetypePatternScale = scale;
-            return unit;
-        }))) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(row => row.LinetypePatternScale == scale),
-        };
+        => Step.Set<ObjectAttributes, double>(static row => row.LinetypePatternScale, static (staged, value) => staged.LinetypePatternScale = value,
+            Fault.Unless(scale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, scale).Map(_ => scale));
 
     public static Step<ObjectAttributes> SectionStyle(RhinoDoc doc, SectionStyleChannel channel)
         => Step.Write<ObjectAttributes>(staged => channel.Apply(doc, staged));

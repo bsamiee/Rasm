@@ -122,7 +122,7 @@ pub(super) async fn adapter<'places>(
             let active = current.as_deref().is_some_and(matches_commit);
             let toolchains = OptionFuture::from((rustup && !active).then_some(Invocation::new("rustup", ["toolchain", "list", "--quiet"]).run(&environment))).await.transpose()?;
             let compile = |toolchain: &str, arguments: &[&str]| Invocation::new("rustup", iter::chain(["run", toolchain, "rustc"], arguments.iter().copied()));
-            let versions = stream::iter(toolchains.iter().flat_map(|output| output.lines()))
+            let versions = stream::iter(toolchains.iter().flat_map(|output| output.lines()).filter(|name| !name.contains(char::is_whitespace)))
                 .then(async |toolchain| compile(toolchain, &["-vV"]).run(&environment).await.map(|version| matches_commit(&version).then_some(toolchain)));
             let pinned = pin!(versions.try_filter_map(|found| ready(Ok(found)))).try_next().await?;
             let query = active.then(|| Invocation::new("rustc", ["--print", "sysroot"])).or_else(|| pinned.map(|toolchain| compile(toolchain, &["--print", "sysroot"])));

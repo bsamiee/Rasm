@@ -164,46 +164,34 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
         => Step.Set<DimensionStyle, bool>(static style => style.UseKerning, static (style, value) => style.UseKerning = value, useKerning);
 
     public static Step<DimensionStyle> SetLineSpaceScale(double scale)
-        => Step.Write<DimensionStyle>(style => IO.lift(() => Fault.Unless(scale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, scale).Map(_ => {
-            style.LineSpaceScale = scale;
-            return unit;
-        }))) with { Holds = Some<Func<DimensionStyle, bool>>(style => style.LineSpaceScale == scale) };
+        => Step.Set<DimensionStyle, double>(static style => style.LineSpaceScale, static (style, value) => style.LineSpaceScale = value,
+            Fault.Unless(scale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, scale).Map(_ => scale));
 
     public static Step<DimensionStyle> SetClippingArrows(DimensionStyle.ClippingArrowType first, DimensionStyle.ClippingArrowType second, double length)
-        => Step.Write<DimensionStyle>(style => IO.lift(() =>
-            (Conversions.Known(first), Conversions.Known(second), Fault.Unless(length is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, length))
-                .Apply((arrow1, arrow2, _) => {
-                    (style.ClippingArrowType1, style.ClippingArrowType2, style.ClippingArrowLength) = (arrow1, arrow2, length);
-                    return unit;
-                }).As())) with {
-            Holds = Some<Func<DimensionStyle, bool>>(style => (style.ClippingArrowType1, style.ClippingArrowType2, style.ClippingArrowLength) == (first, second, length)),
-        };
+        => Step.Set<DimensionStyle, (DimensionStyle.ClippingArrowType, DimensionStyle.ClippingArrowType, double)>(
+            static style => (style.ClippingArrowType1, style.ClippingArrowType2, style.ClippingArrowLength),
+            static (style, value) => (style.ClippingArrowType1, style.ClippingArrowType2, style.ClippingArrowLength) = value,
+            (Conversions.Known(first), Conversions.Known(second), Length(length)).Apply(static (start, end, size) => (start, end, size)).As());
 
     public static Step<DimensionStyle> SetScaleBarLengths(double leftMillimeters, double rightMillimeters)
-        => Step.Write<DimensionStyle>(style => IO.lift(() =>
-            (Fault.Unless(leftMillimeters is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, leftMillimeters),
-             Fault.Unless(rightMillimeters is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, rightMillimeters))
-                .Apply((_, _) => {
-                    (style.ScaleLeftLengthMillimeters, style.ScaleRightLengthMillimeters) = (leftMillimeters, rightMillimeters);
-                    return unit;
-                }).As())) with {
-            Holds = Some<Func<DimensionStyle, bool>>(style => (style.ScaleLeftLengthMillimeters, style.ScaleRightLengthMillimeters) == (leftMillimeters, rightMillimeters)),
-        };
+        => Step.Set<DimensionStyle, (double, double)>(
+            static style => (style.ScaleLeftLengthMillimeters, style.ScaleRightLengthMillimeters),
+            static (style, value) => (style.ScaleLeftLengthMillimeters, style.ScaleRightLengthMillimeters) = value,
+            (Length(leftMillimeters), Length(rightMillimeters)).Apply(static (left, right) => (left, right)).As());
 
     public static Step<DimensionStyle> SetSuppressDimensionLines(bool first, bool second)
-        => Step.Write<DimensionStyle>(style => IO.lift(() => {
-            (style.SuppressDimensionLine1, style.SuppressDimensionLine2) = (first, second);
-        })) with { Holds = Some<Func<DimensionStyle, bool>>(style => (style.SuppressDimensionLine1, style.SuppressDimensionLine2) == (first, second)) };
+        => Step.Set<DimensionStyle, (bool, bool)>(
+            static style => (style.SuppressDimensionLine1, style.SuppressDimensionLine2),
+            static (style, value) => (style.SuppressDimensionLine1, style.SuppressDimensionLine2) = value, (first, second));
 
     public static Step<DimensionStyle> SetFit(DimensionStyle.ArrowFit arrowFit, DimensionStyle.TextFit textFit, bool forceLineBetweenExtensions)
-        => Step.Write<DimensionStyle>(style => IO.lift(() =>
-            (Conversions.Known(arrowFit), Conversions.Known(textFit))
-                .Apply((arrow, text) => {
-                    (style.FitArrow, style.FitText, style.ForceDimensionLineBetweenExtensionLines) = (arrow, text, forceLineBetweenExtensions);
-                    return unit;
-                }).As())) with {
-            Holds = Some<Func<DimensionStyle, bool>>(style => (style.FitArrow, style.FitText, style.ForceDimensionLineBetweenExtensionLines) == (arrowFit, textFit, forceLineBetweenExtensions)),
-        };
+        => Step.Set<DimensionStyle, (DimensionStyle.ArrowFit, DimensionStyle.TextFit, bool)>(
+            static style => (style.FitArrow, style.FitText, style.ForceDimensionLineBetweenExtensionLines),
+            static (style, value) => (style.FitArrow, style.FitText, style.ForceDimensionLineBetweenExtensionLines) = value,
+            (Conversions.Known(arrowFit), Conversions.Known(textFit)).Apply((arrow, text) => (arrow, text, forceLineBetweenExtensions)).As());
+
+    private static Fin<double> Length(double millimeters)
+        => Fault.Unless(millimeters is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, millimeters).Map(_ => millimeters);
 
     private static Fin<DimensionStyle.Field> ValidField(DimensionStyle.Field field)
         => Conversions.Known(field).Bind(static known => Fault.Unless(known is not (DimensionStyle.Field.Unset or DimensionStyle.Field.Count), RhinoReason.Invalid, known).Map(_ => known));

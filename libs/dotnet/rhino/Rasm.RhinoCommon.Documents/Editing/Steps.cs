@@ -27,6 +27,12 @@ public static unsafe class Step {
         Func<T, TValue> read, Action<T, TValue> write, TValue value, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
         => Write<T>(target => IO.lift(() => write(target, value)), member, line) with { Holds = Some<Func<T, bool>>(target => Conversions.Same(read(target), value)) };
 
+    public static Step<T> Set<T, TValue>(
+        Func<T, TValue> read, Action<T, TValue> write, Fin<TValue> value, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
+        => value.Match(
+            Succ: valid => Set(read, write, valid, member, line),
+            Fail: error => Write<T>(_ => IO.fail<Unit>(error), member, line));
+
     public static Step<T> Write<T>(Func<T, IO<Unit>> write, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
         => Then<T>(target => write(target).Map(_ => target), member, line);
 

@@ -146,11 +146,7 @@ public closed partial record ScalarField {
 
         [MethodShape]
         public static Fin<Cylinder> Validated(Vector3D<double> basePoint, Vector3D<double> axis, double height, double radius)
-            => (guard<Error>(basePoint.IsFinite, () => new GeometryReason.Range<Vector3D<double>>(basePoint)).ToFin(),
-                guard<Error>(axis.IsFinite && axis.IsNonZero, () => new GeometryReason.Degenerate<Vector3D<double>>(axis)).ToFin(),
-                guard<Error>(height is > 0d and < double.PositiveInfinity, () => new GeometryReason.Range<double>(height)).ToFin(),
-                guard<Error>(radius is > 0d and < double.PositiveInfinity, () => new GeometryReason.Range<double>(radius)).ToFin())
-                .Apply((_, _, _, _) => new Cylinder(basePoint, axis.Unit, height, radius)).As();
+            => OnAxis(basePoint, axis, height, radius, unit => new Cylinder(basePoint, unit, height, radius));
     }
 
     public sealed record Torus : ScalarField {
@@ -179,12 +175,15 @@ public closed partial record ScalarField {
 
         [MethodShape]
         public static Fin<Torus> Validated(Vector3D<double> center, Vector3D<double> axis, double major, double minor)
-            => (guard<Error>(center.IsFinite, () => new GeometryReason.Range<Vector3D<double>>(center)).ToFin(),
-                guard<Error>(axis.IsFinite && axis.IsNonZero, () => new GeometryReason.Degenerate<Vector3D<double>>(axis)).ToFin(),
-                guard<Error>(major is > 0d and < double.PositiveInfinity, () => new GeometryReason.Range<double>(major)).ToFin(),
-                guard<Error>(minor is > 0d and < double.PositiveInfinity, () => new GeometryReason.Range<double>(minor)).ToFin())
-                .Apply((_, _, _, _) => new Torus(center, axis.Unit, major, minor)).As();
+            => OnAxis(center, axis, major, minor, unit => new Torus(center, unit, major, minor));
     }
+
+    private static Fin<TField> OnAxis<TField>(Vector3D<double> origin, Vector3D<double> axis, double first, double second, Func<Vector3D<double>, TField> field)
+        => (guard<Error>(origin.IsFinite, () => new GeometryReason.Range<Vector3D<double>>(origin)).ToFin(),
+            guard<Error>(axis.IsFinite && axis.IsNonZero, () => new GeometryReason.Degenerate<Vector3D<double>>(axis)).ToFin(),
+            guard<Error>(first is > 0d and < double.PositiveInfinity, () => new GeometryReason.Range<double>(first)).ToFin(),
+            guard<Error>(second is > 0d and < double.PositiveInfinity, () => new GeometryReason.Range<double>(second)).ToFin())
+            .Apply((_, _, _, _) => field(axis.Unit)).As();
 
     private static (Vector3D<double> Radial, double Axial) AxialOffset(Vector3D<double> delta, Vector3D<double> axis) {
         double along = delta.Dot(in axis);

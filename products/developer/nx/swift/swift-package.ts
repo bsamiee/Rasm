@@ -18,6 +18,7 @@ const FIXED_MODULE_TYPES: Record.ReadonlyRecord<string, 'SystemLibraryTarget' | 
 const C_FAMILY_EXTENSIONS = new Set(['.c', '.m', '.mm', '.C', '.cc', '.cp', '.cpp', '.cxx', '.c++', '.cppm', '.ixx']);
 const COMPILER_RELEASE = /Swift version (?<major>\d+)\.(?<minor>\d+)/v;
 const TOOLS_RELEASE = /^\/\/ ?swift-tools-version: ?(?<major>\d+)\.(?<minor>\d+)/v;
+const BUILD_CACHING = { subject: 'swift build --enable-build-caching', text: '6.5', rank: 6005 } as const;
 const TOOLCHAIN_ENVIRONMENT = ['DEVELOPER_DIR', 'TOOLCHAINS', 'EXTERNAL_TOOLCHAINS_DIR'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -150,9 +151,10 @@ const SwiftPackage = {
             dump,
             read: Effect.fnUntraced(function* (file: string) {
                 const tools = released(TOOLS_RELEASE)(yield* (yield* FileSystem.FileSystem).readFileString(resolve(workspaceRoot, file)));
-                yield* Option.match(Option.all([tools, compiler]).pipe(Option.filter(([held, running]) => held.rank > running.rank)), {
+                const required = [...Option.toArray(tools).map((held) => ({ ...held, subject: 'swift-tools-version' })), BUILD_CACHING];
+                yield* Option.match(Option.flatMap(compiler, (running) => Array.findFirst(required, ({ rank }) => rank > running.rank).pipe(Option.map((held) => [held, running] as const))), {
                     onNone: () => Effect.void,
-                    onSome: ([held, running]) => Effect.fail(new NewerToolsError({ message: `${file}: swift-tools-version ${held.text} exceeds the installed Swift ${running.text}` })),
+                    onSome: ([held, running]) => Effect.fail(new NewerToolsError({ message: `${file}: ${held.subject} needs Swift ${held.text}, and ${TOOLCHAIN_ENVIRONMENT.join(', ')} select Swift ${running.text}` })),
                 });
                 const dumped = yield* decodeDumped(yield* dump(file));
                 const folder = dirname(file);
