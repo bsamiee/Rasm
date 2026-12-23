@@ -24,10 +24,10 @@ test('states posix roots, inputs, outputs, and edges for nested and parent-relat
                     platforms: ['macOS'],
                     inputs: ['build/Shared.props'],
                     bases: ['src/apps/App/bin', 'src/apps/App/obj'],
-                    references: [{ root: 'libs/Core', declared: 'src/apps/App/App.csproj', linked: true, namedOutput: false }],
+                    references: [{ root: 'libs/Core', declared: 'src/apps/App/App.csproj', linked: true, copied: true, namedOutput: false }],
                     evaluated: { outputs: ['src/apps/App/bin/Debug'], published: ['src/apps/App/publish/Debug'], packed: 'artifacts/package/debug' },
                 },
-                'src/apps/App.Tests/App.Tests.csproj': { test: true, testResults: 'artifacts/test/src/apps/App.Tests/App.Tests.csproj', references: [{ root: 'src/apps/App', declared: 'src/apps/App.Tests/App.Tests.csproj', linked: true, namedOutput: false }] },
+                'src/apps/App.Tests/App.Tests.csproj': { test: true, testResults: 'artifacts/test/src/apps/App.Tests/App.Tests.csproj', references: [{ root: 'src/apps/App', declared: 'src/apps/App.Tests/App.Tests.csproj', linked: true, copied: true, namedOutput: false }] },
                 'libs/Core/Core.csproj': { releases: { shipped: 'libs/Core/AnalyzerReleases.Shipped.md', unshipped: 'libs/Core/AnalyzerReleases.Unshipped.md' } },
             }),
         })

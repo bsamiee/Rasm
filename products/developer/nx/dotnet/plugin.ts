@@ -4,7 +4,7 @@ import { DependencyType, escapeGlob, type ProjectGraphExternalNode, type RawProj
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cause, Config, Effect, Option, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Effect, Option, Order, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -38,7 +38,7 @@ const plugin = Plugin({
         const { options, workspaceRoot } = context;
         const { MSBuild } = yield* Effect.promise(() => import('@rasm/nx/msbuild'));
         const solutions = context.configFiles.filter((file) => !isProject(file));
-        const analysis = yield* MSBuild.evaluate(workspaceRoot, missed, Array.difference(solutions, missed));
+        const analysis = yield* MSBuild.evaluate(context, Array.dedupe(Array.appendAll(missed, solutions)));
         const track = Result.merge(analysis).stamp;
         const environment = Struct.keys(projectGraphEnvironment);
         const stamp = (root: string, paths: Parameters<typeof track>[1]) => track(root, { ...paths, environment });
@@ -72,13 +72,20 @@ const plugin = Plugin({
                 const roots = Record.fromIterableWith(nodes, (node) => [node.root, node] as const);
                 const names = Record.fromIterableWith(nodes, (node) => [node.name, node.root] as const);
                 const configByName = new Map(context.configFiles.filter(isProject).map((file) => [posix.parse(file).name, posix.dirname(file)] as const));
-                const edges = nodes.flatMap((node) => Array.flatMapNullishOr(node.references, ({ root }) => roots[root]).map((target) => [node, target] as const));
+                const uses = nodes.map((node) => [node, node.references.flatMap((reference) => Array.fromNullishOr(roots[reference.root]).map((target) => ({ ...reference, target })))] as const);
+                const usesOf = new Map(uses);
+                const edges = uses.flatMap(([node, held]) => held.map(({ target }) => [node, target] as const));
                 const references = Reach(nodes, edges);
+                const compiled = Reach(
+                    nodes,
+                    uses.flatMap(([node, held]) => held.filter(Struct.get('linked')).map(({ target }) => [node, target] as const)),
+                );
                 const unreleased = Reach(
                     nodes,
                     edges.filter(([, target]) => !target.released),
                 );
                 const missedSet = new Set(missed);
+                const owners = new Map(Array.sortWith(Record.toEntries(report.solutions), ([file]) => file, Order.flip(Order.String)).flatMap(([file, { members }]) => members.map((member) => [member, file] as const)));
                 const solutionRoots = new Set(solutions.map((file) => posix.dirname(file)));
                 const workloadOwner = UndefinedOr.map(options.workloads, (at) => NxWorkspace.ancestorsOrSelf(posix.dirname(at)).find((folder) => solutionRoots.has(folder)));
                 const buildName = context.targetName('build');
@@ -138,11 +145,26 @@ const plugin = Plugin({
                                 const closure = references.reach([node]);
                                 const releases = Array.flatMapNullishOr(unreleased.reach([node]), Struct.get('releases'));
                                 const inputs = Array.dedupe(closure.flatMap(Struct.get('inputs')));
-                                const nativeAssets = Array.dedupe(closure.flatMap(Struct.get('nativeAssets')));
-                                const nativeInputs = Array.match(nativeAssets, {
-                                    onEmpty: Array.empty<{ dependentTasksOutputFiles: string; transitive: boolean }>,
-                                    onNonEmpty: (assets) => [{ dependentTasksOutputFiles: assets.length === 1 ? escapeGlob(assets[0]) : `{${assets.map((asset) => escapeGlob(asset).replaceAll(',', '[,]')).join(',')}}`, transitive: true }],
-                                });
+                                const produced = (paths: readonly string[]) =>
+                                    Array.match(Array.dedupe(paths), {
+                                        onEmpty: Array.empty<{ dependentTasksOutputFiles: string; transitive: boolean }>,
+                                        onNonEmpty: (files) => [{ dependentTasksOutputFiles: files.length === 1 ? files[0] : `{${files.map((file) => file.replaceAll(',', '[,]')).join(',')}}`, transitive: true }],
+                                    });
+                                const nativeInputs = produced(closure.flatMap(Struct.get('nativeAssets')).map(escapeGlob));
+                                const direct = usesOf.get(node) ?? [];
+                                const compiles = compiled.reach([node], 'outgoing', true);
+                                const modes = (held: readonly (typeof node)[]) => held.flatMap(({ evaluated, declared }) => [evaluated, ...declared]);
+                                const compileInputs = [
+                                    ...(node.implicit.length > 0 || node.checks.length > 0 ? ['^default'] : []),
+                                    ...produced([
+                                        ...modes(compiles).flatMap(Struct.get('assemblies')).map(escapeGlob),
+                                        ...modes(direct.filter(({ linked }) => !linked).map(Struct.get('target')))
+                                            .flatMap(({ outputs, published }) => [...outputs, ...published])
+                                            .map((at) => `${escapeGlob(at)}{,/**}`),
+                                    ]),
+                                ];
+                                const compileFiles = [...node.inputs, ...compiles.flatMap(Struct.get('supplied'))];
+                                const assembles = node.implicit.length > 0 || direct.some(({ linked, copied }) => linked && copied);
                                 const build = node.publishable ? (['-t:Publish', '-p:_IsPublishing=true'] as const) : (['-t:Build'] as const);
                                 const hosted = node.testHost !== null;
                                 const runtimeHost = node.testHost ?? node.benchHost;
@@ -165,25 +187,27 @@ const plugin = Plugin({
                                 ];
                                 const readInputs = (files: readonly string[], ...rows: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [...rows, ...baseInputs, ...Array.dedupe(files).map((input) => NxWorkspace.fileset(input))];
                                 const configure = (settings: (mode: (typeof node)['evaluated']) => object) => ({ options: settings(node.evaluated), configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), settings(mode)] as const) });
-                                const compile = (owned: readonly string[], command: (mode: (typeof node)['evaluated']) => object): TargetConfiguration => ({
+                                const compile = (inputs: NonNullable<TargetConfiguration['inputs']>, command: (mode: (typeof node)['evaluated']) => object): TargetConfiguration => ({
                                     executor: context.executor('build'),
                                     weight: buildWeight,
                                     ...configure((mode) => ({ project: node.file, artifacts: node.artifacts, buildProjectReferences: false, ...command(mode) })),
                                     cache: true,
-                                    inputs: readInputs([...inputs, ...Array.fromNullishOr(node.releases).flatMap(({ shipped, unshipped }) => [shipped, unshipped])], ...owned, '^default', context.platformInput, ...nativeInputs),
+                                    inputs,
                                 });
-                                const referenced = closure.filter((other) => other !== node).map(Struct.get('name'));
-                                const restorer = Array.head(node.solutions).pipe(Option.map((solution) => context.readProjectName(posix.dirname(solution), posix.parse(solution).name)));
+                                const restorer = Option.map(Option.fromUndefinedOr(owners.get(node.file)), (solution) => context.readProjectName(posix.dirname(solution), posix.parse(solution).name));
                                 const prerequisites = [...buildDependencies, Option.match(restorer, { onNone: () => restoreName, onSome: (owner) => ({ projects: [owner], target: restoreName }) })];
                                 const supportsFormatting = posix.extname(node.file).toLowerCase() !== '.fsproj';
                                 const frameworkArguments = node.frameworks.length > 1 ? node.frameworks.map((framework) => ['--framework', framework]) : [[]];
-                                const format = (...flags: readonly string[]) => frameworkArguments.map((framework) => ['dotnet', 'format', ...flags, node.file, '--no-restore', ...framework] as const);
+                                const format = ({ configuration }: (typeof node)['evaluated'], ...flags: readonly string[]) =>
+                                    frameworkArguments.map((framework) => ({ command: ['dotnet', 'format', ...flags, node.file, '--no-restore', ...framework] as const, ...(configuration !== node.evaluated.configuration && { env: { Configuration: configuration } }) }));
                                 const cleanPatterns = Array.dedupe([...(String.isNonEmpty(node.artifactsName) ? [posix.join(escapeGlob(node.artifacts), '*', escapeGlob(node.artifactsName))] : node.bases), ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
                                 const ownImports = Array.dedupe(closure.flatMap(Struct.get('imports')));
                                 const known = new Set([...ownImports, ...node.locks]);
                                 const listings = Array.dedupe([...[...inputs, ...closure.flatMap(Struct.get('testInputs'))].filter((at) => !known.has(at)), ...releases.flatMap(({ shipped, unshipped }) => [shipped, unshipped])].map(escapeGlob));
                                 const locked = new Map(node.packages.map((reference) => [reference.id.toLowerCase(), formatExternalName(reference)] as const));
-                                const formatInputs = readInputs(inputs, 'default', ...(referenced.length > 0 ? [{ input: 'default', projects: referenced }] : []));
+                                const releaseNotes = Array.fromNullishOr(node.releases).flatMap(({ shipped, unshipped }) => [shipped, unshipped]);
+                                const formatInputs = readInputs(compileFiles, 'default', ...compileInputs);
+                                const assembleInputs = (...owned: readonly string[]) => readInputs([...inputs, ...releaseNotes], ...owned, '^default', context.platformInput, ...nativeInputs);
                                 return {
                                     projects: {
                                         [node.root]: {
@@ -197,7 +221,7 @@ const plugin = Plugin({
                                                 {
                                                     verb: 'build',
                                                     target: {
-                                                        ...compile(['default'], ({ configuration, outputs, published, documents }) => {
+                                                        ...compile(assembles ? assembleInputs('default') : readInputs([...compileFiles, ...releaseNotes], 'default', context.platformInput, ...compileInputs), ({ configuration, outputs, published, documents }) => {
                                                             const modes = closure.map((each) => ({ file: each.file, platform: each.platform, configuration: (each.declared.find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase()) ?? each.evaluated).configuration }));
                                                             return {
                                                                 command: ['msbuild', ...build, `-p:Configuration=${configuration}`],
@@ -218,8 +242,8 @@ const plugin = Plugin({
                                                         cache: true,
                                                         dependsOn: [buildName],
                                                         inputs: [...formatInputs, context.platformInput],
-                                                        ...configure(({ configuration }) => ({
-                                                            commands: [...(supportsFormatting ? format('style', '--verify-no-changes') : []), ...node.checks.map((target): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'msbuild', node.file, `-t:${target}`, `-p:Configuration=${configuration}`])],
+                                                        ...configure((mode) => ({
+                                                            commands: [...(supportsFormatting ? format(mode, 'style', '--verify-no-changes') : []), ...node.checks.map((target): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'msbuild', node.file, `-t:${target}`, `-p:Configuration=${mode.configuration}`])],
                                                             ...formatDirectory,
                                                         })),
                                                         metadata: { description: `Reports ${node.name} build diagnostics${supportsFormatting ? ', checks IDE style' : ''}${node.checks.length > 0 ? `, runs ${node.checks.join(', ')}` : ''}` },
@@ -233,7 +257,7 @@ const plugin = Plugin({
                                                               target: {
                                                                   executor: context.nxExecutor('run'),
                                                                   weight: context.cores,
-                                                                  options: { commands: format(), ...formatDirectory },
+                                                                  options: { commands: format(node.evaluated), ...formatDirectory },
                                                                   parallelism: false,
                                                                   dependsOn: prerequisites,
                                                                   inputs: formatInputs,
@@ -302,7 +326,7 @@ const plugin = Plugin({
                                                               verb: 'pack',
                                                               release: node.released,
                                                               target: {
-                                                                  ...compile(['default', '{projectRoot}/README.md'], ({ configuration, packed }) => ({
+                                                                  ...compile(assembleInputs('default', '{projectRoot}/README.md'), ({ configuration, packed }) => ({
                                                                       command: ['msbuild', '-t:Pack', '-p:_IsPacking=true', '-p:NoBuild=true', `-p:Configuration=${configuration}`],
                                                                       outputs: [posix.join(escapeGlob(packed || node.root), '*.nupkg')],
                                                                   })),

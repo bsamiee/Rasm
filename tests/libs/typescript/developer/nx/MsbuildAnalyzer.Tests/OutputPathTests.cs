@@ -59,9 +59,10 @@ public sealed class OutputPathTests(OutputPathWorkspace analyzed) : IClassFixtur
 
         Assert.Contains(built, file => file.EndsWith(".dll", StringComparison.Ordinal) && release.Published.Any(folder => file.StartsWith($"{folder}/", StringComparison.Ordinal)));
         Assert.Contains(analyzed.Debugged, file => file.StartsWith(area, StringComparison.Ordinal) && file.EndsWith(".dll", StringComparison.Ordinal));
-        Assert.All(built, file => Assert.Contains(outputs, folder => file.StartsWith($"{folder}/", StringComparison.Ordinal)));
-        Assert.All(outputs, folder => Assert.Contains(built, file => file.StartsWith($"{folder}/", StringComparison.Ordinal)));
-        Assert.DoesNotContain(analyzed.Debugged, file => outputs.Any(folder => file.StartsWith($"{folder}/", StringComparison.Ordinal)));
+        Assert.All(built.Where(static file => !file.Contains("/obj/", StringComparison.Ordinal)), file => Assert.Contains(outputs, output => Holds(output, file)));
+        Assert.All(outputs, output => Assert.Contains(built, file => Holds(output, file)));
+        Assert.All(release.Assemblies, assembly => Assert.Contains(assembly, release.Outputs, StringComparer.Ordinal));
+        Assert.DoesNotContain(analyzed.Debugged, file => outputs.Any(output => Holds(output, file)));
         Assert.Equal(release.Packed, Path.GetDirectoryName(Assert.Single(packed))?.Replace('\\', '/'));
     }
 
@@ -78,10 +79,15 @@ public sealed class OutputPathTests(OutputPathWorkspace analyzed) : IClassFixtur
         Assert.DoesNotContain(node.Evaluated.Outputs, folder => assets.StartsWith($"{folder}/", StringComparison.Ordinal));
     }
 
+    private static bool Holds(string output, string file) => file.Equals(output, StringComparison.Ordinal) || file.StartsWith($"{output}/", StringComparison.Ordinal);
+
     // --- [EVALUATION]
 
     [Fact]
-    public void EveryTargetFrameworkAddsItsOwnFolders() => Assert.Equal(["apps/Multi/bin/Debug/net10.0", "apps/Multi/bin/Debug/net9.0", "apps/Multi/obj/Debug/net10.0", "apps/Multi/obj/Debug/net9.0"], analyzed.Node("apps/Multi/Multi.csproj").Evaluated.Outputs);
+    public void EveryTargetFrameworkAddsItsOwnFolderAndReferenceAssembly()
+        => Assert.Equal(
+            ["apps/Multi/bin/Debug/net10.0", "apps/Multi/bin/Debug/net9.0", "apps/Multi/obj/Debug/net10.0/ref/Multi.dll", "apps/Multi/obj/Debug/net9.0/ref/Multi.dll"],
+            analyzed.Node("apps/Multi/Multi.csproj").Evaluated.Outputs);
 
     [Fact]
     public void UnpublishableProjectReportsNoPublishFolder()

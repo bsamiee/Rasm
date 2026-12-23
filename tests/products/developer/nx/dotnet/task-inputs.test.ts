@@ -62,7 +62,7 @@ describe('task hashes', () => {
                 'out/Tests/Tests.dll': 'tests',
                 ...report({
                     'libs/Lib/Lib.csproj': { inputs: ['.globalconfig', 'Directory.Build.props'], testInputs: ['Directory.Build.props'], evaluated: { outputs: ['out/Lib'] } },
-                    'tests/Tests/Tests.csproj': { test: true, inputs: ['.globalconfig', 'Directory.Build.props'], testInputs: ['Directory.Build.props'], references: [{ root: 'libs/Lib', declared: 'tests/Tests/Tests.csproj', linked: true, namedOutput: false }], evaluated: { outputs: ['out/Tests'] } },
+                    'tests/Tests/Tests.csproj': { test: true, inputs: ['.globalconfig', 'Directory.Build.props'], testInputs: ['Directory.Build.props'], references: [{ root: 'libs/Lib', declared: 'tests/Tests/Tests.csproj', linked: true, copied: true, namedOutput: false }], evaluated: { outputs: ['out/Tests'] } },
                 }),
             })
             .graph(plugin);
