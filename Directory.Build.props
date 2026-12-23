@@ -28,11 +28,10 @@
         <NativeTreeRoot>$(RepositoryRoot).cache/.build/cmake/</NativeTreeRoot>
         <MetalConfigFile>$(RepositoryRoot).config/metal.cfg</MetalConfigFile>
         <XcodeConfigFile>$(RepositoryRoot).config/xcode/xcode.xcconfig</XcodeConfigFile>
-        <MacOSDeploymentTarget>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(XcodeConfigFile)')), '(?m)^MACOSX_DEPLOYMENT_TARGET *= *([^\s/]+)').Groups[1].Value)</MacOSDeploymentTarget>
     </PropertyGroup>
 
     <PropertyGroup Label="Build Output">
-        <Configuration>Release</Configuration>
+        <Configuration Condition="'$(Configuration)' == ''">Release</Configuration> <!-- dotnet format takes no configuration switch and reads one from the environment -->
         <DebugType>embedded</DebugType>
         <DeterministicSourcePaths>true</DeterministicSourcePaths>
         <EmbedAllSources>true</EmbedAllSources>
