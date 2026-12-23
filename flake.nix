@@ -47,7 +47,6 @@
           repository = "Rasm";
           grammars = ./tools/ast-grep/grammars;
           routes.blender = [ blenderProject ];
-          watch = [ ./Cargo.lock ];
         };
 
         perSystem =
@@ -246,15 +245,9 @@
                 ++ lib.optional isLinux pkgs.valgrind;
                 variables = {
                   CLANG_PATH = lib.getExe' sysroot "clang";
-                  DYLINT_HOME = "@cache@/dylint";
+                  # The driver's rpath names the toolchain store path, and Dylint rebuilds only a driver older than itself
+                  DYLINT_HOME.command = ''printf %s "''${XDG_CACHE_HOME:-$HOME/.cache}/dylint/${pkgs.local.cargo-dylint.version}-''${RUSTUP_HOME##*/}"'';
                   LIBCLANG_PATH = "${sysroot}/lib";
-                }
-                // lib.optionalAttrs isLinux { GUNGRAUN_RUNNER = "@cache@/gungraun/bin/gungraun-runner"; };
-                setup = lib.optionalAttrs isLinux {
-                  gungraun = ''
-                    locked=$(cargo pkgid gungraun-runner)
-                    cargo install --locked --root "''${GUNGRAUN_RUNNER%/bin/*}" "''${locked##*#}"
-                  '';
                 };
               };
 
