@@ -1,22 +1,15 @@
+import { findPackageJSON } from 'node:module';
 import { basename, dirname, join, relative } from 'node:path';
-import { execPath } from 'node:process';
-import { fileURLToPath } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { runBenchmarks } from '@rasm/bench/runner';
-import { run } from '@rasm/process/child/run';
-import compiler from '@typescript/native/package.json' with { type: 'json' };
-import { Array, Effect, FileSystem, Filter, Option, Record, Schema } from 'effect';
+import { API } from '@typescript/native/async';
+import { Array, Effect, Function, Record, Result, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const modes = [] as const;
-const TSC = fileURLToPath(new URL(compiler.bin.tsc, import.meta.resolve('@typescript/native/package.json')));
-const COUNTS = { type_instantiations: /^Instantiations:\s+(?<count>\d+)$/mv, type_count: /^Types:\s+(?<count>\d+)$/mv, symbol_count: /^Symbols:\s+(?<count>\d+)$/mv } as const;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodeSolution = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ files: Schema.Tuple([]) })));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -27,20 +20,31 @@ const decodeSolution = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.S
         modes,
         suites: {
             typecheck: Effect.fnUntraced(function* ({ workspace }) {
-                const fs = yield* FileSystem.FileSystem;
-                const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-typecheck-' });
-                const configs = yield* fs.glob(['libs/typescript/**/tsconfig*.json', '!**/{node_modules,dist}/**', '!**/tsconfig.base.json'], { root: workspace });
-                const programs = yield* Effect.filter(configs, (config) => Effect.map(fs.readFileString(join(workspace, config)), (text) => Option.isNone(decodeSolution(text))));
-                return yield* Effect.forEach(programs, (config, index) =>
-                    run([execPath, TSC, '-p', join(workspace, config), '--extendedDiagnostics', '--pretty', 'false', '--tsBuildInfoFile', join(scratch, `${index}.tsbuildinfo`), '--outDir', join(scratch, String(index))], { cwd: workspace }).pipe(
-                        Effect.map(({ stdout }) => ({
-                            name: `${relative('libs/typescript', dirname(config))} ${basename(config, '.json')}`,
-                            metrics: Record.filterMap(
-                                COUNTS,
-                                Filter.fromPredicateOption((pattern: RegExp) => Option.fromNullishOr(pattern.exec(stdout)?.groups?.['count']).pipe(Option.map((count) => ({ samples: Array.of(Number(count)), unit: 'count' as const, budget: 'instructions' as const, sampling: 'exact' as const })))),
-                            ),
-                        })),
+                const libraries = join(workspace, 'libs', 'typescript');
+                const api = yield* Effect.acquireDisposable(Effect.sync(() => new API({ cwd: workspace })));
+                const { projectReferences = [] } = yield* Effect.promise(() => api.parseConfigFile(join(workspace, 'tsconfig.json')));
+                const programs = yield* Effect.forEach(projectReferences, ({ path }) =>
+                    Effect.map(
+                        Effect.promise(() => api.parseConfigFile(path)),
+                        ({ fileNames, options }) => {
+                            const listed = Array.filterMap(fileNames, (file) => Result.map(Result.fromNullishOr(findPackageJSON('.', pathToFileURL(file)), Function.constVoid), (manifest) => ({ file, library: relative(libraries, dirname(manifest)) })));
+                            return Record.toEntries(
+                                Array.groupBy(
+                                    listed.filter(({ library }) => !library.startsWith('..')),
+                                    Struct.get('library'),
+                                ),
+                            ).map(([library, rows]) => ({ name: `${library} ${basename(path, '.json')}`, files: rows.map(Struct.get('file')), options: { ...Struct.omit(options, ['declarationDir', 'plugins']), Effect: undefined, checkers: 1, rootDir: workspace } }));
+                        },
                     ),
+                );
+                return yield* Effect.forEach(
+                    programs.flat(),
+                    Effect.fnUntraced(function* ({ name, files, options }) {
+                        const program = yield* Effect.acquireDisposable(Effect.promise(() => api.createProgram(files, options)));
+                        yield* Effect.promise(() => program.getSemanticDiagnostics(files));
+                        const { instantiationCount, typeCount, symbolCount } = yield* Effect.promise(() => program.getStatistics());
+                        return { name, metrics: Record.map({ type_instantiations: instantiationCount, type_count: typeCount, symbol_count: symbolCount }, (count) => ({ samples: Array.of(count), unit: 'count' as const, budget: 'instructions' as const, sampling: 'exact' as const })) };
+                    }, Effect.scoped),
                 );
             }, Effect.scoped),
         },
