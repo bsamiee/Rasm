@@ -200,17 +200,17 @@ Checkers reading every language own facts no one file shows:
 
 File tools share responsibility for structured data and text.
 
-| [INDEX] | [KIND]          | [CHECKER]                          | [SETTINGS]                                   |
-| :-----: | :-------------- | :--------------------------------- | :------------------------------------------- |
-|  [01]   | TOML            | `tombi` with `--error-on-warnings` | `[tool.tombi]`                               |
-|  [02]   | JSON            | `oxfmt`, `ast-grep` duplicate keys | `.oxfmtrc.json`                              |
-|  [03]   | HTML            | `dprint` markup plugin             | `.config/dprint.json` `markup`               |
-|  [04]   | Markdown        | `writing:prose` on edited files    | Prose skill                                  |
-|  [05]   | Pkl             | `pkl-format`                       | None                                         |
-|  [06]   | Workflows       | `arbitre`                          | `.github/arbitre.yaml`                       |
-|  [07]   | Nix             | `nixfmt`                           | None                                         |
-|  [08]   | Paths and modes | `hk` builtins                      | `.config/hk.pkl`                             |
-|  [09]   | Other text      | `editorconfig-checker`             | `.editorconfig`                              |
+| [INDEX] | [KIND]          | [CHECKER]                          | [SETTINGS]                     |
+| :-----: | :-------------- | :--------------------------------- | :----------------------------- |
+|  [01]   | TOML            | `tombi` with `--error-on-warnings` | `[tool.tombi]`                 |
+|  [02]   | JSON            | `oxfmt`, `ast-grep` duplicate keys | `.oxfmtrc.json`                |
+|  [03]   | HTML            | `dprint` markup plugin             | `.config/dprint.json` `markup` |
+|  [04]   | Markdown        | `writing:prose` on edited files    | Prose skill                    |
+|  [05]   | Pkl             | `pkl-format`                       | None                           |
+|  [06]   | Workflows       | `arbitre`                          | `.github/arbitre.yaml`         |
+|  [07]   | Nix             | `nixfmt`                           | None                           |
+|  [08]   | Paths and modes | `hk` builtins                      | `.config/hk.pkl`               |
+|  [09]   | Other text      | `editorconfig-checker`             | `.editorconfig`                |
 
 Clangd reads its own configuration. The editor uses `.config/clangd.schema.json` to accept compilation database directories and the keywords `None` and `Ancestors`. Arbitre reads GitHub workflows, actions and Dependabot settings.
 
@@ -224,12 +224,12 @@ Clangd reads its own configuration. The editor uses `.config/clangd.schema.json`
 
 `hk` steps share one form:
 - Import `hk:/Config.pkl` and `hk:/Builtins.pkl`, which the installed `hk` serves. Evaluation by `pkl` takes `--external-module-reader hk='hk read'`
-- `cache_inputs` replaces the selected files in an `hk` cache key. Keep file batches distinct when their inputs differ
+- Set `cache = true` where the contents of the selected files alone decide the result (`check-merge-conflict`)
+- Leave `cache` off for a check that reads configuration, definitions, an environment, a file mode or the Git index, as tools keep their own caches
+- Omit `cache_inputs`, which replaces the selected files in the key and hashes every match in the repository for each selection
 - Use `hk check --all` to include unchanged files after configuration changes
-- `hk` hashes CMake definitions. Keep gersemi's cache off because a definition can change at the same path
 - PMD reads the class files from `javac`, so `pmd` depends on `javac` in both hooks
 - Formatters depend on each step whose fix writes their files (`ruff-format` on `ruff` and `ast-grep`), so `hk fix` formats last
-- Leave result caching off when file contents cannot capture the inputs, including file modes, Git index entries and online lookups
 - Tools skip paths their own configuration ignores, and a step derives an `exclude` only where a tool fails a run whose files it all ignores
 - `diagnostic_format` prefers SARIF, then the builtin's format, then `gcc` where the tool writes a trailing rule id
 - Shell steps holding a pipe set `shell = "bash -o errexit -o pipefail -c"`, as a missing program before a pipe otherwise passes

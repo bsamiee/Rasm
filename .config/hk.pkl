@@ -9,22 +9,15 @@ display_skip_reasons = List()
 fail_fast = false
 recheck_after_fix = true
 
-local isMacOS = platform.current.operatingSystem.name == "macOS"
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 // --- [STEPS]
 
 local configured: Mapping<String, Step> = new {
-  local clangFormatConfig = "**/{.clang-format,_clang-format}"
   local cmakeFiles = "{CMakeLists.txt,*.cmake}{,.in}"
 
-  local function inputs(pattern): List<String> =
-    List("flake.nix", "flake.lock")
-      + (if (pattern is String) List(pattern) else pattern)
-
-  local function command(arguments: List<String>, access: CommandEffect): CommandSpec = new CommandSpec {
-    command = new Command { argv = arguments }
+  local function command(run: String | List<String>, access: CommandEffect): CommandSpec = new CommandSpec {
+    command = if (run is String) run else new Command { argv = run }
     effect = access
   }
 
@@ -57,7 +50,6 @@ local configured: Mapping<String, Step> = new {
 
   ["check-case-conflict"] = Builtins.check_case_conflict
   ["check-executables-have-shebangs"] = (Builtins.check_executables_have_shebangs) {
-    cache = true
     types = List("executable")
   }
 
@@ -78,8 +70,6 @@ local configured: Mapping<String, Step> = new {
         "**/{.editorconfig,.gitattributes,.gitignore,LICENSE}",
       )
     exclude = List("**/fixtures/**", "**/\(cmakeFiles)")
-    cache = true
-    cache_inputs = inputs(glob)
     local checker = List("editorconfig-checker", "-format", "gcc", "-no-color")
     check { command { argv = checker + List("{{files}}") } }
     fix { command { argv = checker + List("-fix", "{{files}}") } }
@@ -100,20 +90,12 @@ local configured: Mapping<String, Step> = new {
 
   ["dprint"] = (Builtins.dprint) {
     glob = "**/*.{css,html}"
-    cache = true
-    cache_inputs =
-      inputs(glob) + List(".config/dprint.json", "pnpm-workspace.yaml", "pnpm-lock.yaml")
     depends = "stylelint"
   }
 
-  ["nix-fmt"] = (Builtins.nix_fmt) {
-    cache = true
-    cache_inputs = inputs(glob)
-  }
+  ["nix-fmt"] = Builtins.nix_fmt
 
   ["pkl-format"] = (Builtins.pkl_format) {
-    cache = true
-    cache_inputs = inputs("**/*.pkl")
     depends = "editorconfig-checker"
     shell = null
     check_list_files = command(List("pkl", "format", "--diff-name-only", "{{files}}"), "read")
@@ -124,8 +106,6 @@ local configured: Mapping<String, Step> = new {
     exclude =
       (super.exclude as List<String>)
         + List("**/*.{yaml,yml}", Builtins.tombi_format.glob as String)
-    cache = true
-    cache_inputs = inputs(glob) + List("**/.editorconfig", "**/.gitignore")
     depends = List("ast-grep", "oxlint")
     check_diff = null
   }
@@ -169,8 +149,6 @@ local configured: Mapping<String, Step> = new {
 
   ["google-java-format"] = (Builtins.google_java_format) {
     local formatter = List("google-java-format", "--aosp")
-    cache = true
-    cache_inputs = inputs(glob)
     check { command { argv = formatter + List("--dry-run", "--set-exit-if-changed", "{{files}}") } }
     check_list_files { command { argv = formatter + List("--dry-run", "{{files}}") } }
     fix { command { argv = formatter + List("--replace", "{{files}}") } }
@@ -212,8 +190,6 @@ local configured: Mapping<String, Step> = new {
   ["pmd"] = new Step {
     local ruleset = ".config/pmd.xml"
     glob = "**/*.java"
-    cache = true
-    cache_inputs = inputs(glob) + List(ruleset, ".config/hk.pkl")
     depends = "javac"
     check = new CommandSpec {
       command =
@@ -227,10 +203,6 @@ local configured: Mapping<String, Step> = new {
 
   local scriptFiles = List("**/*.py", "**/*.py.lock")
   local python = new Step {
-    cache = true
-    cache_inputs =
-      inputs(scriptFiles)
-        + List("**/*.pyi", "**/pyproject.toml", "**/py.typed", "**/uv.lock", "**/.gitignore")
     depends = "ruff-format"
   }
 
@@ -329,8 +301,6 @@ local configured: Mapping<String, Step> = new {
   ["dotnet-format"] = new Step {
     local whitespace = List("dotnet", "format", "whitespace", "--folder")
     glob = "**/*.cs"
-    cache = true
-    cache_inputs = inputs(glob) + List("**/.editorconfig")
     depends = "ast-grep"
     env { ["DOTNET_EnableDiagnostics"] = "0" }
     check = command(whitespace + List("--verify-no-changes", "--include", "{{files}}"), "read")
@@ -343,8 +313,6 @@ local configured: Mapping<String, Step> = new {
     local clangFormat = List("clang-format", "--fail-on-incomplete-format")
     glob = "**/*.{c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp}"
     batch = true
-    cache = true
-    cache_inputs = inputs(glob) + List(clangFormatConfig)
     apply_check_diff = false
     depends = "ast-grep"
     check { command { argv = clangFormat + List("--dry-run", "-Werror", "{{files}}") } }
@@ -354,8 +322,6 @@ local configured: Mapping<String, Step> = new {
 
   local function standaloneClang(pattern: String, flags: List<String>): Step = new Step {
     glob = pattern
-    cache = true
-    cache_inputs = inputs(glob) + List("**/.clang-tidy")
     check =
       command(
         List(
@@ -373,40 +339,20 @@ local configured: Mapping<String, Step> = new {
   }
 
   ["clang-tidy-fixtures"] = standaloneClang("tests/**/fixtures/cpp/**/*.cpp", List("-std=c++2d"))
-  when (isMacOS) {
-    ["clang-tidy-templates"] = (
-      standaloneClang(
-        "plugins/**/templates/**/*.m",
-        List("-std=c2y", "-fobjc-arc", "-fobjc-arc-exceptions", "-O2", "-Wall", "-Werror"),
-      )
-    ) {
-      cache_inputs = super.cache_inputs!! + List("plugins/**/templates/**/*.h")
-    }
-  }
 
   ["gersemi"] = new Step {
     local definitions = List(".config/cmake", "libs/cpp/rhino/values", "tests/support/cpp")
     glob = "**/\(cmakeFiles)"
-    cache = true
-    cache_inputs = inputs(glob)
     local gersemi =
       #"gersemi --line-length 200 --safe --warnings-as-errors --no-cache --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "$VCPKG_ROOT"/ports/vcpkg-cmake*/vcpkg_*.cmake "$CATCH2_CMAKE""#
         + " "
         + definitions.join(" ")
-    check = new CommandSpec {
-      command = "\(gersemi) --check --diff {{files}}"
-      effect = "read"
-    }
-    fix = new CommandSpec {
-      command = "\(gersemi) --in-place {{files}}"
-      effect = "write"
-    }
+    check = command("\(gersemi) --check --diff {{files}}", "read")
+    fix = command("\(gersemi) --in-place {{files}}", "write")
   }
 
   ["vcpkg"] = new Step {
     glob = "**/vcpkg.json"
-    cache = true
-    cache_inputs = inputs(glob)
     check_diff =
       formatDiff(
         List(
@@ -435,15 +381,19 @@ local configured: Mapping<String, Step> = new {
 
   // --- [APPLE]
 
-  when (isMacOS) {
+  when (platform.current.operatingSystem.name == "macOS") {
+    ["clang-tidy-templates"] =
+      standaloneClang(
+        "plugins/**/templates/**/*.m",
+        List("-std=c2y", "-fobjc-arc", "-fobjc-arc-exceptions", "-O2", "-Wall", "-Werror"),
+      )
+
     ["plutil"] = new Step {
       glob = "**/*.{plist,entitlements}"
-      cache = true
       check = command(List("plutil", "-lint", "-s", "{{files}}"), "read")
     }
 
     ["swiftlint"] = (Builtins.swiftlint) {
-      local swiftlintConfig = ".config/swiftlint.yml"
       local swiftlint =
         List(
           "swiftlint",
@@ -451,10 +401,8 @@ local configured: Mapping<String, Step> = new {
           "--quiet",
           "--force-exclude",
           "--config",
-          swiftlintConfig,
+          ".config/swiftlint.yml",
         )
-      cache = true
-      cache_inputs = inputs(glob) + List(swiftlintConfig)
       check { command { argv = swiftlint + List("{{files}}") } }
       fix { command { argv = swiftlint + List("--fix", "{{files}}") } }
       diagnostic_format = "gcc-paren"
@@ -463,8 +411,6 @@ local configured: Mapping<String, Step> = new {
     ["swift-format"] = new Step {
       local options = List("--parallel", "{{files}}")
       glob = "**/*.swift"
-      cache = true
-      cache_inputs = inputs(glob) + List("**/.swift-format")
       depends = List("swiftlint", "ast-grep")
       check = command(List("swift", "format", "lint", "--strict") + options, "read")
       fix = command(List("swift", "format", "format", "--in-place") + options, "write")
@@ -473,7 +419,6 @@ local configured: Mapping<String, Step> = new {
 
     ["xcprojformatter"] = new Step {
       glob = "**/project.xcproj"
-      cache = true
       check_diff = formatDiff(List("xcrun", "xcprojformatter"), List())
     }
   }
