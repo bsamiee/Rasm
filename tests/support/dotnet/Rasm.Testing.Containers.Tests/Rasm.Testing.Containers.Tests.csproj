@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup>
+        <Description>Image pins of Rasm.Testing.Containers</Description>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../Rasm.Testing.Containers/Rasm.Testing.Containers.csproj" />
+    </ItemGroup>
+</Project>
