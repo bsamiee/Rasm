@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { escapeGlob, hashArray, normalizePath } from '@nx/devkit';
 import { FileLock, globWithWorkspaceContext, isCI, workspaceRootInner } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
-import { Array, Boolean, Config, Duration, Effect, FileSystem, Function, Match, Option, Record, Result, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
+import { Array, Boolean, Config, DateTime, Duration, Effect, FileSystem, Function, Match, Option, Record, Result, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import which from 'which';
 import { NxError } from '#/errors';
@@ -16,6 +16,7 @@ const ENVIRONMENT = { DOTNET_CLI_USE_MSBUILD_SERVER: '0', DOTNET_EnableDiagnosti
 const OPTIONS = ['-property:RunAnalyzers=false', '-property:MSBuildEnableWorkloadResolver=false'];
 const PACKAGED = fileURLToPath(import.meta.resolve('#/msbuild/dist/MsbuildAnalyzer.dll'));
 const PROJECT = format({ dir: dirname(dirname(PACKAGED)), name: parse(PACKAGED).name, ext: '.csproj' });
+const KEPT = Duration.days(7);
 const NUGET_CONFIGS = ['nuget.config', 'NuGet.config', 'NuGet.Config'];
 const SOURCES = '{*.csproj,**/*.cs,packages.lock.json}';
 const VERSION = /^<Version\b(?:[^"'>]|"[^"]*"|'[^']*')*>(?<body>(?:<!--[\s\S]*?-->|[^<])*?)<\/Version\s*>/dv;
@@ -99,6 +100,16 @@ const launch = Effect.fnUntraced(function* (workspaceRoot: string, { dotnet, edi
             const { subject, stdout, stderr } = yield* run([dotnet, 'publish', PROJECT, '--artifacts-path', join(stage, 'artifacts'), '--output', output, ...OPTIONS], spawned);
             yield* fs.access(join(output, basename(binary))).pipe(Effect.catchReason('PlatformError', 'NotFound', () => NxError.of({ _tag: 'Missing', expected: basename(binary) }, subject, `${stdout}${stderr}`)));
             yield* fs.rename(output, directory);
+            const expiry = yield* DateTime.now.pipe(Effect.map(DateTime.subtractDuration(KEPT)));
+            yield* Effect.forEach(
+                yield* fs.readDirectory(store),
+                (name) =>
+                    fs.stat(join(store, name)).pipe(
+                        Effect.flatMap(({ mtime }) => (Option.exists(mtime, (used) => DateTime.isLessThan(DateTime.fromDateUnsafe(used), expiry)) ? fs.remove(join(store, name), { recursive: true, force: true }) : Effect.void)),
+                        Effect.ignore,
+                    ),
+                { discard: true },
+            );
         });
         const claim = Effect.gen(function* () {
             yield* fs.makeDirectory(store, { recursive: true });
@@ -114,6 +125,8 @@ const launch = Effect.fnUntraced(function* (workspaceRoot: string, { dotnet, edi
             yield* Effect.when(publish, absent);
         });
         yield* claim.pipe(Effect.scoped, Effect.when(absent));
+        const used = yield* DateTime.now.pipe(Effect.map(DateTime.toDateUtc));
+        yield* fs.utimes(directory, used, used).pipe(Effect.ignore);
         return binary;
     });
     const runtime = yield* Effect.cached(editable ? published : Effect.succeed(PACKAGED));

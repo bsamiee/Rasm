@@ -275,7 +275,7 @@ Facts the files cannot show:
 Graph evaluation:
 - `MsbuildAnalyzer` evaluates projects in one process, using the SDK MSBuild Locator resolves from the workspace root
 - Plugins of one graph share each project's evaluation, and a failed evaluation runs again on the next request
-- Every checkout of a machine runs one analyzer from `$XDG_CACHE_HOME/MsbuildAnalyzer/<key>`, which Forge maintenance collects by age
+- Every checkout of a machine runs one analyzer from `$XDG_CACHE_HOME/MsbuildAnalyzer/<key>`, and publishing a key removes keys unused for a week
 - `dotnet msbuild -preprocess` without checkout paths, sources, lock and NuGet configuration decide the key
 - Existing publications run without a lock, private `HOME` folders included. A miss locks its key and renames a finished publish into place
 - Packages run the DLL published to `msbuild/dist/`, which Nx replaces whole as the output of `MsbuildAnalyzer:build`
