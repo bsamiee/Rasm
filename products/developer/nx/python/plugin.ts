@@ -192,7 +192,7 @@ const plugin = Plugin({
             });
             const allEditables = Array.dedupe(Record.values(manifests).flatMap(Struct.get('editables')));
             const providers = Map.groupBy(
-                [...locked.distributions].flatMap(([id, { name }]) => (name === undefined || id in locals ? [] : [{ id, name }])),
+                Record.toEntries(locked.resolution).flatMap(([id, { name }]) => (name === undefined || id in locals ? [] : [{ id, name }])),
                 Struct.get('name'),
             );
             const manifestOwners = new Set([...files].filter((at) => hostedFiles.has(posix.basename(at))).flatMap((at) => Array.fromNullishOr(NxWorkspace.ancestors(at).find((f) => localRoots.has(f)))));
@@ -208,7 +208,7 @@ const plugin = Plugin({
             const interpreterInputs = [...['.python-version', '.python-versions', 'uv.toml'].map((f) => NxWorkspace.fileset(root, f)), { runtime: `uv --color never --project . self version --short && ${interpreter} --show-version` }, context.platformInput, ...INTERPRETER.map((name) => ({ env: name }))];
             const frozenInputs = [NxWorkspace.fileset(lock), ...interpreterInputs];
             const lockedInputs = [...Array.dedupe([root, ...discoveredDirs, ...localRoots]).map((d) => NxWorkspace.fileset(d, MANIFEST)), ...RESOLUTION.map((name) => ({ env: name })), ...frozenInputs];
-            const localNames = (ids: Iterable<string>, nameFor: (d: string, dist: string) => string = (_, dist) => dist) => Array.dedupe([...ids].flatMap((id) => Option.zipWith(Record.get(locals, id), Option.fromUndefinedOr(locked.distributions.get(id)?.name), nameFor).pipe(Option.toArray))).toSorted();
+            const localNames = (ids: Iterable<string>, nameFor: (d: string, dist: string) => string = (_, dist) => dist) => Array.dedupe([...ids].flatMap((id) => Option.zipWith(Record.get(locals, id), Option.fromUndefinedOr(locked.resolution[id]?.name), nameFor).pipe(Option.toArray))).toSorted();
 
             return {
                 sources,
@@ -217,7 +217,7 @@ const plugin = Plugin({
                 executables: ['uv'],
                 warnings: Array.fromNullishOr(stale).map((reason) => `no checker, test, or build target from ${lock}: ${reason}`),
                 members: projects.map((member) => {
-                    const pkg = locked.distributions.get(member.id);
+                    const pkg = locked.resolution[member.id];
                     const own = locked.groups(member.id);
                     const owner = member.root === root;
                     const ancestors = NxWorkspace.ancestorsOrSelf(member.root);
@@ -419,7 +419,8 @@ const plugin = Plugin({
                                           ...CACHED_TOOLS.flatMap((tool) => [posix.join(Glob.escape(toolCaches(context.cacheRoot, tool)), '*'), ...everyone.map(({ name }) => `!${Glob.escape(toolCache(context.cacheRoot, tool, name))}`)]),
                                       ])
                                     : [];
-                            const clean = { ...(sweep.length > 0 && { patterns: sweep }), ...(cachePatterns.length > 0 && { cachePatterns }) };
+                            const removed = [...(packaged ? Array.fromNullishOr(outputPath).map((at) => Glob.escape(at)) : []), ...sweep];
+                            const clean = { ...(removed.length > 0 && { patterns: removed }), ...(cachePatterns.length > 0 && { cachePatterns }) };
                             const linked = Array.dedupe(
                                 locked
                                     .extras(member.id)
@@ -428,8 +429,7 @@ const plugin = Plugin({
                             )
                                 .filter((at) => at !== member.root && everyone.some((o) => o.root === at))
                                 .map(NxWorkspace.projectAt);
-                            const buildCmd = ['uv', 'build', '--project', '.', '--package', member.name, '--no-sources', ...Array.fromNullishOr(range).flatMap((spec) => ['--python', spec]), ...Array.fromNullishOr(outputPath).flatMap((at) => ['--out-dir', posix.relative(root, at), '--clear', '--no-create-gitignore'])];
-                            const buildOutputs = outputPath === undefined ? [`${distribution}.tar.gz`, `${distribution}-*.whl`, '.gitignore'].map((f) => NxWorkspace.fileset(folder, f)) : [NxWorkspace.fileset(outputPath)];
+                            const buildCmd = ['uv', 'build', '--project', '.', '--package', member.name, '--no-sources', ...flag('--python', range), '--out-dir', posix.relative(root, folder)];
                             const checkRow = (technology: string, { commands, ...target }: Pick<TargetConfiguration, 'inputs' | 'weight' | 'metadata'> & { readonly commands: readonly object[] }) => ({
                                 verb: 'check',
                                 merge: true,
@@ -465,8 +465,8 @@ const plugin = Plugin({
                                           executor: 'nx:run-commands',
                                           cache: true,
                                           options: { command: buildCmd, cwd: root },
-                                          inputs: [...projectFiles, NxWorkspace.fileset(root, MANIFEST), ...interpreterInputs],
-                                          outputs: buildOutputs,
+                                          inputs: [...projectFiles, NxWorkspace.fileset(root, MANIFEST), ...interpreterInputs, ...COMPILER.map((name) => ({ env: name }))],
+                                          outputs: [`${distribution}.tar.gz`, `${distribution}-*.whl`, '.gitignore'].map((file) => NxWorkspace.fileset(folder, file)),
                                           metadata: { help: Plugin.help('uv build --help', '--wheel') },
                                       } satisfies TargetConfiguration,
                                   }
