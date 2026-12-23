@@ -35,6 +35,7 @@
 #include "rhino/render/holds.hpp"
 #include "rhino/session/display.h"
 #include "rhino/session/interface.h"
+#include "rhino/session/interface_digest.h"
 #include "rhino/session/session.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"

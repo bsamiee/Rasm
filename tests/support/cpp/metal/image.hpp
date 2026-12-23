@@ -47,7 +47,7 @@ struct alignas(sizeof(metal_step_header)) Instruction {
 struct Image {
     static constexpr NSUInteger table_width = 16'384U;
 
-    test::metal::Compute_harness gpu = checked(test::metal::Compute_harness::open(TEST_METALLIB));
+    test::metal::Compute_harness gpu = checked(test::metal::Compute_harness::open());
     MTLSize extent{};
 
     auto plane(std::span<const std::array<float, 4>> samples, NSUInteger width, std::source_location source = std::source_location::current()) const -> id<MTLTexture> _Nonnull {
@@ -157,7 +157,7 @@ struct Image {
 
 auto with_image(NSUInteger width, NSUInteger height, std::invocable<const Image&> auto run, std::source_location source = std::source_location::current()) {
     @autoreleasepool {
-        const Image image{.gpu = checked(test::metal::Compute_harness::open(TEST_METALLIB), source), .extent = MTLSizeMake(width, height, 1U)};
+        const Image image{.gpu = checked(test::metal::Compute_harness::open(), source), .extent = MTLSizeMake(width, height, 1U)};
         return std::invoke(std::move(run), image);
     }
 }
