@@ -52,7 +52,7 @@ C, C++, and MSL take the NL.10 form that capitalizes a project's own types, as v
 - `snake_case`: enumerators, functions, variables, data members, namespaces (`draw_list`)
 - `_` suffix: private data members, as a member function and a data member cannot share a name (`count_` behind `count()`)
 - `PascalCase`: template parameters (`Value`, `Allocator`)
-- `UPPER_CASE`: macros alone (`RHINO_INTERFACE_DIGEST`)
+- `UPPER_CASE`: macros alone (`BENCH_NOEXCEPT`)
 - C interfaces open every exported type, enumerator, and function with their library's field, as C has no namespaces (`rhino_point`)
 - C interface enumerators open with their enum's name (`rhino_status_done`), and functions end on a verb (`rhino_gumball_frame_read`)
 - C flag enums end on `_flags` and declare `__attribute__((flag_enum))` to bind as `[Flags]` in C# and an option set in Swift

@@ -104,6 +104,7 @@ add_subdirectory(tests/libs/cpp/rhino/package)
 add_subdirectory(tests/libs/cpp/rhino/render)
 add_subdirectory(tests/libs/cpp/rhino/session)
 add_subdirectory(tests/libs/cpp/rhino/values)
+add_subdirectory(tests/libs/cpp/rhino/values/status)
 add_subdirectory(tests/libs/cpp/rhino/viewport)
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------

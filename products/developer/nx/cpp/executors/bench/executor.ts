@@ -5,7 +5,7 @@ import { BenchGate } from '@rasm/benchmark/gate';
 import { checkouts } from '@rasm/nx/checkouts';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
-import { Array, Console, Effect, FileSystem, Record, Ref, Schema, Struct } from 'effect';
+import { Array, Cause, Console, Effect, FileSystem, Option, Record, Ref, Schema, Struct } from 'effect';
 import { CMakeTree } from '#/cmake-tree';
 import { Report } from '#/executors/bench/report';
 
@@ -25,14 +25,13 @@ const runBench = executor(
     Schema.Struct({
         tree: Schema.String.annotate({ description: 'Folder of the presets file, relative to the workspace root' }),
         preset: Schema.NonEmptyString.annotate({ description: 'Configure preset of the build target, which the merge-base checkout configures before its build' }),
-        executables: Schema.Array(Schema.String).check(Schema.isMinLength(1)).annotate({ description: 'Built benchmark executable paths relative to the workspace root' }),
         outputDir: Schema.String.annotate({ description: 'Directory relative to the workspace root where the report of each executable is written' }),
         minTime: executor.defaulted(Schema.Finite.check(Schema.isGreaterThan(0)), 0.1, 'Seconds each case runs in one timed process'),
         minWarmupTime: executor.defaulted(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), 0.05, 'Seconds each case warms up in one timed process'),
         ...checkouts.options,
         ...BenchGate.options({ minDeltaRatio: 0.05, instructionMinDeltaRatio: 0.01, allocTolerance: 0.01, allocToleranceBytes: 64 }),
     }).annotate({ description: 'Runs Release Google Benchmark executables of the workspace and of its merge base in interleaved rounds of a timed and an allocation-counting process' }),
-    function* ({ tree, preset, executables, outputDir, base, minTime, minWarmupTime, __unparsed__: words, ...thresholds }, context) {
+    function* ({ tree, preset, outputDir, base, minTime, minWarmupTime, __unparsed__: words, ...thresholds }, context) {
         const { root, project } = context;
         const fs = yield* FileSystem.FileSystem;
         yield* refuse(
@@ -40,17 +39,24 @@ const runBench = executor(
             'a measured run refuses Metal validation, capture, and HUD variables',
             project.name,
         );
+        const measured = Effect.fnUntraced(function* (at: string) {
+            const { leftOut, benchmarks } = yield* Effect.flatMap(new CMakeTree({ workspaceRoot: at, tree }).configure(preset), ({ member }) => member(project));
+            return { leftOut, suites: Record.fromIterableWith(benchmarks, (executable) => [basename(executable).replace(/\.exe$/iv, ''), executable]) };
+        }, Effect.scoped);
+        const latest = yield* measured(root);
+        yield* Option.match(latest.leftOut, { onNone: () => Effect.void, onSome: Cause.done });
+        const checkout = yield* checkouts(context, { base });
+        const sides = { base: { ...checkout.base, ...(yield* measured(checkout.base.root)) }, head: { ...checkout.head, ...latest } };
         const rounds = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-cpp-' });
         const timedFlags = [...ONCE, `--benchmark_min_time=${minTime}s`, `--benchmark_min_warmup_time=${minWarmupTime}`];
-        const sides = yield* checkouts(context, { base, prepare: (at) => Effect.scoped(new CMakeTree({ workspaceRoot: at, tree }).configure(preset)) });
         yield* Effect.validate(
-            executables,
-            Effect.fnUntraced(function* (executable) {
-                const suite = basename(executable).replace(/\.exe$/iv, '');
-                const latest = yield* Ref.make<readonly Report[]>([]);
-                const invoke = Effect.fnUntraced(function* ({ root: at, environment }: (typeof sides)['head'], label: string, flags: readonly string[], counting: Record.ReadonlyRecord<string, string>) {
+            Record.keys(latest.suites),
+            Effect.fnUntraced(function* (suite) {
+                const reported = yield* Ref.make<readonly Report[]>([]);
+                const invoke = Effect.fnUntraced(function* ({ root: at, environment, suites }: (typeof sides)['head'], label: string, flags: readonly string[], counting: Record.ReadonlyRecord<string, string>) {
                     const outFile = join(rounds, `${suite}.${label}.json`);
-                    yield* run([join(at, executable), ...words, ...flags, `--benchmark_out=${outFile}`, '--benchmark_out_format=json'], { cwd: at, env: { ...environment, ...counting } });
+                    const executable = yield* Effect.fromNullishOr(suites[suite]);
+                    yield* run([executable, ...words, ...flags, `--benchmark_out=${outFile}`, '--benchmark_out_format=json'], { cwd: at, env: { ...environment, ...counting } });
                     return yield* Effect.flatMap(fs.readFileString(outFile), (text) => Report.decode(text, suite, outFile));
                 });
                 const round = Effect.fnUntraced(function* (side: (typeof sides)['head'], label: string) {
@@ -72,13 +78,13 @@ const runBench = executor(
                         ...sides,
                         measure: (side, label) =>
                             round(side, label).pipe(
-                                Effect.tap((report) => Effect.when(Ref.set(latest, [report]), Effect.succeed(side === sides.head))),
+                                Effect.tap((report) => Effect.when(Ref.set(reported, [report]), Effect.succeed(side === sides.head))),
                                 Effect.map(Struct.get('suite')),
                             ),
                     })
                     .pipe(
                         Effect.tapError(() =>
-                            Ref.get(latest).pipe(
+                            Ref.get(reported).pipe(
                                 Effect.flatMap((reports) =>
                                     Effect.forEach(
                                         reports.flatMap((report) => report.suite.benchmarks.map(({ name }) => [name, ...report.causes(name)])).filter((lines) => lines.length > 1),

@@ -31,6 +31,7 @@ string(SHA256 digest "${manifest}")
 string(SUBSTRING "${digest}" 0 16 digest)
 
 foreach(output content IN ZIP_LISTS interface_output interface_content)
+    string(REPLACE "\\n" "\n" content "${content}")
     file(CONFIGURE OUTPUT "${output}" CONTENT "${content}\n" @ONLY)
 endforeach()
 if(NOT DEFINED interface_output)
