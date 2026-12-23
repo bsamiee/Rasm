@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-workspace",
     "version": "0.1.0",
-    "description": "Nx plugin inferring the workspace root project with artifact cleanup, upgrades, and one record per run for task telemetry, CI summaries and callers on other machines",
+    "description": "Nx plugin inferring the workspace root project with artifact cleanup, upgrades, and task execution metrics and CI summaries",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -16,11 +16,9 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@opentelemetry/semantic-conventions": "catalog:",
         "@rasm/metrics": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
-        "@rasm/telemetry": "workspace:*",
         "effect": "catalog:"
     },
     "devDependencies": {

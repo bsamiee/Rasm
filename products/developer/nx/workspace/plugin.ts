@@ -59,7 +59,6 @@ const plugin = Plugin({
                   })
                 : unregistered('.'),
     hooks: {
-        preTasksExecution: (_, { id }) => Effect.asVoid(recordTasks.start(id)),
         postTasksExecution: Effect.fnUntraced(function* (_, context) {
             const { taskResults, workspaceRoot, targetName } = context;
             const clean = Record.values(taskResults).find(({ status, task: { projectRoot, target } }) => status === 'success' && projectRoot === '.' && target.target === targetName('clean') && target.configuration === 'cache');
@@ -71,7 +70,7 @@ const plugin = Plugin({
                       Effect.flatMap(({ run }) => run([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx')), 'reset', '--only-workspace-data', '--only-daemon'], { cwd: workspaceRoot, stdout: 'inherit', stderr: 'inherit' })),
                       Effect.when(live),
                   );
-            yield* recordTasks.finish(context);
+            yield* recordTasks(context);
         }),
     },
 });
