@@ -22,12 +22,7 @@
                             "required": ["apply"],
                             "additionalProperties": true
                         },
-                        {
-                            "type": "object",
-                            "properties": { "executor": { "type": "string", "minLength": 1 }, "options": { "type": "object" }, "forwardAllArgs": { "type": "boolean" }, "seedFlags": { "type": "array", "items": { "type": "string", "minLength": 1 } } },
-                            "required": ["executor"],
-                            "additionalProperties": true
-                        }
+                        { "type": "object", "properties": { "executor": { "type": "string", "minLength": 1 }, "options": { "type": "object" }, "forwardAllArgs": { "type": "boolean" } }, "required": ["executor"], "additionalProperties": true }
                     ]
                 }
             ],
@@ -44,7 +39,7 @@
                         "required": ["apply"],
                         "additionalProperties": true
                     },
-                    { "type": "object", "properties": { "executor": { "type": "string", "minLength": 1 }, "options": { "type": "object" }, "forwardAllArgs": { "type": "boolean" }, "seedFlags": { "type": "array", "items": { "type": "string", "minLength": 1 } } }, "required": ["executor"], "additionalProperties": true }
+                    { "type": "object", "properties": { "executor": { "type": "string", "minLength": 1 }, "options": { "type": "object" }, "forwardAllArgs": { "type": "boolean" } }, "required": ["executor"], "additionalProperties": true }
                 ]
             }
         },
@@ -67,15 +62,9 @@
                         "required": ["command"],
                         "additionalProperties": true
                     },
-                    { "type": "object", "properties": { "executor": { "type": "string", "minLength": 1 }, "options": { "type": "object" }, "forwardAllArgs": { "type": "boolean" }, "seedFlags": { "type": "array", "items": { "type": "string", "minLength": 1 } } }, "required": ["executor"], "additionalProperties": true }
+                    { "type": "object", "properties": { "executor": { "type": "string", "minLength": 1 }, "options": { "type": "object" }, "forwardAllArgs": { "type": "boolean" } }, "required": ["executor"], "additionalProperties": true }
                 ]
             }
-        },
-        "cacheFolders": {
-            "type": "array",
-            "description": "Folders emptied after cacheCommands, for stores the moved versions leave stale that no tool command prunes, while preserving Nx workspace data and other project roots",
-            "default": [],
-            "items": { "type": "object", "properties": { "variable": { "type": "string" }, "directory": { "type": "string" }, "home": { "type": "string" } }, "required": ["variable"], "additionalProperties": true }
         },
         "cwd": { "type": "string", "description": "Folder the commands run in, relative to the workspace root", "default": "." },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }

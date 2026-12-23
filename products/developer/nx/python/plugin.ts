@@ -80,6 +80,7 @@ const decodePlatform = Schema.decodeUnknownOption(Schema.TemplateLiteralParser([
 
 const Options = Schema.Struct({
     ...Struct.Record(['outputPath', 'environmentPath', 'benchmarkPath'], Schema.optionalKey(Schema.NonEmptyString)),
+    benchmarkAssets: Schema.Record(Schema.NonEmptyString, Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString)).pipe(Schema.optionalKey),
     hostedManifests: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     typeCheckFiles: Schema.Record(Schema.NonEmptyString, Schema.Array(Schema.NonEmptyString)).pipe(Schema.optionalKey),
 });
@@ -603,12 +604,13 @@ const plugin = Plugin({
                                 Option.getOrUndefined,
                             );
                             const benchOut = resolvePath(context.options.benchmarkPath) ?? posix.join(root, '.benchmarks');
+                            const assets = context.options.benchmarkAssets?.[member.root];
                             const benchTimeout = Option.exists(pytestSettings, (s) => s.timeout !== undefined) ? { timeoutPlugin: true } : {};
                             const benchTarget = planned.bench.pipe(
                                 Option.map((t) =>
                                     Plugin.bench(context, {
-                                        inputs: Array.dedupe(t.inputs),
-                                        options: { cwd: t.entry.cwd, uvArgs: t.prefix, targets: leaves.map((at) => NxWorkspace.relativize(t.entry.cwd, at)), cacheDir: cachePath('pytest'), ...benchTimeout, env: t.entry.env, outputDir: benchOut, suite: member.name },
+                                        inputs: [...Array.dedupe(t.inputs), ...Record.keys(assets ?? {}).map((at) => ({ fileset: NxWorkspace.fileset(at), includeIgnored: true }))],
+                                        options: { cwd: t.entry.cwd, uvArgs: t.prefix, targets: leaves.map((at) => NxWorkspace.relativize(t.entry.cwd, at)), cacheDir: cachePath('pytest'), ...benchTimeout, env: t.entry.env, outputDir: benchOut, suite: member.name, ...(assets !== undefined && { assets }) },
                                         help: 'uv run pytest --help',
                                     }),
                                 ),
