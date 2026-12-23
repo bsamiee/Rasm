@@ -3347,6 +3347,9 @@ importers:
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
+      '@rasm/nx-python':
+        specifier: workspace:*
+        version: link:../python
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../../libs/typescript/system/process

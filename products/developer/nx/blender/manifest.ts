@@ -6,25 +6,23 @@ import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, Option, Path, Predicate, Record, Result, Schema, SchemaGetter, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Option, Path, Predicate, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SYSTEMS = { darwin: { blender: 'macos', triple: 'apple-darwin' }, linux: { blender: 'linux', triple: 'unknown-linux-gnu' }, win32: { blender: 'windows', triple: 'pc-windows-msvc' } } as const;
-const ARM64 = { blender: 'arm64', triple: 'aarch64' } as const;
-const X64 = { blender: 'x64', triple: 'x86_64' } as const;
-const MACHINES = { arm64: ARM64, aarch64: ARM64, x86_64: X64, AMD64: X64 } as const;
+const TARGETS = [
+    { platform: 'linux-arm64', sys_platform: 'linux', platform_machine: 'aarch64' },
+    { platform: 'linux-x64', sys_platform: 'linux', platform_machine: 'x86_64' },
+    { platform: 'macos-arm64', sys_platform: 'darwin', platform_machine: 'arm64' },
+    { platform: 'macos-x64', sys_platform: 'darwin', platform_machine: 'x86_64' },
+    { platform: 'windows-arm64', sys_platform: 'win32', platform_machine: 'ARM64' },
+    { platform: 'windows-x64', sys_platform: 'win32', platform_machine: 'AMD64' },
+] as const;
+const CLAUSES = /\b(?:platform_machine|sys_platform) == '[^']+'/gv;
 const PYTHON = ['run', '--no-project', 'python', '-c'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-const System = Schema.Literals(Struct.keys(SYSTEMS));
-const isSystem = Schema.is(System);
-const target = (system: (typeof SYSTEMS)[keyof typeof SYSTEMS], machine: (typeof MACHINES)[keyof typeof MACHINES]) => ({ platform: `${system.blender}-${machine.blender}`, triple: `${machine.triple}-${system.triple}` });
-const Target = Schema.TemplateLiteralParser(["platform_machine == '", Schema.Literals(Struct.keys(MACHINES)), Schema.Literals(["' and platform_python_implementation == 'CPython' and sys_platform == '", "' and sys_platform == '"]), System, "'"]).pipe(
-    Schema.decodeTo(Schema.Struct({ platform: Schema.NonEmptyString, triple: Schema.NonEmptyString }), { decode: SchemaGetter.transform(([, machine, , system]) => target(SYSTEMS[system], MACHINES[machine])), encode: SchemaGetter.forbiddenEncoding }),
-);
 
 class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>('Manifest')({
     id: Schema.NonEmptyString,
@@ -45,7 +43,7 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
     // --- [DECODING]
 
     static readonly Lock = Schema.Struct({
-        'required-markers': Target.pipe(Schema.Array, Schema.optionalKey),
+        'required-markers': Schema.String.pipe(Schema.Array, Schema.optionalKey),
         options: Schema.optionalKey(Schema.Struct({ 'minimum-libc-version': Schema.optionalKey(Schema.Struct({ glibc: Schema.optionalKey(Schema.NonEmptyString) })) })),
         manifest: Schema.Struct({ members: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey), constraints: Schema.Struct({ name: Schema.NonEmptyString, specifier: Schema.optionalKey(Schema.String), marker: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey) }).pipe(
             Schema.optionalKey,
@@ -60,19 +58,21 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
 
     // --- [PLATFORMS]
 
-    static readonly targets = Array.cartesianWith(Record.values(SYSTEMS), Array.dedupe(Record.values(MACHINES)), target);
-    static readonly hosts = (platforms: readonly string[]) => Struct.keys(SYSTEMS).filter((system) => platforms.some((entry) => entry.startsWith(`${SYSTEMS[system].blender}-`)));
+    static readonly targets = (platforms: readonly string[] | undefined) => TARGETS.filter((target) => platforms?.includes(target.platform) ?? true);
+    static readonly hosts = (platforms: readonly string[]) => Array.dedupe(Manifest.targets(platforms).map(Struct.get('sys_platform')));
 
     supported() {
         return this.build?.generated?.platforms ?? this.platforms;
     }
 
     foreign() {
-        return this.supported()?.includes(`${isSystem(platform) ? SYSTEMS[platform].blender : platform}-${arch}`) === false;
+        const supported = this.supported();
+        return supported !== undefined && !Manifest.targets(supported).some((target) => target.sys_platform === platform && target.platform.endsWith(`-${arch}`));
     }
 
     locked(lock: typeof Manifest.Lock.Type | undefined) {
-        return lock?.['required-markers']?.map(Struct.get('platform')) ?? this.platforms;
+        const required = lock?.['required-markers']?.map((marker) => [...marker.matchAll(CLAUSES)].map(([clause]) => clause));
+        return UndefinedOr.map(required, (markers) => TARGETS.filter(({ sys_platform: system, platform_machine: machine }) => markers.some((clauses) => Array.difference(clauses, [`sys_platform == '${system}'`, `platform_machine == '${machine}'`]).length === 0)).map(Struct.get('platform'))) ?? this.platforms;
     }
 
     // --- [ARCHIVES]
