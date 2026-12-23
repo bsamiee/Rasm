@@ -18,8 +18,8 @@ const run = Effect.fn('run')(function* (target: readonly [program: string, ...ar
     );
     yield* Effect.annotateCurrentSpan(ExitError.attributes(reason));
     const stdout = yield* Stream.make(bytes).pipe(Stream.decodeText, Stream.mkString);
-    const output = { bytes, stderr, subject, stdout };
-    return yield* reason._tag === 'Exited' && reason.code === 0 ? Effect.succeed(output) : ExitError.of({ ...output, reason });
+    const { cwd = options.cwd } = ChildProcess.isCommand(target) && ChildProcess.isStandardCommand(target) ? target.options : options;
+    return yield* reason._tag === 'Exited' && reason.code === 0 ? Effect.succeed({ bytes, stderr, subject, stdout }) : ExitError.of({ subject, reason, stdout, stderr, ...(cwd !== undefined && { cwd }) });
 }, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
