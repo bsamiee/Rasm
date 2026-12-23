@@ -9,10 +9,8 @@ const GLOBAL_API_KEY = Symbol.for('opentelemetry.js.api.1');
 
 const readProperty = (target: object, key: PropertyKey): unknown => Object.getOwnPropertyDescriptor(target, key)?.value;
 
-const globalApi = () => Option.liftPredicate(readProperty(globalThis, GLOBAL_API_KEY), Predicate.isObject);
-
 const readGlobal = (key: string): unknown =>
-    globalApi().pipe(
+    Option.liftPredicate(readProperty(globalThis, GLOBAL_API_KEY), Predicate.isObject).pipe(
         Option.map((api) => readProperty(api, key)),
         Option.getOrUndefined,
     );
@@ -33,12 +31,6 @@ const slots = {
 
 const OtelRuntime = {
     slots,
-    readGlobal,
-    writeGlobal: (key: string, value: unknown): void => {
-        Option.toArray(globalApi()).forEach((api) => {
-            Reflect.set(api, key, value);
-        });
-    },
     claim: <Sdk>(claimed: Record.ReadonlyRecord<string, (typeof slots)[keyof typeof slots]>, start: () => Sdk) => {
         const before = Record.map(claimed, (slot) => slot.read());
         const sdk = start();
