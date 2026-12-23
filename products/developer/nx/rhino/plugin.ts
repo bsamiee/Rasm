@@ -59,7 +59,7 @@ const plugin = Plugin({
                                                             release: released,
                                                             target: {
                                                                 executor: context.executor('pack'),
-                                                                cache: true,
+                                                                cache: false,
                                                                 dependsOn: [buildName],
                                                                 inputs: ['default', { dependentTasksOutputFiles: '**/*', transitive: true }, context.platformInput, { runtime: 'yak version' }],
                                                                 options: { ...(options.source !== undefined && { source: context.resolveOutput(options.source, root, name) }), outputPath, platform: Predicate.isTupleOf(yakPlatforms, 1) ? yakPlatforms[0] : 'any', outputs: [posix.join(escapeGlob(outputPath), '*.yak')] },
