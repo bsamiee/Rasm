@@ -40,9 +40,8 @@ State moves outside the Actions cache where its restore there outlasts a rebuild
 
 Replay layers, each with its form and constraint:
 - Task cache (Nx, Turborepo, Bazel) -> replays a whole task on a full hash match, nothing on a miss
-- Compiler cache (sccache, ccache) -> replays Rust `rlib`, `staticlib`, and metadata units, and links of `bin`, `cdylib`, and build scripts run again
-- Proc-macro libraries -> replay under `SCCACHE_CACHE_PROC_MACROS=1` where they link no native library, and expansion runs in each crate using them
-- Build scripts -> compile and run on every miss of the build folder, as a compiler cache replays only the C and C++ objects they compile
+- Compiler cache (sccache, ccache) -> replays Rust `rlib`, `staticlib`, metadata, and proc-macro units (`SCCACHE_CACHE_PROC_MACROS=1`)
+- Links, build scripts, and macro expansion -> run again beside each compiler cache hit, as the cache holds compiled units alone
 - Compiler cache in an S3 bucket -> `SCCACHE_S3_RW_MODE=READ_ONLY` on pull requests
 - Compiler cache on the Actions cache (`SCCACHE_GHA_ENABLED`) -> writes one entry per object, thousands per run, against the repository cap
 - Build folder snapshot -> replays everything the build tool judges fresh, a no-op build when no input changed

@@ -289,8 +289,6 @@ Each workspace task runs one Cargo command line, compiling ones under `--locked`
 |  [09]   | Unused  | `cargo shear --deny-warnings`                                                              |
 
 - `cargo doc --lib --bins --examples` shares dependencies with `--all-targets` checks, as plain `cargo doc` leaves development features out
-- `cargo build --unit-graph -Zunstable-options` prints each unit's package, features, and dependencies, which `Cargo.lock` holds only in part
-- Dylint keys drivers by toolchain name under `DYLINT_HOME`, so shared hosts add the Dylint version and toolchain path to that folder
 - `libtest-json-plus` needs `NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1`
 - `--locked` commands refuse a stale `Cargo.lock`, and `cargo update --workspace` refreshes it after manifest edits, moving no pinned release
 - Bench packages take one `harness = false` `[[bench]]` per measurement profile, an allocator each, as `#[global_allocator]` binds one per binary
