@@ -69,11 +69,12 @@ describe('evaluate', () => {
         expect([first.label, second.label, process.env['WORKER_LEAK']]).toStrictEqual(['first:clean', 'second:clean', undefined]);
     });
 
-    test('starts from fresh module state on each fresh evaluation', async ({ workspace }) => {
-        workspace.write({ 'counting.mjs': 'let count = 0;\n\nexport const handle = () => {\n    count += 1;\n    return { label: "count", value: count };\n};\n', 'a/config.mjs': 'export default {};\n' });
-        const run = () => Effect.runPromise(evaluate({ worker: pathToFileURL(join(workspace.root, 'counting.mjs')).href, reply: Reply, source: { workspaceRoot: workspace.root, file: 'a/config.mjs' }, fresh: true }));
+    test('answers an unchanged config again from a module below one it imports', async ({ workspace, evaluated }) => {
+        workspace.write({ 'a/data.json': '{ "value": 19 }', 'a/between.mjs': "export { default } from './data.json' with { type: 'json' };\n", 'a/config.mjs': "import data from './between.mjs';\n\nexport default () => ({ label: 'kept', value: data.value });\n" });
+        await evaluated('a/config.mjs');
+        workspace.write({ 'a/data.json': '{ "value": 73 }' });
 
-        await expect(Promise.all([run(), run()]).then((answers) => answers.map(({ value }) => value))).resolves.toStrictEqual([1, 1]);
+        await expect(evaluated('a/config.mjs')).resolves.toStrictEqual({ label: 'kept', value: 73, loaded: ['a/config.mjs', 'a/between.mjs', 'a/data.json'] });
     });
 
     test.for([

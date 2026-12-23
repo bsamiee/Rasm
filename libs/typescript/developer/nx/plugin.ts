@@ -784,14 +784,14 @@ const Plugin = Object.assign(
         outputPath: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('{projectRoot}'))),
         help: (command: string, ...args: readonly string[]) => ({ command, example: Array.match(args, { onEmpty: () => ({}), onNonEmpty: (held) => ({ args: [...held] }) }) }),
         config: Effect.fnUntraced(function* <S extends Schema.Decoder<object>>(
-            spec: Pick<Parameters<typeof evaluate<S>>[0], 'worker' | 'reply' | 'task' | 'fresh'> &
+            spec: Pick<Parameters<typeof evaluate<S>>[0], 'worker' | 'reply' | 'task'> &
                 Pick<Parameters<typeof imports>[0], 'specifiers' | 'generated'> &
                 Pick<Parameters<typeof configInputs>[0], 'folders' | 'codegen'> & { readonly context: Pick<PluginContext<unknown>, 'workspaceRoot' | 'input'>; readonly file: string; readonly extraSources?: readonly string[] },
         ) {
-            const { context, file, worker, reply, specifiers = [], task = { file }, fresh, folders, codegen, generated, extraSources = [] } = spec;
+            const { context, file, worker, reply, specifiers = [], task = { file }, folders, codegen, generated, extraSources = [] } = spec;
             const root = NxWorkspace.normalizeRoot(posix.dirname(file));
             const { workspaceRoot } = context;
-            const evaluated = yield* evaluate({ worker, reply, task, ...(fresh !== undefined && { fresh }), source: { workspaceRoot, file } });
+            const evaluated = yield* evaluate({ worker, reply, task, source: { workspaceRoot, file } });
             const deps = imports({ workspaceRoot, file, files: evaluated.loaded, specifiers, ...(generated !== undefined && { generated }) });
             const inputs = configInputs({ workspaceRoot, root, input: context.input(root), loaded: evaluated.loaded, packages: deps.packages, folders: folders ?? [root], ...(codegen !== undefined && { codegen }) });
             return { root, evaluated, ...deps, ...inputs, sources: Array.dedupe([...evaluated.loaded, ...inputs.tsconfigs, ...extraSources].map(escapeGlob)) };

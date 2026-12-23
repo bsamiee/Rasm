@@ -44,7 +44,6 @@ const plugin = Plugin({
                           file,
                           worker: import.meta.resolve('#/worker'),
                           reply: Reply,
-                          fresh: true,
                           task: { ...(outputEnvironment !== undefined && { outputPath: outputEnvironment.PLAYWRIGHT_OUTPUT_DIR, variables: Record.map(outputEnvironment, (at) => join(workspaceRoot, at)) }) },
                           specifiers: ['@playwright/test', ...declaredPackages],
                           codegen: targetName('codegen'),
