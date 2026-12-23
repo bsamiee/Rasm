@@ -240,7 +240,7 @@ section-timings            = true
 - `{workspace-root}` in `build-dir` gives each nested workspace under the root its own build folder
 - Shell `RUSTC_WRAPPER` routes rustc through sccache outside CI without a remote backend, caching `rlib`, `staticlib`, proc-macro, and metadata units
 - `CARGO_INCREMENTAL=1` turns incremental compilation on for one command, `SCCACHE_ALLOW_INCREMENTAL=1` passing its crates through uncached
-- Linux `-Csplit-debuginfo=unpacked` writes `.dwo` files sccache skips, so debugging cached deps needs `SCCACHE_RECACHE=1` or unset `RUSTC_WRAPPER`
+- Linux objects keep their DWARF (`split-debuginfo = "off"`), as `unpacked` writes `.dwo` files sccache leaves out of a hit
 - `cargo -Zunstable-options config get --show-origin` prints merged configuration with the file setting each key
 
 Settings held off take the form beside each, by its cause:
@@ -262,7 +262,7 @@ Settings held off take the form beside each, by its cause:
 [toolchain]
 channel    = "nightly-<date>"
 profile    = "minimal"
-components = ["clippy", "rustfmt", "rust-src", "rust-docs-json", "llvm-tools", "rustc-dev"]
+components = ["clippy", "llvm-tools", "rust-analyzer", "rust-docs-json", "rust-src", "rustc-dev", "rustfmt"]
 ```
 
 - Dylint lint libraries link compiler crates through a `clippy_utils` git `rev` building on one nightly, `dylint_linting` tracking `cargo-dylint`
@@ -278,17 +278,19 @@ Each workspace task runs one Cargo command line, compiling ones under `--locked`
 
 | [INDEX] | [TASK]  | [COMMAND]                                                                                  |
 | :-----: | :------ | :----------------------------------------------------------------------------------------- |
-|  [01]   | Check   | `cargo clippy --all-targets --all-features`, `cargo dylint --all`, `cargo doc --no-deps`   |
+|  [01]   | Check   | `cargo clippy --lib --bins --all-features`, `cargo dylint --all`, `cargo doc --no-deps`    |
 |  [02]   | Panic   | `cargo clippy --profile dist` over crates installable binaries reach                       |
 |  [03]   | Fix     | `cargo clippy --fix --allow-dirty`, `cargo dylint --all --fix`                             |
 |  [04]   | Build   | `cargo build --profile <profile>`                                                          |
 |  [05]   | Test    | `cargo nextest run --message-format libtest-json-plus`, `cargo test --doc` beside doctests |
 |  [06]   | Bench   | `cargo bench --bench <kind>`                                                               |
 |  [07]   | Install | `cargo install --path <product> --profile dist`                                            |
-|  [08]   | Cache   | `cargo -Zgc clean gc`, Dylint drivers in `DYLINT_HOME`                                     |
-|  [09]   | Upgrade | `cargo dylint upgrade`, `cargo upgrade --incompatible allow`, `cargo update`               |
-|  [10]   | Unused  | `cargo shear --deny-warnings`                                                              |
+|  [08]   | Upgrade | `cargo dylint upgrade`, `cargo upgrade --incompatible allow`, `cargo update`               |
+|  [09]   | Unused  | `cargo shear --deny-warnings`                                                              |
 
+- Packages with tests or benchmarks add `--tests --benches` to check, as `--all-targets` compiles libraries again with development features
+- `cargo build --unit-graph -Zunstable-options` prints each unit's package, features, and dependencies, which `Cargo.lock` holds only in part
+- Dylint keys drivers by toolchain name under `DYLINT_HOME`, so shared hosts add the Dylint version and toolchain path to that folder
 - `libtest-json-plus` needs `NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1`
 - `--locked` commands refuse a stale `Cargo.lock`, and `cargo update --workspace` refreshes it after manifest edits, moving no pinned release
 - Bench packages take one `harness = false` `[[bench]]` per measurement profile, an allocator each, as `#[global_allocator]` binds one per binary

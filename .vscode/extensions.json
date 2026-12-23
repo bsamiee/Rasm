@@ -31,6 +31,7 @@
         "mads-hartmann.bash-ide-vscode",
         "ms-dotnettools.csharp",
         "oxc.oxc-vscode",
+        "rust-lang.rust-analyzer",
         "typescriptteam.native-preview",
         "xyqjay.vscode-modulemap",
 
