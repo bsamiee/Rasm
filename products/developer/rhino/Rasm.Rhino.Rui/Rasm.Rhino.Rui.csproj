@@ -10,6 +10,8 @@
         <OutputType>Exe</OutputType>
         <RollForward>Major</RollForward>
         <UseAppHost>false</UseAppHost>
+        <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies> <!-- Each plug-in build runs its own copy of the writer over the dependencies that plug-in resolved -->
+        <GenerateDependencyFile>false</GenerateDependencyFile>
         <RhinoHost>true</RhinoHost>
 
         <IsPackable>true</IsPackable>
@@ -18,6 +20,12 @@
         <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
         <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackToolbarWriter</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
+
+    <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
+
+    <ItemDefinitionGroup>
+        <ProjectReference Private="false" />
+    </ItemDefinitionGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 

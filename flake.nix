@@ -299,7 +299,6 @@
                     dotnet workload install macos wasm-tools-net11 --from-rollback-file .config/dotnet/workloads.json \
                       --source https://api.nuget.org/v3/index.json \
                       --source https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet${lib.versions.major (builtins.head versions.dotnet)}/nuget/v3/index.json
-                    dotnet workload clean
                   '';
                 };
               };
