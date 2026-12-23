@@ -271,8 +271,8 @@ const configInputs = (spec: { readonly workspaceRoot: string; readonly root: str
     const outside = (at: string) => NxWorkspace.isWorkspacePath(at) && posix.dirname(at) !== root;
     const tsJson = Array.difference(Array.dedupe(extended), Array.fromNullishOr(['tsconfig.base.json', 'tsconfig.json'].find((f) => existsSync(join(workspaceRoot, f)))))
         .filter(outside)
-        .map((at) => ({ json: NxWorkspace.fileset(at), fields: ['compilerOptions'] }));
-    const inputs = [`^${input}`, ...loaded.filter(outside).map((at) => NxWorkspace.fileset(at)), ...tsJson, ...(codegen === undefined ? [] : [{ dependentTasksOutputFiles: '**/*', transitive: true }]), { externalDependencies: [...packages] }];
+        .map((at) => ({ json: NxWorkspace.fileset(at), fields: ['compilerOptions'], excludeFields: ['compilerOptions.plugins'] }));
+    const inputs = [`^${input}`, ...loaded.filter(outside).map((at) => NxWorkspace.fileset(at)), ...tsJson, ...(codegen === undefined ? [] : [{ dependentTasksOutputFiles: '**/!(*.tsbuildinfo)', transitive: true }]), { externalDependencies: [...packages] }];
     return { dependsOn: Array.fromNullishOr(codegen), inputs, tsconfigs: Array.dedupe([...probes.flatMap(([missing]) => missing), ...extended]).filter(NxWorkspace.isWorkspacePath) };
 };
 

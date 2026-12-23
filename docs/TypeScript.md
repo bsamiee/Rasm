@@ -150,7 +150,7 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 |  [04]   | Pure Vite application  | `vite build`                            | `check` (`tsc --noEmit` + oxlint)            |
 
 - Type checks depend on `build` of referenced projects
-- Programs keep private build information under `$CACHE_DIR/tsc/`, at the path of their config
+- Build information sits under `$CACHE_DIR/tsc/` at the path of its config, and a cache hit restores it with the files it describes
 - Vite plugins stating `api.nx.mode` add a `build--<mode>` target, so `build` writes the Cloudflare Worker and `build--node` the Node server
 - `tsc` emits library ES modules into `dist/`. The `files` allowlist includes JavaScript, declarations and any required assets, schemas or executables
 - `.config/pnpmfile.mjs` rewrites `exports` and `imports` targets at pack time, including conditional targets (`./a/b.ts` to `./dist/a/b.js`)

@@ -387,7 +387,7 @@ const plugin = Plugin({
         };
         const compileTarget = (root: string, program: { readonly programs: readonly { readonly config: string; readonly state: string }[] } & Parameters<typeof compilation>[1]) => {
             const { dependsOn, inputs } = compilation(root, program);
-            return { executor: executor('build'), options: { programs: program.programs, cwd: root }, dependsOn, cache: true, inputs: Plugin.joinInputs([...inputs, { externalDependencies: [...compilerDeps] }]), ...synced } satisfies TargetConfiguration;
+            return { executor: executor('build'), options: { programs: program.programs, cwd: root }, dependsOn, cache: true, inputs: Plugin.joinInputs([...inputs, { externalDependencies: [...compilerDeps] }]), outputs: program.programs.map(({ state }) => posix.join('{workspaceRoot}', state)), ...synced } satisfies TargetConfiguration;
         };
         const tscCheckRow = (root: string, program: Parameters<typeof compileTarget>[1]): Plugin['TargetRow'] => ({ verb: 'check', merge: true, technology: 'typescript', target: { ...compileTarget(root, program), metadata: { description: 'Checks TypeScript types', help: help('tsc', '--extendedDiagnostics') } } });
 
@@ -405,7 +405,7 @@ const plugin = Plugin({
                 const linted = activeSub ? Option.flatMap(linter, (forProject) => forProject(root)) : Option.none();
                 const stylelint = stylelintTargets(root);
                 const compiled = compileTarget(root, program);
-                const products = posix.join(context.cacheRoot, 'tsc', root, 'products.json');
+                const emitted = posix.join(context.cacheRoot, 'tsc', root, 'emitted.json');
                 const targets: readonly Plugin['TargetRow'][] = [
                     ...(emitting
                         ? [
@@ -414,8 +414,8 @@ const plugin = Plugin({
                                   technology: 'typescript',
                                   target: {
                                       ...compiled,
-                                      options: { ...compiled.options, emit: { compiler: context.options.compiler, products } },
-                                      outputs: [...program.outputs, products].map((at) => posix.join('{workspaceRoot}', at)),
+                                      options: { ...compiled.options, emitted },
+                                      outputs: [...[...program.outputs, emitted].map((at) => posix.join('{workspaceRoot}', at)), ...compiled.outputs],
                                       metadata: { description: 'Emits JavaScript and declarations, type-checking every program it builds and removing files earlier builds alone emitted', help: help('tsc', '--listEmittedFiles') },
                                   },
                               } satisfies Plugin['TargetRow'],
@@ -435,7 +435,6 @@ const plugin = Plugin({
                             [root]: {
                                 ...(member === undefined && { metadata: { technologies: ['typescript'] } }),
                                 targets,
-                                ...(activeSub && { clean: { cachePatterns: program.programs.map(({ state }) => `${escapeGlob(state)}{,.json}`), metadata: { description: 'Under configuration cache, removes the build information of its TypeScript programs' } } }),
                             },
                         },
                     }),
@@ -657,7 +656,7 @@ const plugin = Plugin({
                                               posix.join('{projectRoot}', entry),
                                           ),
                                           posix.join('{workspaceRoot}', '{LICENSE,LICENCE}*'),
-                                          { dependentTasksOutputFiles: '**/*' },
+                                          { dependentTasksOutputFiles: '**/!(*.tsbuildinfo)' },
                                           { runtime: `${manager} --version` },
                                           { externalDependencies: [] },
                                       ]),
