@@ -61,7 +61,7 @@ Placement rules:
 - Root targets import Rhino and Grasshopper files for `RhinoHost`, Metal targets for `EmbedMetalLibrary`, and ClangSharp and SQLite targets always
 - `MacOSDeploymentTarget` reads `.config/xcode/xcode.xcconfig` in Rhino, Metal and `NeedsMacOSDeploymentTarget` projects
 - Metal compiles read `.config/metal.cfg`
-- `ArtifactsPath` sends outputs to `.artifacts/dotnet/` (`bin`, `obj`, `publish`, `package`, `test`, `bench`, `logs`, crash dumps)
+- `ArtifactsPath` sends outputs to `.artifacts/dotnet/` (`bin`, `obj`, `publish`, `package`, `test`, `bench`, crash dumps)
 - NuGet uses its per-user package folder. `FetchedResource` stores downloads under `dotnet/fetched/<sha256>` in local application data
 - Use `docs/API.md` for public API design, and `docs/architecture/CSharp.md` for categories, assemblies, folders, and visibility
 
@@ -295,11 +295,12 @@ Inference rules:
 - Nx schedules project references before their consumers, and builds and publishes set `BuildProjectReferences=false`
 - Pack reuses the build with `NoBuild=true`, and format passes `--no-restore`
 - Build outputs hold output and publish folders, reference assemblies, application hosts, copied intermediate items and `NxOutput` files
-- Other intermediates, compiler caches, logs and NuGet's assets file stay in the checkout that wrote them
+- Other intermediates, compiler caches and NuGet's assets file stay in the checkout that wrote them
 - `build` runs one project directly, and compatible projects in one MSBuild run ordered by their dependencies
 - Projects hashing a reference assembly the run writes stay with Nx, which looks them up against the new one before building them
-- Binary logs decide each project of a shared run, and Nx runs projects a failure left unreached again and skips dependents of the failed one
-- Failed runs keep `logs/<project>/<target>.<attempt>.binlog`. `NX_DOTNET_BINLOG=true` keeps every run with analyzer times
+- Nx runs projects a failure left unreached again and skips dependents of the failed one
+- Shared runs write one binary log to a temporary folder, which `MsbuildAnalyzer` reads for project results before the run deletes it
+- `nx build <project> -- -bl:<path>` keeps a log to read with `dotnet msbuild <path>`
 - Builds reaching projects of other configurations pass `CurrentSolutionConfigurationContents` through the environment
 - `check -c <configuration>` formats in that configuration through the `Configuration` environment variable
 - `bench` depends on the project's `build` and adds profile configurations beside each optimized MSBuild configuration

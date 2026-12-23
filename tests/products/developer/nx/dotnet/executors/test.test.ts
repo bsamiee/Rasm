@@ -54,7 +54,7 @@ it.for([
 
 describe('build prerequisites', () => {
     it('runs only dotnet test after Nx has scheduled the build', async ({ workspace, report, scratch }) => {
-        const graph = await workspace.write(report({ [PROJECT]: { test: true, declared: [{ configuration: 'Release', outputs: [], assemblies: [], published: [], documents: [], packed: '' }] } })).graph(plugin);
+        const graph = await workspace.write(report({ [PROJECT]: { test: true, declared: [{ configuration: 'Release', outputs: [], published: [], documents: [], packed: '' }] } })).graph(plugin);
         const folder = scratch('dotnet-skip-restore-');
         const log = join(folder, 'verbs.log');
         workspace.commands({ dotnet: `echo "$1" >> '${log}'` }, { folder });

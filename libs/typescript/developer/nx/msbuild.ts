@@ -12,8 +12,7 @@ import { NxWorkspace } from '#/workspace';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SERVERLESS = { DOTNET_CLI_USE_MSBUILD_SERVER: '0' } as const;
-const ENVIRONMENT = { ...SERVERLESS, DOTNET_EnableDiagnostics_IPC: '0' } as const;
+const ENVIRONMENT = { DOTNET_CLI_USE_MSBUILD_SERVER: '0', DOTNET_EnableDiagnostics_IPC: '0' } as const;
 const OPTIONS = ['-property:RunAnalyzers=false', '-property:MSBuildEnableWorkloadResolver=false'];
 const PACKAGED = fileURLToPath(import.meta.resolve('#/msbuild/dist/MsbuildAnalyzer.dll'));
 const PROJECT = format({ dir: dirname(dirname(PACKAGED)), name: parse(PACKAGED).name, ext: '.csproj' });
@@ -23,7 +22,7 @@ const VERSION = /^<Version\b(?:[^"'>]|"[^"]*"|'[^']*')*>(?<body>(?:<!--[\s\S]*?-
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Mode = Schema.Struct({ ...Struct.Record(['configuration', 'packed'], Schema.String), ...Struct.Record(['outputs', 'assemblies', 'published', 'documents'], Schema.Array(Schema.String)) });
+const Mode = Schema.Struct({ ...Struct.Record(['configuration', 'packed'], Schema.String), ...Struct.Record(['outputs', 'published', 'documents'], Schema.Array(Schema.String)) });
 const Limits = Schema.Struct({ NX_DOTNET_MAX_CPU_COUNT: Schema.OptionFromOptionalKey(Schema.Int.check(Schema.isGreaterThan(0))) });
 const Report = Schema.fromJsonString(
     Schema.Struct({
@@ -32,7 +31,7 @@ const Report = Schema.fromJsonString(
                 ...Struct.Record(['file', 'name', 'language', 'platform', 'targetExt', 'testResults', 'artifacts', 'artifactsName'], Schema.String),
                 ...Struct.Record(['test', 'packable', 'publishable'], Schema.Boolean),
                 ...Struct.Record(['version', 'testHost', 'benchHost'], Schema.NullOr(Schema.String)),
-                ...Struct.Record(['frameworks', 'inputs', 'testInputs', 'supplied', 'imports', 'bases', 'locks', 'restored', 'nativeAssets', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
+                ...Struct.Record(['frameworks', 'inputs', 'testInputs', 'supplied', 'assemblies', 'imports', 'bases', 'locks', 'restored', 'nativeAssets', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
                 platforms: Schema.Array(Schema.String).pipe(
                     Schema.decodeTo(Schema.Array(NxWorkspace.Platform), {
                         decode: SchemaGetter.transform((values: readonly string[]) => Option.all(values.map(NxWorkspace.platform)).pipe(Option.match({ onNone: Array.empty<typeof NxWorkspace.Platform.Type>, onSome: Array.dedupe }))),
@@ -203,7 +202,7 @@ const decodeVersion = ({ text, file }: { readonly text: string; readonly file: s
     );
 
 const MSBuild = {
-    environment: SERVERLESS,
+    environment: ENVIRONMENT,
     maxCpuCount: Config.schema(Limits).pipe(Config.option, Config.map(Option.flatMap(Struct.get('NX_DOTNET_MAX_CPU_COUNT')))),
     evaluate: Effect.fnUntraced(function* ({ workspaceRoot, evaluations }: { readonly workspaceRoot: string; readonly evaluations: Map<string, ReturnType<typeof analyze>> }, matched: Array.NonEmptyReadonlyArray<string>) {
         return yield* Result.match(yield* locate(workspaceRoot), {

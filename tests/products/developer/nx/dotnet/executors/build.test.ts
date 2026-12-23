@@ -4,8 +4,7 @@ import { basename, join } from 'node:path';
 import { execPath } from 'node:process';
 import plugin from '@rasm/nx-dotnet';
 import { build } from '@rasm/nx-dotnet/executors/build/executor';
-import { matchError } from '@rasm/testing-nx/match-error';
-import { Formatter, Record, Schema, String } from 'effect';
+import { Formatter, Record, String } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
@@ -165,12 +164,12 @@ describe('one MSBuild run per batch', () => {
         expect(Record.map(ran, ({ success, terminalOutput }) => ({ success, refused: /error NU1004/v.test(terminalOutput) }))).toStrictEqual({ 'lib:build': { success: false, refused: true }, 'app:build': { success: false, refused: true } });
     });
 
-    test('fails with the refusal of MSBuild where a forwarded switch ends the run before its binary log', async ({ workspace }) => {
+    test('fails with the refusal of MSBuild where a forwarded switch ends the run', async ({ workspace }) => {
         const graph = await workspace.write({ 'lib/lib.csproj': project(''), ...declared({ lib: [] }) }).graph({});
 
-        const outcome = Schema.Struct({ stdout: Schema.String.check(Schema.makeFilter((output) => output.includes('error MSB1001:') && output.includes('Switch: --unknown'))) });
+        const terminalOutput: unknown = expect.stringMatching(/error MSB1001:[\s\S]*Switch: --unknown/v);
 
-        await expect(workspace.execute(build, { graph, project: 'lib', target: 'build' }, { __unparsed__: ['--unknown'] })).rejects.toSatisfy(matchError(outcome));
+        await expect(workspace.execute(build, { graph, project: 'lib', target: 'build' }, { __unparsed__: ['--unknown'] })).resolves.toMatchObject({ success: false, result: { terminalOutput } });
     });
 
     test('stamps each project with its own span from the binary log of the run, the referenced project ending before its referrer', async ({ workspace }) => {

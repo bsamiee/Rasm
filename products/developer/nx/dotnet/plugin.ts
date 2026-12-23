@@ -72,13 +72,13 @@ const plugin = Plugin({
                 const roots = Record.fromIterableWith(nodes, (node) => [node.root, node] as const);
                 const names = Record.fromIterableWith(nodes, (node) => [node.name, node.root] as const);
                 const configByName = new Map(context.configFiles.filter(isProject).map((file) => [posix.parse(file).name, posix.dirname(file)] as const));
-                const uses = nodes.map((node) => [node, node.references.flatMap((reference) => Array.fromNullishOr(roots[reference.root]).map((target) => ({ ...reference, target })))] as const);
-                const usesOf = new Map(uses);
-                const edges = uses.flatMap(([node, held]) => held.map(({ target }) => [node, target] as const));
+                const linkings = nodes.flatMap((node) => node.references.flatMap((reference) => Array.fromNullishOr(roots[reference.root]).map((target) => ({ ...reference, node, target }))));
+                const linkingsOf = Map.groupBy(linkings, Struct.get('node'));
+                const edges = linkings.map(({ node, target }) => [node, target] as const);
                 const references = Reach(nodes, edges);
                 const compiled = Reach(
                     nodes,
-                    uses.flatMap(([node, held]) => held.filter(Struct.get('linked')).map(({ target }) => [node, target] as const)),
+                    linkings.filter(Struct.get('linked')).map(({ node, target }) => [node, target] as const),
                 );
                 const unreleased = Reach(
                     nodes,
@@ -151,20 +151,21 @@ const plugin = Plugin({
                                         onNonEmpty: (files) => [{ dependentTasksOutputFiles: files.length === 1 ? files[0] : `{${files.map((file) => file.replaceAll(',', '[,]')).join(',')}}`, transitive: true }],
                                     });
                                 const nativeInputs = produced(closure.flatMap(Struct.get('nativeAssets')).map(escapeGlob));
-                                const linkings = usesOf.get(node) ?? [];
+                                const linked = linkingsOf.get(node) ?? [];
                                 const compiles = compiled.reach([node], 'outgoing', true);
-                                const every = (held: readonly (typeof node)[]) => held.flatMap(({ evaluated, declared }) => [evaluated, ...declared]);
                                 const compileInputs = [
                                     ...(node.implicit.some(Struct.get('linked')) ? ['^default'] : []),
                                     ...produced([
-                                        ...every(compiles).flatMap(Struct.get('assemblies')).map(escapeGlob),
-                                        ...every(linkings.filter(({ linked }) => !linked).map(Struct.get('target')))
+                                        ...compiles.flatMap(Struct.get('assemblies')).map(escapeGlob),
+                                        ...linked
+                                            .filter((reference) => !reference.linked)
+                                            .flatMap(({ target }) => [target.evaluated, ...target.declared])
                                             .flatMap(({ outputs, published }) => [...outputs, ...published])
                                             .map((at) => `${escapeGlob(at)}{,/**}`),
                                     ]),
                                 ];
                                 const compileFiles = [...node.inputs, ...compiles.flatMap(Struct.get('supplied'))];
-                                const assembles = node.implicit.some(Struct.get('copied')) || linkings.some(({ linked, copied }) => linked && copied);
+                                const assembles = node.implicit.some(Struct.get('copied')) || linked.some((reference) => reference.linked && reference.copied);
                                 const build = node.publishable ? (['-t:Publish', '-p:_IsPublishing=true'] as const) : (['-t:Build'] as const);
                                 const hosted = node.testHost !== null;
                                 const runtimeHost = node.testHost ?? node.benchHost;

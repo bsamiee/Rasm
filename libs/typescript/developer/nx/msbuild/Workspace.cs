@@ -25,7 +25,7 @@ internal sealed record Package(string Id, string Version, string Hash, bool Dire
 
 internal sealed record Tracking(string Shipped, string Unshipped);
 
-internal sealed record Mode(string Configuration, ImmutableArray<string> Outputs, ImmutableArray<string> Assemblies, ImmutableArray<string> Published, ImmutableArray<string> Documents, string Packed);
+internal sealed record Mode(string Configuration, ImmutableArray<string> Outputs, ImmutableArray<string> Published, ImmutableArray<string> Documents, string Packed);
 
 internal sealed record Benchmark(string Configuration, string Framework, string Platform, ImmutableArray<string> Arguments, string Suite);
 
@@ -51,6 +51,7 @@ internal sealed record Node(
     ImmutableArray<string> Imports,
     ImmutableArray<string> TestInputs,
     ImmutableArray<string> Supplied,
+    ImmutableArray<string> Assemblies,
     ImmutableArray<string> Bases,
     ImmutableArray<Package> Packages,
     ImmutableArray<string> Locks,
@@ -257,7 +258,6 @@ internal static partial class Workspace {
             => new(
             configuration,
             [.. held.Bind(Written).Map(Placed).Distinct().Order(StringComparer.Ordinal)],
-            [.. held.Map(Assembly).Map(Placed).Distinct().Order(StringComparer.Ordinal)],
             [.. held.Filter(static instance => Flag(instance, "IsPublishable")).Map(static instance => instance.GetPropertyValue("PublishDir")).Map(Placed).Distinct().Order(StringComparer.Ordinal)],
             [.. held
                 .Filter(static instance => instance.GetPropertyValue("OpenApiDocumentsDirectory").Length > 0 && !instance.GetPropertyValue("OpenApiGenerateDocumentsOnBuild").Equals("false", StringComparison.OrdinalIgnoreCase))
@@ -376,10 +376,11 @@ internal static partial class Workspace {
                 [.. Held(imports + content).Append(held.Loaded).Distinct().Order(StringComparer.Ordinal)],
                 [.. (from instance in instances
                      from item in toSeq(instance.GetItems("None"))
-                     where Flag(item.GetMetadataValue("Pack")) && item.GetMetadataValue("PackagePath").Replace('\\', '/').StartsWith("buildTransitive/", StringComparison.OrdinalIgnoreCase)
+                     where item.GetMetadataValue("Pack").Equals("true", StringComparison.OrdinalIgnoreCase) && item.GetMetadataValue("PackagePath").Replace('\\', '/').StartsWith("buildTransitive/", StringComparison.OrdinalIgnoreCase)
                      let supplied = item.GetMetadataValue("FullPath")
                      where Under(supplied, root)
                      select Relative(root, supplied)).Distinct().Order(StringComparer.Ordinal)],
+                [.. (evaluated + declared.Bind(static mode => mode.Instances)).Map(Assembly).Map(Placed).Distinct().Order(StringComparer.Ordinal)],
                 [.. bases.Map(at => Relative(root, at)).Distinct()],
                 [.. locks
                     .Bind(static locked => toSeq(PackagesLockFileFormat.Read(locked).Targets))
@@ -512,9 +513,7 @@ internal static partial class Workspace {
     private static Seq<string> Listed(ProjectInstance instance, string property)
         => toSeq(instance.GetPropertyValue(property).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
-    private static bool Flag(ProjectInstance instance, string property) => Flag(instance.GetPropertyValue(property));
-
-    private static bool Flag(string stated) => bool.TryParse(stated, out bool value) && value;
+    private static bool Flag(ProjectInstance instance, string property) => bool.TryParse(instance.GetPropertyValue(property), out bool value) && value;
 
     private static string ProjectPath(ProjectInstance instance, string property)
         => instance.ExpandString($"$([MSBuild]::NormalizePath($(MSBuildProjectDirectory), $({property})))");
