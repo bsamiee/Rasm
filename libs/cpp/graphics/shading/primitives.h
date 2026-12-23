@@ -281,8 +281,8 @@ static inline auto device_point(const uint2 position, const float2 extent) -> fl
 // --- [ITERATION]
 
 template <typename State, typename Step, typename... Continue>
-[[gnu::always_inline]] static inline auto fold(const uint first, const uint limit, const uint stride, State state, const Step step, const Continue... continuing) -> State {
-    for (uint index = stride > 0U ? first : limit; index < limit && (... && continuing(state)); index = metal::addsat(index, stride)) {
+[[gnu::always_inline]] static inline auto fold(uint index, const uint limit, const uint stride, State state, const Step step, const Continue... continuing) -> State {
+    for (bool pending = stride > 0U && index < limit; pending && (... && continuing(state)); pending = stride < limit - index, index += stride) {
         state = step(index, state);
     }
     return state;
