@@ -475,7 +475,7 @@ describe('codegen target', () => {
         'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }',
         'flake.lock': '{}',
         'flake.nix': '{ outputs = { self }: { tables = import ./nix/tables.nix { source = ./data; site = "https://example.org/x"; }; }; }\n',
-        'nix/tables.nix': '{ source, site }: builtins.path { path = ../patches/tables.patch; }\n',
+        'nix/tables.nix': '{ source, site }: { patch = ../patches/tables.patch; script = "cat ./unread.nix"; }\n',
         'nix/unread.nix': '{ }\n',
         'patches/tables.patch': '--- a\n',
         'data/list.txt': 'a\n',

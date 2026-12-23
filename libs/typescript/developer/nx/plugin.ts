@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire, isBuiltin } from 'node:module';
 import { availableParallelism } from 'node:os';
@@ -69,7 +70,6 @@ const CLEAN_TARGET_FIELDS = ['configurations', 'dependsOn', 'parallelism', 'meta
 const DECLARATION_FILE = /\.d\.[cm]?ts$/v;
 const FLAKE = ['flake.nix', 'flake.lock'] as const;
 const graphs = new WeakMap<CreateNodesContext['nxJsonConfiguration'], Map<string, ReturnType<typeof createGraphMemory>>>();
-const NIX_PATH = /(?<![\w.\/~])\.{1,2}(?:\/[\w+\-.]+)+/gv;
 const NX_RUN = 'nx:run-commands';
 const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as const;
 const PROJECT_MANIFESTS = ['project.json', 'package.json'] as const;
@@ -462,10 +462,16 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
                     ? []
                     : memory().flakes.getOrInsertComputed(workspaceRoot, () =>
                           Reach.from<string>(FLAKE, (at) =>
-                              (isFolder(at) ? readdirSync(join(workspaceRoot, at)).map((name) => posix.join(at, name)) : [at])
-                                  .filter((file) => file.endsWith('.nix'))
-                                  .flatMap((recipe) => Array.fromIterable(readFileSync(join(workspaceRoot, recipe), 'utf-8').matchAll(NIX_PATH)).map(([literal]) => posix.join(posix.dirname(recipe), literal)))
-                                  .filter((to) => NxWorkspace.isWorkspacePath(to) && existsSync(join(workspaceRoot, to))),
+                              Array.match(
+                                  (isFolder(at) ? readdirSync(join(workspaceRoot, at)).map((name) => join(at, name)) : [at]).filter((file) => file.endsWith('.nix')),
+                                  {
+                                      onEmpty: Array.empty<string>,
+                                      onNonEmpty: (recipes) =>
+                                          Array.fromIterable(execFileSync('nix-instantiate', ['--parse', ...recipes.map((recipe) => join(realRoot, recipe))], { encoding: 'utf-8' }).matchAll(new RegExp(`${RegExp.escape(realRoot)}[\\w+\\-.\\/]*`, 'gv')))
+                                              .map(([path]) => NxWorkspace.relativize(realRoot, path))
+                                              .filter(NxWorkspace.isWorkspacePath),
+                                  },
+                              ),
                           ).map(glob),
                       );
             const [folders, modules] = Array.partition(
