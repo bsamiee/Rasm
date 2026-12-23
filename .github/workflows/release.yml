@@ -434,6 +434,9 @@ jobs:
                   overwrite: true
                   path: |-
                       .artifacts/unreal/*/log
+                      .cache/.build/cmake/*/*.log
+                      .cache/.build/cmake/*/CMakeFiles/CMakeConfigureLog.yaml
+                      .cache/.build/vcpkg/**/buildtrees/**/*.log
                       **/Saved/Crashes
 
     # --- [FINALIZE]
@@ -441,7 +444,7 @@ jobs:
     finalize:
         name: Publish releases
         needs: [version, browser, packages, unreal]
-        if: ${{ !cancelled() && !failure() && needs.version.outputs.releases != '' }}
+        if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.version.outputs.releases != '' }}
         runs-on: ubuntu-slim
         timeout-minutes: 10
         environment: *release

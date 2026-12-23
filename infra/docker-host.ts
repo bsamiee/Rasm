@@ -63,7 +63,7 @@ class DockerHost extends Data.Class<{ readonly site: Effect.Success<ReturnType<t
     }
 
     buildImage(name: string, { dockerfile, context }: Effect.Success<ReturnType<typeof planContainer>>['image']) {
-        return new dockerBuild.Image(`local-${name}`, { dockerfile: { inline: dockerfile }, context, tags: [name], push: false, load: true, buildOnPreview: false, buildArgs: { BUILDKIT_DOCKERFILE_CHECK: 'error=true' } }, { provider: this.buildProvider }).digest;
+        return new dockerBuild.Image(`local-${name}`, { builder: { name: 'default' }, dockerfile: { inline: dockerfile }, context, tags: [name], push: false, load: true, buildOnPreview: false, buildArgs: { BUILDKIT_DOCKERFILE_CHECK: 'error=true' } }, { provider: this.buildProvider }).digest;
     }
 
     createVolume(volume: string, options: CustomResourceOptions = {}) {
