@@ -432,7 +432,7 @@ internal static class ThrustDrawing {
                         WidgetPart spoke = GuideDrawing.Trace(new Primitive.Path(pole, point.At), ray with {
                             Stroke = Some(spokeInk),
                             Width = Some(1d + lit),
-                            Opacity = Some<Scalar>(0.65d + 0.35d * lit),
+                            Opacity = Some(0.65d + 0.35d * lit),
                         }).While(bed.IsBearing ? 1d : lit > 0d);
                         return [spoke, marks[index] with {
                             Style = MarkerStyle(bed.Pressure, bed.IsBearing, lit, s_chart) with { Stroke = Some(spokeInk), PickboxRadius = 11d },

@@ -40,7 +40,7 @@ internal static class QueueSession {
             static room => Some(room.Run.Rendering.Map(DarkroomInterface.KeyOf)))),
         Weight = Some<Func<DarkroomState, QueuedRender, float>>(static (_, entry) => entry.Frames),
         Face = static (room, entry) => SessionRow(room, entry),
-        Activated = Some<Func<DarkroomState, QueuedRender, IO<Unit>>>(ViewRows.Select),
+        Activated = Some(ViewRows.Select),
         Added = None,
         Ordered = false,
         Renamed = None,
@@ -168,7 +168,7 @@ internal static class QueueSession {
         Fin<EffectChain> grade = run.Grade(entry, room.Looks, room.Stack);
         Option<string> failure = run.Skipped(entry.Id)
             || Conversions.Present(morning && !available && frames is not 0, DarkroomWords.Write(LocalText.Culture, "Morning.Missing"))
-            || (morning && available ? grade.Match<Option<string>>(Succ: static _ => None,
+            || (morning && available ? grade.Match(Succ: static _ => None,
                 Fail: static error => Some(error.Message)) : None);
         Option<string> savedAt = take.Bind(static progress => progress.FinishedAt).Map(at => DarkroomWords.Write(LocalText.Culture,
             take.Exists(static held => held.PriorFailure.IsSome) ? "Morning.SecondTry" : "Run.RowSaved", ("clock", ViewRows.Clock(at))));
@@ -248,7 +248,7 @@ internal static class QueueSession {
             float height = session.Stage.Active.Map(static region => region.Frame.Height).IfNone(session.Stage.Bounds.Height);
             float available = float.Max(theme.Control, height - (room.MorningWall ? 88f : 148f));
             return Seq<Row<DarkroomState>>(
-                new Display<DarkroomState>((held, _) => Some<View>(WallHeader(held))),
+                new Display<DarkroomState>((held, _) => Some(WallHeader(held))),
                 WallEntries with {
                     Arrangement = new Arrangement.Gallery {
                         FillOdd = false,

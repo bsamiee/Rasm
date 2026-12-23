@@ -38,7 +38,7 @@ index 165d2a2..527992d 100644
 +function read_names(node) {
 +	if (node.type !== FUNCTION) return [];
 +	if (str_equals("var", node.name)) return node.first_child?.type === IDENTIFIER && is_custom(node.first_child.text) ? [node.first_child.text] : [];
-+	return str_equals("style", node.name) ? [...node.text.matchAll(/(?<=[(\s])--[^\s():;,<>=]+(?=\s*[):<>=])(?<!:[^()]*)/g)].map(([name]) => name) : [];
++	return str_equals("style", node.name) ? [...node.text.matchAll(/(?<=[(\s])--[^\s():;,<>=]+(?=\s*[):<>=])(?<!:(?:[^()]|\((?:[^()]|\([^()]*\))*\))*)/g)].map(([name]) => name) : [];
 +}
 +/** The custom properties a value reads (also inside fallbacks and other functions) */
  function get_var_names(value) {

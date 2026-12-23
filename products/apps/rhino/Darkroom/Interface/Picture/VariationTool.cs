@@ -57,7 +57,7 @@ internal static class VariationTool {
                 .Map(Row<DarkroomState> (choice) => {
                     Option<string> refusal = Refusal(choice);
                     return Row.Change<DarkroomState>(DarkroomWords.Write(format.Culture, choice.Caption),
-                        state => refusal.Match<Fin<DarkroomState>>(Some: static reason => Error.New(reason),
+                        state => refusal.Match(Some: static reason => Error.New(reason),
                             None: () => state.Edited(effect.Id, current => EffectVariation.Switched(current, tool.Setting, choice, depth, length)))) with {
                         Emphasis = choice == mode ? Emphasis.Primary : Emphasis.Standard,
                         Help = refusal,
@@ -76,7 +76,7 @@ internal static class VariationTool {
         => EffectVariation.Of(effect, setting).Filter(slots => slots.Mode(effect) != VaryBy.Frames && slots.Mode(effect) != VaryBy.Unlike)
             .Bind(slots => slots.Layers(effect).Head).Map(layer => layer.Source switch {
                 CoverageSource.Ramp ramp => Ramp(room, frame.Camera.Sheet, effect, setting, ramp),
-                CoverageSource.Distance range when MaskTool.Available(room.Value, PartBy.Distance) => CoverageControls.FloorLines(frame, room.Of(VaryingSource<CoverageSource.Distance, (UnitsNet.Length Near, UnitsNet.Length Far)>(
+                CoverageSource.Distance range when MaskTool.Available(room.Value, PartBy.Distance) => CoverageControls.FloorLines(frame, room.Of(VaryingSource(
                     effect.Id, setting, new Key.Named(nameof(CoverageSource.Distance)), nameof(CoverageSource.Distance), CoverageControls.DistanceScale, range,
                     static (_, source) => Some((source.Near, source.Far)), static (current, _, pair) => CoverageControls.DistanceEnded(current, pair))),
                     (at, first) => DarkroomWords.Write(LocalText.Culture, "Vary.AtDistance", ("value",
@@ -88,7 +88,7 @@ internal static class VariationTool {
             }).IfNone(Widget.Empty);
 
     private static Widget Ramp(WidgetState<DarkroomState> room, Rectangle3d sheet, Effect effect, Key setting, CoverageSource.Ramp initial) {
-        Bound<UnitLine> line = room.Of(VaryingSource<CoverageSource.Ramp, UnitLine>(effect.Id, setting, new Key.Named(nameof(CoverageSource.Ramp.Along)),
+        Bound<UnitLine> line = room.Of(VaryingSource(effect.Id, setting, new Key.Named(nameof(CoverageSource.Ramp.Along)),
             DarkroomWords.Write(RhinoQuantities.Of(room.Document).Culture, "Vary.Place"), Scale.Free, initial,
             static (_, source) => Some(source.Along), static (layer, source, along) => layer with { Source = source with { Along = along } }));
         UnitLine place = line.Value.IfNone(initial.Along);
@@ -155,16 +155,16 @@ internal static class VariationTool {
 
     private static Widget Lights(WidgetState<DarkroomState> room, Rectangle3d sheet, Guid id, Key setting, CoverageSource.Light initial)
         => CoverageControls.LightBar(sheet, Seq<(string Label, Func<LevelRange, float> Read)>(("A", static range => range.Low), ("B", static range => range.High))
-            .Map((end, index) => room.Of(VaryingSource<CoverageSource.Light, double>(id, setting, new Key.Ordinal((uint)index), end.Label, CoverageControls.LightStops, initial,
+            .Map((end, index) => room.Of(VaryingSource(id, setting, new Key.Ordinal((uint)index), end.Label, CoverageControls.LightStops, initial,
                 (_, light) => Some(CoverageControls.StopsAt(end.Read(light.Levels))), (layer, light, stops) => CoverageControls.LightEnded(layer, light, index, stops)))));
 
     private static Widget Patches(WidgetState<DarkroomState> room, Rectangle3d sheet, Guid id, Key setting, CoverageSource.Clouds initial) {
         CultureInfo culture = RhinoQuantities.Of(room.Document).Culture;
-        Bound<float> size = room.Of(VaryingSource<CoverageSource.Clouds, float>(id, setting, new Key.Named(nameof(NoiseSource.ScaleX)),
+        Bound<float> size = room.Of(VaryingSource(id, setting, new Key.Named(nameof(NoiseSource.ScaleX)),
             DarkroomWords.Write(culture, "Vary.PatchSize"), Scale.Percent.Within(0.01d, 1d), initial,
             static (_, clouds) => Some((float)clouds.Noise.ScaleX),
             static (layer, clouds, next) => Resized(clouds, next).Map(source => layer with { Source = source })));
-        Bound<float> softness = room.Of(VaryingSource<CoverageSource.Clouds, float>(id, setting, new Key.Named(nameof(Octaves.Roughness)),
+        Bound<float> softness = room.Of(VaryingSource(id, setting, new Key.Named(nameof(Octaves.Roughness)),
             DarkroomWords.Write(culture, "Vary.Softness"), Scale.Percent, initial,
             static (_, clouds) => clouds.Noise.Basis is NoiseBasis.Perlin perlin ? Some(1f - perlin.Noise.Octaves.Roughness) : None,
             static (layer, clouds, next) => Softened(clouds, next).Map(source => layer with { Source = source })));

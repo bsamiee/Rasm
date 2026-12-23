@@ -82,7 +82,7 @@ internal sealed partial class ArcadeRail {
                     stations.At(LastFoot).Map(start => end.DistanceTo(curve.PointAt(start)) - span).IfNone(-span));
 
             double tolerance = widest * RhinoMath.SqrtEpsilon;
-            return Overshoot(widest).Bind<double>(last => last >= -tolerance ? widest
+            return Overshoot(widest).Bind(last => last >= -tolerance ? widest
                 : Try.lift<double>(() => Brent.TryFindRoot(span => Overshoot(span).ThrowIfFail(), tolerance, widest, tolerance, 100, out double root)
                     ? root : Fault.Of(ArchReason.CurveShort, (pier, count))).Run());
         }

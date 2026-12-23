@@ -119,7 +119,7 @@ internal static class ArchPlacement {
         Seq<Property<PlacementSession>>(Type, s_crown, s_lobes, s_plane, s_stones,
             Property.Of(static (PlacementSession placing) => placing.Row.Bays), Property.Of(static (PlacementSession placing) => placing.StiltRatio))
         + toSeq(Property.Derived<ArchRing>().Filter(static property => !s_derivedDimensions.Contains(property.Key)).OrderBy(static property => property.Key == s_deepest)
-            .Select(static property => property.Under<PlacementSession>(s_ring.Read, s_ring.Written) with { Key = property.Key.Under(s_ring.Key) }));
+            .Select(static property => property.Under(s_ring.Read, s_ring.Written) with { Key = property.Key.Under(s_ring.Key) }));
 
     // --- [PROMPTS]
 
@@ -221,7 +221,7 @@ internal static class ArchPlacement {
 
     private static Prompt<StageStep<PlacementSession, PlacedArch>> Started(CommandRun run, PlacementSession stage)
         => Prompt.Of(stage.BothSides ? "Middle of span" : "Start of span", new PointRequest {
-            Faces = Some<Func<FaceHit, bool>>(ArchGround.Surface),
+            Faces = Some(ArchGround.Surface),
             Preview = Some<Func<PointMove, Widget>>(move => move.View.Space == Space.Model
                 ? GuideDrawing.Aimed(move, ArchGround.Resolved(move.Resolved, move.View, move.Face), stage.Plane) : Widget.Empty),
         }, pick => Ground(run.Document, pick).Bind(ground => IO.lift(stage.At(ground)))

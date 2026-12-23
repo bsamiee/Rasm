@@ -17,6 +17,7 @@ const FIXED_MODULE_TYPES: Record.ReadonlyRecord<string, 'SystemLibraryTarget' | 
 const C_FAMILY_EXTENSIONS = new Set(['.c', '.m', '.mm', '.C', '.cc', '.cp', '.cpp', '.cxx', '.c++', '.cppm', '.ixx']);
 const COMPILER_RELEASE = /Swift version (?<major>\d+)\.(?<minor>\d+)/v;
 const TOOLS_RELEASE = /^\/\/ ?swift-tools-version: ?(?<major>\d+)\.(?<minor>\d+)/v;
+const LITERAL_PATH = /"(?<path>[^\n"\/\\]+(?:\/[^\n"\/\\]+)+)"/gv;
 const BUILD_CACHING = { flag: '--enable-build-caching', text: '6.5', rank: 6005 } as const;
 const TOOLCHAIN_ENVIRONMENT = ['DEVELOPER_DIR', 'TOOLCHAINS', 'EXTERNAL_TOOLCHAINS_DIR'] as const;
 
@@ -74,30 +75,28 @@ const released = (pattern: RegExp) => (text: string) => Option.fromNullishOr(pat
 const toolchain = Effect.fnUntraced(function* (workspaceRoot: string) {
     const fs = yield* FileSystem.FileSystem;
     const selection = yield* Config.all(Record.map(Struct.Record(TOOLCHAIN_ENVIRONMENT, Config.NonEmptyString), (read, name) => Config.option(read(name))));
-    const [developer, swift] = yield* Effect.all(
-        [
-            Effect.firstSuccessOf([Effect.fromOption(selection.DEVELOPER_DIR), fs.readLink('/var/db/xcode_select_link'), Effect.map(runSanitized(['xcode-select', '--print-path']), ({ stdout }) => stdout.trim())]).pipe(Effect.tap(fs.access), Effect.option),
-            Effect.tryPromise({ try: () => which('swift', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate swift') }).pipe(Effect.flatMap(Effect.fromNullishOr), Effect.option),
-        ],
-        { concurrency: 'unbounded' },
-    );
+    const swift = yield* Effect.tryPromise({ try: () => which('swift', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate swift') }).pipe(Effect.flatMap(Effect.fromNullishOr), Effect.option);
+    const developer = yield* Effect.fromOption(swift).pipe(Effect.andThen(Effect.firstSuccessOf([Effect.fromOption(selection.DEVELOPER_DIR), fs.readLink('/var/db/xcode_select_link'), Effect.map(runSanitized(['xcode-select', '--print-path']), ({ stdout }) => stdout.trim())])), Effect.tap(fs.access), Effect.option);
     const located = Option.match(Option.all([developer, swift]), { onNone: Array.empty<string>, onSome: ([dev, bin]) => [join(dev, '..', 'version.plist'), bin] });
-    const selected = yield* NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-toolchain', schema: Selected })
-        .read(
-            Record.map(selection, Option.getOrNull),
-            hashObject(located.map((at) => [at, hashFile(at)])),
-            Effect.all(
-                {
-                    swift: Effect.map(runSanitized(['xcrun', '--sdk', 'macosx', '--find', 'swift']), ({ stdout }) => stdout.trim()).pipe(Effect.tap(fs.access)),
-                    compilerVersion: runSanitized(['xcrun', '--sdk', 'macosx', 'swift-frontend', '-print-target-info']).pipe(
-                        Effect.flatMap(({ stdout }) => decodeTargetInfo(stdout)),
-                        Effect.map(Struct.get('compilerVersion')),
-                    ),
-                },
-                { concurrency: 'unbounded' },
+    const selected = yield* Effect.fromOption(Option.liftPredicate(located, Array.isReadonlyArrayNonEmpty)).pipe(
+        Effect.flatMap((files) =>
+            NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-toolchain', schema: Selected }).read(
+                Record.map(selection, Option.getOrNull),
+                hashObject(files.map((at) => [at, hashFile(at)])),
+                Effect.all(
+                    {
+                        swift: Effect.map(runSanitized(['xcrun', '--sdk', 'macosx', '--find', 'swift']), ({ stdout }) => stdout.trim()).pipe(Effect.tap(fs.access)),
+                        compilerVersion: runSanitized(['xcrun', '--sdk', 'macosx', 'swift-frontend', '-print-target-info']).pipe(
+                            Effect.flatMap(({ stdout }) => decodeTargetInfo(stdout)),
+                            Effect.map(Struct.get('compilerVersion')),
+                        ),
+                    },
+                    { concurrency: 'unbounded' },
+                ),
             ),
-        )
-        .pipe(Effect.option);
+        ),
+        Effect.option,
+    );
     const installed = located.length === 0 ? [] : Array.dedupe([...located, ...Option.toArray(selected).map(Struct.get('swift'))]);
     const compiler = Option.map(selected, Struct.get('compilerVersion'));
     return { developer, installed, compiler: Option.flatMap(compiler, released(COMPILER_RELEASE)), stamp: hashObject([...installed.map((at) => [at, hashFile(at)]), ['compilerVersion', Option.getOrNull(compiler)], ...Record.toEntries(Record.map(selection, Option.getOrNull))]) };
@@ -170,6 +169,22 @@ const SwiftPackage = {
                 const globOf = (dir: string) => (dir === '.' ? '**/*' : posix.join(escapeGlob(dir), '**/*'));
                 const listings = Array.dedupe(targetDirs).map(globOf);
                 const fileGroups = listings.length > 0 ? yield* Effect.tryPromise({ try: () => multiGlobWithWorkspaceContext(workspaceRoot, targetDirs.map(globOf)), catch: (cause) => new Cause.UnknownError(cause, 'Failed to list Swift package sources') }) : [];
+                const reads = yield* Effect.forEach(
+                    resolvedTargets,
+                    ({ type }, index) =>
+                        Effect.forEach(type === 'plugin' ? (fileGroups[index] ?? []).filter((entry) => extname(entry) === '.swift') : [], (entry) => FileSystem.FileSystem.use((fs) => fs.readFileString(resolve(workspaceRoot, entry)))).pipe(
+                            Effect.map((texts) => Array.dedupe(texts.flatMap((text) => text.matchAll(LITERAL_PATH).toArray()).flatMap(({ groups }) => Array.fromNullishOr(groups?.['path']))).map((path) => posix.join(folder, path))),
+                            Effect.flatMap(
+                                Effect.filter((path) =>
+                                    FileSystem.FileSystem.use((fs) => fs.stat(resolve(workspaceRoot, path))).pipe(
+                                        Effect.map((found) => found.type === 'File'),
+                                        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    { concurrency: 'unbounded' },
+                );
                 const targetNames = new Set(resolvedTargets.map(Struct.get('name')));
                 const explicitExecutables = new Set(dumped.products.filter(({ type }) => 'executable' in type).flatMap(Struct.get('targets')));
                 const products = [...dumped.products, ...resolvedTargets.filter(({ type, name }) => type === 'executable' && !explicitExecutables.has(name)).map(({ name }) => ({ name, targets: [name], type: { executable: null } }))].map(({ name, targets, type }: (typeof dumped.products)[number]) => ({
@@ -207,6 +222,7 @@ const SwiftPackage = {
                         moduleType,
                         path: target.path,
                         sources: found,
+                        reads: reads[index] ?? [],
                         shaders: listed.some((entry) => extname(entry) === '.metal'),
                         exclude: target.exclude,
                         pkgConfig: target.pkgConfig?.match(/\S+/gv) ?? [],

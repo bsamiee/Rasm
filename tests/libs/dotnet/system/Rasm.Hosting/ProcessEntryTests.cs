@@ -112,13 +112,13 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public void RunRejectsBlankNameAndNegativeCrashFlushBudgetWithoutInvokingProgram() {
+    public void RunRejectsBlankNameAndNegativeShutdownTimeoutWithoutInvokingProgram() {
         Atom<bool> invoked = Atom(value: false);
         Func<ProcessContext, IO<int>> body = _ => invoked.SwapIO(static _ => true).Map(static _ => 0);
 
         Assert.Equal(1, ProcessEntry.Run(TimeProvider.System, body, new ProcessOptions { Name = Some("   "), CancelOnSignals = false }));
         Assert.Equal(1, ProcessEntry.Run(TimeProvider.System, body, new ProcessOptions {
-            Telemetry = new() { CrashFlushBudget = -new TelemetryOptions().CrashFlushBudget },
+            Telemetry = new() { ShutdownTimeout = -new TelemetryOptions().ShutdownTimeout },
             CancelOnSignals = false,
         }));
         Assert.False(invoked.Value);
@@ -159,9 +159,9 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public void AddTelemetryRejectsNegativeCrashFlushBudget() {
+    public void AddTelemetryRejectsNegativeShutdownTimeout() {
         HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { ApplicationName = "budget-host" });
 
-        _ = Assert.Throws<ArgumentOutOfRangeException>(() => builder.AddTelemetry(new TelemetryOptions { CrashFlushBudget = -new TelemetryOptions().CrashFlushBudget }));
+        _ = Assert.Throws<ArgumentOutOfRangeException>(() => builder.AddTelemetry(new TelemetryOptions { ShutdownTimeout = -new TelemetryOptions().ShutdownTimeout }));
     }
 }

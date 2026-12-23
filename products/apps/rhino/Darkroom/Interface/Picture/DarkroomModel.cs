@@ -140,7 +140,7 @@ internal static class DarkroomModel {
         bool walking = state.Walking && !view.CornerHeld;
         bool editing = !session.Hidden && !view.CornerHeld && !walking && !view.Plain && session.Tool == DarkroomInterface.Picture;
         Option<PictureTool> tool = view.Tool.Filter(_ => editing);
-        (Widget handles, Option<PictureKind> preview) = tool.Match<(Widget Handles, Option<PictureKind> Picture)>(
+        (Widget handles, Option<PictureKind> preview) = tool.Match(
             Some: active => active switch {
                 PictureTool.Part mask => state.Stack.Find(mask.Effect).Map(effect => MaskTool.Drawn(room, frame, mask, effect)).IfNone((Widget.Empty, None)),
                 PictureTool.Vary vary => (state.Stack.Find(vary.Effect).Map(effect => VariationTool.Drawn(room, frame, vary.Setting, effect)).IfNone(Widget.Empty), None),
@@ -204,7 +204,7 @@ internal static class DarkroomModel {
                 PictureTool.Changes => Monoid.combine(toSeq(state.Picture.Changes.Objects.Keys).Map(id => Leader(state.Document, id,
                     state.OwnerName(id), s_white, None))),
             }).IfNone(() => state.LastOpen.Map(effect => effect.Read(new EffectHandles(room, frame))).IfNone(Widget.Empty) + Brackets(room, frame));
-        Widget refusal = state.StackFor(session).Match<Widget>(
+        Widget refusal = state.StackFor(session).Match(
             Succ: static _ => Widget.Empty,
             Fail: error => new WidgetPart(new Primitive.Label(DarkroomWords.Refusal(error, RhinoQuantities.Of(state.Document), LocalText.Culture),
                 frame.Camera.Sheet.PointAt(UnitPoint.Bottom)) { Places = LabelPlace.Near }) {

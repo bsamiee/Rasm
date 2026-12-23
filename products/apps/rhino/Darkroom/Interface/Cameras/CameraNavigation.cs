@@ -50,7 +50,7 @@ internal static class CameraNavigation {
                 PanelLayout.Button(DarkroomWords.Write(LocalText.Culture, "Camera.Pause"), Some(Navigate(room.Document,
                     lease.Presented.ValueIO.Bind(frame => when(frame >= 0, Sought(room.Document, entry, frame)).As())))),
                 PanelLayout.Button(DarkroomWords.Write(LocalText.Culture, "Camera.Stop"), Some(Stop(room.Document)))) { Gap = Gap.Inner }),
-            None: () => Seq<View>(
+            None: () => Seq(
                 PanelLayout.Setting(DarkroomWords.Write(LocalText.Culture, "Camera.Playback"), room.View.CameraLoop, toSeq(Enum.GetValues<CameraLoop>()), LoopName,
                     loop => DarkroomState.Write(room.Document, view => view with { CameraLoop = loop })),
                 PanelLayout.Button(DarkroomWords.Write(LocalText.Culture, "Camera.Play"), Some(Navigate(room.Document, Playing(room, entry, series).OnMainThread))))));

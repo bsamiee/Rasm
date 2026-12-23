@@ -80,7 +80,7 @@ internal static class ArchWidget {
             }).IfNone(crown);
         }
 
-        return new(Model) { Clock = TimeProvider.System, InViewport = Some<Func<WidgetState<ArchState>, ViewportRef, Widget>>(InView) };
+        return new(Model) { Clock = TimeProvider.System, InViewport = Some(InView) };
     }
 
     private static Widget Crown(WidgetState<ArchState> state, Option<DraftingAids> aids)

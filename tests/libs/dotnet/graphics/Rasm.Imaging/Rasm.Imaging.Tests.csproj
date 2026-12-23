@@ -13,7 +13,6 @@
         <PackageReference Include="CsCheck" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="NodaTime" />
-        <PackageReference Include="SixLabors.ImageSharp" />
         <PackageReference Include="TinyEXR.NET" />
         <PackageReference Include="UnitsNet" />
         <PackageReference Include="Wacton.Unicolour" />

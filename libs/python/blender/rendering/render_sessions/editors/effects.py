@@ -280,9 +280,13 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def headed(self) -> Mapping[Key, tuple[tuple[Command, Keywords], ...]]:
         """Header commands of each offered effect by record key: its commands selecting an entry by name, then reset."""
+
+        def unlabelled(icon: str) -> Keywords:
+            return {"text": "", "icon": icon}
+
         return MappingProxyType({
             row.kind: tuple(
-                (command, command.icon.map(lambda icon: {"text": "", "icon": icon}).default_value(dict[str, str]()))
+                (command, command.icon.map(unlabelled).default_value({}))
                 for command in (*(held for held in row.registers if isinstance(held, Operator) and issubclass(held.form, Named)), self.rows.commands.resetting)
             )
             for row in self.rows.rows

@@ -9,6 +9,7 @@ Workspace configuration and operations for Nx plugins.
 - Rows stating `merge: true` keep their own executor, inputs, weight and prerequisites under a target of their own, which the operation's target runs
 - Operation targets are uncached `nx:noop` joins stating every file one of their rows reads. `nx check <project>` is the one call, and reruns changed rows alone
 - `variant` separates rows of one tool on different systems or programs
+- `@rasm/nx:run` rows holding one plain command become `nx:run-commands`, which Nx runs in its own process with no module of ours in the key
 - Set `merge` where another tool can contribute, as a second executor under one name replaces the first. Other rows are the operation itself
 - Tasks reading another task's files depend on the row writing them (`targetName('build', 'typescript')`), as a join writes nothing
 - Rows of suites, benchmarks and stated `channels` name `@rasm/nx/launch` in `metadata.launch`, which prepares their home, channels and seed and leaves out the host's `OTEL_*`
@@ -26,8 +27,7 @@ Workspace configuration and operations for Nx plugins.
 - Deleting a project marker can affect every task. Keep plugin globs scoped to the markers they read
 - `@rasm/nx-dotnet` reads paths, configurations, and project kinds from MSBuild evaluation, and settings every build needs stay in MSBuild files
 - .NET builds use SDK scheduling
-- CMake configuration writes File API replies. Nx uses those replies to find projects and infer their `check` targets
-- Changes to CMake configuration inputs and project membership require `nx configure rasm` to refresh the File API graph
+- `@rasm/nx-cpp` reads projects, targets and edges from CMake list files and presets. Its tasks configure the preset they need
 - Plugin `include` and `exclude` rows in `nx.json` filter graph creation, and root `.gitignore` filters `nx affected`
 - `targetDefaults` rows accept `filter.projects` (`tag:release`) and merge into inferred targets without creating missing ones
 - Configuration options merge over target defaults, and outputs vary per configuration only through `{options.<name>}`
@@ -40,12 +40,15 @@ Workspace configuration and operations for Nx plugins.
 
 - Use `{projectRoot}` for the project’s files and `{workspaceRoot}` for files elsewhere in the checkout
 - Use JSON field inputs for commands that read specific manifest fields
+- `.nxignore` names `nx.json`, `.gitignore` and itself, as Nx hashes all three into every task it finds them for
+- Tasks reading one of those files state it with `includeIgnored: true`. Target configuration and named inputs are in each key already
+- Nx hashes `tsconfig.base.json` into every task of every language
 - Use `^` or `{ input, projects }` when the task reads a dependency or an explicit group of projects
 - Declare external dependencies and hash tool identities such as compiler versions or SDK builds
 - `Plugin` adds modules and packages an executor loads to its inputs. Manifest targets take them through `"..."` among their inputs
 - Declared `externalDependencies` add to what an executor loads, and an empty list states that a command reads no package
 - Only targets with a launch policy load and hash that module, so an edit to it reruns suites and leaves builds, packs and checks cached
-- Nx applies an exclusion to every fileset of its scope, so a row states exclusions of its own files and a join drops them
+- Nx applies an exclusion to every fileset of its scope and merges the joins of each plugin, so a row states its own exclusions and a join drops them
 - Executor import closures follow static and dynamic imports, skip type-only imports and declarations, and hold only modules a task runs
 - `@rasm/nx:codegen` targets hash the generator, `flake.{nix,lock}`, the package file and its patches. Nix decides reuse of the package itself
 - Generators import nothing from `@rasm/nx`, as a manifest dependency keys each consumer of the generated package on the plugin SDK
@@ -62,7 +65,8 @@ Workspace configuration and operations for Nx plugins.
 - Selection propagates to dependent tasks only through `dependentTasksOutputFiles` inputs, never through plain `dependsOn`
 - Aggregate targets a manifest states need the inputs of each tool. A checker with no outputs cannot pass changes through `dependentTasksOutputFiles`
 - Runtime and environment values change cache keys. Nx compares package and lockfile changes to find tasks that use the changed external dependencies
-- Dependencies moved between installed versions or peer variants select their readers. An importer dropping one selects every npm reader
+- Dependencies moved between installed versions or peer variants select their readers. An importer dropping one selects the readers of that package
+- Edits of `nx.json` or an ignore file select every task, and tasks whose key stays the same hit
 - `nx show projects --affected --withTarget=<target>` lists affected owners of a target, and `nx affected --explain --verbose` explains selection
 - Markdown is outside the default task inputs, and `pack` hashes the README and license files it publishes
 - Task cache hits restore declared outputs when the inputs match
@@ -75,11 +79,13 @@ Workspace configuration and operations for Nx plugins.
 - Run `nx sync` to write generated workspace configuration. Local tasks apply their own sync generators before Nx hashes the first task
 - `-c <configuration>` applies to each dependency declaring that configuration, and other dependencies run their default
 - Nx refuses task cycles and continuous dependencies with `parallelism: false` at either end
-- Tasks of `weight` w reserve `min(p, max(1, ceil(w × p / cores)))` of p `--parallel` slots, 1 without a weight
-- Nx takes 3 slots where `parallel` is unset
-- Batches reserve slots once for the summed weight of their tasks and run beside other tasks. Continuous tasks reserve none
-- Tasks that fit can start while a heavier one waits
-- Plugins use `context.cores` for tools that use every available CPU and the configured worker count for smaller pools. Only the local inference cache depends on host capacity
+- `NX_PARALLEL=50%` of the dev shell gives a run half the host's threads as slots. Nx takes 3 where nothing states them
+- Tasks of `weight` w hold `min(p, max(1, ceil(w × p / threads)))` of p slots, 1 without a weight
+- Work starts while a slot is free, whatever its weight, and holds back later work until its slots are free again
+- `weight` states the threads a tool keeps busy, its CPU time over its wall time. Tools busy on one or two state none
+- Batches hold the summed weight of their tasks and run beside other work, one slot where none states a weight. Continuous tasks hold none
+- Results of a batch enter the cache on arrival and stay finished when the batch stops
+- Plugins use `context.cores` for tools that fill every thread and the configured worker count for smaller pools. No key holds a weight
 - Vitest and Playwright targets weigh the workers their matched files can fill, up to the configured count
 - Batched Vitest suites share the CPUs, each suite running on as many workers as its weight
 - Vitest projects with a browser provider run in a task apart from their Node siblings under one `test`
@@ -102,10 +108,12 @@ Workspace configuration and operations for Nx plugins.
 ## [06]-[RUN_RECORDS]
 
 `@rasm/nx-workspace` reads the results Nx passes its hook after a run:
-- `nx.tasks` counts tasks by project, target and outcome, `local_kept` naming a hit with outputs already in place
+- `nx.tasks` counts tasks by target and outcome, `local_kept` naming a hit with outputs already in place
 - `nx.run.duration` times runs by outcome
 - `nx.task.duration` times each target a run executed, counting overlapping tasks and batch members once. Restored tasks add no time
-- Each run is one trace, named after the targets asked for, with its command, its checkout and a span per task. The spans show what ran while a task waited, which Nx's own report gives as a total
+- `compiler.cache.requests` repeats the counters of the sccache server `RUSTC_WRAPPER` names, after a run that executed tasks
+- Each run is one trace, named after the targets asked for, with its command, its checkout, on Linux its CPU seconds, and a span per task. The spans show what ran while a task waited, which Nx's own report gives as a total
+- Cacheable tasks that ran state one digest per kind of input (`nx.task.input.project`, `dependencies`, `packages`, `workspace`, `environment`), so two spans of a task show which kind changed its key
 - Failed tasks write one log each inside their span. `nx.task.hash` names their output in `terminalOutputs` of the Nx cache on `host.name`
 - All three export where `OTEL_EXPORTER_OTLP_ENDPOINT` states a collector, within 500 ms at the end of a run. Metrics are deltas, which `sum_over_time` totals
 - `NX_TASK_RECORD` names a file that receives the run's `TaskRecord` by rename. Runs nested in a task write none

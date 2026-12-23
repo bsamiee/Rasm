@@ -65,11 +65,11 @@
 #include <climits>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <format>
 #include <iterator>
-#include <optional>
 #include <print>
 #include <ranges>
 #include <string>
@@ -155,28 +155,29 @@ auto field(const std::size_t offset) -> std::string {
     return object(entry("offset", offset), entry("size", std::extent_v<Member>), entry("type", text("cstring")));
 }
 
-auto locate(const auto& object, Dl_info& found) -> bool { return dladdr(static_cast<const void*>(&object), &found) != 0; }
-
-template <typename Function>
-    requires std::is_function_v<Function>
-auto locate(const Function& function, Dl_info& found) -> bool {
-    return dladdr(std::bit_cast<const void*>(&function), &found) != 0;
-}
-
-auto loaded_image(const auto& symbol) -> std::optional<Dl_info> {
+auto image_of(const std::uintptr_t symbol) -> std::string {
     Dl_info found{};
-    return locate(symbol, found) && found.dli_fname != nullptr ? std::optional{found} : std::nullopt;
+    return dladdr(std::bit_cast<const void*>(symbol), &found) != 0 && found.dli_fname != nullptr ? text(std::string_view{found.dli_fname}) : "null";
 }
 
 constexpr auto constant = [](std::string_view, const auto& value) static { return +value; };
 
 constexpr auto string = [](std::string_view, const auto& value) static { return text(value); };
 
+constexpr auto image = [](std::string_view, const auto& symbol) static { return image_of(std::bit_cast<std::uintptr_t>(&symbol)); };
+
+constexpr auto signature = []<typename Result, bool Nonthrowing, typename... Parameters>(const std::string_view name, Result (* /*type*/)(Parameters...) noexcept(Nonthrowing)) static {
+    return object(entry("arguments", std::format("[{:n}]", std::tuple_cat(ffi_arguments<Parameters>...))),
+        entry("return", text(ffi<Result>)),
+        entry("image", name.starts_with("darwin_") ? text("@rpath/libDarwinExports.dylib") : image_of(std::bit_cast<std::uintptr_t>(dlsym(RTLD_DEFAULT, std::string{name}.c_str())))),
+        entry("symbol", text(name)));
+};
+
 #define GROUP(group, ...) entry(#group, object(__VA_ARGS__))
 #define CONSTANTS(group, ...) entry(#group, table(#__VA_ARGS__, constant, __VA_ARGS__))
 #define STRINGS(group, ...) entry(#group, table(#__VA_ARGS__, string, __VA_ARGS__))
 #define SYMBOLS(group, ...) entry(#group, table(#__VA_ARGS__, image, __VA_ARGS__))
-#define FUNCTIONS(group, ...) entry(#group, table(#__VA_ARGS__, signature, __VA_ARGS__))
+#define FUNCTIONS(group, ...) entry(#group, std::apply([](const auto... types) static { return table(#__VA_ARGS__, signature, types...); }, decltype(std::tuple{__VA_ARGS__}){}))
 #define LAYOUT(record, ...) entry(#record, []<typename Record>() static { return object(entry("size", sizeof(Record)) __VA_OPT__(, ) __VA_ARGS__); }.operator()<record>())
 #define FIELD(member) entry(#member, field<decltype(std::declval<Record>().member)>(offsetof(Record, member)))
 #define KEY(symbol, ...) entry(#symbol, object(entry("key", text(symbol)), entry("values", table(#__VA_ARGS__, string __VA_OPT__(, ) __VA_ARGS__))))
@@ -186,20 +187,6 @@ constexpr auto string = [](std::string_view, const auto& value) static { return 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 auto main() -> int {
-    const auto image = [packaged = loaded_image(darwin_low_power_mode_read)](std::string_view, const auto& symbol) {
-        return loaded_image(symbol)
-            .transform([&](const Dl_info& found) {
-                const std::string_view path{found.dli_fname};
-                return packaged && packaged->dli_fbase == found.dli_fbase ? text(std::format("@rpath/{}", path.substr(path.rfind('/') + 1))) : text(path);
-            })
-            .value_or("null");
-    };
-    const auto signature = [&image]<typename Result, bool Nonthrowing, typename... Parameters>(const std::string_view name, Result (&symbol)(Parameters...) noexcept(Nonthrowing)) {
-        return object(entry("arguments", std::format("[{:n}]", std::tuple_cat(ffi_arguments<Parameters>...))),
-            entry("return", text(ffi<Result>)),
-            entry("image", image(name, symbol)),
-            entry("symbol", text(name)));
-    };
     std::print("{:-<90}\n\nconst sdk = {} as const;\n\n{:-<90}\n\nexport {{ sdk }};\n",
         "// --- [CONSTANTS] ",
         object(GROUP(structs,

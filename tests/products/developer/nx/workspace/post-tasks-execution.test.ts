@@ -238,20 +238,20 @@ describe('postTasksExecution', () => {
         await using collector = await startCollector();
         const expectedVersion = typeof nxVersion === 'string' ? nxVersion : '';
         const tasks = [
-            [makeTask({ project: 'a', target: 'build' }, 'local-cache', { cache: true, startTime: 1000, endTime: 1500 }), 'local_hit'],
-            [makeTask({ project: 'b', target: 'build' }, 'local-cache-kept-existing', { cache: true, startTime: 1000, endTime: 1200 }), 'local_kept'],
-            [makeTask({ project: 'c', target: 'build' }, 'remote-cache', { cache: true, startTime: 1000, endTime: 2000 }), 'remote_hit'],
-            [makeTask({ project: 'd', target: 'build' }, 'success', { cache: true, startTime: 1000, endTime: 4000 }), 'miss'],
-            [makeTask({ project: 'e', target: 'serve' }, 'success', { cache: false, startTime: 1000, endTime: 2500 }), 'uncacheable'],
-            [makeTask({ project: 'f', target: 'test' }, 'failure', { cache: true, startTime: 1000, endTime: 3000 }), 'failure'],
-            [makeTask({ project: 'g', target: 'lint' }, 'skipped', { cache: true }), 'skipped'],
-            [makeTask({ project: 'h', target: 'watch' }, 'stopped', { cache: false, continuous: true, startTime: 1000, endTime: 5000 }), 'stopped'],
-            [makeTask({ project: 'i', target: 'check' }, 'success', { cache: true, startTime: 5000, endTime: 4000 }), 'miss'],
-            [makeTask({ project: 'j', target: 'typecheck' }, 'success', { cache: true }), 'miss'],
-            [makeTask({ project: 'k', target: 'build' }, 'success', { cache: true, startTime: 1000, endTime: 5000 }), 'miss'],
-            [makeTask({ project: 'l', target: 'build' }, 'failure', { cache: true, startTime: 8000, endTime: 9000 }), 'failure'],
-        ] as const;
-        const taskResults = Record.fromIterableWith(tasks, ([entry]) => [entry.task.id, entry]);
+            makeTask({ project: 'a', target: 'build' }, 'local-cache', { cache: true, startTime: 1000, endTime: 1500 }),
+            makeTask({ project: 'b', target: 'build' }, 'local-cache-kept-existing', { cache: true, startTime: 1000, endTime: 1200 }),
+            makeTask({ project: 'c', target: 'build' }, 'remote-cache', { cache: true, startTime: 1000, endTime: 2000 }),
+            makeTask({ project: 'd', target: 'build' }, 'success', { cache: true, startTime: 1000, endTime: 4000 }),
+            makeTask({ project: 'e', target: 'serve' }, 'success', { cache: false, startTime: 1000, endTime: 2500 }),
+            makeTask({ project: 'f', target: 'test' }, 'failure', { cache: true, startTime: 1000, endTime: 3000 }),
+            makeTask({ project: 'g', target: 'lint' }, 'skipped', { cache: true }),
+            makeTask({ project: 'h', target: 'watch' }, 'stopped', { cache: false, continuous: true, startTime: 1000, endTime: 5000 }),
+            makeTask({ project: 'i', target: 'check' }, 'success', { cache: true, startTime: 5000, endTime: 4000 }),
+            makeTask({ project: 'j', target: 'typecheck' }, 'success', { cache: true }),
+            makeTask({ project: 'k', target: 'build' }, 'success', { cache: true, startTime: 1000, endTime: 5000 }),
+            makeTask({ project: 'l', target: 'build' }, 'failure', { cache: true, startTime: 8000, endTime: 9000 }),
+        ];
+        const taskResults = Record.fromIterableWith(tasks, (entry) => [entry.task.id, entry]);
         stubOtelEnv({ OTEL_SDK_DISABLED: 'false', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: collector.url, OTEL_RESOURCE_ATTRIBUTES: 'deployment.environment.name=ci' });
 
         await plugin.postTasksExecution?.({}, { id: 'run-metrics', workspaceRoot: workspace.root, nxJsonConfiguration: {}, argv: ['node', 'nx', 'run-many'], startTime: 1000, endTime: 61_000, taskResults });
@@ -270,18 +270,29 @@ describe('postTasksExecution', () => {
         const taskPoints = firstMetrics['nx.tasks']?.sum?.dataPoints ?? [];
         const durationPoints = firstMetrics['nx.task.duration']?.histogram?.dataPoints ?? [];
         const runPoints = firstMetrics['nx.run.duration']?.histogram?.dataPoints ?? [];
-        const byFirst = Order.mapInput(Order.String, ([project]: readonly [string | undefined, ...unknown[]]) => project ?? '');
+        const byFirst = Order.mapInput(Order.String, ([first]: readonly [string | undefined, ...unknown[]]) => first ?? '');
 
         expect(firstMetrics['nx.tasks']).toMatchObject({ unit: '{task}', sum: { aggregationTemporality: 1, isMonotonic: true } });
         expect(firstMetrics['nx.task.duration']).toMatchObject({ unit: 's', histogram: { aggregationTemporality: 1 } });
-        expect(taskPoints.map(({ attributes }) => [attributesOf(attributes)['nx.task.project'], attributesOf(attributes)['nx.task.outcome']] as const).toSorted(byFirst)).toStrictEqual(tasks.map(([{ task }, outcome]) => [task.target.project, outcome]));
-        expect(durationPoints.map(({ attributes, count, sum }) => [attributesOf(attributes)['nx.task.target'], attributesOf(attributes)['nx.task.outcome'], count, sum] as const).toSorted(byFirst)).toStrictEqual([
-            ['build', 'failure', 1n, 5],
-            ['check', 'miss', 1n, 0],
-            ['serve', 'uncacheable', 1n, 1.5],
-            ['test', 'failure', 1n, 2],
+        expect(taskPoints.map(({ attributes, asDouble, asInt }) => [`${attributesOf(attributes)['nx.task.target']} ${attributesOf(attributes)['nx.task.outcome']}`, asDouble + Number(asInt)] as const).toSorted(byFirst)).toStrictEqual([
+            ['build failure', 1],
+            ['build local_hit', 1],
+            ['build local_kept', 1],
+            ['build miss', 2],
+            ['build remote_hit', 1],
+            ['check miss', 1],
+            ['lint skipped', 1],
+            ['serve uncacheable', 1],
+            ['test failure', 1],
+            ['typecheck miss', 1],
+            ['watch stopped', 1],
         ]);
-        expect(durationPoints.every(({ attributes }) => attributesOf(attributes)['nx.task.project'] === undefined)).toBe(true);
+        expect(durationPoints.map(({ attributes, count, sum }) => [attributesOf(attributes)['nx.task.target'], count, sum] as const).toSorted(byFirst)).toStrictEqual([
+            ['build', 1n, 5],
+            ['check', 1n, 0],
+            ['serve', 1n, 1.5],
+            ['test', 1n, 2],
+        ]);
         expect(runPoints).toHaveLength(1);
         expect({ temporality: firstMetrics['nx.run.duration']?.histogram?.aggregationTemporality, outcome: attributesOf(runPoints[0]?.attributes ?? [])['nx.run.outcome'], count: runPoints[0]?.count, sum: runPoints[0]?.sum }).toStrictEqual({ temporality: 1, outcome: 'failure', count: 1n, sum: 60 });
 

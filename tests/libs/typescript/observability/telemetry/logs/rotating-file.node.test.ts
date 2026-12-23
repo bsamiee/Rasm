@@ -26,7 +26,7 @@ const temporaryLog = Effect.gen(function* () {
 });
 
 const logger = (options: Partial<Parameters<typeof NodeTelemetry.layerFromConfig>[0]>, log: Readonly<Record<string, string>> = {}) =>
-    NodeTelemetry.layerFromConfig({ resource: { serviceName: 'ingest' }, metrics: false, sdk: { spanProcessors: [], logRecordProcessors: [] }, target: 'file', ...options }).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ log }))));
+    NodeTelemetry.layerFromConfig({ resource: { serviceName: 'ingest' }, metrics: Layer.empty, exporters: Layer.empty, target: 'file', ...options }).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ log }))));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

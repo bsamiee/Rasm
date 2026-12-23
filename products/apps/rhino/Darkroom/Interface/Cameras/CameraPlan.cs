@@ -142,7 +142,7 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
                                   row.View.Unit)
                let motion = selected.Map(held => Trace(held.Track, held.Aim).Scaled(Scale(held.Unit, units.Length))).IfNone(static () => new Travel([], []))
                let bounds = BoundingBox.Union(site.Model, new BoundingBox(located.Map(static row => row.Camera.Pose.Frame.Origin) + motion.Extents))
-               from plan in IO.lift<Option<PlanProjection>>(() => bounds.IsValid
+               from plan in IO.lift(() => bounds.IsValid
                    ? PlanProjection.Fit(site.Compass.IfNone(Rhino.Geometry.Plane.WorldXY), bounds, Pixels, units.Length,
                        units.Tolerances.Absolute, 1d / (1d - 2d * Reach / Points.Height)).Map(Some)
                    : Option<PlanProjection>.None)
@@ -462,7 +462,7 @@ internal sealed record CameraPlan(DarkroomState Room) : View.Component {
                                                                                          from domain in AxisRange.Validated(0f, (float)width).ToOption()
                                                                                          from length in new Axis.Linear(domain).Ticks(0.18f).Find(static item => item.Major && item.Value > 0f)
                                                                                          let end = Inset + (float)(length.Value / width * KeyPlanSnapshot.Points.Width)
-                                                                                         select Seq<Pinned>(
+                                                                                         select Seq(
                                                                                              Linework([new(Inset, baseline - Tick), new(Inset, baseline), new(end, baseline), new(end, baseline - Tick)], 0.65f),
                                                                                              new(new Vector2(Inset, baseline - Tick * 2f), Note(snapshot.Units.Format(length.Value))) { Align = UnitPoint.BottomLeading }))
             .IfNone([]);

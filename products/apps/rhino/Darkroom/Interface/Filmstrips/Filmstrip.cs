@@ -407,7 +407,7 @@ internal static class Filmstrip {
     private static ItemPicture.Drawn Frame(ItemPicture.Live picture, bool selected)
         => new(new View.Layers([
             new LivePicture(picture) { Rules = ImageRules.Default with { Fit = s_height } }.Grown(),
-            .. selected ? Seq<View>(new View.Layers { Style = new(s_selection) }.Grown()) : [],
+            .. selected ? Seq(new View.Layers { Style = new(s_selection) }.Grown()) : [],
         ]));
 
     private static CollectionView<T> Frames<T>(Key key, Seq<T> items, Func<T, Key> identify, Option<Key> active,

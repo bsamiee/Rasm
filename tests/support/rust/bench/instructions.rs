@@ -10,6 +10,6 @@ macro_rules! instructions {
             held
         }
 
-        ::gungraun::library_benchmark_group!(name = cases; benchmarks = case);
+        ::gungraun::library_benchmark_group!(name = cases; config = ::gungraun::LibraryBenchmarkConfig::default().valgrind_args(["--trace-children=no"]); benchmarks = case);
     };
 }

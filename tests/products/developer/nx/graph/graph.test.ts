@@ -5,7 +5,7 @@ import process, { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { workspaceRoot } from '@nx/devkit';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Schema } from 'effect';
+import { Duration, Schema } from 'effect';
 import { nxFileMap } from 'nx/src/project-graph/nx-deps-cache';
 import { expect } from 'vitest';
 import { TraceEvent } from '#/trace-event';
@@ -39,6 +39,8 @@ const it = Workspace.it
                 ).toSorted(),
     )
     .extend('cold', { scope: 'file' }, ({ graph }) => graph());
+
+it.beforeAll(({ cold }) => cold, Duration.toMillis('2 minutes'));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

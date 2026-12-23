@@ -69,14 +69,14 @@ internal sealed record EffectLayers(DarkroomState Room, Form<DarkroomState> Pane
                 Layer.Channel or Layer.Render => unitIO,
             }),
         };
-        View title = new View.Flex(PhysicalAxis.Vertical,
-            new View.Text(name) { Role = TypeRole.Title },
-            new View.Text(DarkroomWords.Write(culture, "Layers.Order", ("count", effects.Count))) { Role = TypeRole.Note }) {
+        View title = new Flex(PhysicalAxis.Vertical,
+            new Text(name) { Role = TypeRole.Title },
+            new Text(DarkroomWords.Write(culture, "Layers.Order", ("count", effects.Count))) { Role = TypeRole.Note }) {
             Gap = Gap.Inner,
         }.Stretched(PhysicalAxis.Horizontal);
         View done = Form.Button(Row.Change<DarkroomState>(DarkroomWords.Write(culture, "Pill.Done"), static room => room.Tooled(None)), snapshot);
-        return new View.Flex(PhysicalAxis.Vertical,
-            new View.Flex(PhysicalAxis.Horizontal, title, done) { Align = UnitPoint.Center, Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal),
+        return new Flex(PhysicalAxis.Vertical,
+            new Flex(PhysicalAxis.Horizontal, title, done) { Align = UnitPoint.Center, Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal),
             proofs) { Gap = Gap.Group }.Grown();
 
         Item<Layer> Face(Layer layer) {
@@ -173,8 +173,8 @@ internal sealed record EffectLayers(DarkroomState Room, Form<DarkroomState> Pane
     private static View Caption(string label, Option<string> note, bool enabled, Bound<bool> visibility, Seq<View> tools) {
         ColorValue ink = new ColorValue.Ink(Ink.Strong);
         Sizing dot = new Sizing.Fixed(Gap.Inset);
-        return new View.Flex(PhysicalAxis.Horizontal,
-            new View.Layers {
+        return new Flex(PhysicalAxis.Horizontal,
+            new Layers {
                 BoxSizing = new BoxSizing(dot, dot),
                 Style = new(s_dot) {
                     Rules = new([(s_dot, ViewStyle.Unpainted with {
@@ -185,12 +185,12 @@ internal sealed record EffectLayers(DarkroomState Room, Form<DarkroomState> Pane
                 })])
                 },
             },
-            new View.Flex(PhysicalAxis.Vertical, [
-                new View.Text(label) { Role = TypeRole.Label, MaxLines = 2 },
-                .. note.Map<View>(static text => new View.Text(text) { Role = TypeRole.Note, MaxLines = 3 }).ToSeq(),
-                new View.Flex(PhysicalAxis.Horizontal, Conversions.Present<View>(visibility.Settable, new Toggle(visibility) {
+            new Flex(PhysicalAxis.Vertical, [
+                new Text(label) { Role = TypeRole.Label, MaxLines = 2 },
+                .. note.Map<View>(static text => new Text(text) { Role = TypeRole.Note, MaxLines = 3 }).ToSeq(),
+                new Flex(PhysicalAxis.Horizontal, Conversions.Present<View>(visibility.Settable, new Toggle(visibility) {
                     Key = visibility.Key, Form = ControlForm.Check,
-                    Behavior = Behavior.None with { Help = new View.Text(visibility.Name) },
+                    Behavior = Behavior.None with { Help = new Text(visibility.Name) },
                 }).ToSeq() + tools) { Gap = Gap.Inner },
             ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal)) {
             Align = UnitPoint.Center,
@@ -198,13 +198,13 @@ internal sealed record EffectLayers(DarkroomState Room, Form<DarkroomState> Pane
         }.Stretched(PhysicalAxis.Horizontal);
     }
 
-    internal static View.Fitted Comparison(DarkroomState room, Effect effect, CultureInfo culture) {
+    internal static Fitted Comparison(DarkroomState room, Effect effect, CultureInfo culture) {
         Seq<View> choices = Seq((Mode: LayerProof.Enabled, Message: "Picture.With"), (Mode: LayerProof.Bypassed, Message: "Picture.Without"),
             (Mode: LayerProof.Difference, Message: "Picture.Difference"))
             .Filter(row => row.Mode is not LayerProof.Difference || effect is not Effect<ImageFormation>)
             .Map<View>(row => ProofControl(room, effect, row.Mode, DarkroomWords.Write(culture, row.Message))).Strict();
-        return new View.Fitted(new View.Flex(PhysicalAxis.Horizontal, choices) { Gap = Gap.Inset },
-            new View.Flex(PhysicalAxis.Vertical, choices) { Gap = Gap.Inner });
+        return new Fitted(new Flex(PhysicalAxis.Horizontal, choices) { Gap = Gap.Inset },
+            new Flex(PhysicalAxis.Vertical, choices) { Gap = Gap.Inner });
     }
 
     private static Toggle ProofControl(DarkroomState room, Effect effect, LayerProof mode, string label) {
@@ -218,8 +218,8 @@ internal sealed record EffectLayers(DarkroomState Room, Form<DarkroomState> Pane
             }))) { Settable = true };
         return new Toggle(current) {
             Key = current.Key, Form = ControlForm.Button,
-            Content = [new View.Text(label)],
-            Behavior = Behavior.None with { Help = new View.Text(label) },
+            Content = [new Text(label)],
+            Behavior = Behavior.None with { Help = new Text(label) },
         };
     }
 

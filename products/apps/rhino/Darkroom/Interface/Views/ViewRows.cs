@@ -120,7 +120,7 @@ internal static class ViewRows {
         return new Field<QueuedRender, RenderSize>(Property.Of(static (QueuedRender held) => held.Size) with {
             Domain = entry => new Domain<RenderSize>.Offered(entry.Size.Cons(
                 PixelsOf(entry.Size, camera(entry)).Filter(static pixels => pixels.Width > 0 && pixels.Height > 0)
-                    .ToSeq().Bind<RenderSize>(pixels => FrameRatio.Presets((double)pixels.Width / pixels.Height).Map<RenderSize>(static size => size))
+                    .ToSeq().Bind(pixels => FrameRatio.Presets((double)pixels.Width / pixels.Height).Map<RenderSize>(static size => size))
                     + room.Queue.Sizes + papers.Map(static paper => paper.Size)).Distinct()),
         }) {
             Face = (entry, value) => new Item<RenderSize>(papers.Find(paper => paper.Size == value).Map(static paper => paper.Label)

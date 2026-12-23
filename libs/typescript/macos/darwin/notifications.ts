@@ -3,7 +3,7 @@ import { closeSync } from 'node:fs';
 import { Socket } from 'node:net';
 import { Array, Context, Effect, PlatformError, Result, Stream } from 'effect';
 import { Ffi } from '#/ffi';
-import { sdk } from '#/sdk/bindings';
+import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
