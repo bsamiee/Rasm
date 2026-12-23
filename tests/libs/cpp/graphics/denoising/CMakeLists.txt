@@ -1,7 +1,3 @@
-if(NOT TARGET rasm-denoising OR NOT TARGET rasm-test-metal)
-    return()
-endif()
-
 project(rasm-denoising-tests LANGUAGES CXX OBJCXX)
 
 # --- [TESTS] ----------------------------------------------------------------------------

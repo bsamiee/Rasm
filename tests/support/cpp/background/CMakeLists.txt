@@ -1,7 +1,3 @@
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR NOT VCPKG_TARGET_TRIPLET MATCHES "^xcode")
-    return()
-endif()
-
 project(rasm-background LANGUAGES C OBJC OBJCXX)
 
 # --- [TARGETS] --------------------------------------------------------------------------
@@ -42,10 +38,8 @@ endif()
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-if(TARGET rasm-test-catch2)
-    add_executable(rasm-background-tests background_test.mm)
-    set_target_properties(rasm-background-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
-    target_link_libraries(rasm-background-tests PRIVATE rasm-background)
-    target_frameworks(rasm-background-tests PRIVATE AppKit CoreFoundation Foundation)
-    catch2_suite(rasm-background-tests TIMEOUT 30)
-endif()
+add_executable(rasm-background-tests background_test.mm)
+set_target_properties(rasm-background-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
+target_link_libraries(rasm-background-tests PRIVATE rasm-background)
+target_frameworks(rasm-background-tests PRIVATE AppKit CoreFoundation Foundation)
+catch2_suite(rasm-background-tests TIMEOUT 30)

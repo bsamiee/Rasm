@@ -1,7 +1,3 @@
-if(NOT TARGET rasm-rhino-values)
-    return()
-endif()
-
 project(rasm-rhino-document LANGUAGES CXX OBJCXX)
 
 # --- [TARGETS] --------------------------------------------------------------------------

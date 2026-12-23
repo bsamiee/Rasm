@@ -190,5 +190,5 @@ TEST_CASE("Cylinder heights cross in their stated order, equal ones included, wh
 
 TEST_CASE("An oversized conversion stops before the SDK count can wrap", "[unit][rhino]") {
     const auto values = std::views::indices(static_cast<std::size_t>(std::numeric_limits<int>::max()) + 1UZ);
-    CHECK(rhino::values::simple_array_of(values, [](std::size_t value) static { return static_cast<std::uint8_t>(value); }) == std::unexpected{rhino::values::Rhino_error::out_of_memory});
+    CHECK(rhino::values::simple_array_of(values, [](std::size_t value) static { return static_cast<std::uint8_t>(value); }) == std::unexpected{rhino::values::Rhino_error::out_of_range});
 }

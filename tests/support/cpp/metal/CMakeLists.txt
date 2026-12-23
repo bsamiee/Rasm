@@ -1,7 +1,3 @@
-if(NOT VCPKG_TARGET_TRIPLET MATCHES "^xcode" OR NOT TARGET rasm-imaging-shaders OR (NOT TARGET rasm-bench AND NOT TARGET rasm-test-catch2))
-    return()
-endif()
-
 project(rasm-test-metal LANGUAGES CXX OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
@@ -19,16 +15,10 @@ target_frameworks(rasm-test-metal-compute PUBLIC Foundation Metal NEEDED CoreGra
 
 # --- [BENCHMARKS]
 
-if(TARGET rasm-bench)
-    add_library(rasm-bench-metal STATIC pipeline_metrics.mm runner.mm)
-    target_sources(rasm-bench-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES pipeline_metrics.hpp runner.hpp)
-    target_link_libraries(rasm-bench-metal PUBLIC rasm-bench rasm-test-metal-compute)
-    target_frameworks(rasm-bench-metal PRIVATE CoreFoundation IOKit)
-endif()
-
-if(NOT TARGET rasm-test-catch2)
-    return()
-endif()
+add_library(rasm-bench-metal STATIC pipeline_metrics.mm runner.mm)
+target_sources(rasm-bench-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES pipeline_metrics.hpp runner.hpp)
+target_link_libraries(rasm-bench-metal PUBLIC rasm-bench rasm-test-metal-compute)
+target_frameworks(rasm-bench-metal PRIVATE CoreFoundation IOKit)
 
 # --- [HARNESS]
 

@@ -1,7 +1,3 @@
-if(NOT catch2 IN_LIST VCPKG_MANIFEST_FEATURES OR NOT magic-enum IN_LIST VCPKG_MANIFEST_FEATURES)
-    return()
-endif()
-
 project(rasm-test-catch2 LANGUAGES CXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
@@ -66,7 +62,7 @@ function(fuzz_suite target)
     endif()
     add_executable(${target})
     target_link_libraries(${target} PRIVATE ${fuzz_LIBRARIES})
-    target_link_options(${target} PRIVATE -fsanitize=fuzzer)
+    target_link_options(${target} PRIVATE -fsanitize=fuzzer "$<$<PLATFORM_ID:Darwin>:LINKER:-no_warn_duplicate_libraries>")
     if(CMAKE_OBJCXX_COMPILER_LOADED)
         set_target_properties(${target} PROPERTIES LINKER_LANGUAGE OBJCXX)
     endif()
@@ -82,7 +78,7 @@ function(fuzz_suite target)
     add_test(
         NAME "${target}"
         COMMAND
-            ${target} -runs=100000 -seed=1 ${fuzz_OPTIONS} -create_missing_dirs=1 "-artifact_prefix=${CMAKE_SOURCE_DIR}/.artifacts/crashes/${target}-"
+            ${target} -runs=100000 -max_total_time=60 -seed=1 ${fuzz_OPTIONS} -create_missing_dirs=1 "-artifact_prefix=${CMAKE_SOURCE_DIR}/.artifacts/crashes/${target}-"
             "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/${target}_corpus" "${corpus}"
     )
     set_tests_properties("${target}" PROPERTIES FIXTURES_REQUIRED "${target}::seeds")

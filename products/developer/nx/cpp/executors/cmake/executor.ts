@@ -1,10 +1,11 @@
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
+import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { Reach } from '@rasm/nx/reach';
 import { run } from '@rasm/process/child/run';
 import { ExitError } from '@rasm/process/errors';
-import { Array, Cause, Deferred, Effect, Equal, Exit, FileSystem, Function, Option, Ref, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Console, Deferred, Effect, Equal, Exit, FileSystem, Function, identity, Option, Ref, Result, Schema, Stream, String, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { CMakeTree } from '#/cmake-tree';
 
@@ -58,15 +59,16 @@ const runCmake = executor.batch(
             const [members, absent] = Array.partition(
                 yield* Effect.forEach(
                     group,
-                    Effect.fnUntraced(function* (unit) {
-                        const member = yield* configured.member(unit.task.project);
-                        return { ...unit, ...member, later: follows(unit) || member.fixesDirs.length > 0, plan: group.length > 1 && member.targets.length > 0 ? yield* configured.planned(member.targets) : Option.none<readonly string[]>() };
-                    }),
+                    (unit) =>
+                        configured.member(unit.task.project).pipe(
+                            Effect.flatMap((member) => Effect.map(group.length > 1 && member.targets.length > 0 ? configured.planned(member.targets) : Effect.succeedNone, (plan) => Result.succeed({ ...unit, ...member, later: follows(unit) || member.fixesDirs.length > 0, plan }))),
+                            Effect.catchReason('NxError', 'Unsupported', (_, error) => Effect.succeed(Result.fail({ exit: unit.exit, error }))),
+                        ),
                     { concurrency: availableParallelism() },
                 ),
-                (member) => Option.match(member.leftOut, { onNone: () => Result.succeed(member), onSome: (reason) => Result.fail({ exit: member.exit, reason }) }),
+                identity,
             );
-            yield* Effect.forEach(absent, ({ exit, reason }) => Deferred.succeed(exit, reason), { discard: true });
+            yield* Effect.forEach(absent, ({ exit, error }) => Effect.andThen(Console.log(error.message), Deferred.fail(exit, error)), { discard: true });
             const named = Array.dedupe(members.flatMap(Struct.get('targets')));
             const later = members.some(Struct.get('later'));
             const printed = ({ plan }: (typeof members)[number], ended: ReturnType<typeof CMakeTree.steps>) => ended.filter(({ name, text }) => text.trim().includes('\n') && Option.match(plan, { onNone: Function.constTrue, onSome: Array.contains(name) }));
@@ -144,7 +146,8 @@ const runCmake = executor.batch(
                     const causes = exits.filter(Exit.isFailure).map(Struct.get('cause'));
                     const failures = causes.flatMap(({ reasons }) => reasons.flatMap((reason) => (Cause.isFailReason(reason) ? Array.ensure(reason.error) : Cause.prettyErrors(Cause.fromReasons([reason])))));
                     const terminalOutput = [...exits.filter(Exit.isSuccess).map(Struct.get('value')), ...failures.flatMap((error) => (Schema.is(ExitError)(error) && String.isNonEmpty(error.stderr) ? [error.stdout, error.message] : [error.message]))].join('\n');
-                    return { task: task.id, result: causes.some(Cause.hasInterruptsOnly) ? { success: false, status: 'skipped' as const, terminalOutput: '' } : { success: causes.length === 0, terminalOutput } };
+                    const absent = failures.some((error) => Schema.is(NxError)(error) && error.reason._tag === 'Unsupported');
+                    return { task: task.id, result: absent || causes.some(Cause.hasInterruptsOnly) ? { success: false, status: 'skipped' as const, terminalOutput } : { success: causes.length === 0, terminalOutput } };
                 }),
                 { concurrency: 'unbounded', unordered: true },
             ),

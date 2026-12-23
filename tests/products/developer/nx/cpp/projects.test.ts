@@ -1,5 +1,4 @@
 import { existsSync, readdirSync } from 'node:fs';
-import { type } from 'node:os';
 import { join } from 'node:path';
 import { chdir, cwd, platform } from 'node:process';
 import cpp from '@rasm/nx-cpp';
@@ -11,6 +10,8 @@ import { test } from '#/tree';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const FLAGS: Record.ReadonlyRecord<string, string> = { darwin: 'APPLE', linux: 'LINUX', win32: 'WIN32' };
+const NAMES: Record.ReadonlyRecord<string, string> = { darwin: 'Darwin', linux: 'Linux', win32: 'Windows' };
 const BINARY = { generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}' };
 const TREE = {
     'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nforeach(member IN ITEMS core tool)\n    add_subdirectory(libs/${member})\nendforeach()\noption(EXAMPLES "" OFF)\nif(EXAMPLES)\n    add_subdirectory(examples)\nendif()\n',
@@ -48,8 +49,8 @@ describe('projects', () => {
     });
 
     test.for([
-        { stated: 'a value the list file sets', named: 'set(named kit)\nproject(${named} LANGUAGES CXX)\n', project: 'kit' },
-        { stated: 'a value no list file sets', named: 'project(${named} LANGUAGES CXX)\n', project: 'nested' },
+        { stated: 'a literal', named: 'project(kit LANGUAGES CXX)\n', project: 'kit' },
+        { stated: 'a variable', named: 'project(${named} LANGUAGES CXX)\n', project: 'nested' },
     ])('names a tree $project where its project() call takes $stated', async ({ named, project }, { workspace }) => {
         const { nodes } = await workspace.write({ 'nested/CMakePresets.json': Formatter.formatJson({ version: 10, configurePresets: [{ name: 'default', ...BINARY }] }), 'nested/CMakeLists.txt': `cmake_minimum_required(VERSION 4.5)\n${named}` }).graph(cpp);
 
@@ -81,7 +82,7 @@ describe('projects', () => {
 });
 
 describe('platforms', () => {
-    const limited = { type: 'inList', string: '${hostSystemName}', list: [type().replace(/^Windows_NT$/v, 'Windows')] };
+    const limited = { type: 'inList', string: '${hostSystemName}', list: [NAMES[platform]] };
 
     test.for([
         { case: 'every preset states one', configurePresets: [{ name: 'conditioned', ...BINARY, condition: limited }], platforms: [platform] },
@@ -98,6 +99,19 @@ describe('platforms', () => {
         const { nodes } = await graphed(TREE, { stated: { configurePresets, buildPresets: [], testPresets: [], workflowPresets: [] } });
 
         expect(nodes['core']?.data.metadata?.['platforms']).toStrictEqual(platforms);
+    });
+
+    const elsewhere = platform === 'win32' ? 'linux' : 'win32';
+
+    test.for([
+        { condition: `${FLAGS[platform]}`, platforms: [platform], targets: ['build', 'clean'] },
+        { condition: `${FLAGS[elsewhere]} AND NOT EXAMPLES`, platforms: [elsewhere], targets: [] },
+        { condition: `NOT ${FLAGS[platform]}`, platforms: Record.keys(FLAGS).filter((name) => name !== platform), targets: [] },
+        { condition: `${FLAGS[elsewhere]} OR EXAMPLES`, platforms: undefined, targets: ['build', 'clean'] },
+    ])('gives a project listed under if($condition) the targets $targets here', async ({ condition, platforms, targets }, { graphed }) => {
+        const { nodes } = await graphed({ ...TREE, 'CMakeLists.txt': `cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nif(${condition})\n    add_subdirectory(libs/core)\nendif()\n` });
+
+        expect([nodes['core']?.data.metadata?.['platforms'], Record.keys(nodes['core']?.data.targets ?? {})]).toStrictEqual([platforms, targets]);
     });
 });
 
@@ -179,21 +193,22 @@ describe('vcpkg overlay ports', () => {
         expect(success).toBe(true);
     });
 
-    test('answer with the platform of a dependency vcpkg leaves out', async ({ workspace, graphed }) => {
-        const elsewhere = platform === 'win32' ? 'linux' : 'windows';
-        const graph = await graphed(
+    test.for([
+        { stated: platform === 'darwin' ? 'osx & arm64' : '!osx', built: true },
+        { stated: platform === 'win32' ? 'osx & arm64' : 'windows & arm64', built: false },
+        { stated: 'xbox | (windows & !uwp)', built: true },
+    ])('build under platform $stated: $built', async ({ stated, built }, { graphed }) => {
+        const { nodes } = await graphed(
             {
                 'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\n',
-                'vcpkg.json': Formatter.formatJson({ name: 'kit', dependencies: [{ name: 'one-port', platform: elsewhere }], configuration: { 'overlay-ports': ['ports'] } }),
+                'vcpkg.json': Formatter.formatJson({ name: 'kit', dependencies: [{ name: 'one-port', platform: stated }], configuration: { 'overlay-ports': ['ports'] } }),
                 'ports/one-port/vcpkg.json': '{ "name": "one-port", "version": "1.0.0" }',
                 'ports/one-port/portfile.cmake': '',
             },
             { stated: { configurePresets: [{ name: 'default', ...BINARY, toolchainFile: '$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake' }] } },
         );
 
-        const { success, result } = await workspace.execute(runCmake, { graph, project: 'one-port', target: 'build' });
-
-        expect([success, result.terminalOutput]).toStrictEqual([true, `one-port: configure preset default leaves it out, as vcpkg.json states platform "${elsewhere}"`]);
+        expect(Record.has(nodes['one-port']?.data.targets ?? {}, 'build')).toBe(built);
     });
 });
 
