@@ -80,7 +80,7 @@ Root configs hold one TypeScript program per runtime, and packages hold none. Vi
 | [INDEX] | [CONFIG]                       | [LISTS]                                                                  |
 | :-----: | :----------------------------- | :----------------------------------------------------------------------- |
 |  [01]   | `tsconfig.json`                | References to every runtime config with `files: []`                      |
-|  [02]   | `.config/tsconfig.base.json`   | Options every runtime extends, with those of the Effect service           |
+|  [02]   | `.config/tsconfig.base.json`   | Options every runtime extends, with those of the Effect service          |
 |  [03]   | `tsconfig.universal.json`      | Library code for every host, without DOM or Node types                   |
 |  [04]   | `tsconfig.browser.json`        | Library code for web pages                                               |
 |  [05]   | `tsconfig.vite.json`           | Web apps, browser tests and benchmarks Vite compiles                     |
@@ -139,13 +139,13 @@ Each check compiles the files one project owns under each runtime listing them:
 
 ## [05]-[PUBLISHING]
 
-| [INDEX] | [PRODUCT]         | [BUILD]                                | [CHECK]                                  |
-| :-----: | :---------------- | :------------------------------------- | :--------------------------------------- |
-|  [01]   | Published package | One `.js` and `.d.ts` per source       | Compiler diagnostics, Oxlint and publint |
-|  [02]   | Private package   | None, Node reads sources              | Compiler diagnostics and Oxlint          |
-|  [03]   | Vite application  | `vite build`                           | Compiler diagnostics and Oxlint          |
+| [INDEX] | [PRODUCT]         | [BUILD]                          | [CHECK]                                  |
+| :-----: | :---------------- | :------------------------------- | :--------------------------------------- |
+|  [01]   | Published package | One `.js` and `.d.ts` per source | Compiler diagnostics, Oxlint and publint |
+|  [02]   | Private package   | None, Node reads sources         | Compiler diagnostics and Oxlint          |
+|  [03]   | Vite application  | `vite build`                     | Compiler diagnostics and Oxlint          |
 
-- Each project has one compile task, `build` where a package is published and `check--typescript` elsewhere. It reports diagnostics and writes declarations when it finds none
+- Published packages compile in `build` and others in `check--typescript`, which writes declarations once no diagnostic is left
 - Private packages write them under `.cache/.build/tsc/<project>/dist`
 - Programs read the declarations of dependencies, and dependents hash them, so an edit to a function body reruns its own project alone
 - One compiler process serves every project of a run and parses each file once

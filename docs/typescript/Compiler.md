@@ -47,7 +47,7 @@ Flag behavior in workspace builds:
 - Snapshots take configs from a file system layer, so a package needs no config on disk to be referenced
 - TS6307 marks an import of a file no referenced config lists. Files a reference lists count as checked there
 - Parsed options restate `@effect/language-service` settings under `Effect`, which reports its rules unless a program drops the key
-- Snapshots of configs extending over two levels fail at random while others close (`OwnerCache.AddOwner: entry not found`), so configs of a layer extend nothing
+- Closing one snapshot can break another reading a config whose base extends a further one, so configs of a layer extend nothing
 - `--pprofDir` writes profiles inspectable with `go tool pprof` without recompiling `tsc`
 - `rewriteRelativeImportExtensions` stays unset, as it rejects `#/` specifiers (TS2877), so `--disableDynamicImportExtensionRewriting` acts on nothing
 

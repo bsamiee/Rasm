@@ -201,15 +201,15 @@ Checkers reading every language own facts no one file shows:
 
 File tools share responsibility for structured data and text.
 
-| [INDEX] | [KIND]          | [CHECKER]                          | [SETTINGS]                     |
-| :-----: | :-------------- | :--------------------------------- | :----------------------------- |
-|  [01]   | TOML            | `tombi` with `--error-on-warnings` | `[tool.tombi]`                 |
-|  [02]   | JSON            | `oxfmt`, `ast-grep` duplicate keys | `.oxfmtrc.json`                |
-|  [03]   | HTML            | `dprint` markup plugin             | `.config/dprint.json` `markup` |
-|  [04]   | Markdown        | `writing:prose` on edited files    | Prose skill                    |
-|  [05]   | Pkl             | `pkl-format`                       | None                           |
-|  [06]   | Workflows       | `arbitre`                          | `.github/arbitre.yaml`         |
-|  [07]   | Nix             | `nixfmt`                           | None                           |
+| [INDEX] | [KIND]    | [CHECKER]                          | [SETTINGS]                     |
+| :-----: | :-------- | :--------------------------------- | :----------------------------- |
+|  [01]   | TOML      | `tombi` with `--error-on-warnings` | `[tool.tombi]`                 |
+|  [02]   | JSON      | `oxfmt`, `ast-grep` duplicate keys | `.oxfmtrc.json`                |
+|  [03]   | HTML      | `dprint` markup plugin             | `.config/dprint.json` `markup` |
+|  [04]   | Markdown  | `writing:prose` on edited files    | Prose skill                    |
+|  [05]   | Pkl       | `pkl-format`                       | None                           |
+|  [06]   | Workflows | `arbitre`                          | `.github/arbitre.yaml`         |
+|  [07]   | Nix       | `nixfmt`                           | None                           |
 
 Clangd reads its own configuration. The editor uses `.config/clangd.schema.json` to accept compilation database directories and the keywords `None` and `Ancestors`. Arbitre reads GitHub workflows, actions and Dependabot settings.
 
