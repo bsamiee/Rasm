@@ -85,6 +85,7 @@ type CleanContribution = Omit<(typeof clean)['options']['Encoded'], 'cache' | 'd
 type TargetRow = ({ readonly name: string; readonly verb?: never } | { readonly name?: never; readonly verb: string }) & {
     readonly target: TargetConfiguration;
     readonly release?: boolean;
+    readonly platforms?: readonly (typeof NxWorkspace.Platform.Type)[];
     readonly technology?: string | null;
     readonly variant?: string;
     readonly merge?: boolean;
@@ -477,17 +478,17 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
             target: { executor: `${pluginName}:install`, dependsOn: [...dependsOn], inputs: [{ dependentTasksOutputFiles: '**/*' }], parallelism: false, ...row },
         }),
         publish: (
-            row: Described & Pick<TargetConfiguration, 'weight'> & { readonly dependsOn?: readonly string[]; readonly files?: readonly string[] } & ({ readonly executor?: never; readonly options: (typeof releasePublish)['options']['Encoded'] } | { readonly executor: string; readonly options: object }),
+            row: Described & Pick<TargetConfiguration, 'weight'> & { readonly dependsOn?: readonly string[]; readonly files?: readonly string[] } & ({ readonly executor?: never; readonly options: (typeof releasePublish)['options']['Encoded'] } | { readonly executor: string; readonly options: object; readonly credentials: readonly string[] }),
         ): TargetRow => ({
             ...Struct.pick(row, ['technology']),
             name: RELEASE_PUBLISH,
             target: {
                 ...Struct.pick(row, ['weight']),
                 executor: row.executor ?? `${NxWorkspace.library.name}:release-publish`,
-                ...(row.dependsOn !== undefined && { dependsOn: [...row.dependsOn] }),
+                dependsOn: [`^${RELEASE_PUBLISH}`, ...(row.dependsOn ?? [])],
                 ...(row.files !== undefined && { inputs: row.files.map((g) => ({ dependentTasksOutputFiles: g })) }),
                 options: row.options,
-                metadata: describe(row, { options: { dryRun: true } }),
+                metadata: { ...describe(row, { options: { dryRun: true } }), credentials: (row.executor === undefined ? row.options.credentials : row.credentials) ?? [] },
             },
         }),
         upgrade: (row: Described & Pick<TargetConfiguration, 'parallelism' | 'weight'> & { readonly dependsOn?: NonNullable<TargetConfiguration['dependsOn']>; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly options: (typeof upgrade)['options']['Encoded'] }): TargetRow => ({
@@ -647,7 +648,7 @@ const Plugin = Object.assign(
                         const settings = { ...((launch || verb === 'check') && executor === RUN && { keepGoing: true }), ...(Predicate.isObject(options) && options), ...(row.channels !== undefined && { channels: executor === undefined ? extendDependencies(row.channels) : row.channels }) };
                         const whole = { ...row.target, ...(Struct.keys(settings).length > 0 && { options: settings }) };
                         const base = executor !== undefined && SEQUENCED_EXECUTORS.has(executor) ? spreadTarget(whole) : whole;
-                        const annotated = { ...(row.technology !== undefined && row.technology !== null && { technologies: [row.technology] }), ...base.metadata };
+                        const annotated = { ...(row.technology !== undefined && row.technology !== null && { technologies: [row.technology] }), ...((row.platforms?.length ?? 0) > 0 && { platforms: row.platforms }), ...base.metadata };
                         const policy = { module: `${NxWorkspace.library.name}/launch`, ...Struct.pick(row, ['sampling', 'toolchain']) };
                         const details = launch ? { ...annotated, launch: policy } : annotated;
                         const entry = { ...place(verb), target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true, suppressed: row.technology === null };

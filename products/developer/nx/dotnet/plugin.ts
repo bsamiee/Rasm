@@ -304,6 +304,7 @@ const plugin = Plugin({
                                                           {
                                                               verb: 'pack',
                                                               release: node.released,
+                                                              platforms: node.nativeRuntimes,
                                                               target: {
                                                                   ...compile(['default', '{projectRoot}/README.md'], ({ configuration, packed }) => ({
                                                                       command: ['msbuild', '-t:Pack', '-p:_IsPacking=true', '-p:NoBuild=true', `-p:Configuration=${configuration}`],
