@@ -18,7 +18,7 @@ const projectGraphRequired = Config.all(Record.map(projectGraphEnvironment, (rea
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Options = Schema.Struct({ ...Struct.Record(['formatTempDir', 'benchOutputPath', 'workloads'], Schema.optionalKey(Schema.NonEmptyString)), nugetCredential: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Z_a-z]\w*$/v)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('NUGET_API_KEY'))) });
+const Options = Schema.Struct({ ...Struct.Record(['benchOutputPath', 'workloads'], Schema.optionalKey(Schema.NonEmptyString)), nugetCredential: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Z_a-z]\w*$/v)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('NUGET_API_KEY'))) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -109,7 +109,6 @@ const plugin = Plugin({
                         },
                     };
                 };
-                const formatDirectory = UndefinedOr.map(options.formatTempDir, (directory) => ({ directories: [directory], env: { TMPDIR: directory } }));
                 const results = {
                     ...Record.fromIterableWith(report.failures, ({ file, message }) => [file, () => new Cause.UnknownError(file, message)] as const),
                     ...Record.map(report.solutions, ({ members: stated, inputs, upgrade, configurations }, file) => () => {
@@ -193,16 +192,19 @@ const plugin = Plugin({
                                 const restorer = Option.map(Option.fromUndefinedOr(owners.get(node.file)), (solution) => context.readProjectName(posix.dirname(solution), posix.parse(solution).name));
                                 const prerequisites = [...buildDependencies, Option.match(restorer, { onNone: () => restoreName, onSome: (owner) => ({ projects: [owner], target: restoreName }) })];
                                 const supportsFormatting = posix.extname(node.file).toLowerCase() !== '.fsproj';
-                                const frameworkArguments = node.frameworks.length > 1 ? node.frameworks.map((framework) => ['--framework', framework]) : [[]];
-                                const format = ({ configuration }: (typeof node)['evaluated'], ...flags: readonly string[]) =>
-                                    frameworkArguments.map((framework) => ({ command: ['dotnet', 'format', ...flags, node.file, '--no-restore', ...framework] as const, ...(configuration !== node.evaluated.configuration && { env: { Configuration: configuration } }) }));
+                                const format = (...command: readonly [string, ...string[]]) => ({
+                                    project: node.file,
+                                    sources: [`${node.root}/`, ...node.inputs.filter((at) => ['.cs', '.vb'].includes(posix.extname(at).toLowerCase()))],
+                                    nested: closure.filter(({ root }) => root !== node.root && NxWorkspace.isContained(posix.relative(node.root, root))).map(({ root }) => `${root}/`),
+                                    command,
+                                });
                                 const cleanPatterns = Array.dedupe([...(String.isNonEmpty(node.artifactsName) ? [posix.join(escapeGlob(node.artifacts), '*', escapeGlob(node.artifactsName))] : node.bases), ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
                                 const ownImports = Array.dedupe(closure.flatMap(Struct.get('imports')));
                                 const known = new Set([...ownImports, ...node.locks]);
                                 const listings = Array.dedupe([...[...inputs, ...closure.flatMap(Struct.get('testInputs'))].filter((at) => !known.has(at)), ...releases.flatMap(({ shipped, unshipped }) => [shipped, unshipped])].map(escapeGlob));
                                 const locked = new Map(node.packages.map((reference) => [reference.id.toLowerCase(), formatExternalName(reference)] as const));
                                 const releaseNotes = Array.fromNullishOr(node.releases).flatMap(({ shipped, unshipped }) => [shipped, unshipped]);
-                                const formatInputs = readInputs(compileFiles, 'default', ...(node.checks.length > 0 ? ['^default'] : []), ...compileInputs);
+                                const formatInputs = readInputs(compileFiles, 'default', ...compileInputs);
                                 const assembleInputs = (...owned: readonly string[]) => readInputs([...inputs, ...releaseNotes], ...owned, '^default', context.platformInput, ...nativeInputs);
                                 return {
                                     projects: {
@@ -235,35 +237,46 @@ const plugin = Plugin({
                                                         metadata: { description: `${node.publishable ? 'Publishes' : 'Builds'} ${node.name} with MSBuild` },
                                                     },
                                                 },
-                                                {
-                                                    verb: 'check',
-                                                    merge: true,
-                                                    target: {
-                                                        executor: context.nxExecutor('run'),
-                                                        cache: true,
-                                                        dependsOn: [buildName],
-                                                        inputs: [...formatInputs, context.platformInput],
-                                                        ...configure((mode) => ({
-                                                            commands: [
-                                                                ...(supportsFormatting ? format(mode, 'style', '--verify-no-changes') : []),
-                                                                ...node.checks.map((target) => ({ command: ['dotnet', 'msbuild', node.file, `-t:${target}`, `-p:Configuration=${mode.configuration}`] as const, env: MsbuildAnalyzer.environment })),
-                                                            ],
-                                                            ...formatDirectory,
-                                                        })),
-                                                        metadata: { description: `Reports ${node.name} build diagnostics${supportsFormatting ? ', checks IDE style' : ''}${node.checks.length > 0 ? `, runs ${node.checks.join(', ')}` : ''}` },
-                                                    },
-                                                },
                                                 ...(supportsFormatting
                                                     ? [
                                                           {
+                                                              verb: 'check',
+                                                              merge: true,
+                                                              target: {
+                                                                  executor: context.executor('format'),
+                                                                  cache: true,
+                                                                  dependsOn: [buildName],
+                                                                  inputs: [...formatInputs, context.platformInput],
+                                                                  ...configure(({ configuration }) => ({ ...format('format', 'style', '--verify-no-changes'), ...(configuration !== node.evaluated.configuration && { env: { Configuration: configuration } }) })),
+                                                                  metadata: { description: `Reports ${node.name} build diagnostics and checks IDE style` },
+                                                              },
+                                                          },
+                                                          {
                                                               verb: 'fix',
                                                               target: {
-                                                                  executor: context.nxExecutor('run'),
-                                                                  options: { commands: format(node.evaluated), ...formatDirectory },
+                                                                  executor: context.executor('format'),
+                                                                  options: format('format'),
                                                                   parallelism: false,
                                                                   dependsOn: prerequisites,
                                                                   inputs: formatInputs,
                                                                   metadata: { description: `Applies formatting, style, and analyzer fixes to ${node.name}` },
+                                                              },
+                                                          },
+                                                      ]
+                                                    : []),
+                                                ...(node.checks.length > 0 || !supportsFormatting
+                                                    ? [
+                                                          {
+                                                              verb: 'check',
+                                                              technology: 'msbuild',
+                                                              merge: true,
+                                                              target: {
+                                                                  executor: context.nxExecutor('run'),
+                                                                  cache: true,
+                                                                  dependsOn: [buildName],
+                                                                  inputs: [...formatInputs, '^default', context.platformInput],
+                                                                  ...configure(({ configuration }) => ({ commands: node.checks.map((target) => ({ command: ['dotnet', 'msbuild', node.file, `-t:${target}`, `-p:Configuration=${configuration}`] as const, env: MsbuildAnalyzer.environment })) })),
+                                                                  metadata: { description: `Reports ${node.name} build diagnostics${node.checks.length > 0 ? ` and runs ${node.checks.join(', ')}` : ''}` },
                                                               },
                                                           },
                                                       ]
