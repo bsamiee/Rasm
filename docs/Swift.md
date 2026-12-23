@@ -215,19 +215,19 @@ Metal compilation:
 
 ## [05]-[TARGETS]
 
-`@rasm/nx-swift` infers projects on macOS from `Package.swift`, `*.xcodeproj/project.xcproj`, and `*.xcworkspace/contents.xcworkspacedata`:
+`@rasm/nx-swift` infers projects from `Package.swift`, `*.xcodeproj/project.xcproj`, and `*.xcworkspace/contents.xcworkspacedata`:
 
-| [INDEX] | [PROJECT]             | [ROOT]                           | [TARGETS]                                                                    |
-| :-----: | :-------------------- | :------------------------------- | :--------------------------------------------------------------------------- |
-|  [01]   | `Rasm-Package`        | `.config/xcode/Rasm.xcworkspace` | `build`, `analyze`, `check`, `build-for-testing`, `test`, `upgrade`, `clean` |
-|  [02]   | App projects          | App folder                       | `codegen`, `build`, `check`, `install`, `archive`, `pack`, `clean`           |
-|  [03]   | Suites with a host    | Suite folder                     | `test-host`, with `metadata.host` `metal` or `vision`                        |
-|  [04]   | Benchmark packages    | Package folder                   | `upgrade`, `clean`                                                           |
-|  [05]   | Benchmark executables | Target folder                    | `build`, `bench`, with `metadata.host` `metal` when Metal-bound              |
-|  [06]   | C and ObjC++ modules  | Module folder                    | `check` and `fix` through `clang-tidy`                                       |
-|  [07]   | Swift modules         | Module folder                    | `check` through `swiftlint analyze`                                          |
-|  [08]   | `DarwinExports`       | Package folder                   | `build`, `check`, `test`, `upgrade`, `clean`                                 |
-|  [09]   | Other modules         | Target folder                    | None, as graph nodes for `nx affected`                                       |
+| [INDEX] | [PROJECT]             | [ROOT]                           | [TARGETS]                                                          |
+| :-----: | :-------------------- | :------------------------------- | :----------------------------------------------------------------- |
+|  [01]   | `Rasm-Package`        | `.config/xcode/Rasm.xcworkspace` | `build`, `check`, `build-for-testing`, `test`, `upgrade`, `clean`  |
+|  [02]   | App projects          | App folder                       | `codegen`, `build`, `check`, `install`, `archive`, `pack`, `clean` |
+|  [03]   | Suites with a host    | Suite folder                     | `test-host`, with `metadata.host` `metal` or `vision`              |
+|  [04]   | Benchmark packages    | Package folder                   | `upgrade`, `clean`                                                 |
+|  [05]   | Benchmark executables | Target folder                    | `build`, `bench`, with `metadata.host` `metal` when Metal-bound    |
+|  [06]   | C and ObjC++ modules  | Module folder                    | `check` and `fix` through `clang-tidy`                             |
+|  [07]   | Swift modules         | Module folder                    | `check` through `swiftlint analyze`                                |
+|  [08]   | `DarwinExports`       | Package folder                   | `build`, `check`, `test`, `upgrade`, `clean`                       |
+|  [09]   | Other modules         | Target folder                    | None, as graph nodes for `nx affected`                             |
 
 Inference rules:
 - Root package projects merge into `Rasm-Package`, and packages a workspace scheme builds get no `swift build` or `swift test` target
@@ -236,18 +236,20 @@ Inference rules:
 - `archive` writes each scheme's `.xcarchive` for `pack` to consume
 - Executors hold a lock on the DerivedData and test products an `xcodebuild` run names, so one run at a time writes each
 - Xcode and benchmark `build` run uncached, as their products stay in the incremental state of `xcodebuild` and SwiftPM
-- `analyze` runs in the DerivedData of `build`, where `Logs/<configuration>.log` keeps the newest compiler invocation of each source for SwiftLint
-- `Rasm-Package:check` depends on `analyze` and the `check` of each Swift module outside an app folder, so an edit lints the modules reaching it
+- `check` analyzes in the DerivedData of `build`, where `Logs/<configuration>.log` keeps the newest compiler invocation of each source for SwiftLint
+- `Rasm-Package:check` joins that analysis and the `check` of each Swift module outside an app folder, so an edit lints the modules reaching it
 - App `check` analyzes and lints the app and the library module in its folder
 - Module checks take one slot each, as SwiftLint analyzes a module in one thread that caches gigabytes of syntax trees
-- Checks repeat the analysis, then clean it, while the log lacks a current invocation for a source they lint
-- `test` runs `build-for-testing`, then each plan through `test-without-building`. Suites with a host share one `build-for-testing` of `Rasm-Package`
+- Checks repeat the analysis, then clean it, while the log lacks an invocation newer than each source they read
+- `build-for-testing` builds test products uncached, which `test` and suites with a host run through `test-without-building`
 - Build tool plugins count as dependencies of the targets using them, and `targetInputs` in `nx.json` states files and tool versions a plugin reads
 - Paths in script phases, build rules, and their file lists count as inputs of the app
 - Archived apps are release projects that take `attach`, and apps with a Sparkle feed take `nx-release-publish`
+- `metadata.codesign`, `metadata.notarize`, and `metadata.retain` on `archive` and `pack` state what a release needs of its host
+- Hosts outside `metadata.platforms` infer the release targets of each app alone, read from project files without Xcode or Swift
 - `xcode-project.ts` reads project files, schemes, test plans, xcconfig layers, `SUFeedURL`, and `MARKETING_VERSION` for the plugin
 - Sync generator `package-schemes` writes scheme build entries, default plan `testTargets`, and workspace `FileRef` rows from manifests
-- Targets of the workspace name that generator, so a Mac updates its files ahead of each target reading them, and Linux infers no such target
+- Targets of `Rasm-Package` name that generator, so a Mac updates its files ahead of each target reading them
 - Files an app embeds from another project's outputs (`.artifacts/vite/...`, `libDarwinExports.dylib`) add an implicit dependency
 - Package `build` defaults to release where `package.json` `files` publishes a product or a product is a dynamic library, which dependents receive
 - Package `build` caches each product file with its dSYM, bundles, and frameworks where every product is an executable or dynamic library
@@ -258,7 +260,7 @@ Inference rules:
 - Other suites and benchmarks linking `Vision` take `metadata.host` `vision`, as Vision selects its own compute device
 - `test` skips each suite with a host, through `-skip-testing` or `swift test --skip`, and reads no suite only a hosted plan lists
 - `project.pbxproj` without a `project.xcproj` beside it fails the graph
-- `NX_SWIFT_REQUIRE_PROJECT_GRAPH=true` requires SwiftPM 6.5 or newer for build caching and `xcodebuild` for graph creation
+- `NX_SWIFT_REQUIRE_PROJECT_GRAPH=true` requires SwiftPM 6.5 or newer for graph creation
 
 Commands:
 - `hk check --all --step swiftlint --step swift-format` -> lints and checks formatting across Swift sources, including tests and manifests

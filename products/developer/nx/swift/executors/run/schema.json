@@ -13,6 +13,7 @@
             "type": "object",
             "properties": {
                 "sources": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
+                "folders": { "type": "array", "items": { "type": "string" } },
                 "rounds": {
                     "type": "array",
                     "minItems": 1,
@@ -25,9 +26,9 @@
                     }
                 }
             },
-            "required": ["sources", "rounds"],
+            "required": ["sources", "folders", "rounds"],
             "additionalProperties": true,
-            "description": "Sources log must hold an invocation for ahead of the checks, which name them by absolute path, and rounds of invocations run in turn while it lacks one or a source it lists changed after it"
+            "description": "Sources log must hold an invocation for ahead of the checks, which name them by absolute path, folders of the modules those sources read, and rounds of invocations run in turn while log lacks an invocation or a source it lists below folders changed after it"
         },
         "outputs": { "type": "array", "description": "Paths declared as task outputs via {options.outputs.<n>}", "items": { "type": "string" } },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }

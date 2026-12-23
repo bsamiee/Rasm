@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import process from 'node:process';
-import { NxWorkspace } from '@rasm/nx/workspace';
+import { Runtime } from '@rasm/nx/runtime';
 import { run } from '@rasm/process/child/run';
 import { Config, Effect, Function, Predicate, Record } from 'effect';
 import type { ChildProcess, CommandLine } from 'effect/process';
@@ -23,7 +23,7 @@ const sanitizedEnv = Effect.fnUntraced(function* (overrides?: ChildProcess.Comma
 const runSanitized = Object.assign(
     Effect.fnUntraced(function* (argv: readonly [program: string, ...args: readonly CommandLine.Word[]], options?: ChildProcess.CommandOptions) {
         const written = argv.flatMap((word, index) => (word === '-derivedDataPath' || word === '-testProductsPath' ? argv.slice(index + 1, index + 2).filter(Predicate.isString) : []));
-        yield* Effect.forEach(written, (at) => NxWorkspace.hold(`${resolve(options?.cwd ?? '.', at)}.lock`), { discard: true });
+        yield* Effect.forEach(written, (at) => Runtime.hold(`${resolve(options?.cwd ?? '.', at)}.lock`), { discard: true });
         return yield* run(argv, { ...options, env: yield* sanitizedEnv(options?.env) });
     }, Effect.scoped),
     { env: sanitizedEnv },

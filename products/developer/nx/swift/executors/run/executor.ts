@@ -1,6 +1,7 @@
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
+import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, FileSystem, Function, Option, Schema, Sink, Stdio, Stream, String, Struct, UndefinedOr } from 'effect';
 import type { ChildProcess } from 'effect/process';
@@ -100,7 +101,7 @@ const run = executor(
                   }).pipe(Effect.scoped);
         yield* Effect.forEach([...bundles.map(({ kept }) => fs.remove(kept, { recursive: true, force: true })), ...Array.fromNullishOr(invocations).map((at) => fs.makeDirectory(dirname(at), { recursive: true }))], Function.identity, { concurrency: 'unbounded', discard: true });
         yield* Effect.gen(function* () {
-            yield* invocations === undefined ? Effect.void : NxWorkspace.hold(`${invocations}.lock`);
+            yield* invocations === undefined ? Effect.void : Runtime.hold(`${invocations}.lock`);
             yield* runs.length === 0 ? Effect.void : compile(runs);
             const list =
                 invocations === undefined || located.size === 0
