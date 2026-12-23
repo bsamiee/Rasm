@@ -75,14 +75,15 @@ const runCmake = executor.batch(
             const configured = yield* source.configure(configure, build === undefined && !group.some(follows) ? words : undefined);
             const members = group.map(({ task }) => ({ task, ...configured.member(task.project.data.root) }));
             const named = Array.dedupe(members.flatMap(({ targets }) => Result.getOrElse(targets, Array.empty<string>)));
-            const built = yield* build === undefined || !Array.isReadonlyArrayNonEmpty(named) ? Effect.succeed(Exit.void) : Effect.exit(configured.build(build, named, owed(group.some(follows) || members.some(({ fixesDirs }) => fixesDirs.length > 0))));
+            const later = group.some(follows) || members.some(({ fixesDirs }) => fixesDirs.length > 0);
+            const built = yield* build === undefined || !Array.isReadonlyArrayNonEmpty(named) ? Effect.succeed(Exit.void) : configured.build(build, named, owed(later)).pipe(Effect.asVoid, Effect.exit);
             return yield* Effect.forEach(members, ({ task: { id, options, project, launch }, targets, fixesDirs, buildless }) => {
                 const commands = options.commands ?? [];
                 const compile =
                     build === undefined || buildless
                         ? Effect.void
                         : Effect.fromResult(targets).pipe(
-                              Effect.andThen(built),
+                              Effect.andThen((own) => (Exit.isSuccess(built) || members.length === 1 ? built : Effect.asVoid(configured.build(build, own, owed(later))))),
                               Effect.andThen(Effect.filter(fixesDirs, (dir) => fs.exists(dir), UNBOUNDED)),
                               Effect.flatMap((dirs) => Effect.forEach(dirs, (dir) => run(['clang-apply-replacements', '--format', '--style=file', dir, ...owed(commands.length > 0)], { cwd: join(root, project.data.root), ...STDIO }), { discard: true })),
                           );
