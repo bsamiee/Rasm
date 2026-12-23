@@ -71,8 +71,8 @@ disabled_rules:
     - type_name # TypeNamesShouldBeCapitalized
     - unneeded_synthesized_initializer # UseSynthesizedInitializer
     - unused_optional_binding # UseExplicitNilCheckInConditions
-    - vertical_whitespace_closing_braces # NoEmptyLinesOpeningClosingBraces
-    - vertical_whitespace_opening_braces # NoEmptyLinesOpeningClosingBraces
+    - vertical_whitespace_closing_braces # Preserve section spacing
+    - vertical_whitespace_opening_braces # Preserve section spacing
     - void_return # ReturnVoidInsteadOfEmptyTuple
     # Comments and words belong to prose, and file names to hk
     - comment_spacing

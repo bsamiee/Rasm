@@ -9,13 +9,14 @@ InsertNewlineAtEOF: true
 # --- [SPACING]
 
 AccessModifierOffset: -4
+EmptyLineAfterAccessModifier: Leave
 EmptyLineBeforeAccessModifier: Always
 PointerAlignment: Left
 SpaceBeforeParens: Custom
 SpaceBeforeParensOptions: { AfterPlacementOperator: false }
 WrapNamespaceBodyWithEmptyLines: Always
 SeparateDefinitionBlocks: Always
-KeepEmptyLines: { AtStartOfBlock: false, AtStartOfFile: false }
+KeepEmptyLines: { AtStartOfBlock: true, AtStartOfFile: false }
 RemoveEmptyLinesInUnwrappedLines: true
 
 # --- [WRAPPING]

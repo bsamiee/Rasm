@@ -19,7 +19,6 @@ import re
 import sys
 from typing import Literal
 lazy from bisect import bisect_left, bisect_right
-lazy from collections import Counter
 lazy from collections.abc import Callable, Iterable, Iterator
 lazy from itertools import accumulate, chain, count, dropwhile, groupby, islice, pairwise, starmap, takewhile, zip_longest
 lazy from pkgutil import resolve_name
@@ -38,35 +37,10 @@ lazy import regex
 lazy import tree_sitter
 lazy from wcwidth import width
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class _Rule(StrEnum):
-    H1_ABSENT = "h1: absent"
-    H1_LABEL = "h1 `{subject}`: extra or no [TOKEN] label"
-    NUMBER = "number `{subject}`: no list marker"
-    TARGET = "target `{subject}`: missing"
-    CELLS = "table row: more cells than header"
-    ITEM_WIDTH = "list item: over {limit} columns"
-    TABLE_WIDTH = "table: over {limit} columns"
-    ARTICLE = "article: opens text"
-    LOWERCASE = "lowercase: opens entry"
-    ENUMERATION = "enumeration word: `{subject}`"
-    REPEATED = "section `{subject}`: repeated"
-    ORPHAN = "subsection `{subject}`: before any section"
-    ORDER = "section `{subject}`: out of order"
-    COMMENT = "comment `{subject}`: no divider or directive"
-    INVISIBLE = "invisible `{subject}`: write its escape"
-
-
-type _Span = tuple[int, int]
-type _Edit = tuple[int, int, tuple[str, ...]]
-type _BlockKind = Literal["paragraph", "heading", "fence", "code_block", "table", "html_block", "hr", "front_matter", "definition"]
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _COLUMNS = 150
-_LINE_COMMENT = re.compile(r"(?P<marker><!--|[!\"#%&'()*,\-./:;?@\[\\\]_{}]+) (?P<body>(?:(?<=<!-- )|--- )(?P<label>\[[^\]]+\])(?P<fill> [-─]+)?|\S.*)")
+_LINE_COMMENT = re.compile(r"(?P<marker><!--|[!\"#%&'()*,\-./:;?@\[\\\]_{}]+)\s(?P<body>\s*(?:(?<=<!-- )|---\s+)(?P<label>\[[^\]]+\])(?P<fill>\s*[-─]+)?|\S.*)")
 _DIRECTIVE = re.compile(
     r"@[a-z]|[a-z][a-z0-9-]*(?::|-(?:ignore|disable|enable|expect-error|nocheck)\b| (?:disable|enable)\b)|noqa\b|NOLINT(?:NEXTLINE|BEGIN|END)?\b|clang-format (?:off|on)\b|IWYU pragma:|<(?:(?:reference|amd-module)\b|auto-generated ?/>)|Copyright \S|SPDX-License-Identifier:"
 )
@@ -87,7 +61,27 @@ _FENCE = re.compile(r"\s*[`~]{3,}\s*(?P<language>[\w-]+)")
 _FENCE_SUFFIXES: frozendict[str, str] = frozendict({"bash": ".sh", "csharp": ".cs", "objcpp": ".mm", "objectivec": ".m", "objectivecpp": ".mm", "python": ".py", "rust": ".rs"})
 _LEAF_KINDS: frozendict[str | None, _BlockKind] = frozendict({"Table": "table", "MetadataBlock": "front_matter", "HtmlBlock": "html_block", None: "hr"})
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
+
+# --- [DIAGNOSTICS]
+
+
+class _Rule(StrEnum):
+    H1_ABSENT = "h1: absent"
+    H1_LABEL = "h1 `{subject}`: extra or no [TOKEN] label"
+    NUMBER = "number `{subject}`: no list marker"
+    TARGET = "target `{subject}`: missing"
+    CELLS = "table row: more cells than header"
+    ITEM_WIDTH = "list item: over {limit} columns"
+    TABLE_WIDTH = "table: over {limit} columns"
+    ARTICLE = "article: opens text"
+    LOWERCASE = "lowercase: opens entry"
+    ENUMERATION = "enumeration word: `{subject}`"
+    REPEATED = "section `{subject}`: repeated"
+    ORPHAN = "subsection `{subject}`: before any section"
+    ORDER = "section `{subject}`: out of order"
+    COMMENT = "comment `{subject}`: no divider or directive"
+    INVISIBLE = "invisible `{subject}`: write its escape"
 
 
 class _Finding(msgspec.Struct, frozen=True, gc=False):
@@ -96,12 +90,10 @@ class _Finding(msgspec.Struct, frozen=True, gc=False):
     subject: str = ""
 
 
-class _Comment(msgspec.Struct, frozen=True, gc=False):
-    kind: Literal["other", "prose", "divider"]
-    text: str
-    value: str = ""
-    full: bool = False
-    tail: str = ""
+# --- [EDITS]
+
+type _Span = tuple[int, int]
+type _Edit = tuple[int, int, tuple[str, ...]]
 
 
 class _Line(msgspec.Struct, frozen=True, gc=False):
@@ -109,12 +101,9 @@ class _Line(msgspec.Struct, frozen=True, gc=False):
     origin: int
 
 
-class _Code(_Line, frozen=True, gc=False):
-    brackets: str = ""
-    doc_end: bool = False
-    colon_end: bool = False
-    comment: _Comment | None = None
-    refused: tuple[str, ...] = ()
+# --- [MARKDOWN]
+
+type _BlockKind = Literal["paragraph", "heading", "fence", "code_block", "table", "html_block", "hr", "front_matter", "definition"]
 
 
 class _Inline(msgspec.Struct, frozen=True, gc=False):
@@ -182,6 +171,25 @@ class _Markdown(msgspec.Struct, frozen=True, dict=True):
         return _parse_markdown(self.source, self.raw)
 
 
+# --- [SOURCE]
+
+
+class _Comment(msgspec.Struct, frozen=True, gc=False):
+    kind: Literal["other", "prose", "divider"]
+    text: str
+    value: str = ""
+    full: bool = False
+    tail: str = ""
+
+
+class _Code(_Line, frozen=True, gc=False):
+    brackets: str = ""
+    boundary: bool = False
+    tight: bool = False
+    comment: _Comment | None = None
+    refused: tuple[str, ...] = ()
+
+
 class _Grammar(msgspec.Struct, frozen=True, gc=False):
     language: str = ""
     query: str = "(comment) @comment"
@@ -225,9 +233,10 @@ class _Grammar(msgspec.Struct, frozen=True, gc=False):
         starts = _line_starts(raw) if b_nodes or col_nodes else ()
         offsets = tuple(n.start_byte for n in b_nodes)
         stacks = tuple(accumulate((chr(raw[n.start_byte]) for n in b_nodes), lambda s, c: s + c if c in "([{" else s[:-1], initial=""))
-        doc_rows = {n.end_point.row for n in cap.get("doc", ()) if n.children and span(n.children[0]).endswith((b'"""', b"'''"))}
+        boundaries = frozenset(*(n.start_point.row, n.end_point.row) for n in cap.get("definition", ()))
+        docs = {n.end_point.row for n in cap.get("doc", ()) if n.start_point.column and n.children and span(n.children[0]).endswith((b'"""', b"'''"))}
         col_rows = {n.end_point.row for n in col_nodes if n.end_point.row < len(m_lines) and n.end_byte == starts[n.end_point.row] + len(m_lines[n.end_point.row].rstrip().encode())}
-        chomped = tuple((a, (b := n.end_point.row) - int(n.end_point.column == 0 and b > a)) for n in cap.get("scalar", ()) if (a := n.start_point.row) < len(ts) and ts[a].rstrip().endswith("+"))
+        chomped = tuple((a, (b := n.end_point.row) - int(n.end_point.column == 0 and b > a)) for n in cap.get("scalar", ()) if (a := n.start_point.row) < len(ts) and re.match(rb"[>|]\d?\+", span(n)))
 
         def parse_c(t: str) -> _Comment:
             ind, tail = t[: _indent(t)], self.tail if self.tail and t.rstrip().endswith(self.tail.strip()) else ""
@@ -247,22 +256,23 @@ class _Grammar(msgspec.Struct, frozen=True, gc=False):
                     )
 
         lines = tuple(
-            _Code(t, n, stacks[bisect_left(offsets, starts[n])] if offsets else "", n in doc_rows, n in col_rows, parse_c(t) if n in c_rows else None, refused.get(n, ())) for n, t in enumerate(ts)
+            _Code(t, n, stacks[bisect_left(offsets, starts[n])] if offsets else "", n in boundaries, n in docs or n in col_rows, parse_c(t) if n in c_rows else None, refused.get(n, ()))
+            for n, t in enumerate(ts)
         )
 
         def scope(sec: int, ln: _Code) -> int:
             i = _indent(ln.text)
             return sec if i == len(ln.text) else i if (c := ln.comment) and c.kind == "divider" and c.full and (sec < 0 or i <= sec) else -1 if i < sec else sec
 
-        nested = (
+        return (
             tuple(
                 replace(ln, comment=replace(c, text=c.text.rstrip(self.rule).rstrip(), full=False)) if s >= 0 and (c := ln.comment) and c.kind == "divider" and c.full and _indent(ln.text) > s else ln
                 for ln, s in zip(lines, accumulate(lines, scope, initial=-1))
             )
             if self.nested
-            else lines
+            else lines,
+            chomped,
         )
-        return nested, chomped
 
 
 class _Source(msgspec.Struct, frozen=True, dict=True):
@@ -654,18 +664,16 @@ def _spacing(doc: _Markdown) -> Iterator[_Edit]:
 
 
 def _fences(doc: _Markdown) -> Iterator[_Edit]:
-    for block in doc.parsed.blocks:
-        start, end = block.span[0] + 1, block.span[1] - 1
-        if (
-            block.kind == "fence"
-            and (found := _FENCE.match(opening := doc.texts[block.span[0]]))
-            and (grammar := _grammars().get(_FENCE_SUFFIXES.get(found["language"], f".{found['language']}")))
-            and any("[" in text for text in doc.texts[start:end])
-        ):
-            pad = opening[: _indent(opening)]
-            source = _Source(grammar, *grammar.lexed(tuple(text.removeprefix(pad) for text in doc.texts[start:end])))
-            fixed = reduce(_applied, (_divider_text, _divider_spacing), source)
-            yield from ((start, end, tuple(f"{pad}{text}" if text else text for text in fixed.texts)),) if fixed.edits else ()
+    return (
+        (start, end, tuple(f"{pad}{text}" if text else text for text in fixed.texts))
+        for block in doc.parsed.blocks
+        if block.kind == "fence" and (found := _FENCE.match(opening := doc.texts[block.span[0]])) and (grammar := _grammars().get(_FENCE_SUFFIXES.get(found["language"], f".{found['language']}")))
+        for start, end in ((block.span[0] + 1, block.span[1] - 1),)
+        if any("[" in text for text in doc.texts[start:end])
+        for pad in (opening[: _indent(opening)],)
+        for source in (_Source(grammar, *grammar.lexed(tuple(text.removeprefix(pad) for text in doc.texts[start:end]))),)
+        if (fixed := reduce(_applied, (lambda d: ((n, n + 1, (c.text + c.tail,)) for n, c in d.dividers), _divider_spacing), source)).edits
+    )
 
 
 # --- [SOURCE]
@@ -679,45 +687,22 @@ def _captures(language: str, query: str) -> Callable[[bytes], dict[str, list[tre
     return lambda raw: tree_sitter.QueryCursor(compiled).captures(parser.parse(raw).root_node)
 
 
-def _beside(pattern: re.Pattern[str], doc: _Source, a: int, b: int, *, below: bool, pred: Callable[[_Code], bool] | None = None) -> bool:
-    div, nbr = (b, a) if below else (a, b)
-    return bool((c := doc.lines[div].comment) and c.kind == "divider" and (pred is None or pred(doc.lines[nbr])) and pattern.search(doc.texts[nbr].rstrip()))
-
-
 def _bracketed(br: str, listed: str, doc: _Source, a: int, b: int) -> bool:
     op = doc.lines[b].brackets
     return bool(ch := op[-1:]) and (ch in br or (ch in listed and any(doc.lines[n].brackets == op and doc.texts[n].rstrip().endswith(",") for n in (a, b))))
-
-
-def _block_opening(d: _Source, a: int, b: int) -> bool:
-    t, ls = d.texts, d.lines
-    h = next((n for n in range(a, -1, -1) if t[n].strip() and not ls[n].brackets), a)
-    return bool((c := ls[b].comment) and c.kind == "divider" and t[a].rstrip().endswith(":") and not re.match(r"(?:async\s+)?def\b", t[h].lstrip()) and _indent(t[b]) > _indent(t[h]))
-
-
-def _top_level(d: _Source, a: int, b: int) -> bool:
-    t, ls = d.texts, d.lines
-
-    def stmt(n: int, /) -> bool:
-        return bool(t[n][:1].strip()) and not ls[n].brackets and ls[n].comment is None
-
-    nbrs = (next(filter(stmt, range(a, -1, -1)), None), next(filter(stmt, range(b, len(ls))), None))
-    div = any((c := ls[n].comment) and c.kind == "divider" and not _indent(t[n]) for n in (a, b))
-    return b - a == 3 and div and not all(ls[n].comment for n in (a, b)) and any(n is not None and re.match(r"@|(?:async\s+)?def\b|class\b", t[n]) for n in nbrs)
 
 
 @cache
 def _grammars() -> frozendict[str, _Grammar]:
     code = partial(_Grammar, marker="//")
 
-    def beside(pattern: str, /, *, below: bool = True, pred: Callable[[_Code], bool] | None = None) -> Callable[[_Source, int, int], bool]:
-        return partial(_beside, re.compile(pattern), below=below, pred=pred)
+    def beside(pattern: str, /, *, below: bool = True) -> Callable[[_Source, int, int], bool]:
+        match = re.compile(pattern).search
+        return lambda doc, a, b: bool((c := doc.lines[b if below else a].comment) and c.kind == "divider" and match(doc.texts[a if below else b].rstrip()))
 
     ecma = partial(code, query="[(comment) (hash_bang_line)] @comment", gaps=(beside(r"[{[(]$|^\s*(?:case\b.*|default\s*):$|\btype\b.*=$"), beside(r"^\s*\|", below=False)))
     py_mask = partial(re.sub, r"(?m)^# /// [a-zA-Z0-9-]+$\s(?:^#(?:| .*)$\s)+^# ///$", lambda b: re.sub(r"[^\n]", " ", b[0]))
-    py_gaps = (_block_opening, partial(_bracketed, "([{", ""), _top_level, beside(r"^\s", pred=lambda ln: ln.doc_end))
-    yml_gaps = (lambda d, a, _: any(s <= a <= e for s, e in d.chomped), beside(r":$", pred=lambda ln: ln.colon_end), beside(r"^---$"))
-    c_family = partial(code, query="(comment) @comment (preproc_arg) @argument", gaps=(beside(r"[{[(]$|^\s*(?:(?:public|protected|private)\s*|case\b.*|default\s*):$"),), strict=True, sequential=True)
+    c_family = partial(code, query="(comment) @comment (preproc_arg) @argument", gaps=(beside(r"[(\[]$|^\s*(?:case\b.*|default\s*):$"),), strict=True, sequential=True)
     cs = re.compile(
         r"(?!\[|(?:global\s+)?using\b|namespace\b|extern\b|(?:(?:public|internal|private|protected|file|static|sealed|closed|abstract|partial|readonly|unsafe|ref|new)\s+)*(?:class|record|struct|union|interface|enum|delegate)\b)\S"
     )
@@ -727,18 +712,30 @@ def _grammars() -> frozendict[str, _Grammar]:
         lambda b: "sealed" if b[0] == "closed" else f"{f'class{b["name"]}' if b['name'] else ''}{re.sub(r'\S', ' ', b['cases'] or b[0])}",
     )
     return frozendict({
-        ".py": _Grammar("python", '(comment) @comment ["(" ")" "[" "]" "{" "}"] @bracket (expression_statement (string) @doc)', mask=py_mask, gaps=py_gaps, foreign=f"\u200b{_BIDI_CONTROLS}"),
+        ".py": _Grammar(
+            "python",
+            '(comment) @comment ["(" ")" "[" "]" "{" "}"] @bracket ":" @colon (expression_statement (string) @doc) (module [(class_definition) (function_definition) (decorated_definition)] @definition)',
+            mask=py_mask,
+            gaps=(partial(_bracketed, "([{", ""),),
+            foreign=f"\u200b{_BIDI_CONTROLS}",
+        ),
         ".sh": _Grammar("bash"),
-        **dict.fromkeys((".cmake", "CMakeLists.txt", ".jq"), _Grammar()),
+        **dict.fromkeys((".cmake", "CMakeLists.txt", ".jq", ".cfg"), _Grammar()),
         **dict.fromkeys((".editorconfig", ".gitattributes", ".gitignore", ".globalconfig"), _Grammar(prose=True)),
         ".xcconfig": code(prose=True),
+        ".modulemap": code(nested=True),
         ".pkl": code(prose=True, gaps=(beside(r"\{$"),)),
-        **dict.fromkeys((".config", ".csproj", ".entitlements", ".plist", ".props", ".slnx", ".targets", ".xml"), _Grammar(marker="<!--", rule="─", prose=True, nested=True, tail=" -->")),
+        **dict.fromkeys(
+            (".config", ".csproj", ".entitlements", ".plist", ".props", ".slnx", ".targets", ".xml", ".xcscheme", ".xcworkspacedata"),
+            _Grammar(marker="<!--", rule="─", prose=True, nested=True, tail=" -->"),
+        ),
         ".nix": _Grammar("nix", nested=True),
         ".toml": _Grammar("toml", prose=True, gaps=(beside(r"^\[.*\]$|\[$"),)),
-        **dict.fromkeys((".yml", ".yaml", ".apinotes", ".clang-format", ".clang-tidy", ".clangd"), _Grammar("yaml", '(comment) @comment ":" @colon (block_scalar) @scalar', prose=True, gaps=yml_gaps)),
+        **dict.fromkeys(
+            (".yml", ".yaml", ".apinotes", ".clang-format", ".clang-tidy", ".clangd"), _Grammar("yaml", '(comment) @comment ":" @colon (block_scalar) @scalar', prose=True, gaps=(beside(r"^---$"),))
+        ),
         ".cs": code("c_sharp", statement=cs, mask=cs_mask, strict=True),
-        **dict.fromkeys((".c", ".cc", ".cpp", ".cppm", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".ixx", ".tpp", ".mm", ".metal"), c_family("cpp")),
+        **dict.fromkeys((".c", ".cc", ".cpp", ".cppm", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".ixx", ".tpp", ".mm", ".metal", ".def", "__config_site"), c_family("cpp")),
         ".m": c_family("objc"),
         ".css": _Grammar("css", marker="/*", gaps=(beside(r"\{$"),), strict=True, tail=" */"),
         **dict.fromkeys((".ts", ".mts", ".cts"), ecma("typescript:language_typescript")),
@@ -746,7 +743,7 @@ def _grammars() -> frozendict[str, _Grammar]:
         **dict.fromkeys((".js", ".jsx", ".mjs", ".cjs"), ecma("javascript")),
         **dict.fromkeys((".json", ".jsonc"), code("json", prose=True, gaps=(beside(r"[{[]$"),), nested=True)),
         ".java": code("java", "(line_comment) @comment"),
-        ".swift": code("swift", "[(comment) (shebang_line)] @comment", gaps=(beside(r"\{$"),)),
+        ".swift": code("swift", "[(comment) (shebang_line)] @comment"),
         ".sql": _Grammar("sql", marker="--"),
         ".lua": _Grammar("lua", "[(comment) (hash_bang_line)] @comment", marker="--", gaps=(beside(r"\bfunction\b.*\)$|\b(?:then|do|else|repeat)$|[{[(]$"),), lua_long=True),
         ".rs": code(
@@ -759,7 +756,7 @@ def _grammars() -> frozendict[str, _Grammar]:
 
 
 def _grammar(path: Path, /) -> _Grammar | None:
-    return _grammars().get(path.name) or _grammars().get(path.suffix)
+    return _grammars().get(path.name) or _grammars().get(Path(path.stem).suffix if path.suffix == ".template" else path.suffix)
 
 
 # --- [SOURCE_FIXES]
@@ -781,22 +778,31 @@ def _empty_sections(doc: _Source) -> Iterator[_Edit]:
     return ((n, n + 1, ()) for n in deleted.union(trailing))
 
 
-def _lone_subsections(doc: _Source) -> Iterator[_Edit]:
-    indents = [_indent(t) if t.strip() else -1 for t in doc.texts]
-    subs = [(sec, indents[n], n) for (n, d), sec in zip(doc.dividers, accumulate((n if d.full else -1 for n, d in doc.dividers), max)) if not d.full and sec >= 0]
-    counts = Counter((sec, ind) for sec, ind, _ in subs)
-    return ((n, n + 1 + (doc.texts[n + 1 : n + 2] == ("",)), ()) for sec, ind, n in subs if counts[sec, ind] == 1 and ind not in indents[sec + 1 : n])
-
-
-def _divider_text(doc: _Source) -> Iterator[_Edit]:
-    return ((n, n + 1, (f"{c.text}{c.tail}",)) for n, c in doc.dividers)
+def _subsections(doc: _Source) -> Iterator[_Edit]:
+    sections = {n for n, c in doc.dividers if c.full}
+    first = min(sections, default=len(doc.lines))
+    subs = {n: (_indent(c.text), c.value) for n, c in doc.dividers if not c.full and n > first}
+    levels = tuple((n, -1 if n in sections else _indent(t)) for n, t in enumerate(doc.texts) if t.strip())
+    starts = {depth: tuple(n for n, level in levels if level < depth) for depth in {d for d, _ in subs.values()}}
+    peers = sorted(((depth, bisect_left(starts[depth], n)), n) for n, (depth, _) in subs.items())
+    return (
+        (n, n + 1 + (doc.texts[n + 1 : n + 2] == ("",)), ())
+        for _, members in groupby(peers, key=lambda row: row[0])
+        for groups in (tuple(tuple(n for _, n in run) for _, run in groupby(members, key=lambda row: subs[row[1]][1])),)
+        for group in groups
+        for n in group[len(groups) > 1 :]
+    )
 
 
 def _divider_spacing(doc: _Source) -> Iterator[_Edit]:
-    nonblank, divs = [n for n, t in enumerate(doc.texts) if t.strip()], {n for n, _ in doc.dividers}
-    first = min(divs, default=len(doc.texts))
-    pre = all(doc.lines[n].comment for n in nonblank if n < first)
-    return ((a + 1, b, ("",) * (b != first or not pre)) for a, b in pairwise(nonblank) if (a in divs or b in divs) and not any(g(doc, a, b) for g in doc.grammar.gaps))
+    dividers = dict(doc.dividers)
+    return (
+        (a + 1, b, ("",) * (1 + (not _indent(divider.text) and (doc.lines[a].boundary or doc.lines[b].boundary))) if a >= 0 else ())
+        for a, b in pairwise((-1, *(n for n, t in enumerate(doc.texts) if t.strip())))
+        if (divider := dividers.get(a) or dividers.get(b))
+        if a < 0 or not any(s <= doc.lines[a].origin <= e for s, e in doc.chomped)
+        if a < 0 or b > a + 1 or not (doc.lines[a].tight or any(g(doc, a, b) for g in doc.grammar.gaps))
+    )
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -823,7 +829,7 @@ _SRC_FIXES: tuple[Callable[[_Source], Iterable[_Edit]], ...] = (
         if c
     ),
     _empty_sections,
-    _lone_subsections,
+    _subsections,
     _divider_spacing,
 )
 
@@ -926,20 +932,10 @@ def prose(*paths: ExistingPath, fix: bool = False) -> int:
     def sourced(top: Path | None, group_paths: Iterable[Path], *, absolute: bool) -> Iterator[Path]:
         match top:
             case None:
-                return (p for target in group_paths for p in (target.rglob("*") if target.is_dir() else (target,)))
+                return (*(target.rglob("*") if target.is_dir() else (target,)) for target in group_paths)
             case Path():
-                names = _git(
-                    top,
-                    "ls-files",
-                    "-z",
-                    "--cached",
-                    "--others",
-                    "--exclude-standard",
-                    "--deduplicate",
-                    "--",
-                    *(f":(literal){t.resolve()}" for t in group_paths),
-                    ":(exclude,attr:linguist-generated=true)",
-                )
+                specs = (f":(literal){t.resolve()}" for t in group_paths)
+                names = _git(top, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate", "--", *specs, ":(exclude,attr:linguist-generated=true)")
                 return (p if absolute else p.relative_to(cwd, walk_up=True) for name in names.split("\0") if name for p in (top / name,))
 
     roots = [((repository((p if p.is_dir() else p.parent).resolve()), p.is_absolute()), p) for p in paths or (Path(),)]
@@ -958,12 +954,14 @@ def prose(*paths: ExistingPath, fix: bool = False) -> int:
         case pool:
             batches = anyio.run(anyio.amap, partial(anyio.to_process.run_sync, lint), (work[i::pool] for i in range(pool)))
             reports = tuple(r for row in zip_longest(*batches) for r in row if r is not None)
-    found = tuple(chain.from_iterable(fs for fs, _ in reports))
+    found = tuple(*fs for fs, _ in reports)
     fixable = [] if fix else [f"{p}: fixable {e}\n" for (p, _), (_, e) in zip(work, reports) if e]
     edited = sum(e for _, e in reports)
     sys.stdout.writelines((*fixable, *found, f"findings: {len(found)}, {'fixed' if fix else 'fixable'}: {edited}\n"))
     return int(bool(found or (edited and not fix)))
 
+
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 if __name__ == "__main__":
     app()

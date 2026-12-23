@@ -13,7 +13,7 @@ Applies to project text, including Markdown, comments, messages, identifiers, an
 - [03]-[ACTIONS](references/actions.md): Reader action verbs
 
 [SCRIPTS]:
-- [01]-[PROSE](scripts/prose.py): Automatic checks and fixes of Markdown and source comments, run over every file an edit touches
+- [01]-[PROSE](scripts/prose.py): Format Markdown and source comments in edited files
 
 ## [01]-[TERMINOLOGY]
 
@@ -216,7 +216,7 @@ Rewrite of an existing file:
 
 Guidance and message edits rewrite or delete owning lines and widen categories for new cases. Appended restatements are regressions. New text uses direct positive statements without framing or validation language.
 
-`scripts/prose.py` reads each Markdown and source file `git ls-files` lists under its paths, the working folder without paths, and skips files `.gitattributes` marks `linguist-generated`. Fixes format Markdown blocks and tables, normalize dividers, delete empty sections and lone subsections, and set one blank line beside each divider except gaps the file's formatter owns. Code fences in a language the script reads get divider fixes alone. Reports cover code comments outside dividers and directives, sections out of the order a `[SECTIONS]:` table in the repository sets, list items and table rows over 150 columns, and wording. Markdown below a top-level `<!-- timeline -->` comment is GBrain's timeline grammar, which the script leaves unread.
+`scripts/prose.py` reads each Markdown and source file `git ls-files` lists under its paths, the working folder without paths, and skips files `.gitattributes` marks `linguist-generated`. Fixes format Markdown blocks and tables, normalize dividers and remove empty sections. Subsections belong to their enclosing group. Consecutive repeats merge and a lone label drops. Spacing preserves literal content and native formatter rules. Code fences get divider text and spacing alone. Reports cover code comments outside dividers and directives, sections out of the order a `[SECTIONS]:` table in the repository sets, list items and table rows over 150 columns, and wording. Markdown below a top-level `<!-- timeline -->` comment is GBrain's timeline grammar, which the script leaves unread.
 
 Runs report findings at their lines on disk, and `--fix` writes fixes and reports remaining findings:
 
