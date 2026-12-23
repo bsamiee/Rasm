@@ -3,7 +3,7 @@ experimental = ["wrapper-scripts"]
 # --- [SCRIPTS] --------------------------------------------------------------------------
 
 [scripts.wrapper.debug-shell]
-command = "flakenv exec --dev-shell debug --"
+command = ["bash", "-c", 'type -P flakenv >/dev/null && exec flakenv exec --dev-shell debug -- "$@"; exec nix develop .#debug --command "$@"', "debug-shell"]
 
 # --- [PROFILES] -------------------------------------------------------------------------
 

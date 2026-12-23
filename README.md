@@ -110,9 +110,9 @@ nix run .#setup
 nix develop
 ```
 
-- Forge-managed shells use `flakenv` for directory activation
-- `flakenv exec -- <command>` runs one command in the directory’s development environment without changing the current shell
-- `devEnvs.routes` in `flake.nix` sends Blender lock members to shell `blender` and every other path to `default`
+- Machines with `flakenv` enter the environment of each directory, `blender` for the Blender root and its members and `default` elsewhere
+- `flakenv exec -- <command>` runs one command in a directory's environment without changing the current shell, `nix develop -c <command>` without `flakenv`
+- Machines supply `flakenv` and `sccache`. Without them builds run uncached, and `nix develop` enters every shell
 - `nix run .#<shell>-setup` prepares another shell (`blender`), and `dev-setup <step>` inside a shell reruns one setup step
 - `nix build .#rustc-source --no-link --print-out-paths` prints Rust tool sources beside the toolchain's compiler and library sources
 - Name a checkout `git+file://$PWD` in flake references and `builtins.getFlake`, as a bare path copies ignored files into the Nix store

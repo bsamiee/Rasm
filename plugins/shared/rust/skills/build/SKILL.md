@@ -233,7 +233,7 @@ section-timings            = true
 - Cargo joins matching target tables and drops `build.rustflags` beside them
 - `RUSTFLAGS` replaces every configured `rustflags` list, so a flag set there repeats the configured ones
 - `{workspace-root}` in `build-dir` gives each nested workspace under the root its own build folder
-- Shell `RUSTC_WRAPPER` routes rustc through sccache outside CI without a remote backend, caching `rlib`, `staticlib`, proc-macro, and metadata units
+- Machine `RUSTC_WRAPPER` routes rustc through sccache, caching `rlib`, `staticlib`, proc-macro, and metadata units
 - `CARGO_INCREMENTAL=1` turns incremental compilation on for one command, `SCCACHE_ALLOW_INCREMENTAL=1` passing its crates through uncached
 - Linux objects keep their DWARF (`split-debuginfo = "off"`), as `unpacked` writes `.dwo` files sccache leaves out of a hit
 - Workspaces on one nightly with equal dependency profiles and flags share every registry crate of equal features through sccache
@@ -248,7 +248,7 @@ Settings held off take the form beside each, by its cause:
 |  [03]   | Wild linker                     | Platform linker, Wild lacking Mach-O and needing a `[target]` rustflags row on Linux              |
 |  [04]   | Cranelift `codegen-backend`     | LLVM, Cranelift forcing `-Cpanic=abort` on macOS and Windows against `catch_unwind` and shrinking |
 |  [05]   | `build-std` in config           | Per-command `-Zbuild-std` with `--target`, config rebuilding std on every build                   |
-|  [06]   | `--jobs-frontend`               | Serial frontend, the parallel one doubling build time on a loaded machine at 27% more CPU          |
+|  [06]   | `--jobs-frontend`               | Serial frontend, the parallel one doubling build time on a loaded machine at 27% more CPU         |
 |  [07]   | `[unstable] rustc-unicode`      | ASCII diagnostics, the gate entering every compiler cache key                                     |
 |  [08]   | `[unstable] gc`                 | No key, automatic cache GC being stable and `cargo -Zgc clean gc` taking it per command           |
 

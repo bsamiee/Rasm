@@ -32,7 +32,7 @@ Files of the C++ workspace, each the one place to edit what it owns:
 |  [22]   | `.config/hk.pkl` step `gersemi`                | CMake format: line length, command definitions                             |
 |  [23]   | `products/developer/nx/cpp/`                   | `@rasm/nx-cpp` plugin, executors, version actions                          |
 |  [24]   | `nx.json` `@rasm/nx-cpp` options               | Output path of reports and archives, host packages                         |
-|  [25]   | `flake.nix` C++ slices and `sysroot`           | Tools, environment variables, LLVM major                                   |
+|  [25]   | `flake.nix` C++ environments and `sysroot`     | Tools, environment variables, LLVM major                                   |
 |  [26]   | `flake.lock`                                   | Forge releases of every C++ tool and the Rhino C++ SDK                     |
 
 Generated paths, which Git ignores:
@@ -69,24 +69,24 @@ Sources of each tool and variable:
 | [INDEX] | [SOURCE]                        | [SUPPLIES]                                                                          |
 | :-----: | :------------------------------ | :---------------------------------------------------------------------------------- |
 |  [01]   | Selected Xcode (`xcode-select`) | Metal compiler, macOS SDK, Swift's C-family compiler                                |
-|  [02]   | Flake slice `base`              | `CACHE_DIR`, `ARTIFACTS_DIR`                                                        |
-|  [03]   | Flake slice `native-build`      | Forge `cpp` and `compilerCache` rows: CMake, Ninja, pkg-config, `SDKROOT`, sccache  |
-|  [04]   | Flake slice `cpp-llvm`          | Forge LLVM sysroot (clang, lld, libc++, compiler-rt, OpenMP, libunwind), LLVM tools |
-|  [05]   | Flake slice `cpp`               | Forge vcpkg and its variables, `CMAKE_SYSTEM_ENVIRONMENT_*`, Rhino C++ SDK on macOS |
-|  [06]   | Flake slice `cpp-format`        | `gersemi`, `CATCH2_CMAKE`                                                           |
-|  [07]   | Flake slice `derang`            | `lldb`, CodeLLDB                                                                    |
-|  [08]   | Flake slice `unreal`            | CMake, Ninja and vcpkg of Unreal plug-in builds                                     |
+|  [02]   | Environment `base`              | `CACHE_DIR`, `ARTIFACTS_DIR`                                                        |
+|  [03]   | Environment `native-build`      | Forge `cpp` row: CMake, Ninja, pkg-config, `SDKROOT`                                |
+|  [04]   | Environment `cpp-llvm`          | Forge LLVM sysroot (clang, lld, libc++, compiler-rt, OpenMP, libunwind), LLVM tools |
+|  [05]   | Environment `cpp`               | Forge vcpkg and its variables, `CMAKE_SYSTEM_ENVIRONMENT_*`, Rhino C++ SDK on macOS |
+|  [06]   | Environment `cpp-format`        | `gersemi`, `CATCH2_CMAKE`                                                           |
+|  [07]   | Environment `derang`            | `lldb`, CodeLLDB                                                                    |
+|  [08]   | Environment `unreal`            | CMake, Ninja and vcpkg of Unreal plug-in builds                                     |
 |  [09]   | Shell `default` `editorTools`   | Every executable of the default shell, `clangd` included, run with its environment  |
 
 Shells and setup steps:
-- Shell `default` composes every C++ slice except `unreal`, which shell `ci-unreal` composes, and `derang`, which `derang` enters itself
-- Shell `ci-cpp` composes `native-build`, `cpp-llvm`, and `cpp`, adding `cpp-format` on Linux
+- Shell `default` requires every C++ environment except `unreal`, which Unreal builds enter, and `derang`, which `derang` enters itself
+- Shell `cpp` requires `native-build` and `cpp-llvm`, adding `cpp-format` on Linux
 - Setup step `vcpkg` creates the vcpkg cache folders under `$CACHE_DIR/vcpkg`, since vcpkg refuses a missing one
 - Shell `default` links its `editorTools`, `clangd` included, at `.cache/editor-tools` on activation, where editors outside any shell run them
 
 Nix and vcpkg ownership:
 - `flake.lock` pins CMake, Ninja, LLVM, vcpkg and its scripts, gersemi, lldb, and the Rhino C++ SDK through Forge
-- `flake.nix` names the LLVM major once, in its `llvm<major>-sysroot` row, whose `llvmPackages` every shell reads
+- `llvm-sysroot` of Forge decides the LLVM major, and every shell reads its `llvmPackages`
 - `vcpkg.json` `builtin-baseline` pins registry ports, and an overlay port pins its source through its `version` and portfile `SHA512`
 - Members link libraries from vcpkg ports, Apple SDK frameworks, and Forge's Rhino SDK alone, never from Nix packages
 - Xcode alone supplies the macOS SDK and the Metal compiler, and no C++ member compiles with its clang
@@ -94,12 +94,12 @@ Nix and vcpkg ownership:
 Environment variables the flake sets:
 - `VCPKG_FORCE_SYSTEM_BINARIES` makes vcpkg run the flake's CMake and Ninja in place of downloading its own
 - `SDKROOT` names the macOS SDK of the selected Xcode, which CMake reads and LLVM tools need for sources outside a compile database
-- `CMAKE_SYSTEM_ENVIRONMENT_ID` hashes C++ tools, sysroot, and compiler launchers, adding Rhino SDK, SDK build, and deployment target on macOS
+- `CMAKE_SYSTEM_ENVIRONMENT_ID` hashes C++ tools and sysroot, adding Rhino SDK, SDK build, and deployment target on macOS
 - `CMAKE_SYSTEM_ENVIRONMENT_ACTION=REFRESH` configures a tree from scratch once that identity changes, discarding cached compilers and `_INIT` flags
 - Windows port builds start from a cleared environment, and triplet `llvm` passes compiler launchers and `SCCACHE_*` paths through untracked
 - `VCPKG_ABI_ENVIRONMENT_ID` includes CMake alongside the compiler and sysroot, since forced system tools report version `0` to vcpkg
 - `CMAKE_<LANG>_COMPILER_LAUNCHER` routes C-family and vcpkg port compiles through sccache without changing `VCPKG_ENV_PASSTHROUGH` ABI hashes
-- Compiler launchers unset under `CI` without a remote sccache backend, and macOS universal builds (`unreal`) cache under `SCCACHE_CACHE_MULTIARCH`
+- Machines set the launchers with `sccache`. Hosts without it, CI runners included, compile uncached into the same build folders
 - `RHINO_SDK_CPP_ROOT` names Forge's Rhino C++ headers, Xcode settings, and framework stubs on macOS, which `Findrhino_sdk_cpp.cmake` imports
 
 Each configure preset belongs to one family, a vcpkg triplet chainloading `.config/cmake/toolchains/<family>.cmake`, which includes `clang.cmake` last:
