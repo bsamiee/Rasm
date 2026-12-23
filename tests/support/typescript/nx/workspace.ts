@@ -217,11 +217,11 @@ class Workspace {
     }
     hashed(task: Task, variables: NodeJS.ProcessEnv = process.env) {
         const { graph } = task;
-        const { tasks, task: found } = scheduled(task);
+        const { tasks, rows } = scheduled(task);
         return this.#entered.pipe(
             Effect.andThen(Effect.promise(() => getNxWorkspaceFilesFromContext(this.root, Object.fromEntries(createProjectRootMappings(graph.nodes)), false))),
-            Effect.flatMap(({ externalReferences }) => Effect.promise(() => new InProcessTaskHasher(graph, readNxJsonFromDisk(this.root), externalReferences ?? null, {}).hashTask(found, tasks, variables, this.root))),
-            Effect.map(Struct.get('value')),
+            Effect.flatMap(({ externalReferences }) => Effect.forEach(rows, (row) => Effect.promise(() => new InProcessTaskHasher(graph, readNxJsonFromDisk(this.root), externalReferences ?? null, {}).hashTask(row, tasks, variables, this.root)))),
+            Effect.map((hashes) => hashes.map(Struct.get('value')).join()),
             Effect.scoped,
             Effect.runPromise,
         );
@@ -236,7 +236,8 @@ class Workspace {
         }).pipe(Effect.scoped, Effect.runPromise);
     }
     targetOptions<S extends Schema.Constraint>(schema: S, task: Task) {
-        const options: unknown = readTargetOptions(scheduled(task).task.target, this.context(task));
+        const { target } = Array.headNonEmpty(scheduled(task).rows);
+        const options: unknown = readTargetOptions(target, this.context({ ...task, target: target.target }));
         return Schema.decodeUnknownPromise(Schema.toEncoded(schema))(options);
     }
     context({ graph, project, target, configuration }: Task): ExecutorContext {
@@ -254,9 +255,12 @@ class Workspace {
         };
     }
     execute<O, R>(executor: (options: O, context: ExecutorContext) => Promise<R> | AsyncIterable<R>, task: Task, overrides: object = {}): Promise<R> {
-        const context = this.context(task);
-        const ran = executor({ ...readTargetOptions<O & object>(scheduled(task).task.target, context), ...overrides }, context);
-        return Symbol.asyncIterator in ran ? getLastValueFromAsyncIterableIterator(ran) : ran;
+        const running = Array.map(scheduled(task).rows, ({ target }) => {
+            const context = this.context({ ...task, target: target.target });
+            const ran = executor({ ...readTargetOptions<O & object>(target, context), ...overrides }, context);
+            return Symbol.asyncIterator in ran ? getLastValueFromAsyncIterableIterator(ran) : ran;
+        });
+        return Promise.all(running).then(Array.lastNonEmpty);
     }
     batch<R>(executor: (...args: Parameters<TaskGraphExecutor<object>>) => AsyncIterable<{ readonly task: string; readonly result: R }>, { graph, projects, target }: { readonly graph: ProjectGraph; readonly projects: Array.NonEmptyReadonlyArray<string>; readonly target: string }, overrides: object = {}) {
         const context = this.context({ graph, project: Array.headNonEmpty(projects), target });
@@ -326,13 +330,13 @@ const enter = (root: string, variables: NodeJS.ProcessEnv) => {
 
 const scheduled = ({ graph, project, target, configuration }: Task) => {
     const tasks = createTaskGraph(graph, {}, [project], [target], configuration, {});
-    return {
-        tasks,
-        task: Option.getOrThrowWith(
-            Array.findFirst(Record.values(tasks.tasks), (each) => each.target.project === project && each.target.target === target),
-            () => new Cause.NoSuchElementError(`${project} has no task ${target} in the task graph`),
-        ),
-    };
+    const own = Record.values(tasks.tasks).filter((each) => each.target.project === project);
+    const task = Option.getOrThrowWith(
+        Array.findFirst(own, (each) => each.target.target === target),
+        () => new Cause.NoSuchElementError(`${project} has no task ${target} in the task graph`),
+    );
+    const rows = own.filter((each) => each.target.target.startsWith(`${target}--`));
+    return { tasks, task, rows: Array.isReadonlyArrayNonEmpty(rows) ? rows : Array.of(task) };
 };
 
 const strings = (value: unknown, field: string): readonly { readonly field: string; readonly path: string }[] => (Predicate.isObjectOrArray(value) ? Object.entries(value).flatMap(([key, each]) => strings(each, `${field}.${key}`)) : [value].filter(Predicate.isString).map((path) => ({ field, path })));
