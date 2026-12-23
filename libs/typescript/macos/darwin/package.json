@@ -141,7 +141,7 @@
                     "{projectRoot}/sdk.cpp",
                     "{projectRoot}/compile_flags.txt",
                     {
-                        "dependentTasksOutputFiles": "**/libDarwinExports.dylib"
+                        "dependentTasksOutputFiles": "**/Release/libDarwinExports.dylib"
                     },
                     "{workspaceRoot}/libs/typescript/developer/nx/delivery/install.ts",
                     {

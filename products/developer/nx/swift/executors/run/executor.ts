@@ -10,7 +10,7 @@ import { runSanitized } from '#/run-sanitized';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ESCAPED = /\\(?<character>.)/gv;
-const INVOCATION = /^.*\bswiftc .*? -module-name .*? @(?<list>(?:\\.|\S)+\.SwiftFileList)(?: .*)?$/gmv;
+const INVOCATION = /^.*\bswiftc (?:.*? )?-module-name .*? @(?<list>(?:\\.|\S)+\.SwiftFileList)(?: .*)?$/gmv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
