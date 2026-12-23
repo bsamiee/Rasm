@@ -107,7 +107,7 @@ jobs:
                   INFRA: ${{ steps.cloud.outputs.infra }}
               run: |-
                   DEFER_WEBHOOK_ENDPOINT=true nx run "${INFRA}:deploy"
-                  jq -r --arg project "${INFRA}" 'select(.project == $project) | "receiver=\(.outputs.pendingReceiver.value)"' "${RUNNER_TEMP}"/pulumi/*.ndjson >> "${GITHUB_OUTPUT}"
+                  jq -r --arg project "${INFRA}" 'select(.project == $project) | "receiver=\(.outputs.pendingReceiver.value)"' "${RUNNER_TEMP}"/stacks/*.ndjson >> "${GITHUB_OUTPUT}"
             - name: ${{ steps.cloud.outputs.title }}
               if: ${{ inputs.preview == true && steps.cloud.outputs.projects != '' }}
               env:
@@ -136,4 +136,4 @@ jobs:
                   PROJECTS: ${{ steps.cloud.outputs.projects }}
               run: |-
                   shopt -s nullglob
-                  jq -sr -L .github 'include "delivery"; stack_summary($ENV.PROJECTS | split(",") - [""])' "${RUNNER_TEMP}/pulumi/"*.ndjson < /dev/null >> "${GITHUB_STEP_SUMMARY}"
+                  jq -sr -L .github 'include "delivery"; stack_summary($ENV.PROJECTS | split(",") - [""])' "${RUNNER_TEMP}/stacks/"*.ndjson < /dev/null >> "${GITHUB_STEP_SUMMARY}"

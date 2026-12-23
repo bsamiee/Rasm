@@ -1,5 +1,5 @@
 id: no-discarded-failure
-language: swiftlang
+language: swift
 severity: error
 utils:
     result-type: { kind: user_type, regex: '^(Swift(\.|::))?Result<', has: { kind: type_arguments, nthChild: { position: 1, reverse: true } } }

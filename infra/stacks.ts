@@ -94,8 +94,15 @@ const stacks = Command.make(
     },
     Effect.fnUntraced(function* ({ action, operation, appConfig, hosting, exclude }) {
         const isDeploy = action === 'deploy';
-        const [{ name, description, repository }, secrets, project, { revision, ref }, locked] = yield* Effect.all(
-            [readPackageManifest, Effect.flatMap(run(['doppler', 'secrets', 'download', '--no-file', '--format', 'json', '--config', isDeploy ? 'deploy' : 'dev']), ({ stdout }) => decodeSecrets(stdout)), Config.NonEmptyString('NX_TASK_TARGET_PROJECT'), checkout, platform],
+        const [{ name, description, repository }, secrets, project, runner, { revision, ref }, locked] = yield* Effect.all(
+            [
+                readPackageManifest,
+                Effect.flatMap(run(['doppler', 'secrets', 'download', '--no-file', '--format', 'json', '--config', isDeploy ? 'deploy' : 'dev']), ({ stdout }) => decodeSecrets(stdout)),
+                Config.NonEmptyString('NX_TASK_TARGET_PROJECT'),
+                Config.option(Config.NonEmptyString('RUNNER_TEMP')),
+                checkout,
+                platform,
+            ],
             { concurrency: 'unbounded' },
         );
         const localDomain = `${name}.localhost`;
@@ -129,7 +136,7 @@ const stacks = Command.make(
         const [stack, account] = yield* Effect.all([open(() => (operation === 'up' ? automation.Stack.createOrSelect : automation.Stack.select)(qualified, workspace)), Effect.option(open(() => workspace.whoAmI()))], { concurrency: 'unbounded' });
         const summary = MutableRef.make(Option.none<automation.SummaryEvent>());
         const fs = yield* FileSystem.FileSystem;
-        const record = Option.map(yield* Config.option(Config.NonEmptyString('RUNNER_TEMP')), (folder) => join(folder, 'pulumi', `${stackName}.ndjson`));
+        const record = Option.map(runner, (temporary) => join(temporary, 'stacks', `${stackName}.ndjson`));
         const isRefreshed = yield* Option.match(record, { onNone: () => Effect.succeed(false), onSome: (file) => fs.exists(file) });
         yield* Effect.tryPromise({
             try: (signal: AbortSignal) =>
