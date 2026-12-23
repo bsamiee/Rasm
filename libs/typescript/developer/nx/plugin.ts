@@ -94,7 +94,7 @@ type TargetRow = ({ readonly name: string; readonly verb?: never } | { readonly 
     readonly toolchain?: typeof Launch.Toolchain.Type;
 };
 type Described = Pick<TargetRow, 'technology'> & { readonly description?: string; readonly help?: string };
-type ProjectDefinition = Omit<ProjectConfiguration, 'root' | 'targets'> & { readonly targets?: Record.ReadonlyRecord<string, TargetConfiguration> | readonly TargetRow[]; readonly clean?: CleanContribution };
+type ProjectDefinition = Omit<ProjectConfiguration, 'root' | 'targets'> & { readonly metadata?: Pick<TargetRow, 'channels'>; readonly targets?: Record.ReadonlyRecord<string, TargetConfiguration> | readonly TargetRow[]; readonly clean?: CleanContribution };
 type StampTrackers = { readonly sources: readonly string[]; readonly listings: readonly string[]; readonly installed: readonly string[]; readonly environment: readonly (string | { readonly ignoreCase: string })[]; readonly executables?: readonly string[] };
 type NodeResult = Partial<StampTrackers> & { readonly projects?: Record.ReadonlyRecord<string, ProjectDefinition>; readonly externalNodes?: Record.ReadonlyRecord<string, ProjectGraphExternalNode>; readonly edges?: readonly RawProjectGraphDependency[]; readonly warnings?: readonly string[] };
 type PluginContext<Options> = ReturnType<typeof makePluginContext> & { readonly options: Options };
