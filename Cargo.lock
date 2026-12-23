@@ -11154,7 +11154,6 @@ dependencies = [
  "strict-num 0.2.0",
  "thiserror 2.0.21",
  "typed_floats",
- "typenum",
  "uom",
  "validated",
 ]
@@ -11205,7 +11204,6 @@ dependencies = [
  "strum 0.28.0",
  "thiserror 2.0.21",
  "typed_floats",
- "typenum",
  "uom",
  "validated",
 ]
@@ -11253,7 +11251,6 @@ dependencies = [
  "rasm-graphs",
  "rayon",
  "thiserror 2.0.21",
- "typenum",
  "uom",
  "validated",
 ]
@@ -11342,7 +11339,6 @@ dependencies = [
  "strict-num 0.2.0",
  "thiserror 2.0.21",
  "typed_floats",
- "typenum",
  "uom",
  "validated",
 ]
@@ -11564,7 +11560,6 @@ dependencies = [
  "strict-num 0.2.0",
  "thiserror 2.0.21",
  "typed_floats",
- "typenum",
  "uom",
 ]
 
@@ -11782,7 +11777,6 @@ dependencies = [
  "itertools 0.16.0",
  "nalgebra",
  "nonempty-collections",
- "num-complex 0.4.6",
  "spade",
  "static_aabb2d_index",
  "thiserror 2.0.21",
@@ -11863,7 +11857,6 @@ dependencies = [
  "rustdct",
  "rustfft",
  "thiserror 2.0.21",
- "typenum",
  "uom",
 ]
 
@@ -11910,7 +11903,6 @@ dependencies = [
  "strict-num 0.2.0",
  "thiserror 2.0.21",
  "typed_floats",
- "typenum",
  "uom",
  "validated",
 ]

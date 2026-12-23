@@ -28,7 +28,7 @@ repository = "https://github.com/bsamiee/Rasm"
 
 [workspace.dependencies]
 # Rows marked "Defines <facade> types" supply the crates that define re-exported types.
-# Members exposing those types set `public = true` on the defining dependencies.
+# Members naming those crates set `public = true` where their API exposes the types
 # Git rows with a `version` build from their commit here and from that release in published crates
 
 # --- [ARCHIVES]
@@ -223,7 +223,6 @@ num-dual     = "0.16.0"
 num-traits   = "0.2.19"
 openblas-src = { version = "0.10", features = ["system"] }
 rust_decimal = { version = "1.43.0", features = ["serde-with-str"] }
-typenum      = "1.20.1"                                                                                               # Defines nalgebra and uom types
 uom          = { version = "0.38.0", features = ["use_serde"] }
 
 # --- [MEMBERS]
@@ -393,7 +392,7 @@ clap_complete     = { version = "4.6.12", features = ["unstable-dynamic"] }     
 clap_mangen       = { version = "0.3.4", features = ["env"] }
 colorchoice-clap  = "1.0.9"
 comfy-table       = "8.0.1"
-crossterm         = { version = "0.29.0", features = ["event-stream", "serde", "use-dev-tty"] } # The default Unix source waits for new input with a paste past 1 KB half read (crossterm#1142)
+crossterm         = { version = "0.29.0", features = ["event-stream", "serde", "use-dev-tty"] }                # The default Unix source waits for new input with a paste past 1 KB half read (crossterm#1142)
 inquire           = { version = "0.9.5", features = ["editor"] }
 minus             = { version = "5.8.0", features = ["search", "static_output"] }
 ratatui           = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache"] } # Default `all-widgets` adds `time` through its calendar, and `underline-color` a termwiz edge with older nix and thiserror
@@ -692,8 +691,8 @@ citationberg = { git = "https://github.com/typst/citationberg", rev = "ffb668014
 debug = "full" # Debuggers read each variable of a member's frame, which Cargo's own line tables omit
 
 [profile.dev.package."*"]
-debug     = "line-tables-only" # Dependency backtraces retain files and line numbers
-opt-level = 1                  # Keeps the Typst test binary within Mach-O compact unwind offsets. The test profile inherits this override
+debug     = false # A panic names its file and line without them, and line tables take 9% more instructions
+opt-level = 1     # Keeps the Typst test binary within Mach-O compact unwind offsets. The test profile inherits this override
 
 # --- [RELEASE]
 
