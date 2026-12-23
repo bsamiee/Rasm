@@ -82,7 +82,7 @@ jobs:
               timeout-minutes: *net-timeout
               uses: &nix-env bsamiee/Parametric_Forge/.github/actions/nix-env@22ff3808165370efb7e859cab0612d474c10969e # main
               with:
-                  dev-shell: ci-release
+                  dev-shell: release
             - &install
               name: Install workspace dependencies
               run: dev-setup vcpkg pnpm
@@ -224,7 +224,7 @@ jobs:
               env:
                   NIX_JOB_TEMP: ${{ format(fromJSON(vars.UNREAL_RUNNER).temp, runner.name) }}
               with:
-                  dev-shell: ci-unreal
+                  dev-shell: unreal
                   install: skip
             - *install
 

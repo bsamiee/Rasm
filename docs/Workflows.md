@@ -65,4 +65,4 @@ Quit all running Rhino instances before `nx install <plug-in>`, then reopen Rhin
 
 ## [04]-[MAINTENANCE]
 
-Run `nx upgrade rasm` after publishing Forge to advance that input with the other inputs and third-party actions. The target moves the flake lock first, then the Nix action revision, runner plan and Actions lock that follow it. Preview with the target's dry-run option.
+Run `nx upgrade rasm` after publishing Forge to advance that input with the other inputs, third-party actions and package catalogs. The target moves the flake lock first and runs each later step in the shell it now locks, so packages Forge builds (`LanguageExt.Core`) reach the catalog and lock files in the same run. Preview with the target's dry-run option.

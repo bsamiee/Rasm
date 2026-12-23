@@ -23,7 +23,7 @@ Files of the Python workspace and the change each owns:
 |  [13]   | `products/developer/nx/blender/`               | `@rasm/nx-blender` plugin, `pack`, `install`, `test-host` executors, `vendored.py`     |
 |  [14]   | `nx.json` `@rasm/nx-python` row                | Output, environment, and benchmark paths, `hostedManifests`, `typeCheckFiles`          |
 |  [15]   | `nx.json` `@rasm/nx-blender` row               | `outputPath`, `testSupport`, hosted `suites` outside `tests/<extension path>`          |
-|  [16]   | `flake.nix`                                    | Python slices and shells, native libraries, Blender route                              |
+|  [16]   | `flake.nix`                                    | Python environments, native libraries, Blender root                                    |
 |  [17]   | `flake.lock`                                   | Forge revision, which decides every Nix tool and interpreter release                   |
 |  [18]   | `.vscode/settings.json` `ruff.path`, `ty.path` | Editor binaries at `.cache/editor-tools/bin`                                           |
 
@@ -57,27 +57,27 @@ Placement rules:
 
 Sources of each tool and variable:
 
-| [INDEX] | [SOURCE]                   | [SUPPLIES]                                                                                      |
-| :-----: | :------------------------- | :---------------------------------------------------------------------------------------------- |
-|  [01]   | Flake slice `base`         | Nix `uv` in every shell                                                                         |
-|  [02]   | Flake slice `python-tools` | Nix `ruff` and `ty`                                                                             |
-|  [03]   | Flake slice `python`       | Root interpreter, native uv, root `.venv`, `fontspector`                                        |
-|  [04]   | Flake slice `blender`      | Blender on Linux x64, both interpreters, native uv, Blender `.venv`, `BLENDER_BUILD_HASH`       |
-|  [05]   | Flake slice `blender-ext`  | `blender_ext.py`, which Nx reads to infer, check, and pack extensions without Blender           |
-|  [06]   | Flake slice `native-build` | CMake, Ninja, and pkg-config for sdists with C or C++ sources                                   |
-|  [07]   | Flake slice `fonts`        | `FONTCONFIG_FILE`                                                                               |
-|  [08]   | Flake slice `base`         | `CACHE_DIR`, `ARTIFACTS_DIR`, `TOMBI_CACHE_HOME`, `HYPOTHESIS_STORAGE_DIRECTORY`                |
-|  [09]   | Forge `mkPython`           | `UV_PYTHON_PREFERENCE`, `UV_CACHE_DIR`, `VIRTUAL_ENV`, unset `UV_PYTHON`                        |
-|  [10]   | `editorTools` of `default` | Nix `ruff` and `ty` discover each workspace’s environment through `uv` and its project files    |
+| [INDEX] | [SOURCE]                   | [SUPPLIES]                                                                                   |
+| :-----: | :------------------------- | :------------------------------------------------------------------------------------------- |
+|  [01]   | Environment `base`         | Nix `uv` in every shell                                                                      |
+|  [02]   | Environment `python-tools` | Nix `ruff` and `ty`                                                                          |
+|  [03]   | Environment `python`       | Root interpreter, native uv, root `.venv`, `fontspector`                                     |
+|  [04]   | Environment `blender`      | Blender on Linux x64, both interpreters, native uv, Blender `.venv`, `BLENDER_BUILD_HASH`    |
+|  [05]   | Environment `blender-ext`  | `blender_ext.py`, which Nx reads to infer, check, and pack extensions without Blender        |
+|  [06]   | Environment `native-build` | CMake, Ninja, and pkg-config for sdists with C or C++ sources                                |
+|  [07]   | Environment `fonts`        | `FONTCONFIG_FILE`                                                                            |
+|  [08]   | Environment `base`         | `CACHE_DIR`, `ARTIFACTS_DIR`, `TOMBI_CACHE_HOME`, `HYPOTHESIS_STORAGE_DIRECTORY`             |
+|  [09]   | Forge `python` row         | `UV_PYTHON_PREFERENCE`, `UV_CACHE_DIR`, `VIRTUAL_ENV`                                        |
+|  [10]   | `editorTools` of `default` | Nix `ruff` and `ty` discover each workspace’s environment through `uv` and its project files |
 
-Python slices per shell, each shell holding `native-build` beside them:
+Python environments each shell requires, `native-build` beside them:
 
-| [INDEX] | [SHELL]      | [SLICES]                                 |
-| :-----: | :----------- | :--------------------------------------- |
-|  [01]   | `default`    | `python-tools`, `python`, `blender-ext`  |
-|  [02]   | `blender`    | `python-tools`, `blender`, `blender-ext` |
-|  [03]   | `ci-python`  | `python-tools`, `python`                 |
-|  [04]   | `ci-release` | `python-tools`, `python`, `blender-ext`  |
+| [INDEX] | [SHELL]   | [REQUIRES]                              |
+| :-----: | :-------- | :-------------------------------------- |
+|  [01]   | `default` | `python-tools`, `python`, `blender-ext` |
+|  [02]   | `blender` | `python-tools`, `blender-ext`           |
+|  [03]   | `python`  | `python-tools`                          |
+|  [04]   | `release` | `python-tools`, `python`, `blender-ext` |
 
 Nix and uv ownership:
 - Forge pins uv, Ruff, ty, Blender’s CLI and both daily builds in `modules/packages/pins.json`. Its nixpkgs input supplies CPython
@@ -90,16 +90,15 @@ Nix and uv ownership:
 - Sdists build against `pythonNative` or `blenderNative`, with flake LLVM and the nixpkgs Apple SDK on macOS and the nixpkgs compiler on Linux
 - Forge wraps each interpreter with the native prefix on `DYLD_FALLBACK_LIBRARY_PATH` or `LD_LIBRARY_PATH`, and extension modules load flake libraries
 - `UV_CACHE_DIR` ends in a hash of interpreters, compiler, SDK, deployment target, and native prefix, as source-built wheels hold store paths
-- Each shell keys its own child of `$XDG_CACHE_HOME/uv-abi`, which every flake shares, and entering a shell stamps that child and removes through `uv cache clean` each child no shell of the flake keys and none has entered for 30 days
+- Shells with native builds key their own child of `$XDG_CACHE_HOME/uv-abi`, which every flake shares. `redeploy clean` drops children no environment names
 - Setup steps `uv` and `blender` sync each root's `.venv` through `uv sync --locked --no-active --all-packages` on the shell interpreter
 - Each step links its interpreter at `.venv/.nix` as a garbage collection root, and `dev-setup uv` syncs the root. Run `flakenv exec --dev-shell blender -- dev-setup blender` for Blender from the workspace root
 - Steps sync only where the shell interpreter matches the root's `tool.uv.environments`, and ARM Linux gets interpreters and uv without `.venv`
-- Slices `python` and `blender` watch their root `pyproject.toml` and `uv.lock`, and `flakenv` reloads a shell after either changes
-- `devEnvs.routes` reads Blender members from the Blender lock, and `routeWatches` reroutes shells when that lock changes
-- Slice `fonts` sets `FONTCONFIG_FILE` for Python, .NET and browsers to fontconfig's rules over store fonts, so text renders alike on every machine
+- Changes to a root's `pyproject.toml` evaluate its shell again, and members of its uv workspace enter that shell
+- Environment `fonts` sets `FONTCONFIG_FILE` for Python, .NET and browsers to fontconfig's rules over store fonts, so text renders alike on every machine
 - Shell `blender` installs Blender from `blender-daily-linux` on Linux x64, and macOS runs `BLENDER_BIN`, `blender` on `PATH`, or `/Applications/Blender.app`
 - `assets/sdks/blender/` holds the Python stubs, API reference and examples generated by the matching Blender source and runtime
-- `BLENDER_BUILD_HASH` holds the build hash of that Blender, and `rasm-blender-pytest` refuses a Blender with another build
+- `BLENDER_BUILD_HASH` holds the build hash of the Blender on Linux, and `rasm-blender-pytest` refuses a Blender with another build
 
 ## [03]-[MANIFESTS]
 
@@ -229,17 +228,17 @@ Tool behavior that decides where each setting sits:
 
 `@rasm/nx-python` infers projects from each `**/uv.lock`, its members, and the member globs of the manifest beside it:
 
-| [INDEX] | [TARGET]             | [PROJECTS]                            | [RUNS]                                                        |
-| :-----: | :------------------- | :------------------------------------ | :------------------------------------------------------------ |
+| [INDEX] | [TARGET]             | [PROJECTS]                            | [RUNS]                                                         |
+| :-----: | :------------------- | :------------------------------------ | :------------------------------------------------------------- |
 |  [01]   | `check`              | Each uv root project                  | `uv lock --check`, `ty check` for each `environments` platform |
-|  [03]   | `check`              | Member holding Python files           | `mypy`, `refurb`, `vulture`                                   |
-|  [04]   | `upgrade`            | Each uv root project                  | `uv lock --upgrade` of the root and each script lock under it |
-|  [05]   | `build`              | Member with `[build-system]`          | `uv build --no-sources` into `.artifacts/uv/<project>`        |
-|  [06]   | `install`            | Built member declaring scripts        | `uv tool install` at the versions its lock holds              |
-|  [07]   | `nx-release-publish` | Versioned member without `Private ::` | `uv publish`                                                  |
-|  [08]   | `test`               | Member with `test_*.py`, not hosted   | `pytest` from its uv root with group `test`                   |
-|  [09]   | `bench`              | Member with `bench_*.py`, not hosted  | `pytest-benchmark` with group `bench`                         |
-|  [10]   | `clean`              | Every member                          | `__pycache__`, each uv root's `.venv`                         |
+|  [02]   | `check`              | Member holding Python files           | `mypy`, `refurb`, `vulture`                                    |
+|  [03]   | `upgrade`            | Each uv root project                  | `uv lock --upgrade` of the root and each script lock under it  |
+|  [04]   | `build`              | Member with `[build-system]`          | `uv build --no-sources` into `.artifacts/uv/<project>`         |
+|  [05]   | `install`            | Built member declaring scripts        | `uv tool install` at the versions its lock holds               |
+|  [06]   | `nx-release-publish` | Versioned member without `Private ::` | `uv publish`                                                   |
+|  [07]   | `test`               | Member with `test_*.py`, not hosted   | `pytest` from its uv root with group `test`                    |
+|  [08]   | `bench`              | Member with `bench_*.py`, not hosted  | `pytest-benchmark` with group `bench`                          |
+|  [09]   | `clean`              | Every member                          | `__pycache__`, each uv root's `.venv`                          |
 
 `@rasm/nx-blender` infers projects from `**/blender_manifest.toml`, each owned by the uv root whose lock lists its folder or one above it as a member:
 

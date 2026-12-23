@@ -63,7 +63,7 @@ jobs:
               name: Set up Nix
               uses: bsamiee/Parametric_Forge/.github/actions/nix-env@22ff3808165370efb7e859cab0612d474c10969e # main
               with:
-                  dev-shell: ci-deploy
+                  dev-shell: deploy
             - name: Set up the deployment graph
               run: |-
                   dev-setup pnpm
