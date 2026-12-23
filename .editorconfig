@@ -10,24 +10,18 @@ indent_style = space
 insert_final_newline = true
 trim_trailing_whitespace = true
 
-[*.{plist,entitlements}]
+[*.{entitlements,plist}]
 indent_style = tab
 
-[*.{xcstrings,xctestplan}]
-indent_size = 2
-
-[*.pkl]
-indent_size = 2
-
-[vcpkg.json]
+[{*.pkl,*.xcstrings,*.xctestplan,vcpkg.json}]
 indent_size = 2
 
 # --- [SHFMT] ----------------------------------------------------------------------------
 
-[*.{sh,bash}]
-shell_variant = bash
+[*.{bash,sh}]
+case_indent = true
+language_dialect = bash
 simplify = true
-switch_case_indent = true
 
 # --- [DOTNET] ---------------------------------------------------------------------------
 
@@ -108,22 +102,30 @@ dotnet_naming_symbols.static_fields.applicable_kinds = field
 dotnet_naming_symbols.static_fields.required_modifiers = static
 dotnet_naming_symbols.type_parameters.applicable_kinds = type_parameter
 
+# --- [OVERRIDES]
+
 [tests/**/*.cs]
-dotnet_diagnostic.CA1515.severity = none # xUnit discovers public test classes alone
-dotnet_diagnostic.MA0004.severity = none # xUnit1030: test methods keep the runner's context, ConfigureAwait in tests allocates and breaks await using
+# `xUnit` discovers public test classes and requires test methods to keep the runner's context
+dotnet_diagnostic.CA1515.severity = none
+dotnet_diagnostic.MA0004.severity = none
 
 [tests/benchmarks/dotnet/**.cs]
-MA0053.public_class_should_be_sealed = false # BenchmarkDotNet derives its generated runner type from each benchmark class
+# BenchmarkDotNet derives generated runner types from benchmark classes
+MA0053.public_class_should_be_sealed = false
 
 [products/developer/roslyn/taraz/Taraz.*/Templates/**.cs]
-generated_code = true # Each row holds the code its rule rewrites
+# Template rows contain source patterns that analyzer rules rewrite
+generated_code = true
 
 [NativeMethods.g.cs]
-dotnet_diagnostic.CS0649.severity = none # Native code writes the fields of the structs ClangSharp generates
+# Native code writes the fields of the structs ClangSharp generates
+dotnet_diagnostic.CS0649.severity = none
 
 # --- [MSBUILD_BUILDCHECK] ---------------------------------------------------------------
 
 [*.{csproj,props,targets}]
-build_check.BC0201.severity = none # MSBuild 18 PropertiesUsageCheck fails to apply AllowUninitializedPropertiesInConditions and flags DesignTimeBuild and optional environment variables in conditions
-build_check.BC0202.severity = none # MSBuild 18 PropertiesUsageCheck.DoneWithProject leaks _uninitializedReadsOutOfScope across projects in multi-project builds, flagging Microsoft.NET.Sdk targets
+# PropertiesUsageCheck reports allowed reads of DesignTimeBuild and optional environment properties in conditions
+build_check.BC0201.severity = none
+# PropertiesUsageCheck retains out-of-scope reads across project evaluations, flagging SDK targets
+build_check.BC0202.severity = none
 build_check.BC0303.severity = error

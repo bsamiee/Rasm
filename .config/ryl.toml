@@ -1,51 +1,59 @@
-# --- [RYL] ------------------------------------------------------------------------------
+# --- [CACHE] ----------------------------------------------------------------------------
 
-cache-dir   = ".cache/.build/ryl"
-exclude     = ["pnpm-lock.yaml"]
-lint.strict = true
+cache-dir = ".cache/.build/ryl"
 
 # --- [FILES] ----------------------------------------------------------------------------
 
+exclude = ["pnpm-lock.yaml"] # pnpm generates the lockfile
+
 [files]
-yaml = ["*.yaml", "*.yml", "*.apinotes", ".clang-format", ".clang-tidy", ".clangd"] # A set list replaces ryl's default globs, so it restates them
+yaml = ["*.apinotes", "*.yaml", "*.yml", ".clang-format", ".clang-tidy", ".clangd", "_clang-format"]
+
+# --- [LINT] -----------------------------------------------------------------------------
+
+[lint]
+strict = true
 
 # --- [LINT_RULES] -----------------------------------------------------------------------
 
-[lint.rules]
 # --- [SELECTION]
 
-ALL = "enable" # New rules take effect after an upgrade
+[lint.rules]
+ALL = "enable"
+
+# --- [DOCUMENTS]
+
+document-end   = { present = false }
+document-start = "disable"           # clangd and ast-grep use `---` between documents
+key-ordering   = "disable"           # Configuration keys follow domain order
+yaml-directive = { present = false } # YAML 1.1 and 1.2 readers share directive-free input
 
 # --- [FORMATTING]
 
-# `oxfmt` owns YAML layout and quoting and writes one space before inline comments
-braces         = "disable"
-comments       = { min-spaces-from-content = 1 }
-indentation    = "disable"
-line-length    = "disable"
-quoted-strings = "disable"
-
-# --- [DOCUMENT_STRUCTURE]
-
-document-end   = { present = false } # Documents end at the next `---` or end of file
-document-start = "disable"           # Keep `---` only between documents in multi-document ast-grep catalogs
-key-ordering   = "disable"           # Alphabetical key order scatters keys a file groups by domain
-yaml-directive = { present = false } # Value rules keep YAML 1.1 and 1.2 readers in agreement, so no file needs a %YAML directive
+braces         = "disable"                       # Oxfmt owns flow mapping spacing
+comments       = { min-spaces-from-content = 1 } # Oxfmt puts one space before inline comments
+indentation    = "disable"                       # Oxfmt owns indentation
+line-length    = "disable"                       # Oxfmt owns wrapping
+quoted-strings = "disable"                       # Oxfmt owns quote style
 
 # --- [PORTABILITY]
 
-anchors        = { forbid-ambiguous-anchor-alias-names = true, forbid-duplicated-anchors = true, forbid-unused-anchors = true }     # Unambiguous anchor names parse consistently across YAML readers
-float-values   = { forbid-inf = true, forbid-nan = true, forbid-scientific-notation = true, require-numeral-before-decimal = true } # Floats parse consistently across JSON and YAML readers
-key-duplicates = { check-canonical = true, forbid-duplicated-merge-keys = true }                                                    # Compare canonical key values and report conflicts between merged mappings
-tags           = { forbid-removed-types = true, forbid-unsafe-tags = true }                                                         # Reject types removed in YAML 1.2 and tags that construct language objects
+anchors        = { forbid-ambiguous-anchor-alias-names = true, forbid-duplicated-anchors = true, forbid-unused-anchors = true }
+float-values   = { forbid-inf = true, forbid-nan = true, forbid-scientific-notation = true, require-numeral-before-decimal = true }
+key-duplicates = { check-canonical = true, forbid-duplicated-merge-keys = true }
+tags           = { forbid-removed-types = true, forbid-unsafe-tags = true }
 
-# --- [TOOL_COMPATIBILITY]
+# --- [READERS]
 
-schema-dependent-values = { forbid-single-letter-booleans = false } # ast-grep reads metavariable keys like `Y` as YAML 1.2 strings
-truthy                  = { check-keys = false }                    # GitHub Actions uses `on` as a mapping key
+schema-dependent-values = { forbid-single-letter-booleans = false } # ast-grep uses metavariable keys like `Y`
+truthy                  = { check-keys = false }                    # GitHub Actions uses the `on` key
 
-# --- [SCHEMAS]
+# --- [SCHEMA] ---------------------------------------------------------------------------
 
 [[lint.rules.schema.schemas]]
-files = [".github/ISSUE_TEMPLATE/config.yml"]
+files = [".github/ISSUE_TEMPLATE/config.yaml", ".github/ISSUE_TEMPLATE/config.yml"]
 url   = "https://www.schemastore.org/github-issue-config.json"
+
+[[lint.rules.schema.schemas]]
+files = [".github/ISSUE_TEMPLATE/*.yaml", ".github/ISSUE_TEMPLATE/*.yml"] # First match keeps the chooser on its own schema
+url   = "https://www.schemastore.org/github-issue-forms.json"

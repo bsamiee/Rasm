@@ -1,18 +1,18 @@
-# --- [PROFILE] --------------------------------------------------------------------------
+# --- [PROFILES] -------------------------------------------------------------------------
 
 # --- [DEFAULT]
 
 [profile.default]
 fail-fast      = false
-failure-output = "immediate-final"
-leak-timeout   = { period = "200ms", result = "fail" }
 slow-timeout   = { period = "60s", terminate-after = 3 }
+leak-timeout   = { period = "200ms", result = "fail" }
+failure-output = "immediate-final"
 
 [[profile.default.overrides]]
-filter       = "package(taraz-tests)"
+filter       = "package(=taraz-tests)"
 slow-timeout = { period = "120s", terminate-after = 4 }
 
 # --- [MUTANTS]
 
 [profile.mutants]
-fail-fast = { max-fail = 1, terminate = "immediate" } # cargo-mutants decides each mutant on its first failure, and a run tallying every failing test passes `-- --no-fail-fast`
+fail-fast = { max-fail = 1, terminate = "immediate" }

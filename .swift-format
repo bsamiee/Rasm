@@ -19,7 +19,6 @@
         "NoAssignmentInExpressions": true,
         "NoBlockComments": true,
         "NoCasesWithOnlyFallthrough": true,
-        "NoEmptyLinesOpeningClosingBraces": false,
         "NoEmptyTrailingClosureParentheses": true,
         "NoLabelsInCasePatterns": true,
         "NoParensAroundConditions": true,
@@ -40,5 +39,10 @@
         "UseSynthesizedInitializer": true,
         "UseTripleSlashForDocumentationComments": true
     },
-    "swiftTestingNamingConventions": { "forbidSuiteDescription": true, "forbidSuiteWithoutParameters": true, "forbidTestDescription": true, "requireRawIdentifierTestNames": false }
+    "swiftTestingNamingConventions": {
+        "forbidSuiteDescription": true,
+        "forbidSuiteWithoutParameters": true,
+        "forbidTestDescription": true,
+        "requireRawIdentifierTestNames": false
+    }
 }

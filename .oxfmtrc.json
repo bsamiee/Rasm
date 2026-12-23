@@ -1,9 +1,11 @@
 {
     "$schema": "./node_modules/oxfmt/configuration_schema.json",
-    "printWidth": 320,
+
     "objectWrap": "collapse",
+    "printWidth": 320,
     "singleQuote": true,
-    "sortImports": { "newlinesBetween": false },
-    "associations": [{ "files": ["**/.clang-format", "**/_clang-format", "**/.clang-tidy", "**/.clangd"], "language": "yaml" }],
-    "ignorePatterns": ["plugins/*/*/skills/*/assets/**", "**/packages*.lock.json", "vcpkg.json", "**/*.css", "**/*.html", "**/*.md", "**/*.toml", "**/*.xcassets/**", "**/*.icon/**"]
+    "sortImports": { "newlinesBetween": false, "partitionByComment": true, "partitionByNewline": true },
+
+    "associations": [{ "files": ["*.apinotes", "_clang-format"], "language": "yaml" }],
+    "ignorePatterns": ["*.css", "*.html", "*.md", "*.toml", "vcpkg.json", "packages*.lock.json", "*.icon/", "*.xcassets/", "/plugins/*/*/skills/*/assets/"]
 }

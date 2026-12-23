@@ -6,8 +6,9 @@ strict: true
 
 # --- [RULES] ----------------------------------------------------------------------------
 
-opt_in_rules: [all]
 analyzer_rules: [all]
+opt_in_rules: [all]
+
 disabled_rules:
     # Layout, spacing, and line breaks belong to `swift-format`
     - attribute_name_spacing
@@ -74,7 +75,7 @@ disabled_rules:
     - vertical_whitespace_closing_braces # Preserve section spacing
     - vertical_whitespace_opening_braces # Preserve section spacing
     - void_return # ReturnVoidInsteadOfEmptyTuple
-    # Comments and words belong to prose, and file names to hk
+    # Prose conventions and file names chosen for the file's subject
     - comment_spacing
     - expiring_todo
     - file_header
@@ -106,10 +107,10 @@ disabled_rules:
     - required_deinit
     # Ask for a form another owner refuses
     - explicit_self # redundant_self
+    - nimble_operator # Swift Testing `#expect`
     - object_literal # NoPlaygroundLiterals
     - pattern_matching_keywords # UseLetInEveryBoundCaseVariable
     - prefer_nimble # Swift Testing `#expect`
-    - nimble_operator # Swift Testing `#expect`
     - trailing_closure # OnlyOneTrailingClosureArgument for APIs taking several closures
     # Report correct code
     - capture_variable # Views and locks copy a property into a closure on purpose, and `weak` needs the list
@@ -130,8 +131,8 @@ disabled_rules:
     - type_contents_order # Sections follow docs/FileOrganization.md
     - unhandled_throwing_task # Stored tasks whose cancellation ends a timer
     - unneeded_throws_rethrows # Typed-throws closures that throw through `try`
-    - variable_shadowing # `if let value` shorthand rebinds the outer name
-    - void_function_in_ternary # Conditionals choosing enum cases or values
+    - variable_shadowing # A local can refine an outer value, such as compacting optional elements
+    - void_function_in_ternary # Result builders consume values from multiple expressions in a block
 
 # --- [RULE_CONFIGURATION] ---------------------------------------------------------------
 
@@ -139,9 +140,6 @@ deployment_target:
     macOS_deployment_target: '${MACOSX_DEPLOYMENT_TARGET}'
 discouraged_direct_init:
     types: [Bundle, DateFormatter, ISO8601DateFormatter, NSError]
-unused_import:
-    # Supplies conformances and literal initializers, which leave no reference in a file that needs its import
-    always_keep_imports: [System, Tagged]
 legacy_objc_type:
     allowed_types: [NSNumber, NSString, NSURL]
 modifier_order:
@@ -152,3 +150,6 @@ shorthand_argument:
     always_disallow_more_than_one: true
 unneeded_override:
     affect_initializers: true
+unused_import:
+    # Supplies conformances and literal initializers, which leave no reference in a file that needs its import
+    always_keep_imports: [System, Tagged]

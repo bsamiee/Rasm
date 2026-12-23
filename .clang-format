@@ -1,37 +1,12 @@
 # --- [CLANG_FORMAT] ---------------------------------------------------------------------
 
-# --- [BASE_STYLE]
+# --- [LAYOUT]
 
+AccessModifierOffset: -4
 ColumnLimit: 200
 IndentWidth: 4
 InsertNewlineAtEOF: true
-
-# --- [SPACING]
-
-AccessModifierOffset: -4
-EmptyLineAfterAccessModifier: Leave
-EmptyLineBeforeAccessModifier: Always
-PointerAlignment: Left
-SpaceBeforeParens: Custom
-SpaceBeforeParensOptions: { AfterPlacementOperator: false }
-WrapNamespaceBodyWithEmptyLines: Always
-SeparateDefinitionBlocks: Always
-KeepEmptyLines: { AtStartOfBlock: true, AtStartOfFile: false }
-RemoveEmptyLinesInUnwrappedLines: true
-
-# --- [WRAPPING]
-
-AlignEscapedNewlines: DontAlign
-AlignAfterOpenBracket: false
-BreakAfterAttributes: Never
-BreakAfterOpenBracketBracedList: true
-BreakBeforeBinaryOperators: NonAssignment
-BreakBeforeCloseBracketBracedList: true
-BreakBinaryOperations: { PerOperator: [{ Operators: ['|'] }] }
-BreakTemplateDeclarations: 'Yes'
-PackArguments: { BinPack: OnePerLine }
-PackConstructorInitializers: NextLineOnly
-PackParameters: { BinPack: OnePerLine }
+ObjCBlockIndentWidth: 4
 
 # --- [INCLUDES]
 
@@ -42,22 +17,45 @@ IncludeCategories:
     - { Regex: '^<.*>$', Priority: 2 }
     - { Regex: '.*', Priority: 3 }
 
-# --- [REWRITES]
-
-EnumTrailingComma: Remove
-FixNamespaceComments: false
-InsertBraces: true
-QualifierAlignment: Custom
-QualifierOrder: [friend, static, inline, constexpr, const, volatile, type]
-NumericLiteralCase: { ExponentLetter: Lower, HexDigit: Upper, Prefix: Lower, Suffix: Upper }
-RemoveSemicolon: true
-
 # --- [MACROS]
 
 AttributeMacros: [UCLASS, UENUM, UINTERFACE, USTRUCT]
 StatementMacros: [GENERATED_BODY, UFUNCTION, UPROPERTY]
 
-# --- [OBJECTIVE_C]
+# --- [SPACING]
 
-ObjCBlockIndentWidth: 4
+EmptyLineAfterAccessModifier: Leave
+EmptyLineBeforeAccessModifier: Always
+KeepEmptyLines: { AtStartOfFile: false }
 ObjCSpaceAfterProperty: true
+PointerAlignment: Left
+RemoveEmptyLinesInUnwrappedLines: true
+SeparateDefinitionBlocks: Always
+SpaceBeforeParens: Custom
+SpaceBeforeParensOptions: { AfterPlacementOperator: false }
+WrapNamespaceBodyWithEmptyLines: Always
+
+# --- [WRAPPING]
+
+AlignAfterOpenBracket: false
+AlignEscapedNewlines: DontAlign
+BinPackLongBracedList: false
+BreakAfterAttributes: Never
+BreakAfterOpenBracketBracedList: true
+BreakBeforeBinaryOperators: NonAssignment
+BreakBeforeCloseBracketBracedList: true
+BreakBinaryOperations: { PerOperator: [{ Operators: ['|'] }] }
+BreakTemplateDeclarations: 'Yes'
+PackArguments: { BinPack: OnePerLine }
+PackConstructorInitializers: NextLineOnly
+PackParameters: { BinPack: OnePerLine }
+
+# --- [REWRITES]
+
+EnumTrailingComma: Remove
+FixNamespaceComments: false
+InsertBraces: true
+NumericLiteralCase: { ExponentLetter: Lower, HexDigit: Upper, Prefix: Lower, Suffix: Upper }
+QualifierAlignment: Custom
+QualifierOrder: [friend, static, inline, constexpr, const, volatile, type]
+RemoveSemicolon: true
