@@ -23,10 +23,10 @@ const KNIP_COVERED = /\.(?:[cm]?[jt]sx?|json[5c]?|\{[cm]?[jt]sx?(?:,[cm]?[jt]sx?
 const STYLESHEETS = '**/*.css';
 const OXLINT_GLOB = '**/{.oxlintrc.json,.oxlintrc.jsonc,oxlint.config.ts,oxlint.config.mts}';
 const MANAGER_ROWS = {
-    pnpm: { lock: [['dedupe']], pending: [], prune: ['store', 'prune'], exact: true },
-    npm: { lock: [['install'], ['dedupe']], pending: [['rebuild']], prune: ['cache', 'verify'], exact: true },
-    yarn: { lock: [['install'], ['dedupe']], pending: [], prune: ['cache', 'clean'], exact: false },
-    bun: { lock: [['install'], ['dedupe']], pending: [['install', '--force', '--frozen-lockfile']], prune: ['pm', 'cache', 'rm'], exact: false },
+    pnpm: { lock: [['dedupe']], prune: ['store', 'prune'] },
+    npm: { lock: [['install'], ['dedupe']], prune: ['cache', 'verify'] },
+    yarn: { lock: [['install'], ['dedupe']], prune: ['cache', 'clean'] },
+    bun: { lock: [['install'], ['dedupe']], prune: ['pm', 'cache', 'rm'] },
 } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -538,15 +538,12 @@ const plugin = Plugin({
                                                     ...(context.options.supported !== undefined && { supported: context.options.supported }),
                                                     ...(context.options.aligned !== undefined && { aligned: context.options.aligned }),
                                                     lock: row.lock.map(Array.prepend(manager)),
-                                                    unscripted: [managerCommands.ignoreScriptsFlag ?? '--mode=skip-build'],
-                                                    pending: row.pending.map(Array.prepend(manager)),
-                                                    ...(row.exact && { prune: [prune] }),
                                                 },
                                             },
                                         ],
                                     },
                                     inputs: [],
-                                    description: `Upgrades exact dependency pins and updates the ${manager} lockfile${row.exact ? `, then removes store packages no registered lockfile reads once a pin moves` : ''}`,
+                                    description: `Upgrades exact dependency pins and updates the ${manager} lockfile`,
                                     help: `${context.exec()} nx run --help`,
                                 }),
                             ],
