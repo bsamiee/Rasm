@@ -1,15 +1,13 @@
 import { availableParallelism } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
-import { normalizePath, type Task, type TaskGraph } from '@nx/devkit';
+import { normalizePath } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createProjectRootMappings, findProjectForPath } from '@nx/devkit/internal';
 import { install } from '@rasm/nx/delivery/install';
 import { executor } from '@rasm/nx/executor';
 import { Generator } from '@rasm/nx/generator';
 import { Reach } from '@rasm/nx/reach';
 import { Array, Cause, Clock, Deferred, Effect, FileSystem, Formatter, Function, Option, Order, Record, Result, Schema, Semaphore, Stream, Struct } from 'effect';
-import { InProcessTaskHasher } from 'nx/src/hasher/task-hasher';
 import { DbCache } from 'nx/src/tasks-runner/cache';
-import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 
 import { openSolution } from '#/programs';
 
@@ -32,7 +30,7 @@ const build = executor.batch(
         outDir: Schema.NonEmptyString.annotate({ description: 'Workspace-relative folder the output of the project replaces once no diagnostic is left' }),
         emitDeclarationOnly: executor.defaulted(Schema.Boolean, false, 'Writes the declarations dependents are hashed by, and no JavaScript'),
     }).annotate({ description: 'Checks the files of each batched project under every runtime whose config lists them, in one compiler process reading the declarations of its dependencies, and restores a project from the cache where those stay the same' }),
-    (tasks, { root, projectGraph, taskGraph, nxJsonConfiguration }) =>
+    (tasks, { root, projectGraph, taskGraph }) =>
         Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;
             const first = yield* Effect.fromOption(Array.head(tasks));
@@ -128,38 +126,23 @@ const build = executor.batch(
                 return { success: terminalOutput === '', terminalOutput };
             }, Effect.scoped);
 
-            const cache = new DbCache({ nxCloudRemoteCache: null });
-            const hasher = yield* Effect.promise(() => getNxWorkspaceFilesFromContext(root, Object.fromEntries(createProjectRootMappings(projectGraph.nodes)), false)).pipe(
-                Effect.map(({ externalReferences }) => new InProcessTaskHasher(projectGraph, nxJsonConfiguration, externalReferences ?? null, {})),
-                Effect.cached,
-            );
-            const restore = Effect.fnUntraced(function* (task: Task, graph: TaskGraph) {
-                const { value } = yield* Effect.flatMap(hasher, (held) => Effect.promise(() => held.hashTask(task, graph, process.env)));
-                const found = yield* Effect.promise(() => cache.get({ ...task, hash: value }));
-                return found?.code === 0
-                    ? yield* Effect.as(
-                          Effect.promise(() => cache.copyFilesFromCache(value, found, task.outputs)),
-                          [{ success: true, terminalOutput: found.terminalOutput }],
-                      )
-                    : [];
-            });
-
+            const upstream = (id: string) => (taskGraph?.dependencies[id] ?? []).flatMap((dependency) => Array.fromNullishOr(plannedAt.get(dependency.id)));
+            const pending = tasks.flatMap(({ id }) => Array.fromNullishOr(taskGraph?.tasks[id])).filter(({ id, hash, cache }) => cache && hash !== undefined && upstream(id).length > 0);
+            const candidates = pending.length === 0 || process.env['NX_SKIP_NX_CACHE'] === 'true' ? undefined : yield* Effect.promise(() => new DbCache({ nxCloudRemoteCache: null, skipRemoteCache: true }).getBatch(pending));
             const slots = yield* Semaphore.make(availableParallelism());
             return Stream.fromIterable(planned).pipe(
                 Stream.mapEffect(
                     Effect.fnUntraced(function* (plan) {
                         const { id, published } = plan;
-                        const task = taskGraph?.tasks[id];
-                        const upstream = (taskGraph?.dependencies[id] ?? []).flatMap((dependency) => Array.fromNullishOr(plannedAt.get(dependency.id)));
-                        const verified = yield* Effect.forEach(upstream, (held) => Deferred.await(held.published), { concurrency: 'unbounded' });
+                        const hash = taskGraph?.tasks[id]?.hash;
+                        const verified = yield* Effect.forEach(upstream(id), (held) => Deferred.await(held.published), { concurrency: 'unbounded' });
                         const run = Effect.gen(function* () {
                             const startTime = yield* Clock.currentTimeMillis;
-                            const [restored] = taskGraph === undefined || task === undefined || upstream.length === 0 || process.env['NX_SKIP_NX_CACHE'] === 'true' ? [] : yield* restore(task, taskGraph);
-                            const outcome = restored ?? (yield* compileProject(plan));
+                            const outcome = yield* compileProject(plan);
                             const endTime = yield* Clock.currentTimeMillis;
                             return [{ task: id, result: { ...outcome, startTime, endTime } } satisfies BatchExecutorTaskResult];
                         });
-                        const results = verified.every(Function.identity) ? yield* slots.withPermit(run) : [];
+                        const results = verified.every(Function.identity) && (hash === undefined || candidates?.has(hash) !== true) ? yield* slots.withPermit(run) : [];
                         yield* Deferred.succeed(
                             published,
                             results.some(({ result }) => result.success),
