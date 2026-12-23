@@ -14,13 +14,6 @@ import pytest
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _installed(requirement: Requirement, /) -> bool:
-    try:
-        return requirement.specifier.contains(distribution(requirement.name).version, prereleases=True)
-    except PackageNotFoundError:
-        return False
-
-
 def _load_optional_plugins(config: pytest.Config, /) -> None:
     try:
         dist = distribution(canonicalize_name(__name__.rpartition(".")[0]))
@@ -43,6 +36,13 @@ def _load_optional_plugins(config: pytest.Config, /) -> None:
         plugin = entry.load()
         if not manager.is_registered(plugin):
             manager.register(plugin, entry.name)
+
+
+def _installed(requirement: Requirement, /) -> bool:
+    try:
+        return requirement.specifier.contains(distribution(requirement.name).version, prereleases=True)
+    except PackageNotFoundError:
+        return False
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

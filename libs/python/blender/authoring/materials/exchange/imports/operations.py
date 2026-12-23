@@ -227,17 +227,6 @@ def added_shaders(*closures: Term) -> Term:
 # --- [ARITHMETIC]
 
 
-def rotated(value: Term, amount: Term, axis: Term = (0.0, 0.0, 1.0), /) -> Expr:
-    """Rotates a vector by MaterialX's clockwise degrees."""
-    return Expr(
-        kind=bpy.types.ShaderNodeVectorRotate,
-        inputs=(("Vector", value), ("Axis", axis), ("Angle", product(amount, -pi / 180.0))),
-        members={"rotation_type": "AXIS_ANGLE"},
-        socket=0,
-        socket_type=bpy.types.NodeSocketVector,
-    )
-
-
 def native_operation(name: str, output: str, kind: str, inputs: Mapping[str, PortValue], widths: Mapping[str, int], /) -> PortValue:
     """Translate a MaterialX operation into native nodes, splitting components for scalar inputs."""
     size, color = component_count(kind), kind.startswith("color")
@@ -308,6 +297,17 @@ def native_operation(name: str, output: str, kind: str, inputs: Mapping[str, Por
             return carried(packed_value(tuple(scalar_term(_scalar(name, *row)) for row in rows), color=color))
         case _:
             raise MaterialXError("unsupported MaterialX operation", name, output, widths)
+
+
+def rotated(value: Term, amount: Term, axis: Term = (0.0, 0.0, 1.0), /) -> Expr:
+    """Rotates a vector by MaterialX's clockwise degrees."""
+    return Expr(
+        kind=bpy.types.ShaderNodeVectorRotate,
+        inputs=(("Vector", value), ("Axis", axis), ("Angle", product(amount, -pi / 180.0))),
+        members={"rotation_type": "AXIS_ANGLE"},
+        socket=0,
+        socket_type=bpy.types.NodeSocketVector,
+    )
 
 
 def _scalar(name: str, *terms: Term) -> Term:

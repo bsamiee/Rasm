@@ -53,13 +53,6 @@ class Outlines(measures.Rule, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _levels(values: Iterable[float], tolerance: float, /) -> frozendict[float, float]:
-    """Maps each of one or more values to the mean of its run, a run holding sorted values within `tolerance` of its first."""
-    ordered = sorted(set(values))
-    starts = dict(zip(ordered, accumulate(ordered[1:], lambda start, value: start if value - start <= tolerance else value, initial=ordered[0]), strict=True))
-    return frozendict({value: centre for _, run in groupby(ordered, key=starts.__getitem__) for held in (tuple(run),) for centre in (fmean(held),) for value in held})
-
-
 def _fit(rule: Outlines, joins: tuple[float, float] | None, canonical: tuple[tuple[Point, ...], ...], nuqta: float, widths: frozendict[str, float], em: float, glyph: Glyph, /) -> Glyph:
     """Snaps straight art, merges near points, drops slivers, smooths shallow joins, cuts spurs under the join band, opens narrow counters, and redraws the single dots of one glyph as the nuqta."""
     match rule.snap:
@@ -151,3 +144,10 @@ def _fit(rule: Outlines, joins: tuple[float, float] | None, canonical: tuple[tup
             return copy.replace(glyph, contours=(*body, *lifted))
         case _:
             return copy.replace(glyph, contours=(*body, *(*dot for dot in redrawn)))
+
+
+def _levels(values: Iterable[float], tolerance: float, /) -> frozendict[float, float]:
+    """Maps each of one or more values to the mean of its run, a run holding sorted values within `tolerance` of its first."""
+    ordered = sorted(set(values))
+    starts = dict(zip(ordered, accumulate(ordered[1:], lambda start, value: start if value - start <= tolerance else value, initial=ordered[0]), strict=True))
+    return frozendict({value: centre for _, run in groupby(ordered, key=starts.__getitem__) for held in (tuple(run),) for centre in (fmean(held),) for value in held})

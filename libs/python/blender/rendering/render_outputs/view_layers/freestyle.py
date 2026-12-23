@@ -92,15 +92,6 @@ class FreestyleRow(ConditionalRow, frozen=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _reconciled[H, W, T](
-    held: Iterable[H], wanted: tuple[W, ...], same: Callable[[H, W], bool], remove: Callable[[H], Outcome[None]], apply: Callable[[Option[H], W], Outcome[T]]
-) -> Outcome[tuple[T, ...]]:
-    live = tuple(held)
-    count = sum(1 for _ in itertools.takewhile(lambda pair: same(*pair), zip(live, wanted)))
-    rows = itertools.chain(map(Some, live[:count]), itertools.repeat(NOTHING))
-    return accumulated(map(remove, live[count:])).bind(lambda _: accumulated(map(apply, rows, wanted)))
-
-
 def captured(layer: bpy.types.ViewLayer) -> Outcome[Freestyle]:
     """Captures layer Freestyle settings and line sets in layer order."""
     settings = layer.freestyle_settings
@@ -188,6 +179,15 @@ def applied(identity: Identity, freestyle: Freestyle, layer: bpy.types.ViewLayer
 
         result = first.outcome.bind(lambda _: _reconciled(linesets, freestyle.linesets, lambda held, row: held.name == row.name, removed, configured))
         return retained(result.map(lambda parts: Applied.join((first, *parts))), rollback)
+
+
+def _reconciled[H, W, T](
+    held: Iterable[H], wanted: tuple[W, ...], same: Callable[[H, W], bool], remove: Callable[[H], Outcome[None]], apply: Callable[[Option[H], W], Outcome[T]]
+) -> Outcome[tuple[T, ...]]:
+    live = tuple(held)
+    count = sum(1 for _ in itertools.takewhile(lambda pair: same(*pair), zip(live, wanted)))
+    rows = itertools.chain(map(Some, live[:count]), itertools.repeat(NOTHING))
+    return accumulated(map(remove, live[count:])).bind(lambda _: accumulated(map(apply, rows, wanted)))
 
 
 @Operator.of(Empty)

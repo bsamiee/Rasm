@@ -61,11 +61,6 @@ class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: Struc
     keywords: Keywords = MappingProxyType({})
 
     @property
-    def prerequisites(self) -> tuple[Declaration, ...]:
-        """Attachments the collection and `active` members read."""
-        return tuple(held for member in (self.collection, *self.active.to_list()) for held in member.prerequisites)
-
-    @property
     def children(self) -> tuple[RowContent, ...]:
         """Cell, side, absent, and menu rows."""
         return (*self.cells, *self.side, *self.absent, *self.menu)
@@ -185,6 +180,11 @@ class ItemList[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup, Item: Struc
                 shown(listing, (None, ""))
 
     # --- [REGISTRATION]
+
+    @property
+    def prerequisites(self) -> tuple[Declaration, ...]:
+        """Attachments the collection and `active` members read."""
+        return tuple(held for member in (self.collection, *self.active.to_list()) for held in member.prerequisites)
 
     def acquisitions(self, identity: Identity, /) -> Outcome[Acquisitions]:
         """Acquires the list class, row menu, drag operator, and selection attachments."""

@@ -52,6 +52,14 @@ class InstalledOrigins(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def _with_archive[T](archive: Path, inspect: Callable[[ZipFile, BufferedReader, dict[str, ZipInfo]], Outcome[T]], /) -> Outcome[T]:
+    try:
+        with archive.open("rb") as stream, ZipFile(stream) as packed:
+            return _selected_members(packed, archive).bind(lambda files: inspect(packed, stream, files))
+    except _ZIP_READ_ERRORS as error:
+        return Error(Fault.of(Reason.UNREADABLE, archive, error))
+
+
 def _selected_members(packed: ZipFile, archive: Path, /) -> Outcome[dict[str, ZipInfo]]:
     members = packed.infolist()
     prefixes = (
@@ -95,14 +103,6 @@ def _selected_members(packed: ZipFile, archive: Path, /) -> Outcome[dict[str, Zi
             return Ok(files)
 
 
-def _with_archive[T](archive: Path, inspect: Callable[[ZipFile, BufferedReader, dict[str, ZipInfo]], Outcome[T]], /) -> Outcome[T]:
-    try:
-        with archive.open("rb") as stream, ZipFile(stream) as packed:
-            return _selected_members(packed, archive).bind(lambda files: inspect(packed, stream, files))
-    except _ZIP_READ_ERRORS as error:
-        return Error(Fault.of(Reason.UNREADABLE, archive, error))
-
-
 def _manifest(packed: ZipFile, archive: Path, member: ZipInfo, /) -> Outcome[ArchiveManifest]:
     try:
         manifest = msgspec.toml.decode(packed.read(member), type=ArchiveManifest)
@@ -118,6 +118,11 @@ def _manifest(packed: ZipFile, archive: Path, member: ZipInfo, /) -> Outcome[Arc
 def read_manifest(archive: Path, /) -> Outcome[ArchiveManifest]:
     """Read the manifest from the root Blender would install."""
     return _with_archive(archive, lambda packed, _, files: _manifest(packed, archive, files[_MANIFEST]))
+
+
+def _verify_members(packed: ZipFile, archive: Path, root: Path, files: Mapping[str, ZipInfo], /) -> Outcome[None]:
+    fault = next((fault for name, member in files.items() if (fault := _member_fault(packed, archive, root, name, member)) is not None), None)
+    return Ok(None) if fault is None else Error(fault)
 
 
 def _member_fault(packed: ZipFile, archive: Path, root: Path, name: str, member: ZipInfo, /) -> Faults | None:
@@ -145,11 +150,6 @@ def _member_fault(packed: ZipFile, archive: Path, root: Path, name: str, member:
     return None if actual == expected else Fault.of(Reason.INVALID, target, f"SHA-256 {actual} differs from archive SHA-256 {expected}")
 
 
-def _verify_members(packed: ZipFile, archive: Path, root: Path, files: Mapping[str, ZipInfo], /) -> Outcome[None]:
-    fault = next((fault for name, member in files.items() if (fault := _member_fault(packed, archive, root, name, member)) is not None), None)
-    return Ok(None) if fault is None else Error(fault)
-
-
 def verify_archive_members(archive: Path, installed: Path, /) -> Outcome[tuple[int, frozenset[str]]]:
     """Verify the digests of the archive files Blender installs and return their count and relative paths."""
     try:
@@ -172,22 +172,6 @@ def enabled_module(package: str, /) -> Outcome[ModuleType]:
             return Ok(module)
         case _:
             return Error(Fault.of(Reason.UNMET, package, member="__addon_enabled__"))
-
-
-def _enabled_origin(module: ModuleType, root: Path, /) -> Outcome[Path]:
-    package = module.__name__
-    match vars(module).get("__file__"):
-        case str(location) if location:
-            try:
-                origin = Path(location).resolve()
-            except (OSError, ValueError) as error:
-                return Error(Fault.of(Reason.UNREADABLE, package, error, member="__file__"))
-            expected = root / _ENTRY_POINT
-            return Ok(origin) if origin == expected else Error(Fault.of(Reason.OUTSIDE, package, origin, member=expected))
-        case None:
-            return Error(Fault.of(Reason.ABSENT, package, member="__file__"))
-        case invalid:
-            return Error(Fault.of(Reason.INVALID, package, f"Invalid __file__ {invalid!r}"))
 
 
 def verify_installed_archive(
@@ -242,6 +226,22 @@ def verify_installed_archive(
                 )
 
     return _with_archive(archive, inspect)
+
+
+def _enabled_origin(module: ModuleType, root: Path, /) -> Outcome[Path]:
+    package = module.__name__
+    match vars(module).get("__file__"):
+        case str(location) if location:
+            try:
+                origin = Path(location).resolve()
+            except (OSError, ValueError) as error:
+                return Error(Fault.of(Reason.UNREADABLE, package, error, member="__file__"))
+            expected = root / _ENTRY_POINT
+            return Ok(origin) if origin == expected else Error(Fault.of(Reason.OUTSIDE, package, origin, member=expected))
+        case None:
+            return Error(Fault.of(Reason.ABSENT, package, member="__file__"))
+        case invalid:
+            return Error(Fault.of(Reason.INVALID, package, f"Invalid __file__ {invalid!r}"))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -18,22 +18,6 @@ from structlog.contextvars import bind_contextvars, clear_contextvars, get_conte
 
 QUIET_OTEL_ENV = {"OTEL_TRACES_EXPORTER": "none", "OTEL_METRICS_EXPORTER": "none", "OTEL_LOGS_EXPORTER": "none", "OTEL_PYTHON_DISABLED_INSTRUMENTATIONS": "system_metrics"}
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _isolate_providers(restore: ExitStack, /) -> None:
-    """Preserves the provider, registration gate, and proxy replaced by each OpenTelemetry reset helper."""
-    for api, kind, reset in (
-        (globals_test.trace_api, "TRACER", globals_test.reset_trace_globals),
-        (globals_test.metrics_api, "METER", globals_test.reset_metrics_globals),
-        (globals_test.logging_api, "LOGGER", globals_test.reset_logging_globals),
-    ):
-        state = vars(api)
-        names = (f"_{kind}_PROVIDER", f"_{kind}_PROVIDER_SET_ONCE", f"_PROXY_{kind}_PROVIDER")
-        restore.callback(state.update, {name: state[name] for name in names})
-        reset()
-
-
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
@@ -56,6 +40,19 @@ def isolated_telemetry() -> Iterator[Callable[[], list[logging.Handler]]]:
         clear_contextvars()
         _isolate_providers(restore)
         yield lambda: root.handlers
+
+
+def _isolate_providers(restore: ExitStack, /) -> None:
+    """Preserves the provider, registration gate, and proxy replaced by each OpenTelemetry reset helper."""
+    for api, kind, reset in (
+        (globals_test.trace_api, "TRACER", globals_test.reset_trace_globals),
+        (globals_test.metrics_api, "METER", globals_test.reset_metrics_globals),
+        (globals_test.logging_api, "LOGGER", globals_test.reset_logging_globals),
+    ):
+        state = vars(api)
+        names = (f"_{kind}_PROVIDER", f"_{kind}_PROVIDER_SET_ONCE", f"_PROXY_{kind}_PROVIDER")
+        restore.callback(state.update, {name: state[name] for name in names})
+        reset()
 
 
 @pytest.fixture

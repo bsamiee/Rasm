@@ -230,7 +230,7 @@ def _opened(path: str, directory: int | None = None, flags: int = _READ_FLAGS, /
         yield descriptor
 
 
-# --- [WALK]
+# --- [TRAVERSAL]
 
 
 async def _walk(root: str, floor: int, /) -> tuple[_Folder, ...]:

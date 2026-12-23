@@ -324,22 +324,6 @@ def read_layer_headers(data: bytes) -> tuple[psdtags.PsdLayer, ...]:
         return ()
 
 
-def place_channel(plane: NDArray[Coded] | None, rectangle: psdtags.PsdRectangle, canvas: tuple[int, int], dtype: numpy.dtype[Coded], *, fill: float = 0.0) -> NDArray[Coded]:
-    """Places a layer channel array onto a full-canvas plane using its PSD rectangle bounds."""
-    out = numpy.full(canvas, fill, dtype=dtype)
-    if plane is None or plane.size == 0:
-        return out
-    top = max(0, rectangle.top)
-    left = max(0, rectangle.left)
-    bottom = min(canvas[0], rectangle.bottom)
-    right = min(canvas[1], rectangle.right)
-    if bottom > top and right > left:
-        src_top = top - rectangle.top
-        src_left = left - rectangle.left
-        out[top:bottom, left:right] = plane[src_top : src_top + (bottom - top), src_left : src_left + (right - left)]
-    return out
-
-
 def rebuild_layer_tree(records: Sequence[psdtags.PsdLayer], canvas: tuple[int, int], dtype: numpy.dtype[Coded]) -> DocumentLayers:
     """Reconstructs bottom-first `PixelLayer` and nested `LayerGroup` nodes from flat Photoshop layer records."""
     sample, remaining = dtype.type, reversed(records)
@@ -371,6 +355,22 @@ def rebuild_layer_tree(records: Sequence[psdtags.PsdLayer], canvas: tuple[int, i
             raise ValueError("Unclosed ImageSourceData layer group")
 
     return tuple(children())[::-1]
+
+
+def place_channel(plane: NDArray[Coded] | None, rectangle: psdtags.PsdRectangle, canvas: tuple[int, int], dtype: numpy.dtype[Coded], *, fill: float = 0.0) -> NDArray[Coded]:
+    """Places a layer channel array onto a full-canvas plane using its PSD rectangle bounds."""
+    out = numpy.full(canvas, fill, dtype=dtype)
+    if plane is None or plane.size == 0:
+        return out
+    top = max(0, rectangle.top)
+    left = max(0, rectangle.left)
+    bottom = min(canvas[0], rectangle.bottom)
+    right = min(canvas[1], rectangle.right)
+    if bottom > top and right > left:
+        src_top = top - rectangle.top
+        src_left = left - rectangle.left
+        out[top:bottom, left:right] = plane[src_top : src_top + (bottom - top), src_left : src_left + (right - left)]
+    return out
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

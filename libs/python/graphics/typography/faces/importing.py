@@ -57,158 +57,22 @@ class _Claims:
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _registrations(scripts: Sequence[BaseTable], records: Sequence[BaseTable], /) -> Iterator[tuple[int, str, bool, tuple[str, str]]]:
-    """Language-system feature registrations in native lookup order, with required registrations last within each feature."""
-    yield from sorted(
-        (lookup, record.FeatureTag, index == system.ReqFeatureIndex, (script.ScriptTag, language))
-        for script in scripts
-        for language, system in (("dflt", script.Script.DefaultLangSys), *((held.LangSysTag, held.LangSys) for held in script.Script.LangSysRecord))
-        if system is not None
-        for index in (*system.FeatureIndex, system.ReqFeatureIndex)
-        for record in records[index : index + 1]
-        for lookup in record.Feature.LookupListIndex
-    )
+def imported[T: bytes | TTFont](original: bytes | Binary[T], face: Faces, joinings: Joinings, /) -> Outcome[Source]:
+    """Reads a TrueType or CFF original into a source under a face's design record.
 
+    Args:
+        original: Font bytes or an open binary reader with the original face.
+        face: Design record the source carries.
+        joinings: Unicode joining type and group of each code point `fetched` read.
 
-def _classes(order: list[str], definition: BaseTable | None, /) -> Callable[[int], tuple[str, ...]]:
-    """Class membership in glyph order, including implicit class zero."""
-    held = {} if definition is None else definition.classDefs
-    members = {klass: tuple(glyph for _, glyph in rows) for klass, rows in groupby(sorted(((held.get(glyph, 0), glyph) for glyph in order), key=lambda row: row[0]), key=lambda row: row[0])}
-    return lambda klass: members.get(klass, ())
-
-
-def _chains(sub: BaseTable, /, *, order: list[str]) -> Iterable[Chain[tuple[int, ...]]] | None:
-    """Decodes each native GSUB context into glyph classes and indexed lookup applications."""
-
-    def decoded(
-        before: Iterable[Iterable[str]], inputs: Iterable[Iterable[str]], after: Iterable[Iterable[str]], records: Iterable[BaseTable], /, *, starts: frozenset[str] | None = None
-    ) -> Chain[tuple[int, ...]]:
-        first, *rest = inputs
-        eligible = first if starts is None else (glyph for glyph in first if glyph in starts)
-        references = {
-            index: tuple(inner for _, inner in held)
-            for index, held in groupby(sorted(((int(record.SequenceIndex), int(record.LookupListIndex)) for record in records), key=lambda row: row[0]), key=lambda row: row[0])
-        }
-        return Chain(
-            backtrack=tuple(map(tuple, before))[::-1], input=tuple((tuple(lane), references.get(index, ())) for index, lane in enumerate((eligible, *rest))), lookahead=tuple(map(tuple, after))
-        )
-
-    match sub:
-        case BaseTable(Coverage=Coverage(glyphs=covered), SubRuleSet=sets):
-            return (decoded((), zip((first, *rule.Input)), (), rule.SubstLookupRecord) for first, held in zip(covered, sets, strict=True) if held for rule in held.SubRule)
-        case BaseTable(Coverage=Coverage(glyphs=covered), ChainSubRuleSet=sets):
-            return (
-                decoded(zip(rule.Backtrack), zip((first, *rule.Input)), zip(rule.LookAhead), rule.SubstLookupRecord)
-                for first, held in zip(covered, sets, strict=True)
-                if held
-                for rule in held.ChainSubRule
-            )
-        case BaseTable(Coverage=Coverage(glyphs=covered), ClassDef=definition, SubClassSet=sets):
-            within, starts = _classes(order, definition), frozenset(map(str, covered))
-            return (decoded((), map(within, (first, *rule.Class)), (), rule.SubstLookupRecord, starts=starts) for first, held in enumerate(sets) if held for rule in held.SubClassRule)
-        case BaseTable(Coverage=Coverage(glyphs=covered), BacktrackClassDef=back, InputClassDef=inputs, LookAheadClassDef=ahead, ChainSubClassSet=sets):
-            before, within, after = map(partial(_classes, order), (back, inputs, ahead))
-            starts = frozenset(map(str, covered))
-            return (
-                decoded(map(before, rule.Backtrack), map(within, (first, *rule.Input)), map(after, rule.LookAhead), rule.SubstLookupRecord, starts=starts)
-                for first, held in enumerate(sets)
-                if held
-                for rule in held.ChainSubClassRule
-            )
-        case BaseTable(Coverage=[Coverage(glyphs=covered), *rest], SubstLookupRecord=records):
-            return (decoded((), (covered, *(cover.glyphs for cover in rest)), (), records),)
-        case BaseTable(BacktrackCoverage=back, InputCoverage=[Coverage(glyphs=covered), *rest], LookAheadCoverage=ahead, SubstLookupRecord=records):
-            return (decoded((cover.glyphs for cover in back), (covered, *(cover.glyphs for cover in rest)), (cover.glyphs for cover in ahead), records),)
-        case _:
-            return None
-
-
-def _text_names(
-    cmap: dict[int, str],
-    genre: Genre,
-    singles: dict[int, dict[str, str]],
-    ligatures: Mapping[int, tuple[tuple[tuple[str, ...], str], ...]],
-    offered: dict[int, frozendict[str, frozendict[tuple[str, str], bool]]],
-    /,
-    *,
-    gid: Callable[[str], int],
-) -> Map[str, GlyphName]:
-    """Names encoded glyphs and discovers their substitutions in breadth-first priority."""
-    coded = sorted(
-        (
-            script_extension(character).isdisjoint(genre.script.scripts),
-            next((rank for rank, zero in enumerate(genre.script.digits) if zero == digit_zero), 0),
-            code,
-            glyph,
-            unicodedata.decomposition(character),
-        )
-        for code, glyph in cmap.items()
-        for character in (chr(code),)
-        for digit_zero in (code - unicodedata.decimal(character, 0),)
-    )
-    joined = {
-        part: tuple(rule for _, rule in rows)
-        for part, rows in groupby(sorted(((part, rule) for rule in chain.from_iterable(ligatures.values()) for part in set(rule[0])), key=lambda row: row[0]), key=lambda row: row[0])
-    }
-    alternates = {
-        glyph: tuple((index, target) for _, index, target in rows)
-        for glyph, rows in groupby(sorted(((glyph, index, target) for index, mapping in singles.items() for glyph, target in mapping.items()), key=lambda row: row[0]), key=lambda row: row[0])
-    }
-    forms = {index: tuple(dict.fromkeys(Form(tag) if tag in Form and tag != Form.ISOL else None for tag in offered[index])) for index in singles}
-    claims = (
-        (".notdef", GlyphName(stem=".notdef")),
-        *((glyph, GlyphName(stem=(code,))) for _, _, code, glyph, parts in coded if not parts.startswith("<")),
-        *((glyph, GlyphName(stem=tuple(int(part, 16) for part in parts.split()[1:]), form=Form(parts[1:5]))) for _, _, _, glyph, parts in coded if parts[1:5] in Form),
-        *((glyph, GlyphName(stem=(code,))) for _, _, code, glyph, parts in coded if parts.startswith("<")),
-    )
-
-    def alternatives(glyph: str, name: GlyphName, claimed: Map[str, GlyphName], /) -> Iterator[tuple[str, GlyphName]]:
-        yield from (
-            (target, msgspec.structs.replace(name, form=form) if form is not None and len(name.codes) == 1 else msgspec.structs.replace(name, suffixes=(*name.suffixes, f"alt{index}")))
-            for index, target in alternates.get(glyph, ())
-            for form in forms[index]
-        )
-        yield from (
-            (target, GlyphName(stem=tuple(*part.codes for part in names), form=Form.joined(right=names[0].form.right, left=names[-1].form.left)))
-            for parts, target in joined.get(glyph, ())
-            for names in (tuple(part for part in map(claimed.get, parts) if part is not None and part.codes),)
-            if len(names) == len(parts)
-        )
-
-    assign = partial(_Claims.advance, gid=gid, alternatives=alternatives)
-
-    def expanded(held: _Claims, /) -> Option[tuple[Map[str, GlyphName], _Claims]]:
-        if not held.pending:
-            return NOTHING
-        steps = tuple(accumulate(held.pending, assign, initial=replace(held, pending=())))
-        last = steps[-1]
-        return Some((last.named, replace(last, pending=tuple(*step.pending for step in steps))))
-
-    (named,) = deque(Seq.unfold(expanded, _Claims(Map[str, GlyphName].empty(), Map[str, None].empty(), claims)), maxlen=1)
-    return named
-
-
-def _placed(sub: BaseTable, /, *, named: dict[str, GlyphName]) -> Iterator[tuple[str, Anchor]]:
-    """Anchors of a mark attachment subtable, with each class on its majority side."""
-    match sub:
-        case BaseTable(MarkCoverage=Coverage(glyphs=marks), MarkArray=BaseTable(MarkRecord=records), BaseCoverage=Coverage(glyphs=bases), BaseArray=BaseTable(BaseRecord=rows)):
-            attached = ((base, "", row.BaseAnchor) for base, row in zip(bases, rows))
-        case BaseTable(MarkCoverage=Coverage(glyphs=marks), MarkArray=BaseTable(MarkRecord=records), LigatureCoverage=Coverage(glyphs=bases), LigatureArray=BaseTable(LigatureAttach=rows)):
-            attached = ((base, f"_{index}", component.LigatureAnchor) for base, row in zip(bases, rows) for index, component in enumerate(row.ComponentRecord, 1))
-        case BaseTable(Mark1Coverage=Coverage(glyphs=marks), Mark1Array=BaseTable(MarkRecord=records), Mark2Coverage=Coverage(glyphs=bases), Mark2Array=BaseTable(Mark2Record=rows)):
-            attached = ((base, "", row.Mark2Anchor) for base, row in zip(bases, rows))
-        case _:
-            return
-    voters = tuple(zip(marks, records))
-    votes = Counter((record.Class, Side.of(code)) for mark, record in voters if mark in named for code in named[mark].codes[:1])
-    sides = {klass: max(Side, key=lambda side: votes[klass, side]) for klass in {record.Class for record in records}}
-    yield from (
-        (str(glyph), Anchor(name=label, x=point.XCoordinate, y=point.YCoordinate))
-        for glyph, label, point in chain(
-            ((mark, f"_{sides[record.Class]}", record.MarkAnchor) for mark, record in voters),
-            ((base, f"{sides[klass]}{suffix}", point) for base, suffix, points in attached for klass, point in enumerate(points) if point and klass in sides),
-        )
-    )
+    Returns:
+        Ok(source), `UNREADABLE` for bytes fontTools refuses or header tables lacking a field, `OUTSIDE` naming each GSUB lookup of a kind or format the source holds no record for.
+    """
+    try:
+        with nullcontext(original.tables) if isinstance(original, Binary) else TTFont(BytesIO(original), lazy=True, recalcBBoxes=False, recalcTimestamp=False) as font:
+            return _read(font, face, joinings)
+    except (TTLibError, msgspec.ValidationError, KeyError) as error:
+        return Error(Fault.of(Reason.UNREADABLE, face.postscript, error))
 
 
 def _read(font: TTFont, face: Faces, joinings: Joinings, /) -> Outcome[Source]:
@@ -336,19 +200,155 @@ def _read(font: TTFont, face: Faces, joinings: Joinings, /) -> Outcome[Source]:
     )
 
 
-def imported[T: bytes | TTFont](original: bytes | Binary[T], face: Faces, joinings: Joinings, /) -> Outcome[Source]:
-    """Reads a TrueType or CFF original into a source under a face's design record.
+def _registrations(scripts: Sequence[BaseTable], records: Sequence[BaseTable], /) -> Iterator[tuple[int, str, bool, tuple[str, str]]]:
+    """Language-system feature registrations in native lookup order, with required registrations last within each feature."""
+    yield from sorted(
+        (lookup, record.FeatureTag, index == system.ReqFeatureIndex, (script.ScriptTag, language))
+        for script in scripts
+        for language, system in (("dflt", script.Script.DefaultLangSys), *((held.LangSysTag, held.LangSys) for held in script.Script.LangSysRecord))
+        if system is not None
+        for index in (*system.FeatureIndex, system.ReqFeatureIndex)
+        for record in records[index : index + 1]
+        for lookup in record.Feature.LookupListIndex
+    )
 
-    Args:
-        original: Font bytes or an open binary reader with the original face.
-        face: Design record the source carries.
-        joinings: Unicode joining type and group of each code point `fetched` read.
 
-    Returns:
-        Ok(source), `UNREADABLE` for bytes fontTools refuses or header tables lacking a field, `OUTSIDE` naming each GSUB lookup of a kind or format the source holds no record for.
-    """
-    try:
-        with nullcontext(original.tables) if isinstance(original, Binary) else TTFont(BytesIO(original), lazy=True, recalcBBoxes=False, recalcTimestamp=False) as font:
-            return _read(font, face, joinings)
-    except (TTLibError, msgspec.ValidationError, KeyError) as error:
-        return Error(Fault.of(Reason.UNREADABLE, face.postscript, error))
+def _chains(sub: BaseTable, /, *, order: list[str]) -> Iterable[Chain[tuple[int, ...]]] | None:
+    """Decodes each native GSUB context into glyph classes and indexed lookup applications."""
+
+    def decoded(
+        before: Iterable[Iterable[str]], inputs: Iterable[Iterable[str]], after: Iterable[Iterable[str]], records: Iterable[BaseTable], /, *, starts: frozenset[str] | None = None
+    ) -> Chain[tuple[int, ...]]:
+        first, *rest = inputs
+        eligible = first if starts is None else (glyph for glyph in first if glyph in starts)
+        references = {
+            index: tuple(inner for _, inner in held)
+            for index, held in groupby(sorted(((int(record.SequenceIndex), int(record.LookupListIndex)) for record in records), key=lambda row: row[0]), key=lambda row: row[0])
+        }
+        return Chain(
+            backtrack=tuple(map(tuple, before))[::-1], input=tuple((tuple(lane), references.get(index, ())) for index, lane in enumerate((eligible, *rest))), lookahead=tuple(map(tuple, after))
+        )
+
+    match sub:
+        case BaseTable(Coverage=Coverage(glyphs=covered), SubRuleSet=sets):
+            return (decoded((), zip((first, *rule.Input)), (), rule.SubstLookupRecord) for first, held in zip(covered, sets, strict=True) if held for rule in held.SubRule)
+        case BaseTable(Coverage=Coverage(glyphs=covered), ChainSubRuleSet=sets):
+            return (
+                decoded(zip(rule.Backtrack), zip((first, *rule.Input)), zip(rule.LookAhead), rule.SubstLookupRecord)
+                for first, held in zip(covered, sets, strict=True)
+                if held
+                for rule in held.ChainSubRule
+            )
+        case BaseTable(Coverage=Coverage(glyphs=covered), ClassDef=definition, SubClassSet=sets):
+            within, starts = _classes(order, definition), frozenset(map(str, covered))
+            return (decoded((), map(within, (first, *rule.Class)), (), rule.SubstLookupRecord, starts=starts) for first, held in enumerate(sets) if held for rule in held.SubClassRule)
+        case BaseTable(Coverage=Coverage(glyphs=covered), BacktrackClassDef=back, InputClassDef=inputs, LookAheadClassDef=ahead, ChainSubClassSet=sets):
+            before, within, after = map(partial(_classes, order), (back, inputs, ahead))
+            starts = frozenset(map(str, covered))
+            return (
+                decoded(map(before, rule.Backtrack), map(within, (first, *rule.Input)), map(after, rule.LookAhead), rule.SubstLookupRecord, starts=starts)
+                for first, held in enumerate(sets)
+                if held
+                for rule in held.ChainSubClassRule
+            )
+        case BaseTable(Coverage=[Coverage(glyphs=covered), *rest], SubstLookupRecord=records):
+            return (decoded((), (covered, *(cover.glyphs for cover in rest)), (), records),)
+        case BaseTable(BacktrackCoverage=back, InputCoverage=[Coverage(glyphs=covered), *rest], LookAheadCoverage=ahead, SubstLookupRecord=records):
+            return (decoded((cover.glyphs for cover in back), (covered, *(cover.glyphs for cover in rest)), (cover.glyphs for cover in ahead), records),)
+        case _:
+            return None
+
+
+def _classes(order: list[str], definition: BaseTable | None, /) -> Callable[[int], tuple[str, ...]]:
+    """Class membership in glyph order, including implicit class zero."""
+    held = {} if definition is None else definition.classDefs
+    members = {klass: tuple(glyph for _, glyph in rows) for klass, rows in groupby(sorted(((held.get(glyph, 0), glyph) for glyph in order), key=lambda row: row[0]), key=lambda row: row[0])}
+    return lambda klass: members.get(klass, ())
+
+
+def _text_names(
+    cmap: dict[int, str],
+    genre: Genre,
+    singles: dict[int, dict[str, str]],
+    ligatures: Mapping[int, tuple[tuple[tuple[str, ...], str], ...]],
+    offered: dict[int, frozendict[str, frozendict[tuple[str, str], bool]]],
+    /,
+    *,
+    gid: Callable[[str], int],
+) -> Map[str, GlyphName]:
+    """Names encoded glyphs and discovers their substitutions in breadth-first priority."""
+    coded = sorted(
+        (
+            script_extension(character).isdisjoint(genre.script.scripts),
+            next((rank for rank, zero in enumerate(genre.script.digits) if zero == digit_zero), 0),
+            code,
+            glyph,
+            unicodedata.decomposition(character),
+        )
+        for code, glyph in cmap.items()
+        for character in (chr(code),)
+        for digit_zero in (code - unicodedata.decimal(character, 0),)
+    )
+    joined = {
+        part: tuple(rule for _, rule in rows)
+        for part, rows in groupby(sorted(((part, rule) for rule in chain.from_iterable(ligatures.values()) for part in set(rule[0])), key=lambda row: row[0]), key=lambda row: row[0])
+    }
+    alternates = {
+        glyph: tuple((index, target) for _, index, target in rows)
+        for glyph, rows in groupby(sorted(((glyph, index, target) for index, mapping in singles.items() for glyph, target in mapping.items()), key=lambda row: row[0]), key=lambda row: row[0])
+    }
+    forms = {index: tuple(dict.fromkeys(Form(tag) if tag in Form and tag != Form.ISOL else None for tag in offered[index])) for index in singles}
+    claims = (
+        (".notdef", GlyphName(stem=".notdef")),
+        *((glyph, GlyphName(stem=(code,))) for _, _, code, glyph, parts in coded if not parts.startswith("<")),
+        *((glyph, GlyphName(stem=tuple(int(part, 16) for part in parts.split()[1:]), form=Form(parts[1:5]))) for _, _, _, glyph, parts in coded if parts[1:5] in Form),
+        *((glyph, GlyphName(stem=(code,))) for _, _, code, glyph, parts in coded if parts.startswith("<")),
+    )
+
+    def alternatives(glyph: str, name: GlyphName, claimed: Map[str, GlyphName], /) -> Iterator[tuple[str, GlyphName]]:
+        yield from (
+            (target, msgspec.structs.replace(name, form=form) if form is not None and len(name.codes) == 1 else msgspec.structs.replace(name, suffixes=(*name.suffixes, f"alt{index}")))
+            for index, target in alternates.get(glyph, ())
+            for form in forms[index]
+        )
+        yield from (
+            (target, GlyphName(stem=tuple(*part.codes for part in names), form=Form.joined(right=names[0].form.right, left=names[-1].form.left)))
+            for parts, target in joined.get(glyph, ())
+            for names in (tuple(part for part in map(claimed.get, parts) if part is not None and part.codes),)
+            if len(names) == len(parts)
+        )
+
+    assign = partial(_Claims.advance, gid=gid, alternatives=alternatives)
+
+    def expanded(held: _Claims, /) -> Option[tuple[Map[str, GlyphName], _Claims]]:
+        if not held.pending:
+            return NOTHING
+        steps = tuple(accumulate(held.pending, assign, initial=replace(held, pending=())))
+        last = steps[-1]
+        return Some((last.named, replace(last, pending=tuple(*step.pending for step in steps))))
+
+    (named,) = deque(Seq.unfold(expanded, _Claims(Map[str, GlyphName].empty(), Map[str, None].empty(), claims)), maxlen=1)
+    return named
+
+
+def _placed(sub: BaseTable, /, *, named: dict[str, GlyphName]) -> Iterator[tuple[str, Anchor]]:
+    """Anchors of a mark attachment subtable, with each class on its majority side."""
+    match sub:
+        case BaseTable(MarkCoverage=Coverage(glyphs=marks), MarkArray=BaseTable(MarkRecord=records), BaseCoverage=Coverage(glyphs=bases), BaseArray=BaseTable(BaseRecord=rows)):
+            attached = ((base, "", row.BaseAnchor) for base, row in zip(bases, rows))
+        case BaseTable(MarkCoverage=Coverage(glyphs=marks), MarkArray=BaseTable(MarkRecord=records), LigatureCoverage=Coverage(glyphs=bases), LigatureArray=BaseTable(LigatureAttach=rows)):
+            attached = ((base, f"_{index}", component.LigatureAnchor) for base, row in zip(bases, rows) for index, component in enumerate(row.ComponentRecord, 1))
+        case BaseTable(Mark1Coverage=Coverage(glyphs=marks), Mark1Array=BaseTable(MarkRecord=records), Mark2Coverage=Coverage(glyphs=bases), Mark2Array=BaseTable(Mark2Record=rows)):
+            attached = ((base, "", row.Mark2Anchor) for base, row in zip(bases, rows))
+        case _:
+            return
+    voters = tuple(zip(marks, records))
+    votes = Counter((record.Class, Side.of(code)) for mark, record in voters if mark in named for code in named[mark].codes[:1])
+    sides = {klass: max(Side, key=lambda side: votes[klass, side]) for klass in {record.Class for record in records}}
+    yield from (
+        (str(glyph), Anchor(name=label, x=point.XCoordinate, y=point.YCoordinate))
+        for glyph, label, point in chain(
+            ((mark, f"_{sides[record.Class]}", record.MarkAnchor) for mark, record in voters),
+            ((base, f"{sides[klass]}{suffix}", point) for base, suffix, points in attached for klass, point in enumerate(points) if point and klass in sides),
+        )
+    )

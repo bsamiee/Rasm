@@ -53,6 +53,11 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     pinned: tuple[Pinned, ...] = ()
     borders: tuple[StageBorder, ...] = ()
 
+    @property
+    def prerequisites(self) -> tuple[Declaration, ...]:
+        """Frame size attachment camera frame derivation binds, and the cell of scenes under execution."""
+        return (FrameSize.attachment, EXECUTING)
+
     # --- [EFFECTS]
 
     @cached_property
@@ -88,11 +93,6 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def form(self) -> TypeForm[CompositorRecord]:
         """Union of offered record types."""
         return reduce(or_, (row.record for row in self.rows))
-
-    @property
-    def prerequisites(self) -> tuple[Declaration, ...]:
-        """Frame size attachment camera frame derivation binds, and the cell of scenes under execution."""
-        return (FrameSize.attachment, EXECUTING)
 
     def standalone(self, scene: bpy.types.Scene) -> Outcome[tuple[CompositorEffect, ...]]:
         """Effects whose scene-seeded records need neither render passes nor a chosen file."""

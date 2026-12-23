@@ -17,8 +17,6 @@ from rasm.textures.errors import MaterialXError
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [TEXTURES]
-
 
 def resolve_textures(owner: object, spaces: Mapping[PurePosixPath, str], charts: Mapping[str, str], /) -> None:
     """Tags each texture file beneath a prim with its color space and names each UV chart by its primvar."""
@@ -33,9 +31,6 @@ def resolve_textures(owner: object, spaces: Mapping[PurePosixPath, str], charts:
             current = chart.Get()
             if (name := charts.get(current, current)) != current:
                 chart.Set(name)
-
-
-# --- [INPUTS]
 
 
 def transform_input(network: ShaderNetwork, shader: object, definition: object, name: str, operation: numpy.ufunc, operand: float | tuple[float, ...], /) -> None:
@@ -57,21 +52,6 @@ def scale_lengths(network: ShaderNetwork, shader: object, definition: object, me
         if port := shade.Shader.GetInput(shader, name):
             transform_input(network, shader, definition, name, numpy.multiply, meters_per_unit * 100.0)
             port.GetAttr().SetCustomDataByKey("unit", "centimeter")
-
-
-# --- [NORMALS]
-
-
-def author_tangent_frame(network: ShaderNetwork, shader: object, names: tuple[str, str], /) -> None:
-    """Connects a normal map to the world-space tangent frame held by two primvars, keeping its handedness."""
-    tangent, bitangent = (
-        network.materialx("ND_transformvector_vector3", **{"in": network.materialx("ND_geompropvalue_vector3", geomprop=name), "fromspace": "object", "tospace": "world"}) for name in names
-    )
-    unit = network.materialx("ND_normalize_vector3", tangent)
-    cross = network.materialx("ND_crossproduct_vector3", network.materialx("ND_normal_vector3", space="world"), unit)
-    sign = network.materialx("ND_sign_float", network.materialx("ND_dotproduct_vector3", cross, bitangent))
-    connect(shade.Shader.CreateInput(shader, "tangent", TYPES.Float3), unit)
-    connect(shade.Shader.CreateInput(shader, "bitangent", TYPES.Float3), network.materialx("ND_multiply_vector3FA", cross, sign))
 
 
 def normal_recorder(export: MaterialExport, /, *, native: bool = True) -> Callable[[object, object, Mapping[str, SocketOccurrence]], None]:
@@ -121,6 +101,18 @@ def normal_recorder(export: MaterialExport, /, *, native: bool = True) -> Callab
                     pass
 
     return record
+
+
+def author_tangent_frame(network: ShaderNetwork, shader: object, names: tuple[str, str], /) -> None:
+    """Connects a normal map to the world-space tangent frame held by two primvars, keeping its handedness."""
+    tangent, bitangent = (
+        network.materialx("ND_transformvector_vector3", **{"in": network.materialx("ND_geompropvalue_vector3", geomprop=name), "fromspace": "object", "tospace": "world"}) for name in names
+    )
+    unit = network.materialx("ND_normalize_vector3", tangent)
+    cross = network.materialx("ND_crossproduct_vector3", network.materialx("ND_normal_vector3", space="world"), unit)
+    sign = network.materialx("ND_sign_float", network.materialx("ND_dotproduct_vector3", cross, bitangent))
+    connect(shade.Shader.CreateInput(shader, "tangent", TYPES.Float3), unit)
+    connect(shade.Shader.CreateInput(shader, "bitangent", TYPES.Float3), network.materialx("ND_multiply_vector3FA", cross, sign))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

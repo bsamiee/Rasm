@@ -217,6 +217,23 @@ class FilmTone(_Rec709Tone, frozen=True, kw_only=True):
 # --- [RESPONSES]
 
 
+def curved(shell: GraphInputs, basis: NDArray[numpy.float64], /) -> Expr:
+    """Shapes each channel in the live rendering gamut before returning it to the working space."""
+    entering, leaving = rendering_gamut(shell, basis)
+    kind = bpy.types.FunctionNodeTransformDirection
+    rendering = transformed(nonnegative(shell.color), entering, kind=kind)
+    shaped = shell.menu(
+        CURVE,
+        cases={
+            panel.item: xyz(*(place_group(group.group, {level.key: rendering[axis], **inputs}, RESULT) for axis in AXES))
+            for group, panel in CASES
+            for level, *parameters in (group.group.interface.inputs,)
+            for inputs in ({socket.key: shell.input(panel, socket) for socket in parameters},)
+        },
+    )
+    return transformed(preserved(rendering, shaped, shell.input(PRESERVE_HUE)), leaving, kind=kind)
+
+
 def rendering_gamut(shell: GraphInputs, basis: NDArray[numpy.float64], /) -> tuple[Expr, Expr]:
     """Returns the live transforms into and out of the curve's rendering primaries."""
     normalized = basis / basis[1].sum()
@@ -249,23 +266,6 @@ def rendering_gamut(shell: GraphInputs, basis: NDArray[numpy.float64], /) -> tup
     white_point = tuple(map(float, white_xyz))
     to_xyz, from_xyz = (matrix({(row + 1, column + 1): float(cell) for (row, column), cell in numpy.ndenumerate(transform)}) for transform in (normalized, numpy.linalg.inv(normalized)))
     return composed(from_xyz, spanned(insets, white_point)), composed(inverted(spanned(outsets, white_point)), to_xyz)
-
-
-def curved(shell: GraphInputs, basis: NDArray[numpy.float64], /) -> Expr:
-    """Shapes each channel in the live rendering gamut before returning it to the working space."""
-    entering, leaving = rendering_gamut(shell, basis)
-    kind = bpy.types.FunctionNodeTransformDirection
-    rendering = transformed(nonnegative(shell.color), entering, kind=kind)
-    shaped = shell.menu(
-        CURVE,
-        cases={
-            panel.item: xyz(*(place_group(group.group, {level.key: rendering[axis], **inputs}, RESULT) for axis in AXES))
-            for group, panel in CASES
-            for level, *parameters in (group.group.interface.inputs,)
-            for inputs in ({socket.key: shell.input(panel, socket) for socket in parameters},)
-        },
-    )
-    return transformed(preserved(rendering, shaped, shell.input(PRESERVE_HUE)), leaving, kind=kind)
 
 
 @grouped(kind=bpy.types.CompositorNodeTree)

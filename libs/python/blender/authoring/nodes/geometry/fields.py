@@ -46,6 +46,10 @@ def column(name: Term, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeS
     )
 
 
+POSITION: Final = column("position", bpy.types.NodeSocketVector)
+W: Final = column("w")
+
+
 def stored(geometry: Term, name: Term, value: Expr, /, *, domain: "rna_enums.AttributeDomainItems" = "POINT", selection: Term = True) -> Expr:
     """Stores a field as a named attribute on the selected elements of a geometry domain."""
     selected = () if selection is True else (("Selection", selection),)
@@ -56,10 +60,6 @@ def stored(geometry: Term, name: Term, value: Expr, /, *, domain: "rna_enums.Att
         socket="Geometry",
         socket_type=bpy.types.NodeSocketGeometry,
     )
-
-
-POSITION: Final = column("position", bpy.types.NodeSocketVector)
-W: Final = column("w")
 
 
 def capture(geometry: Term, domain: "rna_enums.AttributeDomainItems", fields: Mapping[str, Expr], /, *, selection: Term = True) -> tuple[Expr, Mapping[str, Expr]]:

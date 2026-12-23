@@ -200,20 +200,6 @@ def area_mix(front: PreviewFields, back: PreviewFields, weight: Field, definitio
 # --- [NETWORKS]
 
 
-def texture_nodes(samples: tuple[tuple[str, Sample], ...], /) -> tuple[TextureNode, ...]:
-    """Shares a texture shader among the inputs reading one image whose channels agree on scale and bias."""
-
-    def placed(nodes: tuple[TextureNode, ...], row: tuple[str, Sample], /) -> tuple[TextureNode, ...]:
-        name, sample = row
-        used = dict(zip(sample.components, zip(*sample.coefficients(), strict=True), strict=True))
-        output = "rgb" if len(sample.components) == 3 else "rgba"[sample.components[0]]
-        index = next((index for index, node in enumerate(nodes) if all(node.adjustments.get(channel, pair) == pair for channel, pair in used.items())), len(nodes))
-        (node,) = nodes[index : index + 1] or (TextureNode(),)
-        return (*nodes[:index], TextureNode({**node.adjustments, **used}, {**node.links, name: output}), *nodes[index + 1 :])
-
-    return reduce(placed, samples, ())
-
-
 def author_preview(network: ShaderNetwork, values: Mapping[str, object], meshes: BoundMeshes, /, *, terminal: object | None = None) -> None:
     """Authors Preview Surface beneath a material and connects its universal terminals.
 
@@ -286,6 +272,20 @@ def author_preview(network: ShaderNetwork, values: Mapping[str, object], meshes:
     connect(material.CreateSurfaceOutput(), network.output(surface, "surface"))
     if "displacement" in values:
         connect(material.CreateDisplacementOutput(), network.output(surface, "displacement"))
+
+
+def texture_nodes(samples: tuple[tuple[str, Sample], ...], /) -> tuple[TextureNode, ...]:
+    """Shares a texture shader among the inputs reading one image whose channels agree on scale and bias."""
+
+    def placed(nodes: tuple[TextureNode, ...], row: tuple[str, Sample], /) -> tuple[TextureNode, ...]:
+        name, sample = row
+        used = dict(zip(sample.components, zip(*sample.coefficients(), strict=True), strict=True))
+        output = "rgb" if len(sample.components) == 3 else "rgba"[sample.components[0]]
+        index = next((index for index, node in enumerate(nodes) if all(node.adjustments.get(channel, pair) == pair for channel, pair in used.items())), len(nodes))
+        (node,) = nodes[index : index + 1] or (TextureNode(),)
+        return (*nodes[:index], TextureNode({**node.adjustments, **used}, {**node.links, name: output}), *nodes[index + 1 :])
+
+    return reduce(placed, samples, ())
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

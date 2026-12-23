@@ -364,17 +364,17 @@ def _installed(name: str, /) -> tuple[str, tuple[Requirement, ...]]:
     return distribution.version, tuple(map(Requirement, distribution.requires or ()))
 
 
+@catch(exception=metadata.PackageNotFoundError)
+def _closure(package: str, /) -> frozendict[str, str]:
+    return frozendict({name: _installed(name)[0] for name, _ in reached(((package, frozenset[str]()),), _required)})
+
+
 def _required(held: tuple[str, frozenset[str]], /) -> Iterable[tuple[str, frozenset[str]]]:
     name, extras = held
     environment = prepare_environment({"extra": extras})
     return (
         (canonicalize_name(requirement.name), frozenset(requirement.extras)) for requirement in _installed(name)[1] if requirement.marker is None or requirement.marker.evaluate_prepared(environment)
     )
-
-
-@catch(exception=metadata.PackageNotFoundError)
-def _closure(package: str, /) -> frozendict[str, str]:
-    return frozendict({name: _installed(name)[0] for name, _ in reached(((package, frozenset[str]()),), _required)})
 
 
 @catch(exception=OSError)

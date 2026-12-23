@@ -88,29 +88,6 @@ class Staging(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def build_preview_input(identity: Identity, pixels: NDArray[numpy.float32], image_owner: Ownership[bpy.types.Image], input_key: Key, /) -> Outcome[bpy.types.NodeTree]:
-    """Returns the group reading pixels through a runtime image."""
-    height, width, _ = pixels.shape
-    tag = Tag(space=Some(bpy.data.colorspace.working_space), alpha=Some("PREMUL"))
-
-    def new_image() -> Outcome[bpy.types.Image]:
-        return catch(bpy.data.images.new, exception=RuntimeError)("Preview Input", width=width, height=height, alpha=True, float_buffer=True).map_error(
-            partial(Fault.of, HostReason.REFUSED, image_owner.key)
-        )
-
-    def graphed(image: bpy.types.Image) -> Outcome[bpy.types.NodeTree]:
-        source = Expr(kind=bpy.types.CompositorNodeImage, members={"image": IdName.of(image)}, socket="Image", socket_type=bpy.types.NodeSocketColor)
-        face = Interface(outputs=(Socket(key="image", name="Image", kind=bpy.types.NodeSocketColor),))
-        return (
-            (Ok(None) if tuple(image.size) == (width, height) else catch(image.scale, exception=RuntimeError)(width, height).map_error(partial(Fault.of, HostReason.REFUSED, image_owner.key)))
-            .bind(lambda _: filled(image, pixels))
-            .bind(lambda _: build_group(input_key, face, {"image": source}, bpy.types.CompositorNodeTree, name=Some("Preview Input")))
-            .bind(lambda group: install_group(msgspec.structs.replace(group, saved=Saved.NEVER), identity.manifest.id))
-        )
-
-    return image_owner.made(identity.manifest.id, new_image, filled=lambda image: tag.applied(image).map(lambda _: image)).bind(graphed)
-
-
 def compose_preview(identity: Identity, staging: Staging, scene: bpy.types.Scene, release: ExitStack, /, *, image_owner: Ownership[bpy.types.Image], input_key: Key) -> Outcome[None]:
     """Installs the input, routed entries and optional placement under the preview scene's lifetime."""
     width, height = staging.size
@@ -151,6 +128,29 @@ def compose_preview(identity: Identity, staging: Staging, scene: bpy.types.Scene
             .bind(lambda _: accumulated(isolated(held.group).bind(lambda tree: added_entry(release, scene, tree)).bind(lambda entry: copied(held, entry)) for held in staging.entries))
             .bind(lambda _: staging.place(release, identity, staging.source, scene, rasters) if staging.place is not None else Ok(None))
         )
+
+
+def build_preview_input(identity: Identity, pixels: NDArray[numpy.float32], image_owner: Ownership[bpy.types.Image], input_key: Key, /) -> Outcome[bpy.types.NodeTree]:
+    """Returns the group reading pixels through a runtime image."""
+    height, width, _ = pixels.shape
+    tag = Tag(space=Some(bpy.data.colorspace.working_space), alpha=Some("PREMUL"))
+
+    def new_image() -> Outcome[bpy.types.Image]:
+        return catch(bpy.data.images.new, exception=RuntimeError)("Preview Input", width=width, height=height, alpha=True, float_buffer=True).map_error(
+            partial(Fault.of, HostReason.REFUSED, image_owner.key)
+        )
+
+    def graphed(image: bpy.types.Image) -> Outcome[bpy.types.NodeTree]:
+        source = Expr(kind=bpy.types.CompositorNodeImage, members={"image": IdName.of(image)}, socket="Image", socket_type=bpy.types.NodeSocketColor)
+        face = Interface(outputs=(Socket(key="image", name="Image", kind=bpy.types.NodeSocketColor),))
+        return (
+            (Ok(None) if tuple(image.size) == (width, height) else catch(image.scale, exception=RuntimeError)(width, height).map_error(partial(Fault.of, HostReason.REFUSED, image_owner.key)))
+            .bind(lambda _: filled(image, pixels))
+            .bind(lambda _: build_group(input_key, face, {"image": source}, bpy.types.CompositorNodeTree, name=Some("Preview Input")))
+            .bind(lambda group: install_group(msgspec.structs.replace(group, saved=Saved.NEVER), identity.manifest.id))
+        )
+
+    return image_owner.made(identity.manifest.id, new_image, filled=lambda image: tag.applied(image).map(lambda _: image)).bind(graphed)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -477,44 +477,6 @@ async def _collect_wifi(*, mode: _ScanMode = "active", interface: str | None = N
 # --- [LATENCY]
 
 
-def _summarize_latency(host: str, samples: Sequence[tuple[int, float | None]], interval_ms: int, summary: tuple[int, int, float] | None, /) -> _Obj:
-    ordered = sorted(samples, key=lambda item: item[0])
-    rtts = tuple(ms for _, ms in ordered if ms is not None)
-    sent, received, loss = summary or (len(ordered), len(rtts), 100.0 * (len(ordered) - len(rtts)) / max(1, len(ordered)))
-    match rtts:
-        case ():
-            stats, spikes = dict.fromkeys(_LAT_KEYS), ordered
-        case _:
-            qs = statistics.quantiles(rtts, n=100, method="inclusive")
-            p25, p50, p75, p95, p99 = (qs[i - 1] for i in (25, 50, 75, 95, 99))
-            threshold = max(p75 + 3.0 * (p75 - p25), p50 * 3.0)
-            jitter = statistics.fmean(abs(b - a) for a, b in pairwise(rtts)) if len(rtts) > 1 else 0.0
-            metrics = (min(rtts), p50, statistics.fmean(rtts), p95, p99, max(rtts), jitter, threshold)
-            stats = {k: round(v, 2) for k, v in zip(_LAT_KEYS, metrics, strict=True)}
-            spikes = tuple(item for item in ordered if item[1] is None or item[1] >= threshold)
-    step = float(interval_ms)
-    onsets = (spikes[0], *(cur for prev, cur in pairwise(spikes) if cur[0] - prev[0] > 1)) if rtts and len(spikes) >= 3 else ()
-    deltas = tuple((b[0] - a[0]) * step for a, b in pairwise(onsets))
-    median = statistics.median(deltas) if len(deltas) >= 2 else 0.0
-    cv = statistics.pstdev(deltas) / median if median > 0.0 else None
-    awdl = 512 * 1.024 * 0.8 <= median <= 512 * 1.024 * 1.2 and cv is not None and cv <= 0.35
-    interval, variation, count = (round(median, 1), round(cv, 3), len(deltas)) if cv is not None else (None, None, 0)
-    per = frozendict(detected=awdl or (cv is not None and cv <= 0.25 and count >= 3), median_interval_ms=interval, cv=variation, intervals_count=count, awdl_cadence_match=awdl)
-    bursts = tuple(
-        frozendict(
-            start_seq=run[0][0],
-            end_seq=run[-1][0],
-            count=len(run),
-            peak_ms=round(peak, 2) if peak is not None else None,
-            timeouts=sum(ms is None for _, ms in run),
-            duration_ms=round(len(run) * step, 1),
-        )
-        for run in map(tuple, consecutive_groups(spikes, lambda item: item[0]))
-        for peak in (max((ms for _, ms in run if ms is not None), default=None),)
-    )
-    return frozendict(stats, host=host, sent=sent, received=received, loss_pct=round(loss, 2), spike_count=len(spikes) if rtts else 0, bursts=bursts, periodicity=per)
-
-
 async def _run_fping(targets: Sequence[str], /, *, count: int | None, interval_ms: int, started: float | None = None, emit: Callable[[object], Awaitable[None]] | None = None) -> tuple[_Obj, ...]:
     unique = tuple(dict.fromkeys(filter(None, targets)))
     mode = ("-l",) if count is None else ("-c", str(count))
@@ -554,6 +516,44 @@ async def _run_fping(targets: Sequence[str], /, *, count: int | None, interval_m
     summaries = {host: value for host, value in events if len(value) == 3}
     samples = map_reduce(((h, v) for h, v in events if len(v) == 2), lambda pair: pair[0], lambda pair: pair[1])
     return tuple(_summarize_latency(h, samples.get(h, ()), interval_ms, summaries.get(h)) for h in unique)
+
+
+def _summarize_latency(host: str, samples: Sequence[tuple[int, float | None]], interval_ms: int, summary: tuple[int, int, float] | None, /) -> _Obj:
+    ordered = sorted(samples, key=lambda item: item[0])
+    rtts = tuple(ms for _, ms in ordered if ms is not None)
+    sent, received, loss = summary or (len(ordered), len(rtts), 100.0 * (len(ordered) - len(rtts)) / max(1, len(ordered)))
+    match rtts:
+        case ():
+            stats, spikes = dict.fromkeys(_LAT_KEYS), ordered
+        case _:
+            qs = statistics.quantiles(rtts, n=100, method="inclusive")
+            p25, p50, p75, p95, p99 = (qs[i - 1] for i in (25, 50, 75, 95, 99))
+            threshold = max(p75 + 3.0 * (p75 - p25), p50 * 3.0)
+            jitter = statistics.fmean(abs(b - a) for a, b in pairwise(rtts)) if len(rtts) > 1 else 0.0
+            metrics = (min(rtts), p50, statistics.fmean(rtts), p95, p99, max(rtts), jitter, threshold)
+            stats = {k: round(v, 2) for k, v in zip(_LAT_KEYS, metrics, strict=True)}
+            spikes = tuple(item for item in ordered if item[1] is None or item[1] >= threshold)
+    step = float(interval_ms)
+    onsets = (spikes[0], *(cur for prev, cur in pairwise(spikes) if cur[0] - prev[0] > 1)) if rtts and len(spikes) >= 3 else ()
+    deltas = tuple((b[0] - a[0]) * step for a, b in pairwise(onsets))
+    median = statistics.median(deltas) if len(deltas) >= 2 else 0.0
+    cv = statistics.pstdev(deltas) / median if median > 0.0 else None
+    awdl = 512 * 1.024 * 0.8 <= median <= 512 * 1.024 * 1.2 and cv is not None and cv <= 0.35
+    interval, variation, count = (round(median, 1), round(cv, 3), len(deltas)) if cv is not None else (None, None, 0)
+    per = frozendict(detected=awdl or (cv is not None and cv <= 0.25 and count >= 3), median_interval_ms=interval, cv=variation, intervals_count=count, awdl_cadence_match=awdl)
+    bursts = tuple(
+        frozendict(
+            start_seq=run[0][0],
+            end_seq=run[-1][0],
+            count=len(run),
+            peak_ms=round(peak, 2) if peak is not None else None,
+            timeouts=sum(ms is None for _, ms in run),
+            duration_ms=round(len(run) * step, 1),
+        )
+        for run in map(tuple, consecutive_groups(spikes, lambda item: item[0]))
+        for peak in (max((ms for _, ms in run if ms is not None), default=None),)
+    )
+    return frozendict(stats, host=host, sent=sent, received=received, loss_pct=round(loss, 2), spike_count=len(spikes) if rtts else 0, bursts=bursts, periodicity=per)
 
 
 def _classify_latency(lat: Sequence[_Obj], gateway: str | None, /, *, busy: bool = False, speed: _Obj | None = None) -> tuple[_Finding, ...]:

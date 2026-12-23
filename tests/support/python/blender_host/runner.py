@@ -165,6 +165,37 @@ def _stop_group(command: subprocess.Popen[bytes], /) -> None:
         catch(os.killpg, exception=ProcessLookupError)(command.pid, signal.SIGKILL)
 
 
+def _run_process(arguments: Sequence[str], cwd: Path, environment: Mapping[str, str], log: Path, timeout: int, *, echo: bool = False) -> int:
+    create_suspended = 0x00000004 if sys.platform == "win32" else 0
+    with log.open("wb") as stream:
+        command = subprocess.Popen(
+            arguments, cwd=cwd, env=environment, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT, start_new_session=os.name == "posix", creationflags=create_suspended
+        )
+    try:
+        status = _wait_process(command, timeout)
+    except BaseException as failure:
+        failure.add_note(f"Blender process log: {log}")
+        try:
+            if os.name == "posix" and not isinstance(failure, ChildProcessError):
+                _stop_group(command)
+        except OSError as cleanup_failure:
+            failure.add_note(f"Could not stop Blender process tree: {cleanup_failure}")
+        try:
+            command.kill()
+            command.wait(timeout=_TERMINATION_TIMEOUT)
+        except (OSError, subprocess.TimeoutExpired) as cleanup_failure:
+            failure.add_note(f"Could not stop Blender process {command.pid}: {cleanup_failure}")
+        if echo:
+            try:
+                _echo_log(log)
+            except (OSError, UnicodeError) as echo_failure:
+                failure.add_note(f"Could not display Blender process log: {echo_failure}")
+        raise
+    if echo:
+        _echo_log(log)
+    return status
+
+
 def _wait_process(command: subprocess.Popen[bytes], timeout: int, /) -> int:
     match sys.platform:
         case "linux":
@@ -236,37 +267,6 @@ def _echo_log(log: Path, /) -> None:
         return
 
 
-def _run_process(arguments: Sequence[str], cwd: Path, environment: Mapping[str, str], log: Path, timeout: int, *, echo: bool = False) -> int:
-    create_suspended = 0x00000004 if sys.platform == "win32" else 0
-    with log.open("wb") as stream:
-        command = subprocess.Popen(
-            arguments, cwd=cwd, env=environment, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT, start_new_session=os.name == "posix", creationflags=create_suspended
-        )
-    try:
-        status = _wait_process(command, timeout)
-    except BaseException as failure:
-        failure.add_note(f"Blender process log: {log}")
-        try:
-            if os.name == "posix" and not isinstance(failure, ChildProcessError):
-                _stop_group(command)
-        except OSError as cleanup_failure:
-            failure.add_note(f"Could not stop Blender process tree: {cleanup_failure}")
-        try:
-            command.kill()
-            command.wait(timeout=_TERMINATION_TIMEOUT)
-        except (OSError, subprocess.TimeoutExpired) as cleanup_failure:
-            failure.add_note(f"Could not stop Blender process {command.pid}: {cleanup_failure}")
-        if echo:
-            try:
-                _echo_log(log)
-            except (OSError, UnicodeError) as echo_failure:
-                failure.add_note(f"Could not display Blender process log: {echo_failure}")
-        raise
-    if echo:
-        _echo_log(log)
-    return status
-
-
 def collect_profile_faults(profile: Path, artifacts: Path) -> tuple[str, ...]:
     """Replaces collected profile logs and crash reports, returning crash paths and numbered error and fatal records."""
     profile = profile.resolve()
@@ -317,15 +317,6 @@ def collect_profile_faults(profile: Path, artifacts: Path) -> tuple[str, ...]:
             return (f"Could not scan Blender profile directory {directory}: {failure}",)
 
     return scanned(profile)
-
-
-def _read_verdict(path: Path, /) -> tuple[SessionVerdict | None, str | None]:
-    try:
-        return _SESSION_VERDICT.decode(path.read_bytes()), None
-    except FileNotFoundError:
-        return None, f"Blender exited without writing {path.name}"
-    except (OSError, msgspec.DecodeError) as failure:
-        return None, f"Could not read Blender verdict {path}: {failure}"
 
 
 def _install_archive(source: Path, profile: Path, log: Path, environment: Mapping[str, str], startup: tuple[str, ...], /) -> tuple[str, str, str]:
@@ -443,22 +434,16 @@ def run_blender_pytest(
         return SessionResult(exit_code=exit_code, artifacts=None if remove_artifacts else artifact_dir, verdict=verdict, profile_faults=profile_faults, verdict_fault=verdict_fault)
 
 
-# --- [ENTRY_POINTS] ---------------------------------------------------------------------
-
-
-@contextmanager
-def _cli_sigterm() -> Generator[None]:
-    def terminated(signum: int, _frame: FrameType | None) -> None:
-        raise SystemExit(128 + signum)
-
-    if current_thread() is not main_thread():
-        yield
-        return
-    previous = signal.signal(signal.SIGTERM, terminated)
+def _read_verdict(path: Path, /) -> tuple[SessionVerdict | None, str | None]:
     try:
-        yield
-    finally:
-        signal.signal(signal.SIGTERM, previous)
+        return _SESSION_VERDICT.decode(path.read_bytes()), None
+    except FileNotFoundError:
+        return None, f"Blender exited without writing {path.name}"
+    except (OSError, msgspec.DecodeError) as failure:
+        return None, f"Could not read Blender verdict {path}: {failure}"
+
+
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -485,6 +470,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         *(("Blender profile faults detected:\n", *(f"{fault}\n" for fault in result.profile_faults)) if result.profile_faults else ()),
     ))
     return 128 - result.exit_code if result.exit_code < 0 else result.exit_code
+
+
+@contextmanager
+def _cli_sigterm() -> Generator[None]:
+    def terminated(signum: int, _frame: FrameType | None) -> None:
+        raise SystemExit(128 + signum)
+
+    if current_thread() is not main_thread():
+        yield
+        return
+    previous = signal.signal(signal.SIGTERM, terminated)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

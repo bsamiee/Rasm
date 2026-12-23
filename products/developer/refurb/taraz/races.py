@@ -56,19 +56,6 @@ _FUNCTIONS = frozenset((
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _probed(test: Expression, /) -> tuple[Expression, ...]:
-    """The path a filesystem existence or accessibility test reads."""
-    match test:
-        case AwaitExpr(expr=inner):
-            return _probed(inner)
-        case CallExpr(callee=MemberExpr(expr=path, name="exists") as callee) if resolved(callee).removesuffix(".exists") in _PATHS:
-            return (path,)
-        case CallExpr(callee=callee, args=[path, *_]) if resolved(callee) in _EXISTENCE:
-            return (path,)
-        case _:
-            return ()
-
-
 def _paths(test: Expression, /, *, present: bool) -> tuple[Expression, ...]:
     """Paths a condition holds present, or absent, through `not`, the operands of `and` for presence, and of `or` for absence."""
 
@@ -82,6 +69,19 @@ def _paths(test: Expression, /, *, present: bool) -> tuple[Expression, ...]:
                 return ()
 
     return tuple(path for part, held in descended(((test, present),), implied) if held for path in _probed(part) if inert(path))
+
+
+def _probed(test: Expression, /) -> tuple[Expression, ...]:
+    """The path a filesystem existence or accessibility test reads."""
+    match test:
+        case AwaitExpr(expr=inner):
+            return _probed(inner)
+        case CallExpr(callee=MemberExpr(expr=path, name="exists") as callee) if resolved(callee).removesuffix(".exists") in _PATHS:
+            return (path,)
+        case CallExpr(callee=callee, args=[path, *_]) if resolved(callee) in _EXISTENCE:
+            return (path,)
+        case _:
+            return ()
 
 
 def _rewriting(target: Expression, path: Expression, /) -> bool:

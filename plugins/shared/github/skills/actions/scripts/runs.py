@@ -679,6 +679,18 @@ async def _located(target: str, run: re.Match[str] | None, /) -> tuple[str, str]
 # --- [REPORT]
 
 
+def _lines(label: str, row: Mapping[str, object], indent: str = "", /) -> Iterator[str]:
+    children = {name: value for name, value in row.items() if isinstance(value, list) and not isinstance(next(iter(value), 0.0), float)}
+    (_, reference), *fields = ((name, _text(value)) for name, value in row.items() if name not in children)
+    yield indent + " ".join(part for part in (label, reference, *(f"{name}={text}" for name, text in fields if text)) if part)
+    yield from (
+        line
+        for name, held in children.items()
+        for child in held
+        for line in (_lines(name, msgspec.convert(child, dict[str, object]), f"{indent}  ") if isinstance(child, dict) else (f"{indent}  {name}: {child}",))
+    )
+
+
 def _text(value: object, /) -> str:
     match value:
         case None | 0 | "" | []:
@@ -693,18 +705,6 @@ def _text(value: object, /) -> str:
             return msgspec.json.encode(value).decode()
         case _:
             return f"{value}"
-
-
-def _lines(label: str, row: Mapping[str, object], indent: str = "", /) -> Iterator[str]:
-    children = {name: value for name, value in row.items() if isinstance(value, list) and not isinstance(next(iter(value), 0.0), float)}
-    (_, reference), *fields = ((name, _text(value)) for name, value in row.items() if name not in children)
-    yield indent + " ".join(part for part in (label, reference, *(f"{name}={text}" for name, text in fields if text)) if part)
-    yield from (
-        line
-        for name, held in children.items()
-        for child in held
-        for line in (_lines(name, msgspec.convert(child, dict[str, object]), f"{indent}  ") if isinstance(child, dict) else (f"{indent}  {name}: {child}",))
-    )
 
 
 def _section(label: str, rows: Sequence[Mapping[str, object]], /, **fields: object) -> Iterator[str]:
@@ -744,6 +744,12 @@ def _log_lines(raw: bytes, /) -> list[str]:
     return _STAMP.sub("", _log_text(raw)).splitlines()
 
 
+def _scanned(bounds: tuple[_Bound, ...], lines: Iterable[str], /) -> Iterator[tuple[int, str]]:
+    scanned, stamped = tee(map(_stamped, lines))
+    states = islice(accumulate(scanned, partial(_advanced, bounds), initial=(bounds[:1], 0)), 1, None)
+    return ((next((bound.number for bound in reversed(opened) if bound.holds(stamp)), opened[-1].number), content) for (opened, _), (stamp, content) in zip(states, stamped, strict=True))
+
+
 def _stamped(line: str, /) -> tuple[str | None, str]:
     match _STAMP.match(line):
         case re.Match() as stamp:
@@ -763,12 +769,6 @@ def _advanced(bounds: tuple[_Bound, ...], state: tuple[tuple[_Bound, ...], int],
             return (*opened, *nsmallest(1, following, key=lambda bound: (bound.name != name, bound.name == "Wait" or bound.name.startswith("Wait for all background ")))), nested
         case _:
             return opened, nested
-
-
-def _scanned(bounds: tuple[_Bound, ...], lines: Iterable[str], /) -> Iterator[tuple[int, str]]:
-    scanned, stamped = tee(map(_stamped, lines))
-    states = islice(accumulate(scanned, partial(_advanced, bounds), initial=(bounds[:1], 0)), 1, None)
-    return ((next((bound.number for bound in reversed(opened) if bound.holds(stamp)), opened[-1].number), content) for (opened, _), (stamp, content) in zip(states, stamped, strict=True))
 
 
 # --- [HISTORY]

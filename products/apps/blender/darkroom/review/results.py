@@ -136,6 +136,8 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
     switches: ClassVar[Attachment[Charted]] = Attachment(key="charts", form=Charted, owner=bpy.types.Screen)
     prerequisites: ClassVar[tuple[Declaration, ...]] = (switches, FRAMES, SIGNAL, CHROME_STATE, programs(loupe_program.cache_clear), PreviewQueue())
 
+    # --- [REGISTRATION]
+
     def acquisitions(self, identity: Identity) -> Outcome[Acquisitions]:
         """Returns render capture, scoped charts, clipping and contour masks, a cursor loupe, and Image keybindings."""
         refreshes = (SIGNAL[identity], *((self.switches, name) for name in annotated(Charted)))
@@ -301,11 +303,6 @@ def shown_slot(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor) -> Slo
     return displayed_slot(scene, space).map(lambda slot: (Handle.of(slot[0]), slot[2])).to_optional()
 
 
-def selected_slot(scene: bpy.types.Scene, space: bpy.types.Space | None, /) -> Option[tuple[bpy.types.Scene, int, str]]:
-    """Uses the requesting editor's exact slot or the scene's active slot outside an Image Editor."""
-    return displayed_slot(scene, space) if isinstance(space, bpy.types.SpaceImageEditor) else active_render_slot(scene).map(lambda slot: (scene, *slot))
-
-
 def stop_contour_mask(samples: Samples, covered: NDArray[numpy.bool], /) -> NDArray[numpy.float32]:
     """Marks edges where neighboring covered pixels cross a whole-stop threshold."""
     stops = numpy.floor(StopHistogram.stop_of(samples.luminance))
@@ -318,6 +315,11 @@ def captured_frame(identity: Identity, scene: bpy.types.Scene, space: bpy.types.
     """Looks up the analysis for the live render image and selected slot."""
     frame = next((FRAMES[identity].get((image.session_uid, name)) for owner, _, name in selected_slot(scene, space).to_list() if (image := owner.render_image) is not None), None)
     return option.of_optional(frame)
+
+
+def selected_slot(scene: bpy.types.Scene, space: bpy.types.Space | None, /) -> Option[tuple[bpy.types.Scene, int, str]]:
+    """Uses the requesting editor's exact slot or the scene's active slot outside an Image Editor."""
+    return displayed_slot(scene, space) if isinstance(space, bpy.types.SpaceImageEditor) else active_render_slot(scene).map(lambda slot: (scene, *slot))
 
 
 def clipping(identity: Identity, context: bpy.types.Context) -> Option[ClippedCounts]:

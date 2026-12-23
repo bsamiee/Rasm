@@ -143,36 +143,6 @@ class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             ),
         )
 
-    @property
-    def prerequisites(self) -> tuple[Declaration, ...]:
-        """Screen compare the handle, overlay, and header bind."""
-        return (self.state,)
-
-    def acquisitions(self, identity: Identity) -> Outcome[Acquisitions]:
-        """Returns the compare, its commands, the split handle, the before frame overlay, and its shader release."""
-
-        def rows(attached: Attached[Compare], refreshes: tuple[Refresh, ...]) -> Acquisitions:
-            def read(metrics: Metrics) -> Outcome[Option[tuple[Compare, Texture[tuple[str, str]]]]]:
-                match self.compared(attached, bpy.context):
-                    case Some(compare):
-                        return self.read(identity, metrics).map(lambda texture: texture.map(lambda image: (compare, image)))
-                    case _:
-                        return Ok(NOTHING)
-
-            bind = TargetHandler[_Wipe].vector(read=_Wipe.offset, write=_Wipe.moved)
-            handle = point_handle(bind, size=HANDLE, origin=_Wipe.origin)
-            return (
-                self.showing,
-                self.mirroring,
-                self.swapping,
-                GizmoGroup(key=self.key, space="IMAGE_EDITOR", gizmos=(handle,), read=lambda context: Ok(self.wiped(attached, context)), condition=Some(self.shown)),
-                overlaid(read, _draw_compare, self.shown, refreshes),
-                COMPARE_PROGRAMS,
-            )
-
-        refreshes = self.refreshes(identity)
-        return combined(rows, self.state.bound(identity), refreshes if isinstance(refreshes, Ok | Error) else Ok(refreshes))
-
     # --- [COMMANDS]
 
     def screened[T: bpy.types.PropertyGroup](self, call: Call[T], path: RnaPath, value: Callable[[Compare], Value]) -> Outcome[Answer]:
@@ -223,6 +193,38 @@ class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return Some(_Wipe(held, frame, visible, int(mode is Mode.HORIZONTAL_WIPE))).filter(lambda wipe: min(wipe.visible.width, wipe.visible.height) > 0.0)
             case _:
                 return NOTHING
+
+    # --- [REGISTRATION]
+
+    @property
+    def prerequisites(self) -> tuple[Declaration, ...]:
+        """Screen compare the handle, overlay, and header bind."""
+        return (self.state,)
+
+    def acquisitions(self, identity: Identity) -> Outcome[Acquisitions]:
+        """Returns the compare, its commands, the split handle, the before frame overlay, and its shader release."""
+
+        def rows(attached: Attached[Compare], refreshes: tuple[Refresh, ...]) -> Acquisitions:
+            def read(metrics: Metrics) -> Outcome[Option[tuple[Compare, Texture[tuple[str, str]]]]]:
+                match self.compared(attached, bpy.context):
+                    case Some(compare):
+                        return self.read(identity, metrics).map(lambda texture: texture.map(lambda image: (compare, image)))
+                    case _:
+                        return Ok(NOTHING)
+
+            bind = TargetHandler[_Wipe].vector(read=_Wipe.offset, write=_Wipe.moved)
+            handle = point_handle(bind, size=HANDLE, origin=_Wipe.origin)
+            return (
+                self.showing,
+                self.mirroring,
+                self.swapping,
+                GizmoGroup(key=self.key, space="IMAGE_EDITOR", gizmos=(handle,), read=lambda context: Ok(self.wiped(attached, context)), condition=Some(self.shown)),
+                overlaid(read, _draw_compare, self.shown, refreshes),
+                COMPARE_PROGRAMS,
+            )
+
+        refreshes = self.refreshes(identity)
+        return combined(rows, self.state.bound(identity), refreshes if isinstance(refreshes, Ok | Error) else Ok(refreshes))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -142,18 +142,6 @@ def _project_path_value(variable: bpy.types.ProjectVariable) -> Option[str]:
             return NOTHING
 
 
-def _template_variable_value(variable: bpy.types.ProjectVariable) -> Option[str | int | float]:
-    match _project_path_value(variable), variable:
-        case Some(value), _:
-            return Some(_path_bytes(value))
-        case _, bpy.types.ProjectVariableString(value=value):
-            return Some(_sanitize_filename(value))
-        case _, bpy.types.ProjectVariableInteger(value=value) | bpy.types.ProjectVariableFloat(value=value):
-            return Some(value)
-        case _:
-            return NOTHING
-
-
 def _template_value(held: str | float, specifier: str | None, /) -> str:
     match held, specifier:
         case _, None:
@@ -202,6 +190,18 @@ def _template_variables(scene: bpy.types.Scene, node: bpy.types.CompositorNodeOu
             else {}
         ),
     }
+
+
+def _template_variable_value(variable: bpy.types.ProjectVariable) -> Option[str | int | float]:
+    match _project_path_value(variable), variable:
+        case Some(value), _:
+            return Some(_path_bytes(value))
+        case _, bpy.types.ProjectVariableString(value=value):
+            return Some(_sanitize_filename(value))
+        case _, bpy.types.ProjectVariableInteger(value=value) | bpy.types.ProjectVariableFloat(value=value):
+            return Some(value)
+        case _:
+            return NOTHING
 
 
 # --- [SPELLING]

@@ -31,22 +31,6 @@ def _teamwork(name: str, /) -> bool:
     return name.casefold().partition("_")[0] == "teamwork"
 
 
-def _unpinned(fields: Iterable[tuple[object, object]], /) -> frozendict[str, str]:
-    read = dict(fields).get
-    model = _text(read, "Model", "model")
-    return frozendict({"Model" if read("Model") == model else "model": "inherit"}) if model.casefold() == "pro" and not _teamwork(_text(read, "TypeName", "typeName")) else frozendict()
-
-
-def _state(root: str, name: str, /) -> Path:
-    return Path(root, "scratch", ".orchestrate_guard", f"{_UNSAFE.sub('_', name)}.json")
-
-
-def _recorded(path: Path, record: Mapping[str, object], /) -> None:
-    with suppress(OSError):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(_COMPACT.encode(record), encoding="utf-8")
-
-
 def _reply(hook: str, event: object, /) -> Mapping[str, object]:
     match hook, event:
         case "pre-orchestrate", {"toolCall": {"name": "invoke_subagent", "args": {"Subagents": tuple(entries)}}}:
@@ -88,6 +72,22 @@ def _reply(hook: str, event: object, /) -> Mapping[str, object]:
             return _ALLOW
         case _:
             return frozendict()
+
+
+def _unpinned(fields: Iterable[tuple[object, object]], /) -> frozendict[str, str]:
+    read = dict(fields).get
+    model = _text(read, "Model", "model")
+    return frozendict({"Model" if read("Model") == model else "model": "inherit"}) if model.casefold() == "pro" and not _teamwork(_text(read, "TypeName", "typeName")) else frozendict()
+
+
+def _state(root: str, name: str, /) -> Path:
+    return Path(root, "scratch", ".orchestrate_guard", f"{_UNSAFE.sub('_', name)}.json")
+
+
+def _recorded(path: Path, record: Mapping[str, object], /) -> None:
+    with suppress(OSError):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(_COMPACT.encode(record), encoding="utf-8")
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------

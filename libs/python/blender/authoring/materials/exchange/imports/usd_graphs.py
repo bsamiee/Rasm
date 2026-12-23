@@ -34,47 +34,21 @@ class PlacedShader(Struct, frozen=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def mesh_charts(stage: object, /) -> frozenset[str]:
-    """Names every UV primvar a mesh of the stage can interpolate."""
-    return frozenset(
-        uv.GetPrimvarName()
-        for prim in usd.Stage.Traverse(stage)
-        if geom.Mesh(prim)
-        for uv in geom.PrimvarsAPI(prim).FindPrimvarsWithInheritance()
-        if uv.GetTypeName() in {TYPES.TexCoord2fArray, TYPES.Float2Array} and uv.GetInterpolation() in {geom.Tokens.vertex, geom.Tokens.faceVarying, geom.Tokens.varying}
-    )
+def material_plans(definitions: Definitions, /) -> Callable[[object], Outcome[MaterialPlan]]:
+    """Returns a planner of composed USD materials that shares translated shaders and plans each material once."""
+    resolve = network_values(definitions)
 
+    @cache
+    def planned(material: object, /) -> Outcome[MaterialPlan]:
+        prim = shade.Material.GetPrim(material)
 
-def authored_literal(definitions: Definitions, attr: object, kind: str, opinion: Opinion, /) -> PortValue:
-    """Reads a static USD value, resolving an asset path against the layer authoring it."""
-    match usd.Attribute.Get(attr):
-        case sdf.AssetPath(path=path, resolvedPath=resolved):
-            found = resolved or (shade.UdimUtils.ResolveUdimPath(path, authored_layer(attr)) if shade.UdimUtils.IsUdimIdentifier(path) else "")
-            if path and not found:
-                raise MaterialXError("unresolved MaterialX image asset", path)
-            return PortValue(found, opinion=opinion)
-        case gf.Vec2f() | gf.Vec3f() | gf.Vec4f() as components:
-            return definitions.literal(tuple(components), kind, opinion=opinion)
-        case value:
-            return definitions.literal(value, kind, opinion=opinion)
+        def read(name: str, /) -> PortValue | None:
+            root = value_producer(MATERIAL_TERMINALS[name](material, CONTEXT), terminal=True)
+            return resolve(root) if root is not None else None
 
+        return material_plan(str(prim.GetPath()), read, method=prim.GetCustomDataByKey("blender:displacementMethod"))
 
-def placed_instance(shader: object, attr: object, charts: Callable[[object], frozenset[str]], /) -> Instance:
-    """Reads the scale, units and recorded settings around a placed shader."""
-    prim = shade.Shader.GetPrim(shader)
-    stage = prim.GetStage()
-    authored = value_producer(shade.Shader.GetInput(shader, "sourceColorSpace"))
-    token = usd.Attribute.Get(authored) if authored is not None else ""
-    if not isinstance(token, str):
-        raise MaterialXError("invalid MaterialX image color space", token)
-    return Instance(
-        meters_per_unit=geom.GetStageMetersPerUnit(stage),
-        blender_authored=written_by_blender(authored_layer(attr)),
-        source_space=color_space_name(token),
-        metadata=prim.GetCustomDataByKey("blender") or {},
-        units={port.GetBaseName(): unit for port in shade.Shader.GetInputs(shader) if (unit := port.GetAttr().GetCustomDataByKey("unit"))},
-        charts=lambda: charts(stage),
-    )
+    return planned
 
 
 def network_values(definitions: Definitions, /) -> Callable[[object], PortValue]:
@@ -131,21 +105,47 @@ def network_values(definitions: Definitions, /) -> Callable[[object], PortValue]
     return resolve
 
 
-def material_plans(definitions: Definitions, /) -> Callable[[object], Outcome[MaterialPlan]]:
-    """Returns a planner of composed USD materials that shares translated shaders and plans each material once."""
-    resolve = network_values(definitions)
+def mesh_charts(stage: object, /) -> frozenset[str]:
+    """Names every UV primvar a mesh of the stage can interpolate."""
+    return frozenset(
+        uv.GetPrimvarName()
+        for prim in usd.Stage.Traverse(stage)
+        if geom.Mesh(prim)
+        for uv in geom.PrimvarsAPI(prim).FindPrimvarsWithInheritance()
+        if uv.GetTypeName() in {TYPES.TexCoord2fArray, TYPES.Float2Array} and uv.GetInterpolation() in {geom.Tokens.vertex, geom.Tokens.faceVarying, geom.Tokens.varying}
+    )
 
-    @cache
-    def planned(material: object, /) -> Outcome[MaterialPlan]:
-        prim = shade.Material.GetPrim(material)
 
-        def read(name: str, /) -> PortValue | None:
-            root = value_producer(MATERIAL_TERMINALS[name](material, CONTEXT), terminal=True)
-            return resolve(root) if root is not None else None
+def authored_literal(definitions: Definitions, attr: object, kind: str, opinion: Opinion, /) -> PortValue:
+    """Reads a static USD value, resolving an asset path against the layer authoring it."""
+    match usd.Attribute.Get(attr):
+        case sdf.AssetPath(path=path, resolvedPath=resolved):
+            found = resolved or (shade.UdimUtils.ResolveUdimPath(path, authored_layer(attr)) if shade.UdimUtils.IsUdimIdentifier(path) else "")
+            if path and not found:
+                raise MaterialXError("unresolved MaterialX image asset", path)
+            return PortValue(found, opinion=opinion)
+        case gf.Vec2f() | gf.Vec3f() | gf.Vec4f() as components:
+            return definitions.literal(tuple(components), kind, opinion=opinion)
+        case value:
+            return definitions.literal(value, kind, opinion=opinion)
 
-        return material_plan(str(prim.GetPath()), read, method=prim.GetCustomDataByKey("blender:displacementMethod"))
 
-    return planned
+def placed_instance(shader: object, attr: object, charts: Callable[[object], frozenset[str]], /) -> Instance:
+    """Reads the scale, units and recorded settings around a placed shader."""
+    prim = shade.Shader.GetPrim(shader)
+    stage = prim.GetStage()
+    authored = value_producer(shade.Shader.GetInput(shader, "sourceColorSpace"))
+    token = usd.Attribute.Get(authored) if authored is not None else ""
+    if not isinstance(token, str):
+        raise MaterialXError("invalid MaterialX image color space", token)
+    return Instance(
+        meters_per_unit=geom.GetStageMetersPerUnit(stage),
+        blender_authored=written_by_blender(authored_layer(attr)),
+        source_space=color_space_name(token),
+        metadata=prim.GetCustomDataByKey("blender") or {},
+        units={port.GetBaseName(): unit for port in shade.Shader.GetInputs(shader) if (unit := port.GetAttr().GetCustomDataByKey("unit"))},
+        charts=lambda: charts(stage),
+    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

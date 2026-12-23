@@ -484,38 +484,6 @@ def _path(raw: object, /, *, directory: bool = False) -> Path:
             raise ValueError(f"Expected `str`, got `{type(raw).__name__}`")
 
 
-def _norm_show(raw: object, /) -> object:
-    match raw:
-        case None | "null":
-            return None
-        case dict() if len(raw) == 1 and None not in raw.values():
-            match next(iter(raw.items())):
-                case "diff", dict(diff) if diff.keys() != {"path", "before", "after"}:
-                    raise ValueError("diff_form")
-                case "diff", {"path": str(path), "before": before, "after": after} if name := path.strip():
-                    return {"diff": (name, before, after)}
-                case "diff", dict():
-                    raise ValueError("string_too_short, min_length 1")
-                case "git", {"range": revision} as git if git.keys() <= {"range", "repo", "paths"}:
-                    return {"git": (_path(git.get("repo"), directory=True) if "repo" in git else Path(), revision, git.get("paths", ()))}
-                case "git", dict():
-                    raise ValueError("git_form")
-                case "fields", fields:
-                    return {"fields": _clean_map(partial(_line, fact=True), _line, fields)}
-                case "records", list(records):
-                    return {"records": [_clean_map(partial(_line, fact=True), _line, record) for record in records]}
-                case "steps", list(steps):
-                    return {"steps": list(map(_line, steps))}
-                case "file", file:
-                    return {"file": _path(file)}
-                case _:
-                    return raw
-        case dict() if raw.keys() <= set(_Show.__struct_fields__):
-            raise ValueError(f"show_form, expected {_quoted(' '.join(_Show.__struct_fields__))}")
-        case _:
-            return raw
-
-
 def _accepted[T](results: Iterable[Result[T, tuple[tuple[tuple[str | int, ...], str], ...]]], /) -> tuple[T, ...]:
     held = tuple(results)
     match tuple(((index, *location), detail) for index, result in enumerate(held) for location, detail in result.swap().default_value(())):
@@ -557,6 +525,38 @@ def _ask(item: object, /) -> _Ask:
             raise ValueError(f"ask_form, expected {_quoted(' '.join(_FORMS))}")
 
 
+def _norm_show(raw: object, /) -> object:
+    match raw:
+        case None | "null":
+            return None
+        case dict() if len(raw) == 1 and None not in raw.values():
+            match next(iter(raw.items())):
+                case "diff", dict(diff) if diff.keys() != {"path", "before", "after"}:
+                    raise ValueError("diff_form")
+                case "diff", {"path": str(path), "before": before, "after": after} if name := path.strip():
+                    return {"diff": (name, before, after)}
+                case "diff", dict():
+                    raise ValueError("string_too_short, min_length 1")
+                case "git", {"range": revision} as git if git.keys() <= {"range", "repo", "paths"}:
+                    return {"git": (_path(git.get("repo"), directory=True) if "repo" in git else Path(), revision, git.get("paths", ()))}
+                case "git", dict():
+                    raise ValueError("git_form")
+                case "fields", fields:
+                    return {"fields": _clean_map(partial(_line, fact=True), _line, fields)}
+                case "records", list(records):
+                    return {"records": [_clean_map(partial(_line, fact=True), _line, record) for record in records]}
+                case "steps", list(steps):
+                    return {"steps": list(map(_line, steps))}
+                case "file", file:
+                    return {"file": _path(file)}
+                case _:
+                    return raw
+        case dict() if raw.keys() <= set(_Show.__struct_fields__):
+            raise ValueError(f"show_form, expected {_quoted(' '.join(_Show.__struct_fields__))}")
+        case _:
+            return raw
+
+
 # --- [CONTENT]
 
 
@@ -585,39 +585,6 @@ def _ends(repo: Path, revision: str | None, /) -> tuple[str] | tuple[str, str]:
 
 def _lexer(path: str, /) -> str | None:
     return "text" if (x := find_lexer_class_for_filename(Path(path).name)) is None else None if issubclass(x, MarkdownLexer) else next(iter(x.aliases), "text")
-
-
-def _edited(box: _Box, old: str, new: str, /, *, markdown: bool) -> tuple[tuple[bool, str], ...]:
-    separate = ((True, f"-{old}"), (True, f"+{new}"))
-    if box.fits(*(line for _, line in separate)):
-        return separate
-    before, after = re.findall(r"\s+|\S+", old), re.findall(r"\s+|\S+", new)
-    spans = tuple(
-        (tag == "equal", "".join(before[start:stop]), "".join(after[first:last])) for tag, start, stop, first, last in difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes()
-    )
-    if sum(max(len(gone), len(added)) for equal, gone, added in spans if not equal) > 0.4 * max(len(old), len(new)):
-        return separate
-    if markdown:
-        body = "".join(
-            _escaped(gone)
-            if equal
-            else f"{' ' * (edge := added or gone)[:1].isspace()}{' '.join(f'{mark}{_escaped(text.strip())}{mark}' for mark, text in (('~~', gone), ('**', added)) if text.strip())}{' ' * edge[-1:].isspace()}"
-            for equal, gone, added in spans
-        )
-        return ((False, f"◆ {body}"),)
-
-    def condensed(width: int, /) -> str:
-        return "~" + "".join(
-            "".join(f"{opener}{text}{closer}" for opener, text, closer in (("[-", gone, "-]"), ("{+", added, "+}")) if text)
-            if not equal
-            else gone
-            if len(kept) <= lead + trail + 2
-            else f"{' ' * gone[:1].isspace()}{' '.join((*kept[:lead], '…', *kept[len(kept) - trail :]))}{' ' * gone[-1:].isspace()}"
-            for index, (equal, gone, added) in enumerate(spans)
-            for kept, lead, trail in ((gone.split(), width * (index > 0), width * (index < len(spans) - 1)),)
-        )
-
-    return ((True, next(view for width in range(4, -1, -1) for view in (condensed(width),) if not width or box.fits(view))),)
 
 
 def _patched(diff: str | Sequence[unidiff.PatchedFile], source: tuple[str, str] | None, box: _Box, /) -> tuple[_Block, ...]:
@@ -651,15 +618,37 @@ def _patched(diff: str | Sequence[unidiff.PatchedFile], source: tuple[str, str] 
             raise _RefusedError("diff_empty")
 
 
-def _leaves(tree: object, prefix: str = "", /) -> Iterator[tuple[str, str]]:
-    match tree, prefix:
-        case dict(), _:
-            return (leaf for k, v in tree.items() for leaf in _leaves(v, f"{prefix}{k}."))
-        case _, "":
-            return iter(())
-        case _:
-            value = f"[{', '.join(map(str, tree))}]" if isinstance(tree, list) else str(tree)
-            return iter(((prefix.removesuffix("."), _flat(value, squash=True)),))
+def _edited(box: _Box, old: str, new: str, /, *, markdown: bool) -> tuple[tuple[bool, str], ...]:
+    separate = ((True, f"-{old}"), (True, f"+{new}"))
+    if box.fits(*(line for _, line in separate)):
+        return separate
+    before, after = re.findall(r"\s+|\S+", old), re.findall(r"\s+|\S+", new)
+    spans = tuple(
+        (tag == "equal", "".join(before[start:stop]), "".join(after[first:last])) for tag, start, stop, first, last in difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes()
+    )
+    if sum(max(len(gone), len(added)) for equal, gone, added in spans if not equal) > 0.4 * max(len(old), len(new)):
+        return separate
+    if markdown:
+        body = "".join(
+            _escaped(gone)
+            if equal
+            else f"{' ' * (edge := added or gone)[:1].isspace()}{' '.join(f'{mark}{_escaped(text.strip())}{mark}' for mark, text in (('~~', gone), ('**', added)) if text.strip())}{' ' * edge[-1:].isspace()}"
+            for equal, gone, added in spans
+        )
+        return ((False, f"◆ {body}"),)
+
+    def condensed(width: int, /) -> str:
+        return "~" + "".join(
+            "".join(f"{opener}{text}{closer}" for opener, text, closer in (("[-", gone, "-]"), ("{+", added, "+}")) if text)
+            if not equal
+            else gone
+            if len(kept) <= lead + trail + 2
+            else f"{' ' * gone[:1].isspace()}{' '.join((*kept[:lead], '…', *kept[len(kept) - trail :]))}{' ' * gone[-1:].isspace()}"
+            for index, (equal, gone, added) in enumerate(spans)
+            for kept, lead, trail in ((gone.split(), width * (index > 0), width * (index < len(spans) - 1)),)
+        )
+
+    return ((True, next(view for width in range(4, -1, -1) for view in (condensed(width),) if not width or box.fits(view))),)
 
 
 def _decoded(path: Path, source: tuple[str, str], raw: bytes, /) -> _Document | None:
@@ -709,6 +698,17 @@ def _decoded(path: Path, source: tuple[str, str], raw: bytes, /) -> _Document | 
                 paths=frozenset(target for target, _, _ in addressed if target),
                 names=frozenset(name for _, name, _ in addressed if name),
             )
+
+
+def _leaves(tree: object, prefix: str = "", /) -> Iterator[tuple[str, str]]:
+    match tree, prefix:
+        case dict(), _:
+            return (leaf for k, v in tree.items() for leaf in _leaves(v, f"{prefix}{k}."))
+        case _, "":
+            return iter(())
+        case _:
+            value = f"[{', '.join(map(str, tree))}]" if isinstance(tree, list) else str(tree)
+            return iter(((prefix.removesuffix("."), _flat(value, squash=True)),))
 
 
 def _shown(show: _Show | None, box: _Box, /) -> tuple[_Block, ...]:
@@ -857,11 +857,6 @@ def _drawn(blocks: tuple[_Block, ...], code: frozenset[str] | None, kept: int, /
     return "\n\n".join(part for text, annotation, _ in displays for part in (text, annotation) if part), tuple(cut for _, _, cut in displays if cut)
 
 
-def _fit(blocks: tuple[_Block, ...], code: frozenset[str] | None, room: int, /) -> tuple[str, tuple[str, ...]]:
-    total = sum(0 if isinstance(b, str) else b.size for b in blocks)
-    return full if _units(fst(full := _drawn(blocks, code, total))) <= room else _drawn(blocks, code, bisect_left(range(1, total), x=True, key=lambda k: _units(fst(_drawn(blocks, code, k))) > room))
-
-
 def _cards(asked: _Asked, code: frozenset[str], box: _Box, /) -> tuple[str, tuple[str, ...], tuple[str, ...], tuple[tuple[str, ...], ...]]:
     match box:
         case _Box(previews=False):
@@ -881,6 +876,11 @@ def _cards(asked: _Asked, code: frozenset[str], box: _Box, /) -> tuple[str, tupl
             return asked.question, cards, cuts, tuple(map(snd, fitted))
 
 
+def _fit(blocks: tuple[_Block, ...], code: frozenset[str] | None, room: int, /) -> tuple[str, tuple[str, ...]]:
+    total = sum(0 if isinstance(b, str) else b.size for b in blocks)
+    return full if _units(fst(full := _drawn(blocks, code, total))) <= room else _drawn(blocks, code, bisect_left(range(1, total), x=True, key=lambda k: _units(fst(_drawn(blocks, code, k))) > room))
+
+
 # --- [ASKS]
 
 
@@ -893,22 +893,45 @@ def _selected(question: str, header: str, offers: tuple[_Offer, ...], /, *, afte
     )
 
 
-def _paged(question: str, header: str, recommended: str | None, offers: Iterable[_Offer], shared: tuple[_Block, ...] = (), /) -> tuple[_Asked, ...]:
-    ordered = tuple(sorted((msgspec.structs.replace(o, recommended=o.name == recommended) for o in offers), key=lambda o: not o.recommended))
-    bounds = tuple(pairwise((0, *range(_OPTIONS - 1, len(ordered) - 1, _OPTIONS - 1), len(ordered))))
-    spans = tuple(f"options {s + 1} to {e} of {len(ordered)}" for s, e in bounds)
-    titles = (question, *(f"{question} ({span})" for span in spans[1:]))
-    match recommended, ordered:
-        case str(), (_Offer(recommended=False), *_):
-            raise _RefusedError("recommended_unknown", label=recommended)
-        case _, (first, *_) if (cells := wcwidth.width(first.label)) > _LABEL_CELLS:
-            raise _RefusedError("label_cells", label=first.label, cells=cells, limit=_LABEL_CELLS)
+def _repeated(items: Iterable[str], /) -> str | None:
+    return next((item for item, count in Counter(items).items() if count > 1), None)
+
+
+def _requests(box: _Box, source: str, /) -> tuple[tuple[dict[str, object], ...], tuple[str, ...]]:
+    items = msgspec.convert(_yaml(source), Annotated[tuple[object, ...], msgspec.Meta(min_length=1)])
+    made = _accepted(
+        catch(_asked, exception=_RefusedError)(box, ask).map_error(lambda error: error.faults)
+        for ask in _accepted(catch(_ask, exception=ValueError)(item).map_error(lambda error: (((), str(error)),)) for item in items)
+    )
+    drafts = tuple((after, why, tuple((step, _cards(step, code, box)) for step in batch)) for after, batch in _batches(made) for code, why in (_forms(batch),))
+    shown = tuple((step.header, cards) for *_, carded in drafts for step, (_, cards, _, _) in carded)
+    calls = tuple((after, why, tuple(_wire(box, step, cards, multi=len(steps) > 1) for step, cards in steps)) for after, why, steps in drafts)
+    titles = {question: str(wire["question"]).partition("\n")[0] for _, _, batch in calls for question, wire, _ in batch}
+    match (
+        _repeated(step.question for *_, carded in drafts for step, _ in carded),
+        next((header for *_, carded in drafts if (header := _repeated(step.header for step, _ in carded)) is not None), None),
+        next((header for header, cards in shown if any(regex.search(r"… \[\+\d+ graphemes\]|\p{M}{9,}", card) is not None for card in cards)), None),
+        next(((header, most) for header, cards in shown if (most := max(map(_units, cards), default=0)) > _PREVIEW_UNITS), None),
+    ):
+        case str(question), _, _, _:
+            raise _RefusedError("question_repeated", question=question)
+        case None, str(header), _, _:
+            raise _RefusedError("header_repeated", header=header)
+        case None, None, str(header), _:
+            raise _RefusedError("preview_withheld", header=header)
+        case None, None, None, (header, most):
+            raise _RefusedError("preview_units", header=header, units=most, limit=_PREVIEW_UNITS, route="artifact page the question links")
         case _:
-            return tuple(
-                _Asked(
-                    question=title, header=header, offers=(*ordered[s:e], *(_Offer(_NEXT, f"Shows {sp}") for sp in spans[n + 1 : n + 2])), shared=shared, after=(titles[n - 1], _NEXT) if n else None
-                )
-                for n, (title, (s, e)) in enumerate(zip(titles, bounds, strict=True))
+            return tuple({"questions": [wire for _, wire, _ in batch]} for _, _, batch in calls), (
+                *(
+                    *(
+                        *(f"call {index}: after {_quoted(titles[question])} answers {_quoted(label)}" for question, label in ((after,) if after is not None else ())),
+                        *why,
+                        *(line for _, _, held in batch for line in held),
+                    )
+                    for index, (after, why, batch) in enumerate(calls, 1)
+                ),
+                *(line for built in made for line in built.notes),
             )
 
 
@@ -1010,6 +1033,25 @@ def _asked(box: _Box, ask: _Ask, /) -> _Built:
     return _Built(_paged(question, ask.header, recommended, offers, shared), ask.header, ask.when)
 
 
+def _paged(question: str, header: str, recommended: str | None, offers: Iterable[_Offer], shared: tuple[_Block, ...] = (), /) -> tuple[_Asked, ...]:
+    ordered = tuple(sorted((msgspec.structs.replace(o, recommended=o.name == recommended) for o in offers), key=lambda o: not o.recommended))
+    bounds = tuple(pairwise((0, *range(_OPTIONS - 1, len(ordered) - 1, _OPTIONS - 1), len(ordered))))
+    spans = tuple(f"options {s + 1} to {e} of {len(ordered)}" for s, e in bounds)
+    titles = (question, *(f"{question} ({span})" for span in spans[1:]))
+    match recommended, ordered:
+        case str(), (_Offer(recommended=False), *_):
+            raise _RefusedError("recommended_unknown", label=recommended)
+        case _, (first, *_) if (cells := wcwidth.width(first.label)) > _LABEL_CELLS:
+            raise _RefusedError("label_cells", label=first.label, cells=cells, limit=_LABEL_CELLS)
+        case _:
+            return tuple(
+                _Asked(
+                    question=title, header=header, offers=(*ordered[s:e], *(_Offer(_NEXT, f"Shows {sp}") for sp in spans[n + 1 : n + 2])), shared=shared, after=(titles[n - 1], _NEXT) if n else None
+                )
+                for n, (title, (s, e)) in enumerate(zip(titles, bounds, strict=True))
+            )
+
+
 def _batches(built: tuple[_Built, ...], /) -> Iterator[tuple[tuple[str, str] | None, tuple[_Asked, ...]]]:
     indexed = tuple(enumerate(built))
     headers = {form.header: index for index, form in reversed(indexed) if form.header}
@@ -1034,10 +1076,6 @@ def _batches(built: tuple[_Built, ...], /) -> Iterator[tuple[tuple[str, str] | N
     steps = tuple(*routed(index, form) for index, form in indexed)
     order = {gate: rank for rank, gate in enumerate(dict.fromkeys((None, *map(fst, steps))))}
     return ((gate, batch) for gate, group in groupby(sorted(steps, key=lambda step: order[step[0]]), key=fst) for batch in batched(map(snd, group), _OPTIONS))
-
-
-def _repeated(items: Iterable[str], /) -> str | None:
-    return next((item for item, count in Counter(items).items() if count > 1), None)
 
 
 def _wire(box: _Box, step: _Asked, carded: tuple[str, tuple[str, ...], tuple[str, ...], tuple[tuple[str, ...], ...]], /, *, multi: bool) -> tuple[str, dict[str, object], tuple[str, ...]]:
@@ -1065,44 +1103,6 @@ def _wire(box: _Box, step: _Asked, carded: tuple[str, tuple[str, ...], tuple[str
             *(f"{step.header} {_quoted(offer.label)}: runs {offer.runs}" for offer in step.offers if offer.runs),
         ),
     )
-
-
-def _requests(box: _Box, source: str, /) -> tuple[tuple[dict[str, object], ...], tuple[str, ...]]:
-    items = msgspec.convert(_yaml(source), Annotated[tuple[object, ...], msgspec.Meta(min_length=1)])
-    made = _accepted(
-        catch(_asked, exception=_RefusedError)(box, ask).map_error(lambda error: error.faults)
-        for ask in _accepted(catch(_ask, exception=ValueError)(item).map_error(lambda error: (((), str(error)),)) for item in items)
-    )
-    drafts = tuple((after, why, tuple((step, _cards(step, code, box)) for step in batch)) for after, batch in _batches(made) for code, why in (_forms(batch),))
-    shown = tuple((step.header, cards) for *_, carded in drafts for step, (_, cards, _, _) in carded)
-    calls = tuple((after, why, tuple(_wire(box, step, cards, multi=len(steps) > 1) for step, cards in steps)) for after, why, steps in drafts)
-    titles = {question: str(wire["question"]).partition("\n")[0] for _, _, batch in calls for question, wire, _ in batch}
-    match (
-        _repeated(step.question for *_, carded in drafts for step, _ in carded),
-        next((header for *_, carded in drafts if (header := _repeated(step.header for step, _ in carded)) is not None), None),
-        next((header for header, cards in shown if any(regex.search(r"… \[\+\d+ graphemes\]|\p{M}{9,}", card) is not None for card in cards)), None),
-        next(((header, most) for header, cards in shown if (most := max(map(_units, cards), default=0)) > _PREVIEW_UNITS), None),
-    ):
-        case str(question), _, _, _:
-            raise _RefusedError("question_repeated", question=question)
-        case None, str(header), _, _:
-            raise _RefusedError("header_repeated", header=header)
-        case None, None, str(header), _:
-            raise _RefusedError("preview_withheld", header=header)
-        case None, None, None, (header, most):
-            raise _RefusedError("preview_units", header=header, units=most, limit=_PREVIEW_UNITS, route="artifact page the question links")
-        case _:
-            return tuple({"questions": [wire for _, wire, _ in batch]} for _, _, batch in calls), (
-                *(
-                    *(
-                        *(f"call {index}: after {_quoted(titles[question])} answers {_quoted(label)}" for question, label in ((after,) if after is not None else ())),
-                        *why,
-                        *(line for _, _, held in batch for line in held),
-                    )
-                    for index, (after, why, batch) in enumerate(calls, 1)
-                ),
-                *(line for built in made for line in built.notes),
-            )
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

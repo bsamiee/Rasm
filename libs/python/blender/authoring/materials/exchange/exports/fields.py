@@ -170,6 +170,17 @@ def selected_channels(field: Field, channels: tuple[int, ...], /) -> Field:
 # --- [ARITHMETIC]
 
 
+def componentwise(calculate: numpy.ufunc, /, *operands: Field) -> Field:
+    """Applies a sum, difference, product or quotient, keeping a sample or coordinates affine against a constant."""
+    match operands:
+        case (Sample() | Coordinates()) as varying, fixed if not isinstance(fixed, Sample | Coordinates | Expression):
+            return varying.affine(*affine_terms(calculate, fixed, reverse=False))
+        case fixed, (Sample() | Coordinates()) as varying if not isinstance(fixed, Sample | Coordinates | Expression) and calculate in {numpy.add, numpy.subtract, numpy.multiply}:
+            return varying.affine(*affine_terms(calculate, fixed, reverse=True))
+        case _:
+            return expression(calculate, *operands)
+
+
 def affine_terms(calculate: numpy.ufunc, fixed: float | tuple[float, ...], /, *, reverse: bool) -> tuple[float | tuple[float, ...], float | tuple[float, ...]]:
     """Recovers the scale and shift of a calculation with one fixed operand from its value at the imaginary unit."""
     value = numpy.asarray(fixed, dtype=numpy.float64)
@@ -181,17 +192,6 @@ def affine_terms(calculate: numpy.ufunc, fixed: float | tuple[float, ...], /, *,
         return float_values(values) if values.ndim else float(values)
 
     return part(image.imag), part(image.real)
-
-
-def componentwise(calculate: numpy.ufunc, /, *operands: Field) -> Field:
-    """Applies a sum, difference, product or quotient, keeping a sample or coordinates affine against a constant."""
-    match operands:
-        case (Sample() | Coordinates()) as varying, fixed if not isinstance(fixed, Sample | Coordinates | Expression):
-            return varying.affine(*affine_terms(calculate, fixed, reverse=False))
-        case fixed, (Sample() | Coordinates()) as varying if not isinstance(fixed, Sample | Coordinates | Expression) and calculate in {numpy.add, numpy.subtract, numpy.multiply}:
-            return varying.affine(*affine_terms(calculate, fixed, reverse=True))
-        case _:
-            return expression(calculate, *operands)
 
 
 def dot(left: NDArray[numpy.float32], right: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:

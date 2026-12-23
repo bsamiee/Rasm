@@ -206,50 +206,6 @@ def active_render_slot(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor
             )
 
 
-def _metadata(scene: bpy.types.Scene, layer: Option[str], config: PyOpenColorIO.Config, consumers: tuple[Outcome[Consume], ...]) -> FrameCapture:
-    linear = config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName()
-    view = viewed(scene)
-    enabled = (entry for entry in scene.compositor_effects if entry.enable_for_render) if scene.render.use_compositing else ()
-
-    def resolved(origin: str | DisplayView) -> Option[tuple[str, Option[DisplayView]]]:
-        match origin:
-            case DisplayView():
-                return origin.colorspace(config).map(lambda color: (color.getName(), NOTHING))
-            case space:
-                return (
-                    color_space(config, space)
-                    .to_option()
-                    .map(
-                        lambda color: (
-                            space,
-                            Some(color).filter(lambda held: not held.isData()).filter(lambda held: held.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_SCENE).map(lambda _: view),
-                        )
-                    )
-                )
-
-    with bpy.context.temp_override(scene=scene):
-        camera = scene.evaluated_get(bpy.context.evaluated_depsgraph_get()).camera
-    match camera:
-        case bpy.types.Object(data=bpy.types.Camera(type="PERSP", lens=lens, dof=bpy.types.CameraDOFSettings(aperture_fstop=fstop))):
-            optics: tuple[float, float] | None = lens, fstop
-        case _:
-            optics = None
-    output = flow(config, enabled, Some(linear)).default_value(Some(linear)).bind(resolved)
-    return FrameCapture(
-        scene=Handle.of(scene),
-        config=config,
-        output=output,
-        source_space=linear,
-        encodings=MappingProxyType({name: captured_scene_source(config, name) for name in dict.fromkeys((linear, *(held[0] for held in output.to_list())))}),
-        compositor_layer=scene.view_layers[0].name,
-        requested_layer=layer,
-        view=view,
-        camera=optics,
-        sample=SceneSample.of(scene),
-        consumers=consumers,
-    )
-
-
 @contextmanager
 def _origins(identity: Identity) -> Generator[_Origins]:
     service, intermediates = _Origins(), INTERMEDIATES[identity]
@@ -325,6 +281,50 @@ def _origins(identity: Identity) -> Generator[_Origins]:
         hooks = ((bpy.app.handlers.render_post, posted), (bpy.app.handlers.render_write, partial(ended, written=True)), (bpy.app.handlers.render_complete, ended))
         seq.iter(lambda hook: identity.telemetry.faulted(lifetime.enter_context(hook)))(SceneHandler(handlers=handlers, body=body).held(identity) for handlers, body in hooks)
         yield service
+
+
+def _metadata(scene: bpy.types.Scene, layer: Option[str], config: PyOpenColorIO.Config, consumers: tuple[Outcome[Consume], ...]) -> FrameCapture:
+    linear = config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName()
+    view = viewed(scene)
+    enabled = (entry for entry in scene.compositor_effects if entry.enable_for_render) if scene.render.use_compositing else ()
+
+    def resolved(origin: str | DisplayView) -> Option[tuple[str, Option[DisplayView]]]:
+        match origin:
+            case DisplayView():
+                return origin.colorspace(config).map(lambda color: (color.getName(), NOTHING))
+            case space:
+                return (
+                    color_space(config, space)
+                    .to_option()
+                    .map(
+                        lambda color: (
+                            space,
+                            Some(color).filter(lambda held: not held.isData()).filter(lambda held: held.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_SCENE).map(lambda _: view),
+                        )
+                    )
+                )
+
+    with bpy.context.temp_override(scene=scene):
+        camera = scene.evaluated_get(bpy.context.evaluated_depsgraph_get()).camera
+    match camera:
+        case bpy.types.Object(data=bpy.types.Camera(type="PERSP", lens=lens, dof=bpy.types.CameraDOFSettings(aperture_fstop=fstop))):
+            optics: tuple[float, float] | None = lens, fstop
+        case _:
+            optics = None
+    output = flow(config, enabled, Some(linear)).default_value(Some(linear)).bind(resolved)
+    return FrameCapture(
+        scene=Handle.of(scene),
+        config=config,
+        output=output,
+        source_space=linear,
+        encodings=MappingProxyType({name: captured_scene_source(config, name) for name in dict.fromkeys((linear, *(held[0] for held in output.to_list())))}),
+        compositor_layer=scene.view_layers[0].name,
+        requested_layer=layer,
+        view=view,
+        camera=optics,
+        sample=SceneSample.of(scene),
+        consumers=consumers,
+    )
 
 
 @contextmanager

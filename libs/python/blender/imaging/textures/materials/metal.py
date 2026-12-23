@@ -248,22 +248,6 @@ def _met(pattern: str, requirements: Iterable[tuple[str, bool, object]]) -> Outc
     return accumulated(Ok(None) if held else Error(Fault.of(Reason.OUTSIDE, pattern, value, member=member)) for member, held, value in requirements).map(lambda _: None)
 
 
-def _weave(layout: numpy.dtype[numpy.void], weave: object) -> dict[str, object]:
-    yarns = numpy.asarray(weave, numpy.bool)
-    rows, columns = yarns.shape
-    words = layout["warp_on_top"]
-    if not 0 < yarns.size <= words.itemsize * 8:
-        raise ValueError("weave", yarns.shape)
-    bits = numpy.packbits(yarns, bitorder="little").tobytes().ljust(words.itemsize, b"\0")
-    return {"rows": rows, "columns": columns, "warp_share": yarns.mean(), "warp_on_top": numpy.frombuffer(bits, words.base)}
-
-
-def _record(layout: numpy.dtype[numpy.void], values: Mapping[str, object]) -> NDArray[numpy.void]:
-    record = numpy.zeros((), dtype=layout)
-    record[list(values)] = tuple(_record(layout[key], dict(value))[()] if isinstance(value, Mapping) else value for key, value in values.items())
-    return record
-
-
 def _payload(pattern: str, layout: numpy.dtype[numpy.void], finish: Mapping[str, object], parameters: Mapping[str, object], *, sourced: bool) -> Outcome[tuple[NDArray[numpy.void], bytes]]:
     names = frozenset(layout.names or ())
     film = finish.get("film", {})
@@ -313,6 +297,22 @@ def _payload(pattern: str, layout: numpy.dtype[numpy.void], finish: Mapping[str,
             ("positive course widths", courses is None or not len(courses) or _positive(courses[:, 1]), courses),
         ),
     ).map(lambda _: (_record(layout, values | {"finish": settings}), b"".join(items.tobytes() for items in rows.values())))
+
+
+def _weave(layout: numpy.dtype[numpy.void], weave: object) -> dict[str, object]:
+    yarns = numpy.asarray(weave, numpy.bool)
+    rows, columns = yarns.shape
+    words = layout["warp_on_top"]
+    if not 0 < yarns.size <= words.itemsize * 8:
+        raise ValueError("weave", yarns.shape)
+    bits = numpy.packbits(yarns, bitorder="little").tobytes().ljust(words.itemsize, b"\0")
+    return {"rows": rows, "columns": columns, "warp_share": yarns.mean(), "warp_on_top": numpy.frombuffer(bits, words.base)}
+
+
+def _record(layout: numpy.dtype[numpy.void], values: Mapping[str, object]) -> NDArray[numpy.void]:
+    record = numpy.zeros((), dtype=layout)
+    record[list(values)] = tuple(_record(layout[key], dict(value))[()] if isinstance(value, Mapping) else value for key, value in values.items())
+    return record
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -95,14 +95,6 @@ def seen(local: Expr, lens: Expr, coverage: Scalar = 1.0) -> Expr:
     return vector("MULTIPLY_ADD", (0.0, 0.0, 1.0), (local["Z"] < 0.0) * coverage, position)
 
 
-def tilted(uv: Expr, lens: Expr, heading: Scalar, elevation: Scalar, *, forward: bool = False) -> Expr:
-    """Maps positions through camera lens and YXZ tilt."""
-    ray = transformed(vector("MULTIPLY_ADD", uv, (2.0, 2.0, 0.0), (-1.0, -1.0, 1.0)), inverted(lens), kind=bpy.types.FunctionNodeProjectPoint)
-    x, y = (elevation, math("MULTIPLY", heading, -1.0)) if forward else (math("MULTIPLY", elevation, -1.0), heading)
-    turned = rotated(rotated(ray, x, axis="X_AXIS"), y, axis="Y_AXIS") if forward else rotated(rotated(ray, y, axis="Y_AXIS"), x, axis="X_AXIS")
-    return seen(turned, lens, uv["Z"])
-
-
 def reaimed(fraction: Expr, lens: Expr, heading: Expr, elevation: Expr, share: Scalar, *, forward: bool) -> Expr:
     """Re-aims the camera of an overscanned frame, camera frame fractions in and out, identity at zero turn."""
     margin = math("MULTIPLY_ADD", share, -0.5, 0.5)
@@ -110,6 +102,14 @@ def reaimed(fraction: Expr, lens: Expr, heading: Expr, elevation: Expr, share: S
     turned = tilted(device, lens, heading, elevation, forward=forward)
     position = vector("MULTIPLY", vector("DIVIDE", vector("SUBTRACT", turned, margin), share), (1.0, 1.0, 0.0))
     return switched((abs(heading) + abs(elevation)) > 0.0, fraction, vector("MULTIPLY_ADD", (0.0, 0.0, 1.0), fraction["Z"] * turned["Z"], position))
+
+
+def tilted(uv: Expr, lens: Expr, heading: Scalar, elevation: Scalar, *, forward: bool = False) -> Expr:
+    """Maps positions through camera lens and YXZ tilt."""
+    ray = transformed(vector("MULTIPLY_ADD", uv, (2.0, 2.0, 0.0), (-1.0, -1.0, 1.0)), inverted(lens), kind=bpy.types.FunctionNodeProjectPoint)
+    x, y = (elevation, math("MULTIPLY", heading, -1.0)) if forward else (math("MULTIPLY", elevation, -1.0), heading)
+    turned = rotated(rotated(ray, x, axis="X_AXIS"), y, axis="Y_AXIS") if forward else rotated(rotated(ray, y, axis="Y_AXIS"), x, axis="X_AXIS")
+    return seen(turned, lens, uv["Z"])
 
 
 # --- [LENS]
@@ -133,17 +133,17 @@ def chief_ray(image: Annotated[Expr, bpy.types.NodeSocketColor]) -> Mapping[Key,
     return {"cosine": abs(vector("NORMALIZE", middle - near)["Z"])}
 
 
-def mapped(position: Expr, transform: PointMap) -> Expr:
-    """Evaluates an imaging point map over the components of a position vector, coverage in Z."""
-    s, t, coverage = transform((position["X"], position["Y"], position["Z"]), EXPRESSIONS)
-    return xyz(s, t, coverage)
-
-
 def radial(frame: FrameSpace, transform: PointMap) -> Expr:
     """Maps displayed frame positions through a radial lens map of unit aspect, displayed offsets from the frame center entering as fractions about 0.5."""
     held = mapped(vector("ADD", frame.point - frame.extent * 0.5, (0.5, 0.5, 1.0)), transform)
     fraction = vector("DIVIDE", xyz(held["X"] - 0.5, held["Y"] - 0.5) + frame.extent * 0.5, frame.extent)
     return xyz(fraction["X"], fraction["Y"], held["Z"])
+
+
+def mapped(position: Expr, transform: PointMap) -> Expr:
+    """Evaluates an imaging point map over the components of a position vector, coverage in Z."""
+    s, t, coverage = transform((position["X"], position["Y"], position["Z"]), EXPRESSIONS)
+    return xyz(s, t, coverage)
 
 
 def iris(read: Callable[[Socket], Scalar], shift: Scalar = 0.0) -> Expr:

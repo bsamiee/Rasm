@@ -181,7 +181,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         files = paths.default_with(lambda: tuple(thumbnail_file(identity, key) for key in dict.fromkeys(dropped.values()) if isinstance(key, bytes)))
         return accumulated(removed(path) for path in files).bind(lambda _: self.signal.fired())
 
-    # --- [REGISTRATION]
+    # --- [SECTIONS]
 
     def section(self, header: tuple[Row, ...] = ()) -> Section:
         """Returns node previews section: the commands and the active node settings."""
@@ -207,6 +207,8 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 ),
             ),
         )
+
+    # --- [REGISTRATION]
 
     def acquisitions(self, identity: Identity) -> Acquisitions:
         """Returns preview declarations, state, resources, overlay, and event-driven handlers."""

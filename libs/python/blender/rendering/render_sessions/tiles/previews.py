@@ -110,11 +110,11 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
 
         return Ok(shown)
 
-    # --- [REGISTRATION]
-
     def jobs(self, identity: Identity, _context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
         """Returns jobs for demanded picture and icon tiles."""
         return schedule_tiles(self, identity)
+
+    # --- [REGISTRATION]
 
     def acquisitions(self, identity: Identity) -> Acquisitions:
         """Returns tile state, previews, event-driven feed, preview scene, and completed-render proxy capture."""

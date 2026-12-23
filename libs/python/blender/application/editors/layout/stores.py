@@ -57,15 +57,6 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
         """Key of the values popover."""
         return f"{self.attachment.key}_values"
 
-    @property
-    def prerequisites(self) -> tuple[Declaration, ...]:
-        """Attachment the store binds."""
-        return (self.attachment,)
-
-    def acquisitions(self, identity: Identity, /) -> Outcome[Acquisitions]:
-        """Acquires the command operators and the preset catalog over the bound attachment."""
-        return self.listing(identity).map(lambda listing: (*self.commands.values(), *listing.to_list()))
-
     def listing(self, identity: Identity) -> Outcome[Option[Listing[Snapshot]]]:
         """Preset catalog over the host the context pointer names, matching presets directly via `Descriptor.read` + `Descriptor.equal`."""
 
@@ -235,6 +226,17 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
             )
 
         seq.iter(drawn_history)(entries)
+
+    # --- [REGISTRATION]
+
+    @property
+    def prerequisites(self) -> tuple[Declaration, ...]:
+        """Attachment the store binds."""
+        return (self.attachment,)
+
+    def acquisitions(self, identity: Identity, /) -> Outcome[Acquisitions]:
+        """Acquires the command operators and the preset catalog over the bound attachment."""
+        return self.listing(identity).map(lambda listing: (*self.commands.values(), *listing.to_list()))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

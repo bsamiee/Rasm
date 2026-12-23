@@ -31,11 +31,6 @@ def raised[T](outcome: Outcome[T], /) -> T:
             _fail_with_faults(faults)
 
 
-def _refusal_label(reason: StrEnum, subject: str | None, /) -> str:
-    kind = type(reason)
-    return f"{kind.__module__}.{kind.__qualname__}.{reason.name}{f' on {subject!r}' if subject is not None else ''}"
-
-
 def refused(outcome: Outcome[object], reason: StrEnum, /, *, subject: str | None = None, cause: type[object] | tuple[type[object], ...] | None = None) -> Faults:
     """Requires one fault to match the enum member and any supplied exact subject text and cause type.
 
@@ -52,6 +47,11 @@ def refused(outcome: Outcome[object], reason: StrEnum, /, *, subject: str | None
             actual = f"got Ok({value!r})"
     expected = f"{_refusal_label(reason, subject)}{f' caused by {cause}' if cause is not None else ''}"
     pytest.fail(f"Expected refusal {expected}, {actual}", pytrace=False)
+
+
+def _refusal_label(reason: StrEnum, subject: str | None, /) -> str:
+    kind = type(reason)
+    return f"{kind.__module__}.{kind.__qualname__}.{reason.name}{f' on {subject!r}' if subject is not None else ''}"
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

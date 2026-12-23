@@ -126,10 +126,6 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
         """Listing menu key an `Opens` row opens."""
         return menu_key(self.preset)
 
-    def acquisitions(self, identity: Identity, /) -> Acquisitions:
-        """Acquires the catalog scope and native preset commands."""
-        return (*self.catalog_acquisitions(identity), *self.commands.values())
-
     # --- [CATALOG]
 
     @property
@@ -161,10 +157,6 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
         if self._catalog_key not in CATALOGS[identity]:
             self.refresh(identity)
         yield Ok(None)
-
-    def catalog_acquisitions(self, identity: Identity, /) -> Acquisitions:
-        """Opens preset paths and prepares the decoded catalog for each presentation."""
-        return (PresetPath(), CATALOGS, (Tier.REGISTRIES, self.catalog_scope(identity)))
 
     # --- [COMMANDS]
 
@@ -283,6 +275,16 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
         seq.iter(drawn_preset)(catalog)
         layout.separator()
         footer(layout.row(align=True), holder, context)
+
+    # --- [REGISTRATION]
+
+    def catalog_acquisitions(self, identity: Identity, /) -> Acquisitions:
+        """Opens preset paths and prepares the decoded catalog for each presentation."""
+        return (PresetPath(), CATALOGS, (Tier.REGISTRIES, self.catalog_scope(identity)))
+
+    def acquisitions(self, identity: Identity, /) -> Acquisitions:
+        """Acquires the catalog scope and native preset commands."""
+        return (*self.catalog_acquisitions(identity), *self.commands.values())
 
 
 class Captured(msgspec.Struct, frozen=True, kw_only=True):

@@ -42,66 +42,6 @@ _SDK_NAMESPACE = trace.__name__.partition(".")[0]
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _shutdown(release: timedelta, /, *shutdowns: Callable[[], None]) -> None:
-    threads = tuple(threading.Thread(target=shutdown, daemon=True) for shutdown in shutdowns)
-    deadline = monotonic() + release.total_seconds()
-    for shutdown, thread in zip(shutdowns, threads, strict=True):
-        atexit.unregister(shutdown)
-        thread.start()
-    for thread in threads:
-        thread.join(max(deadline - monotonic(), 0))
-
-
-@contextmanager
-def _loggers(sink: Path | TextIO, settings: LogSettings, service: str, version: str, scopes: Sequence[str], /) -> Generator[Callable[[LogSettings], None]]:
-    root = logging.getLogger()
-    sdk = logging.Filter(_SDK_NAMESPACE)
-    sites: defaultdict[tuple[str, str, int], count[int]] = defaultdict(count)
-
-    with ExitStack() as stack:
-
-        def attach(handler: logging.Handler, /) -> None:
-            stack.enter_context(closing(handler))
-            root.addHandler(handler)
-            stack.callback(root.removeHandler, handler)
-
-        entries = settings.handler(
-            sink / f"{service}.log" if isinstance(sink, Path) else sink, service=service, version=version, export=lambda record: None if sdk.filter(record) else get_logger(record.name)
-        )
-        entries.addFilter(lambda record: not sdk.filter(record) or not next(sites[record.name, record.pathname, record.lineno]))
-        attach(entries)
-        if isinstance(sink, Path) and (stderr := sys.stderr) is not None and stderr.isatty():
-            console = logging.StreamHandler(stderr)
-            console.setLevel(logging.WARNING)
-            console.addFilter(lambda record: record.name != service and not sdk.filter(record))
-            console.setFormatter(ProcessorFormatter(foreign_pre_chain=(ExtraAdder(),), processors=(add_log_level, ProcessorFormatter.remove_processors_meta, ConsoleRenderer(colors=False))))
-            attach(console)
-
-        stack.callback(root.setLevel, root.level)
-        root.setLevel(logging.WARNING)
-        levels = stack.enter_context(ExitStack())
-
-        def reload(held: LogSettings, /) -> None:
-            levels.close()
-
-            for name, level in (dict.fromkeys(scopes, held.severity) | held.overrides).items():
-                target = logging.getLogger(name)
-                levels.callback(target.setLevel, target.level)
-                target.setLevel(level)
-
-        reload(settings)
-        stack.callback(partial(structlog.configure, **structlog.get_config()) if structlog.is_configured() else structlog.reset_defaults)
-        stack.callback(logging.setLoggerClass, logging.getLoggerClass())
-        structlog.configure(processors=PROCESSORS, wrapper_class=BoundLogger, logger_factory=LoggerFactory(), cache_logger_on_first_use=False)
-
-        warning_hook = warnings.showwarning
-        logging.captureWarnings(capture=True)
-        if warnings.showwarning is not warning_hook:
-            stack.callback(logging.captureWarnings, capture=False)
-
-        yield reload
-
-
 @contextmanager
 def instrumented(
     sink: Path | TextIO,
@@ -163,4 +103,64 @@ def instrumented(
 
         stack.callback(context.detach, context.attach(propagate.extract(os.environ, context.get_current(), getter=EnvironmentGetter())))
         stack.enter_context(unhandled(logger(service)))
+        yield reload
+
+
+def _shutdown(release: timedelta, /, *shutdowns: Callable[[], None]) -> None:
+    threads = tuple(threading.Thread(target=shutdown, daemon=True) for shutdown in shutdowns)
+    deadline = monotonic() + release.total_seconds()
+    for shutdown, thread in zip(shutdowns, threads, strict=True):
+        atexit.unregister(shutdown)
+        thread.start()
+    for thread in threads:
+        thread.join(max(deadline - monotonic(), 0))
+
+
+@contextmanager
+def _loggers(sink: Path | TextIO, settings: LogSettings, service: str, version: str, scopes: Sequence[str], /) -> Generator[Callable[[LogSettings], None]]:
+    root = logging.getLogger()
+    sdk = logging.Filter(_SDK_NAMESPACE)
+    sites: defaultdict[tuple[str, str, int], count[int]] = defaultdict(count)
+
+    with ExitStack() as stack:
+
+        def attach(handler: logging.Handler, /) -> None:
+            stack.enter_context(closing(handler))
+            root.addHandler(handler)
+            stack.callback(root.removeHandler, handler)
+
+        entries = settings.handler(
+            sink / f"{service}.log" if isinstance(sink, Path) else sink, service=service, version=version, export=lambda record: None if sdk.filter(record) else get_logger(record.name)
+        )
+        entries.addFilter(lambda record: not sdk.filter(record) or not next(sites[record.name, record.pathname, record.lineno]))
+        attach(entries)
+        if isinstance(sink, Path) and (stderr := sys.stderr) is not None and stderr.isatty():
+            console = logging.StreamHandler(stderr)
+            console.setLevel(logging.WARNING)
+            console.addFilter(lambda record: record.name != service and not sdk.filter(record))
+            console.setFormatter(ProcessorFormatter(foreign_pre_chain=(ExtraAdder(),), processors=(add_log_level, ProcessorFormatter.remove_processors_meta, ConsoleRenderer(colors=False))))
+            attach(console)
+
+        stack.callback(root.setLevel, root.level)
+        root.setLevel(logging.WARNING)
+        levels = stack.enter_context(ExitStack())
+
+        def reload(held: LogSettings, /) -> None:
+            levels.close()
+
+            for name, level in (dict.fromkeys(scopes, held.severity) | held.overrides).items():
+                target = logging.getLogger(name)
+                levels.callback(target.setLevel, target.level)
+                target.setLevel(level)
+
+        reload(settings)
+        stack.callback(partial(structlog.configure, **structlog.get_config()) if structlog.is_configured() else structlog.reset_defaults)
+        stack.callback(logging.setLoggerClass, logging.getLoggerClass())
+        structlog.configure(processors=PROCESSORS, wrapper_class=BoundLogger, logger_factory=LoggerFactory(), cache_logger_on_first_use=False)
+
+        warning_hook = warnings.showwarning
+        logging.captureWarnings(capture=True)
+        if warnings.showwarning is not warning_hook:
+            stack.callback(logging.captureWarnings, capture=False)
+
         yield reload

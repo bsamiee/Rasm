@@ -115,10 +115,18 @@ def _tags(values: Iterable[str], /) -> frozenset[Tag]:
     return frozenset(tag for value in values for tag in parse_tag(value))
 
 
-def _import_fields(values: Sequence[str], /) -> frozendict[str, str]:
-    fields = frozendict({name.strip(): annotation.strip() for value in values for name, _, annotation in (value.partition(";"),)})
-    _require(((len(fields) != len(values), f"duplicate import declarations: {values}"),))
-    return fields
+def _vendor(stage: Path, inputs: tuple[_LocalWheel, ...], /) -> None:
+    wheels = tuple(map(partial(_stage_wheel, stage), inputs))
+    imports = sorted((name, path) for origins, _ in wheels for name, path in origins.items())
+    _require((left == right or right.startswith(f"{left}."), f"overlapping import ownership: {left}, {right}") for (left, _), (right, _) in pairwise(imports))
+    files = tuple(entry for _, contents in wheels for entry in contents)
+    paths = Counter(path for path, _ in files)
+    _require((count > 1, f"overlapping file {path}") for path, count in paths.items())
+    sources = (*files, *((module, None) for module in stage.rglob("*.py")))
+    prepared = run(amap, partial(run_sync, partial(_prepared, stage, frozenset(dict(imports)))), sources)
+    with (stage / "vendored-imports.toml").open("xb") as stream:
+        run(amap, partial(run_sync, partial(_write, paths.keys())), (entry for entry in prepared if entry is not None))
+        stream.write(msgspec.toml.encode(dict(imports), order="sorted"))
 
 
 def _stage_wheel(stage: Path, local: _LocalWheel, /) -> tuple[dict[str, str], tuple[tuple[Path, bytes], ...]]:
@@ -173,6 +181,12 @@ def _stage_wheel(stage: Path, local: _LocalWheel, /) -> tuple[dict[str, str], tu
         return installed, tuple((target, archive.read(entry)) for entry, _, _, target in plan)
 
 
+def _import_fields(values: Sequence[str], /) -> frozendict[str, str]:
+    fields = frozendict({name.strip(): annotation.strip() for value in values for name, _, annotation in (value.partition(";"),)})
+    _require(((len(fields) != len(values), f"duplicate import declarations: {values}"),))
+    return fields
+
+
 def _prepared(stage: Path, portions: frozenset[str], entry: tuple[Path, bytes | None], /) -> tuple[Path, bytes] | None:
     path, contents = entry
     relative = path.relative_to(stage)
@@ -190,20 +204,6 @@ def _write(added: Collection[Path], entry: tuple[Path, bytes], /) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("xb" if path in added else "wb") as stream:
         stream.write(contents)
-
-
-def _vendor(stage: Path, inputs: tuple[_LocalWheel, ...], /) -> None:
-    wheels = tuple(map(partial(_stage_wheel, stage), inputs))
-    imports = sorted((name, path) for origins, _ in wheels for name, path in origins.items())
-    _require((left == right or right.startswith(f"{left}."), f"overlapping import ownership: {left}, {right}") for (left, _), (right, _) in pairwise(imports))
-    files = tuple(entry for _, contents in wheels for entry in contents)
-    paths = Counter(path for path, _ in files)
-    _require((count > 1, f"overlapping file {path}") for path, count in paths.items())
-    sources = (*files, *((module, None) for module in stage.rglob("*.py")))
-    prepared = run(amap, partial(run_sync, partial(_prepared, stage, frozenset(dict(imports)))), sources)
-    with (stage / "vendored-imports.toml").open("xb") as stream:
-        run(amap, partial(run_sync, partial(_write, paths.keys())), (entry for entry in prepared if entry is not None))
-        stream.write(msgspec.toml.encode(dict(imports), order="sorted"))
 
 
 def _selected(registry: Path, /) -> tuple[dict[str, str], ...]:

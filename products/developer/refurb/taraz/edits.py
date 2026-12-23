@@ -83,10 +83,6 @@ class _Part(msgspec.Struct, frozen=True, order=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _shape(source: str, /) -> str | None:
-    return catch(ast.parse, exception=SyntaxError)(source).map(ast.dump).default_value(None)
-
-
 def _spliced(source: str, parts: Iterable[_Part], /) -> str:
     ordered = sorted(parts)
     ends = (0, *(part.end for part in ordered))
@@ -99,6 +95,10 @@ def _fitted(source: str, start: int, end: int, text: str, /) -> _Part:
     *parts, wrapped = (_Part(start, end, part) for part in (*((text[1:-1],) if enclosed else ()), text, f"({text})"))
     shape = _shape(_spliced(source, (wrapped,)))
     return next((part for part in (*parts, wrapped) if shape is not None and _shape(_spliced(source, (part,))) == shape), parts[-1])
+
+
+def _shape(source: str, /) -> str | None:
+    return catch(ast.parse, exception=SyntaxError)(source).map(ast.dump).default_value(None)
 
 
 def dotted(node: ast.AST, /, *, context: type[ast.expr_context] = ast.expr_context) -> str:
@@ -124,6 +124,32 @@ def rendered(template: str, values: Mapping[str, str], /) -> str:
 
     source = Source(template)
     return _spliced(template, parts(source.tree))
+
+
+def applied(text: str, changes: Iterable[tuple[Edit, ...]], /) -> str:
+    """Source after each change whose edits all fit, less the imports only replaced code read, and less changes reaching a line of non-ASCII text, whose columns mypy's native parser counts short."""
+    source = Source(text)
+
+    def part(edit: Edit) -> _Part:
+        start, end = source.covered(edit)
+        return _fitted(text, start, end, edit.text) if edit.text else _removed(source, start, end)
+
+    parts = _merged(text, (map(part, change) for change in changes if all(source.lines[line - 1].isascii() for edit in change for line, _ in (edit.start, edit.end))))
+    edited = Source(_spliced(text, parts))
+    names = tuple((node.id, *source.span(node)) for node in ast.walk(source.tree) if isinstance(node, ast.Name))
+    dropped = {name for name, start, end in names for part in parts if part.start <= start and end <= part.end}
+    nodes = tuple(ast.walk(edited.tree))
+    read = {node.id for node in nodes if isinstance(node, ast.Name)} | set(
+        chain.from_iterable(re.findall(r"\w+", node.value) for node in nodes if isinstance(node, ast.Constant) and isinstance(node.value, str))
+    )
+    unread = (
+        (_removed(edited, *edited.span(alias)),)
+        for node in nodes
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for alias in node.names
+        if (alias.asname or alias.name).partition(".")[0] in dropped - read
+    )
+    return _spliced(edited.text, _merged(edited.text, unread))
 
 
 def _removed(source: Source, start: int, end: int, /) -> _Part:
@@ -179,32 +205,6 @@ def _merged(text: str, changes: Iterable[Iterable[_Part]], /) -> tuple[_Part, ..
         return parts if disjoint and catch(compile, exception=SyntaxError)(_spliced(text, parts), "<edited>", "exec", dont_inherit=True).is_ok() else held
 
     return reduce(extended, changes, ())
-
-
-def applied(text: str, changes: Iterable[tuple[Edit, ...]], /) -> str:
-    """Source after each change whose edits all fit, less the imports only replaced code read, and less changes reaching a line of non-ASCII text, whose columns mypy's native parser counts short."""
-    source = Source(text)
-
-    def part(edit: Edit) -> _Part:
-        start, end = source.covered(edit)
-        return _fitted(text, start, end, edit.text) if edit.text else _removed(source, start, end)
-
-    parts = _merged(text, (map(part, change) for change in changes if all(source.lines[line - 1].isascii() for edit in change for line, _ in (edit.start, edit.end))))
-    edited = Source(_spliced(text, parts))
-    names = tuple((node.id, *source.span(node)) for node in ast.walk(source.tree) if isinstance(node, ast.Name))
-    dropped = {name for name, start, end in names for part in parts if part.start <= start and end <= part.end}
-    nodes = tuple(ast.walk(edited.tree))
-    read = {node.id for node in nodes if isinstance(node, ast.Name)} | set(
-        chain.from_iterable(re.findall(r"\w+", node.value) for node in nodes if isinstance(node, ast.Constant) and isinstance(node.value, str))
-    )
-    unread = (
-        (_removed(edited, *edited.span(alias)),)
-        for node in nodes
-        if isinstance(node, ast.Import | ast.ImportFrom)
-        for alias in node.names
-        if (alias.asname or alias.name).partition(".")[0] in dropped - read
-    )
-    return _spliced(edited.text, _merged(edited.text, unread))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -98,6 +98,11 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         return combined(built, manifest, folder)
 
+    @property
+    def installed(self) -> Path:
+        """Loaded extension directory for Blender APIs that take filesystem paths."""
+        return Path(getfile(sys.modules[self.package])).parent
+
     def name(self, base: type[Struct], key: Key, /) -> str:
         """Derive the registered class name for a Blender type."""
         match base:
@@ -118,11 +123,6 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def owns(self, identifier: str, /) -> bool:
         """Whether an identifier takes the manifest prefix, a property, record, or command the extension declares."""
         return identifier.startswith(self.manifest.prefix)
-
-    @property
-    def installed(self) -> Path:
-        """Loaded extension directory for Blender APIs that take filesystem paths."""
-        return Path(getfile(sys.modules[self.package])).parent
 
     def preferences[T: bpy.types.AddonPreferences](self, kind: type[T], /) -> Option[T]:
         """Reads the extension's add-on preferences as kind (`bpy.types.AddonPreferences` for any), Nothing while disabled or holding another class."""

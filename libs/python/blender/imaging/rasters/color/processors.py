@@ -129,6 +129,13 @@ def matrix(values: NDArray[numpy.float64]) -> PyOpenColorIO.MatrixTransform:
     return PyOpenColorIO.MatrixTransform(matrix=block_diag(values, [1.0]).ravel().tolist())
 
 
+def lin_to_log() -> PyOpenColorIO.LogCameraTransform:
+    """Returns OCIO 2.5's `GradingStyle.GRADING_LIN` stop axis as a forward `LogCameraTransform`."""
+    lin_break, shift = grading_lin_parameters()
+    slope = 1.0 / (GRAY + shift)
+    return PyOpenColorIO.LogCameraTransform(linSideBreak=[lin_break] * 3, linSideSlope=[slope] * 3, linSideOffset=[shift * slope] * 3)
+
+
 @cache
 def grading_lin_parameters() -> tuple[float, float]:
     """Derives `(lin_side_break, lin_shift)` directly from OCIO 2.5 `GradingStyle.GRADING_LIN`."""
@@ -144,13 +151,6 @@ def grading_lin_parameters() -> tuple[float, float]:
     shift = probe(above, 1.0) - 2.0 * float(above)
     delta = 0.01
     return probe(numpy.float32(0.0), delta) / (delta * math.log(2.0)) - shift, shift
-
-
-def lin_to_log() -> PyOpenColorIO.LogCameraTransform:
-    """Returns OCIO 2.5's `GradingStyle.GRADING_LIN` stop axis as a forward `LogCameraTransform`."""
-    lin_break, shift = grading_lin_parameters()
-    slope = 1.0 / (GRAY + shift)
-    return PyOpenColorIO.LogCameraTransform(linSideBreak=[lin_break] * 3, linSideSlope=[slope] * 3, linSideOffset=[shift * slope] * 3)
 
 
 def staged[T: PyOpenColorIO.Transform](kind: type[T], transform: PyOpenColorIO.Transform, /) -> Option[T]:

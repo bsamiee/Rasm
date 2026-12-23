@@ -15,18 +15,6 @@ from .rules import Rule
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _written(path: str, findings: Iterable[Rule], /) -> bool:
-    """Whether the edits of a file's findings change it."""
-    text = Path(path).read_text(encoding="utf-8", newline="")
-    edited = applied(text, tuple(finding.edits for finding in findings))
-    match edited:
-        case _ if edited == text:
-            return False
-        case _:
-            Path(path).write_text(edited, encoding="utf-8", newline="")
-            return True
-
-
 def _settled(settings: Settings, /) -> Sequence[Error | str]:
     """Findings left once no edit changes a file, each run seeing the edits of the one before it."""
 
@@ -40,6 +28,18 @@ def _settled(settings: Settings, /) -> Sequence[Error | str]:
         return None if sum(starmap(_written, groupby(fixable, key=filename))) else found
 
     return next(found for _ in repeat(None) if (found := pass_()) is not None)
+
+
+def _written(path: str, findings: Iterable[Rule], /) -> bool:
+    """Whether the edits of a file's findings change it."""
+    text = Path(path).read_text(encoding="utf-8", newline="")
+    edited = applied(text, tuple(finding.edits for finding in findings))
+    match edited:
+        case _ if edited == text:
+            return False
+        case _:
+            Path(path).write_text(edited, encoding="utf-8", newline="")
+            return True
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------

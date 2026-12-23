@@ -94,19 +94,6 @@ def _linework(samples: NDArray[numpy.float64], offsets: NDArray[numpy.intp], /) 
     return from_ragged_array(GeometryType.MULTILINESTRING, samples, (offsets, numpy.array((0, offsets.size - 1))))
 
 
-def _axis_distance(vertices: NDArray[numpy.float64], target: NDArray[numpy.float64], offsets: NDArray[numpy.intp], axis: paths.Axis, /) -> float:
-    across = 1 - axis
-    interior = numpy.delete(numpy.arange(len(target) - 1), offsets[1:-1] - 1)
-    starts = interior[target[interior, across] != target[interior + 1, across]]
-    edges = numpy.stack((target[starts], target[starts + 1]), axis=1)
-    spans = edges[:, :, across]
-    projected = numpy.asarray(linestrings(numpy.stack((spans, numpy.zeros_like(spans)), axis=-1)), dtype=numpy.object_)
-    vertex, edge = STRtree(projected).query(points(vertices[:, across], 0))
-    start, end = edges[edge].transpose(1, 0, 2)
-    slope = (end[:, axis] - start[:, axis]) / (end[:, across] - start[:, across])
-    return float(numpy.min(numpy.abs(vertices[vertex, axis] - start[:, axis] - (vertices[vertex, across] - start[:, across]) * slope), initial=math.inf))
-
-
 def inradius(outline: tuple[tuple[Point, ...], ...], /) -> float:
     """Returns the largest inscribed circle's radius, 0 for edges enclosing no area, retaining holes and islands, the union's edges noded where flattening crosses them."""
     match build_area(node(_linework(*_flattened(paths.union(outline))))).item():
@@ -140,6 +127,19 @@ def gap(a: tuple[tuple[Point, ...], ...], b: tuple[tuple[Point, ...], ...], /, a
             return min(_axis_distance(one, two, second_offsets, direction), _axis_distance(two, one, first_offsets, direction))
         case intersection, _:
             return -inradius(intersection)
+
+
+def _axis_distance(vertices: NDArray[numpy.float64], target: NDArray[numpy.float64], offsets: NDArray[numpy.intp], axis: paths.Axis, /) -> float:
+    across = 1 - axis
+    interior = numpy.delete(numpy.arange(len(target) - 1), offsets[1:-1] - 1)
+    starts = interior[target[interior, across] != target[interior + 1, across]]
+    edges = numpy.stack((target[starts], target[starts + 1]), axis=1)
+    spans = edges[:, :, across]
+    projected = numpy.asarray(linestrings(numpy.stack((spans, numpy.zeros_like(spans)), axis=-1)), dtype=numpy.object_)
+    vertex, edge = STRtree(projected).query(points(vertices[:, across], 0))
+    start, end = edges[edge].transpose(1, 0, 2)
+    slope = (end[:, axis] - start[:, axis]) / (end[:, across] - start[:, across])
+    return float(numpy.min(numpy.abs(vertices[vertex, axis] - start[:, axis] - (vertices[vertex, across] - start[:, across]) * slope), initial=math.inf))
 
 
 def column_coverage(outline: tuple[tuple[Point, ...], ...], box: paths.Box, columns: int, /, axis: paths.Axis = 0) -> tuple[float, ...]:

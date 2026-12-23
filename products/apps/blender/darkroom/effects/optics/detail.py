@@ -149,6 +149,12 @@ def placed_filter(group: NodeGroup, read: Callable[[Key], Scalar], filter_at: Ke
 # --- [LAYERS]
 
 
+def term_filter(source: Recombined, read: Callable[[Key], Expr], luminance: NodeGroup) -> Outcome[TermFilter]:
+    """Filters a recombined layer's terms through its denoise effect while the effect targets light passes or light groups."""
+    targets = menu(read(TARGET.key), dict.fromkeys(TARGETS.menu.items, 0.0))
+    return denoiser(luminance).map(lambda group: functools.partial(filtered_term, source, read, targets, group))
+
+
 def filtered_term(source: Recombined, read: Callable[[Key], Expr], chosen: Expr, group: NodeGroup, key: Key, held: Expr, family: Option[Family], render: Expr, outputs: Mapping[str, str]) -> Expr:
     """Filters one recombined term through the denoiser group while the effect's target selects its light passes or light groups."""
     match source.recombination:
@@ -158,12 +164,6 @@ def filtered_term(source: Recombined, read: Callable[[Key], Expr], chosen: Expr,
             at, active = LIGHT_GROUPS.key, chosen.at(LIGHT_GROUPS.title)
     cleaned = placed_filter(group, read, at, held, guide_passes(render, outputs, family))
     return switched(active, held, mixed(read(item_key(BLEND, OPACITY.key)), cleaned.at(NOISY.key, bpy.types.NodeSocketColor), cleaned))
-
-
-def term_filter(source: Recombined, read: Callable[[Key], Expr], luminance: NodeGroup) -> Outcome[TermFilter]:
-    """Filters a recombined layer's terms through its denoise effect while the effect targets light passes or light groups."""
-    targets = menu(read(TARGET.key), dict.fromkeys(TARGETS.menu.items, 0.0))
-    return denoiser(luminance).map(lambda group: functools.partial(filtered_term, source, read, targets, group))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

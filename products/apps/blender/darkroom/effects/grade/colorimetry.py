@@ -131,15 +131,6 @@ class GamutCompression(CompositorRecord, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def matrix_step(entering: Expr, operation: PyOpenColorIO.MatrixTransform) -> Expr:
-    """Applies one 4x4 OCIO matrix transform to straight RGB, returning a Color expression."""
-    rows = numpy.asarray(operation.getMatrix(), dtype=numpy.float64).reshape(4, 4)[:3, :3]
-    affine = numpy.column_stack((rows, operation.getOffset()[:3]))
-    cells = {(row + 1, column + 1): float(cell) for (row, column), cell in numpy.ndenumerate(affine)}
-    mapped = transformed(entering, matrix(cells))
-    return rgba(mapped["X"], mapped["Y"], mapped["Z"])
-
-
 def reference_gamut_compression(config: PyOpenColorIO.Config, space: str, entering: Expr) -> Outcome[Expr]:
     """Evaluates the configured reference look's matrix and gamut compression operations in the compositor."""
 
@@ -168,6 +159,15 @@ def reference_gamut_compression(config: PyOpenColorIO.Config, space: str, enteri
         .map(optimized_group)
         .bind(lambda operations: reduce(lambda current, operation: current.bind(partial(applied, operation)), operations, Ok(entering)))
     )
+
+
+def matrix_step(entering: Expr, operation: PyOpenColorIO.MatrixTransform) -> Expr:
+    """Applies one 4x4 OCIO matrix transform to straight RGB, returning a Color expression."""
+    rows = numpy.asarray(operation.getMatrix(), dtype=numpy.float64).reshape(4, 4)[:3, :3]
+    affine = numpy.column_stack((rows, operation.getOffset()[:3]))
+    cells = {(row + 1, column + 1): float(cell) for (row, column), cell in numpy.ndenumerate(affine)}
+    mapped = transformed(entering, matrix(cells))
+    return rgba(mapped["X"], mapped["Y"], mapped["Z"])
 
 
 def unread(entry: bpy.types.SceneCompositorEffect) -> Faults:

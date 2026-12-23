@@ -89,6 +89,16 @@ def _held(node: Node, /) -> list[Node]:
     return children.nodes
 
 
+def walked[N: Node](root: Node, /, *kinds: type[N]) -> tuple[N, ...]:
+    """Nodes of the given kinds a tree holds, each once."""
+    return tuple(found for found in dict.fromkeys(descended((root,), _held)) if isinstance(found, kinds))
+
+
+def evaluated[N: Node](root: Node, /, *kinds: type[N]) -> tuple[N, ...]:
+    """Nodes of the given kinds evaluated in the root's own frame."""
+    return tuple(found for found in dict.fromkeys(descended((root,), _framed)) if isinstance(found, kinds))
+
+
 def _framed(node: Node, /) -> Iterable[Node]:
     """Children a node evaluates in its own frame: defaults of a function or lambda, and the first iterable of a generator no list or set consumes in place."""
     match node:
@@ -100,16 +110,6 @@ def _framed(node: Node, /) -> Iterable[Node]:
             return (first,)
         case _:
             return _held(node)
-
-
-def walked[N: Node](root: Node, /, *kinds: type[N]) -> tuple[N, ...]:
-    """Nodes of the given kinds a tree holds, each once."""
-    return tuple(found for found in dict.fromkeys(descended((root,), _held)) if isinstance(found, kinds))
-
-
-def evaluated[N: Node](root: Node, /, *kinds: type[N]) -> tuple[N, ...]:
-    """Nodes of the given kinds evaluated in the root's own frame."""
-    return tuple(found for found in dict.fromkeys(descended((root,), _framed)) if isinstance(found, kinds))
 
 
 def iteration(comprehension: GeneratorExpr | DictionaryComprehension, /) -> tuple[Expression, ...]:

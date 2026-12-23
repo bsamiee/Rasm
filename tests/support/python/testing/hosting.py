@@ -69,6 +69,43 @@ class _LoopbackConfig(Config):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+@asynccontextmanager
+async def _hosting(answering: Callable[[Received], Answer], /) -> AsyncGenerator[tuple[str, Sequence[Received]]]:
+    received: list[Received] = []
+    active: set[anyio.CancelScope] = set()
+    stopped = anyio.Event()
+
+    async def app(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
+        match scope:
+            case {"type": "lifespan"}:
+                await receive()
+                await send({"type": "lifespan.startup.complete"})
+                await receive()
+                await send({"type": "lifespan.shutdown.complete"})
+            case _ if scope["type"] == "http" and not stopped.is_set():
+                with anyio.CancelScope() as lifetime:
+                    active.add(lifetime)
+                    try:
+                        if (request := await _received(scope, receive)) is not None:
+                            received.append(request)
+                            await _respond(receive, send, answering(request))
+                    finally:
+                        active.remove(lifetime)
+            case _:
+                pass
+
+    with socket.create_server(_LOOPBACK) as listener:
+        host, port = listener.getsockname()
+        async with anyio.create_task_group() as server:
+            server.start_soon(partial(serve, app, _LoopbackConfig(listener), shutdown_trigger=stopped.wait, mode="asgi"))
+            try:
+                yield f"http://{host}:{port}", received
+            finally:
+                stopped.set()
+                for request in active:
+                    request.cancel()
+
+
 async def _received(scope: HTTPScope, receive: ASGIReceiveCallable, /) -> Received | None:
     with BytesIO() as body:
         while True:
@@ -117,43 +154,6 @@ async def _respond(receive: ASGIReceiveCallable, send: ASGISendCallable, answer:
                     await anyio.sleep(delay)
                 await send_answer()
                 waiting.cancel_scope.cancel()
-
-
-@asynccontextmanager
-async def _hosting(answering: Callable[[Received], Answer], /) -> AsyncGenerator[tuple[str, Sequence[Received]]]:
-    received: list[Received] = []
-    active: set[anyio.CancelScope] = set()
-    stopped = anyio.Event()
-
-    async def app(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
-        match scope:
-            case {"type": "lifespan"}:
-                await receive()
-                await send({"type": "lifespan.startup.complete"})
-                await receive()
-                await send({"type": "lifespan.shutdown.complete"})
-            case _ if scope["type"] == "http" and not stopped.is_set():
-                with anyio.CancelScope() as lifetime:
-                    active.add(lifetime)
-                    try:
-                        if (request := await _received(scope, receive)) is not None:
-                            received.append(request)
-                            await _respond(receive, send, answering(request))
-                    finally:
-                        active.remove(lifetime)
-            case _:
-                pass
-
-    with socket.create_server(_LOOPBACK) as listener:
-        host, port = listener.getsockname()
-        async with anyio.create_task_group() as server:
-            server.start_soon(partial(serve, app, _LoopbackConfig(listener), shutdown_trigger=stopped.wait, mode="asgi"))
-            try:
-                yield f"http://{host}:{port}", received
-            finally:
-                stopped.set()
-                for request in active:
-                    request.cancel()
 
 
 # --- [FIXTURES] -------------------------------------------------------------------------

@@ -139,16 +139,6 @@ class Lookup(StagedEffect, frozen=True, kw_only=True):
 # --- [CDL]
 
 
-def cdl_transform(values: Mapping[Key, Value]) -> Outcome[PyOpenColorIO.CDLTransform]:
-    """Fresh OCIO CDL operation of the entry's slope, offset, power, and saturation."""
-
-    def correction(sop: tuple[tuple[float, float, float], ...], saturation: float) -> PyOpenColorIO.CDLTransform:
-        slope, offset, power = sop
-        return PyOpenColorIO.CDLTransform(slope=slope, offset=offset, power=power, sat=saturation)
-
-    return combined(correction, accumulated(value(values, tuple[float, float, float], socket) for socket in SOP), value(values, float, SATURATION))
-
-
 def _file_corrections(identity: Identity, path: str) -> Outcome[tuple[tuple[Option[str], PyOpenColorIO.CDLTransform], ...]]:
     """Reads the reloaded ASC correction list in file order."""
     return reloaded(identity, path, PyOpenColorIO.GetCurrentConfig()).bind(lambda resolved: corrections(Path(resolved)))
@@ -202,6 +192,16 @@ def export_cdl(call: Call[Exported]) -> Outcome[Answer]:
         .bind(lambda built: properties.writer.written({call.paths[0]: built}))
         .map(Done.wrote)
     )
+
+
+def cdl_transform(values: Mapping[Key, Value]) -> Outcome[PyOpenColorIO.CDLTransform]:
+    """Fresh OCIO CDL operation of the entry's slope, offset, power, and saturation."""
+
+    def correction(sop: tuple[tuple[float, float, float], ...], saturation: float) -> PyOpenColorIO.CDLTransform:
+        slope, offset, power = sop
+        return PyOpenColorIO.CDLTransform(slope=slope, offset=offset, power=power, sat=saturation)
+
+    return combined(correction, accumulated(value(values, tuple[float, float, float], socket) for socket in SOP), value(values, float, SATURATION))
 
 
 # --- [LOOKUPS]

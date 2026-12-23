@@ -51,15 +51,15 @@ class VectorSpace(Enum):
     CAMERA = auto()
 
 
+NUKE_AXES: Final[Mapping[VectorSpace, tuple[Axis, Axis, Axis]]] = MappingProxyType({VectorSpace.WORLD: (1, 3, -2), VectorSpace.CAMERA: (1, 2, -3)})
+
+
 class FileSplit(Enum):
     """Split of layer passes into files."""
 
     ONE = auto()
     CLASSES = auto()
     PASSES = auto()
-
-
-NUKE_AXES: Final[Mapping[VectorSpace, tuple[Axis, Axis, Axis]]] = MappingProxyType({VectorSpace.WORLD: (1, 3, -2), VectorSpace.CAMERA: (1, 2, -3)})
 
 
 class PassFile(bpy.types.PropertyGroup):

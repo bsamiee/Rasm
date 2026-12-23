@@ -76,6 +76,11 @@ def photoshop(name: str) -> psdtags.PsdBlendMode:
             return psdtags.PsdBlendMode[identifier]
 
 
+def mixed_back(key: Key, base: Term, result: Term, mode: Term, mask_weight: Term) -> Outcome[Expr]:
+    """Places the shared mix-back group under the stored key `<key>_mixback`."""
+    return mixback().map(lambda group: place_group(group, {MIX_BASE.key: base, MIX_RESULT.key: result, MODE.key: mode, MIX_WEIGHT.key: mask_weight}, COLOR_INPUT.key).keyed(f"{key}_mixback"))
+
+
 @functools.cache
 def mixback() -> Outcome[NodeGroup]:
     """Returns the shared HDR blend group mixing straight colors per formula over base by coverage."""
@@ -88,11 +93,6 @@ def mixback() -> Outcome[NodeGroup]:
     mixed_result = switched(pure.at(FORMULAS.enum_items["MIX"].name), covered, result)
     interface = Interface(inputs=(MIX_BASE, MIX_RESULT, MODE, MIX_WEIGHT), outputs=(COLOR_INPUT,))
     return build_group("mixback", interface, {COLOR_INPUT.key: mixed(input_socket(MIX_WEIGHT), base, mixed_result)}, bpy.types.CompositorNodeTree, name=Some("Mix Back"))
-
-
-def mixed_back(key: Key, base: Term, result: Term, mode: Term, mask_weight: Term) -> Outcome[Expr]:
-    """Places the shared mix-back group under the stored key `<key>_mixback`."""
-    return mixback().map(lambda group: place_group(group, {MIX_BASE.key: base, MIX_RESULT.key: result, MODE.key: mode, MIX_WEIGHT.key: mask_weight}, COLOR_INPUT.key).keyed(f"{key}_mixback"))
 
 
 def blended(blend: Blend, base: Term, result: Expr, frame: tuple[Expr, Term, Term], config: PyOpenColorIO.Config) -> Outcome[Expr]:

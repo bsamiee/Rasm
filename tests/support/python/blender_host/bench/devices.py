@@ -85,10 +85,6 @@ _GPU_BACKENDS = (ComputeBackend.OPTIX, ComputeBackend.CUDA, ComputeBackend.HIP, 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _is_cycles_preferences(value: object, /) -> TypeIs[_CyclesPreferences]:
-    return isinstance(value, bpy.types.AddonPreferences) and all(hasattr(value, member) for member in get_protocol_members(_CyclesPreferences))
-
-
 def _cycles_devices(kinds: Iterable[str], /) -> tuple[_CyclesPreferences, dict[str, Sequence[_DeviceInfo]]] | None:
     preferences = bpy.context.preferences
     addon = None if preferences is None else preferences.addons.get("cycles")
@@ -101,6 +97,10 @@ def _cycles_devices(kinds: Iterable[str], /) -> tuple[_CyclesPreferences, dict[s
             return candidate, {kind: module.available_devices(kind) for kind in supported if kind in requested}
         case _:
             return None
+
+
+def _is_cycles_preferences(value: object, /) -> TypeIs[_CyclesPreferences]:
+    return isinstance(value, bpy.types.AddonPreferences) and all(hasattr(value, member) for member in get_protocol_members(_CyclesPreferences))
 
 
 def _eligible_ids(backend: ComputeBackend, devices: Iterable[_DeviceInfo], /) -> frozenset[str]:
@@ -127,6 +127,30 @@ def resolve_backend(gpu_flag: GpuBackend | None, available: Sequence[ComputeBack
         case GpuBackend.VULKAN | GpuBackend.OPENGL:
             candidates = _GPU_BACKENDS
     return next((backend for backend in candidates if backend in available), None)
+
+
+@contextmanager
+def configure_cycles_device(scene: bpy.types.Scene, backend: ComputeBackend, /, *, threads: int = 4) -> Generator[bool]:
+    """Use a Cycles device for a render scope. Yield false when the device is unavailable."""
+    with ExitStack() as restore:
+        cpu = backend is ComputeBackend.CPU
+        if "cycles" not in scene.bl_rna.properties or not (cpu or _configure_gpu(restore, backend)):
+            yield False
+            return
+        render = scene.render
+        device = "CPU" if cpu else "GPU"
+        previous: dict[RnaPath, Value] = {
+            ("render", "engine"): render.engine,
+            ("render", "compositor_device"): render.compositor_device,
+            ("cycles", "device"): str(scene.path_resolve("cycles.device")),
+        }
+        restore.callback(lambda: settled(assigned(scene, previous)))
+        restore.callback(setattr, render, "threads_mode", render.threads_mode)
+        render.threads_mode = "FIXED"
+        restore.callback(setattr, render, "threads", render.threads)
+        render.threads = threads
+        settled(assigned(scene, {("render", "engine"): "CYCLES", ("render", "compositor_device"): device, ("cycles", "device"): device}))
+        yield True
 
 
 def _configure_gpu(restore: ExitStack, backend: ComputeBackend, /) -> bool:
@@ -179,30 +203,6 @@ def _configure_gpu(restore: ExitStack, backend: ComputeBackend, /) -> bool:
         cprefs.metalrt = "ON" if ray_tracing else "OFF"
     cprefs.compute_device_type = kind
     return True
-
-
-@contextmanager
-def configure_cycles_device(scene: bpy.types.Scene, backend: ComputeBackend, /, *, threads: int = 4) -> Generator[bool]:
-    """Use a Cycles device for a render scope. Yield false when the device is unavailable."""
-    with ExitStack() as restore:
-        cpu = backend is ComputeBackend.CPU
-        if "cycles" not in scene.bl_rna.properties or not (cpu or _configure_gpu(restore, backend)):
-            yield False
-            return
-        render = scene.render
-        device = "CPU" if cpu else "GPU"
-        previous: dict[RnaPath, Value] = {
-            ("render", "engine"): render.engine,
-            ("render", "compositor_device"): render.compositor_device,
-            ("cycles", "device"): str(scene.path_resolve("cycles.device")),
-        }
-        restore.callback(lambda: settled(assigned(scene, previous)))
-        restore.callback(setattr, render, "threads_mode", render.threads_mode)
-        render.threads_mode = "FIXED"
-        restore.callback(setattr, render, "threads", render.threads)
-        render.threads = threads
-        settled(assigned(scene, {("render", "engine"): "CYCLES", ("render", "compositor_device"): device, ("cycles", "device"): device}))
-        yield True
 
 
 def configure_cycles_cpu(scene: bpy.types.Scene, /, *, samples: int = 1, threads: int | None = None, resolution: tuple[int, int] = (64, 64), film_transparent: bool = True) -> None:

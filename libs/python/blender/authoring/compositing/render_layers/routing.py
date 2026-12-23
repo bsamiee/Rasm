@@ -360,6 +360,22 @@ def passes_update(call: Call[Empty]) -> Outcome[Answer]:
     return joined(lambda row, scene: row.reconciled(scene, call.context, row.pathed.path(scene, today())), RoutingRow.bound(call.identity), rooted(bpy.types.Scene, call.context)).map(lambda _: Done())
 
 
+@functools.cache
+def adding(package: str) -> Operator[bpy.types.PropertyGroup]:
+    """Builds the file row command of an extension once, its search listing the context layer's unlisted sources."""
+
+    def items(_owner: Struct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
+        found = option.of_optional(context).map(lambda held: Identity.read(package).bind(lambda identity: unlisted(identity, held)).default_value(())).default_value(())
+        return choices((source.name, source.name, f"{source.output.name.title()} pass") for source in found)
+
+    form: type[bpy.types.PropertyGroup] = type(
+        "PassName",
+        (bpy.types.PropertyGroup,),
+        {"__doc__": "Source name a file row adds from sources no row holds.", "__annotations__": {"name": bpy.props.EnumProperty(name="Pass", description="Pass the file row names", items=items)}},
+    )
+    return Operator(form=form, invoke=Some(Popup.search()), primary=Some("name"), run=pass_file_add)
+
+
 def pass_file_add(call: Call[bpy.types.PropertyGroup]) -> Outcome[Answer]:
     """Add file choice for a layer pass."""
     name = call.properties.name
@@ -379,22 +395,6 @@ def pass_file_add(call: Call[bpy.types.PropertyGroup]) -> Outcome[Answer]:
         if name
         else Ok(Unchanged(reason="Every layer pass has a file row"))
     )
-
-
-@functools.cache
-def adding(package: str) -> Operator[bpy.types.PropertyGroup]:
-    """Builds the file row command of an extension once, its search listing the context layer's unlisted sources."""
-
-    def items(_owner: Struct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
-        found = option.of_optional(context).map(lambda held: Identity.read(package).bind(lambda identity: unlisted(identity, held)).default_value(())).default_value(())
-        return choices((source.name, source.name, f"{source.output.name.title()} pass") for source in found)
-
-    form: type[bpy.types.PropertyGroup] = type(
-        "PassName",
-        (bpy.types.PropertyGroup,),
-        {"__doc__": "Source name a file row adds from sources no row holds.", "__annotations__": {"name": bpy.props.EnumProperty(name="Pass", description="Pass the file row names", items=items)}},
-    )
-    return Operator(form=form, invoke=Some(Popup.search()), primary=Some("name"), run=pass_file_add)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

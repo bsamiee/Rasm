@@ -20,6 +20,14 @@ _EXR_FORMAT = "openexr"
 
 
 def image_handle[T](open_image: Callable[[str], T | None], filename: str, location: str, /) -> T:
+    """Opens an OpenImageIO reader or writer for `filename`.
+
+    Returns:
+        The handle `open_image` creates.
+
+    Raises:
+        OSError: When OpenImageIO provides no handle, naming `location` and its reason.
+    """
     match open_image(filename):
         case None:
             raise OSError(f"{location}: {OpenImageIO.geterror()}")
@@ -156,4 +164,4 @@ def assert_non_black(pixels: NDArray[numpy.float32], /, *, min_mean: float = 1e-
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["assert_non_black", "assert_pixels_close", "pixel_at", "read_exr", "write_exr"]
+__all__ = ["assert_non_black", "assert_pixels_close", "image_handle", "pixel_at", "read_exr", "write_exr"]

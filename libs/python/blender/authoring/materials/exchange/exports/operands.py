@@ -37,51 +37,6 @@ def scalar_operation(network: ShaderNetwork, operation: str, /, *operands: objec
     return network.materialx(f"ND_{operation}_float", *operands)
 
 
-def constant_operand(value: object, kind: str, /) -> object:
-    """Converts a socket's default value to a MaterialX type, a color reading as its luminance in a scalar one."""
-    match kind, value:
-        case "boolean", _:
-            return bool(value)
-        case "float", int() | float():
-            return float(value)
-        case "float", _:
-            return float(numpy.dot(float_values(value)[:3], PyOpenColorIO.GetCurrentConfig().getDefaultLumaCoefs()))
-        case _:
-            width = component_count(kind)
-            components = (float(value),) * width if isinstance(value, int | float) else float_values(value)[:width]
-            return (gf.Vec2f, gf.Vec3f, gf.Vec4f)[width - 2](*components)
-
-
-def image_operand(network: ShaderNetwork, texture: object, kind: str, /, *, alpha: bool) -> object:
-    """Reads the alpha of a four-channel image node, or its color in a MaterialX type, a scalar one taking its luminance."""
-    match kind:
-        case _ if alpha:
-            return network.materialx("ND_extract_color4", texture, 3)
-        case "float":
-            luminance = gf.Vec3f(*PyOpenColorIO.GetCurrentConfig().getDefaultLumaCoefs())
-            return network.materialx("ND_dotproduct_vector3", network.materialx("ND_convert_color4_vector3", texture), luminance)
-        case "color4":
-            return texture
-        case _:
-            return network.materialx(f"ND_convert_color4_{kind}", texture)
-
-
-def placed_coordinates(network: ShaderNetwork, mapping: bpy.types.ShaderNodeMapping, texcoord: object, rotation: object, scale: object, location: object, /) -> object:
-    """Authors a planar Mapping node as a MaterialX texture placement, which states the inverse of a point mapping."""
-    if not all(isinstance(value, gf.Vec3f) for value in (rotation, scale, location)) or any(float_values(rotation)[:2]):
-        raise MaterialXError(mapping.name, "nonconstant or nonplanar texture transform")
-    inverse = mapping.vector_type == "TEXTURE"
-    size, offset = (numpy.asarray(value)[:2] for value in (scale, location))
-    return network.materialx(
-        "ND_place2d_vector2",
-        texcoord=texcoord,
-        operationorder=int(inverse),
-        rotate=degrees(float_values(rotation)[2]) * (1.0 if inverse else -1.0),
-        scale=gf.Vec2f(*float_values(size if inverse else 1.0 / size)),
-        offset=gf.Vec2f(*float_values(offset if inverse else -offset)),
-    )
-
-
 def operand_author(export: MaterialExport, /) -> Callable[[SocketOccurrence, str], object]:
     """Returns a function authoring the value behind a Blender shader input once per MaterialX type.
 
@@ -165,6 +120,51 @@ def operand_author(export: MaterialExport, /) -> Callable[[SocketOccurrence, str
                 raise MaterialXError(node.name, socket.identifier, kind, "unsupported Blender material operand")
 
     return operand
+
+
+def placed_coordinates(network: ShaderNetwork, mapping: bpy.types.ShaderNodeMapping, texcoord: object, rotation: object, scale: object, location: object, /) -> object:
+    """Authors a planar Mapping node as a MaterialX texture placement, which states the inverse of a point mapping."""
+    if not all(isinstance(value, gf.Vec3f) for value in (rotation, scale, location)) or any(float_values(rotation)[:2]):
+        raise MaterialXError(mapping.name, "nonconstant or nonplanar texture transform")
+    inverse = mapping.vector_type == "TEXTURE"
+    size, offset = (numpy.asarray(value)[:2] for value in (scale, location))
+    return network.materialx(
+        "ND_place2d_vector2",
+        texcoord=texcoord,
+        operationorder=int(inverse),
+        rotate=degrees(float_values(rotation)[2]) * (1.0 if inverse else -1.0),
+        scale=gf.Vec2f(*float_values(size if inverse else 1.0 / size)),
+        offset=gf.Vec2f(*float_values(offset if inverse else -offset)),
+    )
+
+
+def constant_operand(value: object, kind: str, /) -> object:
+    """Converts a socket's default value to a MaterialX type, a color reading as its luminance in a scalar one."""
+    match kind, value:
+        case "boolean", _:
+            return bool(value)
+        case "float", int() | float():
+            return float(value)
+        case "float", _:
+            return float(numpy.dot(float_values(value)[:3], PyOpenColorIO.GetCurrentConfig().getDefaultLumaCoefs()))
+        case _:
+            width = component_count(kind)
+            components = (float(value),) * width if isinstance(value, int | float) else float_values(value)[:width]
+            return (gf.Vec2f, gf.Vec3f, gf.Vec4f)[width - 2](*components)
+
+
+def image_operand(network: ShaderNetwork, texture: object, kind: str, /, *, alpha: bool) -> object:
+    """Reads the alpha of a four-channel image node, or its color in a MaterialX type, a scalar one taking its luminance."""
+    match kind:
+        case _ if alpha:
+            return network.materialx("ND_extract_color4", texture, 3)
+        case "float":
+            luminance = gf.Vec3f(*PyOpenColorIO.GetCurrentConfig().getDefaultLumaCoefs())
+            return network.materialx("ND_dotproduct_vector3", network.materialx("ND_convert_color4_vector3", texture), luminance)
+        case "color4":
+            return texture
+        case _:
+            return network.materialx(f"ND_convert_color4_{kind}", texture)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -67,10 +67,6 @@ class FeatureWriter(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _value(adjustment: Adjustment, /) -> ast.ValueRecord:
-    return ast.ValueRecord(xPlacement=adjustment.dx, yPlacement=adjustment.dy, xAdvance=adjustment.advance, yAdvance=adjustment.vertical_advance or None)
-
-
 def _blocks(name: str, lookup: Lookups, /) -> tuple[ast.LookupBlock, ...]:
     """Returns a lookup's block under its own flags, a chaining lookup's nested lookups first and its chaining block last."""
     nested: tuple[ast.LookupBlock, ...] = ()
@@ -105,6 +101,10 @@ def _blocks(name: str, lookup: Lookups, /) -> tuple[ast.LookupBlock, ...]:
     block = ast.LookupBlock(name)
     block.statements = [ast.LookupFlagStatement(lookup.flags, *marks), *statements]
     return (*nested, block)
+
+
+def _value(adjustment: Adjustment, /) -> ast.ValueRecord:
+    return ast.ValueRecord(xPlacement=adjustment.dx, yPlacement=adjustment.dy, xAdvance=adjustment.advance, yAdvance=adjustment.vertical_advance or None)
 
 
 def _chained[L: Single | Ligatures | Positions](

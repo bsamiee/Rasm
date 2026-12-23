@@ -26,14 +26,6 @@ def placeable_nodes(tree: bpy.types.NodeTree, namespace: str) -> dict[str, bpy.t
     return {node.name: node for node in owned(tree, namespace).values() if not isinstance(node, bpy.types.NodeFrame)}
 
 
-def node_size(node: bpy.types.Node, scale: float) -> tuple[float, float]:
-    """Measured node box in UI units, falling back to native width/height estimates before first draw."""
-    measured = node.dimensions
-    width, height = measured.x, measured.y
-    rows = sum(socket.enabled and not socket.hide for socket in chain(node.inputs, node.outputs)) if height == 0.0 and not node.hide else 0
-    return (width / scale if width > 0.0 else max(node.width, node.bl_width_default), height / scale if height > 0.0 else max(node.height, node.bl_height_default, 40.0 + 22.0 * rows))
-
-
 def arranged_positions[K: Hashable](
     sizes: Mapping[K, tuple[float, float]],
     links: Iterable[tuple[K, int, K]],
@@ -103,6 +95,14 @@ def compute_moves(
 
     arranged = arranged_positions(sizes, links, lambda name: marked[name].parent, origin, across=across, down=down, band=band)
     return ((marked[name], at) for name, at in arranged.items() if not LOCATION.equal(LOCATION.read(marked[name]), at))
+
+
+def node_size(node: bpy.types.Node, scale: float) -> tuple[float, float]:
+    """Measured node box in UI units, falling back to native width/height estimates before first draw."""
+    measured = node.dimensions
+    width, height = measured.x, measured.y
+    rows = sum(socket.enabled and not socket.hide for socket in chain(node.inputs, node.outputs)) if height == 0.0 and not node.hide else 0
+    return (width / scale if width > 0.0 else max(node.width, node.bl_width_default), height / scale if height > 0.0 else max(node.height, node.bl_height_default, 40.0 + 22.0 * rows))
 
 
 def node_moves(tree: bpy.types.NodeTree, namespace: str, *, across: float = 80.0, down: float = 20.0, band: float = 60.0) -> tuple[tuple[str, tuple[float, float]], ...]:

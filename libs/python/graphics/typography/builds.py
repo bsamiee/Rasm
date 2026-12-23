@@ -66,6 +66,40 @@ class Construction:
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def metered(font: TTFont, info: ufoLib2.objects.Info, metrics: VerticalMetrics, /) -> None:
+    """Writes the line and win metrics of a record into a compiled font's `hhea` and `OS/2` tables and the UFO info it compiles from, so source and binary agree."""
+    hhea, os2 = font["hhea"], font["OS/2"]
+    info.ascender = hhea.ascent = metrics.ascender
+    info.descender = hhea.descent = metrics.descender
+    info.openTypeOS2WinAscent = metrics.win_ascent
+    info.openTypeOS2WinDescent = metrics.win_descent
+    vars(os2).update(sTypoAscender=metrics.ascender, sTypoDescender=metrics.descender, usWinAscent=metrics.win_ascent, usWinDescent=metrics.win_descent)
+
+
+def constructed(original: Binary, face: Faces, corpus: Corpus, /, *, joinings: Joinings) -> Outcome[Construction]:
+    """Imports an original under a face's design record, folds the face's drawing rules over it, and constructs its UFO and ufo2ft font with metrics measured on its own layout.
+
+    Args:
+        original: Font the face is rebuilt from.
+        face: Design record whose plan the rules execute.
+        corpus: Runs the rules and metrics measure.
+        joinings: Unicode joining type and group of each code point.
+
+    Returns:
+        Ok(construction), the faults of the import and of the first refused rule, its name leading each fault's member, and `FAILED` for an outline operation the native boolean refuses or feature code the compiler refuses.
+    """
+    plan = planned(face)
+    try:
+        executed: Outcome[Source] = reduce(
+            lambda held, rule: held.bind(lambda source: rule.applied(source, original=original, corpus=corpus, joinings=joinings).map_error(partial(_named, type(rule).__name__.lower()))),
+            (rule for rule in plan if not isinstance(rule, Metrics)),
+            imported(original, face, joinings),
+        )
+        return executed.map(partial(_built, next(rule for rule in plan if isinstance(rule, Metrics)), corpus))
+    except (PathOpsError, FeatureLibError) as error:
+        return Error(Fault.of(Reason.FAILED, face.postscript, error))
+
+
 def _named(rule: str, faults: Faults, /) -> Faults:
     """Prefixes each fault's member with the rule that refused."""
     head, *rest = (msgspec.structs.replace(fault, member=rule if fault.member is None else f"{rule} {fault.member}") for fault in faults)
@@ -142,40 +176,6 @@ def _built(rule: Metrics, corpus: Corpus, source: Source, /) -> Construction:
     font["head"].modified = font["head"].created
     font.recalcTimestamp = False
     return Construction(source=msgspec.structs.replace(source, metrics=vertical), ufo=ufo, font=font)
-
-
-def metered(font: TTFont, info: ufoLib2.objects.Info, metrics: VerticalMetrics, /) -> None:
-    """Writes the line and win metrics of a record into a compiled font's `hhea` and `OS/2` tables and the UFO info it compiles from, so source and binary agree."""
-    hhea, os2 = font["hhea"], font["OS/2"]
-    info.ascender = hhea.ascent = metrics.ascender
-    info.descender = hhea.descent = metrics.descender
-    info.openTypeOS2WinAscent = metrics.win_ascent
-    info.openTypeOS2WinDescent = metrics.win_descent
-    vars(os2).update(sTypoAscender=metrics.ascender, sTypoDescender=metrics.descender, usWinAscent=metrics.win_ascent, usWinDescent=metrics.win_descent)
-
-
-def constructed(original: Binary, face: Faces, corpus: Corpus, /, *, joinings: Joinings) -> Outcome[Construction]:
-    """Imports an original under a face's design record, folds the face's drawing rules over it, and constructs its UFO and ufo2ft font with metrics measured on its own layout.
-
-    Args:
-        original: Font the face is rebuilt from.
-        face: Design record whose plan the rules execute.
-        corpus: Runs the rules and metrics measure.
-        joinings: Unicode joining type and group of each code point.
-
-    Returns:
-        Ok(construction), the faults of the import and of the first refused rule, its name leading each fault's member, and `FAILED` for an outline operation the native boolean refuses or feature code the compiler refuses.
-    """
-    plan = planned(face)
-    try:
-        executed: Outcome[Source] = reduce(
-            lambda held, rule: held.bind(lambda source: rule.applied(source, original=original, corpus=corpus, joinings=joinings).map_error(partial(_named, type(rule).__name__.lower()))),
-            (rule for rule in plan if not isinstance(rule, Metrics)),
-            imported(original, face, joinings),
-        )
-        return executed.map(partial(_built, next(rule for rule in plan if isinstance(rule, Metrics)), corpus))
-    except (PathOpsError, FeatureLibError) as error:
-        return Error(Fault.of(Reason.FAILED, face.postscript, error))
 
 
 def compressed(data: bytes, /) -> bytes:

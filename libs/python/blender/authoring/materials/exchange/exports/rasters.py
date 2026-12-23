@@ -132,70 +132,6 @@ def unclipped(field: Field, files: TextureFiles, /) -> Field:
 # --- [RENDERING]
 
 
-def resampled(values: NDArray[numpy.float32], uv: NDArray[numpy.float64], image: Texture, /) -> NDArray[numpy.float32]:
-    """Samples a pixel plane at UV coordinates under the image's wrap, border and filter."""
-    height, width = values.shape[:2]
-    xy = uv * (width, -height) + (-0.5, height - 0.5)
-
-    def address(axis: NDArray[numpy.intp], size: int, mode: str, /) -> NDArray[numpy.intp]:
-        match mode:
-            case "repeat":
-                return axis % size
-            case "mirror":
-                return numpy.minimum(axis % (2 * size), (-axis - 1) % (2 * size))
-            case _:
-                return numpy.clip(axis, 0, size - 1)
-
-    def lookup(indices: NDArray[numpy.intp], /) -> NDArray[numpy.float32]:
-        x, y = indices[..., 0], indices[..., 1]
-        u, v = image.wrap
-        border = ((u == "black") & ((x < 0) | (x >= width))) | ((v == "black") & ((y < 0) | (y >= height)))
-        return numpy.where(border[..., None], numpy.asarray(image.fallback, dtype=numpy.float32), values[address(y, height, v), address(x, width, u)])
-
-    if image.filter == "closest":
-        return lookup(numpy.floor(xy + 0.5).astype(numpy.intp))
-    origin = numpy.floor(xy).astype(numpy.intp)
-    fraction = numpy.asarray(xy - origin, dtype=numpy.float32)
-    weighted = (lookup(numpy.add(origin, corner)) * numpy.prod(numpy.where(corner, fraction, 1.0 - fraction), axis=-1, keepdims=True) for corner in ((0, 0), (0, 1), (1, 0), (1, 1)))
-    return numpy.asarray(sum(weighted), dtype=numpy.float32)
-
-
-def rendered(field: Field, planes: Mapping[Texture, NDArray[numpy.float32]], frame: Coordinates, /) -> NDArray[numpy.float32]:
-    """Evaluates a field over sampled texture planes, reading its coordinates as their basis in the frame."""
-
-    @cache
-    def visit(row: Field, /) -> NDArray[numpy.float32]:
-        match row:
-            case Sample(texture=image, components=components):
-                gain, bias = row.coefficients()
-                return numpy.asarray(planes[image][..., components] * gain + bias, dtype=numpy.float32)
-            case Expression(calculate=calculate, operands=operands):
-                return numpy.asarray(calculate(*map(visit, operands)), dtype=numpy.float32)
-            case Coordinates(chart=chart, matrix=matrix) if chart == frame.chart:
-                return numpy.asarray(numpy.reshape(matrix, (2, 2)) @ numpy.linalg.pinv(numpy.reshape(frame.matrix, (2, 2))), dtype=numpy.float32)
-            case _:
-                return numpy.atleast_1d(numpy.asarray(row, dtype=numpy.float32))
-
-    with numpy.errstate(divide="ignore", invalid="ignore", over="ignore"):
-        return visit(field)
-
-
-def placement(image: Coordinates, frame: Coordinates, /) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64]]:
-    """Maps the UV of a frame to an image's UV over the same chart, as a matrix and an offset."""
-    if image == frame:
-        return numpy.eye(2), numpy.zeros(2)
-    matrix = numpy.reshape(image.matrix, (2, 2)) @ numpy.linalg.inv(numpy.reshape(frame.matrix, (2, 2)))
-    return matrix, numpy.subtract(image.offset, matrix @ frame.offset)
-
-
-def sample_grid(rows: tuple[tuple[NDArray[numpy.float64], NDArray[numpy.float32]], ...], /) -> NDArray[numpy.float64]:
-    """Places pixel centers over the unit square at twice the finest texel rate among placed planes."""
-    rates = tuple(numpy.abs(matrix * numpy.array(plane.shape[1::-1])[:, None]).sum(axis=0) for matrix, plane in rows)
-    columns, height = map(int, 1 + numpy.ceil(2 * numpy.max(rates, axis=0)))
-    u, v = numpy.meshgrid((numpy.arange(columns) + 0.5) / columns, 1.0 - (numpy.arange(height) + 0.5) / height)
-    return numpy.stack((u, v), axis=-1)
-
-
 def field_rasterizer(stage: object, /, *, config: PyOpenColorIO.Config | None = None) -> Callable[[Field, object, Callable[[str], Coordinates]], Field]:
     """Returns a function reducing a field to a constant or to one texture sample Preview Surface can read.
 
@@ -256,6 +192,70 @@ def field_rasterizer(stage: object, /, *, config: PyOpenColorIO.Config | None = 
         return Sample(replace(first, asset=f"./{relative}", coordinates=frame, source_space=role, wrap=wrap, fallback=missing, filter="linear"), tuple(range(width)), bias=bias)
 
     return rasterize
+
+
+def rendered(field: Field, planes: Mapping[Texture, NDArray[numpy.float32]], frame: Coordinates, /) -> NDArray[numpy.float32]:
+    """Evaluates a field over sampled texture planes, reading its coordinates as their basis in the frame."""
+
+    @cache
+    def visit(row: Field, /) -> NDArray[numpy.float32]:
+        match row:
+            case Sample(texture=image, components=components):
+                gain, bias = row.coefficients()
+                return numpy.asarray(planes[image][..., components] * gain + bias, dtype=numpy.float32)
+            case Expression(calculate=calculate, operands=operands):
+                return numpy.asarray(calculate(*map(visit, operands)), dtype=numpy.float32)
+            case Coordinates(chart=chart, matrix=matrix) if chart == frame.chart:
+                return numpy.asarray(numpy.reshape(matrix, (2, 2)) @ numpy.linalg.pinv(numpy.reshape(frame.matrix, (2, 2))), dtype=numpy.float32)
+            case _:
+                return numpy.atleast_1d(numpy.asarray(row, dtype=numpy.float32))
+
+    with numpy.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        return visit(field)
+
+
+def placement(image: Coordinates, frame: Coordinates, /) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64]]:
+    """Maps the UV of a frame to an image's UV over the same chart, as a matrix and an offset."""
+    if image == frame:
+        return numpy.eye(2), numpy.zeros(2)
+    matrix = numpy.reshape(image.matrix, (2, 2)) @ numpy.linalg.inv(numpy.reshape(frame.matrix, (2, 2)))
+    return matrix, numpy.subtract(image.offset, matrix @ frame.offset)
+
+
+def sample_grid(rows: tuple[tuple[NDArray[numpy.float64], NDArray[numpy.float32]], ...], /) -> NDArray[numpy.float64]:
+    """Places pixel centers over the unit square at twice the finest texel rate among placed planes."""
+    rates = tuple(numpy.abs(matrix * numpy.array(plane.shape[1::-1])[:, None]).sum(axis=0) for matrix, plane in rows)
+    columns, height = map(int, 1 + numpy.ceil(2 * numpy.max(rates, axis=0)))
+    u, v = numpy.meshgrid((numpy.arange(columns) + 0.5) / columns, 1.0 - (numpy.arange(height) + 0.5) / height)
+    return numpy.stack((u, v), axis=-1)
+
+
+def resampled(values: NDArray[numpy.float32], uv: NDArray[numpy.float64], image: Texture, /) -> NDArray[numpy.float32]:
+    """Samples a pixel plane at UV coordinates under the image's wrap, border and filter."""
+    height, width = values.shape[:2]
+    xy = uv * (width, -height) + (-0.5, height - 0.5)
+
+    def address(axis: NDArray[numpy.intp], size: int, mode: str, /) -> NDArray[numpy.intp]:
+        match mode:
+            case "repeat":
+                return axis % size
+            case "mirror":
+                return numpy.minimum(axis % (2 * size), (-axis - 1) % (2 * size))
+            case _:
+                return numpy.clip(axis, 0, size - 1)
+
+    def lookup(indices: NDArray[numpy.intp], /) -> NDArray[numpy.float32]:
+        x, y = indices[..., 0], indices[..., 1]
+        u, v = image.wrap
+        border = ((u == "black") & ((x < 0) | (x >= width))) | ((v == "black") & ((y < 0) | (y >= height)))
+        return numpy.where(border[..., None], numpy.asarray(image.fallback, dtype=numpy.float32), values[address(y, height, v), address(x, width, u)])
+
+    if image.filter == "closest":
+        return lookup(numpy.floor(xy + 0.5).astype(numpy.intp))
+    origin = numpy.floor(xy).astype(numpy.intp)
+    fraction = numpy.asarray(xy - origin, dtype=numpy.float32)
+    weighted = (lookup(numpy.add(origin, corner)) * numpy.prod(numpy.where(corner, fraction, 1.0 - fraction), axis=-1, keepdims=True) for corner in ((0, 0), (0, 1), (1, 0), (1, 1)))
+    return numpy.asarray(sum(weighted), dtype=numpy.float32)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

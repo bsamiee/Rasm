@@ -373,18 +373,18 @@ def emitted(path: pathlib.Path, subimages: Callable[[OpenImageIO.ImageOutput], t
 # --- [COLOR_TAGS]
 
 
-@functools.cache
-def default_color_config() -> OpenImageIO.ColorConfig:
-    """Uses OpenImageIO's built-in color metadata when the caller supplies no color config."""
-    return OpenImageIO.ColorConfig()
-
-
 def cicp_code(interop_id: str, color_config: OpenImageIO.ColorConfig | None) -> Option[CicpCode]:
     """Resolves CICP primaries and transfer through OpenImageIO, describing full-range RGB output."""
     held = default_color_config() if color_config is None else color_config
     bare = interop_id.rpartition(":")[2]
     native = next((code for name in dict.fromkeys((interop_id, bare)) if (code := held.get_cicp(name)) is not None), None)
     return Some((int(native[0]), int(native[1]), 0, 1)) if native is not None else option.of_optional(INTEROP_TO_CICP.get(bare))
+
+
+@functools.cache
+def default_color_config() -> OpenImageIO.ColorConfig:
+    """Uses OpenImageIO's built-in color metadata when the caller supplies no color config."""
+    return OpenImageIO.ColorConfig()
 
 
 def profile(config: PyOpenColorIO.Config, colorspace: str) -> Outcome[Option[bytes]]:

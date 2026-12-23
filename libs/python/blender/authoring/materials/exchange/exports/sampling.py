@@ -78,13 +78,6 @@ def height_normal(height: Field, strength: Field, reference: Coordinates, /) -> 
     return expression(encoded, height, strength, reference)
 
 
-def layered_normal(surface: NDArray[numpy.float32], detail: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
-    """Reorients a detail normal around a base normal."""
-    tangent = numpy.add(surface, FLAT_NORMAL)
-    flipped = detail * (-1.0, -1.0, 1.0)
-    return normalized(tangent * dot(tangent, flipped) - flipped * tangent[..., 2:3])
-
-
 def decoded_normal(image: Field, strength: Field, base: Field, /, *, axes: int) -> Field:
     """Decodes a tangent normal, scaling its slope by one strength or by one per axis."""
     if any(texture.source_space != PyOpenColorIO.ROLE_DATA for texture in field_textures(image)):
@@ -92,6 +85,13 @@ def decoded_normal(image: Field, strength: Field, base: Field, /, *, axes: int) 
     x, y = (selected_channels(strength, (index,)) for index in range(2)) if axes == 2 else (strength, strength)
     decoded = componentwise(numpy.multiply, componentwise(numpy.subtract, componentwise(numpy.multiply, image, 2.0), 1.0), combined(x, y, 1.0))
     return decoded if base == FLAT_NORMAL else expression(layered_normal, base, decoded)
+
+
+def layered_normal(surface: NDArray[numpy.float32], detail: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
+    """Reorients a detail normal around a base normal."""
+    tangent = numpy.add(surface, FLAT_NORMAL)
+    flipped = detail * (-1.0, -1.0, 1.0)
+    return normalized(tangent * dot(tangent, flipped) - flipped * tangent[..., 2:3])
 
 
 # --- [COORDINATES]
@@ -137,22 +137,6 @@ def rotated_coordinates(coordinates: Coordinates, amount: Field, axis: Field, /)
 
 
 # --- [NODES]
-
-
-def image_sample(kind: str, read: Callable[[str], Operand], fallback: Field, coordinates: Callable[[], Coordinates], /) -> Field:
-    """Samples the channels a MaterialX image type reads, its default value when it names no file."""
-    asset = read("file")
-    if not isinstance(asset, ImageAsset) or not asset.path:
-        return fallback
-    uv = coordinates()
-    if not uv.chart:
-        raise MaterialXError(asset.path, "unresolved image coordinates")
-    color, width = kind.startswith("color"), component_count(kind)
-    border = (*float_values(fallback), 0.0, 0.0, 1.0)
-    fill = (*border[:width], *((0.0,) * (3 - width)), 1.0)[:4]
-    u, v = (ADDRESS_MODES[str(read(key))][1] for key in ("uaddressmode", "vaddressmode"))
-    texture = Texture(asset.path, uv, asset.space if color else PyOpenColorIO.ROLE_DATA, (u, v), fill, str(read("filtertype")), color)
-    return Sample(texture, tuple(range(width)))
 
 
 def node_field(declaration: NodeDef, output: Output, read: Callable[[str], Operand], charts: UvCharts, /, *, primary_frame: bool = True) -> Field:
@@ -201,6 +185,22 @@ def node_field(declaration: NodeDef, output: Output, read: Callable[[str], Opera
             if isinstance(graph, NodeGraph) and not isinstance(value := implementation_field(graph, output.getName(), read, charts), str | ImageAsset):
                 return value
     raise MaterialXError(name, kind, output.getName(), "unsupported Preview field")
+
+
+def image_sample(kind: str, read: Callable[[str], Operand], fallback: Field, coordinates: Callable[[], Coordinates], /) -> Field:
+    """Samples the channels a MaterialX image type reads, its default value when it names no file."""
+    asset = read("file")
+    if not isinstance(asset, ImageAsset) or not asset.path:
+        return fallback
+    uv = coordinates()
+    if not uv.chart:
+        raise MaterialXError(asset.path, "unresolved image coordinates")
+    color, width = kind.startswith("color"), component_count(kind)
+    border = (*float_values(fallback), 0.0, 0.0, 1.0)
+    fill = (*border[:width], *((0.0,) * (3 - width)), 1.0)[:4]
+    u, v = (ADDRESS_MODES[str(read(key))][1] for key in ("uaddressmode", "vaddressmode"))
+    texture = Texture(asset.path, uv, asset.space if color else PyOpenColorIO.ROLE_DATA, (u, v), fill, str(read("filtertype")), color)
+    return Sample(texture, tuple(range(width)))
 
 
 def implementation_field(graph: NodeGraph, output: str, external: Callable[[str], Operand], charts: UvCharts, /) -> Operand:

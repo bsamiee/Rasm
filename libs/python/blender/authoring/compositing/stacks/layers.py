@@ -146,6 +146,9 @@ class StackLayer[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
         return not self.blend.masks and not self.matte and not self.effects
 
 
+EFFECTS: Final[Key] = StackLayer.effects.__name__
+
+
 @final
 class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True):
     """Layers ordered bottom first over a transparent frame, the list drawing them top first."""
@@ -218,6 +221,9 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
         return changed.to_result_with(partial(Fault.of, Reason.ABSENT, type(self), member=target))
 
 
+LAYERS: Final[MemberDescriptorType] = LayerStack.__dict__["_layers"]
+
+
 @final
 class StoredLayer[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True):
     """Structure of one layer the stack group stores under the layer key, its name, flags, and order held by its layer row."""
@@ -231,9 +237,6 @@ class StoredLayer[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen
         """Effects stored in stack order."""
         return self._effects
 
-
-LAYERS: Final[MemberDescriptorType] = LayerStack.__dict__["_layers"]
-EFFECTS: Final[Key] = StackLayer.effects.__name__
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -161,29 +161,6 @@ def _flushed_tree(path: Path, /) -> None:
         _flushed((path,))
 
 
-def _directory_moved(source: Path, target: Path, /) -> None:
-    match os.name:
-        case "nt":
-            source.rename(target)
-        case _:
-            target.mkdir()
-            with ExitStack() as rollback:
-                rollback.callback(target.rmdir)
-                source.replace(target)
-                rollback.pop_all()
-
-
-def _linked(source: Path, target: Path, /) -> None:
-    with ExitStack() as rollback:
-        if source.is_symlink():
-            target.symlink_to(source.readlink(), target_is_directory=source.is_dir())
-        else:
-            target.hardlink_to(source)
-        rollback.callback(target.unlink)
-        source.unlink()
-        rollback.pop_all()
-
-
 def no_clobber_move(source: Path, target: Path, /) -> None:
     """Moves an entry onto a free target, including case-only renames and moves between filesystems."""
     move, copy, remove = (
@@ -214,16 +191,27 @@ def no_clobber_move(source: Path, target: Path, /) -> None:
     _flushed({source.parent, target.parent})
 
 
-def _placed(place: Callable[[Path, Path], None], stage: Path, path: Path, /) -> None:
-    _flushed_tree(stage)
-    with ExitStack() as staged, ExitStack() as undo:
-        if place is not no_clobber_move and stage.is_dir(follow_symlinks=False) and path.is_dir(follow_symlinks=False):
-            prior = Path(staged.enter_context(tempfile.TemporaryDirectory(dir=stage.parent))) / path.name
-            path.replace(prior)
-            undo.callback(prior.replace, path)
-        place(stage, path)
-        undo.pop_all()
-    _flushed((path.parent,))
+def _directory_moved(source: Path, target: Path, /) -> None:
+    match os.name:
+        case "nt":
+            source.rename(target)
+        case _:
+            target.mkdir()
+            with ExitStack() as rollback:
+                rollback.callback(target.rmdir)
+                source.replace(target)
+                rollback.pop_all()
+
+
+def _linked(source: Path, target: Path, /) -> None:
+    with ExitStack() as rollback:
+        if source.is_symlink():
+            target.symlink_to(source.readlink(), target_is_directory=source.is_dir())
+        else:
+            target.hardlink_to(source)
+        rollback.callback(target.unlink)
+        source.unlink()
+        rollback.pop_all()
 
 
 def committed(path: Path, write: bytes | Callable[[Path], Outcome[object]], /, *, place: Callable[[Path, Path], None] = os.replace) -> Outcome[Path]:
@@ -250,6 +238,18 @@ def committed(path: Path, write: bytes | Callable[[Path], Outcome[object]], /, *
                     return Ok(path)
     except OSError as cause:
         return Error(Fault.of(Reason.UNWRITABLE, path, cause))
+
+
+def _placed(place: Callable[[Path, Path], None], stage: Path, path: Path, /) -> None:
+    _flushed_tree(stage)
+    with ExitStack() as staged, ExitStack() as undo:
+        if place is not no_clobber_move and stage.is_dir(follow_symlinks=False) and path.is_dir(follow_symlinks=False):
+            prior = Path(staged.enter_context(tempfile.TemporaryDirectory(dir=stage.parent))) / path.name
+            path.replace(prior)
+            undo.callback(prior.replace, path)
+        place(stage, path)
+        undo.pop_all()
+    _flushed((path.parent,))
 
 
 def files_copied(pairs: Iterable[tuple[Path, Path]]) -> Outcome[tuple[Path, ...]]:

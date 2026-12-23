@@ -52,27 +52,6 @@ def _scaled_integer(raw: str, scale: int, /) -> int | None:
     return round(value) if isfinite(value) else None
 
 
-def _completed_view_start(log_text: str, start: int, end: int, /) -> int | None:
-    match max(_VIEW_TIMING_START.finditer(log_text, start, end), key=re.Match.start, default=None):
-        case None:
-            return start
-        case marker if marker.group("waiting") is None or _VIEW_FINISHED.search(log_text, marker.end(), end) is not None:
-            return marker.start()
-        case _:
-            return None
-
-
-def _sample_time_ns(log_text: str, start: int, end: int, /) -> int | None:
-    return next(
-        (
-            sample_ns
-            for pattern in (_AVERAGE, _PATH_TRACING_AVERAGE)
-            if (samples := pattern.findall(log_text, start, end)) and (sample_ns := _scaled_integer(samples[-1], _NANOSECONDS_PER_SECOND)) is not None
-        ),
-        None,
-    )
-
-
 def parse_cycles_log(log_text: str, /) -> tuple[CyclesMetrics, ...]:
     """Extracts completed Cycles render callbacks from one ordered log stream."""
     if _RENDER_TIME_LABEL not in log_text:
@@ -91,6 +70,27 @@ def parse_cycles_log(log_text: str, /) -> tuple[CyclesMetrics, ...]:
         if (seconds := boundary.group("seconds")) is not None and (render_ns := _scaled_integer(seconds, _NANOSECONDS_PER_SECOND)) is not None
         if _CANCELLED.search(log_text, start := 0 if previous is None else previous.end(), boundary.start()) is None
         if (view_start := _completed_view_start(log_text, start, boundary.start())) is not None
+    )
+
+
+def _completed_view_start(log_text: str, start: int, end: int, /) -> int | None:
+    match max(_VIEW_TIMING_START.finditer(log_text, start, end), key=re.Match.start, default=None):
+        case None:
+            return start
+        case marker if marker.group("waiting") is None or _VIEW_FINISHED.search(log_text, marker.end(), end) is not None:
+            return marker.start()
+        case _:
+            return None
+
+
+def _sample_time_ns(log_text: str, start: int, end: int, /) -> int | None:
+    return next(
+        (
+            sample_ns
+            for pattern in (_AVERAGE, _PATH_TRACING_AVERAGE)
+            if (samples := pattern.findall(log_text, start, end)) and (sample_ns := _scaled_integer(samples[-1], _NANOSECONDS_PER_SECOND)) is not None
+        ),
+        None,
     )
 
 

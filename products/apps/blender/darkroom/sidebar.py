@@ -238,63 +238,9 @@ def toggle_difference_proof(call: Call[Empty]) -> Outcome[Answer]:
 # --- [LAYOUTS]
 
 
-def readout(read: Callable[[Identity, bpy.types.Context], Iterable[str | Keywords]]) -> Layout:
-    return Layout(builder=Some(lambda identity: Ok((Label(text=partial(read, identity)),))))
-
-
 def render_property(*path: str, **keywords: Scalar) -> Property:
     """Draws an RNA property under the current scene's render settings."""
     return Property(target=Member(root=bpy.types.Scene, path=("render", *path)), keywords=keywords)
-
-
-def draw_strip(pages: Mapping[str, RowDraw], members: LocatedMembers, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context, /) -> None:
-    """Draws the selector and page from the same bound screen member."""
-    _, (settings, field) = members[0]
-    aligned(layout).prop(settings, field, expand=True)
-    seq.iter(lambda draw: draw(layout, holder, context))(option.of_optional(pages.get(getattr(settings, field))).to_list())
-
-
-def strip_pages(extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]], /) -> Mapping[StripMode, tuple[RowContent, ...]]:
-    """Declares the strip pages and the resources their controls need."""
-
-    def comparison[K: Hashable](view: SliceView[K], title: str, icon: Icon) -> Layout:
-        return Layout(
-            builder=Some(lambda identity: Ok((OperatorButton(target=view.opening, condition=Some(ProofReady(identity=identity)), keywords={"text": title}, icon=Some(icon)),))),
-            visible=Some(RESULT),
-            prerequisites=(view,),
-        )
-
-    return {
-        StripMode.LOOKS: (comparison(proof, "Compare Looks", "ARROW_LEFTRIGHT"), effect_chain.stack_editor.look, film_controls),
-        StripMode.STYLES: (
-            Layout(
-                rows=(styles, OperatorButton(target=import_texture_set, keywords={"text": "Import Texture Set"}), *extensions.get(WorkflowSlot.STYLE_SLICES, ())),
-                visible=Some(VIEW_SPACE),
-                prerequisites=(MaterialRegistration(),),
-            ),
-        ),
-        StripMode.TEST_STRIP: (
-            comparison(strip_proof, "Parameter Test Strip", "SEQ_STRIP_DUPLICATE"),
-            Property(target=Member(root=STRIP, path=("count",)), keywords={"slider": True}),
-            Layout(rows=(OperatorButton(target=finer_strip, keywords={"text": "Finer"}), OperatorButton(target=wider_strip, keywords={"text": "Wider"})), container=Some(aligned)),
-        ),
-        StripMode.VIEWS: (
-            Layout(rows=(camera_controls, *extensions.get(WorkflowSlot.CAMERA_PLAN, ())), visible=Some(VIEW_SPACE)),
-            Layout(rows=(daylight.environment.section(), daylight.section()), visible=Some(VIEW_SPACE), prerequisites=(daylight,)),
-            Layout(builder=Some(lambda identity: FrameSize().bound(identity).map(lambda framed: (Label(text=partial(framing_pixels, framed)),))), prerequisites=FrameSize.prerequisites),
-            render_property("resolution_percentage", text="Scale", slider=True),
-            Layout(rows=(render_property("resolution_x", text="Width"), render_property("resolution_y", text="Height")), container=Some(aligned)),
-            render_property(BORDER_ENABLED.descriptor.prop.identifier, text="Render Region"),
-            Layout(rows=(render_property("use_crop_to_border", text="Crop to Region"),), visible=Some(BORDER_ENABLED)),
-            Layout(rows=(OperatorButton(target=camera_border), OperatorButton(target=selection_border)), container=Some(aligned), visible=Some(VIEW_SPACE)),
-            Collapsible(
-                key=Some("production_queue"),
-                title=Some("Production & Queue"),
-                default_closed=True,
-                rows=(*production, *extensions.get(WorkflowSlot.NIGHT_QUEUE, ()), *extensions.get(WorkflowSlot.MORNING_WALL, ())),
-            ),
-        ),
-    }
 
 
 def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] = MappingProxyType({})) -> Panel:
@@ -400,6 +346,60 @@ def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] 
         icon="IMAGE_DATA",
         options=frozenset({"HIDE_HEADER"}),
     )
+
+
+def strip_pages(extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]], /) -> Mapping[StripMode, tuple[RowContent, ...]]:
+    """Declares the strip pages and the resources their controls need."""
+
+    def comparison[K: Hashable](view: SliceView[K], title: str, icon: Icon) -> Layout:
+        return Layout(
+            builder=Some(lambda identity: Ok((OperatorButton(target=view.opening, condition=Some(ProofReady(identity=identity)), keywords={"text": title}, icon=Some(icon)),))),
+            visible=Some(RESULT),
+            prerequisites=(view,),
+        )
+
+    return {
+        StripMode.LOOKS: (comparison(proof, "Compare Looks", "ARROW_LEFTRIGHT"), effect_chain.stack_editor.look, film_controls),
+        StripMode.STYLES: (
+            Layout(
+                rows=(styles, OperatorButton(target=import_texture_set, keywords={"text": "Import Texture Set"}), *extensions.get(WorkflowSlot.STYLE_SLICES, ())),
+                visible=Some(VIEW_SPACE),
+                prerequisites=(MaterialRegistration(),),
+            ),
+        ),
+        StripMode.TEST_STRIP: (
+            comparison(strip_proof, "Parameter Test Strip", "SEQ_STRIP_DUPLICATE"),
+            Property(target=Member(root=STRIP, path=("count",)), keywords={"slider": True}),
+            Layout(rows=(OperatorButton(target=finer_strip, keywords={"text": "Finer"}), OperatorButton(target=wider_strip, keywords={"text": "Wider"})), container=Some(aligned)),
+        ),
+        StripMode.VIEWS: (
+            Layout(rows=(camera_controls, *extensions.get(WorkflowSlot.CAMERA_PLAN, ())), visible=Some(VIEW_SPACE)),
+            Layout(rows=(daylight.environment.section(), daylight.section()), visible=Some(VIEW_SPACE), prerequisites=(daylight,)),
+            Layout(builder=Some(lambda identity: FrameSize().bound(identity).map(lambda framed: (Label(text=partial(framing_pixels, framed)),))), prerequisites=FrameSize.prerequisites),
+            render_property("resolution_percentage", text="Scale", slider=True),
+            Layout(rows=(render_property("resolution_x", text="Width"), render_property("resolution_y", text="Height")), container=Some(aligned)),
+            render_property(BORDER_ENABLED.descriptor.prop.identifier, text="Render Region"),
+            Layout(rows=(render_property("use_crop_to_border", text="Crop to Region"),), visible=Some(BORDER_ENABLED)),
+            Layout(rows=(OperatorButton(target=camera_border), OperatorButton(target=selection_border)), container=Some(aligned), visible=Some(VIEW_SPACE)),
+            Collapsible(
+                key=Some("production_queue"),
+                title=Some("Production & Queue"),
+                default_closed=True,
+                rows=(*production, *extensions.get(WorkflowSlot.NIGHT_QUEUE, ()), *extensions.get(WorkflowSlot.MORNING_WALL, ())),
+            ),
+        ),
+    }
+
+
+def draw_strip(pages: Mapping[str, RowDraw], members: LocatedMembers, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context, /) -> None:
+    """Draws the selector and page from the same bound screen member."""
+    _, (settings, field) = members[0]
+    aligned(layout).prop(settings, field, expand=True)
+    seq.iter(lambda draw: draw(layout, holder, context))(option.of_optional(pages.get(getattr(settings, field))).to_list())
+
+
+def readout(read: Callable[[Identity, bpy.types.Context], Iterable[str | Keywords]]) -> Layout:
+    return Layout(builder=Some(lambda identity: Ok((Label(text=partial(read, identity)),))))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

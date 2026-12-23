@@ -253,6 +253,8 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
         programs(reticle_batch.cache_clear),
     )
 
+    # --- [REGISTRATION]
+
     @contextmanager
     def acquisitions(self, identity: Identity) -> Generator[Outcome[Acquisitions]]:
         """Registers viewport metering, the exposure readout, and region editing."""

@@ -23,6 +23,11 @@ def canonical(tree: Tree[int, str, str], /) -> tuple[tuple[str, ...], dict[str, 
     return tree.roots, {key: (dict(owner.rows), owner.children) for key, owner in tree.rows}
 
 
+def digest(value: object, /) -> str:
+    """Returns the digest of a deterministic encoding of edits or a canonical tree, each edit named by its kind."""
+    return digest_bytes(msgspec.json.encode(value, order="deterministic", enc_hook=_builtin))
+
+
 def _builtin(value: object, /) -> object:
     """Encodes an edit's optional parent and read-only value mappings."""
     match value:
@@ -32,11 +37,6 @@ def _builtin(value: object, /) -> object:
             return dict(value)
         case _:
             raise NotImplementedError(type(value))
-
-
-def digest(value: object, /) -> str:
-    """Returns the digest of a deterministic encoding of edits or a canonical tree, each edit named by its kind."""
-    return digest_bytes(msgspec.json.encode(value, order="deterministic", enc_hook=_builtin))
 
 
 # --- [FIXTURES] -------------------------------------------------------------------------

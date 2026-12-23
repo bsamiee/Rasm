@@ -64,25 +64,6 @@ def axial_depths(view: Matrix, points: NDArray[numpy.float32], /) -> NDArray[num
     return numpy.asarray(-axis[3] - points @ axis[:3], dtype=numpy.float64)
 
 
-def fit_pose(matrix: Matrix, points: NDArray[numpy.float32], location: Vector, nearest: float, /) -> Matrix:
-    pose = matrix.copy()
-    pose.translation = location
-    frame = pose.normalized()
-    view = frame.inverted()
-    axis = numpy.asarray(view[2].xyz, dtype=numpy.float64)
-    backward = numpy.asarray(frame.transposed()[2].xyz, dtype=numpy.float64)
-    clearance = float(numpy.nextafter(numpy.float32(nearest), numpy.float32(numpy.inf)))
-    distance = max(0.0, clearance - float(axial_depths(view, points).min()))
-    match distance:
-        case 0.0:
-            return pose
-        case _:
-            translated = numpy.asarray(location, numpy.float64) + backward * (distance / float(axis @ backward))
-            outward = numpy.nextafter(translated.astype(numpy.float32), numpy.copysign(numpy.float32(numpy.inf), axis).astype(numpy.float32))
-            pose.translation = Vector(numpy.where(axis == 0.0, translated, outward).tolist())
-            return pose
-
-
 def place_camera(item: bpy.types.Object, camera: bpy.types.Camera, depsgraph: bpy.types.Depsgraph, points: NDArray[numpy.float32], location: Vector, scale: float, /) -> Outcome[None]:
     near, far, ortho = (Descriptor.of(bpy.types.Camera, (name,), bpy.types.FloatProperty).prop for name in ("clip_start", "clip_end", "ortho_scale"))
     original = item.matrix_world.copy()
@@ -128,6 +109,25 @@ def place_camera(item: bpy.types.Object, camera: bpy.types.Camera, depsgraph: bp
     with ExitStack() as rollback:
         outcome = catch(fit_pose, exception=ValueError)(original, points, location, near.hard_min).bind(moved).map_error(refused).bind(clipped)
         return retained(outcome, rollback)
+
+
+def fit_pose(matrix: Matrix, points: NDArray[numpy.float32], location: Vector, nearest: float, /) -> Matrix:
+    pose = matrix.copy()
+    pose.translation = location
+    frame = pose.normalized()
+    view = frame.inverted()
+    axis = numpy.asarray(view[2].xyz, dtype=numpy.float64)
+    backward = numpy.asarray(frame.transposed()[2].xyz, dtype=numpy.float64)
+    clearance = float(numpy.nextafter(numpy.float32(nearest), numpy.float32(numpy.inf)))
+    distance = max(0.0, clearance - float(axial_depths(view, points).min()))
+    match distance:
+        case 0.0:
+            return pose
+        case _:
+            translated = numpy.asarray(location, numpy.float64) + backward * (distance / float(axis @ backward))
+            outward = numpy.nextafter(translated.astype(numpy.float32), numpy.copysign(numpy.float32(numpy.inf), axis).astype(numpy.float32))
+            pose.translation = Vector(numpy.where(axis == 0.0, translated, outward).tolist())
+            return pose
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

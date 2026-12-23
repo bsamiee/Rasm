@@ -233,11 +233,6 @@ def planned(
     return joined(lambda luminance, lobe: folded(luminance, lobe).bind(lambda parts: built_stack(*parts)), luminance_group(config), lobe_group())
 
 
-def stack_file(uid: int, frame: Option[int] = NOTHING) -> str:
-    """Returns the File Output name of a stack group's multilayer frame."""
-    return f"{OWNERSHIP.key}_{uid}_{frame.map(lambda number: str(number).zfill(4)).default_value('####')}"
-
-
 def source_node_expr(node: Key, source: RenderPass | NodeSource | Recombined, scene: bpy.types.Scene) -> Outcome[Expr]:
     """Builds the source node of the layer under `key` at default settings."""
     match source:
@@ -245,6 +240,11 @@ def source_node_expr(node: Key, source: RenderPass | NodeSource | Recombined, sc
             return Ok(render_layer(scene, name).keyed(node))
         case NodeSource(node=identifier):
             return subclass(bpy.types.Node, identifier).map(lambda kind: Expr(kind=kind, key=Some(node)))
+
+
+def stack_file(uid: int, frame: Option[int] = NOTHING) -> str:
+    """Returns the File Output name of a stack group's multilayer frame."""
+    return f"{OWNERSHIP.key}_{uid}_{frame.map(lambda number: str(number).zfill(4)).default_value('####')}"
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

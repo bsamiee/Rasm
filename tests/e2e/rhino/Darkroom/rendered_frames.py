@@ -21,26 +21,6 @@ _NATIVE_SAMPLE = numpy.dtype(numpy.float32)
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _verify[S: (numpy.uint8, numpy.float16)](artifacts: Path, write: Callable[[Path, NDArray[S | numpy.float32]], None], path: Path, expected: NDArray[S], actual: NDArray[S], context: str, /) -> None:
-    finite = numpy.isfinite(actual)
-    changed = numpy.any(~finite | (actual != expected), axis=-1)
-    if changed.any():
-        difference = numpy.full_like(actual, numpy.inf, dtype=numpy.float32)
-        numpy.subtract(actual, expected, dtype=numpy.float32, where=finite & numpy.isfinite(expected), out=difference)
-        numpy.abs(difference, out=difference)
-        y, x, channel = numpy.unravel_index(difference.argmax(), difference.shape)
-        artifacts.mkdir(parents=True, exist_ok=True)
-        folder = Path(mkdtemp(prefix=f"{path.stem}-", dir=artifacts))
-        copyfile(path, folder / f"actual{path.suffix}")
-        write(folder / f"expected{path.suffix}", expected)
-        write(folder / f"difference{path.suffix}", difference)
-        raise AssertionError(
-            f"{path} {context}, changed pixels {numpy.count_nonzero(changed)}/{changed.size} (allowed 0). "
-            f"Worst ({x}, {y}) {_RGB[channel]}, expected {expected[y, x, channel]:.9g}, actual {actual[y, x, channel]:.9g}, "
-            f"difference {difference[y, x, channel]:.9g} (allowed 0). Expected, actual and absolute difference in {folder}"
-        )
-
-
 def _verify_frame(artifacts: Path, png_path: Path, exr_path: Path, native_path: Path, phase: float, /) -> str:
     with Image.open(png_path, formats=["PNG"]) as image:
         numpy.testing.assert_equal((image.size, image.mode, image.tile[0].args), ((80, 64), _RGB, _RGB), err_msg=f"{png_path} size, mode, and 8-bit truecolor storage")
@@ -86,6 +66,26 @@ def _verify_frame(artifacts: Path, png_path: Path, exr_path: Path, native_path: 
     )
     assert numpy.any(expected != expected[:, :1, :]), f"{native_path} scene-linear beauty has no horizontal contrast across the sphere"
     return f"{png_path.name} phase {phase} cycles, exact RGB8. {exr_path.name} exact HALF RGB ZIP against {native_path.name}.\n"
+
+
+def _verify[S: (numpy.uint8, numpy.float16)](artifacts: Path, write: Callable[[Path, NDArray[S | numpy.float32]], None], path: Path, expected: NDArray[S], actual: NDArray[S], context: str, /) -> None:
+    finite = numpy.isfinite(actual)
+    changed = numpy.any(~finite | (actual != expected), axis=-1)
+    if changed.any():
+        difference = numpy.full_like(actual, numpy.inf, dtype=numpy.float32)
+        numpy.subtract(actual, expected, dtype=numpy.float32, where=finite & numpy.isfinite(expected), out=difference)
+        numpy.abs(difference, out=difference)
+        y, x, channel = numpy.unravel_index(difference.argmax(), difference.shape)
+        artifacts.mkdir(parents=True, exist_ok=True)
+        folder = Path(mkdtemp(prefix=f"{path.stem}-", dir=artifacts))
+        copyfile(path, folder / f"actual{path.suffix}")
+        write(folder / f"expected{path.suffix}", expected)
+        write(folder / f"difference{path.suffix}", difference)
+        raise AssertionError(
+            f"{path} {context}, changed pixels {numpy.count_nonzero(changed)}/{changed.size} (allowed 0). "
+            f"Worst ({x}, {y}) {_RGB[channel]}, expected {expected[y, x, channel]:.9g}, actual {actual[y, x, channel]:.9g}, "
+            f"difference {difference[y, x, channel]:.9g} (allowed 0). Expected, actual and absolute difference in {folder}"
+        )
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------

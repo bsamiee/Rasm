@@ -94,25 +94,6 @@ def _with_look(name: str, view: DisplayView) -> DisplayView:
     return msgspec.structs.replace(view, looks_override=None if name == NO_LOOK else name)
 
 
-def _offered_looks(identity: Identity, owner: Struct, _context: bpy.types.Context | None) -> tuple[IconedItem, ...]:
-    def offered(scene: bpy.types.Scene) -> tuple[IconedItem, ...]:
-        holder = _look_holder(identity, scene)
-        view = current_view(identity, scene).default_with(lambda _: viewed(holder))
-        return tuple(
-            (name, label, description, effect_chain.tiles.icon(identity, scene, item_key(LOOKS.key, name), Valued(Entry(Formation(display_view=_with_look(name, view))))).default_value(0), number)
-            for name, label, description, _, number in _look_choices(holder.view_settings)
-        )
-
-    return id_data(bpy.types.Scene, owner).map(offered).default_value(())
-
-
-def _current_look(identity: Identity, owner: Struct) -> int:
-    def number(settings: bpy.types.ColorManagedViewSettings) -> int:
-        return next((value for name, _, _, _, value in _look_choices(settings) if name == settings.look), 0)
-
-    return id_data(bpy.types.Scene, owner).map(lambda scene: number(_look_holder(identity, scene).view_settings)).default_value(0)
-
-
 @contextmanager
 def _look_callbacks(identity: Identity) -> Generator[Mapping[str, Callbacks[FormationLook]]]:
     def write(handle: Handle[bpy.types.Scene], look: str) -> Outcome[Option[str]]:
@@ -132,6 +113,25 @@ def _look_callbacks(identity: Identity) -> Generator[Mapping[str, Callbacks[Form
                     pass
 
         yield {LOOK.prop.identifier: Callbacks[FormationLook](items=partial(_offered_looks, identity), get=partial(_current_look, identity), set=pick)}
+
+
+def _offered_looks(identity: Identity, owner: Struct, _context: bpy.types.Context | None) -> tuple[IconedItem, ...]:
+    def offered(scene: bpy.types.Scene) -> tuple[IconedItem, ...]:
+        holder = _look_holder(identity, scene)
+        view = current_view(identity, scene).default_with(lambda _: viewed(holder))
+        return tuple(
+            (name, label, description, effect_chain.tiles.icon(identity, scene, item_key(LOOKS.key, name), Valued(Entry(Formation(display_view=_with_look(name, view))))).default_value(0), number)
+            for name, label, description, _, number in _look_choices(holder.view_settings)
+        )
+
+    return id_data(bpy.types.Scene, owner).map(offered).default_value(())
+
+
+def _current_look(identity: Identity, owner: Struct) -> int:
+    def number(settings: bpy.types.ColorManagedViewSettings) -> int:
+        return next((value for name, _, _, _, value in _look_choices(settings) if name == settings.look), 0)
+
+    return id_data(bpy.types.Scene, owner).map(lambda scene: number(_look_holder(identity, scene).view_settings)).default_value(0)
 
 
 # --- [TONES]

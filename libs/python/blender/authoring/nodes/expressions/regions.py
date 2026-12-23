@@ -71,6 +71,29 @@ def repeat_zone(
     )
 
 
+def carry_region(
+    pair: tuple[type[bpy.types.Node], type[bpy.types.Node]],
+    section: ZoneSection,
+    state: Iterable[tuple[SocketItem, Term]],
+    step: tuple[str, type[bpy.types.NodeSocket]],
+    body: Callable[[Expr, Mapping[str, Expr]], Mapping[str, Term]],
+    key: Option[Key],
+    /,
+    *,
+    initial: tuple[tuple[str, Term], ...] = (),
+    final: tuple[tuple[str, Term], ...] = (),
+    members: Members = MappingProxyType({}),
+) -> Mapping[str, Expr]:
+    """Carry ordered items from a paired entry through a body to its exit."""
+    entering, leaving = pair
+    operands = tuple(state)
+    ports = tuple(item for item, _ in operands)
+    entry = region_input(entering, key, *initial, *wire_sockets(section, operands))
+    result = body(entry.at(*step), project_sockets(entry, section, ports))
+    output = region_output(leaving, entry, key, ZoneItems.of(section, ports), members, *final, *bind_sockets(section, ports, result))
+    return project_sockets(output, section, ports)
+
+
 def closure_zone(signature: ClosureSignature, body: Callable[[Mapping[str, Expr]], Mapping[str, Term]], /, *, define_signature: bool = False, key: Option[Key] = NOTHING) -> Expr:
     """Defines a native closure value from a signature and a body."""
     entry = region_input(bpy.types.NodeClosureInput, key)
@@ -99,29 +122,6 @@ def region_input(kind: type[bpy.types.Node], key: Option[Key], /, *inputs: tuple
 def region_output(kind: type[bpy.types.Node], entry: Expr, key: Option[Key], items: ZoneItems, members: Members, /, *inputs: tuple[str, Term]) -> Expr:
     """Declare a region exit paired to its entry under the saved output key."""
     return Expr(kind=kind, inputs=inputs, members=members, content=Some(items), key=key.map(lambda base: f"{base}_out"), paired=Some(entry))
-
-
-def carry_region(
-    pair: tuple[type[bpy.types.Node], type[bpy.types.Node]],
-    section: ZoneSection,
-    state: Iterable[tuple[SocketItem, Term]],
-    step: tuple[str, type[bpy.types.NodeSocket]],
-    body: Callable[[Expr, Mapping[str, Expr]], Mapping[str, Term]],
-    key: Option[Key],
-    /,
-    *,
-    initial: tuple[tuple[str, Term], ...] = (),
-    final: tuple[tuple[str, Term], ...] = (),
-    members: Members = MappingProxyType({}),
-) -> Mapping[str, Expr]:
-    """Carry ordered items from a paired entry through a body to its exit."""
-    entering, leaving = pair
-    operands = tuple(state)
-    ports = tuple(item for item, _ in operands)
-    entry = region_input(entering, key, *initial, *wire_sockets(section, operands))
-    result = body(entry.at(*step), project_sockets(entry, section, ports))
-    output = region_output(leaving, entry, key, ZoneItems.of(section, ports), members, *final, *bind_sockets(section, ports, result))
-    return project_sockets(output, section, ports)
 
 
 # --- [SOCKETS]

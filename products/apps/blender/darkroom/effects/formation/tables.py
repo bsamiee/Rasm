@@ -25,17 +25,6 @@ def required_stage[T: PyOpenColorIO.Transform](name: str, kind: type[T], transfo
     return staged(kind, transform).to_result_with(partial(Fault.of, Reason.ABSENT, name, member=kind))
 
 
-@cache
-def neutral_lut(config_file: Path) -> Outcome[tuple[Lattice, NDArray[numpy.float32], float]]:
-    """Reads Blender's bundled Khronos PBR Neutral allocation and LUT."""
-    view_name = "Khronos PBR Neutral sRGB"
-
-    def extracted(config: PyOpenColorIO.Config) -> Outcome[tuple[Lattice, NDArray[numpy.float32], float]]:
-        return option.of_optional(config.getViewTransform(view_name)).to_result_with(partial(Fault.of, Reason.ABSENT, config_file, member=view_name)).bind(partial(neutral_data, config))
-
-    return called(PyOpenColorIO.Config.CreateFromFile, config_file, str(config_file)).bind(extracted)
-
-
 def neutral_data(config: PyOpenColorIO.Config, view: PyOpenColorIO.ViewTransform, /) -> Outcome[tuple[Lattice, NDArray[numpy.float32], float]]:
     transform = view.getTransform(PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE)
     name = view.getName()
@@ -60,6 +49,17 @@ def neutral_table(key: str, color: Expr, config: PyOpenColorIO.Config) -> Outcom
         return tabled(key, "Khronos PBR Neutral", lattice, plane, vector("ADD", color, (shift,) * 3), config)
 
     return bundled_config().bind(neutral_lut).bind(rendered)
+
+
+@cache
+def neutral_lut(config_file: Path) -> Outcome[tuple[Lattice, NDArray[numpy.float32], float]]:
+    """Reads Blender's bundled Khronos PBR Neutral allocation and LUT."""
+    view_name = "Khronos PBR Neutral sRGB"
+
+    def extracted(config: PyOpenColorIO.Config) -> Outcome[tuple[Lattice, NDArray[numpy.float32], float]]:
+        return option.of_optional(config.getViewTransform(view_name)).to_result_with(partial(Fault.of, Reason.ABSENT, config_file, member=view_name)).bind(partial(neutral_data, config))
+
+    return called(PyOpenColorIO.Config.CreateFromFile, config_file, str(config_file)).bind(extracted)
 
 
 @cache

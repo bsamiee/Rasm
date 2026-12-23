@@ -119,34 +119,6 @@ type _Row = _Issue | _Change | _Head | _Reverted | _Refusal
 # --- [VALIDATION]
 
 
-def _frontmatter(found: re.Match[str] | None, /) -> Result[_Frontmatter, _FrontmatterFault]:
-    match found and found.groups(""):
-        case (header, "---") if header.count("\n") + 2 <= _FRONTMATTER_LIMIT:
-            try:
-                return Ok(msgspec.yaml.decode(header, type=_Frontmatter))
-            except msgspec.DecodeError as error:
-                return Error(_FrontmatterFault.from_decode(error))
-        case (_, "---"):
-            return Error(_FrontmatterFault(f"past line {_FRONTMATTER_LIMIT}, where the harness stops reading"))
-        case (header, "..."):
-            return Error(_FrontmatterFault("closed with '...' instead of '---'", header.count("\n") + 2))
-        case None:
-            return Error(_FrontmatterFault("absent"))
-        case _:
-            return Error(_FrontmatterFault("unclosed opening '---'"))
-
-
-def _wikilink(event: pyromark.event.Event, /) -> tuple[tuple[str, bool], ...]:
-    match event:
-        case {
-            "Start": {"Link": {"link_type": {"WikiLink": {"has_pothole": bool(pothole)}}, "dest_url": str(dest)}}
-            | {"Image": {"link_type": {"WikiLink": {"has_pothole": bool(pothole)}}, "dest_url": str(dest)}}
-        }:
-            return ((dest, pothole),)
-        case _:
-            return ()
-
-
 def _entry(listed: Mapping[str, str], stems: Container[str], path: Path, /) -> tuple[str, tuple[_Issue, ...], _Kind | None]:
     raw = path.read_bytes()
     bare = f"- [{path.stem}]({path.name})"
@@ -186,6 +158,34 @@ def _entry(listed: Mapping[str, str], stems: Container[str], path: Path, /) -> t
         case Error(_FrontmatterFault(message, line)):
             fallback = "kept" if prior else "bare"
             return prior or bare, (_Issue("error", path.name, line, f"frontmatter: {message}, index line {fallback}"), *links, *oversize), None
+
+
+def _frontmatter(found: re.Match[str] | None, /) -> Result[_Frontmatter, _FrontmatterFault]:
+    match found and found.groups(""):
+        case (header, "---") if header.count("\n") + 2 <= _FRONTMATTER_LIMIT:
+            try:
+                return Ok(msgspec.yaml.decode(header, type=_Frontmatter))
+            except msgspec.DecodeError as error:
+                return Error(_FrontmatterFault.from_decode(error))
+        case (_, "---"):
+            return Error(_FrontmatterFault(f"past line {_FRONTMATTER_LIMIT}, where the harness stops reading"))
+        case (header, "..."):
+            return Error(_FrontmatterFault("closed with '...' instead of '---'", header.count("\n") + 2))
+        case None:
+            return Error(_FrontmatterFault("absent"))
+        case _:
+            return Error(_FrontmatterFault("unclosed opening '---'"))
+
+
+def _wikilink(event: pyromark.event.Event, /) -> tuple[tuple[str, bool], ...]:
+    match event:
+        case {
+            "Start": {"Link": {"link_type": {"WikiLink": {"has_pothole": bool(pothole)}}, "dest_url": str(dest)}}
+            | {"Image": {"link_type": {"WikiLink": {"has_pothole": bool(pothole)}}, "dest_url": str(dest)}}
+        }:
+            return ((dest, pothole),)
+        case _:
+            return ()
 
 
 # --- [INDEXING]

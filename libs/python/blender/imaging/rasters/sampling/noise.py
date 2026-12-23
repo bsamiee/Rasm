@@ -52,14 +52,6 @@ class Specks(msgspec.Struct, frozen=True, kw_only=True):
 # --- [DRAWS]
 
 
-def splitmix64(state: NDArray[numpy.uint64]) -> NDArray[numpy.uint64]:
-    """Applies one bijective SplitMix64 avalanche round in vectorized uint64 arithmetic."""
-    with numpy.errstate(over="ignore"):
-        mixed = (state ^ (state >> numpy.uint64(30))) * SPLITMIX_MUL1
-        mixed = (mixed ^ (mixed >> numpy.uint64(27))) * SPLITMIX_MUL2
-        return numpy.asarray(mixed ^ (mixed >> numpy.uint64(31)), dtype=numpy.uint64)
-
-
 def rng(content: ContentHash, *key: int) -> numpy.random.Generator:
     """Seeds independent generator from content hash and key."""
     return numpy.random.default_rng(numpy.random.SeedSequence(int.from_bytes(content, "little"), spawn_key=key))
@@ -95,6 +87,14 @@ def uniforms(keys: NDArray[numpy.int64], stream: int, count: int, *, seed: int =
         counters = (numpy.arange(count, dtype=numpy.uint64) + numpy.uint64(1)) * SPLITMIX_GAMMA
         hashed = splitmix64(base[:, None] + counters[None, :])
     return numpy.asarray((hashed >> numpy.uint64(11)).astype(numpy.float64) * UINT53_SCALE, dtype=numpy.float64)
+
+
+def splitmix64(state: NDArray[numpy.uint64]) -> NDArray[numpy.uint64]:
+    """Applies one bijective SplitMix64 avalanche round in vectorized uint64 arithmetic."""
+    with numpy.errstate(over="ignore"):
+        mixed = (state ^ (state >> numpy.uint64(30))) * SPLITMIX_MUL1
+        mixed = (mixed ^ (mixed >> numpy.uint64(27))) * SPLITMIX_MUL2
+        return numpy.asarray(mixed ^ (mixed >> numpy.uint64(31)), dtype=numpy.uint64)
 
 
 # --- [TILES]

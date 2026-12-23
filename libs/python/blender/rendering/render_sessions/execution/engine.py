@@ -225,6 +225,31 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def write_tiles(engine: bpy.types.RenderEngine, layer: str, tiles: Iterable[Outcome[Tile]], /) -> tuple[Fault, ...]:
+    canvas = engine.get_result()
+    if canvas is None:
+        return Fault.of(Reason.ABSENT, engine, member=bpy.types.RenderResult)
+    area = max(1, canvas.resolution_x * canvas.resolution_y * len(canvas.views))
+    stamps: dict[str, str] = {}
+
+    def advance(progress: Outcome[int], tile: Outcome[Tile]) -> Outcome[int]:
+        def publish(total: int, written: Tile, covered: int) -> int:
+            if covered:
+                stamps.update((name, value) for name, value in written.stamps if name not in stamps)
+            extent = total + covered
+            engine.update_progress(min(extent / area, 1.0))
+            return extent
+
+        return progress.bind(lambda total: tile.bind(lambda held: write_tile(engine, canvas, layer, held).map(partial(publish, total, held))))
+
+    pending = (tile for _, tile in zip(iter(engine.test_break, True), tiles, strict=False))
+    initial: Outcome[int] = Ok(0)
+    totals: Iterable[Outcome[int]] = accumulate(pending, advance, initial=initial)
+    faults = next((failure for outcome in totals for failure in outcome.swap().to_option().to_list()), ())
+    seq.iter(lambda stamp: canvas.stamp_data_add_field(stamp[0], stamp[1]))(stamps.items())
+    return faults
+
+
 def write_tile(engine: bpy.types.RenderEngine, canvas: bpy.types.RenderResult, layer: str, tile: Tile, /) -> Outcome[int]:
     rows, columns = tile.planes[0][1].shape[:2]
     x, y = max(tile.x, 0), max(tile.y, 0)
@@ -255,31 +280,6 @@ def write_tile(engine: bpy.types.RenderEngine, canvas: bpy.types.RenderResult, l
             return 0 if cancelled else width * height
 
         return accumulated(starmap(write, tile.planes)).map(publish)
-
-
-def write_tiles(engine: bpy.types.RenderEngine, layer: str, tiles: Iterable[Outcome[Tile]], /) -> tuple[Fault, ...]:
-    canvas = engine.get_result()
-    if canvas is None:
-        return Fault.of(Reason.ABSENT, engine, member=bpy.types.RenderResult)
-    area = max(1, canvas.resolution_x * canvas.resolution_y * len(canvas.views))
-    stamps: dict[str, str] = {}
-
-    def advance(progress: Outcome[int], tile: Outcome[Tile]) -> Outcome[int]:
-        def publish(total: int, written: Tile, covered: int) -> int:
-            if covered:
-                stamps.update((name, value) for name, value in written.stamps if name not in stamps)
-            extent = total + covered
-            engine.update_progress(min(extent / area, 1.0))
-            return extent
-
-        return progress.bind(lambda total: tile.bind(lambda held: write_tile(engine, canvas, layer, held).map(partial(publish, total, held))))
-
-    pending = (tile for _, tile in zip(iter(engine.test_break, True), tiles, strict=False))
-    initial: Outcome[int] = Ok(0)
-    totals: Iterable[Outcome[int]] = accumulate(pending, advance, initial=initial)
-    faults = next((failure for outcome in totals for failure in outcome.swap().to_option().to_list()), ())
-    seq.iter(lambda stamp: canvas.stamp_data_add_field(stamp[0], stamp[1]))(stamps.items())
-    return faults
 
 
 def engined[T](sources: tuple[bpy.types.Scene, ...], engine: str, body: Callable[[], Outcome[T]]) -> Outcome[T]:

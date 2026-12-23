@@ -261,34 +261,6 @@ def required(scene: bpy.types.Scene, context: bpy.types.Context, requests: tuple
     return accumulated(map(resolved, requests)).bind(enable)
 
 
-def _shader_trees(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Iterable[bpy.types.ShaderNodeTree]:
-    paint = layer.material_override
-    branches = reached((layer.layer_collection,), lambda branch: (child for child in branch.children if not child.exclude and not child.collection.hide_render))
-
-    def children(block: bpy.types.Object | bpy.types.Collection) -> Iterable[bpy.types.Object | bpy.types.Collection]:
-        match block:
-            case bpy.types.Collection():
-                children: tuple[bpy.types.Object | bpy.types.Collection, ...] = (*block.children, *block.objects)
-                return (child for child in children if not child.hide_render)
-            case bpy.types.Object(instance_type="COLLECTION", instance_collection=bpy.types.Collection(hide_render=False) as collection):
-                return (collection,)
-            case _:
-                return ()
-
-    materials = (
-        (paint,)
-        if paint is not None
-        else dict.fromkeys(
-            slot.material
-            for block in reached(tuple(item for branch in branches for item in branch.collection.objects if not item.hide_render), children)
-            if isinstance(block, bpy.types.Object)
-            for slot in block.material_slots
-            if slot.material is not None
-        )
-    )
-    return (tree for owner in (*materials, layer.world_override or scene.world) if owner is not None and isinstance(tree := owner.node_tree, bpy.types.ShaderNodeTree))
-
-
 def synced(scene: bpy.types.Scene, *, layers: Iterable[bpy.types.ViewLayer] | None = None, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
     """Register shader AOVs and light groups used in the selected render layers."""
 
@@ -335,6 +307,34 @@ def synced(scene: bpy.types.Scene, *, layers: Iterable[bpy.types.ViewLayer] | No
             )
 
         return retained(accumulated(map(update, used(scene) if layers is None else dict.fromkeys(layers))).map(lambda _: None), rollback, scope)
+
+
+def _shader_trees(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Iterable[bpy.types.ShaderNodeTree]:
+    paint = layer.material_override
+    branches = reached((layer.layer_collection,), lambda branch: (child for child in branch.children if not child.exclude and not child.collection.hide_render))
+
+    def children(block: bpy.types.Object | bpy.types.Collection) -> Iterable[bpy.types.Object | bpy.types.Collection]:
+        match block:
+            case bpy.types.Collection():
+                children: tuple[bpy.types.Object | bpy.types.Collection, ...] = (*block.children, *block.objects)
+                return (child for child in children if not child.hide_render)
+            case bpy.types.Object(instance_type="COLLECTION", instance_collection=bpy.types.Collection(hide_render=False) as collection):
+                return (collection,)
+            case _:
+                return ()
+
+    materials = (
+        (paint,)
+        if paint is not None
+        else dict.fromkeys(
+            slot.material
+            for block in reached(tuple(item for branch in branches for item in branch.collection.objects if not item.hide_render), children)
+            if isinstance(block, bpy.types.Object)
+            for slot in block.material_slots
+            if slot.material is not None
+        )
+    )
+    return (tree for owner in (*materials, layer.world_override or scene.world) if owner is not None and isinstance(tree := owner.node_tree, bpy.types.ShaderNodeTree))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

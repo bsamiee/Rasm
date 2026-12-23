@@ -27,17 +27,17 @@ ENV_KEY: Final = re.compile(r"[^A-Za-z0-9_]")
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def env_key(key: str) -> str:
-    """Normalizes a W3C propagation header name to an uppercase POSIX environment variable name."""
-    normalized = ENV_KEY.sub("_", key).upper()
-    return f"_{normalized}" if not normalized or normalized[0].isdigit() else normalized
-
-
 def traced_environment(environment: Mapping[str, str] | None = None) -> dict[str, str]:
     """Inherits the environment and propagates trace context to the worker."""
     carrier: dict[str, str] = {}
     propagate.inject(carrier)
     return {**os.environ, **(environment or {}), **{env_key(key): value for key, value in carrier.items()}}
+
+
+def env_key(key: str) -> str:
+    """Normalizes a W3C propagation header name to an uppercase POSIX environment variable name."""
+    normalized = ENV_KEY.sub("_", key).upper()
+    return f"_{normalized}" if not normalized or normalized[0].isdigit() else normalized
 
 
 def signal_group(pid: int, /, *, force: bool = False) -> bool:

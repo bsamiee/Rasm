@@ -61,6 +61,9 @@ class Clock(msgspec.Struct, frozen=True, kw_only=True):
         return self.clock(scene.frame_current_final, rate(scene))
 
 
+CLOCK: Final = InterfacePanel.of("clock", Clock())
+
+
 class Shutter(msgspec.Struct, frozen=True, kw_only=True):
     """Shutter length in frames and opening offset relative to frame."""
 
@@ -129,8 +132,6 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
 
         return joined(baked, lengths, InterfaceKeys.of_owner(entry, identity.manifest.id)) if self.sockets else lengths.map(lambda _: ())
 
-
-CLOCK: Final = InterfacePanel.of("clock", Clock())
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

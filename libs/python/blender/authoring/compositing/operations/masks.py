@@ -279,25 +279,6 @@ CHOICE_SOCKET: Final = Socket(key="key", kind=bpy.types.NodeSocketMenu, descript
 # --- [COVERAGE]
 
 
-def mask(config: PyOpenColorIO.Config) -> Outcome[NodeGroup]:
-    """Returns the group joining one mask's key onto the running coverage of the masks before it."""
-    heads = (*FRAMED_SOCKETS, RUNNING_SOCKET, FIRST_SOCKET)
-    shared = frozenset(socket.key for socket in heads)
-
-    def placed_mask(item: MenuItem, group: NodeGroup) -> Expr:
-        return place_group(group, relayed(lambda key: group_input(key if key in shared else item_key(CHOICE_SOCKET.key, item.name.lower(), key)), group.interface), KEY.key)
-
-    def keyed(groups: tuple[NodeGroup, ...]) -> Expr:
-        key = abs(input_socket(INVERT_SOCKET) - menu(input_socket(CHOICE_SOCKET), {item: placed_mask(item, group) for item, group in zip(CHOICE_SOCKET.items, groups, strict=True)}))
-        running = input_socket(RUNNING_SOCKET)
-        remaining = switched(input_socket(FIRST_SOCKET), running, 1.0)
-        joins = {MenuItem.of(operation): math(operation.value, running if operation is MaskOperation.ADD else remaining, key, clamp=True) for operation in MaskOperation}
-        return menu(input_socket(OPERATION_SOCKET), joins)
-
-    interface = msgspec.structs.replace(MASK, inputs=(*heads, *MASK.inputs), outputs=(COVERAGE_SOCKET,))
-    return accumulated(build(config) for _, _, build in KEYING).map(keyed).bind(lambda key: build_group("mask", interface, {COVERAGE_SOCKET.key: key}, bpy.types.CompositorNodeTree))
-
-
 def masked(count: int) -> tuple[InterfacePanel, ...]:
     """Mask panels of a blend over `count` masks, each mask's items under `<index>`."""
     return tuple(InterfacePanel.of(str(index), MASK, name=f"Mask {index}") for index in range(1, count + 1))
@@ -316,6 +297,25 @@ def mask_coverage(count: int, image: Term, aspect: Term, scale: Term, outer: Cal
         return functools.reduce(step, range(2, count + 1), step(0.0, 1))
 
     return mask(config).map(lambda group: Some(chained(group))) if count else Ok(NOTHING)
+
+
+def mask(config: PyOpenColorIO.Config) -> Outcome[NodeGroup]:
+    """Returns the group joining one mask's key onto the running coverage of the masks before it."""
+    heads = (*FRAMED_SOCKETS, RUNNING_SOCKET, FIRST_SOCKET)
+    shared = frozenset(socket.key for socket in heads)
+
+    def placed_mask(item: MenuItem, group: NodeGroup) -> Expr:
+        return place_group(group, relayed(lambda key: group_input(key if key in shared else item_key(CHOICE_SOCKET.key, item.name.lower(), key)), group.interface), KEY.key)
+
+    def keyed(groups: tuple[NodeGroup, ...]) -> Expr:
+        key = abs(input_socket(INVERT_SOCKET) - menu(input_socket(CHOICE_SOCKET), {item: placed_mask(item, group) for item, group in zip(CHOICE_SOCKET.items, groups, strict=True)}))
+        running = input_socket(RUNNING_SOCKET)
+        remaining = switched(input_socket(FIRST_SOCKET), running, 1.0)
+        joins = {MenuItem.of(operation): math(operation.value, running if operation is MaskOperation.ADD else remaining, key, clamp=True) for operation in MaskOperation}
+        return menu(input_socket(OPERATION_SOCKET), joins)
+
+    interface = msgspec.structs.replace(MASK, inputs=(*heads, *MASK.inputs), outputs=(COVERAGE_SOCKET,))
+    return accumulated(build(config) for _, _, build in KEYING).map(keyed).bind(lambda key: build_group("mask", interface, {COVERAGE_SOCKET.key: key}, bpy.types.CompositorNodeTree))
 
 
 MASK: Final = Interface(

@@ -52,17 +52,6 @@ def build_hdr_plate_image(name: str, height: int, width: int, /, *, seed: int = 
     return image, plane
 
 
-def _digest_buffers(buffers: Iterable[Buffer], /) -> str:
-    digest = hashlib.blake2b(digest_size=8)
-    seq.iter(digest.update)(buffers)
-    return digest.hexdigest()
-
-
-def _id_reference(block: bpy.types.ID, /) -> tuple[str, tuple[str, ...]]:
-    library = block.library
-    return block.name, () if library is None else (library.filepath,)
-
-
 def digest_node_tree(tree: bpy.types.NodeTree, /) -> str:
     """Hashes node routing, group bindings, and ordered connections and interface items."""
 
@@ -109,6 +98,17 @@ def digest_node_tree(tree: bpy.types.NodeTree, /) -> str:
     )
     rows = chain(((tree.bl_idname, len(nodes), len(items), len(links)),), map(node_row, nodes), map(interface_row, items), ((target, source, muted) for target, _, source, muted in links))
     return _digest_buffers(map(msgspec.msgpack.encode, rows))
+
+
+def _digest_buffers(buffers: Iterable[Buffer], /) -> str:
+    digest = hashlib.blake2b(digest_size=8)
+    seq.iter(digest.update)(buffers)
+    return digest.hexdigest()
+
+
+def _id_reference(block: bpy.types.ID, /) -> tuple[str, tuple[str, ...]]:
+    library = block.library
+    return block.name, () if library is None else (library.filepath,)
 
 
 def attach_exr_compositor_sink(scene: bpy.types.Scene, /, *, directory: Path | None = None, file_name: str = "result_####", exposure: float = 0.0) -> bpy.types.CompositorNodeOutputFile:

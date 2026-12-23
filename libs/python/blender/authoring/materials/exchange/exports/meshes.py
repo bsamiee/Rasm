@@ -114,20 +114,6 @@ def sample_times(primvar: object, /) -> tuple[object, ...]:
     return (usd.TimeCode.Default(), *map(usd.TimeCode, geom.Primvar.GetTimeSamples(primvar)))
 
 
-def mesh_charts(prim: object, meshes: tuple[bpy.types.Mesh, ...], /, *, renamed_uv: bool) -> MeshCharts:
-    """Pairs the UV maps of a mesh prim's Blender meshes with its primvars."""
-    names = {var.GetPrimvarName() for var in geom.PrimvarsAPI(prim).FindPrimvarsWithInheritance() if var.GetTypeName() in {TYPES.TexCoord2fArray, TYPES.Float2Array}}
-    active = {uv.name for mesh in meshes if (uv := mesh.uv_layers.active_render) is not None}
-    renamed = renamed_uv and "st" in names
-
-    def primvar(chart: str, /) -> str:
-        return "st" if renamed and chart in active else chart if chart in names else tf.MakeValidIdentifier(chart)
-
-    charts = {uv.name: name for mesh in meshes for uv in mesh.uv_layers for name in (primvar(uv.name),) if name in names}
-    primary = {"st"} if renamed else {name for chart, name in charts.items() if chart in active} or (names if len(names) == 1 else {""})
-    return MeshCharts(usd.Prim.GetPath(prim), frozenset(({name: name for name in names} | charts).items()), frozenset(primary))
-
-
 def bound_meshes(stage: object, prim_map: Mapping[object, Iterable[bpy.types.ID]], /, *, renamed_uv: bool) -> Callable[[object], BoundMeshes]:
     """Associate each material with the UV charts of its bound meshes."""
     bindings: defaultdict[object, list[MeshCharts]] = defaultdict(list)
@@ -162,6 +148,20 @@ def bound_meshes(stage: object, prim_map: Mapping[object, Iterable[bpy.types.ID]
     return grouped
 
 
+def mesh_charts(prim: object, meshes: tuple[bpy.types.Mesh, ...], /, *, renamed_uv: bool) -> MeshCharts:
+    """Pairs the UV maps of a mesh prim's Blender meshes with its primvars."""
+    names = {var.GetPrimvarName() for var in geom.PrimvarsAPI(prim).FindPrimvarsWithInheritance() if var.GetTypeName() in {TYPES.TexCoord2fArray, TYPES.Float2Array}}
+    active = {uv.name for mesh in meshes if (uv := mesh.uv_layers.active_render) is not None}
+    renamed = renamed_uv and "st" in names
+
+    def primvar(chart: str, /) -> str:
+        return "st" if renamed and chart in active else chart if chart in names else tf.MakeValidIdentifier(chart)
+
+    charts = {uv.name: name for mesh in meshes for uv in mesh.uv_layers for name in (primvar(uv.name),) if name in names}
+    primary = {"st"} if renamed else {name for chart, name in charts.items() if chart in active} or (names if len(names) == 1 else {""})
+    return MeshCharts(usd.Prim.GetPath(prim), frozenset(({name: name for name in names} | charts).items()), frozenset(primary))
+
+
 # --- [TANGENTS]
 
 
@@ -175,22 +175,6 @@ def editable_mesh(stage: object, path: object, /) -> object:
     if not prim:
         raise MaterialXError(path, "USD instance has no editable mesh source")
     return prim
-
-
-def corner_values(values: object, interpolation: str, corners: object, counts: object, /) -> NDArray[numpy.float32]:
-    """Expands the values of an interpolation to one per face corner."""
-    array, indices = numpy.asarray(values, dtype=numpy.float32), numpy.asarray(corners)
-    match interpolation:
-        case "faceVarying":
-            return array
-        case "vertex" | "varying":
-            return numpy.take(array, indices, axis=0)
-        case "uniform":
-            return numpy.repeat(array, numpy.asarray(counts), axis=0)
-        case "constant":
-            return numpy.repeat(array, indices.size, axis=0)
-        case _:
-            raise MaterialXError("unsupported corner interpolation", interpolation)
 
 
 def author_tangents(prim: object, chart: str, /) -> tuple[str, str]:
@@ -226,6 +210,22 @@ def author_tangents(prim: object, chart: str, /) -> tuple[str, str]:
     for time in map(usd.TimeCode, times) if times else (usd.TimeCode.Default(),):
         author(time)
     return names
+
+
+def corner_values(values: object, interpolation: str, corners: object, counts: object, /) -> NDArray[numpy.float32]:
+    """Expands the values of an interpolation to one per face corner."""
+    array, indices = numpy.asarray(values, dtype=numpy.float32), numpy.asarray(corners)
+    match interpolation:
+        case "faceVarying":
+            return array
+        case "vertex" | "varying":
+            return numpy.take(array, indices, axis=0)
+        case "uniform":
+            return numpy.repeat(array, numpy.asarray(counts), axis=0)
+        case "constant":
+            return numpy.repeat(array, indices.size, axis=0)
+        case _:
+            raise MaterialXError("unsupported corner interpolation", interpolation)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

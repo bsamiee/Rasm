@@ -24,7 +24,7 @@ _ITEM = re.compile(r'(?:(?P<version>\d+\.\d+)\s+)?(?P<code>[A-Z]+\d+)(?:\s+@(?P<
 _SPAN = re.compile(r"`([^`]+)`")
 _PHRASE = re.compile(r'"([^"]+)"')
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 def _written(folder: Path, name: str, source: str, /) -> Path:
@@ -44,43 +44,6 @@ def _workspace(folder: Path, /) -> Generator[pytest.MonkeyPatch]:
         patch.chdir(folder)
         patch.setattr(sys, "path", sys.path.copy())
         yield patch
-
-
-def _items(line: int, marker: str, version: str, /) -> Iterator[tuple[int, re.Match[str]]]:
-    items = tuple(_ITEM.finditer(marker))
-    match items:
-        case (_, *_) if "".join(item[0] for item in items) == marker:
-            return ((line, item) for item in items if item["version"] in {None, version})
-        case _:
-            pytest.fail(f"{line}: invalid expectation marker {marker!r}", pytrace=False)
-
-
-def _matches(item: re.Match[str], error: Error, /) -> bool:
-    named = iter(_SPAN.findall(error.msg))
-    parts = item["parts"]
-    prose = _SPAN.sub("", error.msg)
-    column = item["column"]
-    return (
-        item["code"] == str(ErrorCode.from_error(type(error)))
-        and (column is None or int(column) == error.column + 1)
-        and all(span in named for span in _SPAN.findall(parts))
-        and all(phrase in prose for phrase in _PHRASE.findall(_SPAN.sub("", parts)))
-    )
-
-
-def _missing(line: int, item: re.Match[str], matches: tuple[Error, ...], /) -> str:
-    code = item["code"]
-    match matches:
-        case (_, _, *_):
-            columns = ", ".join(str(error.column + 1) for error in matches)
-            return f"{line} {code} matches columns {columns}, specify an @column"
-        case _:
-            column, parts = item["column"], item["parts"]
-            location = f"{line}:{int(column)}" if column is not None else str(line)
-            return "".join((f"{location} {code}", *(f" `{span}`" for span in _SPAN.findall(parts)), *(f' "{phrase}"' for phrase in _PHRASE.findall(_SPAN.sub("", parts)))))
-
-
-# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="module")
@@ -168,6 +131,40 @@ def unmatched(request: pytest.FixtureRequest, version: str, findings: frozendict
     missing = tuple(_missing(line, item, matches) for index, (line, item, matches) in indexed if len(matches) != 1 or claimed[id(matches[0])] != index)
     unexpected = tuple(f"{error.line}:{error.column + 1} {ErrorCode.from_error(type(error))} {error.msg}" for error in found if id(error) not in claimed)
     return missing, unexpected
+
+
+def _items(line: int, marker: str, version: str, /) -> Iterator[tuple[int, re.Match[str]]]:
+    items = tuple(_ITEM.finditer(marker))
+    match items:
+        case (_, *_) if "".join(item[0] for item in items) == marker:
+            return ((line, item) for item in items if item["version"] in {None, version})
+        case _:
+            pytest.fail(f"{line}: invalid expectation marker {marker!r}", pytrace=False)
+
+
+def _matches(item: re.Match[str], error: Error, /) -> bool:
+    named = iter(_SPAN.findall(error.msg))
+    parts = item["parts"]
+    prose = _SPAN.sub("", error.msg)
+    column = item["column"]
+    return (
+        item["code"] == str(ErrorCode.from_error(type(error)))
+        and (column is None or int(column) == error.column + 1)
+        and all(span in named for span in _SPAN.findall(parts))
+        and all(phrase in prose for phrase in _PHRASE.findall(_SPAN.sub("", parts)))
+    )
+
+
+def _missing(line: int, item: re.Match[str], matches: tuple[Error, ...], /) -> str:
+    code = item["code"]
+    match matches:
+        case (_, _, *_):
+            columns = ", ".join(str(error.column + 1) for error in matches)
+            return f"{line} {code} matches columns {columns}, specify an @column"
+        case _:
+            column, parts = item["column"], item["parts"]
+            location = f"{line}:{int(column)}" if column is not None else str(line)
+            return "".join((f"{location} {code}", *(f" `{span}`" for span in _SPAN.findall(parts)), *(f' "{phrase}"' for phrase in _PHRASE.findall(_SPAN.sub("", parts)))))
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------

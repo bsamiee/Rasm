@@ -102,23 +102,6 @@ class BlendFile:
         return self.open()
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _handler_changes(name: str, before: tuple[int, ...], after: tuple[int, ...], /) -> str:
-    original, current = Counter(before), Counter(after)
-    added, removed = (sum(delta.values()) for delta in (current - original, original - current))
-    return f"handlers.{name}: +{added} leaked, -{removed} removed" if added or removed else f"handlers.{name}: reordered"
-
-
-def _reset_scene() -> None:
-    match bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True), bpy.context.scene:
-        case status, bpy.types.Scene() as scene if status == {"FINISHED"}:
-            scene.frame_set(1)
-        case status, _:
-            pytest.fail(f"Could not load an empty Blender scene ({status!r})", pytrace=False)
-
-
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 # --- [EXTENSION]
@@ -251,6 +234,20 @@ def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
         )
         if leaks:
             pytest.fail("Blender host state leaked after test:\n" + "\n".join(f"  - {item}" for item in leaks), pytrace=False)
+
+
+def _reset_scene() -> None:
+    match bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True), bpy.context.scene:
+        case status, bpy.types.Scene() as scene if status == {"FINISHED"}:
+            scene.frame_set(1)
+        case status, _:
+            pytest.fail(f"Could not load an empty Blender scene ({status!r})", pytrace=False)
+
+
+def _handler_changes(name: str, before: tuple[int, ...], after: tuple[int, ...], /) -> str:
+    original, current = Counter(before), Counter(after)
+    added, removed = (sum(delta.values()) for delta in (current - original, original - current))
+    return f"handlers.{name}: +{added} leaked, -{removed} removed" if added or removed else f"handlers.{name}: reordered"
 
 
 @pytest.fixture

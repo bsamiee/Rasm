@@ -48,6 +48,13 @@ def symbol(reference: Expression, /) -> str:
             return ""
 
 
+def matched(form: Expression, found: Expression, /) -> Mapping[str, Expression] | None:
+    """Captures of a pattern over an expression, with repeated names meeting the same bindings."""
+    pairs = tuple(_aligned(form, found))
+    captures = dict(pair for pair in pairs if pair is not None)
+    return captures if all(pair is not None and (pair[1] is captures[pair[0]] or same(pair[1], captures[pair[0]])) for pair in pairs) else None
+
+
 def _aligned(form: object, found: object, /) -> Iterator[tuple[str, Expression] | None]:
     """Each capture or declaration with the expression it meets, and `None` where the trees differ."""
     match form, found:
@@ -63,13 +70,6 @@ def _aligned(form: object, found: object, /) -> Iterator[tuple[str, Expression] 
             return chain.from_iterable(map(_aligned, form, found))
         case _:
             return iter(() if form == found and not isinstance(form, Expression) else (None,))
-
-
-def matched(form: Expression, found: Expression, /) -> Mapping[str, Expression] | None:
-    """Captures of a pattern over an expression, with repeated names meeting the same bindings."""
-    pairs = tuple(_aligned(form, found))
-    captures = dict(pair for pair in pairs if pair is not None)
-    return captures if all(pair is not None and (pair[1] is captures[pair[0]] or same(pair[1], captures[pair[0]])) for pair in pairs) else None
 
 
 def captured(expression: Expression, /, *forms: str) -> Expression | None:

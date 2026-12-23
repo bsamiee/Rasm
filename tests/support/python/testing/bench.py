@@ -166,14 +166,6 @@ def fixture_word(seed: int, step: int, /) -> int:
 # --- [COUNTERS]
 
 
-@cache
-def _proc_pid_rusage() -> Callable[[int, int, object], int]:
-    function = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True).proc_pid_rusage
-    function.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_void_p)
-    function.restype = ctypes.c_int
-    return function
-
-
 def darwin_counters() -> DarwinCounters | None:
     """Reads the process's `RUSAGE_INFO_V6` counters, or returns None outside Darwin or when the kernel refuses the flavor."""
     match sys.platform:
@@ -186,6 +178,14 @@ def darwin_counters() -> DarwinCounters | None:
                     return None
         case _:
             return None
+
+
+@cache
+def _proc_pid_rusage() -> Callable[[int, int, object], int]:
+    function = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True).proc_pid_rusage
+    function.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_void_p)
+    function.restype = ctypes.c_int
+    return function
 
 
 def _bytes_written() -> int | None:
@@ -299,6 +299,15 @@ def _positive_calls(calls: int, /) -> None:
             raise ValueError("Measurement calls must be positive")
 
 
+def _change[V, R](read: Callable[[], V | None], change: Callable[[V, V], R], run: Callable[[], object], calls: int, /) -> R | None:
+    with _settled():
+        if (before := read()) is None:
+            return None
+        for _ in range(calls):
+            run()
+        return None if (after := read()) is None else change(after, before)
+
+
 @contextmanager
 def _settled() -> Generator[None]:
     gc.collect()
@@ -308,19 +317,6 @@ def _settled() -> Generator[None]:
         yield
     finally:
         restore()
-
-
-def _counted(after: DarwinCounters, before: DarwinCounters, /) -> tuple[int, int, int]:
-    return after.instructions - before.instructions, after.cycles - before.cycles, after.pcycles - before.pcycles
-
-
-def _change[V, R](read: Callable[[], V | None], change: Callable[[V, V], R], run: Callable[[], object], calls: int, /) -> R | None:
-    with _settled():
-        if (before := read()) is None:
-            return None
-        for _ in range(calls):
-            run()
-        return None if (after := read()) is None else change(after, before)
 
 
 @_metric
@@ -338,16 +334,16 @@ def counted(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
             return {}
 
 
+def _counted(after: DarwinCounters, before: DarwinCounters, /) -> tuple[int, int, int]:
+    return after.instructions - before.instructions, after.cycles - before.cycles, after.pcycles - before.pcycles
+
+
 @_metric
 def written(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
     """Returns bytes written per call across `calls` calls, logical writes from `proc_pid_rusage` on Darwin and `/proc/self/io` dirtied bytes on Linux, and no metric elsewhere."""
     _positive_calls(calls)
     spent = _change(_bytes_written, operator.sub, run, calls)
     return {} if spent is None else {"written_bytes": spent / calls}
-
-
-def _collections() -> tuple[int, ...]:
-    return tuple(generation["collections"] for generation in gc.get_stats())
 
 
 @_metric
@@ -366,6 +362,17 @@ def traced(run: Callable[[], object], /) -> dict[str, float]:
     return {"peak_bytes": peak, **{f"gen{generation}_collections": end - start for generation, (start, end) in enumerate(zip(before, _collections(), strict=True))}}
 
 
+def _collections() -> tuple[int, ...]:
+    return tuple(generation["collections"] for generation in gc.get_stats())
+
+
+@_metric
+def allocated(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
+    """Returns allocations per call net of an idle Memray pass when Memray can own a capture."""
+    _positive_calls(calls)
+    return {} if sys.platform == "win32" or _MEMRAY_TRACKING.get() else {"alloc_count": (_allocations(run, calls) - _allocations(_idle, calls)) / calls}
+
+
 def _allocations(run: Callable[[], object], calls: int, /) -> int:
     releases = frozenset((memray.AllocatorType.FREE, memray.AllocatorType.MUNMAP, memray.AllocatorType.PYMALLOC_FREE))
     with TemporaryDirectory(prefix="allocation-profile-") as folder:
@@ -375,13 +382,6 @@ def _allocations(run: Callable[[], object], calls: int, /) -> int:
                 run()
         with closing(memray.FileReader(capture)) as reader:
             return sum(record.n_allocations for record in reader.get_allocation_records() if record.allocator not in releases)
-
-
-@_metric
-def allocated(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
-    """Returns allocations per call net of an idle Memray pass when Memray can own a capture."""
-    _positive_calls(calls)
-    return {} if sys.platform == "win32" or _MEMRAY_TRACKING.get() else {"alloc_count": (_allocations(run, calls) - _allocations(_idle, calls)) / calls}
 
 
 @_metric

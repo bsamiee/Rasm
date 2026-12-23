@@ -65,6 +65,7 @@ class FromFile(msgspec.Struct, frozen=True, kw_only=True):
 class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True):
     """Declares an editable compositor effect and builds the stored record's graph."""
 
+    prerequisites: ClassVar[tuple[Declaration, ...]] = (*FrameSize.prerequisites, STOCK_INPUTS)
     _record: type[R]
     interface: Interface = Interface()
     mix: Mix = Mix.INPUT
@@ -115,8 +116,6 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     def ownerships(self) -> tuple[Ownership[bpy.types.NodeTree], Ownership[bpy.types.NodeTree]]:
         """Shared group ownership, then the per-entry one."""
         return Ownership(kind=bpy.types.NodeTree, key=self.kind, saved=Saved.USED), Ownership(kind=bpy.types.NodeTree, key=f"{self.kind}_entry", saved=Saved.USED, single=False)
-
-    prerequisites: ClassVar[tuple[Declaration, ...]] = (*FrameSize.prerequisites, STOCK_INPUTS)
 
     def acquisitions(self, _identity: Identity, /) -> Acquisitions:
         """Registers ownership, rows, and editor classes before Blender grants data access."""

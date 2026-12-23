@@ -15,27 +15,6 @@ import portalocker
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@cache
-def _fork_registrations() -> list[Callable[[], None]]:
-    registrations: list[Callable[[], None]] = []
-
-    def reopen() -> None:
-        if registrations:
-            registrations[-1]()
-
-    if hasattr(os, "register_at_fork"):
-        os.register_at_fork(after_in_child=reopen)
-    return registrations
-
-
-def _abandoned(path: Path, /) -> os.stat_result | None:
-    try:
-        with portalocker.Lock(path, "rb", fail_when_locked=True) as probe:
-            return os.fstat(probe.fileno())
-    except (portalocker.AlreadyLocked, FileNotFoundError):
-        return None
-
-
 @contextmanager
 def captured(sink: Path | TextIO, service: str, retained: int, /) -> Generator[None]:
     """Send fatal Python tracebacks to a stream or a locked per-process file."""
@@ -78,3 +57,24 @@ def captured(sink: Path | TextIO, service: str, retained: int, /) -> Generator[N
                 faulthandler.enable(sink)
         scope.callback(restore)
         yield
+
+
+@cache
+def _fork_registrations() -> list[Callable[[], None]]:
+    registrations: list[Callable[[], None]] = []
+
+    def reopen() -> None:
+        if registrations:
+            registrations[-1]()
+
+    if hasattr(os, "register_at_fork"):
+        os.register_at_fork(after_in_child=reopen)
+    return registrations
+
+
+def _abandoned(path: Path, /) -> os.stat_result | None:
+    try:
+        with portalocker.Lock(path, "rb", fail_when_locked=True) as probe:
+            return os.fstat(probe.fileno())
+    except (portalocker.AlreadyLocked, FileNotFoundError):
+        return None
