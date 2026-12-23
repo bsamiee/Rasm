@@ -9,8 +9,8 @@ const runTests = executor(
     Schema.Struct({
         project: Schema.NonEmptyString.annotate({ description: 'Project file, relative to the workspace root' }),
         configuration: Schema.NonEmptyString.annotate({ description: 'MSBuild configuration to test' }),
-        resultsDirectory: Schema.NonEmptyString.annotate({ description: 'Report directory of this configuration, relative to the workspace root' }),
-    }).annotate({ description: "Runs the project's Microsoft.Testing.Platform suites seeded from the task, replacing the reports in its results directory" }),
+        resultsDirectory: Schema.NonEmptyString.annotate({ description: 'Crash and hang dump directory of this configuration, relative to the workspace root' }),
+    }).annotate({ description: "Runs the project's Microsoft.Testing.Platform suites seeded from the task, replacing the dumps of the previous run" }),
     function* ({ configuration, project, resultsDirectory, __unparsed__ }, { root }) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const projectFile = path.resolve(root, project);
@@ -27,7 +27,8 @@ const runTests = executor(
         const publish = fs.rename(reports, path.join(stage, 'replaced')).pipe(
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.void),
             Effect.andThen(fs.rename(written, reports)),
-            Effect.andThen(Console.log(`Test results in ${resultsDirectory}`)),
+            Effect.andThen(fs.glob('**/*.dmp', { root: reports })),
+            Effect.tap((dumps) => Effect.forEach(dumps, (dump) => Console.log(`dump: ${path.join(resultsDirectory, dump)}`), { discard: true })),
         );
         yield* run(['dotnet', 'test', '--project', projectFile, '--no-build', '--configuration', configuration, '--results-directory', written, '--results-directory-layout', 'per-module', ...__unparsed__], {
             cwd: path.dirname(projectFile),

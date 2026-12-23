@@ -332,9 +332,9 @@ Commands:
 
 Project kinds under `tests/` derive from names in `tests/Directory.Build.props`:
 - `*.Tests` projects are test applications (`Exe`, `IsTestApplication`, `IsTestProject`), `*.Benchmarks` projects are `Exe`, others are libraries
-- `tests/Directory.Build.targets` adds xUnit and the TRX, hang dump, and crash dump extensions
+- `tests/Directory.Build.targets` adds xUnit and the hang dump and crash dump extensions
 - MSBuild copies `tests/testconfig.json` beside each test assembly as `$(AssemblyName).testconfig.json`, so direct launches match `dotnet test`
-- Suites fail on skips, warnings, or fewer than one test. TRX reports are enabled in every configuration, with dumps on a crash or hang
+- Suites fail on skips, warnings, or fewer than one test. Crashes and hangs write a dump, and the run prints its path
 - `test` and `test-host` seed xUnit from the task hash, `explore` prints a fresh seed uncached, and `--seed=<n>` on `test` replays it
 - Each run stages reports privately, then the SDK's per-module results replace `.artifacts/dotnet/test/<project path>/<configuration>`
 - `tests/support/dotnet/Rasm.Testing` owns test scope and assertions, and `Rasm.Benchmarking` owns benchmark execution and profiles

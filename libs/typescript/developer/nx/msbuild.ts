@@ -2,9 +2,9 @@ import { userInfo } from 'node:os';
 import { basename, dirname, format, join, parse, posix, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { escapeGlob, hashArray, normalizePath } from '@nx/devkit';
-import { FileLock, globWithWorkspaceContext, isCI, workspaceRootInner } from '@nx/devkit/internal';
+import { globWithWorkspaceContext, isCI, workspaceRootInner } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
-import { Array, Boolean, Config, DateTime, Duration, Effect, FileSystem, Function, Match, Option, Record, Result, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
+import { Array, Boolean, Config, DateTime, Duration, Effect, FileSystem, Match, Option, Record, Result, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import which from 'which';
 import { NxError } from '#/errors';
@@ -73,7 +73,6 @@ const launch = Effect.fnUntraced(function* (workspaceRoot: string, { dotnet, edi
     const folder = NxWorkspace.relativize(workspaceRoot, project);
     const host = yield* fs.realPath(dotnet).pipe(Effect.orElseSucceed(() => dotnet));
     const sources = editable ? (yield* fs.glob([SOURCES, '!{bin,obj,dist}/**'], { root: project })).toSorted().map((file) => join(project, file)) : [];
-    const expired = (subject: string) => NxError.of({ _tag: 'Refused', detail: `timed out after ${Duration.format(limit)}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds` }, NxWorkspace.relativize(workspaceRoot, subject));
     const spawned = { cwd: project, env: ENVIRONMENT };
     const published = Effect.gen(function* () {
         const checkout = workspaceRootInner(project, project);
@@ -111,20 +110,7 @@ const launch = Effect.fnUntraced(function* (workspaceRoot: string, { dotnet, edi
                 { discard: true },
             );
         });
-        const claim = Effect.gen(function* () {
-            yield* fs.makeDirectory(store, { recursive: true });
-            const path = `${directory}.lock`;
-            const lock = new FileLock(path);
-            yield* Effect.uninterruptibleMask((restore) =>
-                Effect.sync(() => lock.tryLock()).pipe(
-                    Effect.tap((taken) => (taken ? Effect.void : restore(Effect.promise(() => lock.waitTimeout(Math.ceil(Duration.toMillis(limit))))).pipe(Effect.filterOrFail(Function.identity, () => expired(path))))),
-                    Effect.repeat({ until: (taken) => taken }),
-                    Effect.andThen(Effect.addFinalizer(() => Effect.sync(() => lock.unlock()))),
-                ),
-            );
-            yield* Effect.when(publish, absent);
-        });
-        yield* claim.pipe(Effect.scoped, Effect.when(absent));
+        yield* NxWorkspace.hold(`${directory}.lock`).pipe(Effect.andThen(Effect.when(publish, absent)), Effect.scoped, Effect.when(absent));
         const used = yield* DateTime.now.pipe(Effect.map(DateTime.toDateUtc));
         yield* fs.utimes(directory, used, used).pipe(Effect.ignore);
         return binary;
@@ -134,7 +120,7 @@ const launch = Effect.fnUntraced(function* (workspaceRoot: string, { dotnet, edi
         execute: (args: readonly string[], options: Parameters<typeof run>[1]) =>
             runtime.pipe(
                 Effect.flatMap((binary) => run([dotnet, binary, ...args], { env: ENVIRONMENT, ...options }).pipe(Effect.map((result) => ({ ...result, binary })))),
-                Effect.timeoutOrElse({ duration: limit, orElse: () => expired(PACKAGED) }),
+                Effect.timeoutOrElse({ duration: limit, orElse: () => NxError.of({ _tag: 'Refused', detail: `timed out after ${Duration.format(limit)}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds` }, NxWorkspace.relativize(workspaceRoot, PACKAGED)) }),
             ),
         identity: editable && NxWorkspace.isContained(folder) ? { sources: [posix.join(escapeGlob(folder), SOURCES)], installed: [host] } : { sources: Array.empty<string>(), installed: [host, ...sources] },
     };
