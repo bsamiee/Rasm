@@ -38,13 +38,18 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
         const usages = yield* Cache.makeWith(
             Effect.fnUntraced(
                 function* (program: string) {
-                    const exported = yield* Option.match(yield* installed, {
-                        onNone: () => bundled(program),
-                        onSome: ({ completers, isBundled }) => Option.match(Record.get(completers, program), { onNone: () => Effect.succeedNone, onSome: (variants) => (isBundled && !variants.some(Carapace.isCustomized) ? bundled(program) : Carapace.describe(program)) }),
+                    const known = yield* Option.match(yield* installed, {
+                        onNone: () => Effect.map(bundled(program), Array.of),
+                        onSome: ({ completers, isBundled }) =>
+                            Option.match(Record.get(completers, program), {
+                                onNone: () => Effect.succeed([]),
+                                onSome: (variants) => Effect.zipWith(isBundled || variants.every(({ group }) => group === 'bridge') ? bundled(program) : Carapace.describe(program), Carapace.personal(variants), (builtin, added) => [builtin, ...added.map(Option.some)]),
+                            }),
                     });
-                    return Option.makeReducer(merging).combine(exported, Record.get(named, program));
+                    return Option.makeReducer(merging).combineAll([...known, Record.get(named, program)]);
                 },
                 Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                Effect.provideService(FileSystem.FileSystem, fs),
             ),
             { capacity: Number.POSITIVE_INFINITY, timeToLive: cacheOnSuccess },
         );
