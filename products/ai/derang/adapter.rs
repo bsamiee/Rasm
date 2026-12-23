@@ -105,23 +105,32 @@ impl Environment {
         };
 
         let inherited = Self { folder, variables: env::vars_os().filter(|(key, _)| key != "MallocSpaceEfficient").collect(), root };
-        match inherited.program("flakenv").await {
-            Ok(program) => {
-                let entered = async |environment: Self, shell: &[&str]| {
-                    let exported = Invocation::new(program.clone(), iter::chain(["exec"], shell.iter().copied()).chain(["--", "env", "-0"])).run(&environment).await?;
+        let locked = inherited.folder.ancestors().any(|dir| dir.join("flake.nix").is_file() && dir.join("flake.lock").is_file());
+        let entering = match inherited.program("flakenv").await {
+            Ok(program) => Ok(Some((program, false))),
+            Err(DerangError::Fault(Fault::Missing { source: which::Error::CannotFindBinaryPath, .. })) if cfg!(unix) && locked => inherited.program("nix").await.map(|program| Some((program, true))),
+            Err(DerangError::Fault(Fault::Missing { source: which::Error::CannotFindBinaryPath, .. })) => Ok(None),
+            Err(error) => Err(error),
+        }?;
+        match entering {
+            Some((program, nix)) => {
+                let entered = async |environment: Self, shell: Option<&str>| {
+                    let entry = match (nix, shell) {
+                        (true, _) => vec!["develop".to_owned(), format!(".#{}", shell.unwrap_or("default")), "--command".to_owned()],
+                        (false, Some(shell)) => ["exec", "--dev-shell", shell, "--"].map(str::to_owned).to_vec(),
+                        (false, None) => ["exec", "--"].map(str::to_owned).to_vec(),
+                    };
+                    let exported = Invocation::new(program.clone(), iter::chain(entry, ["env", "-0"].map(str::to_owned))).run(&environment).await?;
                     let variables = exported.split('\0').filter_map(|row| row.split_once('=')).map(|(name, value)| (name.into(), value.into())).collect();
                     Ok::<_, DerangError>(Self { variables, ..environment })
                 };
-                let project = entered(inherited, &[]).await?;
+                let project = entered(inherited, None).await?;
                 match project.variables.get(OsStr::new("DERANG_DEV_SHELL")).and_then(|shell| shell.to_str()).map(str::to_owned) {
-                    Some(shell) => entered(project, &["--dev-shell", &shell]).await,
+                    Some(shell) => entered(project, Some(&shell)).await,
                     None => Ok(project),
                 }
             }
-            Err(DerangError::Fault(Fault::Missing { source: which::Error::CannotFindBinaryPath, .. }))
-                if !(cfg!(unix) && inherited.folder.ancestors().any(|dir| dir.join("flake.nix").is_file() && dir.join("flake.lock").is_file())) =>
-                Ok(inherited),
-            Err(error) => Err(error),
+            None => Ok(inherited),
         }
     }
 
