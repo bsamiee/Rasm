@@ -47,7 +47,7 @@
         "clippy.toml": "nextest.toml",
         "CMakeLists.txt": "*.cmake, .clang*, CMake*.json, vcpkg*.json",
         "Directory.Build.props": "*.csproj, *.slnx, Directory.*, global.json, NuGet.config",
-        "hk.pkl": "pmd.xml, ryl.toml",
+        "hk.pkl": "pmd.xml",
         "nx.json": ".editorconfig, sgconfig.yml",
         "package.json": "*-lock.json, *-lock.yaml, *.config.ts, .oxfmtrc.json, executors.json, generators.json, manifest.json, pnpm-workspace.yaml, tsconfig*.json",
         "Package.swift": ".swift-format, Package.resolved",
@@ -112,7 +112,6 @@
 
     "[css][html]": { "editor.defaultFormatter": "dprint.dprint" },
     "[javascript][javascriptreact][json][jsonc][typescript][typescriptreact]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
-    "[yaml]": { "editor.defaultFormatter": "owenlamont.ryl" },
 
     // --- [GIT] -------------------------------------------------------------------------
 
@@ -156,10 +155,6 @@
     // --- [RUFF] ------------------------------------------------------------------------
 
     "ruff.path": ["${workspaceFolder}/.cache/editor-tools/bin/ruff"],
-
-    // --- [RYL] -------------------------------------------------------------------------
-
-    "ryl.path": ".cache/editor-tools/bin/ryl",
 
     // --- [STYLELINT] -------------------------------------------------------------------
 

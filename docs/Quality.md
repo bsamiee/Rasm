@@ -202,18 +202,17 @@ File tools share responsibility for structured data and text.
 
 | [INDEX] | [KIND]          | [CHECKER]                          | [SETTINGS]                                   |
 | :-----: | :-------------- | :--------------------------------- | :------------------------------------------- |
-|  [01]   | YAML            | `ryl check`, `ryl format`          | `.config/ryl.toml` `[files]` names its files |
-|  [02]   | TOML            | `tombi` with `--error-on-warnings` | `[tool.tombi]`                               |
-|  [03]   | JSON            | `oxfmt`, `ast-grep` duplicate keys | `.oxfmtrc.json`                              |
-|  [04]   | HTML            | `dprint` markup plugin             | `.config/dprint.json` `markup`               |
-|  [05]   | Markdown        | `writing:prose` on edited files    | Prose skill                                  |
-|  [06]   | Pkl             | `pkl-format`                       | None                                         |
-|  [07]   | Workflows       | `arbitre`                          | `.github/arbitre.yaml`                       |
-|  [08]   | Nix             | `nixfmt`                           | None                                         |
-|  [09]   | Paths and modes | `hk` builtins                      | `.config/hk.pkl`                             |
-|  [10]   | Other text      | `editorconfig-checker`             | `.editorconfig`                              |
+|  [01]   | TOML            | `tombi` with `--error-on-warnings` | `[tool.tombi]`                               |
+|  [02]   | JSON            | `oxfmt`, `ast-grep` duplicate keys | `.oxfmtrc.json`                              |
+|  [03]   | HTML            | `dprint` markup plugin             | `.config/dprint.json` `markup`               |
+|  [04]   | Markdown        | `writing:prose` on edited files    | Prose skill                                  |
+|  [05]   | Pkl             | `pkl-format`                       | None                                         |
+|  [06]   | Workflows       | `arbitre`                          | `.github/arbitre.yaml`                       |
+|  [07]   | Nix             | `nixfmt`                           | None                                         |
+|  [08]   | Paths and modes | `hk` builtins                      | `.config/hk.pkl`                             |
+|  [09]   | Other text      | `editorconfig-checker`             | `.editorconfig`                              |
 
-Clangd reads its own configuration. The editor uses `.config/clangd.schema.json` to accept compilation database directories and the keywords `None` and `Ancestors`. Ryl formats and lints YAML. Arbitre reads GitHub workflows, actions and Dependabot settings.
+Clangd reads its own configuration. The editor uses `.config/clangd.schema.json` to accept compilation database directories and the keywords `None` and `Ancestors`. Arbitre reads GitHub workflows, actions and Dependabot settings.
 
 ## [05]-[RUNNERS]
 

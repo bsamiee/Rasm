@@ -110,8 +110,6 @@
                   HK_CACHE_DIR = "@root@/.cache/.build/hk";
                   HYPOTHESIS_STORAGE_DIRECTORY = "@root@/.cache/.build/hypothesis";
                   NX_ISOLATE_PLUGINS = "false";
-                  RYL_SCHEMA_ALLOWED_ORIGINS = "https://www.schemastore.org";
-                  RYL_SCHEMA_CACHE_DIR = "@cache@/ryl/schemas";
                   SHELLCHECK_OPTS = "--enable=all --exclude=SC2249 --external-sources --shell=bash";
                   SWIFT_BACKTRACE = "enable=yes,interactive=no,warnings=suppressed";
                   TOMBI_CACHE_HOME = "@cache@/tombi";
@@ -145,7 +143,6 @@
                 packages = [
                   pkgs.local.jscpd
                   pkgs.local.pkl
-                  pkgs.local.ryl
                   pkgs.editorconfig-checker
                   (pkgs.callPackage inputs.arbitre-recipe.outPath { })
                   pkgs.gh-actions-lock

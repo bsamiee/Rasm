@@ -17,11 +17,9 @@ local isMacOS = platform.current.operatingSystem.name == "macOS"
 
 local configured: Mapping<String, Step> = new {
   local clangFormatConfig = "**/{.clang-format,_clang-format}"
-  local yamlFiles =
-    List("**/*.{yaml,yml,apinotes}", clangFormatConfig, "**/.clang-tidy", "**/.clangd")
   local cmakeFiles = "{CMakeLists.txt,*.cmake}{,.in}"
 
-  local function inputs(pattern: String | List<String>): List<String> =
+  local function inputs(pattern): List<String> =
     List("flake.nix", "flake.lock")
       + (if (pattern is String) List(pattern) else pattern)
 
@@ -122,31 +120,10 @@ local configured: Mapping<String, Step> = new {
     fix = command(List("pkl", "format", "--write", "{{files}}"), "write")
   }
 
-  ["ryl"] = (Builtins.ryl) {
-    local ryl = List("ryl", "check", "--no-progress")
-    glob = yamlFiles
-    types = null
-    cache = true
-    cache_inputs = inputs(glob) + List(".config/ryl.toml")
-    depends = "arbitre"
-    check { command { argv = ryl + List("--output-format", "standard", "{{files}}") } }
-    check_list_files { command { argv = ryl + List("--list-files", "{{files}}") } }
-    check_diff { command = new Command { argv = ryl + List("--diff", "{{files}}") } }
-    fix { command { argv = ryl + List("--fix", "{{files}}") } }
-    diagnostic_format = "stylish"
-  }
-
-  ["ryl-format"] = (Builtins.ryl_format) {
-    glob = yamlFiles
-    types = null
-    cache = true
-    cache_inputs = inputs(glob) + List(".config/ryl.toml")
-    depends = List("ryl", "ast-grep")
-  }
-
   ["oxfmt"] = (Builtins.oxfmt) {
     exclude =
-      (super.exclude as List<String>) + yamlFiles + List(Builtins.tombi_format.glob as String)
+      (super.exclude as List<String>)
+        + List("**/*.{yaml,yml}", Builtins.tombi_format.glob as String)
     cache = true
     cache_inputs = inputs(glob) + List("**/.editorconfig", "**/.gitignore")
     depends = List("ast-grep", "oxlint")
@@ -403,7 +380,7 @@ local configured: Mapping<String, Step> = new {
         List("-std=c2y", "-fobjc-arc", "-fobjc-arc-exceptions", "-O2", "-Wall", "-Werror"),
       )
     ) {
-      cache_inputs = super.cache_inputs + List("plugins/**/templates/**/*.h")
+      cache_inputs = super.cache_inputs!! + List("plugins/**/templates/**/*.h")
     }
   }
 

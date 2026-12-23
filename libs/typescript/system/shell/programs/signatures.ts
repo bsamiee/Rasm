@@ -57,7 +57,6 @@ const optional = (slot: Slot) => ({ ...slot, count: 'optional' }) as const;
 const when = (slot: Slot, ...flags: readonly string[]) => ({ ...slot, when: flags }) as const;
 const unless = (slot: Slot, ...flags: readonly string[]) => ({ ...slot, unless: flags }) as const;
 const toggle = (slot: Slot, change: Slot, ...flags: readonly string[]) => [unless(slot, ...flags), when({ ...slot, ...change }, ...flags)];
-const repair = (...flags: readonly string[]) => [unless(trees, ...flags), ...toggle({ ...edits, tree: true, when: flags }, trees, '--diff')];
 const launch = (...names: readonly string[]) => names.map((name) => ({ name, ...wrapper }));
 const flag = <A extends Arity>(spellings: Record.ReadonlyRecord<A, string>, spell: (name: string) => readonly [string, ...string[]] = String.split('|')) => Record.toEntries(spellings).flatMap(([arity, names]) => names.split(' ').map((name) => [arity, ...spell(name)] as const));
 const dash = <A extends Arity>(names: Record.ReadonlyRecord<A, string>) => flag(names, (name) => [`--${name}`, `-${name}`]);
@@ -223,11 +222,10 @@ const signatures: readonly Row[] = [
         name: 'ruff',
         inherited: flag({ one: '--cache-dir --config' }),
         commands: [
-            { name: 'check', flags: flag({ none: '--fix --fix-only --diff', one: '-o|--output-file' }), values: { '-o': target }, operands: repair('--fix', '--fix-only') },
+            { name: 'check', flags: flag({ none: '--fix --fix-only --diff', one: '-o|--output-file' }), values: { '-o': target }, operands: [unless(trees, '--fix', '--fix-only'), ...toggle({ ...edits, tree: true, when: ['--fix', '--fix-only'] }, trees, '--diff')] },
             { name: 'format', flags: flag({ none: '--check --diff' }), operands: toggle({ ...edits, tree: true }, trees, '--check', '--diff') },
         ],
     },
-    { name: 'ryl', flags: flag({ none: '--fix --diff', one: '-o|--output-file' }), values: { '-o': target }, operands: repair('--fix') },
     {
         name: 'ast-grep',
         aliases: ['sg'],
