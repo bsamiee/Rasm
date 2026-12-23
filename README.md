@@ -100,7 +100,7 @@ Folder layout fences in Markdown take this tree shape (`├──`, `│`, `└�
 
 [Flake](flake.nix) composes locked Forge tools and native libraries for Apple silicon macOS, arm64 Linux, and x86-64 Linux. Rust and language dependencies retain their workspace locks. On macOS, select Xcode with the SDK the workspace uses.
 
-From the checkout root, prepare workspace dependencies and editor binaries, then enter the default environment.
+From the checkout root, prepare workspace dependencies, then enter the default environment. Shell activation links the editor tools at `.cache/editor-tools`.
 
 ```sh
 nix run .#setup

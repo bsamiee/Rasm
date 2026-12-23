@@ -3,6 +3,11 @@
 
     "astGrep.serverPath": ".cache/editor-tools/bin/ast-grep",
 
+    // --- [BASH_IDE] --------------------------------------------------------------------
+
+    "bashIde.shellcheckPath": ".cache/editor-tools/bin/shellcheck",
+    "bashIde.shfmt.path": ".cache/editor-tools/bin/shfmt",
+
     // --- [CLANGD] ----------------------------------------------------------------------
 
     "clangd.arguments": ["--background-index-priority=background", "--query-driver=/usr/bin/clang", "-j=1"],
