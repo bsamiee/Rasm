@@ -67,10 +67,10 @@ local configured: Mapping<String, Step> = new {
   ["editorconfig-checker"] = (Builtins.editorconfig_checker) {
     glob =
       List(
-        "**/*.{cfg,config,csproj,entitlements,fsproj,globalconfig,jq,jsonl,lic,modulemap,mq,pkl,plist,props,runConfig,slnx,targets,template,txt,typed,vbproj,xcconfig,xcscheme,xcstrings,xctestplan,xcworkspacedata,xml}",
-        "**/{.editorconfig,.gitattributes,.gitignore,LICENSE}",
+        "**/*.{apinotes,cfg,config,csproj,entitlements,fsproj,globalconfig,jq,jsonl,lic,modulemap,mq,pkl,plist,props,runConfig,slnx,targets,template,txt,typed,vbproj,xcconfig,xcscheme,xcstrings,xctestplan,xcworkspacedata,xml,yaml,yml}",
+        "**/{.clang-format,.clang-tidy,.clangd,.editorconfig,.gitattributes,.gitignore,LICENSE}",
       )
-    exclude = List("**/fixtures/**", "**/\(cmakeFiles)")
+    exclude = List("**/fixtures/**", "**/pnpm-lock.yaml", "**/\(cmakeFiles)")
     local checker = List("editorconfig-checker", "-format", "gcc", "-no-color")
     check { command { argv = checker + List("{{files}}") } }
     fix { command { argv = checker + List("-fix", "{{files}}") } }
