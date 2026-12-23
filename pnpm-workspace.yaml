@@ -49,7 +49,7 @@ catalog:
     lightningcss: 1.33.0 # Custom media lowering in stylesheets processed by ThemePlugin
     postcss: 8.5.35
     tsdown: 0.23.11
-    unplugin-macros: 0.23.4
+    unplugin-macros: 0.23.5
     vite: 8.4.5
 
     # --- [CHAT]
@@ -303,7 +303,6 @@ catalog:
     sh-syntax: 0.8.7 # mvdan/sh shell parser compiled to WebAssembly, typed syntax trees of POSIX, Bash, mksh, Bats, and Zsh
     whatwg-mimetype: 5.0.0 # WHATWG MIME type parser, the algorithm Node MIMEType implements, for runtimes with no node:util
     yaml: 3.0.0-2
-    yuku: 0.30.2 # One parser and analyzer package in place of the deprecated yuku-* 0.19 packages unplugin-macros depends on
 
     # --- [PLAYBACK]
 
@@ -524,20 +523,10 @@ overrides:
     'ppu-paddle-ocr@6.12.0>onnxruntime-node:peer': '^1.23.2 || ^1.33.0-0' # Admit the catalog's ONNX Runtime dev build
     'ppu-paddle-ocr@6.12.0>onnxruntime-web:peer': '^1.23.2 || ^1.33.0-0'
     rimraf@5: 'catalog:'
-    # Patched unplugin-macros imports `yuku`, which packageExtensions adds, in place of these deprecated packages
-    'unplugin-macros@0.23.4>yuku-analyzer': '-'
-    'unplugin-macros@0.23.4>yuku-ast': '-'
-    'unplugin-macros@0.23.4>yuku-parser': '-'
     vite>yaml: 'catalog:'
-    yuku: 'catalog:' # Single yuku copy across rolldown-plugin-dts and the patched unplugin-macros
     # Workers runners hold no browser or UI projects, so the workspace's beta plugins stay out of their dependency graph
     'vitest@~5.1.2>@vitest/browser-playwright:peer': '-'
     'vitest@~5.1.2>@vitest/ui:peer': '-'
-
-packageExtensions:
-    unplugin-macros@0.23.4:
-        dependencies:
-            yuku: 'catalog:'
 
 # --- [BUILDS] ---------------------------------------------------------------------------
 
