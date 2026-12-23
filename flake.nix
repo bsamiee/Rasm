@@ -141,6 +141,7 @@
                   HK_CACHE_DIR = "@root@/.cache/.build/hk";
                   HYPOTHESIS_STORAGE_DIRECTORY = "@root@/.cache/.build/hypothesis";
                   NX_ISOLATE_PLUGINS = "false";
+                  NX_PARALLEL = "50%";
                   SHELLCHECK_OPTS = "--enable=all --exclude=SC2249 --external-sources --shell=bash";
                   SWIFT_BACKTRACE = "enable=yes,interactive=no,warnings=suppressed";
                   TOMBI_CACHE_HOME = "@cache@/tombi";

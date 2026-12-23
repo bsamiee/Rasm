@@ -14,7 +14,7 @@ import { NxWorkspace } from '#/workspace';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MAX_GRAPH_ENTRIES = 512;
-const POOL_MAX = Number.clamp(availableParallelism(), { minimum: 2, maximum: 8 });
+const POOL_MAX = Number.clamp(availableParallelism(), { minimum: 2, maximum: 4 });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

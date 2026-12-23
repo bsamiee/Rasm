@@ -6,7 +6,7 @@ import { basename, delimiter, dirname, join, relative, resolve, sep } from 'node
 import process, { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type Target, type TaskGraphExecutor, type Tree, workspaceRoot } from '@nx/devkit';
-import { type FileMapCache, getLastValueFromAsyncIterableIterator, readNxJsonFromDisk, resetWorkspaceContext, setWorkspaceRoot } from '@nx/devkit/internal';
+import { type FileMapCache, getExecutorNameForTask, getLastValueFromAsyncIterableIterator, readNxJsonFromDisk, resetWorkspaceContext, setWorkspaceRoot } from '@nx/devkit/internal';
 import { Release } from '@rasm/nx/release';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { ExitError } from '@rasm/process/errors';
@@ -15,6 +15,7 @@ import { Zip } from 'effect/encoding';
 import type { VersionActions } from 'nx/release';
 import { daemonClient } from 'nx/src/daemon/client/client';
 import { LoadedNxPlugin, resolveImplementation, retrieveProjectConfigurations } from 'nx/src/devkit-internals';
+import { runCommands } from 'nx/src/executors/run-commands/run-commands.impl';
 import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
 import { InProcessTaskHasher } from 'nx/src/hasher/task-hasher';
 import { getFilesForOutputsBatch } from 'nx/src/native';
@@ -254,10 +255,19 @@ class Workspace {
             nxJsonConfiguration: readNxJsonFromDisk(this.root),
         };
     }
-    execute<O, R>(executor: (options: O, context: ExecutorContext) => Promise<R> | AsyncIterable<R>, task: Task, overrides: object = {}): Promise<R> {
-        const running = Array.map(scheduled(task).rows, ({ target }) => {
+    execute<O, R>(executor: (options: O, context: ExecutorContext) => AsyncIterable<R>, task: Task, overrides?: object): Promise<R>;
+    execute<O>(executor: (options: O, context: ExecutorContext) => Promise<{ readonly success: boolean }> | AsyncIterable<{ readonly success: boolean }>, task: Task, overrides?: object): Promise<{ readonly success: boolean }>;
+    execute<O, R>(executor: (options: O, context: ExecutorContext) => Promise<R> | AsyncIterable<R>, task: Task, overrides: object = {}): Promise<R | { readonly success: boolean }> {
+        const running = Array.map(scheduled(task).rows, (row): Promise<R | { readonly success: boolean }> => {
+            const { target } = row;
             const context = this.context({ ...task, target: target.target });
-            const ran = executor({ ...readTargetOptions<O & object>(target, context), ...overrides }, context);
+            const options = { ...readTargetOptions<O & object>(target, context), ...overrides };
+            const native = getExecutorNameForTask(row, task.graph) === 'nx:run-commands';
+            const ran = native
+                ? runCommands({ __unparsed__: [], ...options }, context)
+                      .then((started) => started.getResults())
+                      .then(({ code, terminalOutput }) => (code === 0 ? { success: true } : Promise.reject(new AggregateError([ExitError.of({ subject: row.id, reason: { _tag: 'Exited', code }, stdout: terminalOutput, stderr: '' })], terminalOutput))))
+                : executor(options, context);
             return Symbol.asyncIterator in ran ? getLastValueFromAsyncIterableIterator(ran) : ran;
         });
         return Promise.all(running).then(Array.lastNonEmpty);
