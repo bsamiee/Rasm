@@ -3,17 +3,17 @@ import process from 'node:process';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { createProjectGraphAsync, type ExecutorContext, workspaceRoot } from '@nx/devkit';
-import { readNxJsonFromDisk } from '@nx/devkit/internal';
+import { findMatchingProjects, readNxJsonFromDisk } from '@nx/devkit/internal';
 import { Reach } from '@rasm/nx/reach';
 import { Release } from '@rasm/nx/release';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
-import { release, releaseChangelog, releaseVersion } from 'nx/release';
+import { ReleaseClient } from 'nx/release';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const { PROJECTS, SPECIFIER, PREID, FIRST_RELEASE, DRY_RUN } = process.env;
-const options = { ...(SPECIFIER && { specifier: SPECIFIER }), ...(PREID && { preid: PREID }), ...(FIRST_RELEASE === 'true' && { firstRelease: true }) };
+const options = { projects: PROJECTS?.match(/[^\s,]+/gv) ?? [], ...(SPECIFIER && { specifier: SPECIFIER }), ...(PREID && { preid: PREID }), ...(FIRST_RELEASE === 'true' && { firstRelease: true }) };
 const stage = { stageChanges: true, gitCommit: false, gitTag: false, gitPush: false };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -57,10 +57,10 @@ const output = (file: string, values: Readonly<Record<string, unknown>>) =>
 
 // --- [RELEASES]
 
-const version = Effect.fnUntraced(function* (projects: string[]) {
+const version = Effect.fnUntraced(function* (client: ReleaseClient) {
     assert.equal(yield* git('diff', '--cached', '--name-only'), '', 'The release index already contains staged changes');
-    const { projectsVersionData, releaseGraph } = yield* Effect.promise(() => releaseVersion({ projects, ...options, ...stage }));
-    const { projectChangelogs = {} } = yield* Effect.promise(() => releaseChangelog({ ...stage, ...(FIRST_RELEASE === 'true' && { firstRelease: true }), releaseGraph, versionData: projectsVersionData, createRelease: false, forceChangelogGeneration: true }));
+    const { projectsVersionData, releaseGraph } = yield* Effect.promise(() => client.releaseVersion({ ...options, ...stage }));
+    const { projectChangelogs = {} } = yield* Effect.promise(() => client.releaseChangelog({ ...stage, ...(FIRST_RELEASE === 'true' && { firstRelease: true }), releaseGraph, versionData: projectsVersionData, createRelease: false, forceChangelogGeneration: true }));
     const notes = Record.toEntries(projectsVersionData)
         .filter(([, { newVersion, dockerVersion }]) => Predicate.isNotNullish(newVersion ?? dockerVersion))
         .map(([project, { newVersion, dockerVersion }]): Note => {
@@ -119,17 +119,6 @@ const ensureDraft = Effect.fnUntraced(function* ({ tag, prerelease, contents }: 
 
 // --- [DELIVERY]
 
-const runsHere = ({ platforms }: Delivery) => platforms.some((platform) => platform === process.platform);
-
-const admit = Effect.fnUntraced(function* (context: Context, deliveries: readonly Delivery[], projects: readonly string[]) {
-    const selected = deliveries.filter(({ project }) => projects.includes(project));
-    const elsewhere = selected.filter(Predicate.not(runsHere)).map(({ project, platforms }) => `${project} on ${platforms.join(' or ')}`);
-    assert.equal(elsewhere.length, 0, `Release these projects with nx release where their delivery runs: ${elsewhere.join(', ')}`);
-    const awaited = Array.difference(Array.dedupe(selected.flatMap(Struct.get('after'))), projects);
-    const unreleased = yield* Effect.filter(awaited, (project) => Effect.map(Release.latestTag(context, project), Option.isNone), { concurrency: 4 });
-    assert.equal(unreleased.length, 0, `Publishing waits on projects with no release: ${unreleased.join(', ')}`);
-});
-
 const planJobs = ({ projectGraph }: Context, deliveries: readonly Delivery[], drafts: readonly Note[]) => {
     const rows = drafts.flatMap(({ project, tag }) => deliveries.filter((delivery) => delivery.project === project).map((delivery) => ({ ...delivery, tag, ...readEngines(projectGraph.nodes[project]?.data.metadata ?? {}) })));
     const [plugins, packages] = Array.partition(rows, (row) => Result.liftPredicate(row, ({ engines }) => engines.length > 0, () => row));
@@ -149,19 +138,21 @@ const planJobs = ({ projectGraph }: Context, deliveries: readonly Delivery[], dr
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const preview = Effect.fnUntraced(function* (context: Context, deliveries: readonly Delivery[], projects: string[], { GITHUB_OUTPUT }: Dispatch) {
-    const { projectsVersionData } = yield* Effect.promise(() => release({ projects, ...options, dryRun: true, skipPublish: true }));
+const preview = Effect.fnUntraced(function* (client: ReleaseClient, { GITHUB_OUTPUT }: Dispatch) {
+    const { projectsVersionData } = yield* Effect.promise(() => client.release({ ...options, dryRun: true, skipPublish: true }));
     const versions = Record.toEntries(projectsVersionData)
         .map(([project, { currentVersion, newVersion, dockerVersion }]) => ({ project, current: currentVersion, next: newVersion ?? dockerVersion }))
         .filter(({ next }) => Predicate.isNotNullish(next));
-    yield* admit(context, deliveries, versions.map(Struct.get('project')));
     yield* output(GITHUB_OUTPUT, { versions });
 });
 
-const publish = Effect.fnUntraced(function* (context: Context, deliveries: readonly Delivery[], projects: string[], dispatch: Dispatch) {
+const publish = Effect.fnUntraced(function* (client: ReleaseClient, context: Context, deliveries: readonly Delivery[], dispatch: Dispatch) {
     const resumed = Option.liftPredicate(yield* git('rev-parse', 'HEAD'), (head) => head !== dispatch.GITHUB_SHA);
-    const notes = yield* resumed.pipe(Option.match({ onNone: () => version(projects), onSome: (commit) => recover(commit, dispatch) }));
-    yield* admit(context, deliveries, notes.map(Struct.get('project')));
+    const notes = yield* resumed.pipe(Option.match({ onNone: () => version(client), onSome: (commit) => recover(commit, dispatch) }));
+    const released = notes.map(Struct.get('project'));
+    const awaited = Array.difference(Array.dedupe(deliveries.filter(({ project }) => released.includes(project)).flatMap(Struct.get('after'))), released);
+    const unreleased = yield* Effect.filter(awaited, (project) => Effect.map(Release.latestTag(context, project), Option.isNone), { concurrency: 4 });
+    assert.equal(unreleased.length, 0, `Publishing waits on projects with no release: ${unreleased.join(', ')}`);
     yield* Array.match(notes, {
         onEmpty: () => Effect.void,
         onNonEmpty: Effect.fnUntraced(function* (changed) {
@@ -175,8 +166,12 @@ const main = Effect.gen(function* () {
     const context = { nxJsonConfiguration: readNxJsonFromDisk(), projectGraph: yield* Effect.promise(() => createProjectGraphAsync()), root: workspaceRoot };
     const { groups } = yield* Release.config(context);
     const deliveries = yield* Release.deliveries(context.projectGraph, Array.dedupe(Record.values(groups).flatMap(Struct.get('projects'))));
-    const projects = PROJECTS?.match(/[^\s,]+/gv) ?? deliveries.filter(runsHere).map(Struct.get('project'));
-    yield* (DRY_RUN === 'false' ? publish : preview)(context, deliveries, projects, readDispatch(process.env));
+    const elsewhere = new Map(deliveries.filter(({ platforms }) => !platforms.some((platform) => platform === process.platform)).map(({ project, platforms }) => [project, platforms] as const));
+    const refused = findMatchingProjects(options.projects, context.projectGraph.nodes).flatMap((project) => Array.fromNullishOr(elsewhere.get(project)).map((platforms) => `${project} on ${platforms.join(' or ')}`));
+    assert.equal(refused.length, 0, `Release these projects with nx release where their delivery runs: ${refused.join(', ')}`);
+    const client = new ReleaseClient({ groups: Record.map(groups, ({ projects }) => ({ projects: projects.filter((project) => !elsewhere.has(project)) })) });
+    const dispatch = readDispatch(process.env);
+    yield* DRY_RUN === 'false' ? publish(client, context, deliveries, dispatch) : preview(client, dispatch);
 });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

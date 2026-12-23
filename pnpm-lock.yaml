@@ -1361,9 +1361,6 @@ importers:
       nx:
         specifier: 'catalog:'
         version: 24.2.0-beta.8(patch_hash=87f8383ce64b29747f9a17b8c0b6345bf346c782d6352a9c83a0a0d207630135)(@typescript/typescript6@6.0.2)
-      vite:
-        specifier: 'catalog:'
-        version: 8.4.5(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
     devDependencies:
       '@types/node':
         specifier: 26.6.12

@@ -205,7 +205,7 @@ Run `nx install <project>` to install a local build or start local services.
 
 Run `nx deploy <project>` to apply cloud infrastructure or update a Chrome Web Store listing. Use `nx dry-run <project>` to preview. See [Infrastructure](docs/Infrastructure.md) and [Chrome Extensions](docs/ChromeExtensions.md).
 
-Use the [Release workflow](docs/Workflows.md#02-release) for tagged distribution. Select projects and supply an exact version or derive versions from conventional commits.
+Use the [Release workflow](docs/Workflows.md#02-release) for tagged distribution. Select projects and supply an exact version or derive versions from conventional commits. Mac apps and packages holding native Apple code release [from a Mac](docs/Workflows.md#021-apple).
 
 - New `release` projects start at `0.1.0` in their manifest, which `nx release` reads until a tag exists. Below `1.0.0`, `feat` bumps the patch
 - First publishes to crates.io, NuGet, npm, PyPI, and dashboard-only stores run once by hand

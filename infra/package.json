@@ -27,8 +27,7 @@
         "@rasm/process": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
         "effect": "catalog:",
-        "nx": "catalog:",
-        "vite": "catalog:"
+        "nx": "catalog:"
     },
     "devDependencies": {
         "@types/node": "catalog:"

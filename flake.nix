@@ -438,6 +438,8 @@
                 packages = lib.optionals isDarwin [
                   pkgs.local.swiftlint
                   pkgs.local.app-store-connect
+                  pkgs.local.rclone
+                  pkgs.local.sparkle-tools
                 ];
               };
 
@@ -549,17 +551,12 @@
                 ];
               };
 
-              release = {
-                requires = [
-                  "python"
-                  "blender-ext"
-                  "dotnet"
-                  "cpp"
-                ];
-                packages = lib.optional isDarwin pkgs.local.sparkle-tools;
-              };
-
-              publish.packages = [ pkgs.local.rclone ];
+              release.requires = [
+                "python"
+                "blender-ext"
+                "dotnet"
+                "cpp"
+              ];
 
               # --- [DEBUGGING]
 
@@ -610,10 +607,6 @@
               blender = [
                 "interactive"
                 "blender"
-              ];
-              ci-release = [
-                "release"
-                "publish"
               ];
               metal = [
                 "dotnet"
