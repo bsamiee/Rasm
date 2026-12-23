@@ -45,6 +45,7 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
         name: '@rasm/web-hosting/vite/node-server.node',
         apply: 'build',
         sharedDuringBuild: true,
+        api: { nx: { outputs: ['.cloudflare/output'] } },
         config: ({ build, environments }): UserConfig => ({
             builder: {},
             environments: {
