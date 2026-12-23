@@ -64,7 +64,7 @@ function(test_consumer package)
     file(REAL_PATH "${CMAKE_PREFIX_PATH}" prefix)
     set(CMAKE_PREFIX_PATH "${prefix}")
     get_property(existing DIRECTORY PROPERTY IMPORTED_TARGETS)
-    find_package(${package} CONFIG REQUIRED PATHS "${prefix}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+    find_package(${package} CONFIG REQUIRED NO_CMAKE_FIND_ROOT_PATH)
     require_relocated_path("${prefix}" "${${package}_CONFIG}" file "${package} config")
     set(imported ${package}::${package})
     get_property(targets DIRECTORY PROPERTY IMPORTED_TARGETS)
@@ -120,10 +120,12 @@ function(test_consumer package)
     require_inventory("${imported} header sets" "${expected}" "${inventory}")
 
     set(headers "")
+    set(digest_header "")
     foreach(entry IN LISTS expected)
-        if(entry MATCHES "^HEADERS (.+) ([0-9a-f]+)$")
+        if(entry MATCHES "^HEADERS (.+) [0-9a-f]+$")
             list(APPEND headers "${CMAKE_MATCH_1}")
-            set("hash_${CMAKE_MATCH_1}" "${CMAKE_MATCH_2}")
+        elseif(entry MATCHES "^interface_digest (.+) [0-9a-f]+$")
+            set(digest_header "${CMAKE_MATCH_1}")
         endif()
     endforeach()
     if(NOT headers)
@@ -145,13 +147,14 @@ function(test_consumer package)
 
     # --- [INTERFACE_DIGEST]
 
-    list(SORT headers)
-    set(manifest "")
-    foreach(header IN LISTS headers)
-        string(APPEND manifest "${hash_${header}}  ${header}\n")
-    endforeach()
-    string(SHA256 digest "${manifest}")
-    string(SUBSTRING "${digest}" 0 16 digest)
+    set(installed ${headers})
+    list(TRANSFORM installed PREPEND "${include_root}/")
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" "-Dinterface_root=${include_root}" "-Dinterface_headers=${installed}" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../../../.config/cmake/digest.cmake"
+        OUTPUT_VARIABLE digest
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        COMMAND_ERROR_IS_FATAL ANY
+    )
     string(REGEX REPLACE "^[^-]+-" "" name "${package}")
     string(MAKE_C_IDENTIFIER "${name}_INTERFACE_DIGEST" macro)
     string(TOUPPER "${macro}" macro)
@@ -173,7 +176,7 @@ function(test_consumer package)
     target_compile_options(public_headers PRIVATE -Wpadded)
     string(
         CONCAT digest_assertion
-        "#include \"public_api.h\"\n"
+        "#include \"public_api.h\"\n#include <${digest_header}>\n"
         "#ifndef ${macro}\n#error ${package} must export ${macro}\n#else\n"
         "static_assert(${macro} == 0x${digest}ULL, \"${package} interface digest differs from producer headers\");\n"
         "#endif\n"
@@ -206,7 +209,7 @@ function(test_consumer package)
     set(compile_context "")
     if(CMAKE_GENERATOR MATCHES "Ninja|Makefiles")
         set_property(TARGET public_headers PROPERTY EXPORT_COMPILE_COMMANDS ON)
-        set(compile_context "-Dcompile_commands=${CMAKE_BINARY_DIR}/compile_commands.json" "-Dconsumer_objects=$<TARGET_OBJECTS:public_headers>")
+        set(compile_context "-Dcompile_commands=${CMAKE_BINARY_DIR}/compile_commands.json" "-Dconsumer_objects=$<PATH:NORMAL_PATH,$<TARGET_OBJECTS:public_headers>>")
     endif()
     add_test(
         NAME exports

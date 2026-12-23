@@ -55,6 +55,12 @@ function(add_rhino_suite)
     target_link_libraries(${PROJECT_NAME} PRIVATE rasm-rhino-suite rhino_sdk_cpp::OpenImageIO)
     set_target_properties(${PROJECT_NAME} PROPERTIES LINKER_LANGUAGE OBJCXX)
     reuse_rhino_headers(${PROJECT_NAME})
+    catch2_suite(${PROJECT_NAME} TIMEOUT 30 SPEC "[isolated]")
+    add_test(NAME ${PROJECT_NAME} COMMAND ${PROJECT_NAME} "~[isolated]" --warn=NoAssertions --durations=yes)
+    set_tests_properties(
+        ${PROJECT_NAME}
+        PROPERTIES ENVIRONMENT BAZEL_TEST=1 TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
 endfunction()
 
 function(add_rhino_benchmark)

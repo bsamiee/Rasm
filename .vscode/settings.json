@@ -158,6 +158,14 @@
 
     "ruff.path": ["${workspaceFolder}/.cache/editor-tools/bin/ruff"],
 
+    // --- [RUST_ANALYZER] ---------------------------------------------------------------
+
+    "rust-analyzer.cargo.extraEnv": { "CARGO_BUILD_BUILD_DIR": "{workspace-root}/.cache/.build/rust-analyzer" },
+    "rust-analyzer.cargo.features": "all",
+    "rust-analyzer.cargo.targetDir": ".cache/.build/rust-analyzer",
+    "rust-analyzer.check.workspace": false,
+    "rust-analyzer.server.path": "${workspaceFolder}/.cache/editor-tools/bin/rust-analyzer",
+
     // --- [STYLELINT] -------------------------------------------------------------------
 
     "stylelint.configFile": "${workspaceFolder}/.config/stylelint.config.ts",

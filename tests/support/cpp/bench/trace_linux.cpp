@@ -17,7 +17,7 @@
 #include "bench/ledger.h"
 #include "bench/trace.hpp"
 
-extern "C" auto __libc_malloc(std::size_t size) noexcept -> void*;
+extern "C" auto system_malloc(std::size_t size) noexcept -> void* __asm__("__libc_malloc");
 
 namespace {
 
@@ -73,10 +73,9 @@ auto allocation_operators() noexcept -> std::array<std::uintptr_t, 2> {
     return {bench::function_address(static_cast<void* (*)(std::size_t, Arguments...)>(&::operator new)), bench::function_address(static_cast<void* (*)(std::size_t, Arguments...)>(&::operator new[]))};
 }
 
-extern "C" {
-void initialize_tracing() noexcept {
+auto initialize_tracing() noexcept -> void {
     allocation_frames = {
-        .images = {image_of(bench::function_address(&initialize_tracing)), bench::interposer_image(image_of), image_of(bench::function_address(&__libc_malloc))},
+        .images = {image_of(bench::function_address(&initialize_tracing)), bench::interposer_image(image_of), image_of(bench::function_address(&system_malloc))},
         .operators = {
             allocation_operators<>(), allocation_operators<const std::nothrow_t&>(), allocation_operators<std::align_val_t>(), allocation_operators<std::align_val_t, const std::nothrow_t&>()
         }
@@ -93,7 +92,6 @@ auto visit_frame(_Unwind_Context* context, void* argument) noexcept -> _Unwind_R
     const bool caller = ip != 0U && (walk.depth != 0U || !allocation_frames.holds(return_address - 1U, context));
     std::ranges::for_each(caller ? std::optional{return_address} : std::nullopt, [&walk](std::uintptr_t address) noexcept { walk.stack[walk.depth++] = std::bit_cast<const void*>(address); });
     return ip == 0U || walk.depth == walk.stack.size() ? _URC_END_OF_STACK : _URC_NO_REASON;
-}
 }
 
 auto capture_stack() noexcept -> std::array<const void*, bench_stack_depth> {
@@ -125,7 +123,7 @@ extern "C" void bench_trace_contended(std::uint64_t interval) noexcept {
 
 auto bench::trace_hooked() noexcept -> bool {
     const auto native_dependencies = [] static noexcept {
-        const auto libc = image_of(function_address(&__libc_malloc));
+        const auto libc = image_of(function_address(&system_malloc));
         return libc.holds(function_address(&malloc_usable_size)) && libc.holds(function_address(&pthread_mutex_trylock));
     };
     return interposer_binds(image_of, &std::malloc, &std::calloc, &std::realloc, &std::free, &std::aligned_alloc, &memalign, &valloc, &pvalloc, &posix_memalign, &pthread_mutex_lock)

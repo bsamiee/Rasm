@@ -144,7 +144,6 @@ const plugin = Plugin({
                                 const build = node.publishable ? (['-t:Publish', '-p:_IsPublishing=true'] as const) : (['-t:Build'] as const);
                                 const hosted = node.testHost !== null;
                                 const runtimeHost = node.testHost ?? node.benchHost;
-                                const containers = node.packages.some(({ id }) => id === 'Testcontainers') ? { channels: ['containers'] as const } : {};
                                 const compilerDependencies = Record.keys(Record.filter(Array.groupBy(node.references, Struct.get('root')), (uses) => uses.every((reference) => !reference.linked && reference.namedOutput)));
                                 const baseInputs: NonNullable<TargetConfiguration['inputs']> = [
                                     ...[...(node.root === '.' ? [] : node.bases), ...(node.test ? [node.testResults] : [])]
@@ -187,7 +186,13 @@ const plugin = Plugin({
                                         [node.root]: {
                                             name: node.name,
                                             projectType: node.projectType,
-                                            metadata: { technologies: ['dotnet', node.language], ...(node.platforms.length > 0 && { platforms: node.platforms }), ...(runtimeHost !== null && { host: runtimeHost }), ...(compilerDependencies.length > 0 && { compilerDependencies }) },
+                                            metadata: {
+                                                technologies: ['dotnet', node.language],
+                                                ...(node.platforms.length > 0 && { platforms: node.platforms }),
+                                                ...(runtimeHost !== null && { host: runtimeHost }),
+                                                ...(compilerDependencies.length > 0 && { compilerDependencies }),
+                                                ...(node.packages.some(({ id }) => id === 'Testcontainers') && { channels: ['containers'] }),
+                                            },
                                             ...(cleanPatterns.length > 0 && { clean: { patterns: cleanPatterns } }),
                                             ...(node.released && { release: { version: { versionActionsOptions: { manifests: [posix.basename(node.file)], releases } } } }),
                                             targets: [
@@ -243,7 +248,6 @@ const plugin = Plugin({
                                                               verb: hosted ? 'test-host' : 'test',
                                                               sampling: { flags: ['--seed'] },
                                                               toolchain: WORKLOADS,
-                                                              ...containers,
                                                               target: {
                                                                   executor: context.executor('test'),
                                                                   weight: context.cores,
@@ -270,7 +274,6 @@ const plugin = Plugin({
                                                         const row = Plugin.bench(context, {
                                                             weight: context.cores,
                                                             toolchain: WORKLOADS,
-                                                            ...containers,
                                                             dependsOn: [buildName],
                                                             inputs: readInputs(inputs, 'default', '^default', context.platformInput),
                                                             options: {

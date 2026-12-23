@@ -7,7 +7,7 @@
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(test::Headless_document, "Snapshot names distinguish invalid input from an absent snapshot across reads and changes", "[rhino][document]") {
+TEST_CASE_METHOD(test::Headless_document, "Snapshot names distinguish invalid input from an absent snapshot across reads and changes", "[isolated][rhino][document]") {
     REQUIRE(ready());
     const auto [name, expected] = GENERATE(
         table<rhino_text, rhino_status>({{test::nul_split_text(0UZ), rhino_status_invalid}, {test::nul_split_text(1UZ), rhino_status_missing}, {test::nul_split_text(3UZ), rhino_status_invalid}}));
@@ -23,7 +23,7 @@ TEST_CASE_METHOD(test::Headless_document, "Snapshot names distinguish invalid in
     CHECK(rhino_snapshot_change_apply(document_serial, &change) == expected);
 }
 
-TEST_CASE_METHOD(test::Headless_document, "A snapshot text value that is empty or holds a NUL is refused before its snapshot is looked up", "[rhino][document]") {
+TEST_CASE_METHOD(test::Headless_document, "A snapshot text value that is empty or holds a NUL is refused before its snapshot is looked up", "[isolated][rhino][document]") {
     REQUIRE(ready());
     const auto [value, expected] = GENERATE(table<rhino_text, rhino_status>(
         {{rhino_text{}, rhino_status_missing},

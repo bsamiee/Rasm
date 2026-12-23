@@ -3,6 +3,7 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import cpp from '@rasm/nx-cpp';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
+import { runInstall } from '@rasm/nx-cpp/executors/install/executor';
 import { Array, Formatter, Record } from 'effect';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect, vi } from 'vitest';
@@ -63,7 +64,7 @@ describe('install', () => {
         const graph = await configured(TREE, { presets: { default: { CMAKE_INSTALL_PREFIX: '${sourceDir}/stage' } } });
         await workspace.execute(runCmake, { graph, project: 'tool', target: 'build' });
 
-        const { success } = await workspace.execute(runCmake, { graph, project: 'tool', target: 'install' });
+        const { success } = await workspace.execute(runInstall, { graph, project: 'tool', target: 'install' });
 
         expect([success, spawnSync(join(workspace.root, 'stage/bin/tool')).status]).toStrictEqual([true, 0]);
         expect(graph.nodes['core']?.data.targets).not.toHaveProperty('install');

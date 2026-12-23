@@ -2,7 +2,10 @@ import { SearchError } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
 import { Array, Cache, Context, Data, Duration, Effect, Equal, Exit, Function, Hash, Layer, Number, Option, Order, Record, Result, Schema, SchemaGetter, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
-import { AxisFlags, type BaselineTag, Buffer, type Direction, Font, shape, StyleTag, Variation } from 'harfbuzzjs';
+import { Buffer, shape, Variation } from 'harfbuzzjs';
+import type { Direction } from 'harfbuzzjs/engine/buffer';
+import { AxisFlags } from 'harfbuzzjs/engine/types';
+import { Font } from 'harfbuzzjs/font';
 import { CodePointSetData } from 'icu';
 import { woff2Decode, woffDecode } from 'woff-lib/decode';
 import { TypographyError } from '#/errors';
@@ -143,8 +146,8 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             codePoints: new Set(member.handle.collectUnicodes()),
             outlines: tables.outlines,
             embedding: tables.fsType,
-            ...Record.map({ weight: StyleTag.WEIGHT, width: StyleTag.WIDTH }, (tag, style) => Option.getOrElse(Option.liftPredicate(font.style(tag), Schema.is(CharacterStyle.fields[style])), () => CharacterStyle.make({})[style])),
-            italic: font.style(StyleTag.ITALIC),
+            ...Record.map({ weight: Font.StyleTag.WEIGHT, width: Font.StyleTag.WIDTH }, (tag, style) => Option.getOrElse(Option.liftPredicate(font.style(tag), Schema.is(CharacterStyle.fields[style])), () => CharacterStyle.make({})[style])),
+            italic: font.style(Font.StyleTag.ITALIC),
             monospace: tables.fixedPitch,
             metrics: Metrics.of({ font, tables }),
             layout: Layout.of(member.handle, member.names, tables),
@@ -217,7 +220,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
         const { face } = this.font;
         return { layers: face.hasColorLayers(), paint: face.hasColorPaint(), png: face.hasColorPng(), svg: face.hasColorSvg() };
     }
-    baseline(tag: BaselineTag, { script, language, direction }: { readonly script: string; readonly language: Option.Option<string>; readonly direction: Direction }) {
+    baseline(tag: string, { script, language, direction }: { readonly script: string; readonly language: Option.Option<string>; readonly direction: Direction }) {
         return this.em(this.font.baseline(tag, direction, script, Option.getOrUndefined(language)));
     }
     aspect(metric: Aspect) {

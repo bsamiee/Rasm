@@ -1,5 +1,4 @@
 public import CoreGraphics
-internal import Desktop
 public import Interface
 public import SwiftUI
 

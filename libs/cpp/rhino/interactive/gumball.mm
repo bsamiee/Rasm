@@ -407,7 +407,8 @@ auto directions_of(const rhino_gumball& requested) -> std::expected<std::optiona
                                               .normal = directions[4],
                                               .edges = directions.subspan(compass).data(),
                                               .edge_count = directions.size() - compass,
-                                              .active_edge = -1
+                                              .active_edge = -1,
+                                              .reserved = 0U
                                           }};
         });
     });

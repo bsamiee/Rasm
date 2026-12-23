@@ -1,16 +1,18 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { execPath } from 'node:process';
-import { fileURLToPath } from 'node:url';
-import { runCommandsExecutor } from '@nx/devkit/internal';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import pulumi from '@rasm/nx-pulumi';
+import { stack } from '@rasm/nx-pulumi/executors/stack/executor';
 import type { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter } from 'effect';
-import { expect } from 'vitest';
+import { Formatter, Schema } from 'effect';
+import { expect, vi } from 'vitest';
 import { test } from '#/import-closure';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeRecord = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ operation: Schema.String, result: Schema.String, outputs: Schema.Unknown })));
 
 const before = (workspace: Workspace, task: Parameters<Workspace['context']>[0]) =>
     workspace
@@ -21,29 +23,41 @@ const before = (workspace: Workspace, task: Parameters<Workspace['context']>[0])
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const WORKSPACES = { 'package.json': '{ "name": "root", "workspaces": ["packages/*"] }' };
-const INFRA = { name: 'infra', bin: './stacks.mjs' };
+const INFRA = { name: 'infra', main: 'stacks.mjs' };
 const HOSTING = { nx: { metadata: { pulumi: { appConfig: 'hosting.config.ts' } } } };
 const SITE = { 'packages/site/package.json': '{ "name": "site" }', 'packages/site/hosting.config.ts': 'export default {};\n' };
 
-const stacks = (root: string, manifest: { readonly name: string; readonly bin: string; readonly nx?: object }, source = 'export {};\n', packages?: object) => ({
+const stacks = (root: string, manifest: { readonly name: string; readonly main: string; readonly nx?: object }, source = 'export {};\n', packages?: object) => ({
     [posix.join(root, 'package.json')]: Formatter.formatJson(manifest),
     [posix.join(root, 'Pulumi.json')]: Formatter.formatJson({ name: INFRA.name, runtime: 'nodejs', packages }),
-    [posix.join(root, manifest.bin)]: source,
+    [posix.join(root, manifest.main)]: source,
 });
-
-const recorded = (manifest: Parameters<typeof stacks>[1]) => ({ ...WORKSPACES, ...stacks('packages/infra', manifest, "import { writeFileSync } from 'node:fs';\nwriteFileSync(new URL('ran.json', import.meta.url), JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(2) }));\n") });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 test.for([
-    { run: 'dry-run of a program', files: recorded({ ...INFRA, ...HOSTING }), project: 'infra', target: 'dry-run', argv: ['deploy', '--operation=preview'] },
-    { run: 'deploy of a package a program hosts', files: { ...recorded({ ...INFRA, ...HOSTING }), ...SITE }, project: 'site', target: 'deploy', argv: ['deploy', '--app-config=hosting.config.ts'] },
-    { run: 'deploy of a program whose path the shell would split', files: recorded({ ...INFRA, bin: './my stacks.mjs' }), project: 'infra', target: 'deploy', argv: ['deploy'] },
-])('runs the program from packages/$project with $argv for the $run', async ({ files, project, target, argv }, { workspace }) => {
-    const graph = await workspace.write(files).graph(pulumi);
+    { run: 'a program', project: 'infra', received: (root: string) => ({ scope: 'cloud', hosted: [join(root, 'packages/site/hosting.config.ts')] }) },
+    { run: 'a package a program hosts', project: 'site', received: (root: string) => ({ scope: 'cloud', hosted: [], app: { config: join(root, 'packages/site/hosting.config.ts'), outputs: [join(root, 'packages/site/dist')] } }) },
+])('applies, previews, and destroys the stack the program returns for $run, recording each for the workflow job', async ({ project, received }, { workspace }) => {
+    const backend = join(workspace.root, 'state');
+    mkdirSync(backend);
+    vi.stubEnv('RUNNER_TEMP', workspace.root);
+    const env = { PULUMI_BACKEND_URL: pathToFileURL(backend).href, PULUMI_CONFIG_PASSPHRASE: '' };
+    const program = `import { Effect } from ${Formatter.formatJson(import.meta.resolve('effect'))};\nexport const program = (run) => Effect.succeed({ name: 'dev', env: ${Formatter.formatJson(env)}, resources: Effect.succeed({ run }) });\n`;
+    const site = Formatter.formatJson({ name: 'site', nx: { targets: { build: { command: 'true', outputs: ['{projectRoot}/dist'] } } } });
+    const graph = await workspace.write({ ...WORKSPACES, ...stacks('packages/infra', { ...INFRA, main: 'my stacks.mjs', ...HOSTING }, program), ...SITE, 'packages/site/package.json': site }).graph(pulumi);
 
-    await expect(workspace.execute(runCommandsExecutor, { graph, project, target })).resolves.toMatchObject({ success: true });
-    expect(readFileSync(join(workspace.root, 'packages/infra/ran.json'), 'utf-8')).toBe(Formatter.formatJson({ cwd: join(workspace.root, 'packages', project), argv }));
+    await workspace.execute(stack, { graph, project, target: 'deploy' });
+    await workspace.execute(stack, { graph, project, target: 'dry-run' });
+    await workspace.execute(stack, { graph, project, target: 'deploy' }, { operation: 'destroy' });
+
+    const records = readFileSync(join(workspace.root, 'stacks/dev.ndjson'), 'utf-8')
+        .trim()
+        .split('\n')
+        .map((line) => decodeRecord(line));
+
+    expect(records.map(({ operation, result }) => [operation, result])).toStrictEqual(['up', 'preview', 'destroy'].map((operation) => [operation, 'succeeded']));
+    expect(records[0]?.outputs).toStrictEqual({ run: { value: received(workspace.root), secret: false } });
 });
 
 test.for([

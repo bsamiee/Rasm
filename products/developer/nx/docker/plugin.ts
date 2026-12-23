@@ -29,7 +29,7 @@ const plugin = Plugin({
                 description: 'Moves image pins in nx.metadata.docker.images and Dockerfile FROM instructions to the newest tag regctl lists in their form, moving a pinned registry digest with its tag',
                 help: 'regctl tag ls --help',
             });
-            const project = { ...(engine && { metadata: { channels: ['containers'] satisfies Plugin['TargetRow']['channels'] } }), ...(file === (pinned ? manifest : beside[0]) && { targets: [upgrade] }) };
+            const project = { ...(engine && { metadata: { channels: ['containers'] as const } }), ...(file === (pinned ? manifest : beside[0]) && { targets: [upgrade] }) };
             return context.isProject(root) ? { ...(Struct.keys(project).length > 0 && { projects: { [root]: project } }), sources: [file, manifest].map(escapeGlob), listings: [posix.join(escapeGlob(root), '{Dockerfile,Containerfile}')] } : context.unregistered(root, [escapeGlob(file)]);
         };
     },

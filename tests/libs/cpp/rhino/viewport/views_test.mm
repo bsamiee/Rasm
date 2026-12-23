@@ -90,7 +90,7 @@ TEST_CASE("Pipeline and realtime names and status text refuse an embedded NUL Rh
     CHECK(rhino_realtime_state_set(library.ownership.get(), rhino_handle{}, 0U, &state) == rhino_status_invalid);
 }
 
-TEST_CASE_METHOD(test::Headless_document, "Every RDK entry refuses in a process RDK never loaded and publishes nothing", "[rhino][viewport]") {
+TEST_CASE_METHOD(test::Headless_document, "Every RDK entry refuses in a process RDK never loaded and publishes nothing", "[isolated][rhino][viewport]") {
     REQUIRE(ready());
     const test::Library_session library;
     REQUIRE(library.opened == rhino_status_done);

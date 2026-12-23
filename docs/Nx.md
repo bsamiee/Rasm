@@ -11,7 +11,7 @@ Workspace configuration and operations for Nx plugins.
 - `variant` separates rows of one tool on different systems or programs
 - Set `merge` where another tool can contribute, as a second executor under one name replaces the first. Other rows are the operation itself
 - Tasks reading another task's files depend on the row writing them (`targetName('build', 'typescript')`), as a join writes nothing
-- Rows of suites, benchmarks and stated `channels` name `@rasm/nx/launch` in `metadata.launch`, which prepares their home, channels and seed
+- Rows of suites, benchmarks and stated `channels` name `@rasm/nx/launch` in `metadata.launch`, which prepares their home, channels and seed and leaves out the host's `OTEL_*`
 - `hk check` runs file checks. Nx runs TypeScript programs and project checkers
 - TypeScript projects type-check through their emit, which runs apart from the bundle of a project with a Vite config
 - Editor suggestions require the TypeScript language service
@@ -50,6 +50,7 @@ Workspace configuration and operations for Nx plugins.
 - Runtime inputs hash stdout and stderr. Environment inputs hash the selected variable’s value
 - `{ fileset, includeIgnored: true }` hashes gitignored or symlinked paths on disk and affects `nx affected` only where it overlaps declared outputs
 - Projects owning no tracked file hold no file-map entry and fail hashing if reached through a graph edge
+- Cargo tasks hash the digest `resolve` writes for their crate in place of `Cargo.lock` and the root manifest
 - Python editable builds hash declared import links and typing markers, and wheel builds hash packaged sources
 
 ## [03]-[SELECTION]
@@ -80,7 +81,7 @@ Workspace configuration and operations for Nx plugins.
 - Batched Vitest suites share the CPUs, each suite running on as many workers as its weight. `fileParallelism: false` orders files of one suite alone
 - Vitest projects with a browser provider run in a task apart from their Node siblings under one `test`
 - Playwright targets set `parallelism: false` where Playwright starts the `webServer` itself, as its address belongs to the whole machine
-- SwiftPM owns its scratch directory. Xcode builds and runs its test schemes through `xcodebuild test`
+- SwiftPM locks its scratch directory, and Swift executors lock the DerivedData of each `xcodebuild` run
 - `clean` removes outputs of every configuration and patterns a plugin states, tracked files excepted. Other files in shared folders stay
 - After `nx clean rasm -c cache` succeeds, `nx reset` clears this checkout's workspace data and daemon state
 - Task results, package stores and compiler servers serve every checkout and stay, as Forge maintains them
@@ -101,6 +102,7 @@ Workspace configuration and operations for Nx plugins.
 - `nx.tasks` counts tasks by project, target and outcome, `local_kept` naming a hit with outputs already in place
 - `nx.run.duration` times runs by outcome
 - `nx.task.duration` times each target a run executed, counting overlapping tasks and batch members once. Restored tasks add no time
-- Failed tasks write one log each. `nx.task.hash` names their output in `terminalOutputs` of the Nx cache on `host.name`
-- Signals export where `OTEL_METRICS_EXPORTER` or `OTEL_LOGS_EXPORTER` is `otlp`. Metrics are deltas, which `sum_over_time` totals
+- Each run is one trace, named after the targets asked for, with its command, its checkout and a span per task. The spans show what ran while a task waited, which Nx's own report gives as a total
+- Failed tasks write one log each inside their span. `nx.task.hash` names their output in `terminalOutputs` of the Nx cache on `host.name`
+- All three export where `OTEL_EXPORTER_OTLP_ENDPOINT` states a collector, within 500 ms at the end of a run. Metrics are deltas, which `sum_over_time` totals
 - `NX_TASK_RECORD` names a file that receives the run's `TaskRecord` by rename. Runs nested in a task write none

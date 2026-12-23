@@ -17,7 +17,6 @@ target_link_libraries(
     PRIVATE compiler-rt::fuzzer
     PUBLIC rasm-rhino-abi rhino_sdk_cpp::RhMaterialEditor magic_enum::magic_enum Boost::scope unordered_dense::unordered_dense
 )
-target_compile_definitions(rasm-rhino-interactive-model PUBLIC "$<TARGET_PROPERTY:rasm-rhino,INTERFACE_COMPILE_DEFINITIONS>")
 reuse_rhino_headers(rasm-rhino-interactive-model)
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -41,9 +40,7 @@ add_rhino_suite(
     scene/primitive_picking_test.mm
     scene/programs_test.mm
 )
-target_compile_definitions(${PROJECT_NAME} PRIVATE DISPLAY_LIST_CORPUS="${CMAKE_CURRENT_SOURCE_DIR}/scene/lists_fuzzer_seed_corpus")
 target_link_libraries(${PROJECT_NAME} PRIVATE rasm-rhino-scene-fixture rasm-rhino-interactive-model rasm-rhino-objects)
-catch2_suite(${PROJECT_NAME} TIMEOUT 30)
 
 # --- [FUZZING]
 

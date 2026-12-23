@@ -38,19 +38,18 @@ const createR2Credentials = (name: string, { buckets, access, title = name }: { 
         },
         options,
     );
-    return {
-        endpoint: located.apply((held) =>
-            Result.getOrThrow(
-                Result.liftPredicate(
-                    Array.dedupe(held.map(([account, jurisdiction]) => (jurisdiction === 'default' ? account : `${account}.${jurisdiction}`))),
-                    (hosts) => Predicate.isTupleOf(hosts, 1),
-                    () => HostingError.of({ _tag: 'Invalid' }, `${name}.jurisdiction`),
-                ).pipe(Result.map(([host]) => new URL(`https://${host}.r2.cloudflarestorage.com`))),
-            ),
+    const endpoint = located.apply((held) =>
+        Result.getOrThrow(
+            Result.liftPredicate(
+                Array.dedupe(held.map(([account, jurisdiction]) => (jurisdiction === 'default' ? account : `${account}.${jurisdiction}`))),
+                (hosts) => Predicate.isTupleOf(hosts, 1),
+                () => HostingError.of({ _tag: 'Invalid' }, `${name}.jurisdiction`),
+            ).pipe(Result.map(([host]) => new URL(`https://${host}.r2.cloudflarestorage.com`))),
         ),
-        accessKeyId: token.id,
-        secretAccessKey: secret(token.value.apply((value) => hash('sha256', value))),
-    };
+    );
+    const accessKeyId = token.id;
+    const secretAccessKey = secret(token.value.apply((value) => hash('sha256', value)));
+    return { endpoint, accessKeyId, secretAccessKey, variables: { AWS_ENDPOINT_URL_S3: endpoint.origin, AWS_REGION: 'auto' }, secrets: { AWS_ACCESS_KEY_ID: secret(accessKeyId), AWS_SECRET_ACCESS_KEY: secretAccessKey } };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

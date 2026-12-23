@@ -13,7 +13,7 @@
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_PERSISTENT_FIXTURE(test::Headless_document, "A refused attachment publishes no host and leaves its display list live", "[rhino][host]") {
+TEST_CASE_PERSISTENT_FIXTURE(test::Headless_document, "A refused attachment publishes no host and leaves its display list live", "[isolated][rhino][host]") {
     REQUIRE(ready());
     const auto register_list = [](const test::Library_session& library) static {
         REQUIRE(library.opened == rhino_status_done);

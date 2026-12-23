@@ -245,8 +245,8 @@ describe('nx-release-publish', () => {
 
 describe('upgrade', () => {
     test.for([
-        { case: 'the Dylint libraries and the toolchain they pin first', files: { 'Cargo.toml': LINTED }, commands: ['dylint', 'upgrade', 'update', 'clean'] },
-        { case: 'no Dylint library where the workspace names none', files: {}, commands: ['upgrade', 'update', 'clean'] },
+        { case: 'the Dylint libraries and the toolchain they pin first', files: { 'Cargo.toml': LINTED }, commands: ['dylint', 'upgrade', 'update'] },
+        { case: 'no Dylint library where the workspace names none', files: {}, commands: ['upgrade', 'update'] },
     ])('moves $case', async ({ files, commands }, { workspace, crates }) => {
         const graph = await crates({ ...PACKAGES, ...LINTS })
             .write({ 'package.json': '{ "name": "repo", "private": true, "nx": {} }', ...files })

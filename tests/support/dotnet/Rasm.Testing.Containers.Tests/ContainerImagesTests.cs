@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Xunit;
 
-namespace Rasm.Testing.Tests;
+namespace Rasm.Testing.Containers.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

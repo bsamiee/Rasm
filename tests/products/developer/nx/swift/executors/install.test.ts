@@ -1,8 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { execPath } from 'node:process';
 import swiftPlugin from '@rasm/nx-swift';
 import { install } from '@rasm/nx-swift/executors/install/executor';
 import { Array } from 'effect';
@@ -26,15 +24,19 @@ describe(install, () => {
         { case: 'runs from inside its bundle', bundle: 'Viewer.app', notices: ['stale until relaunch: Viewer'] },
         { case: 'runs from a bundle whose name ends in its name', bundle: 'MyViewer.app', notices: [] },
     ])('asks for a relaunch after an install only where the installed application $case', async ({ bundle, notices }, { workspace, onTestFinished }) => {
-        const launched = join(workspace.root, 'Applications', bundle, 'Contents', 'MacOS', 'Viewer');
+        const launched = join(workspace.root, 'Applications', bundle);
         mkdirSync(dirname(launched), { recursive: true });
-        copyFileSync(execPath, launched, constants.COPYFILE_FICLONE);
+        execFileSync('osacompile', ['-o', launched, '-e', 'delay 60']);
+        execFileSync('plutil', ['-replace', 'LSUIElement', '-bool', 'YES', join(launched, 'Contents', 'Info.plist')]);
+        execFileSync('codesign', ['--force', '--sign', '-', launched], { stdio: 'ignore' });
         const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
-        const child = spawn(launched, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore' });
+        const child = spawn(join(launched, 'Contents', 'MacOS', 'applet'), { stdio: 'ignore' });
         onTestFinished(() => {
             child.kill();
         });
-        await once(child, 'spawn');
+        await vi.waitFor(() => {
+            expect(execFileSync('lsappinfo', ['find', `bundlepath=${realpathSync(launched)}`], { encoding: 'utf-8' }).trim()).not.toBe('');
+        });
 
         const { success } = await install({ runs: [installing(join(workspace.root, 'Applications'))] }, workspace.context({ graph: VIEWER, project: 'Viewer', target: 'install' }));
 
