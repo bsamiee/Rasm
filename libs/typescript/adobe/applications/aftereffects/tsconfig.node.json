@@ -1,1 +1,6 @@
-{ "extends": "../../../../../tsconfig.base.json", "compilerOptions": { "emitDeclarationOnly": true, "types": ["node"] }, "include": ["**/*.node.ts"], "references": [{ "path": "../../../system/process" }] }
+{
+    "extends": "../../../../../tsconfig.base.json",
+    "compilerOptions": { "emitDeclarationOnly": true, "types": ["node"] },
+    "include": ["**/*.node.ts"],
+    "references": [{ "path": "../../platform/uxp/tsconfig.node.json" }, { "path": "../../../data/search" }, { "path": "../../../system/process" }, { "path": "../../platform/object-model/tsconfig.node.json" }]
+}

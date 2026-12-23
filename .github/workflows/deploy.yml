@@ -79,17 +79,18 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
                   PROJECTS: ${{ inputs.projects }}
               run: |-
-                  projects=(nx show projects -t deploy --json)
-                  history="$(git rev-list --first-parent HEAD)"
-                  deployed="$(gh run list --workflow "${GITHUB_WORKFLOW}" --status success --limit 100 --json event,headSha --jq '.[] | select(.event != "workflow_dispatch").headSha')"
-                  if [[ "${GITHUB_EVENT_NAME}" == push ]] && base="$(grep -m1 -xF -e "${deployed}" <<< "${history}")"; then
-                      "${projects[@]}" --affected --base="${base}" --head=HEAD
-                      git -c core.quotePath=false log --first-parent --no-renames --format= --name-only "${base}..HEAD" | sort -u > "${RUNNER_TEMP}/touched.txt"
-                      git -c core.quotePath=false diff --no-renames --name-only "${base}" HEAD | sort | comm -23 "${RUNNER_TEMP}/touched.txt" - > "${RUNNER_TEMP}/reverted.txt"
-                      [[ ! -s "${RUNNER_TEMP}/reverted.txt" ]] || "${projects[@]}" --affected --stdin < "${RUNNER_TEMP}/reverted.txt"
-                  else
-                      "${projects[@]}" --projects="${PROJECTS:-*}"
-                  fi | jq -ers -L .github 'include "delivery"; add | unique | stacks($ENV.PROGRAM)' >> "${GITHUB_OUTPUT}"
+                  selection=(--projects="${PROJECTS:-*}") touched=
+                  if [[ "${GITHUB_EVENT_NAME}" == push ]] &&
+                      runs="$(gh run list --workflow "${GITHUB_WORKFLOW}" --branch "${GITHUB_REF_NAME}" --limit 100 --json conclusion,event,headSha | jq -er -L .github 'include "delivery"; runs_since_deploy')" &&
+                      dropped="$(git rev-list --max-count=1 --stdin <<< "${runs}"$'\n^HEAD')" && [[ -z "${dropped}" ]]; then
+                      base="${runs##*$'\n'}"
+                      touched="$(git -c core.quotePath=false log --first-parent --no-renames --format= --name-only "${base}..HEAD" | sort -u)"
+                      changed="$(git -c core.quotePath=false diff --no-renames --name-only "${base}" HEAD | sort)"
+                      selection=(--affected --stdin)
+                      [[ "${touched}" != "${changed}" ]] || selection=(--affected --base="${base}" --head=HEAD)
+                  fi
+                  nx show projects -t deploy --json "${selection[@]}" <<< "${touched}" |
+                      jq -er -L .github 'include "delivery"; stacks($ENV.PROGRAM; $ENV.PROJECTS)' >> "${GITHUB_OUTPUT}"
 
             # --- [DEPLOYMENT]
 

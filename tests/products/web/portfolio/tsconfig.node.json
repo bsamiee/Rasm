@@ -1,1 +1,1 @@
-{ "extends": "../../../tsconfig.base.json", "exclude": ["**/*.browser.test.ts"], "references": [{ "path": "../../../../libs/typescript/web/ui" }, { "path": "../../../../products/web/portfolio" }, { "path": "../../../support/typescript/testing" }] }
+{ "extends": "../../../tsconfig.base.json", "exclude": ["**/*.browser.test.ts"], "references": [{ "path": "../../../../libs/typescript/web/ui/tsconfig.node.json" }, { "path": "../../../support/typescript/testing/tsconfig.node.json" }, { "path": "../../../../products/web/portfolio/tsconfig.node.json" }] }

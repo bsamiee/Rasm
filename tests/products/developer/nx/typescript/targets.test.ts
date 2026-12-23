@@ -41,26 +41,10 @@ it('builds the programs a solution lists in reference order', async ({ workspace
         })
         .graph(plugin);
 
-    expect(graph.nodes['lib']?.data.targets?.['build']).toMatchObject({
-        executor: '@rasm/nx:run',
-        options: {
-            commands: [
-                {
-                    executor: '@rasm/nx-typescript:build',
-                    options: {
-                        commands: [
-                            ['tsc', '-p', 'tsconfig.core.json'],
-                            ['tsc', '-p', 'tsconfig.lib.json'],
-                        ],
-                        cwd: 'libs/lib',
-                    },
-                },
-            ],
-        },
-    });
+    expect(graph.nodes['lib']?.data.targets?.['build']).toMatchObject({ executor: '@rasm/nx-typescript:build', options: { programs: [{ config: 'tsconfig.core.json' }, { config: 'tsconfig.lib.json' }], cwd: 'libs/lib' } });
 });
 
-it('builds an emitting project beside a vite config, and type-checks its dependents after that build', async ({ workspace }) => {
+it('emits a project beside a vite config apart from its bundle, and type-checks its dependents after that emit', async ({ workspace }) => {
     const graph = await workspace
         .install(Workspace.typescript)
         .write({
@@ -75,7 +59,7 @@ it('builds an emitting project beside a vite config, and type-checks its depende
         })
         .graph(plugin);
 
-    expect(workspace.context({ graph, project: 'consumer', target: 'check' }).taskGraph?.dependencies).toStrictEqual({ 'consumer:check': [{ id: 'hybrid:build' }], 'hybrid:build': [] });
+    expect(workspace.context({ graph, project: 'consumer', target: 'check' }).taskGraph?.dependencies).toStrictEqual({ 'consumer:check': [{ id: 'hybrid:build--typescript' }], 'hybrid:build--typescript': [] });
 });
 
 it('checks and fixes each project with the checkers its files call for, leaving the stylesheets of a nested project to that project', async ({ workspace }) => {
@@ -180,5 +164,5 @@ it('runs each checker of a project alone under the configuration naming it, with
     const linted = await Promise.all(['clean', 'lint-bad', 'type-bad'].map((project) => workspace.execute(lint(workspace), { graph, project, target: 'check', configuration: 'oxlint' })));
 
     expect(linted).toMatchObject([{ success: true }, { success: false }, { success: true }]);
-    await expect(workspace.execute(build, { graph, project: 'type-bad', target: 'check', configuration: 'typescript' })).rejects.toThrow(/tsc exited/v);
+    await expect(workspace.execute(build, { graph, project: 'type-bad', target: 'check', configuration: 'typescript' })).rejects.toThrow(/^tsc [\s\S]+ exited/v);
 });

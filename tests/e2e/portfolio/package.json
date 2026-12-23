@@ -22,6 +22,19 @@
         },
         "implicitDependencies": [
             "@rasm/portfolio"
-        ]
+        ],
+        "targets": {
+            "test": {
+                "dependsOn": [
+                    "...",
+                    {
+                        "projects": [
+                            "@rasm/portfolio"
+                        ],
+                        "target": "build--node"
+                    }
+                ]
+            }
+        }
     }
 }
