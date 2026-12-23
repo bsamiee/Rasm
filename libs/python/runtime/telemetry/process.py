@@ -115,11 +115,12 @@ def instrumented(
 
 
 def _addressed(signal: str, /) -> list[str]:
-    stated = os.environ.get
-    if stated(f"OTEL_{signal}_EXPORTER") or not (stated(f"OTEL_EXPORTER_OTLP_{signal}_ENDPOINT") or stated("OTEL_EXPORTER_OTLP_ENDPOINT")):
-        return []
-    name = "otlp_proto_grpc" if (stated(f"OTEL_EXPORTER_OTLP_{signal}_PROTOCOL") or stated("OTEL_EXPORTER_OTLP_PROTOCOL")) == "grpc" else "otlp_proto_http"
-    return [point.name for point in entry_points(group=f"opentelemetry_{signal.lower()}_exporter", name=name)]
+    exporter, endpoint, shared, protocol, common = (
+        os.environ.get(name, "")
+        for name in (f"OTEL_{signal}_EXPORTER", f"OTEL_EXPORTER_OTLP_{signal}_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT", f"OTEL_EXPORTER_OTLP_{signal}_PROTOCOL", "OTEL_EXPORTER_OTLP_PROTOCOL")
+    )
+    name = "otlp_proto_grpc" if (protocol or common) == "grpc" else "otlp_proto_http"
+    return [point.name for point in entry_points(group=f"opentelemetry_{signal.lower()}_exporter", name=name) if not exporter and (endpoint or shared)]
 
 
 def _shutdown(release: timedelta, /, *shutdowns: Callable[[], None]) -> None:
