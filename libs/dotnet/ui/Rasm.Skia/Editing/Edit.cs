@@ -44,10 +44,10 @@ public sealed record Edit<T>(EditPhase Phase, Func<T, Fin<T>> Change) where T : 
 }
 
 public abstract class StagedEdit {
-    private protected StagedEdit(Key field, EditPhase phase) => (Field, Phase) = (field, phase);
-
     public Key Field { get; }
     public EditPhase Phase { get; }
+
+    private protected StagedEdit(Key field, EditPhase phase) => (Field, Phase) = (field, phase);
 }
 
 public sealed record Snapshot<T>(Seq<T> Targets, Func<Property<T>, Edit<T>, IO<Unit>> Edited) where T : notnull {

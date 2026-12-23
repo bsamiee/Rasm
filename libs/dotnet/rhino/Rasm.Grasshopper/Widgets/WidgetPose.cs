@@ -133,10 +133,10 @@ internal sealed record WidgetPose(HashMap<KnobAt, double> Values, string Text) :
     internal static WidgetPose Empty { get; } = new(HashMap<KnobAt, double>(), "");
     private bool Indexed { get; init; }
 
-    // --- [STORAGE]
-
     public WidgetPose(IReader reader) : this(Restored(reader), reader.String(nameof(Text)))
         => Indexed = reader.TryRead(nameof(Indexed), !reader.HasItem(nameof(KnobAt.Port)));
+
+    // --- [STORAGE]
 
     internal static Option<WidgetPose> Held(IObjectState state)
         => state switch {

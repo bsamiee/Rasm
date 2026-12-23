@@ -142,16 +142,6 @@ public sealed record Rail {
         RailShape.Geometry or RailShape.Path => throw new InvalidOperationException(),
     };
 
-    private Interval Warped(ScalarScope scope) => new(Scaling.Warped(From.Value(scope)), Scaling.Warped(To.Value(scope)));
-
-    private Fin<double> Share(ScalarScope scope, Interval range, double value)
-        => Mappings.Fold(Conversions.Present(value), (station, mapping) => station.Bind(at => mapping.Mapped(scope, at)))
-            .Bind(station => Conversions.Present(Scaling.Warped(station)))
-            .Bind(at => range.IsValid && double.IsFinite(range.Length)
-                ? Conversions.Present(range.Length is 0d ? 0d : range.NormalizedParameterAt(at))
-                : None)
-            .ToFin(Fault.Of(RhinoReason.OutOfRange, (range, value)));
-
     internal Fin<T> OnCurve<T>(ScalarScope scope, Func<Curve, Fin<T>> read) {
         using Curve? curve = Shape is RailShape.Path { Value: var path } ? Traced(path, scope) : null;
         return Shape is RailShape.Path drawn
@@ -188,6 +178,16 @@ public sealed record Rail {
            select Some<GuideConstraint>(new GuideConstraint.OnGeometry(trace));
 
     // --- [STATIONS]
+
+    private Interval Warped(ScalarScope scope) => new(Scaling.Warped(From.Value(scope)), Scaling.Warped(To.Value(scope)));
+
+    private Fin<double> Share(ScalarScope scope, Interval range, double value)
+        => Mappings.Fold(Conversions.Present(value), (station, mapping) => station.Bind(at => mapping.Mapped(scope, at)))
+            .Bind(station => Conversions.Present(Scaling.Warped(station)))
+            .Bind(at => range.IsValid && double.IsFinite(range.Length)
+                ? Conversions.Present(range.Length is 0d ? 0d : range.NormalizedParameterAt(at))
+                : None)
+            .ToFin(Fault.Of(RhinoReason.OutOfRange, (range, value)));
 
     public Fin<Plane> At(double value, Option<ScalarScope> scope = default) {
         ScalarScope evaluated = scope.IfNone(ScalarScope.Still);

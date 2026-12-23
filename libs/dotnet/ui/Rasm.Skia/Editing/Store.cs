@@ -113,10 +113,6 @@ public sealed class Store<T> : IDisposable where T : notnull {
 
     public IO<Unit> Flush() => _edits.Run(Drain(closing: false));
 
-    public IO<Unit> Close() => IO.lift(() => _edits.IsEntered).Bind(entered => entered ? IO.lift(Dispose) : Closing);
-
-    public void Dispose() => _ = Closing.RunSafeAsync().AsTask();
-
     private IO<Unit> Closing => IO.lift(() => Interlocked.Exchange(ref _cancelFollowing, value: null) ?? unitIO).Flatten()
         .Ensuring(_edits.Queued(Drain(closing: true))).Uninterrupted;
 
@@ -134,6 +130,10 @@ public sealed class Store<T> : IDisposable where T : notnull {
                 : closing || held.Draft.IsSome ? Posted(closing ? Closed(held) : held with { Draft = None }) : unitIO);
         return closing ? drain.Ensuring(IO.lift(_changes.Complete)) : drain;
     }
+
+    public IO<Unit> Close() => IO.lift(() => _edits.IsEntered).Bind(entered => entered ? IO.lift(Dispose) : Closing);
+
+    public void Dispose() => _ = Closing.RunSafeAsync().AsTask();
 
     // --- [EDITS]
 
@@ -238,6 +238,14 @@ public sealed class Store<T> : IDisposable where T : notnull {
             from locked in _source.Locked | @catch(static _ => true, _ => IO.pure(settled.Locked))
             select settled.Updated(refreshed, written: true).WithLocks(locked);
 
+    private static bool Intersects(HashSet<Key> fields, HashSet<Key> other)
+        => fields.Exists(field => other.Exists(key => field.Within(key) || key.Within(field)));
+
+    private static Fin<Unit> Unlocked(HashSet<Key> fields, HashSet<Key> locked, object subject)
+        => Fault.Unless(!Intersects(fields, locked), SkiaReason.Derived, subject);
+
+    private static Fin<Seq<T>> Moved(Seq<T> targets, Func<T, Fin<T>> apply) => targets.TraverseM(apply).As().Map(static rows => rows.Strict());
+
     // --- [PREPARATION]
 
     public IO<(T Candidate, IO<Unit> Publish)> Prepare(Seq<StagedEdit> edits)
@@ -312,14 +320,6 @@ public sealed class Store<T> : IDisposable where T : notnull {
                     Fields = edits.Fold(LanguageExt.HashSet<Key>.Empty, static (fields, row) => fields.Union(row.Edit.Fields).TryAdd(row.Property.Key)),
                 })),
         };
-
-    private static bool Intersects(HashSet<Key> fields, HashSet<Key> other)
-        => fields.Exists(field => other.Exists(key => field.Within(key) || key.Within(field)));
-
-    private static Fin<Unit> Unlocked(HashSet<Key> fields, HashSet<Key> locked, object subject)
-        => Fault.Unless(!Intersects(fields, locked), SkiaReason.Derived, subject);
-
-    private static Fin<Seq<T>> Moved(Seq<T> targets, Func<T, Fin<T>> apply) => targets.TraverseM(apply).As().Map(static rows => rows.Strict());
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

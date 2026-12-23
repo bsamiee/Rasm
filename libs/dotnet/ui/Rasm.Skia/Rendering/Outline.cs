@@ -6,7 +6,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Rendering;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record OutlineKey(Shape Shape, Corners Corners, CornerCurve Curve, SKRect Frame, float Offset, float Inset, float Turn, SKFontStyleWeight Weight) {
     internal static OutlineKey Of(Shape shape, LayoutNode layout, SKRect frame, float offset)
@@ -16,45 +16,7 @@ internal sealed record OutlineKey(Shape Shape, Corners Corners, CornerCurve Curv
     internal static OutlineKey Glyph(Shape.Icon shape, LayoutNode layout, SKRect box) => Of(shape, layout, box, 0f) with { Inset = 0f, Turn = 0f };
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal abstract class Outline : IDisposable {
-
-    // --- [CONSTRUCTION]
-
-    internal static Traced Of(Action<SKPathBuilder> trace) => new(Built(trace));
-
-    internal static Option<Outline> Keyed(PaintCache cache, ResourceLease resources, OutlineKey key) => cache.Outlines.GetOrAdd(resources, key, () => Built(key)).ToOption();
-
-    internal static bool Covers(ResourceCache<OutlineKey, Outline> outlines, LayoutNode layout, SKRect frame, float reach, SKPoint at) {
-        OutlineKey key = OutlineKey.Of(layout.Style.Shape, layout, frame, reach);
-        return outlines.Use(key, () => Built(key), outline => outline.Contains(at)).IfFail(alternative: false);
-    }
-
-    private static Fin<Outline> Built(OutlineKey key)
-        => key switch {
-            { Shape: Shape.Rounded or Shape.Capsule, Turn: 0f } when key.Curve == CornerCurve.Circular => new Rounded(key),
-            { Turn: 0f } => Lowered(key).Map(static path => (Outline)new Traced(path)),
-            _ => Lowered(key).Map(path => (Outline)new Traced(path.Using(owned => Built(builder =>
-                builder.AddPath(owned, SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY)))))),
-        };
-
-    // --- [DRAWING]
-
-    internal abstract void Draw(SKCanvas canvas, SKPaint paint);
-
-    internal abstract void Clip(SKCanvas canvas, SKClipOperation operation);
-
-    internal abstract void Inset(SKCanvas canvas, SKRect reach, SKPaint paint);
-
-    internal abstract bool Contains(SKPoint at);
-
-    public abstract void Dispose();
-
-    // --- [CASES]
-
-    private Outline() { }
-
     private sealed class Rounded(OutlineKey key) : Outline {
         private readonly SKRoundRect _shape = Radii(key.Corners, key.Frame, key.Offset);
 
@@ -99,6 +61,49 @@ internal abstract class Outline : IDisposable {
 
         public override void Dispose() => Disposables.DisposeAll(_inverted.IsValueCreated ? Seq(_inverted.Value.Dispose, Path.Dispose) : Seq(Path.Dispose));
     }
+
+    private const float Reach = 1.52866483f;
+
+    private static readonly Seq<Vector2> s_directions = [-Vector2.UnitY, Vector2.UnitX, Vector2.UnitY, -Vector2.UnitX];
+
+    private static readonly Seq<(Vector2 First, Vector2 Second, Vector2 End)> s_corner = [
+        (new(1.08849323f, 0f), new(0.86840689f, 0f), new(0.66993427f, 0.06549600f)),
+        (new(0.66993427f, 0.06549600f), new(0.63149399f, 0.07491100f), new(0.63149399f, 0.07491100f)),
+        (new(0.37282392f, 0.16905899f), new(0.16905899f, 0.37282392f), new(0.07491100f, 0.63149399f)),
+        (new(0.07491100f, 0.63149399f), new(0.06549600f, 0.66993427f), new(0.06549600f, 0.66993427f)),
+        (new(0f, 0.86840689f), new(0f, 1.08849323f), new(0f, Reach)),
+    ];
+
+    private Outline() { }
+
+    // --- [CONSTRUCTION]
+
+    internal static Traced Of(Action<SKPathBuilder> trace) => new(Built(trace));
+
+    internal static Option<Outline> Keyed(PaintCache cache, ResourceLease resources, OutlineKey key) => cache.Outlines.GetOrAdd(resources, key, () => Built(key)).ToOption();
+
+    internal static bool Covers(ResourceCache<OutlineKey, Outline> outlines, LayoutNode layout, SKRect frame, float reach, SKPoint at) {
+        OutlineKey key = OutlineKey.Of(layout.Style.Shape, layout, frame, reach);
+        return outlines.Use(key, () => Built(key), outline => outline.Contains(at)).IfFail(alternative: false);
+    }
+
+    private static Fin<Outline> Built(OutlineKey key)
+        => key switch {
+            { Shape: Shape.Rounded or Shape.Capsule, Turn: 0f } when key.Curve == CornerCurve.Circular => new Rounded(key),
+            { Turn: 0f } => Lowered(key).Map(static path => (Outline)new Traced(path)),
+            _ => Lowered(key).Map(path => (Outline)new Traced(path.Using(owned => Built(builder =>
+                builder.AddPath(owned, SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY)))))),
+        };
+
+    // --- [DRAWING]
+
+    internal abstract void Draw(SKCanvas canvas, SKPaint paint);
+
+    internal abstract void Clip(SKCanvas canvas, SKClipOperation operation);
+
+    internal abstract void Inset(SKCanvas canvas, SKRect reach, SKPaint paint);
+
+    internal abstract bool Contains(SKPoint at);
 
     // --- [LOWERING]
 
@@ -160,18 +165,6 @@ internal abstract class Outline : IDisposable {
 
     // --- [CONTINUOUS]
 
-    private const float Reach = 1.52866483f;
-
-    private static readonly Seq<Vector2> s_directions = [-Vector2.UnitY, Vector2.UnitX, Vector2.UnitY, -Vector2.UnitX];
-
-    private static readonly Seq<(Vector2 First, Vector2 Second, Vector2 End)> s_corner = [
-        (new(1.08849323f, 0f), new(0.86840689f, 0f), new(0.66993427f, 0.06549600f)),
-        (new(0.66993427f, 0.06549600f), new(0.63149399f, 0.07491100f), new(0.63149399f, 0.07491100f)),
-        (new(0.37282392f, 0.16905899f), new(0.16905899f, 0.37282392f), new(0.07491100f, 0.63149399f)),
-        (new(0.07491100f, 0.63149399f), new(0.06549600f, 0.66993427f), new(0.06549600f, 0.66993427f)),
-        (new(0f, 0.86840689f), new(0f, 1.08849323f), new(0f, Reach)),
-    ];
-
     internal static SKPath Continuous(SKRoundRect shape) {
         SKRect frame = shape.Rect;
         Seq<Vector2> radii = toSeq(shape.Radii).Map(static radius => new Vector2(radius.X, radius.Y)).Strict();
@@ -220,4 +213,8 @@ internal abstract class Outline : IDisposable {
     private static float Side(SKRect frame, int corner) => int.IsEvenInteger(corner) ? frame.Width : frame.Height;
 
     private static float Share(float current, float adjacent, float side) => current + adjacent is > 0f and var total ? side * current / total : 0f;
+
+    // --- [CLEANUP]
+
+    public abstract void Dispose();
 }

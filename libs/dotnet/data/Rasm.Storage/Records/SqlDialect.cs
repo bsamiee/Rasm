@@ -18,7 +18,6 @@ namespace Rasm.Storage.Records;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFault) {
-
     public string TablePrefix { get; init; } = "";
 
     public Option<string> DatabaseSchema { get; init; }

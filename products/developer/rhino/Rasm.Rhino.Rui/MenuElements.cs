@@ -8,7 +8,6 @@ namespace Rasm.Rhino.Rui;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class MenuElements(RuiDocument document) {
-
     internal Fin<RuiElement> Extended(Seq<MenuExtension> extensions)
         => from _ in extensions.Traverse(static extension => Unlinked(extension.Groups, extension.Text)).As()
            from sections in extensions.Traverse(extension => Rows(MenuEntry.Of(document.Id, extension), Some(extension.Text))).As()

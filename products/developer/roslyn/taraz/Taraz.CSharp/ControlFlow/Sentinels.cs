@@ -15,20 +15,6 @@ namespace Taraz.CSharp.ControlFlow;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentinel, Descriptors.SentinelRecord) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        Sentinels sentinels = new(host, host.Table(static start => new LanguageExtSymbols(start)), host.Table(static start => new ThinktectureSymbols(start)));
-        IEnumerable<Diagnostic> ReportFallback(IOperation operation, OperationAnalysisContext _)
-            => sentinels.EmptyFallback(operation) is { } empty && !IsCapturedAsSyntax(operation, host)
-                ? [Diagnostic.Create(Descriptors.Sentinel, operation.Syntax.GetLocation(), operation.Syntax, empty.Syntax, sentinels.Remedy)]
-                : [];
-        return [
-            new AnalyzerAction.Operation([OperationKind.Coalesce], ReportFallback),
-            new AnalyzerAction.MemberReference(sentinels.FallbackMethods, ReportFallback),
-            new AnalyzerAction.OperationBlock(sentinels.DefaultArguments),
-            new AnalyzerAction.CompilationEnd(() => new StoredSentinels(sentinels)),
-        ];
-    }
-
     private closed record Origin {
         internal sealed record Sentinel(SyntaxReference Value) : Origin;
 
@@ -342,5 +328,19 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
                 select Diagnostic.Create(
                     Descriptors.SentinelRecord, site.Site.GetSyntax(end.CancellationToken).GetLocation(), site.Name, sentinel.Value.GetSyntax(end.CancellationToken), sentinels.Remedy);
         }
+    }
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        Sentinels sentinels = new(host, host.Table(static start => new LanguageExtSymbols(start)), host.Table(static start => new ThinktectureSymbols(start)));
+        IEnumerable<Diagnostic> ReportFallback(IOperation operation, OperationAnalysisContext _)
+            => sentinels.EmptyFallback(operation) is { } empty && !IsCapturedAsSyntax(operation, host)
+                ? [Diagnostic.Create(Descriptors.Sentinel, operation.Syntax.GetLocation(), operation.Syntax, empty.Syntax, sentinels.Remedy)]
+                : [];
+        return [
+            new AnalyzerAction.Operation([OperationKind.Coalesce], ReportFallback),
+            new AnalyzerAction.MemberReference(sentinels.FallbackMethods, ReportFallback),
+            new AnalyzerAction.OperationBlock(sentinels.DefaultArguments),
+            new AnalyzerAction.CompilationEnd(() => new StoredSentinels(sentinels)),
+        ];
     }
 }

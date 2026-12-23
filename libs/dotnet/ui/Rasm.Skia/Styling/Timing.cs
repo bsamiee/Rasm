@@ -6,7 +6,7 @@ using Rasm.Skia.Layout;
 
 namespace Rasm.Skia.Styling;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Timing {
     private static readonly TimingCurve s_cut = new TimingCurve.Instant();
@@ -50,12 +50,12 @@ public sealed record Timing {
 public sealed record MotionSample<T>(Key Target, T Value, NodaTime.Duration Elapsed, double Velocity) where T : notnull;
 
 public sealed record MotionCycle {
-    private MotionCycle(NodaTime.Duration period, int repetitions) => (Period, Repetitions) = (period, repetitions);
-
     public NodaTime.Duration Period { get; }
     public int Repetitions { get; }
     public Easing Easing { get; init; } = Easing.Linear;
     public Fraction Phase { get; init; }
+
+    private MotionCycle(NodaTime.Duration period, int repetitions) => (Period, Repetitions) = (period, repetitions);
 
     public static Fin<MotionCycle> Validated(NodaTime.Duration period, int repetitions)
         => Fault.Unless(period > NodaTime.Duration.Zero && repetitions > 0, SkiaReason.Range, (period, repetitions))
@@ -85,12 +85,12 @@ public sealed partial class MotionLevel {
 [ValueObject<float>(AllowDefaultStructs = true, DefaultInstancePropertyName = nameof(Critical))]
 [ValidationError<Fault<SkiaReason>>]
 public readonly partial struct Bounce {
-    internal double Damping => _value >= 0f ? 1d - _value : 1d / (1d + _value);
-
     [MethodShape]
     public static Fin<Bounce> Validated(float value) => TryCreate(value, out Bounce bounce, out Fault<SkiaReason>? fault) ? bounce : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<SkiaReason>? validationError, ref float value) => validationError = value is > -1f and < 1f ? null : Fault.Of(SkiaReason.Range, value);
+
+    internal double Damping => _value >= 0f ? 1d - _value : 1d / (1d + _value);
 }
 
 public closed record Entrance {
@@ -104,11 +104,6 @@ public closed record Entrance {
 }
 
 public closed record TimingCurve {
-
-    // --- [CASES]
-
-    private static readonly Factor s_atRest = new(0.001f);
-
     public sealed record Instant : TimingCurve;
 
     public sealed record Eased(NodaTime.Duration Length, Easing Easing) : TimingCurve {
@@ -134,7 +129,7 @@ public closed record TimingCurve {
         internal double Rate => double.Log(2d) / HalfLife.TotalSeconds;
     }
 
-    // --- [SAMPLING]
+    private static readonly Factor s_atRest = new(0.001f);
 
     public bool Animates => Duration > NodaTime.Duration.Zero;
 

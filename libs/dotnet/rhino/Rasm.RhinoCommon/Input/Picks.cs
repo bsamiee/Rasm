@@ -84,6 +84,7 @@ public sealed record PickFilterDefinition {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Picks {
+    private const ObjectType Faced = ObjectType.Brep | ObjectType.Extrusion | ObjectType.Surface | ObjectType.Mesh | ObjectType.SubD;
 
     // --- [CONTEXTS]
 
@@ -147,7 +148,7 @@ public static class Picks {
             _ => body,
         };
 
-    // --- [PICKS]
+    // --- [OBJECTS]
 
     public static IO<Seq<PickCapture>> Find(RhinoDoc doc, PickRequest request)
         => Within(doc, request, context =>
@@ -175,8 +176,6 @@ public static class Picks {
             from references in Scopes.Acquired(Calls.Many(() => doc.Objects.PickObjects(context), minimum: 0))
             let tolerance = Viewports.SpaceIn(Some(viewport)) == Space.Page ? doc.PageAbsoluteTolerance : doc.ModelAbsoluteTolerance
             select Nearest(context.PickLine, references, tolerance, accept)).Bracket();
-
-    private const ObjectType Faced = ObjectType.Brep | ObjectType.Extrusion | ObjectType.Surface | ObjectType.Mesh | ObjectType.SubD;
 
     private static Option<FaceHit> Nearest(Line line, Seq<ObjRef> references, double tolerance, Func<FaceHit, Option<FaceHit>> accept)
         => references

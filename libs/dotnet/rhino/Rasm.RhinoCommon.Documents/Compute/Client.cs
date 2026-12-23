@@ -132,7 +132,7 @@ public sealed class ComputeSession : IAsyncDisposable {
 
     public Option<ComputeCapabilities> Capabilities => _capabilities.Value;
 
-    // --- [LIFECYCLE]
+    // --- [OPENING]
 
     public static IO<ComputeSession> Open(ComputeAddress address, TimeProvider clock, Seq<ComputeRequirement> requirements = default)
         => IO.lift(() => new ComputeSession(address, clock))
@@ -140,12 +140,6 @@ public sealed class ComputeSession : IAsyncDisposable {
 
     public static IO<T> Use<T>(ComputeAddress address, TimeProvider clock, Func<ComputeSession, IO<T>> body, Seq<ComputeRequirement> requirements = default)
         => Open(address, clock, requirements).Using(body);
-
-    public IO<Unit> Close => IO.liftAsync(() => _closing.GetValueAsync(CancellationToken.None)).Bind(static closed => IO.lift(closed)).Uninterrupted;
-
-    public async ValueTask DisposeAsync()
-        => _ = (await Close.RunSafeAsync().ConfigureAwait(false))
-            .IfFail(error => _address.Logging.Map(static factory => factory.CreateLogger<ComputeSession>()).Iter(logger => logger.Failed(error)));
 
     // --- [NEGOTIATION]
 
@@ -329,4 +323,12 @@ public sealed class ComputeSession : IAsyncDisposable {
             gzip.Write(json);
         return sink.ToArray();
     }
+
+    // --- [CLEANUP]
+
+    public IO<Unit> Close => IO.liftAsync(() => _closing.GetValueAsync(CancellationToken.None)).Bind(static closed => IO.lift(closed)).Uninterrupted;
+
+    public async ValueTask DisposeAsync()
+        => _ = (await Close.RunSafeAsync().ConfigureAwait(false))
+            .IfFail(error => _address.Logging.Map(static factory => factory.CreateLogger<ComputeSession>()).Iter(logger => logger.Failed(error)));
 }

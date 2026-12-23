@@ -21,8 +21,6 @@ public closed record Key {
     }
 
     public sealed record Slot : Key {
-        private Slot([CallerMemberName] string name = "") : base($"{Prefix}{JsonNamingPolicy.CamelCase.ConvertName(name)}") { }
-
         public static Key Handle { get; } = new Slot();
         internal static Key Edge { get; } = new Slot();
         internal static Key Tools { get; } = new Slot();
@@ -39,6 +37,8 @@ public closed record Key {
         internal static Key Guides { get; } = new Slot();
         internal static Key Grips { get; } = new Slot();
         internal static Key Overflow { get; } = new Slot();
+
+        private Slot([CallerMemberName] string name = "") : base($"{Prefix}{JsonNamingPolicy.CamelCase.ConvertName(name)}") { }
     }
 
     public sealed record Path(Seq<Key> Segments) : Key($"{Prefix}{string.Concat(Segments.Map(static segment => segment switch {
@@ -56,9 +56,9 @@ public closed record Key {
     private const string Joint = "/";
     private const string Escape = "\\";
 
-    private protected Key(string identifier) => Identifier = identifier;
-
     public string Identifier { get; }
+
+    private protected Key(string identifier) => Identifier = identifier;
 
     public Key Under(Key outer) => new Path([outer, this]);
 

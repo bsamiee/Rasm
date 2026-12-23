@@ -310,7 +310,7 @@ internal static class Statistics {
             select written).Bracket();
     }
 
-    // --- [CLUSTERS]
+    // --- [LIGHTING]
 
     private static IO<Unit> Cluster(Target target, Sample_region region, int count)
         => (from clustered in CoreImageRendering.ClusterMeans(target.Scope, target.Source, target.Extent, region, count, stored: false)
@@ -318,8 +318,6 @@ internal static class Statistics {
             from labelled in target.Scope.Dispatch("palette_labels", labels, [clustered.Colors, clustered.Means], count)
             from gathered in target.Scope.Execute(new ClusterMoments(target.Extent, count), [clustered.Colors, labels], [target.Destination])
             select gathered).Bracket();
-
-    // --- [LIGHTING]
 
     private static IO<Unit> Light(Target target, Measurement.Lighting lighting, bool stored) {
         PixelExtent bound = target.Extent.Fitted(lighting.Analysis);

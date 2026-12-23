@@ -17,7 +17,7 @@ using Svg.Skia.TypefaceProviders;
 
 namespace Rasm.Skia.Rendering;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal readonly record struct DecodedKey(ImageSource.Encoded Source, SKSizeI Pixels, SKSamplingOptions Sampling);
 
@@ -27,18 +27,10 @@ internal closed record ArtKey {
     internal sealed record Vector(Icon.Art Source, bool Shaded, Option<SKColor> Current, HashMap<string, SKColor> Classes, HashMap<string, SKColor> Keywords) : ArtKey;
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class LoadedArtwork(
     IDisposable source,
     Option<Func<NodaTime.Duration, double>> clock,
     Func<double, Option<SKPicture>> frame) : IDisposable {
-    internal bool Animated => clock.IsSome;
-
-    internal Option<double> Sample(NodaTime.Duration now) => clock.Map(sample => sample(now));
-
-    internal Option<SKPicture> Frame(double sample) => frame(sample);
-
     internal static LoadedArtwork Played(Animation animation) {
         NodaTime.Duration period = animation.Duration.ToDuration();
         SKRect bounds = SKRect.Create(animation.Size);
@@ -65,6 +57,12 @@ internal sealed class LoadedArtwork(
             : new(svg, None, _ => Optional(svg.Picture).Filter(static picture => picture.CullRect is { Width: > 0f, Height: > 0f }));
     }
 
+    internal bool Animated => clock.IsSome;
+
+    internal Option<double> Sample(NodaTime.Duration now) => clock.Map(sample => sample(now));
+
+    internal Option<SKPicture> Frame(double sample) => frame(sample);
+
     private static T Locked<T>(Lock gate, Func<T> action) {
         lock (gate)
             return action();
@@ -74,23 +72,6 @@ internal sealed class LoadedArtwork(
 }
 
 internal abstract class Decoded : IDisposable {
-    private Decoded() { }
-
-    internal abstract long ApproximateBytes { get; }
-
-    internal abstract Option<SKImage> At(ResourceLease resources, NodaTime.Duration now);
-
-    public abstract void Dispose();
-
-    internal static NodaTime.Duration Elapsed(NodaTime.Duration now, NodaTime.Duration period) {
-        if (period <= NodaTime.Duration.Zero)
-            return NodaTime.Duration.Zero;
-
-        Int128 cycle = period.ToInt128Nanoseconds();
-        Int128 remaining = now.ToInt128Nanoseconds() % cycle;
-        return NodaTime.Duration.FromNanoseconds(remaining < 0 ? remaining + cycle : remaining);
-    }
-
     internal sealed class Still(SKImage image) : Decoded {
         internal override long ApproximateBytes { get; } = image.Info.BytesSize64;
 
@@ -147,12 +128,37 @@ internal abstract class Decoded : IDisposable {
                 Disposables.DisposeAll([shown.Dispose, reel.Dispose, codec.Dispose, source.Dispose]);
         }
     }
+
+    internal abstract long ApproximateBytes { get; }
+
+    private Decoded() { }
+
+    internal abstract Option<SKImage> At(ResourceLease resources, NodaTime.Duration now);
+
+    internal static NodaTime.Duration Elapsed(NodaTime.Duration now, NodaTime.Duration period) {
+        if (period <= NodaTime.Duration.Zero)
+            return NodaTime.Duration.Zero;
+
+        Int128 cycle = period.ToInt128Nanoseconds();
+        Int128 remaining = now.ToInt128Nanoseconds() % cycle;
+        return NodaTime.Duration.FromNanoseconds(remaining < 0 ? remaining + cycle : remaining);
+    }
+
+    public abstract void Dispose();
 }
 
 internal sealed class Reel(SKCodec codec, SKImageInfo raw, Option<(SKImageInfo Output, SKMatrix Placement)> remap, SKSamplingOptions sampling) : IDisposable {
     private readonly SKBitmap _pixels = new();
     private SKSurface? _surface;
     private int _previous = SKCodecOptions.Default.PriorFrame;
+
+    internal long ApproximateBytes => raw.BytesSize64 + remap.Map(static target => target.Output.BytesSize64).IfNone(0L);
+
+    internal Fin<NodaTime.Duration[]> Ends
+        => toSeq(Range(0, codec.FrameCount)).TraverseM(index => codec.EncodedFormat is SKEncodedImageFormat.Heif
+                ? Read(index).Bind(_ => Duration(index))
+                : Duration(index)).As()
+            .Map(static durations => durations.Scan(NodaTime.Duration.Zero, static (end, frame) => end + frame).Skip(1).ToArray());
 
     internal Fin<Reel> Prepare()
         => Fault.Unless(_pixels.TryAllocPixels(raw), SkiaReason.Refused, raw).Bind(_ => remap.Match(
@@ -162,14 +168,6 @@ internal sealed class Reel(SKCodec codec, SKImageInfo raw, Option<(SKImageInfo O
                     return this;
                 }),
             None: () => this));
-
-    internal long ApproximateBytes => raw.BytesSize64 + remap.Map(static target => target.Output.BytesSize64).IfNone(0L);
-
-    internal Fin<NodaTime.Duration[]> Ends
-        => toSeq(Range(0, codec.FrameCount)).TraverseM(index => codec.EncodedFormat is SKEncodedImageFormat.Heif
-                ? Read(index).Bind(_ => Duration(index))
-                : Duration(index)).As()
-            .Map(static durations => durations.Scan(NodaTime.Duration.Zero, static (end, frame) => end + frame).Skip(1).ToArray());
 
     private Fin<NodaTime.Duration> Duration(int index)
         => codec.GetFrameInfo(index, out SKCodecFrameInfo info)
@@ -205,11 +203,25 @@ internal sealed class Reel(SKCodec codec, SKImageInfo raw, Option<(SKImageInfo O
 }
 
 internal sealed class Decoding {
-
-    // --- [STATE]
+    private sealed class EmbeddedFaces(Shaping shaping) : ITypefaceProvider {
+        public SKTypeface? FromFamilyName(string fontFamily, SKFontStyleWeight fontWeight, SKFontStyleWidth fontWidth, SKFontStyleSlant fontStyle)
+            => toSeq(fontFamily.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                .Choose(family => shaping.Matching(family.Trim('\'', '"'), fontWeight, fontWidth, fontStyle)).Head.ValueUnsafe();
+    }
 
     private readonly SKSvgSettings _settings;
     private readonly SKFontManager _fonts;
+
+    internal static Seq<(ColorValue Token, Seq<string> Keywords)> Keywords { get; } = [
+        (new ColorValue.Ground(), ["Canvas", "Window"]),
+        (new ColorValue.Ink(Ink.Strong), ["CanvasText", "WindowText", "ButtonText", "FieldText"]),
+        (new ColorValue.Ink(Ink.Faint), ["GrayText"]),
+        (new ColorValue.Ink(Ink.Mark), ["ButtonBorder"]),
+        (new ColorValue.Fill(), ["ButtonFace", "Field"]),
+        (new ColorValue.Hue(PaletteHue.Accent), ["AccentColor", "LinkText", "Highlight", "SelectedItem"]),
+        (new ColorValue.Contrasting(new ColorValue.Hue(PaletteHue.Accent), [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]),
+            ["AccentColorText", "HighlightText", "SelectedItemText"]),
+    ];
 
     internal Decoding(SKImageInfo target, Shaping shaping) {
         _fonts = shaping.FontManager;
@@ -217,7 +229,7 @@ internal sealed class Decoding {
         _settings.TypefaceProviders = [new EmbeddedFaces(shaping), .. _settings.TypefaceProviders ?? []];
     }
 
-    // --- [KEYS]
+    // --- [LOADS]
 
     internal static Option<DecodedKey> Requested(LayoutNode layout, View.Image image, ImageSource.Encoded encoded, float scale) {
         ImageRules rules = image.Rules;
@@ -237,19 +249,6 @@ internal sealed class Decoding {
             : minification.IsAniso ? new(SKFilterMode.Linear, SKMipmapMode.Linear) : minification;
         return Some(new DecodedKey(encoded, pixels, sampling));
     }
-
-    internal static Seq<(ColorValue Token, Seq<string> Keywords)> Keywords { get; } = [
-        (new ColorValue.Ground(), ["Canvas", "Window"]),
-        (new ColorValue.Ink(Ink.Strong), ["CanvasText", "WindowText", "ButtonText", "FieldText"]),
-        (new ColorValue.Ink(Ink.Faint), ["GrayText"]),
-        (new ColorValue.Ink(Ink.Mark), ["ButtonBorder"]),
-        (new ColorValue.Fill(), ["ButtonFace", "Field"]),
-        (new ColorValue.Hue(PaletteHue.Accent), ["AccentColor", "LinkText", "Highlight", "SelectedItem"]),
-        (new ColorValue.Contrasting(new ColorValue.Hue(PaletteHue.Accent), [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]),
-            ["AccentColorText", "HighlightText", "SelectedItemText"]),
-    ];
-
-    // --- [LOADS]
 
     internal Fin<LoadedArtwork> Load(ArtKey key)
         => key switch {
@@ -370,10 +369,4 @@ internal sealed class Decoding {
         };
 
     private static Color Drawn(SKColor color) => Color.FromArgb(color.Alpha, color.Red, color.Green, color.Blue);
-
-    private sealed class EmbeddedFaces(Shaping shaping) : ITypefaceProvider {
-        public SKTypeface? FromFamilyName(string fontFamily, SKFontStyleWeight fontWeight, SKFontStyleWidth fontWidth, SKFontStyleSlant fontStyle)
-            => toSeq(fontFamily.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-                .Choose(family => shaping.Matching(family.Trim('\'', '"'), fontWeight, fontWidth, fontStyle)).Head.ValueUnsafe();
-    }
 }

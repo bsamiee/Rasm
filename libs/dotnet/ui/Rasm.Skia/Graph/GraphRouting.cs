@@ -33,11 +33,30 @@ public closed record RoutedWire(Key WireId, Socket From, Socket To) {
     public sealed record Routed(
         Key WireId, Socket From, Socket To, Seq<Vector2> Points, Vector2 StartTangent, Vector2 EndTangent,
         bool IsCubic, SKRect Bounds, float HitWidth, Option<Vector2> LabelAt) : RoutedWire(WireId, From, To) {
-        private static readonly ConditionalWeakTable<Routed, Trace> s_traces = [];
+        private sealed class Trace(Seq<Vector2> points) {
+            internal Seq<Vector2> Points { get; } = points;
+            internal Coordinate[] Coordinates { get; } = [.. points.Map(static at => new Coordinate(at.X, at.Y))];
+
+            internal Option<Vector2> Midpoint {
+                get {
+                    if (Coordinates.Length < 2)
+                        return Points.Head;
+
+                    LineString line = GeometryFactory.Default.CreateLineString(Coordinates);
+                    Coordinate at = new LengthIndexedLine(line).ExtractPoint(line.Length * 0.5d);
+                    return new Vector2((float)at.X, (float)at.Y);
+                }
+            }
+        }
 
         private const int SamplesPerSpan = 16;
-        private Trace Geometry => s_traces.GetValue(this, static path => new Trace(path.IsCubic ? Sample(path.Points, SamplesPerSpan) : path.Points));
+
+        private static readonly ConditionalWeakTable<Routed, Trace> s_traces = [];
+
         internal float Clearance { get; init; }
+
+        private Trace Geometry => s_traces.GetValue(this, static path => new Trace(path.IsCubic ? Sample(path.Points, SamplesPerSpan) : path.Points));
+
         internal float HitRadius => float.Max(0f, HitWidth) * 0.5f;
 
         public Seq<Vector2> Polyline(int samplesPerSpan = SamplesPerSpan)
@@ -81,22 +100,6 @@ public closed record RoutedWire(Key WireId, Socket From, Socket To) {
         }
 
         internal Routed Through(Seq<Vector2> points) => TracePath(WireId, From, To, points, StartTangent, EndTangent, IsCubic, HitWidth, Clearance);
-
-        private sealed class Trace(Seq<Vector2> points) {
-            internal Seq<Vector2> Points { get; } = points;
-            internal Coordinate[] Coordinates { get; } = [.. points.Map(static at => new Coordinate(at.X, at.Y))];
-
-            internal Option<Vector2> Midpoint {
-                get {
-                    if (Coordinates.Length < 2)
-                        return Points.Head;
-
-                    LineString line = GeometryFactory.Default.CreateLineString(Coordinates);
-                    Coordinate at = new LengthIndexedLine(line).ExtractPoint(line.Length * 0.5d);
-                    return new Vector2((float)at.X, (float)at.Y);
-                }
-            }
-        }
     }
 
     public sealed record NoRoute(Key WireId, Socket From, Socket To, SkiaReason Reason) : RoutedWire(WireId, From, To);
@@ -105,6 +108,15 @@ public closed record RoutedWire(Key WireId, Socket From, Socket To) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class GraphRouter {
+    private readonly record struct GridState(int X, int Y, PhysicalAxis Along);
+
+    private sealed record LaneRun(RoutedWire.Routed Line, int Index, PhysicalAxis Along, float At, (float At, float Side) Enter, (float At, float Side) Leave) {
+        internal float Start => float.Min(Enter.At, Leave.At);
+        internal float End => float.Max(Enter.At, Leave.At);
+    }
+
+    // --- [ROUTES]
+
     public static HashMap<Key, RoutedWire> RouteAll(
         Seq<Wire> wires, HashMap<Socket, PortAnchor> anchors, SpatialIndex<ObstacleBox> obstacles,
         RouteMode defaultMode, float defaultClearance, float defaultHitWidth,
@@ -155,6 +167,8 @@ public static class GraphRouter {
             .IfNone(() => new RoutedWire.NoRoute(id, start.Socket, end.Socket, SkiaReason.Unfit));
     }
 
+    // --- [LANES]
+
     private static HashMap<Key, RoutedWire> Separated(Seq<Wire> wires, HashMap<Key, RoutedWire> routes) {
         Seq<RoutedWire.Routed> lines = toSeq(wires.AsEnumerable().DistinctBy(static wire => wire.Identity)).Filter(static wire => wire.Relays.IsEmpty)
             .Choose(wire => routes.Find(wire.Identity).Bind(static route => route is RoutedWire.Routed { IsCubic: false } line ? Some(line) : None)).Strict();
@@ -196,6 +210,8 @@ public static class GraphRouter {
         static int Vote((float At, float Side) end, LaneRun across)
             => across.Start < end.At && end.At < across.End ? end.Side switch { < 0f => -1, > 0f => 1, _ => 0 } : 0;
     }
+
+    // --- [PATHS]
 
     private static (Seq<Vector2> Points, bool Cubic) Curved(PortAnchor start, PortAnchor end, Seq<Vector2> relays, float clearance, Option<Interpolation> curve) {
         Seq<Vector2> raw = [start.Anchor, .. relays, end.Anchor];
@@ -338,6 +354,8 @@ public static class GraphRouter {
             _ => line.Add(point),
         });
 
+    // --- [GEOMETRY]
+
     private static SKRect Span(Vector2 a, Vector2 b) => new SKRect(a.X, a.Y, b.X, b.Y).Standardized;
 
     private static PhysicalAxis Dominant(Vector2 direction)
@@ -352,11 +370,4 @@ public static class GraphRouter {
     private static Vector2 Normalized(Vector2 candidate, Vector2 fallback)
         => Vector2.Normalize(candidate.LengthSquared() is > 0f and < float.PositiveInfinity ? candidate
             : fallback.LengthSquared() is > 0f and < float.PositiveInfinity ? fallback : Vector2.UnitX);
-
-    private readonly record struct GridState(int X, int Y, PhysicalAxis Along);
-
-    private sealed record LaneRun(RoutedWire.Routed Line, int Index, PhysicalAxis Along, float At, (float At, float Side) Enter, (float At, float Side) Leave) {
-        internal float Start => float.Min(Enter.At, Leave.At);
-        internal float End => float.Max(Enter.At, Leave.At);
-    }
 }

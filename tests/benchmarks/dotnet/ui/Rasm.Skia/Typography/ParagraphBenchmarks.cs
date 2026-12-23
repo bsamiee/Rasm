@@ -82,15 +82,6 @@ public class ParagraphBenchmarks : IDisposable {
         }
     }
 
-    public void Dispose() {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
-    }
-
-    protected virtual void Dispose(bool disposing) {
-        using MountedPanel? panel = disposing ? Interlocked.Exchange(ref _panel, value: null) : null;
-    }
-
     private static ulong LayoutDigest(Typeset set)
         => DigestValidator.HashSpan([
             set.Truncated ? 1 : 0,
@@ -105,4 +96,13 @@ public class ParagraphBenchmarks : IDisposable {
                     BitConverter.SingleToInt32Bits(held.Run.Width),
                     held.Run.Glyphs.Length))),
         ]);
+
+    public void Dispose() {
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing) {
+        using MountedPanel? panel = disposing ? Interlocked.Exchange(ref _panel, value: null) : null;
+    }
 }

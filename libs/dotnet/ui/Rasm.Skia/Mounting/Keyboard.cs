@@ -9,7 +9,7 @@ using Rasm.Skia.Typography;
 
 namespace Rasm.Skia.Mounting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record PendingChord<TTarget>(Seq<(TTarget Target, Shortcut.Pressed Next)> Armed, NodaTime.Duration Due) {
     internal Option<PendingChord<TTarget>> Filtered(Func<TTarget, bool> keep)
@@ -26,9 +26,6 @@ internal sealed record PendingChord<TTarget>(Seq<(TTarget Target, Shortcut.Press
 }
 
 internal sealed record Keyboard {
-
-    // --- [STATE]
-
     internal static Keyboard Idle { get; } = new();
 
     internal KeyModifiers Modifiers { get; init; }
@@ -39,8 +36,6 @@ internal sealed record Keyboard {
     internal Option<TextSession> Entering { get; init; }
     internal Seq<(uint Request, Seq<Key> Path, Option<int> Revision)> Pastes { get; init; }
     internal uint Asked { get; init; }
-
-    // --- [DERIVED]
 
     internal Option<Seq<Key>> Focused => Focus.Map(static focus => focus.Node);
 

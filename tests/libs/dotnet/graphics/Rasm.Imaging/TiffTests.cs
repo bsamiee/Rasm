@@ -16,24 +16,6 @@ namespace Rasm.Imaging.Tests;
 
 [Collection<ImageProbeGroup>]
 public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
-    private static void CreateTiff(string path, ExtraSample[] extras, ReadOnlySpan<float> samples) {
-        using Tiff? tiff = Tiff.Open(path, "w");
-        Assert.NotNull(tiff);
-        Assert.True(tiff.SetField(TiffTag.IMAGEWIDTH, 1));
-        Assert.True(tiff.SetField(TiffTag.IMAGELENGTH, 1));
-        Assert.True(tiff.SetField(TiffTag.BITSPERSAMPLE, 32));
-        Assert.True(tiff.SetField(TiffTag.SAMPLEFORMAT, SampleFormat.IEEEFP));
-        Assert.True(tiff.SetField(TiffTag.SAMPLESPERPIXEL, samples.Length));
-        Assert.True(tiff.SetField(TiffTag.PHOTOMETRIC, Photometric.RGB));
-        Assert.True(tiff.SetField(TiffTag.PLANARCONFIG, PlanarConfig.CONTIG));
-        if (extras.Length > 0)
-            Assert.True(tiff.SetField(TiffTag.EXTRASAMPLES, extras.Length, extras.Select(static kind => (short)kind).ToArray()));
-        Assert.True(tiff.WriteScanline(MemoryMarshal.AsBytes(samples).ToArray(), 0));
-    }
-
-    private static byte[] TileBytes(int tx, int ty)
-        => MemoryMarshal.AsBytes(Enumerable.Range(0, 256)
-            .SelectMany(i => new[] { tx + i % 16, ty + i / 16, 0.5f }).ToArray().AsSpan()).ToArray();
 
     // --- [SAMPLES]
 
@@ -86,6 +68,21 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
         Assert.Equal((bits, dtype), (report.BitsPerSample, report.Dtype));
         double[] expected = [.. samples.SelectMany(static pixel => new double[] { pixel.X, pixel.Y, pixel.Z })];
         Assert.Equal(expected, report.Pixels, (wanted, stored) => double.Abs(wanted - stored / scale) <= tolerance);
+    }
+
+    private static void CreateTiff(string path, ExtraSample[] extras, ReadOnlySpan<float> samples) {
+        using Tiff? tiff = Tiff.Open(path, "w");
+        Assert.NotNull(tiff);
+        Assert.True(tiff.SetField(TiffTag.IMAGEWIDTH, 1));
+        Assert.True(tiff.SetField(TiffTag.IMAGELENGTH, 1));
+        Assert.True(tiff.SetField(TiffTag.BITSPERSAMPLE, 32));
+        Assert.True(tiff.SetField(TiffTag.SAMPLEFORMAT, SampleFormat.IEEEFP));
+        Assert.True(tiff.SetField(TiffTag.SAMPLESPERPIXEL, samples.Length));
+        Assert.True(tiff.SetField(TiffTag.PHOTOMETRIC, Photometric.RGB));
+        Assert.True(tiff.SetField(TiffTag.PLANARCONFIG, PlanarConfig.CONTIG));
+        if (extras.Length > 0)
+            Assert.True(tiff.SetField(TiffTag.EXTRASAMPLES, extras.Length, extras.Select(static kind => (short)kind).ToArray()));
+        Assert.True(tiff.WriteScanline(MemoryMarshal.AsBytes(samples).ToArray(), 0));
     }
 
     public static TheoryData<ExtraSample[], float[]> ExtraSamples { get; } = new() {
@@ -176,6 +173,10 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
         PixelFrame gray = await ImageFile.Read(grayPath).RunAsync(TestContext.Current.CancellationToken);
         Assert.Equal([0.25f, 0.25f, 0.25f, 1f, 0.75f, 0.75f, 0.75f, 1f], gray.Block.ToArray());
     }
+
+    private static byte[] TileBytes(int tx, int ty)
+        => MemoryMarshal.AsBytes(Enumerable.Range(0, 256)
+            .SelectMany(i => new[] { tx + i % 16, ty + i / 16, 0.5f }).ToArray().AsSpan()).ToArray();
 
     [Fact]
     public async Task FloatingTiffKeepsCoordinatesAndHighlightsInPartialEdgeTiles() {

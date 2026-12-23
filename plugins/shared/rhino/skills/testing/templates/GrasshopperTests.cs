@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Tests;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 public sealed class Grasshopper2Session : IAsyncLifetime {
     public async ValueTask InitializeAsync() {
@@ -19,12 +19,9 @@ public sealed class Grasshopper2Session : IAsyncLifetime {
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SlabVolumeComponentTests : IClassFixture<Grasshopper2Session> {
-
-    // --- [SOLUTION]
-
     private static async Task<(SolutionPhase Phase, string[] Errors, double[] Volumes)> Solve(Curve outline, double height) {
         using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         limit.CancelAfter(TimeSpan.FromMinutes(1));
@@ -45,8 +42,6 @@ public sealed class SlabVolumeComponentTests : IClassFixture<Grasshopper2Session
             await RhinoTestHost.OnMainThread(document.Close);
         }
     }
-
-    // --- [OUTPUTS]
 
     [Fact]
     public async Task VolumeOutputMatchesExtrusion() {

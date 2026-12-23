@@ -10,34 +10,18 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Input;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record Gesture(KeyModifiers Modifiers = KeyModifiers.None) {
-    public KeyModifiers Modifiers { get; init => field = value.Canonical; } = Modifiers.Canonical;
-    internal ModifierConvention Convention { get; init; } = ModifierConvention.Current;
-    internal Option<PaneTree> Tree { get; init; }
-
-    internal Option<Scroll> Scrolling => this is Scroll scroll ? Some(scroll) : None;
-
-    internal Option<Gesture> Accumulated(Gesture increment)
-        => (this, increment) switch {
-            (Scroll held, Scroll next) => held with {
-                Delta = InputCoordinates.Added(held.Delta, next.Delta),
-                AccumulatedDevice = Some(InputCoordinates.Added(held.DeviceDelta, next.DeviceDelta)),
-                Precise = held.Precise || next.Precise,
-            },
-            (Magnify held, Magnify next) => held with { LogScale = held.LogScale + next.LogScale },
-            (Rotate held, Rotate next) => held with { Rotation = InputCoordinates.Added(held.Rotation, next.Rotation) },
-            (Gesture, Gesture) => None,
-        };
-
     internal sealed record Press(SKPoint From, Option<SKPoint> Dragged, PointerButton Button, int Clicks) : Gesture {
-        internal SKPoint At => Dragged.IfNone(From);
         internal SKPoint Pointer { get; init; } = From;
         internal Seq<StrokePoint> Trail { get; init; }
         internal bool RecordsTrail { get; init; } = true;
         internal Vector2 Scrolled { get; init => field = InputCoordinates.Finite(value); }
         internal bool Ended { get; init; }
+
+        internal SKPoint At => Dragged.IfNone(From);
+
         internal bool Clicked => Ended && Dragged.IsNone;
         internal bool Bypasses => Convention.Bypasses(Modifiers);
 
@@ -101,6 +85,24 @@ internal closed record Gesture(KeyModifiers Modifiers = KeyModifiers.None) {
     internal sealed record Text(InputEvent.TextInput Input) : Gesture(Input.Modifiers);
 
     internal sealed record EditText(TextEditCommand Command) : Gesture;
+
+    public KeyModifiers Modifiers { get; init => field = value.Canonical; } = Modifiers.Canonical;
+    internal ModifierConvention Convention { get; init; } = ModifierConvention.Current;
+    internal Option<PaneTree> Tree { get; init; }
+
+    internal Option<Scroll> Scrolling => this is Scroll scroll ? Some(scroll) : None;
+
+    internal Option<Gesture> Accumulated(Gesture increment)
+        => (this, increment) switch {
+            (Scroll held, Scroll next) => held with {
+                Delta = InputCoordinates.Added(held.Delta, next.Delta),
+                AccumulatedDevice = Some(InputCoordinates.Added(held.DeviceDelta, next.DeviceDelta)),
+                Precise = held.Precise || next.Precise,
+            },
+            (Magnify held, Magnify next) => held with { LogScale = held.LogScale + next.LogScale },
+            (Rotate held, Rotate next) => held with { Rotation = InputCoordinates.Added(held.Rotation, next.Rotation) },
+            (Gesture, Gesture) => None,
+        };
 }
 
 internal sealed record Reply(Seq<IO<Unit>> Effects, Option<Track> Track) {

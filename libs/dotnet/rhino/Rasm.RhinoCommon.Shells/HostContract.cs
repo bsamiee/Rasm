@@ -105,7 +105,6 @@ internal sealed record HostSurface(
     ImmutableArray<ISymbol> Abstracts,
     bool IsSkinHost,
     bool HasEtoApplication) {
-    private const string EtoApplicationMetadataName = "Eto.Forms.Application";
     private sealed record Slot(ISymbol Member, ImmutableArray<IParameterSymbol> Parameters, ITypeSymbol Target, string Inherited) {
         internal bool IsVoid => Target.SpecialType is SpecialType.System_Void;
 
@@ -138,6 +137,8 @@ internal sealed record HostSurface(
     }
 
     private sealed record Synthesis(ISymbol Member, string Code, (bool Exact, int Skipped, int Typed) Rank);
+
+    private const string EtoApplicationMetadataName = "Eto.Forms.Application";
 
     internal static HostSurface Of(Compilation compilation, Binding binding) {
         ITypeSymbol host = binding.Host;

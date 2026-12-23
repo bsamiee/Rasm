@@ -45,10 +45,13 @@ public abstract record Wire {
     internal abstract Fin<AbstractParameter> Create(Port port);
     internal abstract Fin<Option<ITree>> Initial(Port port);
 
-    // --- [ACCESS]
+    // --- [CARRIERS]
 
     internal abstract Fin<object?> Unpacked(object? data);
     internal abstract Fin<ITree> Packed(Access access, object? value);
+
+    // --- [ACCESS]
+
     internal abstract Fin<object?> Read(Solving at, int index, Port port, Access? access = null);
     internal abstract Fin<Unit> Write(Solving at, int index, Port port, object? value);
 

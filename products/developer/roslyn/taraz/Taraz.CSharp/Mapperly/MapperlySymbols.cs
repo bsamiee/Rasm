@@ -32,6 +32,9 @@ internal sealed class MapperlySymbols(CompilationStart host) {
     private readonly ImmutableArray<IFieldSymbol> _strategies = [
         .. host.Type("T:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy")?.GetMembers().OfType<IFieldSymbol>().Where(static item => item.HasConstantValue) ?? [],
     ];
+    private readonly ISymbol? _caseInsensitive = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.CaseInsensitive").FirstOrDefault();
+    private readonly ISymbol? _snakeCase = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.SnakeCase").FirstOrDefault();
+    private readonly ISymbol? _upperSnakeCase = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.UpperSnakeCase").FirstOrDefault();
 
     internal INamedTypeSymbol? MapperAttribute { get; } = host.Type("T:Riok.Mapperly.Abstractions.MapperAttribute");
 
@@ -46,10 +49,6 @@ internal sealed class MapperlySymbols(CompilationStart host) {
     internal INamedTypeSymbol? IncludeConfiguration { get; } = host.Type("T:Riok.Mapperly.Abstractions.IncludeMappingConfigurationAttribute");
 
     internal INamedTypeSymbol? MapperConstructor { get; } = host.Type("T:Riok.Mapperly.Abstractions.MapperConstructorAttribute");
-
-    private readonly ISymbol? _caseInsensitive = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.CaseInsensitive").FirstOrDefault();
-    private readonly ISymbol? _snakeCase = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.SnakeCase").FirstOrDefault();
-    private readonly ISymbol? _upperSnakeCase = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.UpperSnakeCase").FirstOrDefault();
 
     // --- [SETTINGS]
 

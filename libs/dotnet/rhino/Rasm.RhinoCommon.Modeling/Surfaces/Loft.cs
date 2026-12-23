@@ -74,6 +74,13 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
 
     public sealed record Developable(DevelopableRulings Rulings) : Loft;
 
+    private static readonly HashMap<LoftType, rhino_loft_kind> s_kinds = HashMap(
+        (LoftType.Normal, rhino_loft_kind.normal),
+        (LoftType.Loose, rhino_loft_kind.loose),
+        (LoftType.Tight, rhino_loft_kind.tight),
+        (LoftType.Straight, rhino_loft_kind.straight),
+        (LoftType.Uniform, rhino_loft_kind.uniform));
+
     public IO<Shapes<Brep>> Run(Conditions conditions, Seq<Curve> sections)
         => Calls.OnGeometry(this is Sections settings ? [.. sections, .. settings.Guides] : [.. sections], (this, sections) switch {
             (Sections loft, _) =>
@@ -110,13 +117,6 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
                  select made).Bracket(),
             (Ruled or Developable, _) => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Mismatched, (this, sections.Count))),
         }).Map(static made => new Shapes<Brep>(made));
-
-    private static readonly HashMap<LoftType, rhino_loft_kind> s_kinds = HashMap(
-        (LoftType.Normal, rhino_loft_kind.normal),
-        (LoftType.Loose, rhino_loft_kind.loose),
-        (LoftType.Tight, rhino_loft_kind.tight),
-        (LoftType.Straight, rhino_loft_kind.straight),
-        (LoftType.Uniform, rhino_loft_kind.uniform));
 
     private static unsafe IO<Seq<Brep>> Lofted(Conditions conditions, Sections lofted, Seq<Curve> sections, rhino_loft_kind kind, Seq<rhino_loft_end> ends)
         => (from bounded in IO.lift(Calls.Each(toSeq(lofted.Held.Keys), (index, _) => Conversions.Within(index, sections.Count)))

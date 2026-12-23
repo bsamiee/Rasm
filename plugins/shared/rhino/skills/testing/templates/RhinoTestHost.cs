@@ -21,24 +21,12 @@ public enum RhinoMode {
     Interface = (int)WindowStyle.Hidden,
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class RhinoTestHost : IAsyncLifetime, INotifyTestLifecycleAsync {
-
-    // --- [CHECKS]
+    private static readonly ConcurrentQueue<Task> Posted = new();
 
     public async ValueTask InitializeAsync() {
         await RhinoProcess.BootAsync();
         Diagnose($"Rhino is licensed in {RhinoProcess.Mode} mode.");
-    }
-
-    public async ValueTask DisposeAsync() {
-        ExceptionAggregator failures = new();
-        if (RhinoProcess.Ready) {
-            await failures.RunAsync(static () => CheckAsync(Diagnose, "after the last test"));
-            await failures.RunAsync(RhinoProcess.StopAsync);
-        }
-        failures.ThrowIfFaulted();
     }
 
     public ValueTask OnTestStartingAsync(IXunitTest test) => CheckAsync(Diagnose, $"before {test.TestDisplayName}");
@@ -53,13 +41,9 @@ public sealed class RhinoTestHost : IAsyncLifetime, INotifyTestLifecycleAsync {
 
     private static void Diagnose(string line) => TestContext.Current.SendDiagnosticMessage(line);
 
-    // --- [MAIN_THREAD]
-
     public static Task OnMainThread(Action work) => Post(new Task(work, TaskCreationOptions.RunContinuationsAsynchronously));
 
     public static Task<T> OnMainThread<T>(Func<T> work) => Post(new Task<T>(work, TaskCreationOptions.RunContinuationsAsynchronously));
-
-    private static readonly ConcurrentQueue<Task> Posted = new();
 
     private static T Post<T>(T task) where T : Task {
         Posted.Enqueue(task);
@@ -71,10 +55,20 @@ public sealed class RhinoTestHost : IAsyncLifetime, INotifyTestLifecycleAsync {
         while (Posted.TryDequeue(out Task? task))
             task.RunSynchronously();
     });
+
+    public async ValueTask DisposeAsync() {
+        ExceptionAggregator failures = new();
+        if (RhinoProcess.Ready) {
+            await failures.RunAsync(static () => CheckAsync(Diagnose, "after the last test"));
+            await failures.RunAsync(RhinoProcess.StopAsync);
+        }
+        failures.ThrowIfFaulted();
+    }
 }
 
-internal static class RhinoFaults {
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
+internal static class RhinoFaults {
     private static readonly ConcurrentQueue<Exception> Faults = new();
 
     internal static void Report(string source, Exception exception) => Faults.Enqueue(exception);
@@ -89,19 +83,25 @@ internal static class RhinoFaults {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 public static partial class RhinoProcess {
-
-    // --- [SIGNALS]
-
     private static readonly TaskCompletionSource Requested = Signal();
     private static readonly TaskCompletionSource Hosted = Signal();
     private static readonly TaskCompletionSource Licensed = Signal();
     private static readonly TaskCompletionSource ShutdownRequested = Signal();
     private static readonly TaskCompletionSource Stopped = Signal();
 
+    public static RhinoMode Mode { get; } = Enum.Parse<RhinoMode>(Option(nameof(RhinoMode)));
+
+    private static Version SdkBuild { get; } = Version.Parse(Option("RhinoSdkBuild"));
+
     private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private static string Option(string name)
+        => AppContext.GetData(name) as string ?? throw new InvalidOperationException($"Runtime configuration option '{name}' is required.");
+
+    // --- [LIFECYCLE]
 
     internal static bool Ready => Hosted.Task.IsCompletedSuccessfully && Licensed.Task.IsCompletedSuccessfully;
 
@@ -116,15 +116,6 @@ public static partial class RhinoProcess {
         ShutdownRequested.SetResult();
         return new(Stopped.Task);
     }
-
-    // --- [LIFETIME]
-
-    public static RhinoMode Mode { get; } = Enum.Parse<RhinoMode>(Option(nameof(RhinoMode)));
-
-    private static Version SdkBuild { get; } = Version.Parse(Option("RhinoSdkBuild"));
-
-    private static string Option(string name)
-        => AppContext.GetData(name) as string ?? throw new InvalidOperationException($"Runtime configuration option '{name}' is required.");
 
     [STAThread]
     private static int Main(string[] args) {
@@ -193,6 +184,22 @@ public static partial class RhinoProcess {
             RhinoFaults.Report(nameof(RhinoApp.LicenseStateChanged), new InvalidOperationException("Rhino no longer permits licensed operations."));
     }
 
+    static partial void RequestWindowedLicense();
+
+    private static partial void Pump(RhinoCore core, Task tests);
+
+    static partial void EndProcess(int status);
+
+    // --- [PROFILE]
+
+    private static partial DirectoryInfo? CreateProfile();
+
+    private static partial void Prepare(string application);
+
+    static partial void Seed(DirectoryInfo profile);
+
+    internal static partial string[] TakeRefusals();
+
     // --- [DOCUMENTS]
 
     public static T Viewed<T>(Func<RhinoDoc, T> body) {
@@ -204,22 +211,6 @@ public static partial class RhinoProcess {
             Close(doc);
         }
     }
-
-    // --- [PLATFORM]
-
-    private static partial DirectoryInfo? CreateProfile();
-
-    private static partial void Prepare(string application);
-
-    static partial void Seed(DirectoryInfo profile);
-
-    static partial void RequestWindowedLicense();
-
-    private static partial void Pump(RhinoCore core, Task tests);
-
-    static partial void EndProcess(int status);
-
-    internal static partial string[] TakeRefusals();
 
     private static partial RhinoDoc Untitled();
 

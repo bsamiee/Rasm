@@ -20,6 +20,22 @@ namespace Rasm.Skia.Controls.Forms;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record FieldControls<TState>(Snapshot<TState> State) : FieldReader<TState, View> where TState : notnull {
+    private sealed record ChosenReader(Snapshot<TState> Held) : FieldReader<TState, Option<Bound<Selection>>> {
+        public override Option<Bound<Selection>> Read<T>(Field<TState, T> field)
+            => field.Member.In(Held) switch {
+                Bound<Key> one => Some(one.Focused(static key => Some<Selection>(new Selection.One(Some(key))),
+                    static (_, chosen) => chosen.Lead.ToFin(Fault.Of(SkiaReason.Missing, chosen)))),
+                Bound<Option<Key>> lead => Some(lead.Focused(static key => Some<Selection>(new Selection.One(key)), static (_, chosen) => chosen.Lead)),
+                Bound<Seq<Key>> ordered => Some(ordered.Focused(static keys => Some<Selection>(new Selection.Many(keys)),
+                    static (_, chosen) => chosen.Ordered)),
+                Bound<HashSet<Key>> many => Some(many.Focused(static keys => Some<Selection>(new Selection.Many(toSeq(keys))),
+                    static (_, chosen) => toHashSet(chosen.Ordered))),
+                _ => None,
+            };
+
+        public override Option<Bound<Selection>> Read<T>(Items<TState, T> items) => None;
+    }
+
     internal FieldControls Controls { get; init => field = value with { Hover = State.Hovered }; } = new() { Hover = State.Hovered };
     internal HashSet<Type> Within { get; init; } = [typeof(TState)];
 
@@ -76,25 +92,65 @@ internal sealed record FieldControls<TState>(Snapshot<TState> State) : FieldRead
             Within = Within.TryAdd(typeof(T)),
         };
     }
-
-    private sealed record ChosenReader(Snapshot<TState> Held) : FieldReader<TState, Option<Bound<Selection>>> {
-        public override Option<Bound<Selection>> Read<T>(Field<TState, T> field)
-            => field.Member.In(Held) switch {
-                Bound<Key> one => Some(one.Focused(static key => Some<Selection>(new Selection.One(Some(key))),
-                    static (_, chosen) => chosen.Lead.ToFin(Fault.Of(SkiaReason.Missing, chosen)))),
-                Bound<Option<Key>> lead => Some(lead.Focused(static key => Some<Selection>(new Selection.One(key)), static (_, chosen) => chosen.Lead)),
-                Bound<Seq<Key>> ordered => Some(ordered.Focused(static keys => Some<Selection>(new Selection.Many(keys)),
-                    static (_, chosen) => chosen.Ordered)),
-                Bound<HashSet<Key>> many => Some(many.Focused(static keys => Some<Selection>(new Selection.Many(toSeq(keys))),
-                    static (_, chosen) => toHashSet(chosen.Ordered))),
-                _ => None,
-            };
-
-        public override Option<Bound<Selection>> Read<T>(Items<TState, T> items) => None;
-    }
 }
 
 internal sealed record FieldControls {
+    private sealed record VariationReader<T>(FieldControls Controls, Bound<T> Bound, T Owner, StateMember<T, float> Share, Option<ControlForm> Form,
+        Option<(int Count, Option<T> Value, Func<T, Fin<Option<ItemPicture>>> Picture)> Steps)
+        : IMemberReader<T, Option<View>> where T : notnull {
+        public Option<View> Read<TLead>(StateMember<T, TLead> member) where TLead : notnull {
+            Property<T, TLead> property = Property.Of<T, TLead>(member.Key);
+            Domain<TLead> domain = property.Domain(Owner);
+            return from current in member.Get(Owner)
+                   from value in Domain.Number(current).Filter(double.IsFinite)
+                   from least in Share.Get(Owner).Filter(float.IsFinite)
+                   let flipped = value * least > value
+                   let scale = Bound.Domain is Domain<T>.Measured { Scale: var outer } ? outer : Numbers<TLead>.Scaled(domain)
+                   let focused = Bound.Focused(ReadPair, (owner, pair) =>
+                       WritePair(owner, flipped ? pair.Low : pair.High, flipped ? pair.High : pair.Low))
+                   select (View)new Bar<(double Low, double High)>(focused with { Domain = new Domain<(double, double)>.Measured(scale) }) {
+                       Form = Form.IfNone(ControlForm.Bar),
+                       Primary = Some(flipped ? 0 : 1),
+                       SharedColumns = Controls.Labels,
+                       Behind = Controls.Samples(Bound.Key, Steps, new Domain<TLead>.Measured(scale), member.Get, member.Write),
+                   };
+
+            Option<(double Low, double High)> ReadPair(T owner)
+                => from primary in member.Get(owner).Bind(Domain.Number).Filter(double.IsFinite)
+                   from share in Share.Get(owner).Filter(float.IsFinite)
+                   let other = primary * share
+                   select other > primary ? (primary, other) : (other, primary);
+
+            Fin<T> WritePair(T owner, double primary, double other)
+                => from before in member.Get(owner).ToFin(Fault.Of(SkiaReason.Missing, member.Key))
+                   from next in Domain.Numbered(Some(before), primary).IfNone(() => Fault.Of(SkiaReason.Derived, member.Key))
+                   from changed in member.Write(owner, next)
+                   from final in Share.Write(changed, primary is 0d ? 0f : float.Clamp((float)(other / primary), -1f, 1f))
+                   select final;
+        }
+    }
+
+    private sealed record Present<T>(Bound<T> Value, ControlForm Control, Option<object> Instance) : IShapeReader<View> where T : notnull {
+        public View Read<TInner>() where TInner : notnull
+            => (Value, Instance.Bind(static seed => seed is TInner made ? Some(Some(made)) : None)) switch {
+                (Bound<Option<TInner>> held, var seed) => new Toggle(held.Focused(static value => Some(value.IsSome), (value, on) => (on, value.IsSome) switch {
+                    (false, _) => Option<TInner>.None,
+                    (true, true) => value,
+                    (true, false) => seed.ToFin(Fault.Of(SkiaReason.Missing, typeof(TInner))),
+                })) { Form = Control },
+                _ => new Reading<T>(Value),
+            };
+    }
+
+    private sealed record Many<T>(FieldControls Controls, Bound<T> Values, Option<ControlForm> Form, Option<Arrangement> Arrangement)
+        : IShapeReader<View> where T : notnull {
+        public View Read<TItem>() where TItem : notnull
+            => Values switch {
+                Bound<HashSet<TItem>> values => Controls.Offered(new Chosen<TItem>.Many(values), values, Form, Arrangement),
+                _ => new Reading<T>(Values),
+            };
+    }
+
     internal Option<SessionLayout> Layout { get; init; }
     internal Func<Func<SessionLayout, SessionLayout>, IO<Unit>> Relaid { get; init; } = static _ => unitIO;
     internal Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
@@ -174,6 +230,23 @@ internal sealed record FieldControls {
         };
     }
 
+    private static Fin<IO<Unit>> Dropped<T>(Bound<T> bound, string typed) where T : notnull
+        => ((typed is T text ? Some(text) : None)
+                || (bound.Domain switch {
+                    Domain<T>.Offered { Items: var items } => items,
+                    Domain<T>.Any or Domain<T>.Measured or Domain<T>.Text or Domain<T>.File
+                        => StateShape.Of<T>() is StateShape.Choice { Items: var items } ? toSeq(items.Map(static item => item.Item).OfType<T>()) : [],
+                }).Find(item => string.Equals(bound.Domain.Written(bound.Format, item), typed, StringComparison.OrdinalIgnoreCase)))
+            .Match<Fin<IO<Unit>>>(
+                Some: value => bound.Write(EditPhase.Commit, value),
+                None: () => from numbers in Numbers<T>.Derived.ToFin(Fault.Of(SkiaReason.Unreadable, typed))
+                            let scale = Numbers<T>.Scaled(bound.Domain)
+                            from basis in (bound.Value || bound.Reference).ToFin(Fault.Of(SkiaReason.Missing, bound.Key))
+                            from accepted in numbers.Parsed(basis, scale, bound.Format, typed)
+                            select bound.Mixed
+                                ? bound.Edited(new Edit<T>(EditPhase.Commit, current => numbers.Parsed(current, scale, bound.Format, typed)))
+                                : bound.Write(EditPhase.Commit, accepted));
+
     // --- [CHOICE]
 
     private View Chosen<T>(Bound<T> bound, Option<ControlForm> form, Option<Arrangement> arrangement, Option<Func<T, Item<T>>> face,
@@ -236,64 +309,6 @@ internal sealed record FieldControls {
             : None;
     }
 
-    private sealed record VariationReader<T>(FieldControls Controls, Bound<T> Bound, T Owner, StateMember<T, float> Share, Option<ControlForm> Form,
-        Option<(int Count, Option<T> Value, Func<T, Fin<Option<ItemPicture>>> Picture)> Steps)
-        : IMemberReader<T, Option<View>> where T : notnull {
-        public Option<View> Read<TLead>(StateMember<T, TLead> member) where TLead : notnull {
-            Property<T, TLead> property = Property.Of<T, TLead>(member.Key);
-            Domain<TLead> domain = property.Domain(Owner);
-            return from current in member.Get(Owner)
-                   from value in Domain.Number(current).Filter(double.IsFinite)
-                   from least in Share.Get(Owner).Filter(float.IsFinite)
-                   let flipped = value * least > value
-                   let scale = Bound.Domain is Domain<T>.Measured { Scale: var outer } ? outer : Numbers<TLead>.Scaled(domain)
-                   let focused = Bound.Focused(ReadPair, (owner, pair) =>
-                       WritePair(owner, flipped ? pair.Low : pair.High, flipped ? pair.High : pair.Low))
-                   select (View)new Bar<(double Low, double High)>(focused with { Domain = new Domain<(double, double)>.Measured(scale) }) {
-                       Form = Form.IfNone(ControlForm.Bar),
-                       Primary = Some(flipped ? 0 : 1),
-                       SharedColumns = Controls.Labels,
-                       Behind = Controls.Samples(Bound.Key, Steps, new Domain<TLead>.Measured(scale), member.Get, member.Write),
-                   };
-
-            Option<(double Low, double High)> ReadPair(T owner)
-                => from primary in member.Get(owner).Bind(Domain.Number).Filter(double.IsFinite)
-                   from share in Share.Get(owner).Filter(float.IsFinite)
-                   let other = primary * share
-                   select other > primary ? (primary, other) : (other, primary);
-
-            Fin<T> WritePair(T owner, double primary, double other)
-                => from before in member.Get(owner).ToFin(Fault.Of(SkiaReason.Missing, member.Key))
-                   from next in Domain.Numbered(Some(before), primary).IfNone(() => Fault.Of(SkiaReason.Derived, member.Key))
-                   from changed in member.Write(owner, next)
-                   from final in Share.Write(changed, primary is 0d ? 0f : float.Clamp((float)(other / primary), -1f, 1f))
-                   select final;
-        }
-    }
-
-    // --- [SHAPES]
-
-    private sealed record Present<T>(Bound<T> Value, ControlForm Control, Option<object> Instance) : IShapeReader<View> where T : notnull {
-        public View Read<TInner>() where TInner : notnull
-            => (Value, Instance.Bind(static seed => seed is TInner made ? Some(Some(made)) : None)) switch {
-                (Bound<Option<TInner>> held, var seed) => new Toggle(held.Focused(static value => Some(value.IsSome), (value, on) => (on, value.IsSome) switch {
-                    (false, _) => Option<TInner>.None,
-                    (true, true) => value,
-                    (true, false) => seed.ToFin(Fault.Of(SkiaReason.Missing, typeof(TInner))),
-                })) { Form = Control },
-                _ => new Reading<T>(Value),
-            };
-    }
-
-    private sealed record Many<T>(FieldControls Controls, Bound<T> Values, Option<ControlForm> Form, Option<Arrangement> Arrangement)
-        : IShapeReader<View> where T : notnull {
-        public View Read<TItem>() where TItem : notnull
-            => Values switch {
-                Bound<HashSet<TItem>> values => Controls.Offered(new Chosen<TItem>.Many(values), values, Form, Arrangement),
-                _ => new Reading<T>(Values),
-            };
-    }
-
     private Seq<View> Samples<T, TValue>(Key key, Option<(int Count, Option<T> Value, Func<T, Fin<Option<ItemPicture>>> Picture)> steps,
         Domain<TValue> domain, Func<T, Option<TValue>> read, Func<T, TValue, Fin<T>> write) where T : notnull where TValue : notnull
         => (from step in steps
@@ -311,21 +326,4 @@ internal sealed record FieldControls {
                     Lengths = [(StyleLength.Gap, new Metric.Points(0f)), (StyleLength.Inset, new Metric.Points(0f))],
                 }),
             }.Grown()).ToSeq();
-
-    private static Fin<IO<Unit>> Dropped<T>(Bound<T> bound, string typed) where T : notnull
-        => ((typed is T text ? Some(text) : None)
-                || (bound.Domain switch {
-                    Domain<T>.Offered { Items: var items } => items,
-                    Domain<T>.Any or Domain<T>.Measured or Domain<T>.Text or Domain<T>.File
-                        => StateShape.Of<T>() is StateShape.Choice { Items: var items } ? toSeq(items.Map(static item => item.Item).OfType<T>()) : [],
-                }).Find(item => string.Equals(bound.Domain.Written(bound.Format, item), typed, StringComparison.OrdinalIgnoreCase)))
-            .Match<Fin<IO<Unit>>>(
-                Some: value => bound.Write(EditPhase.Commit, value),
-                None: () => from numbers in Numbers<T>.Derived.ToFin(Fault.Of(SkiaReason.Unreadable, typed))
-                            let scale = Numbers<T>.Scaled(bound.Domain)
-                            from basis in (bound.Value || bound.Reference).ToFin(Fault.Of(SkiaReason.Missing, bound.Key))
-                            from accepted in numbers.Parsed(basis, scale, bound.Format, typed)
-                            select bound.Mixed
-                                ? bound.Edited(new Edit<T>(EditPhase.Commit, current => numbers.Parsed(current, scale, bound.Format, typed)))
-                                : bound.Write(EditPhase.Commit, accepted));
 }

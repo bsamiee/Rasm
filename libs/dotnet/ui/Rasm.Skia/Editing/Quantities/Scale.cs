@@ -41,6 +41,26 @@ public sealed record Scale(Notation Notation) {
         init => BaseNotation = value;
     }
 
+    public Limit Low { get; init; } = double.NegativeInfinity;
+    public Limit High { get; init; } = double.PositiveInfinity;
+    public bool Signed { get; init; }
+    public Option<(double Low, double High)> Usual { get; init; }
+    public Option<double> Tolerance { get; init; }
+
+    private Option<(double Low, double High)> Grasped { get; init; }
+
+    public Option<double> Whole { get; init; }
+    public Seq<Landmark> Landmarks { get => field.Filter(mark => double.IsFinite(mark.At) && Passed(mark.At).IsNone); init; }
+
+    public double Step { get; init; }
+
+    public double Origin {
+        get => CustomOrigin.IfNone(BaseNotation.ZeroBase * Rescaling);
+        init => CustomOrigin = Some(value);
+    }
+
+    public ScaleCurve Curve { get; init; } = new ScaleCurve.Linear();
+
     public static Scale Of<TUnit>(TUnit unit, double step = 0d) where TUnit : struct, Enum
         => new Scale(Notation.Of(unit)).Stepped(step);
 
@@ -60,12 +80,6 @@ public sealed record Scale(Notation Notation) {
         };
 
     // --- [LIMITS]
-
-    public Limit Low { get; init; } = double.NegativeInfinity;
-    public Limit High { get; init; } = double.PositiveInfinity;
-    public bool Signed { get; init; }
-    public Option<(double Low, double High)> Usual { get; init; }
-    public Option<double> Tolerance { get; init; }
 
     private Option<double> Turn => Curve is ScaleCurve.Periodic { Period: > 0d and < double.PositiveInfinity and var period } ? Some(period) : None;
 
@@ -151,8 +165,6 @@ public sealed record Scale(Notation Notation) {
 
     // --- [REACH]
 
-    private Option<(double Low, double High)> Grasped { get; init; }
-
     internal bool Endless => Usual.IsNone && !(double.IsFinite(Stated.Low) && double.IsFinite(Stated.High));
 
     internal (double Low, double High) Ends => Grasped.IfNone(Stated);
@@ -185,23 +197,18 @@ public sealed record Scale(Notation Notation) {
 
     // --- [LANDMARKS]
 
-    public Option<double> Whole { get; init; }
-    public Seq<Landmark> Landmarks { get => field.Filter(mark => double.IsFinite(mark.At) && Passed(mark.At).IsNone); init; }
-
     public Option<Landmark> LandmarkAt(double value) => Landmarks.Find(mark => Near(Sized(value), mark.At));
+
+    private double Caught(double value) {
+        double sized = Sized(value);
+        return Pitch.Bind(reach => Optional(Landmarks.MinBy(Distance)).Filter(mark => Distance(mark) <= reach)).Map(mark => Held(value, mark.At)).IfNone(value);
+
+        double Distance(Landmark mark) => double.Abs(Coordinate(sized) - Coordinate(mark.At));
+    }
 
     // --- [MOVES]
 
-    public double Step { get; init; }
-
     private Option<double> Pitch => Step is > 0d and < double.PositiveInfinity ? Some(Step) : Grid.Map(static grid => grid.Step);
-
-    public double Origin {
-        get => CustomOrigin.IfNone(BaseNotation.ZeroBase * Rescaling);
-        init => CustomOrigin = Some(value);
-    }
-
-    public ScaleCurve Curve { get; init; } = new ScaleCurve.Linear();
 
     internal Seq<double> Sampled((double Low, double High) range, Seq<double> shares, bool centered) {
         double grain = Grain(range);
@@ -277,13 +284,6 @@ public sealed record Scale(Notation Notation) {
         return Bounded(double.Clamp(Grid.Match(
             Some: held => held.Notation.ToBase(moved) * Rescaling is var based && double.IsFinite(based) && double.IsNegative(based) == double.IsNegative(value) ? based : value,
             None: () => moved), double.MinValue, double.MaxValue));
-    }
-
-    private double Caught(double value) {
-        double sized = Sized(value);
-        return Pitch.Bind(reach => Optional(Landmarks.MinBy(Distance)).Filter(mark => Distance(mark) <= reach)).Map(mark => Held(value, mark.At)).IfNone(value);
-
-        double Distance(Landmark mark) => double.Abs(Coordinate(sized) - Coordinate(mark.At));
     }
 }
 

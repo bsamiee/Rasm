@@ -322,13 +322,13 @@ internal sealed class BodyAttributes : IAttributes, IResponsive, IResizableAttri
     private readonly IAttributes _inner;
     private readonly BodyLayout _body;
 
+    public Responses Responder { get; }
+
     public BodyAttributes(IAttributes inner, Body body) {
         _inner = inner;
         Responder = (inner as IResponsive)?.Responder ?? new ResponseHooks();
         _body = new(this, body, Responder, () => inner.Bounds);
     }
-
-    public Responses Responder { get; }
 
     public IDocumentObject Owner => _inner.Owner;
 

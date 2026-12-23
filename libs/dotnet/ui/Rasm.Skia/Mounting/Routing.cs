@@ -230,7 +230,7 @@ internal static class Routing {
                     })
                 .IfNone(() => held with { Pointers = held.Pointers with { Coasts = held.Pointers.Coasts.Remove(coast.Key) } }));
 
-        // --- [ACTS]
+        // --- [ACTIONS]
 
         internal Option<Mount> Targeted(Key pane, InputEvent.Perform perform) {
             HitMap map = mount.Laid.Map;
@@ -347,8 +347,6 @@ internal static class Routing {
                    Dispatch = entered.Dispatch.Told(tree.Pane, new AccessibilityNotice.Announced(new Key.Path(focus),
                        mount.Laid.Theme.Host.Format.Culture.TextInfo.Listed(read.Map(static held => held.Spoken)), AccessLive.Polite)),
                }).Handled;
-
-        // --- [FOCUS]
 
         internal Mount Refocused(Option<Seq<Key>> node, Option<Seq<Key>> reveal = default) {
             Mount focused = mount with { Keys = mount.Keys.Refocused(node.Map(static path => new Focus(path) { Traversed = true })) };

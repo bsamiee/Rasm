@@ -215,14 +215,14 @@ internal sealed class ColorChannels {
     private readonly Configuration _gamut;
     private readonly (double, double, double) _initial;
 
+    internal ColourSpace Space { get; }
+    internal int Hue { get; }
+    internal (Seq<(string Name, Scale Scale)> Channels, Seq<int> Sliders, Option<(int X, int Y, bool FlipY)> Plane) Layout { get; }
+
     internal ColorChannels(ColourSpace space, Unicolour seed) {
         ColourTriplet source = seed.GetRepresentation(space).Triplet;
         (Space, Hue, _gamut, _initial, Layout) = (space, source.HueIndex ?? -1, seed.Configuration, source.Tuple, Describe(space, source.Tuple));
     }
-
-    internal ColourSpace Space { get; }
-    internal int Hue { get; }
-    internal (Seq<(string Name, Scale Scale)> Channels, Seq<int> Sliders, Option<(int X, int Y, bool FlipY)> Plane) Layout { get; }
 
     internal (double, double, double) Read(Unicolour color) {
         Unicolour converted = ColorBar.In(color, _gamut);

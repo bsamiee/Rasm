@@ -52,6 +52,8 @@ public sealed record AcesRendering {
 
 public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Steps, Option<ColorEncoding> Signal) {
 
+    private static readonly ColorEncoding s_agXScene = ColorEncoding.Linear(Gamut.EGamut);
+
     // --- [FORMATION]
 
     public ColorTransform Formed(ColorEncoding source, ColorEncoding target) => ColorTransform.Of([source.To(Scene), .. Steps, .. Signal.Map(signal => signal.To(target)).ToSeq()]);
@@ -77,8 +79,6 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
     }
 
     // --- [TABLES]
-
-    private static readonly ColorEncoding s_agXScene = ColorEncoding.Linear(Gamut.EGamut);
 
     public static ColorTransform AgXGreyscale { get; } =
         new ColorTransform.Affine(Gamut.Columns(static rgb => new Vector3(Vector3.Dot(new(0.2589235355689848f, 0.6104985346066525f, 0.13057792982436284f), rgb))));

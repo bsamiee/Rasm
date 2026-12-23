@@ -18,13 +18,21 @@ namespace Darkroom.Queue.Runs;
 
 internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work, bool Alive, Option<QueueEstimate> Estimate, RenderFindings Findings,
     Seq<Guid> Planned) {
+    private sealed record CheckIndex(HashMap<Guid, Seq<RenderFinding>> Refusals, HashMap<string, Seq<Guid>> Affected, Seq<RenderFinding> MissingAssets);
+
+    private readonly (Option<WorkItem<QueueJob, QueueProgress>> Work, HashMap<Guid, (QueuedRender Entry, Option<TakeProgress> Take)> Rows) _takes
+        = (Work, Indexed(Work));
+
+    private readonly (RenderFindings Findings, Seq<Guid> Planned, CheckIndex Index) _checks = (Findings, Planned, Indexed(Findings, Planned));
+
     public Option<HashSet<Guid>> Retrying { get; init; }
 
     internal HashMap<Guid, KeptGeneration> Kept { get; init; }
     internal HashMap<Guid, KeptGeneration> RunPrints { get; init; }
-    internal HashMap<Guid, KeptGeneration> AvailablePrints => Work.IsSome ? RunPrints : Kept;
     internal long PlannedFrames { get; init; }
     internal long PlannedBytes { get; init; }
+
+    internal HashMap<Guid, KeptGeneration> AvailablePrints => Work.IsSome ? RunPrints : Kept;
 
     internal HashMap<FileIdentity, (FolderPath Folder, OutputTarget Output, FileReceipt Receipt)> Published
         => toHashMap(from work in Work.ToSeq()
@@ -193,11 +201,6 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
             (WorkStatus.Leased or WorkStatus.Completed or WorkStatus.Cancelled, _) => None,
         });
 
-    private readonly (Option<WorkItem<QueueJob, QueueProgress>> Work, HashMap<Guid, (QueuedRender Entry, Option<TakeProgress> Take)> Rows) _takes
-        = (Work, Indexed(Work));
-
-    private readonly (RenderFindings Findings, Seq<Guid> Planned, CheckIndex Index) _checks = (Findings, Planned, Indexed(Findings, Planned));
-
     private CheckIndex Checks => _checks.Findings == Findings && _checks.Planned == Planned ? _checks.Index : Indexed(Findings, Planned);
 
     private HashMap<Guid, (QueuedRender Entry, Option<TakeProgress> Take)> Takes => _takes.Work == Work ? _takes.Rows : Indexed(Work);
@@ -207,8 +210,6 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
             HashMap<Guid, TakeProgress> completed = item.Checkpoint.Map(static progress => progress.Batch.ByTake).IfNone([]);
             return toHashMap(item.Data.Entries.Map(entry => (entry.Id, (entry, completed.Find(entry.Id)))));
         }).IfNone([]);
-
-    private sealed record CheckIndex(HashMap<Guid, Seq<RenderFinding>> Refusals, HashMap<string, Seq<Guid>> Affected, Seq<RenderFinding> MissingAssets);
 
     private static CheckIndex Indexed(RenderFindings findings, Seq<Guid> planned) {
         Seq<(Guid Entry, RenderFinding Finding)> rows = findings.Found

@@ -15,6 +15,8 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
         ("Twig", ["GetItemArray", "GetNullArray", "GetMetaArray", "GetITwig", "GetIndices", "GetIPears", "GetPears"], []),
         ("Tree", ["GetITree", "GetSingularTreeValue"], []),
     ];
+    private readonly ImmutableArray<ISymbol> _genericDefinitions = host.Members($"M:{typeof(Type).FullName}.{nameof(Type.GetGenericTypeDefinition)}");
+    private readonly INamedTypeSymbol? _storable = host.Type("T:GrasshopperIO.IStorable");
 
     internal INamedTypeSymbol? Component { get; } = host.Type("T:Grasshopper2.Components.Component");
 
@@ -29,8 +31,6 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
     internal ImmutableArray<ISymbol> TypeRegistrations { get; } = host.Members("O:GrasshopperIO.IO.RegisterRestorableType");
 
     internal ImmutableArray<ISymbol> GenericConstructions { get; } = host.Members($"O:{typeof(Type).FullName}.{nameof(Type.MakeGenericType)}");
-
-    private readonly ImmutableArray<ISymbol> _genericDefinitions = host.Members($"M:{typeof(Type).FullName}.{nameof(Type.GetGenericTypeDefinition)}");
 
     internal bool IsOpenType(IOperation value)
         => value is ITypeOfOperation { TypeOperand: INamedTypeSymbol { IsUnboundGenericType: true } }
@@ -85,10 +85,6 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
         $"T:{typeof(DateTime).FullName}", $"T:{typeof(Guid).FullName}", $"T:{typeof(TimeSpan).FullName}",
         "T:Eto.Drawing.Color", "T:Eto.Drawing.SizeF", "T:Eto.Drawing.PointF", "T:Eto.Drawing.RectangleF");
 
-    private readonly INamedTypeSymbol? _storable = host.Type("T:GrasshopperIO.IStorable");
-
-    internal bool IsStorable(ITypeSymbol type) => _storable is not null && type.AllInterfaces.Prepend(type).Any(contract => IsSame(contract, _storable));
-
     internal ImmutableArray<ISymbol> SandBoxEvents { get; } = host.Members("F:Grasshopper2.Settings.SandBoxChanged");
 
     internal ImmutableArray<ISymbol> ParameterAdders { get; } = host.Members([
@@ -98,6 +94,8 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
     ]);
 
     internal INamedTypeSymbol? Parameter { get; } = host.Type("T:Grasshopper2.Parameters.IParameter");
+
+    internal bool IsStorable(ITypeSymbol type) => _storable is not null && type.AllInterfaces.Prepend(type).Any(contract => IsSame(contract, _storable));
 
     // --- [DATA]
 

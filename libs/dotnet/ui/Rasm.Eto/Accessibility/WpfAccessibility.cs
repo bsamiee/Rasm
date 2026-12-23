@@ -14,23 +14,6 @@ namespace Rasm.Eto.Accessibility;
 
 [SupportedOSPlatform("windows")]
 internal static class WpfAccessibility {
-    internal static Option<(Func<SKRect, AccessibilityTree, Seq<AccessibilityNotice>, HashMap<Key, Control>, Unit> PublishAccessibility, Action Released)> Provided(
-        PixelLayout layout, Func<InputEvent, bool> sent, Func<Unit> focused, Func<Option<TextSession>> entering)
-        => layout.ControlObject is System.Windows.Controls.Panel hosted ? Some(hosted)
-            .Map<(Func<SKRect, AccessibilityTree, Seq<AccessibilityNotice>, HashMap<Key, Control>, Unit> PublishAccessibility, Action Released)>(panel => {
-                Surface surface = new(sent, focused, entering) { IsHitTestVisible = false, Focusable = false };
-                ignore(panel.Children.Add(surface));
-                return (surface.PublishAccessibility, Release);
-
-                void Release() {
-                    surface.Cleared();
-                    panel.Children.Remove(surface);
-                }
-            })
-            : None;
-
-    internal static string RequiredText(string? value) => value ?? "";
-
     internal sealed class Surface(Func<InputEvent, bool> sent, Func<Unit> focused, Func<Option<TextSession>> entering) : FrameworkElement {
         private AccessibilityPeers<WpfElementPeer> _elements = AccessibilityPeers<WpfElementPeer>.Empty;
         private HashMap<Key, Control> _placed;
@@ -144,4 +127,21 @@ internal static class WpfAccessibility {
         protected override AutomationPeer? GetPeerFromPointCore(Point point)
             => _surface.HitPeer(point).ValueUnsafe() ?? (!IsOffscreen() && GetBoundingRectangle().Contains(point) ? this : null);
     }
+
+    internal static Option<(Func<SKRect, AccessibilityTree, Seq<AccessibilityNotice>, HashMap<Key, Control>, Unit> PublishAccessibility, Action Released)> Provided(
+        PixelLayout layout, Func<InputEvent, bool> sent, Func<Unit> focused, Func<Option<TextSession>> entering)
+        => layout.ControlObject is System.Windows.Controls.Panel hosted ? Some(hosted)
+            .Map<(Func<SKRect, AccessibilityTree, Seq<AccessibilityNotice>, HashMap<Key, Control>, Unit> PublishAccessibility, Action Released)>(panel => {
+                Surface surface = new(sent, focused, entering) { IsHitTestVisible = false, Focusable = false };
+                ignore(panel.Children.Add(surface));
+                return (surface.PublishAccessibility, Release);
+
+                void Release() {
+                    surface.Cleared();
+                    panel.Children.Remove(surface);
+                }
+            })
+            : None;
+
+    internal static string RequiredText(string? value) => value ?? "";
 }

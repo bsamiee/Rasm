@@ -14,27 +14,19 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Mounting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record LaidPane(PaneFrame Frame, PaneContent Content, PaneTree Tree) {
     internal Key Pane => Frame.Pane;
 }
 
 internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shaping) {
-
-    // --- [STATE]
-
     internal object Identity { get; init; } = new();
     internal HashMap<Seq<Key>, Fin<ImageSource>> Pictures { get; init; }
     internal Seq<PaneContent> Contents { get; init; }
     internal Seq<LaidPane> Panes { get; private init { field = value; _trees = TreeIndex(); } }
     internal HashMap<Key, (PaneFrame Frame, PaneTree Tree, bool Captured, Option<Seq<Key>> Landing)> Closing { get; private init { field = value; _trees = TreeIndex(); } }
     private readonly Lazy<HashMap<Key, PaneTree>>? _trees;
-    internal HashMap<Key, PaneTree> Trees => _trees?.Value ?? [];
-    private Lazy<HashMap<Key, PaneTree>> TreeIndex() => new(() => toHashMap(
-        Panes.Map(static pane => (pane.Pane, pane.Tree)) + Closing.Values.ToSeq().Map(static pane => (pane.Frame.Pane, pane.Tree))));
-    private Seq<Seq<Key>> Landings => Closing.Values.ToSeq().Choose(static pane => pane.Landing);
-    internal HashMap<Key, AccessibilityTree> Spoken => Map.Spoken;
     private HashSet<Seq<Key>> SpokenOpenings { get; init; }
     internal HashMap<Key, SkiaReason> Unfit { get; init; }
     internal Openings Openings { get; init; } = Openings.Idle;
@@ -42,16 +34,17 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
     internal HashSet<Seq<Key>> Animated { get; init; }
     internal NodaTime.Duration LastTick { get; init; }
 
-    // --- [DERIVED]
-
-    internal StageLayout Revealed => (this with {
-        Tweens = Tweens.Idle,
-        Closing = [],
-    }).Indexed([], []);
-
     internal HitMap Map { get; private init; } = new([]);
 
     internal FocusOrder Order { get; private init; } = new([], []);
+
+    internal HashMap<Key, PaneTree> Trees => _trees?.Value ?? [];
+    private Lazy<HashMap<Key, PaneTree>> TreeIndex() => new(() => toHashMap(
+        Panes.Map(static pane => (pane.Pane, pane.Tree)) + Closing.Values.ToSeq().Map(static pane => (pane.Frame.Pane, pane.Tree))));
+    private Seq<Seq<Key>> Landings => Closing.Values.ToSeq().Choose(static pane => pane.Landing);
+    internal HashMap<Key, AccessibilityTree> Spoken => Map.Spoken;
+
+    // --- [QUERIES]
 
     internal Seq<(Seq<Key> Path, ItemPicture.Live Picture, SKSizeI Size, SKRect Frame, SKRect Clip)> Pictured(LivePicturePolicy policy)
         => (from pane in Panes
@@ -93,9 +86,6 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
     internal Option<PaneContent> Content(Key pane) => PaneAt(pane).Map(static item => item.Content);
 
     private Option<LaidPane> PaneAt(Key pane) => Panes.Find(item => item.Pane == pane);
-
-    internal StageLayout Resized(PaneContent content)
-        => this with { Contents = Contents.Map(held => held.Pane == content.Pane ? content : held) };
 
     internal Option<Seq<Key>> Resolved(Key key) {
         Option<Seq<Key>> exact = key is Key.Path full
@@ -393,6 +383,9 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
             }).Indexed(), Dispatch.Empty.Damaging(change.Tree.Pane, change.Damage)),
         };
 
+    internal StageLayout Resized(PaneContent content)
+        => this with { Contents = Contents.Map(held => held.Pane == content.Pane ? content : held) };
+
     internal (StageLayout Next, Dispatch Dispatch) Relaid(Seq<Key> panes, Func<StageLayout, HashSet<LiveState>> live, Option<Seq<Key>> hovered, NodaTime.Duration now)
         => panes.Fold((Next: this, Dispatch: Dispatch.Empty), (held, pane) =>
             (from item in held.Next.PaneAt(pane)
@@ -448,13 +441,12 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
         };
     }
 
-    internal StageLayout Animating(Key pane, HashSet<Key> nodes)
-        => this with {
-            Animated = Animated.Filter(path => path.Head != Some(pane))
-                .Union(Trees.Find(pane).Map(tree => toHashSet(tree.Index.Keys.Filter(path => nodes.Exists(node => node.Ends(path))))).IfNone([])),
-        };
-
     // --- [MOTION]
+
+    internal StageLayout Revealed => (this with {
+        Tweens = Tweens.Idle,
+        Closing = [],
+    }).Indexed([], []);
 
     internal (StageLayout Next, Dispatch Dispatch) Faded(StageLayout prior, HashSet<LiveState> was, HashSet<LiveState> active, NodaTime.Duration now)
         => Theme.Motion == MotionLevel.None
@@ -518,6 +510,12 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
             + changed.Choose(path => path.Head.Bind(Map.Presented)
                 .Bind(tree => tree.Bounds(path).Map(bounds => (tree.Pane, Damage: new Damage([bounds]))))))
             .Fold(Dispatch.Empty, static (held, entry) => held.Damaging(entry.Pane, entry.Damage));
+
+    internal StageLayout Animating(Key pane, HashSet<Key> nodes)
+        => this with {
+            Animated = Animated.Filter(path => path.Head != Some(pane))
+                .Union(Trees.Find(pane).Map(tree => toHashSet(tree.Index.Keys.Filter(path => nodes.Exists(node => node.Ends(path))))).IfNone([])),
+        };
 
     // --- [PAINTING]
 

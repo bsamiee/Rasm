@@ -27,6 +27,8 @@ internal sealed class WpfTextRange(WpfElementPeer owner, int start, int end,
 
     public ITextRangeProvider Clone() => new WpfTextRange(owner, _start, _end, observed, _affinity);
 
+    // --- [COMPARISON]
+
     public bool Compare(ITextRangeProvider range)
         => range is WpfTextRange other && ReferenceEquals(other.Owner, owner)
             && owner.Text.Length is var length && Range(length) == other.Range(length);
@@ -34,10 +36,18 @@ internal sealed class WpfTextRange(WpfElementPeer owner, int start, int end,
     public int CompareEndpoints(TextPatternRangeEndpoint endpoint, ITextRangeProvider targetRange, TextPatternRangeEndpoint targetEndpoint)
         => Offset(endpoint).CompareTo(SharedRange(targetRange).Offset(targetEndpoint));
 
-    public void ExpandToEnclosingUnit(TextUnit unit) {
-        AccessibilityText text = owner.Text;
-        (_start, _end) = Enclosing(text, unit, Range(text.Length).Start, _affinity.IfNone(CaretAffinity.Leading));
-    }
+    private WpfTextRange SharedRange(ITextRangeProvider range)
+        => range is WpfTextRange other && ReferenceEquals(other.Owner, owner)
+            ? other
+            : throw new ArgumentException("Range belongs to a different text provider.", nameof(range));
+
+    private int Offset(TextPatternRangeEndpoint endpoint)
+        => endpoint switch {
+            TextPatternRangeEndpoint.Start => Range(owner.Text.Length).Start,
+            TextPatternRangeEndpoint.End => Range(owner.Text.Length).End,
+        };
+
+    // --- [CONTENT]
 
     public ITextRangeProvider? FindAttribute(int attribute, object value, bool backward)
         => attribute == TextPatternIdentifiers.IsReadOnlyAttribute.Id && Equals(value, !owner.Text.Writable) ? Clone() : null;
@@ -75,6 +85,23 @@ internal sealed class WpfTextRange(WpfElementPeer owner, int start, int end,
         }).ValueUnsafe());
     }
 
+    // --- [SELECTION]
+
+    public void Select() => owner.SelectText(Range(owner.Text.Length), observed, _affinity);
+
+    public void AddToSelection() => throw new InvalidOperationException("This text provider supports a single selection.");
+
+    public void RemoveFromSelection() => throw new InvalidOperationException("This text provider supports a single selection.");
+
+    public void ScrollIntoView(bool alignToTop) => owner.ShowText(Range(owner.Text.Length), _affinity, alignToTop);
+
+    // --- [MOVEMENT]
+
+    public void ExpandToEnclosingUnit(TextUnit unit) {
+        AccessibilityText text = owner.Text;
+        (_start, _end) = Enclosing(text, unit, Range(text.Length).Start, _affinity.IfNone(CaretAffinity.Leading));
+    }
+
     public int Move(TextUnit unit, int count) {
         AccessibilityText text = owner.Text;
         (int from, int to) = Range(text.Length);
@@ -99,25 +126,6 @@ internal sealed class WpfTextRange(WpfElementPeer owner, int start, int end,
         WpfTextRange target = SharedRange(targetRange);
         MoveEndpoint(endpoint, target.Offset(targetEndpoint), target._affinity);
     }
-
-    public void Select() => owner.SelectText(Range(owner.Text.Length), observed, _affinity);
-
-    public void AddToSelection() => throw new InvalidOperationException("This text provider supports a single selection.");
-
-    public void RemoveFromSelection() => throw new InvalidOperationException("This text provider supports a single selection.");
-
-    public void ScrollIntoView(bool alignToTop) => owner.ShowText(Range(owner.Text.Length), _affinity, alignToTop);
-
-    private WpfTextRange SharedRange(ITextRangeProvider range)
-        => range is WpfTextRange other && ReferenceEquals(other.Owner, owner)
-            ? other
-            : throw new ArgumentException("Range belongs to a different text provider.", nameof(range));
-
-    private int Offset(TextPatternRangeEndpoint endpoint)
-        => endpoint switch {
-            TextPatternRangeEndpoint.Start => Range(owner.Text.Length).Start,
-            TextPatternRangeEndpoint.End => Range(owner.Text.Length).End,
-        };
 
     private void MoveEndpoint(TextPatternRangeEndpoint endpoint, int target, Option<CaretAffinity> affinity) {
         (_start, _end) = endpoint switch {

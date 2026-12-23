@@ -91,6 +91,9 @@ public closed partial record StateShape {
         private readonly ITypeShape _inner;
         private readonly Lazy<Option<object>> _instance;
 
+        internal Func<object?> Empty { get; }
+        internal Func<object, Option<object>> Lifted { get; }
+
         internal Maybe(ITypeShape inner, Func<object?> empty, Func<object, Option<object>> lifted) {
             (_inner, _instance, Empty, Lifted) = (inner, new(() => Of(inner).Seeded()), empty, lifted);
             Seeded = () => Optional(empty());
@@ -98,8 +101,128 @@ public closed partial record StateShape {
 
         public StateShape Inner => Of(_inner);
         public Option<object> Instance => _instance.Value;
-        internal Func<object?> Empty { get; }
-        internal Func<object, Option<object>> Lifted { get; }
+    }
+
+    [GenerateShapeFor<ScaleCurve>(InferClosedTypePolymorphism = true)]
+    [GenerateShapeFor<FrameSchedule>(InferClosedTypePolymorphism = true)]
+    [GenerateShapeFor<Waits>]
+    private sealed partial class Shaping : TypeShapeVisitor, ITypeShapeFunc {
+        public object? Invoke<T>(ITypeShape<T> typeShape, object? state = null) => typeShape.Accept(this, state);
+
+        public override object? VisitObject<T>(IObjectTypeShape<T> objectShape, object? state = null) {
+            return Opened(objectShape, new Walk(objectShape, Recognized(objectShape) || typeof(T) switch {
+                { IsConstructedGenericType: true } optional when optional.GetGenericTypeDefinition() == typeof(Option<>)
+                    && Related(objectShape, optional.GenericTypeArguments[0]) is var inner => Some(Opened(inner, new Optioning(objectShape, inner))),
+                var length when length == typeof(UnitsNet.Length) => Measured(Scale.Length.Notation),
+                var angle when angle == typeof(UnitsNet.Angle) => Measured(Scale.Angle.Notation),
+                var area when area == typeof(UnitsNet.Area) => Measured(new Notation.Spatial(2)),
+                var volume when volume == typeof(UnitsNet.Volume) => Measured(new Notation.Spatial(3)),
+                var quantity when quantity.IsAssignableTo(typeof(UnitsNet.IQuantity))
+                    => Measured(new Notation.Physical(UnitsNet.UnitsNetSetup.Default.Quantities.GetQuantityInfo(quantity).BaseUnitInfo.UnitKey)),
+                var day when day == typeof(NodaTime.LocalDate) => Measured(new Notation.Time(NodaTime.Duration.FromDays(1))),
+                var time when time.Assembly == typeof(NodaTime.Duration).Assembly => Measured(new Notation.Time(NodaTime.Duration.FromSeconds(1))),
+                var colour when colour.IsAssignableTo(typeof(Unicolour)) => Measured(None),
+                { IsAbstract: true } root when objectShape.Provider is ReflectionTypeShapeProvider
+                    && ExpandClosed(root, []).Choose(type => Optional(objectShape.GetAssociatedTypeShape(type))).Strict() is { IsEmpty: false } cases
+                    => Some<StateShape>(Cased(objectShape, cases)),
+                _ => Option<StateShape>.None,
+            }));
+
+            Option<StateShape> Measured(Option<Notation> notation) => Some<StateShape>(new Value(notation) { Source = objectShape });
+        }
+
+        private static Option<StateShape> Recognized(ITypeShape shape)
+            => MetadataOf(shape.Type).Bind(metadata => metadata.Switch(shape,
+                keyedValueObject: static (_, _) => None,
+                keyedSmartEnum: static (source, held) => held.Items.Value is { Count: > 0 } items
+                    ? Some<StateShape>(Chosen(source, toSeq(items).Map(static item => (item.Identifier, item.Item)).Strict())) : None,
+                adHocUnion: static (_, _) => None,
+                complexValueObject: static (_, _) => None,
+                keylessSmartEnum: static (source, held) => held.Items.Value is { Count: > 0 } items
+                    ? Some<StateShape>(Chosen(source, toSeq(items).Map(static item => (item.Identifier, item.Item)).Strict())) : None,
+                regularUnion: static (source, held) => Some(toSeq(held.TypeMembers).Filter(static type => !type.IsAbstract).Map(type => Related(source, type)).Strict())
+                    .Filter(static variants => !variants.IsEmpty).Map<StateShape>(variants => Cased(source, variants))))
+                || KeyedType(shape.Type).Filter(key => key != shape.Type).Map(key => Of(Related(shape, key)) with { Source = shape });
+
+        public override object? VisitEnum<TEnum, TUnderlying>(IEnumTypeShape<TEnum, TUnderlying> enumShape, object? state = null)
+            => Chosen(enumShape, toSeq(enumShape.Members).Map(static entry => (entry.Key, (object)Unsafe.BitCast<TUnderlying, TEnum>(entry.Value))).Strict(), enumShape.IsFlags);
+
+        public override object? VisitOptional<TOptional, TElement>(IOptionalTypeShape<TOptional, TElement> optionalShape, object? state = null)
+            => new Maybe(optionalShape.ElementType, () => optionalShape.GetNoneConstructor()(),
+                held => held is TElement item ? Optional<object>(optionalShape.GetSomeConstructor()(item)) : None) { Source = optionalShape };
+
+        public override object? VisitEnumerable<TEnumerable, TElement>(IEnumerableTypeShape<TEnumerable, TElement> enumerableShape, object? state = null)
+            => new Sequence(enumerableShape.ElementType) { Source = enumerableShape, Set = enumerableShape.IsSetType };
+
+        public override object? VisitDictionary<TDictionary, TKey, TValue>(IDictionaryTypeShape<TDictionary, TKey, TValue> dictionaryShape, object? state = null)
+            => new Mapping(dictionaryShape.KeyType, dictionaryShape.ValueType) {
+                Source = dictionaryShape,
+                Indexed = new DictionaryForm<TDictionary, TKey, TValue>(dictionaryShape),
+            };
+
+        public override object? VisitSurrogate<T, TSurrogate>(ISurrogateTypeShape<T, TSurrogate> surrogateShape, object? state = null) {
+            Option<StateShape> key = KeyOf(surrogateShape) || (typeof(TSurrogate) != typeof(T) ? Some(Of(surrogateShape.SurrogateType)) : None);
+            return Recognized(surrogateShape).IfNone(() => key.IfNone(() => Of(surrogateShape.SurrogateType))) with { Source = surrogateShape, Key = key };
+        }
+
+        public override object? VisitUnion<TUnion>(IUnionTypeShape<TUnion> unionShape, object? state = null) {
+            Getter<TUnion, int> index = unionShape.GetGetUnionCaseIndex();
+            Seq<(Func<object, Option<object>> Marshal, Func<TUnion, Option<object>> Unmarshal)> cases = toSeq(unionShape.UnionCases)
+                .Choose(held => held.Accept(this) is ValueTuple<Func<object, Option<object>>, Func<TUnion, Option<object>>> pair ? Some(pair) : None).Strict();
+            Cases cased = new(
+                toSeq(unionShape.UnionCases).Map(static held => (Titled([held.UnionCaseType.AttributeProvider], held.Name), held.UnionCaseType)).Strict(),
+                Some<(Func<int, object, Option<object>>, Func<object, Option<(int, object)>>)>((
+                    (at, payload) => cases.At(at).Bind(held => held.Marshal(payload)),
+                    value => value is TUnion union
+                        ? from at in Try.lift(() => index(ref union)).Run().ToOption().Filter(static position => position >= 0)
+                          from payload in cases.At(at).Bind(held => held.Unmarshal(union))
+                          select (at, payload)
+                        : None))) { Source = unionShape };
+            return unionShape.BaseType is IObjectTypeShape<TUnion> baseShape ? Opened(baseShape, new Walk(baseShape, Some<StateShape>(cased))) : cased;
+        }
+
+        public override object? VisitUnionCase<TUnionCase, TUnion>(IUnionCaseShape<TUnionCase, TUnion> unionCaseShape, object? state = null) {
+            IMarshaler<TUnionCase, TUnion> marshaler = unionCaseShape.Marshaler;
+            return ValueTuple.Create<Func<object, Option<object>>, Func<TUnion, Option<object>>>(
+                payload => payload is TUnionCase held ? Optional<object>(marshaler.Marshal(held)) : None,
+                union => Optional<object>(marshaler.Unmarshal(union)));
+        }
+
+        public override object? VisitFunction<TFunction, TArgumentState, TResult>(IFunctionTypeShape<TFunction, TArgumentState, TResult> functionShape, object? state = null)
+            => new Value(None) { Source = functionShape };
+
+        private static Choice Chosen(ITypeShape shape, Seq<(string Identifier, object Item)> items, bool flags = false) {
+            HashMap<string, string> titles = toHashMap(toSeq(shape.Type.GetFields(BindingFlags.Public | BindingFlags.Static))
+                .Bind(static field => Optional(field.GetCustomAttribute<DisplayAttribute>()?.GetName()).ToSeq()
+                    .Bind(title => Seq(field.Name, field.GetCustomAttribute<EnumMemberShapeAttribute>()?.Name, field.GetCustomAttribute<EnumMemberAttribute>()?.Value)
+                        .Choose(static name => Optional(name)).Distinct().Map(name => (Name: name, Title: title))))
+                .AsEnumerable().DistinctBy(static entry => entry.Name, StringComparer.Ordinal));
+            return new Choice(items.Map(item => (titles.Find(item.Identifier).IfNone(() => Worded(item.Identifier)), item.Identifier, item.Item)).Strict()) {
+                Source = shape,
+                Flags = flags,
+            };
+        }
+
+        private static Seq<Type> ExpandClosed(Type current, LanguageExt.HashSet<Type> seen)
+            => seen.Contains(current)
+                ? []
+                : toSeq(current.CustomAttributes)
+                    .Filter(static attribute => string.Equals(attribute.AttributeType.FullName, typeof(IsClosedTypeAttribute).FullName, StringComparison.Ordinal))
+                    .Bind(static attribute => toSeq(attribute.NamedArguments))
+                    .Filter(static argument => string.Equals(argument.MemberName, nameof(IsClosedTypeAttribute.DerivedTypes), StringComparison.Ordinal))
+                    .Bind(static argument => argument.TypedValue.Value switch {
+                        IEnumerable<CustomAttributeTypedArgument> entries => toSeq(entries).Choose(static entry => entry.Value is Type derived ? Some(derived) : None),
+                        _ => [],
+                    })
+                    .Bind(derived => derived.IsAbstract ? ExpandClosed(derived, seen.TryAdd(current)) : Seq(derived));
+
+        private static Cases Cased(ITypeShape shape, Seq<ITypeShape> cases)
+            => new(cases.Map(static held => (Titled([held.AttributeProvider], held.Type.Name), held)).Strict()) { Source = shape };
+    }
+
+    private sealed record Optioning(ITypeShape Shape, ITypeShape Inner) : IShapeReader<StateShape> {
+        public StateShape Read<T>() where T : notnull
+            => new Maybe(Inner, static () => Option<T>.None, static held => held is T item ? Optional<object>(Some(item)) : None) { Source = Shape };
     }
 
     private static readonly MultiProviderTypeCache s_shapes = new() { ValueBuilderFactory = static _ => new Shaping() };
@@ -253,140 +376,16 @@ public closed partial record StateShape {
                .FoldM(made, static (owner, row) => row.Member.Written(owner, row.Value))
                .As()
            select whole;
-
-    // --- [VISITOR]
-
-    [GenerateShapeFor<ScaleCurve>(InferClosedTypePolymorphism = true)]
-    [GenerateShapeFor<FrameSchedule>(InferClosedTypePolymorphism = true)]
-    [GenerateShapeFor<Waits>]
-    private sealed partial class Shaping : TypeShapeVisitor, ITypeShapeFunc {
-        public object? Invoke<T>(ITypeShape<T> typeShape, object? state = null) => typeShape.Accept(this, state);
-
-        public override object? VisitObject<T>(IObjectTypeShape<T> objectShape, object? state = null) {
-            return Opened(objectShape, new Walk(objectShape, Recognized(objectShape) || typeof(T) switch {
-                { IsConstructedGenericType: true } optional when optional.GetGenericTypeDefinition() == typeof(Option<>)
-                    && Related(objectShape, optional.GenericTypeArguments[0]) is var inner => Some(Opened(inner, new Optioning(objectShape, inner))),
-                var length when length == typeof(UnitsNet.Length) => Measured(Scale.Length.Notation),
-                var angle when angle == typeof(UnitsNet.Angle) => Measured(Scale.Angle.Notation),
-                var area when area == typeof(UnitsNet.Area) => Measured(new Notation.Spatial(2)),
-                var volume when volume == typeof(UnitsNet.Volume) => Measured(new Notation.Spatial(3)),
-                var quantity when quantity.IsAssignableTo(typeof(UnitsNet.IQuantity))
-                    => Measured(new Notation.Physical(UnitsNet.UnitsNetSetup.Default.Quantities.GetQuantityInfo(quantity).BaseUnitInfo.UnitKey)),
-                var day when day == typeof(NodaTime.LocalDate) => Measured(new Notation.Time(NodaTime.Duration.FromDays(1))),
-                var time when time.Assembly == typeof(NodaTime.Duration).Assembly => Measured(new Notation.Time(NodaTime.Duration.FromSeconds(1))),
-                var colour when colour.IsAssignableTo(typeof(Unicolour)) => Measured(None),
-                { IsAbstract: true } root when objectShape.Provider is ReflectionTypeShapeProvider
-                    && ExpandClosed(root, []).Choose(type => Optional(objectShape.GetAssociatedTypeShape(type))).Strict() is { IsEmpty: false } cases
-                    => Some<StateShape>(Cased(objectShape, cases)),
-                _ => Option<StateShape>.None,
-            }));
-
-            Option<StateShape> Measured(Option<Notation> notation) => Some<StateShape>(new Value(notation) { Source = objectShape });
-        }
-
-        private static Option<StateShape> Recognized(ITypeShape shape)
-            => MetadataOf(shape.Type).Bind(metadata => metadata.Switch(shape,
-                keyedValueObject: static (_, _) => None,
-                keyedSmartEnum: static (source, held) => held.Items.Value is { Count: > 0 } items
-                    ? Some<StateShape>(Chosen(source, toSeq(items).Map(static item => (item.Identifier, item.Item)).Strict())) : None,
-                adHocUnion: static (_, _) => None,
-                complexValueObject: static (_, _) => None,
-                keylessSmartEnum: static (source, held) => held.Items.Value is { Count: > 0 } items
-                    ? Some<StateShape>(Chosen(source, toSeq(items).Map(static item => (item.Identifier, item.Item)).Strict())) : None,
-                regularUnion: static (source, held) => Some(toSeq(held.TypeMembers).Filter(static type => !type.IsAbstract).Map(type => Related(source, type)).Strict())
-                    .Filter(static variants => !variants.IsEmpty).Map<StateShape>(variants => Cased(source, variants))))
-                || KeyedType(shape.Type).Filter(key => key != shape.Type).Map(key => Of(Related(shape, key)) with { Source = shape });
-
-        public override object? VisitEnum<TEnum, TUnderlying>(IEnumTypeShape<TEnum, TUnderlying> enumShape, object? state = null)
-            => Chosen(enumShape, toSeq(enumShape.Members).Map(static entry => (entry.Key, (object)Unsafe.BitCast<TUnderlying, TEnum>(entry.Value))).Strict(), enumShape.IsFlags);
-
-        public override object? VisitOptional<TOptional, TElement>(IOptionalTypeShape<TOptional, TElement> optionalShape, object? state = null)
-            => new Maybe(optionalShape.ElementType, () => optionalShape.GetNoneConstructor()(),
-                held => held is TElement item ? Optional<object>(optionalShape.GetSomeConstructor()(item)) : None) { Source = optionalShape };
-
-        public override object? VisitEnumerable<TEnumerable, TElement>(IEnumerableTypeShape<TEnumerable, TElement> enumerableShape, object? state = null)
-            => new Sequence(enumerableShape.ElementType) { Source = enumerableShape, Set = enumerableShape.IsSetType };
-
-        public override object? VisitDictionary<TDictionary, TKey, TValue>(IDictionaryTypeShape<TDictionary, TKey, TValue> dictionaryShape, object? state = null)
-            => new Mapping(dictionaryShape.KeyType, dictionaryShape.ValueType) {
-                Source = dictionaryShape,
-                Indexed = new DictionaryForm<TDictionary, TKey, TValue>(dictionaryShape),
-            };
-
-        public override object? VisitSurrogate<T, TSurrogate>(ISurrogateTypeShape<T, TSurrogate> surrogateShape, object? state = null) {
-            Option<StateShape> key = KeyOf(surrogateShape) || (typeof(TSurrogate) != typeof(T) ? Some(Of(surrogateShape.SurrogateType)) : None);
-            return Recognized(surrogateShape).IfNone(() => key.IfNone(() => Of(surrogateShape.SurrogateType))) with { Source = surrogateShape, Key = key };
-        }
-
-        public override object? VisitUnion<TUnion>(IUnionTypeShape<TUnion> unionShape, object? state = null) {
-            Getter<TUnion, int> index = unionShape.GetGetUnionCaseIndex();
-            Seq<(Func<object, Option<object>> Marshal, Func<TUnion, Option<object>> Unmarshal)> cases = toSeq(unionShape.UnionCases)
-                .Choose(held => held.Accept(this) is ValueTuple<Func<object, Option<object>>, Func<TUnion, Option<object>>> pair ? Some(pair) : None).Strict();
-            Cases cased = new(
-                toSeq(unionShape.UnionCases).Map(static held => (Titled([held.UnionCaseType.AttributeProvider], held.Name), held.UnionCaseType)).Strict(),
-                Some<(Func<int, object, Option<object>>, Func<object, Option<(int, object)>>)>((
-                    (at, payload) => cases.At(at).Bind(held => held.Marshal(payload)),
-                    value => value is TUnion union
-                        ? from at in Try.lift(() => index(ref union)).Run().ToOption().Filter(static position => position >= 0)
-                          from payload in cases.At(at).Bind(held => held.Unmarshal(union))
-                          select (at, payload)
-                        : None))) { Source = unionShape };
-            return unionShape.BaseType is IObjectTypeShape<TUnion> baseShape ? Opened(baseShape, new Walk(baseShape, Some<StateShape>(cased))) : cased;
-        }
-
-        public override object? VisitUnionCase<TUnionCase, TUnion>(IUnionCaseShape<TUnionCase, TUnion> unionCaseShape, object? state = null) {
-            IMarshaler<TUnionCase, TUnion> marshaler = unionCaseShape.Marshaler;
-            return ValueTuple.Create<Func<object, Option<object>>, Func<TUnion, Option<object>>>(
-                payload => payload is TUnionCase held ? Optional<object>(marshaler.Marshal(held)) : None,
-                union => Optional<object>(marshaler.Unmarshal(union)));
-        }
-
-        public override object? VisitFunction<TFunction, TArgumentState, TResult>(IFunctionTypeShape<TFunction, TArgumentState, TResult> functionShape, object? state = null)
-            => new Value(None) { Source = functionShape };
-
-        private static Choice Chosen(ITypeShape shape, Seq<(string Identifier, object Item)> items, bool flags = false) {
-            HashMap<string, string> titles = toHashMap(toSeq(shape.Type.GetFields(BindingFlags.Public | BindingFlags.Static))
-                .Bind(static field => Optional(field.GetCustomAttribute<DisplayAttribute>()?.GetName()).ToSeq()
-                    .Bind(title => Seq(field.Name, field.GetCustomAttribute<EnumMemberShapeAttribute>()?.Name, field.GetCustomAttribute<EnumMemberAttribute>()?.Value)
-                        .Choose(static name => Optional(name)).Distinct().Map(name => (Name: name, Title: title))))
-                .AsEnumerable().DistinctBy(static entry => entry.Name, StringComparer.Ordinal));
-            return new Choice(items.Map(item => (titles.Find(item.Identifier).IfNone(() => Worded(item.Identifier)), item.Identifier, item.Item)).Strict()) {
-                Source = shape,
-                Flags = flags,
-            };
-        }
-
-        private static Seq<Type> ExpandClosed(Type current, LanguageExt.HashSet<Type> seen)
-            => seen.Contains(current)
-                ? []
-                : toSeq(current.CustomAttributes)
-                    .Filter(static attribute => string.Equals(attribute.AttributeType.FullName, typeof(IsClosedTypeAttribute).FullName, StringComparison.Ordinal))
-                    .Bind(static attribute => toSeq(attribute.NamedArguments))
-                    .Filter(static argument => string.Equals(argument.MemberName, nameof(IsClosedTypeAttribute.DerivedTypes), StringComparison.Ordinal))
-                    .Bind(static argument => argument.TypedValue.Value switch {
-                        IEnumerable<CustomAttributeTypedArgument> entries => toSeq(entries).Choose(static entry => entry.Value is Type derived ? Some(derived) : None),
-                        _ => [],
-                    })
-                    .Bind(derived => derived.IsAbstract ? ExpandClosed(derived, seen.TryAdd(current)) : Seq(derived));
-
-        private static Cases Cased(ITypeShape shape, Seq<ITypeShape> cases)
-            => new(cases.Map(static held => (Titled([held.AttributeProvider], held.Type.Name), held)).Strict()) { Source = shape };
-    }
-
-    private sealed record Optioning(ITypeShape Shape, ITypeShape Inner) : IShapeReader<StateShape> {
-        public StateShape Read<T>() where T : notnull
-            => new Maybe(Inner, static () => Option<T>.None, static held => held is T item ? Optional<object>(Some(item)) : None) { Source = Shape };
-    }
 }
 
 file sealed record Opening<TResult>(IShapeReader<TResult> Reader) : ITypeShapeFunc {
-    public object Invoke<T>(ITypeShape<T> typeShape, object? state = null) => ValueTuple.Create(Bound<T>.Call(Reader));
-
-    private static TResult Read<T>(IShapeReader<TResult> reader) where T : notnull => reader.Read<T>();
-
     private static class Bound<T> {
         internal static Func<IShapeReader<TResult>, TResult> Call { get; } =
             new Func<IShapeReader<TResult>, TResult>(Read<object>).Method.GetGenericMethodDefinition()
                 .MakeGenericMethod(typeof(T)).CreateDelegate<Func<IShapeReader<TResult>, TResult>>();
     }
+
+    public object Invoke<T>(ITypeShape<T> typeShape, object? state = null) => ValueTuple.Create(Bound<T>.Call(Reader));
+
+    private static TResult Read<T>(IShapeReader<TResult> reader) where T : notnull => reader.Read<T>();
 }

@@ -39,28 +39,17 @@ internal static class CoreImageRendering {
 
     private static readonly Option<int> s_clusters = Clusters();
 
+    private static readonly HeldResource<NSDictionary<NSString, NSObject>> s_tags = new(static () => AppleColorSpaces.LinearSrgb.Value.Map(static space => {
+        using NSDictionary tags = new CIImageInitializationOptions { ColorSpace = space }.Dictionary;
+        return NSDictionary<NSString, NSObject>.FromObjectsAndKeys(tags.Values, tags.Keys, (nint)tags.Count);
+    }));
+
     private static Option<int> Clusters() {
         using CIKMeans filter = new();
         return from count in Optional(filter.Attributes[CIFilterInputKey.Count] as NSDictionary)
                from most in Optional(count[CIFilterAttributes.Max] as NSNumber)
                select most.Int32Value;
     }
-
-    // --- [CONTOURS]
-
-    internal static IO<Unit> Canny(Target target, ImageFilter.Canny settings)
-        => IO.lift(Fault.Unless(
-                settings.Low is >= 0f and <= 1f && settings.High >= settings.Low && settings.High <= 1f
-                    && settings.Sigma.ForAll(static sigma => sigma is >= 0f and < float.PositiveInfinity) && settings.HysteresisPasses.ForAll(static passes => passes >= 0),
-                ImagingReason.Range, settings))
-            .Bind(_ => Filter(target.Scope, target.Source, target.Destination, image => {
-                CICannyEdgeDetector filter = new() {
-                    InputImage = image, ThresholdLow = settings.Low, ThresholdHigh = settings.High, Perceptual = settings.Perceptual,
-                };
-                settings.Sigma.Iter(sigma => filter.GaussianSigma = sigma);
-                settings.HysteresisPasses.Iter(passes => filter.HysteresisPasses = passes);
-                return filter;
-            })).Bracket();
 
     // --- [PALETTES]
 
@@ -159,11 +148,6 @@ internal static class CoreImageRendering {
 
     // --- [RENDERING]
 
-    private static readonly HeldResource<NSDictionary<NSString, NSObject>> s_tags = new(static () => AppleColorSpaces.LinearSrgb.Value.Map(static space => {
-        using NSDictionary tags = new CIImageInitializationOptions { ColorSpace = space }.Dictionary;
-        return NSDictionary<NSString, NSObject>.FromObjectsAndKeys(tags.Values, tags.Keys, (nint)tags.Count);
-    }));
-
     internal static Fin<CIContext> Context(IMTLCommandQueue queue)
         => AppleColorSpaces.LinearSrgb.Value.Map(space => {
             using NSAutoreleasePool pool = new();
@@ -176,6 +160,20 @@ internal static class CoreImageRendering {
 
     internal static IO<CIImage> Textured(IMTLTexture texture)
         => use(IO.lift(() => s_tags.Value.Bind(tags => Optional(CIImage.FromMetalTexture(texture, tags)).ToFin(Fault.Of(MetalReason.Refused, texture.PixelFormat)))));
+
+    internal static IO<Unit> Canny(Target target, ImageFilter.Canny settings)
+        => IO.lift(Fault.Unless(
+                settings.Low is >= 0f and <= 1f && settings.High >= settings.Low && settings.High <= 1f
+                    && settings.Sigma.ForAll(static sigma => sigma is >= 0f and < float.PositiveInfinity) && settings.HysteresisPasses.ForAll(static passes => passes >= 0),
+                ImagingReason.Range, settings))
+            .Bind(_ => Filter(target.Scope, target.Source, target.Destination, image => {
+                CICannyEdgeDetector filter = new() {
+                    InputImage = image, ThresholdLow = settings.Low, ThresholdHigh = settings.High, Perceptual = settings.Perceptual,
+                };
+                settings.Sigma.Iter(sigma => filter.GaussianSigma = sigma);
+                settings.HysteresisPasses.Iter(passes => filter.HysteresisPasses = passes);
+                return filter;
+            })).Bracket();
 
     private static IO<Unit> Filter(CommandScope scope, MPSImage source, MPSImage destination, Func<CIImage, CIFilter> create)
         => from image in Textured(source.Texture)

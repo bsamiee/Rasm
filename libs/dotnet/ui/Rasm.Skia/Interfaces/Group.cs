@@ -5,104 +5,10 @@ using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Interfaces;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> where TState : notnull {
-
-    // --- [DERIVATION]
-
-    private static readonly Func<Snapshot<TState>, SessionView, SolvedTheme, Bound<string>, Seq<Row<TState>>> s_empty = static (_, _, _, _) => [];
-
-    internal static readonly Lazy<Seq<Group<TState>>> s_shaped = new(static () => {
-        StateShape shape = StateShape.Of<TState>();
-        return shape is StateShape.Record { Members: var members } ? Groups(members) : [new Group<TState>(Whole(shape, []))];
-    });
-    internal static readonly Lazy<Seq<Group<TState>>> s_opened = new(static () => {
-        StateShape shape = StateShape.Of<TState>();
-        return shape is StateShape.Record ? s_shaped.Value : Seq(new Group<TState>(Expanded(shape, []))).Filter(static group => !group.Rows.IsEmpty);
-    });
-
-    // --- [STATE]
-
-    public Option<Field<TState, bool>> On { get; init; }
-    public Seq<Command<TState>> Actions { get; init; }
-    public Option<string> Template { get; init; }
-    public Messages Messages { get; init; } = Messages.Of(typeof(TState).Assembly);
-    public Func<TState, Seq<(string Name, MessageValue Value)>> Args { get; init; } = static _ => [];
-    public bool Folded { get; init; }
-    public Func<Snapshot<TState>, SessionView, SolvedTheme, Bound<string>, Seq<Row<TState>>> Content { get; init; } = s_empty;
-
-    internal override Seq<Row<TState>> Children => [.. Rows, .. On.ToSeq(), .. Actions];
-
-    // --- [COMPOSITION]
-
-    public Group<TOuter> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull
-        => Under(new StateScope<TOuter, TState>(read) { Write = write });
-
-    public Group<TOuter> Under<TOuter>(Property<TOuter, TState> owner) where TOuter : notnull => Under(StateScope.Of(owner));
-
-    public override Group<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope)
-        => Lifted(new Group<TOuter>(Rows.Map(row => row.Under(scope))) {
-            On = On.Map(on => on.Under(scope)),
-            Actions = Actions.Map(action => action.Under(scope)),
-            Folded = Folded,
-            Content = ReferenceEquals(Content, s_empty)
-                ? Group<TOuter>.s_empty
-                : (snapshot, session, theme, query) => Content(scope.In(snapshot), session, theme, query).Map(row => row.Under(scope)),
-            Template = Template,
-            Messages = scope.Language.Map(held => held.Messages | Messages).IfNone(Messages),
-            Args = outer => scope.Read(outer).Map(Args).IfNone([]),
-        }, scope);
-
-    // --- [SHAPES]
-
-    private static Seq<Group<TState>> Groups(Seq<StateMember> members) {
-        (Seq<StateMember> records, Seq<StateMember> values) = members.Partition(static member => member.Shape is StateShape.Record { Lead.IsNone: true });
-        Func<StateMember, Seq<Row<TState>>> opened = Membered([typeof(TState)]);
-        return Seq(new Group<TState>(values.Bind(opened))).Filter(static group => !group.Rows.IsEmpty)
-            + toSeq(records.Bind(opened).OfType<Group<TState>>());
-    }
-
-    private static Seq<Row<TState>> Whole(StateShape shape, Seq<Type> path)
-        => shape is StateShape.Record ? Expanded(shape, path) : Rowed(Row.Of<TState, TState>(static state => state), shape, path);
-
-    private static Seq<Row<TState>> Expanded(StateShape shape, Seq<Type> path) => path.Exists(static seen => seen == typeof(TState)) ? [] : Spread(shape, path.Add(typeof(TState)));
-
-    private static Seq<Row<TState>> Spread(StateShape shape, Seq<Type> path)
-        => shape switch {
-            StateShape.Record { Members: var members } => members.Bind(Membered(path)),
-            StateShape.Cases choices => choices.Variants.Map((held, index) => held.Shape.Read(new Opening.Case(choices, index, path))).Flatten(),
-            StateShape.Maybe { Inner: var inner } => inner.Read(new Opening.Inner(inner, path)),
-            StateShape.Mapping {
-                Index: StateShape.Choice { Items: var keys } chosen, Element: var element,
-                Indexed: var indexed,
-            } => chosen.Read(new Opening.Keyed(indexed, element, keys)),
-            StateShape.Value or StateShape.Choice or StateShape.Sequence or StateShape.Mapping => [],
-        };
-
-    private static Func<StateMember, Seq<Row<TState>>> Membered(Seq<Type> path) => member => member.Shape.Read(new Opening.Member(member.Key, member.Shape, path));
-
-    private static Seq<Row<TState>> Rowed<T>(Field<TState, T> field, StateShape shape, Seq<Type> path) where T : notnull
-        => shape switch {
-            StateShape.Record { Lead: { IsSome: true } lead, Members: var members }
-                => lead.ToSeq().Bind(held => held.Shape.Read(new Opening.Led(field.Member.Key, held.Key, members.Filter(member => member.Key != held.Key), path))),
-            StateShape.Record => [Nested(field, shape, path) with { Key = field.Key, Name = field.Name, Help = field.Help, Icon = field.Icon }],
-            StateShape.Sequence { Element: var element } => element.Read(new Opening.Listed(field.Member)) switch {
-                { IsEmpty: true } => [field, .. Nested(field, shape, path).Rows],
-                var items => items,
-            },
-            StateShape.Value or StateShape.Choice => [field],
-            StateShape.Cases or StateShape.Mapping or StateShape.Maybe => [field, .. Nested(field, shape, path).Rows],
-        };
-
-    private static Group<TState> Nested<T>(Field<TState, T> field, StateShape shape, Seq<Type> path) where T : notnull
-        => new Group<T>(Group<T>.Expanded(shape, path)).Under(field.Member);
-
-    // --- [OPENINGS]
-
     private abstract record Opening : IShapeReader<Seq<Row<TState>>> {
-        public abstract Seq<Row<TState>> Read<T>() where T : notnull;
-
         internal sealed record Member(Key Key, StateShape Shape, Seq<Type> Path) : Opening {
             public override Seq<Row<TState>> Read<T>() => Rowed(new Field<TState, T>(Property.Of<TState, T>(Key)), Shape, Path);
         }
@@ -165,7 +71,94 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
                     }))
                     : [];
         }
+
+        public abstract Seq<Row<TState>> Read<T>() where T : notnull;
     }
+
+    private static readonly Func<Snapshot<TState>, SessionView, SolvedTheme, Bound<string>, Seq<Row<TState>>> s_empty = static (_, _, _, _) => [];
+
+    internal static readonly Lazy<Seq<Group<TState>>> s_shaped = new(static () => {
+        StateShape shape = StateShape.Of<TState>();
+        return shape is StateShape.Record { Members: var members } ? Groups(members) : [new Group<TState>(Whole(shape, []))];
+    });
+    internal static readonly Lazy<Seq<Group<TState>>> s_opened = new(static () => {
+        StateShape shape = StateShape.Of<TState>();
+        return shape is StateShape.Record ? s_shaped.Value : Seq(new Group<TState>(Expanded(shape, []))).Filter(static group => !group.Rows.IsEmpty);
+    });
+
+    public Option<Field<TState, bool>> On { get; init; }
+    public Seq<Command<TState>> Actions { get; init; }
+    public Option<string> Template { get; init; }
+    public Messages Messages { get; init; } = Messages.Of(typeof(TState).Assembly);
+    public Func<TState, Seq<(string Name, MessageValue Value)>> Args { get; init; } = static _ => [];
+    public bool Folded { get; init; }
+    public Func<Snapshot<TState>, SessionView, SolvedTheme, Bound<string>, Seq<Row<TState>>> Content { get; init; } = s_empty;
+
+    internal override Seq<Row<TState>> Children => [.. Rows, .. On.ToSeq(), .. Actions];
+
+    // --- [SCOPES]
+
+    public Group<TOuter> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull
+        => Under(new StateScope<TOuter, TState>(read) { Write = write });
+
+    public Group<TOuter> Under<TOuter>(Property<TOuter, TState> owner) where TOuter : notnull => Under(StateScope.Of(owner));
+
+    public override Group<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope)
+        => Lifted(new Group<TOuter>(Rows.Map(row => row.Under(scope))) {
+            On = On.Map(on => on.Under(scope)),
+            Actions = Actions.Map(action => action.Under(scope)),
+            Folded = Folded,
+            Content = ReferenceEquals(Content, s_empty)
+                ? Group<TOuter>.s_empty
+                : (snapshot, session, theme, query) => Content(scope.In(snapshot), session, theme, query).Map(row => row.Under(scope)),
+            Template = Template,
+            Messages = scope.Language.Map(held => held.Messages | Messages).IfNone(Messages),
+            Args = outer => scope.Read(outer).Map(Args).IfNone([]),
+        }, scope);
+
+    // --- [SHAPES]
+
+    private static Seq<Group<TState>> Groups(Seq<StateMember> members) {
+        (Seq<StateMember> records, Seq<StateMember> values) = members.Partition(static member => member.Shape is StateShape.Record { Lead.IsNone: true });
+        Func<StateMember, Seq<Row<TState>>> opened = Membered([typeof(TState)]);
+        return Seq(new Group<TState>(values.Bind(opened))).Filter(static group => !group.Rows.IsEmpty)
+            + toSeq(records.Bind(opened).OfType<Group<TState>>());
+    }
+
+    private static Seq<Row<TState>> Whole(StateShape shape, Seq<Type> path)
+        => shape is StateShape.Record ? Expanded(shape, path) : Rowed(Row.Of<TState, TState>(static state => state), shape, path);
+
+    private static Seq<Row<TState>> Expanded(StateShape shape, Seq<Type> path) => path.Exists(static seen => seen == typeof(TState)) ? [] : Spread(shape, path.Add(typeof(TState)));
+
+    private static Seq<Row<TState>> Spread(StateShape shape, Seq<Type> path)
+        => shape switch {
+            StateShape.Record { Members: var members } => members.Bind(Membered(path)),
+            StateShape.Cases choices => choices.Variants.Map((held, index) => held.Shape.Read(new Opening.Case(choices, index, path))).Flatten(),
+            StateShape.Maybe { Inner: var inner } => inner.Read(new Opening.Inner(inner, path)),
+            StateShape.Mapping {
+                Index: StateShape.Choice { Items: var keys } chosen, Element: var element,
+                Indexed: var indexed,
+            } => chosen.Read(new Opening.Keyed(indexed, element, keys)),
+            StateShape.Value or StateShape.Choice or StateShape.Sequence or StateShape.Mapping => [],
+        };
+
+    private static Func<StateMember, Seq<Row<TState>>> Membered(Seq<Type> path) => member => member.Shape.Read(new Opening.Member(member.Key, member.Shape, path));
+
+    private static Seq<Row<TState>> Rowed<T>(Field<TState, T> field, StateShape shape, Seq<Type> path) where T : notnull
+        => shape switch {
+            StateShape.Record { Lead: { IsSome: true } lead, Members: var members }
+                => lead.ToSeq().Bind(held => held.Shape.Read(new Opening.Led(field.Member.Key, held.Key, members.Filter(member => member.Key != held.Key), path))),
+            StateShape.Record => [Nested(field, shape, path) with { Key = field.Key, Name = field.Name, Help = field.Help, Icon = field.Icon }],
+            StateShape.Sequence { Element: var element } => element.Read(new Opening.Listed(field.Member)) switch {
+                { IsEmpty: true } => [field, .. Nested(field, shape, path).Rows],
+                var items => items,
+            },
+            StateShape.Value or StateShape.Choice => [field],
+            StateShape.Cases or StateShape.Mapping or StateShape.Maybe => [field, .. Nested(field, shape, path).Rows],
+        };
+
+    private static Group<TState> Nested<T>(Field<TState, T> field, StateShape shape, Seq<Type> path) where T : notnull
+        => new Group<T>(Group<T>.Expanded(shape, path)).Under(field.Member);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

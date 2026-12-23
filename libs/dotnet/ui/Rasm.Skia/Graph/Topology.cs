@@ -37,11 +37,11 @@ public sealed record Wire(Socket From, Socket To) {
 }
 
 public closed record NodeFrame(Key Key, string Title) {
-    public bool Collapsed { get; init; }
-
     public sealed record Members(Key Key, string Title, Seq<Key> Nodes) : NodeFrame(Key, Title);
 
     public sealed record Bounds(Key Key, string Title, SKRect Frame) : NodeFrame(Key, Title);
+
+    public bool Collapsed { get; init; }
 
     internal Option<SKRect> Framed(HashMap<Key, SKRect> boxes, float margin)
         => this switch {
@@ -94,9 +94,9 @@ public closed record PortCardinality {
     public sealed record Unlimited : PortCardinality;
 
     public sealed record Bounded : PortCardinality {
-        internal Bounded(int max) => Max = max;
-
         public int Max { get; }
+
+        internal Bounded(int max) => Max = max;
     }
 
     public bool Allows(int existingCount)
@@ -134,6 +134,15 @@ public sealed partial class WireDataStyle {
 
 public sealed record GraphSnapshot(long Revision, Seq<GraphNode> Nodes, Seq<Wire> Wires, Seq<NodeFrame> Frames) {
     private sealed class TopologyIndex {
+        internal ILookup<Key, GraphNode> Nodes { get; }
+        internal ILookup<Socket, (GraphNode Node, Port Port, PortDirection Direction)> Sockets { get; }
+        internal ILookup<Key, Wire> Wires { get; }
+        internal ILookup<Key, NodeFrame> Frames { get; }
+        internal ILookup<Socket, Wire> BySocket { get; }
+        internal ILookup<Key, Wire> ByNode { get; }
+        internal Lazy<IBidirectionalGraph<Key, SEquatableEdge<Key>>> Graph { get; }
+        internal Lazy<bool> Acyclic { get; }
+
         internal TopologyIndex(GraphSnapshot snapshot) {
             Nodes = snapshot.Nodes.ToLookup(static node => node.Key);
             Sockets = (from node in snapshot.Nodes
@@ -148,15 +157,6 @@ public sealed record GraphSnapshot(long Revision, Seq<GraphNode> Nodes, Seq<Wire
             Acyclic = new(() => Graph.Value.IsDirectedAcyclicGraph());
         }
 
-        internal ILookup<Key, GraphNode> Nodes { get; }
-        internal ILookup<Socket, (GraphNode Node, Port Port, PortDirection Direction)> Sockets { get; }
-        internal ILookup<Key, Wire> Wires { get; }
-        internal ILookup<Key, NodeFrame> Frames { get; }
-        internal ILookup<Socket, Wire> BySocket { get; }
-        internal ILookup<Key, Wire> ByNode { get; }
-        internal Lazy<IBidirectionalGraph<Key, SEquatableEdge<Key>>> Graph { get; }
-        internal Lazy<bool> Acyclic { get; }
-
         private static ILookup<T, Wire> Incidence<T>(Seq<Wire> wires, Func<Socket, T> endpoint) where T : notnull
             => (from wire in wires
                 from key in Seq(endpoint(wire.From), endpoint(wire.To)).Distinct()
@@ -166,6 +166,8 @@ public sealed record GraphSnapshot(long Revision, Seq<GraphNode> Nodes, Seq<Wire
     private static readonly ConditionalWeakTable<GraphSnapshot, TopologyIndex> s_index = [];
 
     private TopologyIndex Index => s_index.GetValue(this, static snapshot => new TopologyIndex(snapshot));
+
+    // --- [TOPOLOGY]
 
     public IBidirectionalGraph<Key, SEquatableEdge<Key>> Graph => Index.Graph.Value;
 
@@ -186,6 +188,24 @@ public sealed record GraphSnapshot(long Revision, Seq<GraphNode> Nodes, Seq<Wire
         }
     }
 
+    public Fin<Seq<Key>> TopologicalOrder() => Graph.SourceFirst(static cycle => Fault.Of(SkiaReason.Order, cycle));
+
+    public Fin<Seq<Seq<Key>>> Layers() => Graph.Layers(static cycle => Fault.Of(SkiaReason.Order, cycle));
+
+    public Seq<Seq<SEquatableEdge<Key>>> CycleWitnesses(CancellationToken cancellationToken = default) => Graph.CycleWitnesses(cancellationToken);
+
+    public Option<Seq<SEquatableEdge<Key>>> ShortestPath(Key from, Key to, CancellationToken cancellationToken = default)
+        => Graph.ShortestPath(from, to, cancellationToken: cancellationToken);
+
+    internal static BidirectionalGraph<Key, SEquatableEdge<Key>> ProjectGraph(Seq<GraphNode> nodes, Seq<Wire> wires) {
+        HashSet<Key> keys = toHashSet(nodes.Map(static node => node.Key));
+        ILookup<Key, SEquatableEdge<Key>> edges = wires.Filter(wire => keys.Contains(wire.From.Node) && keys.Contains(wire.To.Node))
+            .Map(static wire => new SEquatableEdge<Key>(wire.From.Node, wire.To.Node)).Distinct().ToLookup(static edge => edge.Source);
+        return nodes.Map(static node => node.Key).Distinct().ToBidirectionalGraph(key => edges[key], allowParallelEdges: false);
+    }
+
+    // --- [LOOKUP]
+
     public Option<GraphNode> FindNode(Key key) => toSeq(Index.Nodes[key]).Head;
 
     public Option<(GraphNode Node, Port Port, PortDirection Direction)> FindSocket(Socket socket) => toSeq(Index.Sockets[socket]).Head;
@@ -203,20 +223,4 @@ public sealed record GraphSnapshot(long Revision, Seq<GraphNode> Nodes, Seq<Wire
     public Seq<Wire> ConnectedToNode(Key nodeKey) => toSeq(Index.ByNode[nodeKey]).Strict();
 
     public int Degree(Key nodeKey) => Index.ByNode[nodeKey].Count();
-
-    public Fin<Seq<Key>> TopologicalOrder() => Graph.SourceFirst(static cycle => Fault.Of(SkiaReason.Order, cycle));
-
-    public Fin<Seq<Seq<Key>>> Layers() => Graph.Layers(static cycle => Fault.Of(SkiaReason.Order, cycle));
-
-    public Seq<Seq<SEquatableEdge<Key>>> CycleWitnesses(CancellationToken cancellationToken = default) => Graph.CycleWitnesses(cancellationToken);
-
-    public Option<Seq<SEquatableEdge<Key>>> ShortestPath(Key from, Key to, CancellationToken cancellationToken = default)
-        => Graph.ShortestPath(from, to, cancellationToken: cancellationToken);
-
-    internal static BidirectionalGraph<Key, SEquatableEdge<Key>> ProjectGraph(Seq<GraphNode> nodes, Seq<Wire> wires) {
-        HashSet<Key> keys = toHashSet(nodes.Map(static node => node.Key));
-        ILookup<Key, SEquatableEdge<Key>> edges = wires.Filter(wire => keys.Contains(wire.From.Node) && keys.Contains(wire.To.Node))
-            .Map(static wire => new SEquatableEdge<Key>(wire.From.Node, wire.To.Node)).Distinct().ToLookup(static edge => edge.Source);
-        return nodes.Map(static node => node.Key).Distinct().ToBidirectionalGraph(key => edges[key], allowParallelEdges: false);
-    }
 }

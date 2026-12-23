@@ -116,6 +116,8 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
 
     internal static ColorBinding Directed(Option<Axes> axis) => axis.Bind(static held => s_axes.Find(row => row.Axis == held)).Map(static row => row.Color).IfNone(Ink);
 
+    public static Option<WidgetPaint> Tint(ColorBinding paint, double alpha) => Some<WidgetPaint>(paint.With(Alpha(alpha)));
+
     private static readonly Seq<(Axes Axis, ColorBinding Color)> s_axes = [
         (Axes.X, Setting(static () => GumballSettings.XAxisColor, Legible(3d))),
         (Axes.Y, Setting(static () => GumballSettings.YAxisColor, Legible(3d))),
@@ -238,6 +240,4 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
     private static ((WidgetRole Role, Option<uint> Series) Key, WidgetStyle Style) Row(WidgetRole role, WidgetStyle style, Option<uint> series = default) => ((role, series), style);
 
     private static WidgetStyle Stroked(ColorBinding paint) => new() { Stroke = Some<WidgetPaint>(paint) };
-
-    public static Option<WidgetPaint> Tint(ColorBinding paint, double alpha) => Some<WidgetPaint>(paint.With(Alpha(alpha)));
 }

@@ -23,7 +23,6 @@ namespace Rasm.RhinoCommon.Tests.Widgets;
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 [SupportedOSPlatform("macos")]
 public sealed class WidgetTests(Fixtures fixtures) {
-
     private sealed class SteppedClock(TimeSpan step) : TimeProvider {
         private long _ticks;
 
@@ -31,6 +30,8 @@ public sealed class WidgetTests(Fixtures fixtures) {
 
         public override long GetTimestamp() => Interlocked.Add(ref _ticks, step.Ticks);
     }
+
+    // --- [EDITS]
 
     [Fact]
     public async Task DeletingTheNativeWidgetDuringItsEditReleasesItWithoutRecreatingIt() {
@@ -67,33 +68,43 @@ public sealed class WidgetTests(Fixtures fixtures) {
             select unit));
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task OutputDecidesWhetherAWidgetShowsInViewCapturesAndPrints(bool output) {
+    private static IO<(WidgetState<T> Initial, HostEvent<WidgetState<T>> Changed)> States<T>(RhinoDoc doc, StateSource<T> source) where T : notnull
+        => from current in atomIO(Option<WidgetState<T>>.None)
+           from shown in new WidgetDefinition<T>(state => ignore(current.Swap(_ => Some(state))).Return(Widget.Empty))
+               .Show(new WidgetSource<T>.State(source, new WidgetHost.Overlay { Document = Some(doc) }))
+           select (Assert.Single(current.Value.ToSeq()), HostEvent.Of(current).Choose(static state => state));
+
+    [Fact(Timeout = 30_000)]
+    public async Task HoldingAFieldOnOneItemDoesNotHoldItsSiblingWithTheSameValue() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Unicolour marker = new(ColourSpace.Rgb, 1d, 0d, 1d);
-        Seq<bool> drawn = await RhinoHost.RunAsync(RhinoHost.Native(
-            from view in IO.lift(() => Optional(doc.Views.ActiveView).ToFin(Fault.Of(RhinoReason.Missing, nameof(doc.Views.ActiveView))))
-            from framed in IO.lift(() => view.ActiveViewport.ZoomBoundingBox(new BoundingBox(-10d, -10d, -10d, 10d, 10d, 10d)))
-            from shown in new WidgetDefinition<Unit>(_ => new Widget(new WidgetPart(new Primitive.Path(new Point3d(-10d, 0d, 0d), new Point3d(10d, 0d, 0d))) {
-                Role = WidgetRole.Line,
-                Style = new WidgetStyle { Stroke = Some<WidgetPaint>(marker), Width = Some<Scalar>(12d), Halo = None },
-            }) { Output = output })
-                .Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) }))
-            from redrawn in IO.lift(view.Redraw)
-            from settings in use(() => new ViewCaptureSettings(view, view.ActiveViewport.Size, 72d))
-            from captures in IO.lift(() => Seq(
-                new ViewCapture { Width = view.ActiveViewport.Size.Width, Height = view.ActiveViewport.Size.Height }.CaptureToBitmap(view),
-                ViewCapture.CaptureToBitmap(settings)))
-            select captures.Map(bitmap => {
-                using System.Drawing.Bitmap held = Assert.IsType<System.Drawing.Bitmap>(bitmap);
-                int middle = held.Height / 2;
-                return toSeq(Enumerable.Range(0, held.Width))
-                    .Exists(x => toSeq(Enumerable.Range(middle - 8, 17)).Exists(y => held.GetPixel(x, y) is { R: > 200, G: < 60, B: > 200 }));
-            }).Strict()));
-        Assert.Equal(Seq(output, output), drawn);
+        Property<int, int> field = new(new Key.Named(nameof(field)), nameof(field), static value => Some(value)) {
+            Write = Some<Func<int, int, Fin<int>>>(static (_, next) => next),
+        };
+        Seq<bool> held = await RhinoHost.RunAsync(RhinoHost.Bound(
+            from states in States(doc, StateSource.Held(Seq(3, 3)))
+            let items = states.Initial.Each(identity, static (_, values) => values)
+            from editing in RhinoHost.Observed(states.Changed.Choose(static state => Conversions.Present(state.Held, state)),
+                items[1].Of(field).Write(EditPhase.Begin, 3))
+            select editing.Each(identity, static (_, values) => values).Map(item => item.Holds(field)).Strict())).WaitAsync(TestContext.Current.CancellationToken);
+        Assert.Equal([false, true], held);
     }
+
+    [Fact]
+    public async Task EqualTargetsRefuseConflictingResultsBeforeEitherIsWritten() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        StateSource<int> targets = StateSource.Merged(Seq(StateSource.Held(3), StateSource.Held(3)));
+        Atom<int> next = Atom(3);
+        (Fin<Unit> attempted, Seq<int> after) = await RhinoHost.RunAsync(RhinoHost.Bound(
+            from states in States(doc, targets)
+            let edit = states.Initial.Run(nameof(next), _ => next.SwapIO(static value => value + 1))
+            from result in IO.liftVAsync(env => edit.Ran([], Point3d.Origin).RunSafeAsync(env))
+            from values in targets.Read
+            select (result, values)));
+        Assert.Equal(nameof(next), Expect.FailedReason(attempted, RhinoReason.Repeated).Subject);
+        Assert.Equal(Seq(3, 3), after);
+    }
+
+    // --- [BOUNDS]
 
     [Theory]
     [InlineData(false)]
@@ -126,11 +137,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
         RhinoHost.PointsClose(new Point3d(2.4d, 4.4d, 3d), bounds.Max, RhinoMath.SqrtEpsilon);
     }
 
-    private static IO<(WidgetState<T> Initial, HostEvent<WidgetState<T>> Changed)> States<T>(RhinoDoc doc, StateSource<T> source) where T : notnull
-        => from current in atomIO(Option<WidgetState<T>>.None)
-           from shown in new WidgetDefinition<T>(state => ignore(current.Swap(_ => Some(state))).Return(Widget.Empty))
-               .Show(new WidgetSource<T>.State(source, new WidgetHost.Overlay { Document = Some(doc) }))
-           select (Assert.Single(current.Value.ToSeq()), HostEvent.Of(current).Choose(static state => state));
+    // --- [CLOCKS]
 
     [Theory]
     [InlineData(1)]
@@ -163,34 +170,34 @@ public sealed class WidgetTests(Fixtures fixtures) {
         Assert.True(initial.Transitions.Keyframed);
     }
 
-    [Fact(Timeout = 30_000)]
-    public async Task HoldingAFieldOnOneItemDoesNotHoldItsSiblingWithTheSameValue() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Property<int, int> field = new(new Key.Named(nameof(field)), nameof(field), static value => Some(value)) {
-            Write = Some<Func<int, int, Fin<int>>>(static (_, next) => next),
-        };
-        Seq<bool> held = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from states in States(doc, StateSource.Held(Seq(3, 3)))
-            let items = states.Initial.Each(identity, static (_, values) => values)
-            from editing in RhinoHost.Observed(states.Changed.Choose(static state => Conversions.Present(state.Held, state)),
-                items[1].Of(field).Write(EditPhase.Begin, 3))
-            select editing.Each(identity, static (_, values) => values).Map(item => item.Holds(field)).Strict())).WaitAsync(TestContext.Current.CancellationToken);
-        Assert.Equal([false, true], held);
-    }
+    // --- [HOST]
 
-    [Fact]
-    public async Task EqualTargetsRefuseConflictingResultsBeforeEitherIsWritten() {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OutputDecidesWhetherAWidgetShowsInViewCapturesAndPrints(bool output) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        StateSource<int> targets = StateSource.Merged(Seq(StateSource.Held(3), StateSource.Held(3)));
-        Atom<int> next = Atom(3);
-        (Fin<Unit> attempted, Seq<int> after) = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from states in States(doc, targets)
-            let edit = states.Initial.Run(nameof(next), _ => next.SwapIO(static value => value + 1))
-            from result in IO.liftVAsync(env => edit.Ran([], Point3d.Origin).RunSafeAsync(env))
-            from values in targets.Read
-            select (result, values)));
-        Assert.Equal(nameof(next), Expect.FailedReason(attempted, RhinoReason.Repeated).Subject);
-        Assert.Equal(Seq(3, 3), after);
+        Unicolour marker = new(ColourSpace.Rgb, 1d, 0d, 1d);
+        Seq<bool> drawn = await RhinoHost.RunAsync(RhinoHost.Native(
+            from view in IO.lift(() => Optional(doc.Views.ActiveView).ToFin(Fault.Of(RhinoReason.Missing, nameof(doc.Views.ActiveView))))
+            from framed in IO.lift(() => view.ActiveViewport.ZoomBoundingBox(new BoundingBox(-10d, -10d, -10d, 10d, 10d, 10d)))
+            from shown in new WidgetDefinition<Unit>(_ => new Widget(new WidgetPart(new Primitive.Path(new Point3d(-10d, 0d, 0d), new Point3d(10d, 0d, 0d))) {
+                Role = WidgetRole.Line,
+                Style = new WidgetStyle { Stroke = Some<WidgetPaint>(marker), Width = Some<Scalar>(12d), Halo = None },
+            }) { Output = output })
+                .Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) }))
+            from redrawn in IO.lift(view.Redraw)
+            from settings in use(() => new ViewCaptureSettings(view, view.ActiveViewport.Size, 72d))
+            from captures in IO.lift(() => Seq(
+                new ViewCapture { Width = view.ActiveViewport.Size.Width, Height = view.ActiveViewport.Size.Height }.CaptureToBitmap(view),
+                ViewCapture.CaptureToBitmap(settings)))
+            select captures.Map(bitmap => {
+                using System.Drawing.Bitmap held = Assert.IsType<System.Drawing.Bitmap>(bitmap);
+                int middle = held.Height / 2;
+                return toSeq(Enumerable.Range(0, held.Width))
+                    .Exists(x => toSeq(Enumerable.Range(middle - 8, 17)).Exists(y => held.GetPixel(x, y) is { R: > 200, G: < 60, B: > 200 }));
+            }).Strict()));
+        Assert.Equal(Seq(output, output), drawn);
     }
 
     [Fact]

@@ -23,6 +23,11 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
 
     public static Widget Empty { get; } = new();
 
+    internal bool HasContent => !Parts.IsEmpty || !Samples.IsEmpty;
+    internal bool ParticipatesInOutput => Output || Parts.Exists(static part => part.Output);
+
+    // --- [SAMPLES]
+
     public static Widget Deferred(object identity, IO<Widget> draw, bool requiredForPresentation = true)
         => Deferred(identity, draw, static widget => widget, requiredForPresentation: requiredForPresentation);
 
@@ -32,6 +37,8 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
             Samples = [new((typeof(T), identity), work.Map(static value => (object)value), ready.Map(static value => (object)value),
                 value => value.Map(held => draw((T)held)).IfNone(waiting ?? (static () => Empty)), requiredForPresentation)],
         };
+
+    // --- [COMPOSITION]
 
     public static implicit operator Widget(WidgetPart part) => new(part);
 
@@ -57,11 +64,24 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
             Output = false,
         };
 
+    public Widget MapParts(Func<WidgetPart, WidgetPart> project) => Project(widget => widget with { Parts = widget.Parts.Map(project).Strict() });
+
+    internal Widget Project(Func<Widget, Widget> project) => project(this) with {
+        Samples = Samples.Map(sample => sample with { Project = value => sample.Project(value).Scoped().Project(project) }).Strict(),
+    };
+
+    // --- [STYLES]
+
     public Widget Styled(WidgetStyleSheet sheet) => MapParts(part => part with { StyleScope = part.StyleScope.Combine(sheet) });
 
     public Widget Styled(WidgetStyle style) => MapParts(part => part with { Style = style.Combine(part.Style) });
 
     public WidgetStyle AuthoredStyle(WidgetPart part) => StyleSheet.Combine(part.StyleScope).For(part);
+
+    internal WidgetStyleSheet SheetFor(WidgetPart part, WidgetStyleSheet presence)
+        => WidgetStyleSheet.Base.Combine(StyleSheet).Combine(part.StyleScope).Combine(presence);
+
+    internal Seq<WidgetStyle> Styles(WidgetStyleSheet presence) => Parts.Map(part => SheetFor(part, presence).For(part));
 
     public Widget While(Scalar shown) => MapParts(part => part.While(shown));
 
@@ -137,6 +157,8 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
         };
     }
 
+    // --- [PLACEMENT]
+
     public Widget In(PartFrame frame) => MapParts(part => part with { Frame = frame });
 
     public Widget In(Key occurrence) => MapParts(part => part.In(occurrence));
@@ -151,20 +173,6 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
     public Widget Under(params Seq<Motion> motions) => MapParts(part => part with { Motions = motions + part.Motions });
 
     public Seq<SKRect> OccupiedIn(Guid viewport) => Menus.Filter(menu => menu.View == viewport).Map(static menu => menu.Bounds).Strict();
-
-    public Widget MapParts(Func<WidgetPart, WidgetPart> project) => Project(widget => widget with { Parts = widget.Parts.Map(project).Strict() });
-
-    internal Widget Project(Func<Widget, Widget> project) => project(this) with {
-        Samples = Samples.Map(sample => sample with { Project = value => sample.Project(value).Scoped().Project(project) }).Strict(),
-    };
-
-    internal bool HasContent => !Parts.IsEmpty || !Samples.IsEmpty;
-    internal bool ParticipatesInOutput => Output || Parts.Exists(static part => part.Output);
-
-    internal WidgetStyleSheet SheetFor(WidgetPart part, WidgetStyleSheet presence)
-        => WidgetStyleSheet.Base.Combine(StyleSheet).Combine(part.StyleScope).Combine(presence);
-
-    internal Seq<WidgetStyle> Styles(WidgetStyleSheet presence) => Parts.Map(part => SheetFor(part, presence).For(part));
 
     internal HashMap<Key, Point3d> Targets(ScalarScope scope) => toHashMap(toSeq(Parts.Choose(part => part.Keyed
         .Bind(_ => part.StableTarget).Map(key => (Key: key, Part: part)))

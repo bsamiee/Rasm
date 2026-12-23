@@ -29,32 +29,12 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
     ];
     private static readonly ImmutableArray<string> s_cellWriteVerbs = ["Swap", "Commute", "Dequeue", "FindOr"];
     private readonly ConcurrentDictionary<ISymbol, bool> _isMutator = new(SymbolEqualityComparer.Default);
-    private ImmutableHashSet<ISymbol> CellReads
-        => field ??= [
-            with(SymbolEqualityComparer.Default),
-            .. package.Atoms.SelectMany(static owner => owner.GetMembers()).Where(member => !CellWrites.Contains(member) && member switch {
-                IPropertySymbol { IsStatic: false } => true,
-                IMethodSymbol { MethodKind: MethodKind.Ordinary, IsStatic: false, IsOverride: false } method => !IsSame(method.ReturnType, package.Unit),
-                IMethodSymbol { MethodKind: MethodKind.Conversion, Parameters: [{ Type: var source }] } => IsSame(source, member.ContainingType),
-                _ => false,
-            }),
-            .. package.Prelude is null ? [] : host.Members("O:LanguageExt.Prelude.valueIO", "O:LanguageExt.AtomSeqExtensions.HeadOrInvalid", "O:LanguageExt.AtomSeqExtensions.LastOrInvalid"),
-        ];
+
     private readonly INamedTypeSymbol? _ref = host.Type("T:LanguageExt.Ref`1");
     private readonly ImmutableArray<ISymbol> _refValue = host.Members("P:LanguageExt.Ref`1.Value");
-    private ImmutableArray<INamedTypeSymbol> Collections => field.IsDefault
-        ? field = [.. host.Members(s_runtimeCollections).OfType<INamedTypeSymbol>(), .. s_collections.Select(host.Type).OfType<INamedTypeSymbol>()]
-        : field;
+
     private readonly INamedTypeSymbol? _dictionary = host.Type(typeof(IDictionary<,>));
-    private ImmutableHashSet<ISymbol> Mutators => field ??= [
-        with(SymbolEqualityComparer.Default),
-        .. Collections.Concat(package.Atoms)
-            .SelectMany(static owner => owner.GetMembers()).Where(static member => member switch {
-                IMethodSymbol method => s_mutatorNames.Contains(method.Name, StringComparer.Ordinal),
-                IPropertySymbol { SetMethod: not null } property => property.IsIndexer || property.Type is ITypeParameterSymbol,
-                _ => false,
-            }),
-    ];
+
     private readonly ImmutableHashSet<ISymbol> _insertions = [
         with(SymbolEqualityComparer.Default),
         .. from map in package.AtomMaps
@@ -85,30 +65,6 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
     private readonly IFieldSymbol? _publication
         = host.Members($"F:{typeof(LazyThreadSafetyMode).FullName}.{nameof(LazyThreadSafetyMode.PublicationOnly)}").OfType<IFieldSymbol>().FirstOrDefault();
 
-    internal Mutations(CompilationStart host) : this(host, host.Table(static start => new LanguageExtSymbols(start))) { }
-
-    internal ImmutableHashSet<ISymbol> CellWrites { get; } = [
-        with(SymbolEqualityComparer.Default),
-        .. from owner in package.Atoms
-           from method in owner.GetMembers().OfType<IMethodSymbol>()
-           where method is { MethodKind: MethodKind.Ordinary, IsStatic: false } && (s_cellWriteVerbs.Any(verb => method.Name.StartsWith(verb, StringComparison.Ordinal))
-               || (IsSame(method.ReturnType, package.Unit) && method.Name is not "Strict"
-                   && !method.Parameters.Any(static parameter => parameter.Type is INamedTypeSymbol { DelegateInvokeMethod.ReturnsVoid: true })))
-           select method,
-        .. package.Prelude is null ? [] : host.Members(
-            "O:LanguageExt.Prelude.swap", "O:LanguageExt.Prelude.swapIO", "O:LanguageExt.Prelude.commute", "O:LanguageExt.Prelude.commuteIO", "O:LanguageExt.Prelude.writeIO"),
-    ];
-
-    internal bool IsMutator(ISymbol member)
-        => _isMutator.GetOrAdd(OriginalDeclaration(member), declaration => OverriddenOrImplementedMembers(declaration).Select(OriginalDeclaration)
-            .Any(contract => CellWrites.Contains(contract) || Mutators.Contains(contract)));
-
-    internal bool IsUnsynchronized(IOperation receiver, bool keyed = false)
-        => BaseTypesAndSelf(SkipConversions(receiver).Type).Any(type => type is { TypeKind: TypeKind.Class, IsStatic: false } && IsOneOf(type, Collections)
-            && (!keyed || type.AllInterfaces.Any(contract => IsSame(contract, _dictionary))));
-
-    // --- [COLLECTIONS]
-
     private readonly ImmutableArray<INamedTypeSymbol> _concurrent = [
         .. new[] { typeof(ConcurrentBag<>), typeof(ConcurrentQueue<>), typeof(ConcurrentStack<>), typeof(ConcurrentDictionary<,>), typeof(BlockingCollection<>) }
             .Select(host.Type).OfType<INamedTypeSymbol>(),
@@ -127,6 +83,56 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
         "O:System.Collections.Immutable.ImmutableArray`1.Builder.Sort", "O:System.Collections.Immutable.ImmutableArray`1.Builder.Reverse");
 
     private readonly ConcurrentDictionary<ITypeSymbol, bool> _isMutable = new(SymbolEqualityComparer.Default);
+
+    internal Mutations(CompilationStart host) : this(host, host.Table(static start => new LanguageExtSymbols(start))) { }
+
+    internal ImmutableHashSet<ISymbol> CellWrites { get; } = [
+        with(SymbolEqualityComparer.Default),
+        .. from owner in package.Atoms
+           from method in owner.GetMembers().OfType<IMethodSymbol>()
+           where method is { MethodKind: MethodKind.Ordinary, IsStatic: false } && (s_cellWriteVerbs.Any(verb => method.Name.StartsWith(verb, StringComparison.Ordinal))
+               || (IsSame(method.ReturnType, package.Unit) && method.Name is not "Strict"
+                   && !method.Parameters.Any(static parameter => parameter.Type is INamedTypeSymbol { DelegateInvokeMethod.ReturnsVoid: true })))
+           select method,
+        .. package.Prelude is null ? [] : host.Members(
+            "O:LanguageExt.Prelude.swap", "O:LanguageExt.Prelude.swapIO", "O:LanguageExt.Prelude.commute", "O:LanguageExt.Prelude.commuteIO", "O:LanguageExt.Prelude.writeIO"),
+    ];
+
+    private ImmutableHashSet<ISymbol> CellReads
+        => field ??= [
+            with(SymbolEqualityComparer.Default),
+            .. package.Atoms.SelectMany(static owner => owner.GetMembers()).Where(member => !CellWrites.Contains(member) && member switch {
+                IPropertySymbol { IsStatic: false } => true,
+                IMethodSymbol { MethodKind: MethodKind.Ordinary, IsStatic: false, IsOverride: false } method => !IsSame(method.ReturnType, package.Unit),
+                IMethodSymbol { MethodKind: MethodKind.Conversion, Parameters: [{ Type: var source }] } => IsSame(source, member.ContainingType),
+                _ => false,
+            }),
+            .. package.Prelude is null ? [] : host.Members("O:LanguageExt.Prelude.valueIO", "O:LanguageExt.AtomSeqExtensions.HeadOrInvalid", "O:LanguageExt.AtomSeqExtensions.LastOrInvalid"),
+        ];
+
+    private ImmutableArray<INamedTypeSymbol> Collections => field.IsDefault
+        ? field = [.. host.Members(s_runtimeCollections).OfType<INamedTypeSymbol>(), .. s_collections.Select(host.Type).OfType<INamedTypeSymbol>()]
+        : field;
+
+    private ImmutableHashSet<ISymbol> Mutators => field ??= [
+        with(SymbolEqualityComparer.Default),
+        .. Collections.Concat(package.Atoms)
+            .SelectMany(static owner => owner.GetMembers()).Where(static member => member switch {
+                IMethodSymbol method => s_mutatorNames.Contains(method.Name, StringComparer.Ordinal),
+                IPropertySymbol { SetMethod: not null } property => property.IsIndexer || property.Type is ITypeParameterSymbol,
+                _ => false,
+            }),
+    ];
+
+    internal bool IsMutator(ISymbol member)
+        => _isMutator.GetOrAdd(OriginalDeclaration(member), declaration => OverriddenOrImplementedMembers(declaration).Select(OriginalDeclaration)
+            .Any(contract => CellWrites.Contains(contract) || Mutators.Contains(contract)));
+
+    internal bool IsUnsynchronized(IOperation receiver, bool keyed = false)
+        => BaseTypesAndSelf(SkipConversions(receiver).Type).Any(type => type is { TypeKind: TypeKind.Class, IsStatic: false } && IsOneOf(type, Collections)
+            && (!keyed || type.AllInterfaces.Any(contract => IsSame(contract, _dictionary))));
+
+    // --- [COLLECTIONS]
 
     internal bool IsReorder(ISymbol member) => IsOneOf(member, _reorders);
 
@@ -158,11 +164,7 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
             _ => null,
         };
 
-    // --- [RETRIES]
-
-    internal bool IsInsertion(IMethodSymbol method) => _insertions.Contains(OriginalDeclaration(method));
-
-    internal bool IsLazyConstructor(ISymbol member) => member is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var type } && IsSame(type, _lazy);
+    // --- [CELLS]
 
     internal IOperation? CellRead(IOperation operation)
         => operation switch {
@@ -183,6 +185,12 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
         };
 
     internal IOperation? CellTransitioned(IInvocationOperation call) => TakesDelegate(call.TargetMethod) ? CellWritten(call) : null;
+
+    // --- [RETRIES]
+
+    internal bool IsInsertion(IMethodSymbol method) => _insertions.Contains(OriginalDeclaration(method));
+
+    internal bool IsLazyConstructor(ISymbol member) => member is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var type } && IsSame(type, _lazy);
 
     internal IEnumerable<IArgumentOperation> RetriedArguments(IOperation operation)
         => operation switch {

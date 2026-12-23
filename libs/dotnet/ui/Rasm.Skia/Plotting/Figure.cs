@@ -18,7 +18,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Plotting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Marker(Icon Icon, float Size);
 
@@ -34,16 +34,20 @@ public sealed record TabularDatum(int Index, Vector2 Value, Option<float> Intens
 public sealed record SeriesSummary(string Label, int Count, Option<AxisRange> XRange, Option<AxisRange> YRange, Option<Summary> Distribution, string Description);
 
 public closed record Floor : IInterpolated<Floor> {
-    internal Option<float> At(int index)
-        => this switch {
-            Baseline { Value: var value } => value,
-            Lower { Samples: var samples } => samples.At(index),
-        };
+    public sealed record Baseline(float Value) : Floor;
+
+    public sealed record Lower(Samples Samples) : Floor;
 
     internal Reach Reach
         => this switch {
             Baseline { Value: var value } => Reach.Of(value),
             Lower { Samples: var samples } => samples.Reach,
+        };
+
+    internal Option<float> At(int index)
+        => this switch {
+            Baseline { Value: var value } => value,
+            Lower { Samples: var samples } => samples.At(index),
         };
 
     public Option<Floor> Toward(Floor to, float progress)
@@ -59,214 +63,16 @@ public closed record Floor : IInterpolated<Floor> {
             (Lower source, Lower other) => source.Samples.Distance(other.Samples),
             (Baseline, Lower) or (Lower, Baseline) => 0f,
         };
-
-    public sealed record Baseline(float Value) : Floor;
-
-    public sealed record Lower(Samples Samples) : Floor;
 }
 
 public closed partial record Figure : IInterpolated<Figure> {
-    private static readonly IScopedCache<(Figure Figure, PlotFrame Frame, float Radius), SKPath> s_hits =
-        new ConcurrentLruBuilder<(Figure Figure, PlotFrame Frame, float Radius), SKPath>().WithCapacity(256).AsScopedCache().WithAtomicGetOrAdd().Build();
-    private static readonly FastConcurrentLru<(Seq<Vector2> Values, PlotFrame Frame), PointIndex> s_display = new(capacity: 256);
-    private static readonly Messages s_messages = Messages.Of(typeof(Figure).Assembly);
-
-    public bool Continuous
-        => this switch {
-            Path or Curve or Graph => true,
-            Region or Grid or Points or Bars or Box or Field or Label => false,
-        };
-
-    public virtual Seq<(int Index, Vector2 Value)> Data => Sampled.Map(static held => held.Values.Data(held.Domain)).IfNone([]);
-
-    private protected virtual Option<(AxisRange Domain, Samples Values)> Sampled => None;
-
-    private Option<Samples> Recorded => Sampled.Map(static held => held.Values) || (this switch {
-        Field grid => Some(grid.Values),
-        Graph graph => Some(graph.Probed),
-        Path or Curve or Bars or Points or Box or Region or Grid or Label => None,
-    });
-
-    internal virtual Reach Reached(PhysicalAxis along) => Reach.Empty;
-
-    internal virtual string Spoken(PlotPlane plane, (int Index, Vector2 Value) datum, QuantityFormat format) => plane.Spoken(datum.Value, format);
-
-    public virtual Seq<TabularDatum> Tabular(PlotPlane plane, QuantityFormat format)
-        => Data.Map(datum => new TabularDatum(datum.Index, datum.Value, None, Spoken(plane, datum, format))).Strict();
-
-    public SeriesSummary Summarize(string label, PlotPlane plane, QuantityFormat format) {
-        (int count, Option<AxisRange> xRange, Option<AxisRange> yRange, string description) = Describe(label, plane, format);
-        Option<Summary> distribution = Recorded.Bind(static values => Summary.Of(values).ToOption()) || (this switch {
-            Points or Path => Summary.Of(Samples.Owned([.. Data.Map(static datum => datum.Value.Y)])).ToOption(),
-            Box box => Some(box.Summary),
-            Curve or Graph or Bars or Field or Region or Grid or Label => None,
-        });
-        return new SeriesSummary(label, count, xRange, yRange, distribution, description);
-    }
-
-    internal (int Count, Option<AxisRange> XRange, Option<AxisRange> YRange, string Description) Describe(string label, PlotPlane plane, QuantityFormat format) {
-        Option<AxisRange> xRange = Reached(PhysicalAxis.Horizontal).Range;
-        Option<AxisRange> yRange = Reached(PhysicalAxis.Vertical).Range;
-        int count = Recorded.Map(static values => values.FiniteCount).IfNone(() => this is Region ? 1 : Data.Count(static datum => Placeable(datum.Value)));
-        Seq<string> ranges = plane.Dimensions.Choose(held => held.Along.Map(horizontal: xRange, vertical: yRange)
-            .Map(range => s_messages.Write(format.Culture, "Extent.Between", ("low", held.Axis.Spoken(range.From, format)), ("high", held.Axis.Spoken(range.To, format)))));
-        Seq<string> parts = Seq(label, s_messages.Write(format.Culture, "Chart.Points", ("count", count))).Filter(static part => !string.IsNullOrWhiteSpace(part)) + ranges;
-        return (count, xRange, yRange, format.Culture.TextInfo.Listed(parts));
-    }
-
-    public Option<Figure> Toward(Figure to, float progress)
-        => (this, to) switch {
-            _ when float.IsNaN(progress) => None,
-            (Path source, Path other) when source.Vertices.Count == other.Vertices.Count
-                && source.Holes.Map(static hole => hole.Count) == other.Holes.Map(static hole => hole.Count) => other with {
-                    Vertices = Lerped(source.Vertices, other.Vertices, progress),
-                    Holes = source.Holes.Zip(other.Holes, (one, two) => Lerped(one, two, progress)),
-                    Widths = Blended(source.Widths, other.Widths, progress),
-                },
-            (Region source, Region other) => other with { First = Blended(source.First, other.First, progress), Second = Blended(source.Second, other.Second, progress) },
-            (Curve source, Curve other) =>
-                from domain in source.Domain.Toward(other.Domain, progress)
-                from samples in source.Samples.Toward(other.Samples, progress)
-                select (Figure)(other with { Domain = domain, Samples = samples, Fill = Blended(source.Fill, other.Fill, progress) }),
-            (Graph source, Graph other) => source.Domain.Toward(other.Domain, progress).Map(Figure (domain) => other with {
-                Domain = domain,
-                Function = at => {
-                    double fraction = ((double)at - domain.From) / ((double)domain.To - domain.From);
-                    return float.Lerp(source.Probe(fraction), other.Probe(fraction), progress);
-                },
-            }),
-            (Grid, Grid) => to,
-            (Points source, Points other) when source.At.Count == other.At.Count => other with {
-                At = Lerped(source.At, other.At, progress),
-                Values = Blended(source.Values, other.Values, progress),
-                Sizes = Blended(source.Sizes, other.Sizes, progress),
-                Opacity = Blended(source.Opacity, other.Opacity, progress),
-            },
-            (Bars source, Bars other) =>
-                from domain in source.Domain.Toward(other.Domain, progress)
-                from values in source.Values.Toward(other.Values, progress)
-                select (Figure)(other with { Domain = domain, Values = values, Floor = source.Floor.Toward(other.Floor, progress).IfNone(other.Floor) }),
-            (Box source, Box other) => source.Summary.Toward(other.Summary, progress)
-                .Map(Figure (summary) => other with { At = float.Lerp(source.At, other.At, progress), Summary = summary }),
-            (Field source, Field other) when source.Columns == other.Columns && source.Rows == other.Rows
-                => source.Values.Toward(other.Values, progress).Map(Figure (values) => new Field(other.Columns, other.Rows, values) { Intensity = other.Intensity }),
-            (Label source, Label other) => source.Along.Toward(other.Along, progress).Map(Figure (along) => other with { Along = along }),
-            _ => None,
-        };
-
-    public float Distance(Figure to)
-        => (this, to) switch {
-            (Path source, Path other) => source.Vertices.Cons(source.Holes).Zip(other.Vertices.Cons(other.Holes), Apart)
-                .Fold(Apart(source.Widths, other.Widths), float.Hypot),
-            (Region source, Region other) => float.Hypot(Apart(source.First, other.First), Apart(source.Second, other.Second)),
-            (Curve source, Curve other) => float.Hypot(float.Hypot(source.Domain.Distance(other.Domain), source.Samples.Distance(other.Samples)), Apart(source.Fill, other.Fill)),
-            (Graph source, Graph other) => float.Hypot(source.Domain.Distance(other.Domain), source.Probed.Distance(other.Probed)),
-            (Points source, Points other) => float.Hypot(float.Hypot(Apart(source.At, other.At), Apart(source.Values, other.Values)),
-                float.Hypot(Apart(source.Sizes, other.Sizes), Apart(source.Opacity, other.Opacity))),
-            (Bars source, Bars other) => float.Hypot(float.Hypot(source.Domain.Distance(other.Domain), source.Values.Distance(other.Values)), source.Floor.Distance(other.Floor)),
-            (Box source, Box other) => float.Hypot(other.At - source.At, source.Summary.Distance(other.Summary)),
-            (Field source, Field other) => source.Values.Distance(other.Values),
-            (Label source, Label other) => source.Along.Distance(other.Along),
-            _ => 0f,
-        };
-
-    internal virtual void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) { }
-
-    internal virtual void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) { }
-
-    internal virtual bool Hits(PlotFrame frame, SKPoint local, float reach)
-        => Placeable(local) && reach is >= 0f and < float.PositiveInfinity
-            && (Contains(frame, local, 0f) || (reach > 0f && Contains(frame, local, reach)));
-
-    internal bool Hits(PlotFrame frame, SKPoint local, float reach, float halfStroke, float icon)
-        => this is Points points ? points.StampsHit(frame, local, reach, halfStroke, icon) : Hits(frame, local, reach + halfStroke);
-
-    private bool Contains(PlotFrame frame, SKPoint local, float radius) {
-        (PlotFrame anchored, SKPoint at) = frame.Anchored(local);
-        using Lifetime<SKPath> geometry = s_hits.ScopedGetOrAdd((this, anchored, radius), static key => new Scoped<SKPath>(key.Radius switch {
-            0f => Outline.Built(path => key.Figure.Interior(path, key.Frame, Pen.Hit)),
-            _ => Outline.Built(path => {
-                using SKPath edges = Outline.Built(builder => key.Figure.Edges(builder, key.Frame, Pen.Hit));
-                using SKPaint stroke = new() { Style = SKPaintStyle.Stroke, StrokeWidth = key.Radius * 2f, StrokeCap = SKStrokeCap.Round, StrokeJoin = SKStrokeJoin.Round };
-                _ = stroke.GetFillPath(edges, path);
-            }),
-        }));
-        return geometry.Value.Contains(at.X, at.Y);
-    }
-
-    public Option<(int Index, Vector2 Value)> Nearest(
-        PlotFrame frame, SKPoint local, Option<PhysicalAxis> along = default, float reach = float.PositiveInfinity, Option<Func<SKPoint, bool>> clip = default) {
-        Option<PhysicalAxis> measured = along || Some(PhysicalAxis.Horizontal).Filter(_ => Sampled.IsSome || this is Graph);
-        return Closest(frame, local, along, reach, value => {
-            SKPoint at = frame.Point(value);
-            return Placeable(at) && measured.Map(axis => float.Abs(axis.Of(at) - axis.Of(local))).IfNone(() => SKPoint.Distance(at, local)) <= reach
-                && frame.Plane.Dimensions.ForAll(held => held.Axis.Contains(held.Axis.Domain, held.Along.Of(value)))
-                && clip.ForAll(shown => shown(at));
-        });
-    }
-
-    private protected virtual Option<(int Index, Vector2 Value)> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted)
-        => Sampled.Filter(_ => !along.Exists(static axis => axis == PhysicalAxis.Vertical)).Match(
-            Some: held => frame.Valued(local).Filter(Placeable).Bind(at => held.Values.Nearest(held.Domain, at.X, frame.Plane.Ruler(PhysicalAxis.Horizontal),
-                frame.Plane.Separable && frame.Matrix is { SkewX: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f } ? float.BitIncrement(reach / float.Abs(frame.Matrix.ScaleX))
-                    : float.PositiveInfinity, admitted)),
-            None: () => {
-                Seq<(int Index, Vector2 Value)> data = Data.Strict();
-                return ClosestDisplayed(data.Map(static datum => datum.Value), frame, local, along, admitted).Map(index => data[index]);
-            });
-
-    internal virtual bool Walks(PhysicalAxis along) => along == PhysicalAxis.Horizontal;
-
-    internal virtual Option<(int Index, Vector2 Value)> Walked(PlotPlane plane, Bearing toward, Option<(int Index, Vector2 Value)> from) {
-        Option<AxisRange> visible = plane.Dimension(PhysicalAxis.Horizontal).Map(static axis => axis.Domain);
-        return toward.Along != PhysicalAxis.Horizontal ? None : Sampled.Match(
-            Some: sampled => {
-                (int low, int high) = sampled.Values.Covered(sampled.Domain, visible);
-                int sign = visible.Exists(window => MathF.Sign(window.Span) != MathF.Sign(sampled.Domain.Span)) ? -toward.Sign : toward.Sign;
-                int start = Target(from.Map(static datum => datum.Index), Stride(int.Max(1, high - low)), sign, low, high);
-                return sampled.Values.Settled(sampled.Domain, start, sign, low, high);
-            },
-            None: () => {
-                Seq<(int Index, Vector2 Value)> data = visible.Map(window => toSeq(Data.Filter(datum => window.Contains(datum.Value.X))
-                    .OrderBy(datum => MathF.Sign(window.Span) * datum.Value.X))).IfNone(() => Data).Strict();
-                Option<int> current = from.Bind(held => toSeq(data.Index()).Find(entry => entry.Item.Index == held.Index).Map(static entry => entry.Index));
-                return data.IsEmpty ? None : data.At(Target(current, Stride(data.Count), toward.Sign, 0, data.Count - 1));
-            });
-
-        Option<int> Stride(int count) => toward.Granularity.Distance(1f, count).Map(static distance => (int)distance);
-    }
-
-    private static int Target(Option<int> from, Option<int> by, int sign, int low, int high)
-        => from.Bind(index => by.Map(stride => index + (long)sign * stride))
-            .Map(next => (int)long.Clamp(next, low, int.Max(low, high))).IfNone(by.IsSome == (sign > 0) ? low : high);
-
-    internal virtual float Weight(PlotFrame frame, Pen pen) => 1f;
-
-    internal virtual Seq<Marker> Art => [];
-
-    internal virtual Seq<(Marker Marker, SKPoint At, float Degrees)> Markers(SKPath edge) => [];
-
-    private static Seq<Vector2> Lerped(Seq<Vector2> from, Seq<Vector2> to, float progress) {
-        Vector2[] blended = new Vector2[to.Count];
-        TensorPrimitives.Lerp(MemoryMarshal.Cast<Vector2, float>(from.AsSpan()), MemoryMarshal.Cast<Vector2, float>(to.AsSpan()), progress,
-            MemoryMarshal.Cast<Vector2, float>(blended.AsSpan()));
-        return toSeq(blended);
-    }
-
-    private static float Apart(Seq<Vector2> from, Seq<Vector2> to)
-        => from.Count == to.Count && !from.IsEmpty
-            ? TensorPrimitives.Distance(MemoryMarshal.Cast<Vector2, float>(from.AsSpan()), MemoryMarshal.Cast<Vector2, float>(to.AsSpan())) : 0f;
-
-    private static float Apart<T>(Option<T> from, Option<T> to) where T : IInterpolated<T> => from.Bind(source => to.Map(source.Distance)).IfNone(0f);
-
-    internal static bool Placeable(Vector2 at) => float.IsFinite(at.X) && float.IsFinite(at.Y);
-
-    private static Option<T> Blended<T>(Option<T> from, Option<T> to, float progress) where T : IInterpolated<T>
-        => to.Map(target => from.Bind(source => source.Toward(target, progress)).IfNone(target));
-
     public sealed record Region : Figure {
         public Option<AxisRange> First { get; init; }
         public Option<AxisRange> Second { get; init; }
+
+        public static Option<Region> Spanning(float left, float right, float low, float high)
+            => (AxisRange.Validated(left, right), AxisRange.Validated(low, high))
+                .Apply(static (across, up) => new Region { First = across, Second = up }).As().ToOption();
 
         internal override Reach Reached(PhysicalAxis along) => along.Map(horizontal: First, vertical: Second).Map(static range => Reach.Of(range.From, range.To)).IfNone(Reach.Empty);
 
@@ -276,10 +82,6 @@ public closed partial record Figure : IInterpolated<Figure> {
             => frame.Plane.Enclose(path, frame, pen, frame.Plane.Spans(PhysicalAxis.Horizontal, First), frame.Plane.Spans(PhysicalAxis.Vertical, Second));
 
         internal override bool Hits(PlotFrame frame, SKPoint local, float reach) => frame.Contains(local, First, Second);
-
-        public static Option<Region> Spanning(float left, float right, float low, float high)
-            => (AxisRange.Validated(left, right), AxisRange.Validated(low, high))
-                .Apply(static (across, up) => new Region { First = across, Second = up }).As().ToOption();
     }
 
     public sealed record Points(Seq<Vector2> At) : Figure {
@@ -340,11 +142,11 @@ public closed partial record Figure : IInterpolated<Figure> {
     }
 
     public sealed record Bars(AxisRange Domain, Samples Values) : Figure {
-        public Bars(Samples values) : this(values.Indexed, values) { }
-
         public Floor Floor { get; init; } = new Floor.Baseline(0f);
         public Fraction Width { get; init; } = Fraction.MaxValue;
         public Factor MinimumPixels { get; init; } = Factor.Unit;
+
+        public Bars(Samples values) : this(values.Indexed, values) { }
 
         private protected override Option<(AxisRange Domain, Samples Values)> Sampled => (Domain, Values);
 
@@ -455,19 +257,19 @@ public closed partial record Figure : IInterpolated<Figure> {
     public sealed record Field : Figure {
         private static readonly Notation s_scalar = new Notation.Number();
 
-        internal Field(int columns, int rows, Samples values) => (Columns, Rows, Values) = (columns, rows, values);
-
         public int Columns { get; }
         public int Rows { get; }
         public Samples Values { get; }
         public Option<Axis> Intensity { get; init; }
 
-        public Option<float> Cell(int index) => Values.At(index).Filter(float.IsFinite);
+        internal Field(int columns, int rows, Samples values) => (Columns, Rows, Values) = (columns, rows, values);
 
         [MethodShape]
         public static Fin<Field> Validated(int columns, int rows, Samples values)
             => Fault.Unless(columns > 0 && rows > 0 && Math.BigMul(columns, rows) == values.Values.Length, SkiaReason.Range, (columns, rows, values.Values.Length))
                 .Map(_ => new Field(columns, rows, values));
+
+        public Option<float> Cell(int index) => Values.At(index).Filter(float.IsFinite);
 
         public override Seq<TabularDatum> Tabular(PlotPlane plane, QuantityFormat format)
             => toSeq(Enumerable.Range(0, Values.Values.Length)).Choose(index =>
@@ -529,16 +331,6 @@ public closed partial record Figure : IInterpolated<Figure> {
         internal override Reach Reached(PhysicalAxis along) => Along.Reached(along);
     }
 
-    private static Option<int> ClosestDisplayed(Seq<Vector2> values, PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, Func<Vector2, bool> admitted) {
-        (PointIndex points, SKPoint at) = Displayed(values, frame, local);
-        return points.Closest(at, along, SKRect.Inflate(SKRect.Create(frame.Box.Location + (at - local), frame.Box.Size), 1f, 1f), index => admitted(values[index]));
-    }
-
-    private static (PointIndex Index, SKPoint Local) Displayed(Seq<Vector2> values, PlotFrame frame, SKPoint local) {
-        (PlotFrame anchored, SKPoint at) = frame.Anchored(local);
-        return (s_display.GetOrAdd((values, anchored), static key => new PointIndex(key.Frame.Points(key.Values))), at);
-    }
-
     private sealed class PointIndex(Seq<SKPoint> points) {
         private readonly Func<Option<PhysicalAxis>, SpatialIndex<(SKPoint At, int Index)>> _projected = memo((Option<PhysicalAxis> along) => {
             Seq<(SKPoint At, int Index)> finite = points.Map(static (at, index) => (At: at, Index: index)).Filter(static point => Placeable(point.At))
@@ -563,4 +355,222 @@ public closed partial record Figure : IInterpolated<Figure> {
         private static SKPoint Project(SKPoint at, Option<PhysicalAxis> along)
             => along.Fold((Vector2)at, static (point, axis) => axis.With(Vector2.Zero, axis.Of(point)));
     }
+
+    private static readonly IScopedCache<(Figure Figure, PlotFrame Frame, float Radius), SKPath> s_hits =
+        new ConcurrentLruBuilder<(Figure Figure, PlotFrame Frame, float Radius), SKPath>().WithCapacity(256).AsScopedCache().WithAtomicGetOrAdd().Build();
+    private static readonly FastConcurrentLru<(Seq<Vector2> Values, PlotFrame Frame), PointIndex> s_display = new(capacity: 256);
+    private static readonly Messages s_messages = Messages.Of(typeof(Figure).Assembly);
+
+    public bool Continuous
+        => this switch {
+            Path or Curve or Graph => true,
+            Region or Grid or Points or Bars or Box or Field or Label => false,
+        };
+
+    public virtual Seq<(int Index, Vector2 Value)> Data => Sampled.Map(static held => held.Values.Data(held.Domain)).IfNone([]);
+
+    internal virtual Seq<Marker> Art => [];
+
+    private protected virtual Option<(AxisRange Domain, Samples Values)> Sampled => None;
+
+    private Option<Samples> Recorded => Sampled.Map(static held => held.Values) || (this switch {
+        Field grid => Some(grid.Values),
+        Graph graph => Some(graph.Probed),
+        Path or Curve or Bars or Points or Box or Region or Grid or Label => None,
+    });
+
+    internal static bool Placeable(Vector2 at) => float.IsFinite(at.X) && float.IsFinite(at.Y);
+
+    // --- [SUMMARIES]
+
+    internal virtual Reach Reached(PhysicalAxis along) => Reach.Empty;
+
+    internal virtual string Spoken(PlotPlane plane, (int Index, Vector2 Value) datum, QuantityFormat format) => plane.Spoken(datum.Value, format);
+
+    public virtual Seq<TabularDatum> Tabular(PlotPlane plane, QuantityFormat format)
+        => Data.Map(datum => new TabularDatum(datum.Index, datum.Value, None, Spoken(plane, datum, format))).Strict();
+
+    public SeriesSummary Summarize(string label, PlotPlane plane, QuantityFormat format) {
+        (int count, Option<AxisRange> xRange, Option<AxisRange> yRange, string description) = Describe(label, plane, format);
+        Option<Summary> distribution = Recorded.Bind(static values => Summary.Of(values).ToOption()) || (this switch {
+            Points or Path => Summary.Of(Samples.Owned([.. Data.Map(static datum => datum.Value.Y)])).ToOption(),
+            Box box => Some(box.Summary),
+            Curve or Graph or Bars or Field or Region or Grid or Label => None,
+        });
+        return new SeriesSummary(label, count, xRange, yRange, distribution, description);
+    }
+
+    internal (int Count, Option<AxisRange> XRange, Option<AxisRange> YRange, string Description) Describe(string label, PlotPlane plane, QuantityFormat format) {
+        Option<AxisRange> xRange = Reached(PhysicalAxis.Horizontal).Range;
+        Option<AxisRange> yRange = Reached(PhysicalAxis.Vertical).Range;
+        int count = Recorded.Map(static values => values.FiniteCount).IfNone(() => this is Region ? 1 : Data.Count(static datum => Placeable(datum.Value)));
+        Seq<string> ranges = plane.Dimensions.Choose(held => held.Along.Map(horizontal: xRange, vertical: yRange)
+            .Map(range => s_messages.Write(format.Culture, "Extent.Between", ("low", held.Axis.Spoken(range.From, format)), ("high", held.Axis.Spoken(range.To, format)))));
+        Seq<string> parts = Seq(label, s_messages.Write(format.Culture, "Chart.Points", ("count", count))).Filter(static part => !string.IsNullOrWhiteSpace(part)) + ranges;
+        return (count, xRange, yRange, format.Culture.TextInfo.Listed(parts));
+    }
+
+    // --- [INTERPOLATION]
+
+    public Option<Figure> Toward(Figure to, float progress)
+        => (this, to) switch {
+            _ when float.IsNaN(progress) => None,
+            (Path source, Path other) when source.Vertices.Count == other.Vertices.Count
+                && source.Holes.Map(static hole => hole.Count) == other.Holes.Map(static hole => hole.Count) => other with {
+                    Vertices = Lerped(source.Vertices, other.Vertices, progress),
+                    Holes = source.Holes.Zip(other.Holes, (one, two) => Lerped(one, two, progress)),
+                    Widths = Blended(source.Widths, other.Widths, progress),
+                },
+            (Region source, Region other) => other with { First = Blended(source.First, other.First, progress), Second = Blended(source.Second, other.Second, progress) },
+            (Curve source, Curve other) =>
+                from domain in source.Domain.Toward(other.Domain, progress)
+                from samples in source.Samples.Toward(other.Samples, progress)
+                select (Figure)(other with { Domain = domain, Samples = samples, Fill = Blended(source.Fill, other.Fill, progress) }),
+            (Graph source, Graph other) => source.Domain.Toward(other.Domain, progress).Map(Figure (domain) => other with {
+                Domain = domain,
+                Function = at => {
+                    double fraction = ((double)at - domain.From) / ((double)domain.To - domain.From);
+                    return float.Lerp(source.Probe(fraction), other.Probe(fraction), progress);
+                },
+            }),
+            (Grid, Grid) => to,
+            (Points source, Points other) when source.At.Count == other.At.Count => other with {
+                At = Lerped(source.At, other.At, progress),
+                Values = Blended(source.Values, other.Values, progress),
+                Sizes = Blended(source.Sizes, other.Sizes, progress),
+                Opacity = Blended(source.Opacity, other.Opacity, progress),
+            },
+            (Bars source, Bars other) =>
+                from domain in source.Domain.Toward(other.Domain, progress)
+                from values in source.Values.Toward(other.Values, progress)
+                select (Figure)(other with { Domain = domain, Values = values, Floor = source.Floor.Toward(other.Floor, progress).IfNone(other.Floor) }),
+            (Box source, Box other) => source.Summary.Toward(other.Summary, progress)
+                .Map(Figure (summary) => other with { At = float.Lerp(source.At, other.At, progress), Summary = summary }),
+            (Field source, Field other) when source.Columns == other.Columns && source.Rows == other.Rows
+                => source.Values.Toward(other.Values, progress).Map(Figure (values) => new Field(other.Columns, other.Rows, values) { Intensity = other.Intensity }),
+            (Label source, Label other) => source.Along.Toward(other.Along, progress).Map(Figure (along) => other with { Along = along }),
+            _ => None,
+        };
+
+    public float Distance(Figure to)
+        => (this, to) switch {
+            (Path source, Path other) => source.Vertices.Cons(source.Holes).Zip(other.Vertices.Cons(other.Holes), Apart)
+                .Fold(Apart(source.Widths, other.Widths), float.Hypot),
+            (Region source, Region other) => float.Hypot(Apart(source.First, other.First), Apart(source.Second, other.Second)),
+            (Curve source, Curve other) => float.Hypot(float.Hypot(source.Domain.Distance(other.Domain), source.Samples.Distance(other.Samples)), Apart(source.Fill, other.Fill)),
+            (Graph source, Graph other) => float.Hypot(source.Domain.Distance(other.Domain), source.Probed.Distance(other.Probed)),
+            (Points source, Points other) => float.Hypot(float.Hypot(Apart(source.At, other.At), Apart(source.Values, other.Values)),
+                float.Hypot(Apart(source.Sizes, other.Sizes), Apart(source.Opacity, other.Opacity))),
+            (Bars source, Bars other) => float.Hypot(float.Hypot(source.Domain.Distance(other.Domain), source.Values.Distance(other.Values)), source.Floor.Distance(other.Floor)),
+            (Box source, Box other) => float.Hypot(other.At - source.At, source.Summary.Distance(other.Summary)),
+            (Field source, Field other) => source.Values.Distance(other.Values),
+            (Label source, Label other) => source.Along.Distance(other.Along),
+            _ => 0f,
+        };
+
+    private static Seq<Vector2> Lerped(Seq<Vector2> from, Seq<Vector2> to, float progress) {
+        Vector2[] blended = new Vector2[to.Count];
+        TensorPrimitives.Lerp(MemoryMarshal.Cast<Vector2, float>(from.AsSpan()), MemoryMarshal.Cast<Vector2, float>(to.AsSpan()), progress,
+            MemoryMarshal.Cast<Vector2, float>(blended.AsSpan()));
+        return toSeq(blended);
+    }
+
+    private static Option<T> Blended<T>(Option<T> from, Option<T> to, float progress) where T : IInterpolated<T>
+        => to.Map(target => from.Bind(source => source.Toward(target, progress)).IfNone(target));
+
+    private static float Apart(Seq<Vector2> from, Seq<Vector2> to)
+        => from.Count == to.Count && !from.IsEmpty
+            ? TensorPrimitives.Distance(MemoryMarshal.Cast<Vector2, float>(from.AsSpan()), MemoryMarshal.Cast<Vector2, float>(to.AsSpan())) : 0f;
+
+    private static float Apart<T>(Option<T> from, Option<T> to) where T : IInterpolated<T> => from.Bind(source => to.Map(source.Distance)).IfNone(0f);
+
+    // --- [DRAWING]
+
+    internal virtual void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) { }
+
+    internal virtual void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) { }
+
+    internal virtual float Weight(PlotFrame frame, Pen pen) => 1f;
+
+    internal virtual Seq<(Marker Marker, SKPoint At, float Degrees)> Markers(SKPath edge) => [];
+
+    // --- [HITS]
+
+    internal virtual bool Hits(PlotFrame frame, SKPoint local, float reach)
+        => Placeable(local) && reach is >= 0f and < float.PositiveInfinity
+            && (Contains(frame, local, 0f) || (reach > 0f && Contains(frame, local, reach)));
+
+    internal bool Hits(PlotFrame frame, SKPoint local, float reach, float halfStroke, float icon)
+        => this is Points points ? points.StampsHit(frame, local, reach, halfStroke, icon) : Hits(frame, local, reach + halfStroke);
+
+    private bool Contains(PlotFrame frame, SKPoint local, float radius) {
+        (PlotFrame anchored, SKPoint at) = frame.Anchored(local);
+        using Lifetime<SKPath> geometry = s_hits.ScopedGetOrAdd((this, anchored, radius), static key => new Scoped<SKPath>(key.Radius switch {
+            0f => Outline.Built(path => key.Figure.Interior(path, key.Frame, Pen.Hit)),
+            _ => Outline.Built(path => {
+                using SKPath edges = Outline.Built(builder => key.Figure.Edges(builder, key.Frame, Pen.Hit));
+                using SKPaint stroke = new() { Style = SKPaintStyle.Stroke, StrokeWidth = key.Radius * 2f, StrokeCap = SKStrokeCap.Round, StrokeJoin = SKStrokeJoin.Round };
+                _ = stroke.GetFillPath(edges, path);
+            }),
+        }));
+        return geometry.Value.Contains(at.X, at.Y);
+    }
+
+    // --- [NAVIGATION]
+
+    public Option<(int Index, Vector2 Value)> Nearest(
+        PlotFrame frame, SKPoint local, Option<PhysicalAxis> along = default, float reach = float.PositiveInfinity, Option<Func<SKPoint, bool>> clip = default) {
+        Option<PhysicalAxis> measured = along || Some(PhysicalAxis.Horizontal).Filter(_ => Sampled.IsSome || this is Graph);
+        return Closest(frame, local, along, reach, value => {
+            SKPoint at = frame.Point(value);
+            return Placeable(at) && measured.Map(axis => float.Abs(axis.Of(at) - axis.Of(local))).IfNone(() => SKPoint.Distance(at, local)) <= reach
+                && frame.Plane.Dimensions.ForAll(held => held.Axis.Contains(held.Axis.Domain, held.Along.Of(value)))
+                && clip.ForAll(shown => shown(at));
+        });
+    }
+
+    private protected virtual Option<(int Index, Vector2 Value)> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted)
+        => Sampled.Filter(_ => !along.Exists(static axis => axis == PhysicalAxis.Vertical)).Match(
+            Some: held => frame.Valued(local).Filter(Placeable).Bind(at => held.Values.Nearest(held.Domain, at.X, frame.Plane.Ruler(PhysicalAxis.Horizontal),
+                frame.Plane.Separable && frame.Matrix is { SkewX: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f } ? float.BitIncrement(reach / float.Abs(frame.Matrix.ScaleX))
+                    : float.PositiveInfinity, admitted)),
+            None: () => {
+                Seq<(int Index, Vector2 Value)> data = Data.Strict();
+                return ClosestDisplayed(data.Map(static datum => datum.Value), frame, local, along, admitted).Map(index => data[index]);
+            });
+
+    private static Option<int> ClosestDisplayed(Seq<Vector2> values, PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, Func<Vector2, bool> admitted) {
+        (PointIndex points, SKPoint at) = Displayed(values, frame, local);
+        return points.Closest(at, along, SKRect.Inflate(SKRect.Create(frame.Box.Location + (at - local), frame.Box.Size), 1f, 1f), index => admitted(values[index]));
+    }
+
+    private static (PointIndex Index, SKPoint Local) Displayed(Seq<Vector2> values, PlotFrame frame, SKPoint local) {
+        (PlotFrame anchored, SKPoint at) = frame.Anchored(local);
+        return (s_display.GetOrAdd((values, anchored), static key => new PointIndex(key.Frame.Points(key.Values))), at);
+    }
+
+    internal virtual bool Walks(PhysicalAxis along) => along == PhysicalAxis.Horizontal;
+
+    internal virtual Option<(int Index, Vector2 Value)> Walked(PlotPlane plane, Bearing toward, Option<(int Index, Vector2 Value)> from) {
+        Option<AxisRange> visible = plane.Dimension(PhysicalAxis.Horizontal).Map(static axis => axis.Domain);
+        return toward.Along != PhysicalAxis.Horizontal ? None : Sampled.Match(
+            Some: sampled => {
+                (int low, int high) = sampled.Values.Covered(sampled.Domain, visible);
+                int sign = visible.Exists(window => MathF.Sign(window.Span) != MathF.Sign(sampled.Domain.Span)) ? -toward.Sign : toward.Sign;
+                int start = Target(from.Map(static datum => datum.Index), Stride(int.Max(1, high - low)), sign, low, high);
+                return sampled.Values.Settled(sampled.Domain, start, sign, low, high);
+            },
+            None: () => {
+                Seq<(int Index, Vector2 Value)> data = visible.Map(window => toSeq(Data.Filter(datum => window.Contains(datum.Value.X))
+                    .OrderBy(datum => MathF.Sign(window.Span) * datum.Value.X))).IfNone(() => Data).Strict();
+                Option<int> current = from.Bind(held => toSeq(data.Index()).Find(entry => entry.Item.Index == held.Index).Map(static entry => entry.Index));
+                return data.IsEmpty ? None : data.At(Target(current, Stride(data.Count), toward.Sign, 0, data.Count - 1));
+            });
+
+        Option<int> Stride(int count) => toward.Granularity.Distance(1f, count).Map(static distance => (int)distance);
+    }
+
+    private static int Target(Option<int> from, Option<int> by, int sign, int low, int high)
+        => from.Bind(index => by.Map(stride => index + (long)sign * stride))
+            .Map(next => (int)long.Clamp(next, low, int.Max(low, high))).IfNone(by.IsSome == (sign > 0) ? low : high);
 }

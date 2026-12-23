@@ -439,6 +439,30 @@ internal sealed class WidgetInstances<TState>(
                 select unit).OnMainThread;
     }
 
+    private Fin<Seq<DocumentEdit>> Planned(
+        Seq<Instance<TState>> rows, KeyedCommit<TState> commit, Func<Instance<TState>, bool> owns, Guid gesture)
+        => from admitted in Fault.Unless(rows.ForAll(owns), RhinoReason.Declined, owner.InstanceId)
+           from states in rows.Traverse(row => commit.Change(row.Selection, row.State).Map(after => (Before: row, After: after))).As()
+           let changes = states.Filter(static row => !Equals(row.Before.State, row.After)).Strict()
+           let moved = _links.Map(link => (link.Link, Rows: changes.Filter(row => !link.Link.Same(row.Before.State, row.After)).Strict()))
+               .Filter(static link => !link.Rows.IsEmpty).Strict()
+           from linked in Fault.Unless(changes.IsEmpty || !moved.IsEmpty, RhinoReason.Unwritable, port.Key)
+           from edits in moved.Traverse(link =>
+               from bindings in link.Rows.Traverse(row =>
+                   from binding in row.Before.Bindings.Find(link.Link.Key).Filter(Writable)
+                       .ToFin(Fault.Of(RhinoReason.Unwritable, (link.Link.Key, row.Before.Identity)))
+                   from site in binding.Site.ToFin(Fault.Of(RhinoReason.Missing, (link.Link.Key, row.Before.Identity)))
+                   select (Binding: binding, Site: site, row.After)).As()
+               let first = bindings[0].Binding
+               from shared in Fault.Unless(bindings.ForAll(row => ReferenceEquals(first.Parameter, row.Binding.Parameter)
+                   && ReferenceEquals(first.Persistent, row.Binding.Persistent)), RhinoReason.Mismatched, link.Link.Key)
+               from assignments in link.Link.Stored(first, bindings.Map(static row => (row.Site, row.After)), gesture)
+               select assignments).As()
+           from valid in Fault.Unless(rows.ForAll(owns), RhinoReason.Declined, owner.InstanceId)
+           select edits.Flatten().Strict();
+
+    // --- [VALIDITY]
+
     private static bool Open(Document document) => document.State is not (DocumentState.Closing or DocumentState.Closed);
 
     private bool Live(Document graph, ObjectSolutionState state)
@@ -470,28 +494,6 @@ internal sealed class WidgetInstances<TState>(
             && Captured(binding.SourceTree, binding.Parameter.State.Data?.Tree());
 
     private bool Writable(WidgetBinding binding) => binding.Local && !binding.Parameter.IsDriven() && Attached(binding);
-
-    private Fin<Seq<DocumentEdit>> Planned(
-        Seq<Instance<TState>> rows, KeyedCommit<TState> commit, Func<Instance<TState>, bool> owns, Guid gesture)
-        => from admitted in Fault.Unless(rows.ForAll(owns), RhinoReason.Declined, owner.InstanceId)
-           from states in rows.Traverse(row => commit.Change(row.Selection, row.State).Map(after => (Before: row, After: after))).As()
-           let changes = states.Filter(static row => !Equals(row.Before.State, row.After)).Strict()
-           let moved = _links.Map(link => (link.Link, Rows: changes.Filter(row => !link.Link.Same(row.Before.State, row.After)).Strict()))
-               .Filter(static link => !link.Rows.IsEmpty).Strict()
-           from linked in Fault.Unless(changes.IsEmpty || !moved.IsEmpty, RhinoReason.Unwritable, port.Key)
-           from edits in moved.Traverse(link =>
-               from bindings in link.Rows.Traverse(row =>
-                   from binding in row.Before.Bindings.Find(link.Link.Key).Filter(Writable)
-                       .ToFin(Fault.Of(RhinoReason.Unwritable, (link.Link.Key, row.Before.Identity)))
-                   from site in binding.Site.ToFin(Fault.Of(RhinoReason.Missing, (link.Link.Key, row.Before.Identity)))
-                   select (Binding: binding, Site: site, row.After)).As()
-               let first = bindings[0].Binding
-               from shared in Fault.Unless(bindings.ForAll(row => ReferenceEquals(first.Parameter, row.Binding.Parameter)
-                   && ReferenceEquals(first.Persistent, row.Binding.Persistent)), RhinoReason.Mismatched, link.Link.Key)
-               from assignments in link.Link.Stored(first, bindings.Map(static row => (row.Site, row.After)), gesture)
-               select assignments).As()
-           from valid in Fault.Unless(rows.ForAll(owns), RhinoReason.Declined, owner.InstanceId)
-           select edits.Flatten().Strict();
 
     // --- [LIFECYCLE]
 

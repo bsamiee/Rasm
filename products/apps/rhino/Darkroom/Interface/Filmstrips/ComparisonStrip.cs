@@ -31,6 +31,8 @@ namespace Darkroom.Interface.Filmstrips;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ComparisonStrip {
+    private sealed record Slice(Key Id, string Label, bool Current, Fin<IO<Unit>> Pick, Func<CameraView, Option<CameraPicture>> Picture);
+
     private static readonly TimeSpan s_fillTime = TimeSpan.FromMilliseconds(300);
     private static readonly TimingCurve s_fillMotion = new TimingCurve.Eased(NodaTime.Duration.FromTimeSpan(s_fillTime),
         Easing.Validated(0.22d, 0.8d, 0.24d, 1d).ThrowIfFail());
@@ -98,8 +100,6 @@ internal static class ComparisonStrip {
             }),
             Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Strip.NextPage"), _ => visit(page + 1)) with { Shown = _ => page + 1 < pages },
         ];
-
-    private sealed record Slice(Key Id, string Label, bool Current, Fin<IO<Unit>> Pick, Func<CameraView, Option<CameraPicture>> Picture);
 
     private static Display<DarkroomState> Menu(string title, Snapshot<DarkroomState> state, Seq<Slice> bands, Option<string> hint = default) {
         Option<string> detail = state.Hovered.Bind(key => bands.Find(band => band.Id == key)).Map(static band => band.Label)

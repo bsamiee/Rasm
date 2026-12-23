@@ -1,9 +1,10 @@
 namespace Arches;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 internal sealed partial class ArchReason : IFaultReason {
+    public string Message { get; }
 
     // --- [RISE]
 
@@ -71,6 +72,4 @@ internal sealed partial class ArchReason : IFaultReason {
     public static readonly ArchReason WallLaterOpenings = new("The cut wall has dependent objects");
     public static readonly ArchReason WallLeavesOverlap = new("The opening crosses wall leaves that cannot be cut independently");
     public static readonly ArchReason OpeningHeld = new("Restore the wall before splitting its arch into separate stones");
-
-    public string Message { get; }
 }

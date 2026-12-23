@@ -12,7 +12,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Mounting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PaneContent(Key Pane, Place Place, Tier Tier, View Content) {
     public Sizing Height { get; init; } = Sizing.Content;
@@ -29,11 +29,6 @@ public sealed record MountedPane(Key Pane, PanePlane Plane, SKRect Frame, SKRect
 }
 
 public sealed record Mount {
-
-    // --- [STATE]
-
-    private Mount(StageLayout laid) => Laid = laid;
-
     public Waits Waits { get; init; } = new();
     public Seq<MountedPane> Panes { get; private init; }
 
@@ -44,7 +39,7 @@ public sealed record Mount {
     internal Dispatch Dispatch { get; init; } = Dispatch.Empty;
     private HashSet<Seq<Key>> Busy { get; init; }
 
-    // --- [DERIVED]
+    private Mount(StageLayout laid) => Laid = laid;
 
     public HashMap<Key, SkiaReason> Unfit => Laid.Unfit;
 

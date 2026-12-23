@@ -60,6 +60,16 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
         Assert.Equal(field.Kind.Id, Assert.IsType<Guid>(Expect.FailedReason(stops.Written(field, 0.5f), ImagingReason.Mismatch).Subject));
     }
 
+    [Fact]
+    public void ClearAirNeedsNeitherCameraNorDepthAndLeavesThePictureUntouched() {
+        PixelPass input = new PixelPass.Frame();
+        EffectChain chain = EffectChain.Validated([EffectSamples.Entry<Fog>(new Fog.Depth { Density = 0f })]).ThrowIfFail();
+        EffectGraph graph = chain.Graph(input, EffectSamples.Context(), EffectFiles.Create()).Run();
+
+        Assert.Same(input, graph.Root);
+        Assert.Empty(chain.Needs.Guides);
+    }
+
     // --- [COVERAGE]
 
     public static TheoryData<MaskOperation, string, string> InvertedSubjectLayers
@@ -86,16 +96,6 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
         EffectContext context = EffectSamples.Context() with { Subject = Some(input) };
 
         Assert.Equal(GuideRole.Depth, Expect.FailedReason(area.Plane(input, context), ImagingReason.Missing).Subject);
-    }
-
-    [Fact]
-    public void ClearAirNeedsNeitherCameraNorDepthAndLeavesThePictureUntouched() {
-        PixelPass input = new PixelPass.Frame();
-        EffectChain chain = EffectChain.Validated([EffectSamples.Entry<Fog>(new Fog.Depth { Density = 0f })]).ThrowIfFail();
-        EffectGraph graph = chain.Graph(input, EffectSamples.Context(), EffectFiles.Create()).Run();
-
-        Assert.Same(input, graph.Root);
-        Assert.Empty(chain.Needs.Guides);
     }
 
     // --- [LATTICES]

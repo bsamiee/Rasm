@@ -40,6 +40,10 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
     private readonly Option<(NSView Pane, Func<InputEvent, bool> Sent, Func<NSEvent, bool> Struck)> _held;
     private bool _settled;
 
+    internal Option<TextSession> Session { get; private set; }
+
+    public NSString[] ValidAttributesForMarkedText { get; }
+
     internal AppKitTextInput(NSView pane, TextSession session, Func<InputEvent, bool> sent, Func<NSEvent, bool> struck) {
         (_held, Session) = ((pane, sent, struck), session);
         ValidAttributesForMarkedText = [
@@ -51,8 +55,6 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
     }
 
     internal AppKitTextInput(NativeHandle handle) : base(handle) => ValidAttributesForMarkedText = [];
-
-    internal Option<TextSession> Session { get; private set; }
 
     internal bool Followed(TextSession next) {
         bool dropped = !_settled && Session.Exists(static held => held.IsComposing) && !next.IsComposing;
@@ -69,8 +71,6 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
     public NSRange MarkedRange => Session.Bind(static held => held.Selection.Marked).Map(Ranged).IfNone(new NSRange(NSRange.NotFound, 0));
 
     public bool HasMarkedText => Session.Exists(static held => held.Selection.HasMarkedText);
-
-    public NSString[] ValidAttributesForMarkedText { get; }
 
     public NSAttributedString? GetAttributedSubstring(NSRange proposedRange, out NSRange actualRange) {
         Option<(NSRange Range, string Text)> content =

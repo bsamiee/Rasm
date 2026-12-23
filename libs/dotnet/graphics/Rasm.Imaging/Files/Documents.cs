@@ -21,17 +21,17 @@ namespace Rasm.Imaging.Files;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record DocumentLayer {
-    private DocumentLayer(string name, float opacity, bool visible) => (Name, Opacity, Visible) = (name, opacity, visible);
-
-    public string Name { get; }
-    public float Opacity { get; }
-    public bool Visible { get; }
-
     public sealed record Raster(string Name, PixelFrame Frame, BlendingMode Mode, float Opacity, bool Visible) : DocumentLayer(Name, Opacity, Visible) {
         public Option<PixelFrame> Mask { get; init; }
     }
 
     public sealed record Folder(string Name, Option<BlendingMode> Mode, float Opacity, bool Visible, bool Open, Seq<DocumentLayer> Children) : DocumentLayer(Name, Opacity, Visible);
+
+    public string Name { get; }
+    public float Opacity { get; }
+    public bool Visible { get; }
+
+    private DocumentLayer(string name, float opacity, bool visible) => (Name, Opacity, Visible) = (name, opacity, visible);
 }
 
 public sealed record DocumentLayerSource(Seq<string> Path, IO<PixelFrame> Pixels, Option<IO<PixelFrame>> Mask);
@@ -42,6 +42,11 @@ internal static class Documents {
     private const int MaximumRecords = 8000;
     private const short MaskChannel = -2;
     private static readonly uint s_signature = BinaryPrimitives.ReadUInt32BigEndian("8BIM"u8);
+    private static readonly uint s_unicode = BinaryPrimitives.ReadUInt32BigEndian("luni"u8);
+    private static readonly uint s_section = BinaryPrimitives.ReadUInt32BigEndian("lsct"u8);
+    private static readonly uint s_nestedSection = BinaryPrimitives.ReadUInt32BigEndian("lsdk"u8);
+    private static readonly uint s_pass = BinaryPrimitives.ReadUInt32BigEndian("pass"u8);
+    private static readonly FrozenDictionary<uint, BlendingMode> s_modes = BlendingMode.Items.ToFrozenDictionary(static mode => mode.BlendModeKey);
     private static readonly Encoding s_macRoman = CodePagesEncodingProvider.Instance.GetEncoding(10000) ?? throw new UnreachableException("Mac Roman missing from CodePagesEncodingProvider");
     internal static FrozenDictionary<OutputDepth, (uint Layers, uint Transparency)> Keys { get; } = new Dictionary<OutputDepth, (uint Layers, uint Transparency)> {
         [OutputDepth.UInt8] = (BinaryPrimitives.ReadUInt32BigEndian("Layr"u8), BinaryPrimitives.ReadUInt32BigEndian("MTrn"u8)),
@@ -57,12 +62,6 @@ internal static class Documents {
     private static ReadOnlySpan<byte> DataBlock => "Adobe Photoshop Document Data Block\0"u8;
 
     // --- [READING]
-
-    private static readonly uint s_unicode = BinaryPrimitives.ReadUInt32BigEndian("luni"u8);
-    private static readonly uint s_section = BinaryPrimitives.ReadUInt32BigEndian("lsct"u8);
-    private static readonly uint s_nestedSection = BinaryPrimitives.ReadUInt32BigEndian("lsdk"u8);
-    private static readonly uint s_pass = BinaryPrimitives.ReadUInt32BigEndian("pass"u8);
-    private static readonly FrozenDictionary<uint, BlendingMode> s_modes = BlendingMode.Items.ToFrozenDictionary(static mode => mode.BlendModeKey);
 
     internal static IO<Seq<string>> LayerNames(Stream stream, string path)
         => Opened(stream, path, static (_, headers) => IO.pure(headers.ToSeq().Bind(static directory =>
@@ -360,12 +359,6 @@ internal static class Documents {
                ImagingReason.Mismatch, (composite.Window, composite.Extent, extent)))
            select new ImageFile.Document(depth, layers, composite.As(composite.Content.Encoded(canvas.Encoding)));
 
-    public static IO<Unit> Written(ImageFile.Document file, FileMetadata metadata, Stream stream)
-        => from block in IO.lift(Fin<byte[]> (environment) => SourceData(file, environment.Token))
-           from fields in IO.lift(TiffFiles.RgbFields(file.Merged.Content.Encoding, metadata))
-           from written in TiffFiles.Strips(stream, file.Merged, file.Depth, 4, Compression.ADOBE_DEFLATE, metadata, fields.Add((SourceField.Tag, [block.Length, block])))
-           select written;
-
     private static Seq<DocumentLayer> Walk(Seq<DocumentLayer> layers)
         => layers.Bind(static layer => layer is DocumentLayer.Folder folder ? layer.Cons(Walk(folder.Children)) : Seq(layer));
 
@@ -382,6 +375,12 @@ internal static class Documents {
         });
 
     // --- [WRITING]
+
+    public static IO<Unit> Written(ImageFile.Document file, FileMetadata metadata, Stream stream)
+        => from block in IO.lift(Fin<byte[]> (environment) => SourceData(file, environment.Token))
+           from fields in IO.lift(TiffFiles.RgbFields(file.Merged.Content.Encoding, metadata))
+           from written in TiffFiles.Strips(stream, file.Merged, file.Depth, 4, Compression.ADOBE_DEFLATE, metadata, fields.Add((SourceField.Tag, [block.Length, block])))
+           select written;
 
     private static Fin<byte[]> SourceData(ImageFile.Document file, CancellationToken token) {
         (uint layersKey, uint transparencyKey) = Keys[file.Depth];

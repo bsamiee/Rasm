@@ -52,11 +52,6 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
             $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Where)}", $"O:{typeof(List<>).FullName}.{nameof(List<>.ForEach)}",
             $"O:{typeof(Array).FullName}.{nameof(Array.ForEach)}");
 
-        private bool IsCombinator(IMethodSymbol method)
-            => IsOneOf(method, _combinators)
-            || (s_combinatorNames.Contains(method.Name, StringComparer.Ordinal) && InAssemblyOf(method, package.Prelude) && Mutations.TakesDelegate(method))
-            || (method.Name is "Switch" or "SwitchPartially" && IsOneOf(method, _generated.Switches(method.ContainingType)));
-
         internal ImmutableArray<ISymbol> ParallelLoops { get; } = [
             .. host.Members(
                 $"O:{typeof(Parallel).FullName}.{nameof(Parallel.For)}", $"O:{typeof(Parallel).FullName}.{nameof(Parallel.ForEach)}", $"O:{typeof(Parallel).FullName}.ForEachAsync"),
@@ -64,6 +59,13 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
             .. (host.Type(typeof(ParallelEnumerable))?.GetMembers() ?? []).OfType<IMethodSymbol>()
                 .Where(static method => Mutations.TakesDelegate(method) && method.Name is not nameof(ParallelEnumerable.Aggregate)),
         ];
+
+        private bool IsCombinator(IMethodSymbol method)
+            => IsOneOf(method, _combinators)
+            || (s_combinatorNames.Contains(method.Name, StringComparer.Ordinal) && InAssemblyOf(method, package.Prelude) && Mutations.TakesDelegate(method))
+            || (method.Name is "Switch" or "SwitchPartially" && IsOneOf(method, _generated.Switches(method.ContainingType)));
+
+        private bool IsAtom(ITypeSymbol? type) => IsOneOf(type?.OriginalDefinition, package.Atoms);
 
         // --- [REPORTS]
 
@@ -259,9 +261,7 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
                 ? operation is IInvocationOperation invoked && IsSame(invoked.TargetMethod, local) && package.EvaluatesHere(invoked)
                 : operation.Syntax == start.Syntax).Nearest is { IsEmpty: false };
 
-        // --- [RETURNED_VALUES]
-
-        private bool IsAtom(ITypeSymbol? type) => IsOneOf(type?.OriginalDefinition, package.Atoms);
+        // --- [RECOVERY]
 
         private bool IsInRecovery(IOperation read)
             => Iterate(read.Parent, static ancestor => ancestor.Parent).OfType<IArgumentOperation>().Any(argument => argument.Parent is IInvocationOperation call
@@ -270,6 +270,8 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
                     || package.ReleaseMethod(argument) is not null));
 
         private bool IsReadInRecovery(IOperation root, ISymbol variable) => root.Descendants().Any(read => IsSame(Storage(read), variable) && IsInRecovery(read));
+
+        // --- [RETURNED_VALUES]
 
         private bool IsReturnedSeparately(ISymbol variable, IOperation callback, IInvocationOperation call, OperationAnalysisContext analysis)
             => variable is ILocalSymbol { Type: var type } && IsAtom(type)

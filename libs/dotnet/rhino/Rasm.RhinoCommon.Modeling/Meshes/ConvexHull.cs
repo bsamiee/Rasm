@@ -62,7 +62,25 @@ public sealed record ConvexHull : IOperation<Seq<Point3d>, HullMesh> {
 public sealed record HullMesh(Mesh Mesh, Seq<Point3d> Points, Seq<Seq<int>> Facets) : Shapes {
     public override Seq<GeometryBase> Geometry => [Mesh];
 
-    // --- [DUALS]
+    public static IO<HullMesh> Validated(Seq<Point3d> points, Seq<Seq<int>> facets)
+        => (from mesh in use(static () => new Mesh())
+            from vertices in IO.lift(() => mesh.Vertices.AddVertices(points))
+            from faces in IO.lift(() => Calls.Each(facets, (facet, index) => Bounded(facet, points.Count, index).Bind(_ => Faced(mesh, facet, index))))
+            from made in Calls.Of(() => mesh)
+            select new HullMesh(made, points, facets)).BracketFail();
+
+    private static Fin<Unit> Bounded(Seq<int> facet, int count, int index)
+        => Fault.Unless(facet.Count >= 3 && facet.ForAll(at => at >= 0 && at < count), RhinoReason.OutOfRange, facet, index);
+
+    private static Fin<Unit> Faced(Mesh mesh, Seq<int> facet, int index) {
+        int[] added = mesh.Faces.AddFaces(facet.Count switch {
+            3 => [new MeshFace(facet[0], facet[1], facet[2])],
+            4 => [new MeshFace(facet[0], facet[1], facet[2], facet[3])],
+            _ => Enumerable.Range(1, facet.Count - 2).Select(at => new MeshFace(facet[0], facet[at], facet[at + 1])),
+        });
+        return Fault.Unless(added.All(static face => face >= 0) && (facet.Count <= 4 || mesh.Ngons.AddNgon(MeshNgon.Create([.. facet], added)) >= 0),
+            RhinoReason.Declined, facet, index);
+    }
 
     public Fin<Seq<Point3d>> Poles(Tolerances tolerances, Point3d centre) {
         Point3d inside = Middle(Points);
@@ -84,29 +102,7 @@ public sealed record HullMesh(Mesh Mesh, Seq<Point3d> Points, Seq<Seq<int>> Face
                select Point3d.Origin + outward * distance;
     }
 
-    public IO<HullMesh> Polar(Conditions conditions, ConvexHull hull, Point3d centre) => IO.lift(() => Poles(conditions.Tolerances, centre)).Bind(poles => hull.Run(conditions, poles));
-
-    // --- [CONSTRUCTION]
-
-    public static IO<HullMesh> Validated(Seq<Point3d> points, Seq<Seq<int>> facets)
-        => (from mesh in use(static () => new Mesh())
-            from vertices in IO.lift(() => mesh.Vertices.AddVertices(points))
-            from faces in IO.lift(() => Calls.Each(facets, (facet, index) => Bounded(facet, points.Count, index).Bind(_ => Faced(mesh, facet, index))))
-            from made in Calls.Of(() => mesh)
-            select new HullMesh(made, points, facets)).BracketFail();
-
-    private static Fin<Unit> Bounded(Seq<int> facet, int count, int index)
-        => Fault.Unless(facet.Count >= 3 && facet.ForAll(at => at >= 0 && at < count), RhinoReason.OutOfRange, facet, index);
-
-    private static Fin<Unit> Faced(Mesh mesh, Seq<int> facet, int index) {
-        int[] added = mesh.Faces.AddFaces(facet.Count switch {
-            3 => [new MeshFace(facet[0], facet[1], facet[2])],
-            4 => [new MeshFace(facet[0], facet[1], facet[2], facet[3])],
-            _ => Enumerable.Range(1, facet.Count - 2).Select(at => new MeshFace(facet[0], facet[at], facet[at + 1])),
-        });
-        return Fault.Unless(added.All(static face => face >= 0) && (facet.Count <= 4 || mesh.Ngons.AddNgon(MeshNgon.Create([.. facet], added)) >= 0),
-            RhinoReason.Declined, facet, index);
-    }
-
     private static Point3d Middle(Seq<Point3d> points) => points.IsEmpty ? Point3d.Unset : points[0] + points.Tail.Fold(Vector3d.Zero, (sum, point) => sum + (point - points[0])) / points.Count;
+
+    public IO<HullMesh> Polar(Conditions conditions, ConvexHull hull, Point3d centre) => IO.lift(() => Poles(conditions.Tolerances, centre)).Bind(poles => hull.Run(conditions, poles));
 }

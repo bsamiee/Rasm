@@ -12,20 +12,16 @@ using SuperLinq;
 
 namespace Rasm.Skia.Mounting;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class LivePictures(LivePicturePolicy policy) {
-    private readonly IScopedCache<(object Identity, SKSizeI Pixels), ImageSource> _cache =
-        new ConcurrentLruBuilder<(object Identity, SKSizeI Pixels), ImageSource>()
-            .WithCapacity(policy.CacheCapacity).AsScopedCache().WithAtomicGetOrAdd().Build();
-    private readonly ConcurrentDictionary<long, EnvIO> _unsettled = new();
-    private long _nextToken;
-
     internal sealed record Job(long Token, (object Identity, SKSizeI Pixels) Key, EnvIO Scope);
 
     internal sealed record Well(ItemPicture.Live Picture, SKSizeI Pixels, SKRect Frame, SKRect Clip) {
-        internal (object Identity, SKSizeI Pixels) Key => (Picture.Identity, Pixels);
         internal Option<((object Identity, SKSizeI Pixels) Key, Fin<Lifetime<ImageSource>> Result)> Shown { get; init; }
+
+        internal (object Identity, SKSizeI Pixels) Key => (Picture.Identity, Pixels);
+
         internal bool Current => Shown.Exists(shown => shown.Key.Equals(Key));
     }
 
@@ -61,6 +57,12 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
             toSeq((Next.Leases + Next.Retiring).Except(prior.Leases + prior.Retiring)).Iter(static lease => lease.Dispose());
         }
     }
+
+    private readonly IScopedCache<(object Identity, SKSizeI Pixels), ImageSource> _cache =
+        new ConcurrentLruBuilder<(object Identity, SKSizeI Pixels), ImageSource>()
+            .WithCapacity(policy.CacheCapacity).AsScopedCache().WithAtomicGetOrAdd().Build();
+    private readonly ConcurrentDictionary<long, EnvIO> _unsettled = new();
+    private long _nextToken;
 
     internal void MarkSettled(long token) => _ = _unsettled.TryRemove(token, out _);
 

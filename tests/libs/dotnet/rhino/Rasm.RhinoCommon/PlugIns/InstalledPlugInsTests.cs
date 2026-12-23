@@ -14,6 +14,9 @@ namespace Rasm.RhinoCommon.Tests.PlugIns;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class InstalledPlugInsTests {
+
+    // --- [CATALOG]
+
     [Fact]
     public async Task InstalledSchemesListEachStoredSchemeAndTheActiveSchemeOnce() {
         string name = $"{nameof(InstalledPlugInsTests)}-{Guid.NewGuid():N}";
@@ -34,6 +37,23 @@ public sealed class InstalledPlugInsTests {
     }
 
     [Fact]
+    public Task LoadedAndUnloadedFiltersPartitionTheHostCatalogWithoutDroppingOrDuplicatingAPlugIn()
+        => RhinoHost.RunAsync((
+            from installed in IO.lift(static () => PlugIn.GetInstalledPlugIns(localizedPlugInName: false).Keys
+                .Select(PlugIn.GetPlugInInfo).Where(static row => row is not null && row.PlugInType is not PlugInType.None)
+                .Select(static row => (row.Id, row.IsLoaded)).ToArray())
+            from loaded in InstalledPlugIns.Find(new PlugInFilter { Unloaded = false })
+            from dormant in InstalledPlugIns.Find(new PlugInFilter { Loaded = false })
+            select (installed, loaded, dormant)).Map(static catalog => {
+                Assert.NotEmpty(catalog.installed);
+                Assert.Equal(catalog.installed.OrderBy(static row => row.Id),
+                    catalog.loaded.Map(static row => (row.Id, true)).Concat(catalog.dormant.Map(static row => (row.Id, false))).OrderBy(static row => row.Id));
+                return unit;
+            }).OnMainThread);
+
+    // --- [IDENTITIES]
+
+    [Fact]
     public void AssemblyWithoutAGuidDeclarationHasNoIdentity()
         => Expect.FailedReason(
             InstalledPlugIns.Identity(new PlugInReference.Declared(AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("NoIdentity"), AssemblyBuilderAccess.RunAndCollect))),
@@ -50,27 +70,14 @@ public sealed class InstalledPlugInsTests {
         Expect.FailedReason(InstalledPlugIns.Identity(new PlugInReference.Declared(Assembly.Load(image.ToArray()))), RhinoReason.Invalid);
     }
 
+    // --- [LOADING]
+
     [Fact]
     public async Task UnknownPlugInCannotBeLoadedOrHaveItsProtectionChanged() {
         Guid unknown = Guid.NewGuid();
         await Expect.FailReasonAsync(InstalledPlugIns.Load(unknown, new LoadOptions()).OnMainThread, RhinoReason.Missing);
         await Expect.FailReasonAsync(InstalledPlugIns.LoadsSilently(unknown).Write(value: true).OnMainThread, RhinoReason.Missing);
     }
-
-    [Fact]
-    public Task LoadedAndUnloadedFiltersPartitionTheHostCatalogWithoutDroppingOrDuplicatingAPlugIn()
-        => RhinoHost.RunAsync((
-            from installed in IO.lift(static () => PlugIn.GetInstalledPlugIns(localizedPlugInName: false).Keys
-                .Select(PlugIn.GetPlugInInfo).Where(static row => row is not null && row.PlugInType is not PlugInType.None)
-                .Select(static row => (row.Id, row.IsLoaded)).ToArray())
-            from loaded in InstalledPlugIns.Find(new PlugInFilter { Unloaded = false })
-            from dormant in InstalledPlugIns.Find(new PlugInFilter { Loaded = false })
-            select (installed, loaded, dormant)).Map(static catalog => {
-                Assert.NotEmpty(catalog.installed);
-                Assert.Equal(catalog.installed.OrderBy(static row => row.Id),
-                    catalog.loaded.Map(static row => (row.Id, true)).Concat(catalog.dormant.Map(static row => (row.Id, false))).OrderBy(static row => row.Id));
-                return unit;
-            }).OnMainThread);
 
     [Fact]
     public async Task LoadedPlugInRejectsAChangeOfLoadProtectionButAcceptsTheExistingSetting() {

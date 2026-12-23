@@ -49,6 +49,8 @@ internal sealed record WidgetShortcuts(uint Document, Func<Guid, Option<Key>> Fo
     private static readonly Atom<Routing> s_routing = Atom(new Routing([], None));
     private static readonly AsyncSemaphore s_turn = new(1);
 
+    // --- [LISTENING]
+
     internal IO<Unit> Listen()
         => Scopes.Acquired(
             (from first in IO.lift(static () => s_routing.Value.Mounts.IsEmpty)
@@ -61,26 +63,6 @@ internal sealed record WidgetShortcuts(uint Document, Func<Guid, Option<Key>> Fo
             })
                              from detached in when(closed.Mounts.IsEmpty, IO.lift(Detach)).As()
                              select unit).OnMainThread).Map(unit);
-
-    internal static bool Accepts(RhinoDoc document) => Input(document).IsSome;
-
-    private static unsafe Option<rhino_input_state_flags> Input(RhinoDoc document)
-        => (Native.Available
-                ? Native.Value<rhino_input_state_flags>(document, state => HostNative.rhino_input_state_read(document.RuntimeSerialNumber, state)).ToOption()
-                : Some(rhino_input_state_flags.none))
-            .Filter(state => (state & (rhino_input_state_flags.overlay_entering | rhino_input_state_flags.in_command | rhino_input_state_flags.prompt_active))
-                    is rhino_input_state_flags.none
-                && !document.IsCommandRunning && !RhinoGet.InGet(document) && RhinoDoc.ActiveDoc?.RuntimeSerialNumber == document.RuntimeSerialNumber
-                && (!OperatingSystem.IsMacOS() || ReceivesKeys(document)));
-
-    [SupportedOSPlatform("macos")]
-    private static bool ReceivesKeys(RhinoDoc document)
-        => NSApplication.SharedApplication.KeyWindow is { FirstResponder: { } responder } window
-            && responder is not (NSText or INSTextInputClient { HasMarkedText: true })
-            && NSTextInputContext.CurrentInputContext?.Client?.HasMarkedText is not true
-            && document.Views.ActiveView is { } view
-            && (Native.Available ? Viewports.Content(view).Bind(Viewports.Viewed).Exists(content => window.Equals(content.Window))
-                : Rhino.UI.RhinoEtoApp.MainWindowForDocument(document) is { } main && main.NativeHandle == window.Handle);
 
     private static void Attach() {
         RhinoApp.KeyboardEvent += Keyed;
@@ -107,6 +89,32 @@ internal sealed record WidgetShortcuts(uint Document, Func<Guid, Option<Key>> Fo
 
     private static void Clear() => ignore(s_routing.Swap(static held => held with { Pending = None, Revision = unchecked(held.Revision + 1ul) }));
 
+    // --- [INPUT]
+
+    internal static bool Accepts(RhinoDoc document) => Input(document).IsSome;
+
+    private static unsafe Option<rhino_input_state_flags> Input(RhinoDoc document)
+        => (Native.Available
+                ? Native.Value<rhino_input_state_flags>(document, state => HostNative.rhino_input_state_read(document.RuntimeSerialNumber, state)).ToOption()
+                : Some(rhino_input_state_flags.none))
+            .Filter(state => (state & (rhino_input_state_flags.overlay_entering | rhino_input_state_flags.in_command | rhino_input_state_flags.prompt_active))
+                    is rhino_input_state_flags.none
+                && !document.IsCommandRunning && !RhinoGet.InGet(document) && RhinoDoc.ActiveDoc?.RuntimeSerialNumber == document.RuntimeSerialNumber
+                && (!OperatingSystem.IsMacOS() || ReceivesKeys(document)));
+
+    [SupportedOSPlatform("macos")]
+    private static bool ReceivesKeys(RhinoDoc document)
+        => NSApplication.SharedApplication.KeyWindow is { FirstResponder: { } responder } window
+            && responder is not (NSText or INSTextInputClient { HasMarkedText: true })
+            && NSTextInputContext.CurrentInputContext?.Client?.HasMarkedText is not true
+            && document.Views.ActiveView is { } view
+            && (Native.Available ? Viewports.Content(view).Bind(Viewports.Viewed).Exists(content => window.Equals(content.Window))
+                : Rhino.UI.RhinoEtoApp.MainWindowForDocument(document) is { } main && main.NativeHandle == window.Handle);
+
+    internal static Guid ViewportOf(RhinoDoc document) => document.Views.ActiveView?.ActiveViewportID ?? Guid.Empty;
+
+    // --- [DISPATCH]
+
     private static void Keyed(int key)
         => (from document in Optional(RhinoDoc.ActiveDoc)
             from input in Input(document)
@@ -129,8 +137,6 @@ internal sealed record WidgetShortcuts(uint Document, Func<Guid, Option<Key>> Fo
                     .Map(stroke => Dispatched(document, stroke, routing)).IfNone(IO.lift(Clear)),
             _ => IO.lift(Clear),
         };
-
-    internal static Guid ViewportOf(RhinoDoc document) => document.Views.ActiveView?.ActiveViewportID ?? Guid.Empty;
 
     private static IO<Unit> Dispatched(RhinoDoc document, Stroke stroke, Routing routing) {
         bool Active() => s_routing.Value.Revision == routing.Revision && Input(document).Exists(stroke.Available) && ViewportOf(document) == stroke.Viewport;

@@ -309,6 +309,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                     : Written(capture, to, phase).Ensuring(outcome => outcome.IsFail ? Finish(capture, cancel: true) : unitIO))
                 : phase == EditPhase.Commit ? Finish(capture, cancel: true) : unitIO).As().Map(unit)).OnMainThread;
 
+    // --- [CAPTURES]
+
     private IO<Unit> Written(Capture capture, Point3d to, EditPhase phase)
         => capture.Contact is { Part.Input: PartInput.Hold { Drag: var drag } } contact
             ? _source.Together(drag.Moved(contact.Scope, contact.Anchor, to, phase, feedback: _edits.Feedback(capture), carriers: contact.Part.Motions))

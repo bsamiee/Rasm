@@ -81,6 +81,14 @@ public closed record GraphLayoutState {
 public sealed class SolvedGraphLayout {
     private readonly SolvedGeometry _geometry;
 
+    internal GraphSnapshot Snapshot { get; }
+
+    public HashMap<Key, PlacedGraphNode> Nodes { get; }
+    public Seq<PlacedGraphNode> OrderedNodes { get; }
+    internal Seq<PlacedGraphNode> Shown { get; }
+    public HashMap<Socket, PortAnchor> Ports { get; }
+    public Seq<PlacedFrame> Frames { get; }
+
     internal SolvedGraphLayout(GraphSnapshot snapshot, SolvedGeometry geometry) {
         Snapshot = snapshot;
         _geometry = geometry;
@@ -97,14 +105,9 @@ public sealed class SolvedGraphLayout {
             })).Strict();
     }
 
-    internal GraphSnapshot Snapshot { get; }
     public long Revision => Snapshot.Revision;
     public HashMap<Key, Vector2> Positions => _geometry.Positions;
-    public HashMap<Key, PlacedGraphNode> Nodes { get; }
-    public Seq<PlacedGraphNode> OrderedNodes { get; }
-    internal Seq<PlacedGraphNode> Shown { get; }
-    public HashMap<Socket, PortAnchor> Ports { get; }
-    public Seq<PlacedFrame> Frames { get; }
+
     public HashMap<Key, RoutedWire> Wires => _geometry.Wires;
     public SpatialIndex<Key> NodeIndex => _geometry.NodeIndex;
     public SpatialIndex<Socket> PortIndex => _geometry.PortIndex;
@@ -172,9 +175,6 @@ internal sealed record SolvedGeometry(
 internal sealed record PortPlacement(Vector2 Anchor, Vector2 Tangent, Vector2 Unit, Option<Key> Frame);
 
 internal sealed class LayoutRequest {
-    private static readonly ICache<GeometryKey, SolvedGeometry> s_cache =
-        new ConcurrentLruBuilder<GeometryKey, SolvedGeometry>().WithCapacity(64).WithAtomicGetOrAdd().Build();
-
     internal sealed record GeometryKey(
         Seq<(Key Key, Vector2 Size, bool Collapsed, Option<int> Rank, bool Pinned, Seq<(Key Key, bool Output, PortSide Side)> Ports)> Nodes,
         Seq<(Key Identity, Socket From, Socket To, Seq<Vector2> Relays, Option<RouteMode> Routing, float HitWidth, float Clearance)> Wires,
@@ -183,6 +183,18 @@ internal sealed class LayoutRequest {
         PhysicalAxis Flow,
         Vector2 Orientation,
         GraphLayoutOptions Options);
+
+    private static readonly ICache<GeometryKey, SolvedGeometry> s_cache =
+        new ConcurrentLruBuilder<GeometryKey, SolvedGeometry>().WithCapacity(64).WithAtomicGetOrAdd().Build();
+
+    internal GraphSnapshot Snapshot { get; }
+    internal GeometryKey Key { get; }
+    private Vector2 Cell { get; }
+    private PhysicalAxis Flow { get; }
+    private Vector2 Orientation { get; }
+    private GraphLayoutOptions Options { get; }
+    private Seq<(NodeFrame Frame, Seq<Key> Members)> Groups { get; }
+    private HashMap<Key, Vector2> Sizes { get; }
 
     internal LayoutRequest(
         GraphSnapshot snapshot, Vector2 cell, PhysicalAxis flow, Vector2 orientation,
@@ -209,15 +221,6 @@ internal sealed class LayoutRequest {
                 group.Frame is NodeFrame.Bounds bounds ? Some(bounds.Frame.Standardized) : None)).Strict(),
             cell, flow, orientation, Options);
     }
-
-    internal GraphSnapshot Snapshot { get; }
-    internal GeometryKey Key { get; }
-    private Vector2 Cell { get; }
-    private PhysicalAxis Flow { get; }
-    private Vector2 Orientation { get; }
-    private GraphLayoutOptions Options { get; }
-    private Seq<(NodeFrame Frame, Seq<Key> Members)> Groups { get; }
-    private HashMap<Key, Vector2> Sizes { get; }
 
     internal Option<SolvedGeometry> Cached => s_cache.TryGet(Key, out SolvedGeometry? hit) ? Optional(hit) : None;
 

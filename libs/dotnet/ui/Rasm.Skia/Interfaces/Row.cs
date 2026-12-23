@@ -12,14 +12,10 @@ using Rasm.Skia.Media;
 
 namespace Rasm.Skia.Interfaces;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Row<TState> where TState : notnull {
     private readonly Option<Option<Icon>> _icon;
-
-    private protected Row() { }
-
-    // --- [FACE]
 
     public Option<string> Name { get => field || Source.Map(static held => held.Name); init; }
     public Option<string> Help { get => field || Source.Bind(static held => held.Help); init; }
@@ -30,11 +26,13 @@ public closed record Row<TState> where TState : notnull {
     public Func<TState, bool> Shown { get; init; } = static _ => true;
     public Option<Key> Key { get => field || Source.Map(static held => held.Key) || Name.Map(static Key (name) => new Key.Named(name)); init; }
 
-    private Option<Property<TState>> Source => this is Field<TState> held ? Some(held.Property) : None;
-    internal virtual Seq<Row<TState>> Children => [];
     internal Option<Key> TemplateKey { get => field || Key; init; }
 
-    // --- [COMPOSITION]
+    private protected Row() { }
+
+    internal virtual Seq<Row<TState>> Children => [];
+
+    private Option<Property<TState>> Source => this is Field<TState> held ? Some(held.Property) : None;
 
     public abstract Row<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope) where TOuter : notnull;
 

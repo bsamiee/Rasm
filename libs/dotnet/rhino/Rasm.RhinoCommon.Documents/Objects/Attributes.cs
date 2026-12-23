@@ -200,33 +200,6 @@ public static unsafe class AttributeSteps {
     public static Step<ObjectAttributes> Decals(DecalEdit edit)
         => Step.Write<ObjectAttributes>(staged => Attributes.EditDecal(staged, edit).Map(unit));
 
-    // --- [IDENTITY]
-
-    public static Step<ObjectAttributes> Layer(RhinoDoc doc, ComponentRef<Layer> layer)
-        => Step.Write<ObjectAttributes>(staged => Layers.Table.Find(doc, layer).Bind(found => IO.lift(() => { staged.LayerIndex = found.Index; })));
-
-    public static Step<ObjectAttributes> Layer(int index)
-        => Step.Set<ObjectAttributes, int>(static row => row.LayerIndex, static (row, value) => row.LayerIndex = value, index);
-
-    public static Step<ObjectAttributes> Name(string name)
-        => Step.Set<ObjectAttributes, string>(static row => Conversions.Unset(Optional(row.Name)), static (row, value) => row.Name = value, name);
-
-    public static Step<ObjectAttributes> Space(ActiveSpace space)
-        => Step.Write<ObjectAttributes>(staged => IO.lift(() => Conversions.Known(space).Map(valid => {
-            staged.Space = valid;
-            return unit;
-        }))) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(row => row.Space == space),
-        };
-
-    public static Step<ObjectAttributes> Mode(ObjectMode mode)
-        => Step.Write<ObjectAttributes>(staged => IO.lift(() => Conversions.Known(mode).Map(valid => {
-            staged.Mode = valid;
-            return unit;
-        }))) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(row => row.Mode == mode),
-        };
-
     public static Step<ObjectAttributes> WireDensity(int density)
         => Step.Write<ObjectAttributes>(staged => IO.lift(() => Fault.Unless(density >= -1, RhinoReason.OutOfRange, density).Map(_ => {
             staged.WireDensity = density;
@@ -258,6 +231,33 @@ public static unsafe class AttributeSteps {
             return unit;
         }))) with {
             Holds = Some<Func<ObjectAttributes, bool>>(row => row.ClippingPlaneLabelStyle == style),
+        };
+
+    // --- [IDENTITY]
+
+    public static Step<ObjectAttributes> Layer(RhinoDoc doc, ComponentRef<Layer> layer)
+        => Step.Write<ObjectAttributes>(staged => Layers.Table.Find(doc, layer).Bind(found => IO.lift(() => { staged.LayerIndex = found.Index; })));
+
+    public static Step<ObjectAttributes> Layer(int index)
+        => Step.Set<ObjectAttributes, int>(static row => row.LayerIndex, static (row, value) => row.LayerIndex = value, index);
+
+    public static Step<ObjectAttributes> Name(string name)
+        => Step.Set<ObjectAttributes, string>(static row => Conversions.Unset(Optional(row.Name)), static (row, value) => row.Name = value, name);
+
+    public static Step<ObjectAttributes> Space(ActiveSpace space)
+        => Step.Write<ObjectAttributes>(staged => IO.lift(() => Conversions.Known(space).Map(valid => {
+            staged.Space = valid;
+            return unit;
+        }))) with {
+            Holds = Some<Func<ObjectAttributes, bool>>(row => row.Space == space),
+        };
+
+    public static Step<ObjectAttributes> Mode(ObjectMode mode)
+        => Step.Write<ObjectAttributes>(staged => IO.lift(() => Conversions.Known(mode).Map(valid => {
+            staged.Mode = valid;
+            return unit;
+        }))) with {
+            Holds = Some<Func<ObjectAttributes, bool>>(row => row.Mode == mode),
         };
 
     public static Step<ObjectAttributes> MarkupId(Option<Guid> id) {

@@ -28,6 +28,18 @@ namespace Darkroom.Interface.Grading;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class EffectRows {
+    private sealed record Readout(Property<Effect> Property, string Name, View Caption, bool Expanded, bool Ends, Fraction Ink) : IShapeReader<Field<Effect>> {
+        public Field<Effect> Read<T>() where T : notnull
+            => Property is Property<Effect, T> member
+                ? new Field<Effect, T>(member) {
+                    Control = new FieldForm<T>.Drawn(bound => !Expanded && bound.Domain is Domain<T>.Measured
+                        ? GradeTrack.Of(bound with { Name = Name }, label: Caption) with { Ends = Ends }
+                        : new View.Flex(PhysicalAxis.Horizontal, Caption.Stretched(PhysicalAxis.Horizontal),
+                            new Reading<T>(bound) { Style = new(None) { Opacity = Ink } }) { Gap = Gap.Row }),
+                }
+                : Fault.Of(SkiaReason.Derived, Property.Key).Throw<Field<Effect>>();
+    }
+
     internal static SKSizeI PatchSize { get; } = new(66, 36);
     private const int ProofSteps = 9;
     private static readonly StyleRole s_open = new();
@@ -222,18 +234,6 @@ internal static class EffectRows {
             Icon = DarkroomPanes.IconFor("Remove"),
             Emphasis = Emphasis.Destructive,
         };
-
-    private sealed record Readout(Property<Effect> Property, string Name, View Caption, bool Expanded, bool Ends, Fraction Ink) : IShapeReader<Field<Effect>> {
-        public Field<Effect> Read<T>() where T : notnull
-            => Property is Property<Effect, T> member
-                ? new Field<Effect, T>(member) {
-                    Control = new FieldForm<T>.Drawn(bound => !Expanded && bound.Domain is Domain<T>.Measured
-                        ? GradeTrack.Of(bound with { Name = Name }, label: Caption) with { Ends = Ends }
-                        : new View.Flex(PhysicalAxis.Horizontal, Caption.Stretched(PhysicalAxis.Horizontal),
-                            new Reading<T>(bound) { Style = new(None) { Opacity = Ink } }) { Gap = Gap.Row }),
-                }
-                : Fault.Of(SkiaReason.Derived, Property.Key).Throw<Field<Effect>>();
-    }
 
     public static Func<RhinoDoc, StateSource<EffectChain>, HostView.Section> Section { get; } = static (_, source) => new HostView.Section {
         Identity = typeof(DarkroomEffect),

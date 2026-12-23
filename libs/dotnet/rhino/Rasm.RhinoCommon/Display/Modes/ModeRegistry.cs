@@ -19,6 +19,33 @@ namespace Rasm.RhinoCommon.Display.Modes;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ModeRegistry(Guid owner, FolderPath package) {
+    private sealed record Plan(Guid Id, DisplayModeDefinition Mode, Preference<Option<ModeProfile>> Entry,
+        Option<ModeProfile> Prior, Option<ModeTable> Live, ModePatch Default, ModeNativeProfile Runtime) {
+        internal ModeTable Desired => Live.Match(
+            Some: held => Prior.Map(previous => held.Rebasing(previous.Table, Default.Table)).IfNone(held),
+            None: () => Default.Table);
+
+        internal IO<ModeNativeProfile> NativeAppearance()
+            => !Native.Available || Live.IsNone ? IO.pure(Runtime) :
+                from baseline in ModeStore.Baseline(Mode, Desired)
+                from current in ModeStore.Runtime(Id)
+                let previous = Prior.Bind(static profile => profile.Native).IfNone(ModeNativeProfile.Empty)
+                let observed = current.ChangesFrom(baseline).With(current.Selected(ModeStore.Authored(Id)))
+                let edited = Runtime.Selected(Mode.Appearance.Runtime).ChangesFrom(previous)
+                select previous.With(observed).Rebasing(previous, Runtime).With(edited);
+
+        internal IO<Option<Guid>> Commit()
+            => from desired in IO.lift(() => Desired)
+               from native in NativeAppearance()
+               let patch = Live.Match(held => Default.Applying(held, desired), () => Default with { Table = desired })
+               from changed in Native.Available || Live != Some(desired)
+                   ? ModeStore.Apply(Id, Mode, Live, patch, native)
+                   : IO.pure(Option<Guid>.None)
+               let profile = new ModeProfile(toSeq(Default.Table.Ordered), Conversions.Present(Runtime != ModeNativeProfile.Empty, Runtime))
+               from stored in when((Prior.IsSome || desired == Default.Table) && Prior != Some(profile), Entry.Write(Some(profile))).As()
+               select Live.IsNone ? Some(Id) : changed;
+    }
+
     private SettingsNode Records => new(new SettingsRoot.PlugInNode(owner), [nameof(DisplayModes)]);
 
     internal static IO<ModeRegistry> Current
@@ -60,33 +87,6 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
             select unit).Scoped();
 
     // --- [PLANS]
-
-    private sealed record Plan(Guid Id, DisplayModeDefinition Mode, Preference<Option<ModeProfile>> Entry,
-        Option<ModeProfile> Prior, Option<ModeTable> Live, ModePatch Default, ModeNativeProfile Runtime) {
-        internal ModeTable Desired => Live.Match(
-            Some: held => Prior.Map(previous => held.Rebasing(previous.Table, Default.Table)).IfNone(held),
-            None: () => Default.Table);
-
-        internal IO<ModeNativeProfile> NativeAppearance()
-            => !Native.Available || Live.IsNone ? IO.pure(Runtime) :
-                from baseline in ModeStore.Baseline(Mode, Desired)
-                from current in ModeStore.Runtime(Id)
-                let previous = Prior.Bind(static profile => profile.Native).IfNone(ModeNativeProfile.Empty)
-                let observed = current.ChangesFrom(baseline).With(current.Selected(ModeStore.Authored(Id)))
-                let edited = Runtime.Selected(Mode.Appearance.Runtime).ChangesFrom(previous)
-                select previous.With(observed).Rebasing(previous, Runtime).With(edited);
-
-        internal IO<Option<Guid>> Commit()
-            => from desired in IO.lift(() => Desired)
-               from native in NativeAppearance()
-               let patch = Live.Match(held => Default.Applying(held, desired), () => Default with { Table = desired })
-               from changed in Native.Available || Live != Some(desired)
-                   ? ModeStore.Apply(Id, Mode, Live, patch, native)
-                   : IO.pure(Option<Guid>.None)
-               let profile = new ModeProfile(toSeq(Default.Table.Ordered), Conversions.Present(Runtime != ModeNativeProfile.Empty, Runtime))
-               from stored in when((Prior.IsSome || desired == Default.Table) && Prior != Some(profile), Entry.Write(Some(profile))).As()
-               select Live.IsNone ? Some(Id) : changed;
-    }
 
     private Preference<Option<ModeProfile>> Stored(Guid id, bool standalone = false)
         => Preference.Stored<ModeProfile>(new PreferenceSource.Node(standalone ? Records.Child(nameof(DisplayModes.Ensure)) : Records, Hidden: true), new Key.Named(id.ToString("D")));

@@ -12,6 +12,8 @@ namespace Rasm.Skia.Mounting;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal readonly record struct Tween(SKRect Frame, Fraction Alpha) : IInterpolated<Tween> {
+    internal static Tween Of(LayoutNode layout) => new(layout.Frame, layout.View.Style.Opacity);
+
     private Vector4 Edges => new(Frame.Left, Frame.Top, Frame.Right, Frame.Bottom);
 
     public Option<Tween> Toward(Tween to, float progress) {
@@ -25,8 +27,6 @@ internal readonly record struct Tween(SKRect Frame, Fraction Alpha) : IInterpola
     public float Distance(Tween to) => float.Hypot(Vector4.Distance(Edges, to.Edges), Alpha.Distance(to.Alpha));
 
     internal SKRect Bounds() => SKRect.Create(Frame.Location, new SKSize(float.Max(0f, Frame.Width), float.Max(0f, Frame.Height)));
-
-    internal static Tween Of(LayoutNode layout) => new(layout.Frame, layout.View.Style.Opacity);
 }
 
 internal readonly record struct Decomposition(Vector3 Scale, Quaternion Rotation, Vector3 Translation, float Shear = 0f) : IInterpolated<Decomposition> {
@@ -65,6 +65,15 @@ internal readonly record struct TransformValue(Decomposition Affine, Vector3 Per
     internal static Option<TransformValue> From(SKMatrix raw)
         => Some(raw).Filter(Usable).Map(Normalized).Filter(Usable).Map(Decomposed);
 
+    internal Matrix4x4 Matrix {
+        get {
+            Matrix4x4 affine = Affine.Matrix;
+            return Projective ? affine with { M14 = Perspective.X, M24 = Perspective.Y, M44 = Perspective.Z } : affine;
+        }
+    }
+
+    internal SKMatrix SKMatrix => ((SKMatrix44)Matrix).Matrix;
+
     private static SKMatrix Normalized(SKMatrix raw) {
         float inv = 1f / raw.Persp2;
         return new SKMatrix(
@@ -81,15 +90,6 @@ internal readonly record struct TransformValue(Decomposition Affine, Vector3 Per
             : Decomposition.Planar(matrix);
         return new TransformValue(affine, new Vector3(normalized.Persp0, normalized.Persp1, 1f), projective);
     }
-
-    internal Matrix4x4 Matrix {
-        get {
-            Matrix4x4 affine = Affine.Matrix;
-            return Projective ? affine with { M14 = Perspective.X, M24 = Perspective.Y, M44 = Perspective.Z } : affine;
-        }
-    }
-
-    internal SKMatrix SKMatrix => ((SKMatrix44)Matrix).Matrix;
 
     public Option<TransformValue> Toward(TransformValue to, float progress) {
         bool projective = Projective || to.Projective;
@@ -109,7 +109,6 @@ internal readonly record struct TransformValue(Decomposition Affine, Vector3 Per
             && float.IsFinite(matrix.ScaleX) && float.IsFinite(matrix.SkewX) && float.IsFinite(matrix.TransX)
             && float.IsFinite(matrix.SkewY) && float.IsFinite(matrix.ScaleY) && float.IsFinite(matrix.TransY)
             && float.IsFinite(matrix.Persp0) && float.IsFinite(matrix.Persp1) && matrix.IsInvertible;
-
 }
 
 internal sealed record Exit(LayoutNode Last, NodePlace Place, Morph<Fraction> Opacity) {
@@ -119,7 +118,6 @@ internal sealed record Exit(LayoutNode Last, NodePlace Place, Morph<Fraction> Op
 internal readonly record struct LiveState(Seq<Key> Path, StyleState Tone);
 
 internal sealed record Tweens {
-
     internal static Tweens Idle { get; } = new();
 
     internal HashMap<LiveState, Morph<Fraction>> Fades { get; init; }
@@ -130,15 +128,13 @@ internal sealed record Tweens {
     internal HashMap<Key, Morph<Tween>> Panes { get; init; }
     internal HashMap<Seq<Key>, Exit> Leaving { get; init; }
 
-    // --- [CHANNELS]
-
     private static readonly Func<LayoutNode, Option<Tween>> s_framed = static layout => Some(Tween.Of(layout));
     private static readonly Func<LayoutNode, Option<TransformValue>> s_turned = static layout =>
         TransformValue.From(layout.View.Style.Transform.IfNone(SKMatrix.Identity));
     private static readonly Func<LayoutNode, Option<PlotPlane>> s_plotted = static layout => layout.View.Case<View.Plotted>().Map(static plotted => plotted.Plane);
     private static readonly Func<LayoutNode, Option<Figure>> s_traced = static layout => layout.View.Traced;
 
-    // --- [DERIVED]
+    // --- [SAMPLING]
 
     internal bool Running => !Fades.IsEmpty || !Transitions.IsEmpty || !Transforms.IsEmpty || !Planes.IsEmpty || !Figures.IsEmpty || !Panes.IsEmpty || !Leaving.IsEmpty;
 
@@ -332,7 +328,20 @@ internal sealed record Tweens {
             .Filter(static layout => layout.Style.Motion != MotionLevel.None)
             .Bind(value) == Some(morph.To));
 
-    // --- [FADE]
+    internal (Tweens Tweens, HashMap<Key, Damage> Damage) Tick(
+        HashMap<Key, PaneTree> trees, HashMap<Key, PaneTree> priorSampled, HashMap<Key, PaneTree> nextSampled,
+        HashSet<Key> closing, Tweens activeBeforeCull, NodaTime.Duration now)
+        => (this with {
+            Fades = Fades.Filter(fade => !fade.Settled(now)),
+            Transitions = Transitions.Filter(morph => !morph.Settled(now)),
+            Transforms = Transforms.Filter(morph => !morph.Settled(now)),
+            Planes = Planes.Filter(morph => !morph.Settled(now)),
+            Figures = Figures.Filter(morph => !morph.Settled(now)),
+            Panes = Panes.Filter((pane, morph) => !morph.Settled(now) || closing.Contains(pane)),
+            Leaving = Leaving.Filter((path, left) => !left.Opacity.Settled(now) || (path.Count is 1 && path.Head.Exists(closing.Contains))),
+        }, trees.Map((pane, tree) => activeBeforeCull.Reach(tree, priorSampled.Find(pane).IfNone(tree), nextSampled.Find(pane).IfNone(tree))));
+
+    // --- [FADES]
 
     internal (Tweens Tweens, Damage Damage) Fading(PaneTree prior, PaneTree tree, HashSet<LiveState> was, HashSet<LiveState> active, NodaTime.Duration now) {
         HashSet<LiveState> changed = was.SymmetricExcept(active).Filter(key => key.Path.Head == Some(tree.Pane));
@@ -368,19 +377,4 @@ internal sealed record Tweens {
             : from layout in tree.Index.Find(key.Path)
               from bounds in tree.Bounds(key.Path)
               select (bounds, layout.Style.Transition.IfNone(() => Timed(layout).Tone));
-
-    // --- [TICK]
-
-    internal (Tweens Tweens, HashMap<Key, Damage> Damage) Tick(
-        HashMap<Key, PaneTree> trees, HashMap<Key, PaneTree> priorSampled, HashMap<Key, PaneTree> nextSampled,
-        HashSet<Key> closing, Tweens activeBeforeCull, NodaTime.Duration now)
-        => (this with {
-            Fades = Fades.Filter(fade => !fade.Settled(now)),
-            Transitions = Transitions.Filter(morph => !morph.Settled(now)),
-            Transforms = Transforms.Filter(morph => !morph.Settled(now)),
-            Planes = Planes.Filter(morph => !morph.Settled(now)),
-            Figures = Figures.Filter(morph => !morph.Settled(now)),
-            Panes = Panes.Filter((pane, morph) => !morph.Settled(now) || closing.Contains(pane)),
-            Leaving = Leaving.Filter((path, left) => !left.Opacity.Settled(now) || (path.Count is 1 && path.Head.Exists(closing.Contains))),
-        }, trees.Map((pane, tree) => activeBeforeCull.Reach(tree, priorSampled.Find(pane).IfNone(tree), nextSampled.Find(pane).IfNone(tree))));
 }

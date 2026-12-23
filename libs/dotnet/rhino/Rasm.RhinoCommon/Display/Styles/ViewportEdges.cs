@@ -161,8 +161,6 @@ public sealed partial record ViewportStyle {
                 : IO.lift(() => Apply(value, draft.DisplayAttributes)))], []), reset);
     }
 
-    private static int PixelCount(float width) => int.CreateSaturating(float.Round(width, MidpointRounding.AwayFromZero));
-
     private static readonly HashMap<ViewportLine, LineChannel> s_lines = HashMap<ViewportLine, LineChannel>(
         (ViewportLine.Surface, new(
             static (attributes, value) => (attributes.ShowSurfaceEdge, attributes.ShowSurfaceEdges) = (value, value || attributes.ShowSurfaceNakedEdge),
@@ -247,6 +245,8 @@ public sealed partial record ViewportStyle {
 
     public static StyleSlot<ViewportEdges> Lines { get; } = new(static value => new([value.Appearance], []),
         static () => toSeq(Enum.GetValues<ViewportLine>()).Fold(DisplayModeAppearance.Empty, static (appearance, line) => appearance + Restore(line)));
+
+    private static int PixelCount(float width) => int.CreateSaturating(float.Round(width, MidpointRounding.AwayFromZero));
 
     private static DisplayModeAppearance Restore<T>(Func<DisplayPipelineAttributes, T> read, Action<DisplayPipelineAttributes, T> write)
         => new ModeSetting<T>(read, write).Reset();

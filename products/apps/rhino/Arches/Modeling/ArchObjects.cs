@@ -7,7 +7,7 @@ using Rasm.RhinoCommon.Documents.Units;
 
 namespace Arches.Modeling;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class ArchObjects {
     public static CustomObjectDefinition<Arch> Definition { get; } = new(
@@ -24,6 +24,8 @@ internal static class ArchObjects {
         Description = ("arch", "arches"),
     };
 }
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [Guid("0328037c-264c-4563-9343-08d885e7d8ac")]
 internal sealed class ArchCurveObject : DefinedCurveObject<ArchCurveObject, Arch>, IDefined<CustomObjectDefinition<Arch>> {

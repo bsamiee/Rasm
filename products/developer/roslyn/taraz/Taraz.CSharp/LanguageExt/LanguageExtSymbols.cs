@@ -27,6 +27,13 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
         .. Resolve(host, prelude, "T:LanguageExt.IO`1", "T:LanguageExt.IO", "T:LanguageExt.Eff", "T:LanguageExt.Eff`1", "T:LanguageExt.Eff`2"),
     ];
     private readonly ImmutableArray<ISymbol> _scopes = Resolve(host, prelude, "M:LanguageExt.IO`1.Bracket", "M:LanguageExt.IO`1.BracketFail", "O:LanguageExt.IO`1.Fork");
+    private readonly ImmutableArray<ISymbol> _transactionCalls = Resolve(host, prelude,
+        "O:LanguageExt.Prelude.atomic", "O:LanguageExt.Prelude.snapshot", "O:LanguageExt.Prelude.serial");
+    private readonly ImmutableArray<ISymbol> _transactionEffects = Resolve(host, prelude,
+        "O:LanguageExt.Prelude.atomicIO", "O:LanguageExt.Prelude.snapshotIO", "O:LanguageExt.Prelude.serialIO");
+    private readonly ImmutableArray<ISymbol> _nones = Resolve(host, prelude, "F:LanguageExt.Prelude.None", "F:LanguageExt.Option`1.None");
+    private readonly INamedTypeSymbol? _fail = Type(host, prelude, "T:LanguageExt.Fail`1");
+    private readonly ImmutableArray<ISymbol> _cleanups = host.Members(MemberRole.Cleanup);
 
     internal LanguageExtSymbols(CompilationStart host) : this(host, host.Type("T:LanguageExt.Prelude")) { }
 
@@ -69,12 +76,6 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
 
     internal ImmutableArray<ISymbol> Lifts { get; } = Resolve(host, prelude, "O:LanguageExt.IO.lift", "O:LanguageExt.IO.liftAsync", "O:LanguageExt.IO.liftVAsync");
 
-    private readonly ImmutableArray<ISymbol> _transactionCalls = Resolve(host, prelude,
-        "O:LanguageExt.Prelude.atomic", "O:LanguageExt.Prelude.snapshot", "O:LanguageExt.Prelude.serial");
-
-    private readonly ImmutableArray<ISymbol> _transactionEffects = Resolve(host, prelude,
-        "O:LanguageExt.Prelude.atomicIO", "O:LanguageExt.Prelude.snapshotIO", "O:LanguageExt.Prelude.serialIO");
-
     internal ImmutableArray<ISymbol> Runs { get; } = Resolve(host, prelude,
         "O:LanguageExt.IO`1.Run", "O:LanguageExt.IO`1.RunAsync", "O:LanguageExt.IOExtensions.Run", "O:LanguageExt.IOExtensions.RunAsync",
         "O:LanguageExt.IOExtensions.RunSafe", "O:LanguageExt.IOExtensions.RunSafeAsync",
@@ -93,10 +94,6 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
 
     internal ImmutableArray<ISymbol> Fallbacks { get; } = Resolve(host, prelude, "O:LanguageExt.Option`1.IfNone");
 
-    private readonly ImmutableArray<ISymbol> _nones = Resolve(host, prelude, "F:LanguageExt.Prelude.None", "F:LanguageExt.Option`1.None");
-
-    private readonly INamedTypeSymbol? _fail = Type(host, prelude, "T:LanguageExt.Fail`1");
-
     internal ImmutableArray<ISymbol> Guards { get; } = Resolve(host, prelude, "O:LanguageExt.Prelude.guard", "O:LanguageExt.Prelude.guardnot");
 
     internal ImmutableArray<ISymbol> Failures { get; } = Resolve(host, prelude,
@@ -111,8 +108,6 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
         "O:LanguageExt.Prelude.Success", "O:LanguageExt.Prelude.FinSucc", "O:LanguageExt.Prelude.SuccessEff");
 
     internal ImmutableArray<ISymbol> ErrorThrows { get; } = Resolve(host, prelude, "M:LanguageExt.Common.Error.Throw", "M:LanguageExt.Common.Error.Throw``1");
-
-    private readonly ImmutableArray<ISymbol> _cleanups = host.Members(MemberRole.Cleanup);
 
     internal ImmutableArray<ISymbol> Acquisitions { get; } = Resolve(host, prelude, "O:LanguageExt.Prelude.use", "O:LanguageExt.Prelude.useAsync");
 
@@ -187,6 +182,8 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
         && IsKind(carrier) && SymbolEqualityComparer.Default.Equals(declared.ReturnType, element)
         && !(declared.Name is "Flatten" or "flatten" && InAssemblyOf(declared, Prelude))
         && declared.Parameters.Skip(skipped).All(static parameter => parameter.IsOptional);
+
+    // --- [SOURCES]
 
     internal IOperation? NarrowedOperand(IOperation operation)
         => TargetSymbol(operation) is IMethodSymbol method

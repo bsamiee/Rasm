@@ -12,7 +12,7 @@ using Rhino;
 
 namespace Arches;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     public double Stilt { get; init; }
@@ -24,6 +24,16 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool OutwardDepth { get; init; }
+
+    private static readonly ICache<(ArchShape Shape, ArchRing Ring, double Span), RingSection> s_sections =
+        new ConcurrentLruBuilder<(ArchShape Shape, ArchRing Ring, double Span), RingSection>().WithCapacity(64).WithAtomicGetOrAdd().Build();
+
+    private static readonly ConditionalWeakTable<Arch, Lazy<Fin<Seq<Arch>>>> s_bays = [];
+
+    private static readonly ConditionalWeakTable<Arch, Lazy<Seq<Point3d>>> s_contours = [];
+
+    private static readonly ICache<(ArchShape Shape, Option<RingSection> Section, double Floor), Seq<Complex>> s_envelopes =
+        new ConcurrentLruBuilder<(ArchShape, Option<RingSection>, double), Seq<Complex>>().WithCapacity(128).WithAtomicGetOrAdd().Build();
 
     // --- [PLACE]
 
@@ -41,9 +51,6 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     [JsonIgnore]
     public Rhino.Geometry.Plane Facing => new(Span.Frame.Origin + Up * Stilt, Span.Frame.XAxis, Up);
-
-    private static readonly ICache<(ArchShape Shape, ArchRing Ring, double Span), RingSection> s_sections =
-        new ConcurrentLruBuilder<(ArchShape Shape, ArchRing Ring, double Span), RingSection>().WithCapacity(64).WithAtomicGetOrAdd().Build();
 
     [JsonIgnore]
     public Option<RingSection> Section => Ring.Map(SectionOf);
@@ -65,23 +72,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     [JsonIgnore]
     public bool Plumb => Up.IsParallelTo(Vector3d.ZAxis) is not 0;
 
-    private static readonly ConditionalWeakTable<Arch, Lazy<Fin<Seq<Arch>>>> s_bays = [];
-
-    internal Fin<Seq<Arch>> Bays => Resolved();
-
-    private Fin<Seq<Arch>> Resolved(Option<Seq<ArchSpan>> fitted = default)
-        => Row is { Bays: 1, Rail.IsNone: true } ? Seq(this)
-            : s_bays.GetValue(this, arch => new(() => fitted.Match<Fin<Seq<ArchSpan>>>(
-                Some: spans => spans,
-                None: () => arch.Row.Spans(arch)).Map(spans => spans.Map((span, index) =>
-                arch with { Span = span, Row = new(), Wall = arch.Wall.Bind(wall => wall.AtBay(index)) }).Strict()))).Value;
-
-    internal Seq<Arch> Stood => Bays.ToOption().IfNone([]);
-
-    private static readonly ConditionalWeakTable<Arch, Lazy<Seq<Point3d>>> s_contours = [];
-
-    private static readonly ICache<(ArchShape Shape, Option<RingSection> Section, double Floor), Seq<Complex>> s_envelopes =
-        new ConcurrentLruBuilder<(ArchShape, Option<RingSection>, double), Seq<Complex>>().WithCapacity(128).WithAtomicGetOrAdd().Build();
+    // --- [OUTLINES]
 
     [JsonIgnore]
     public Seq<Point3d> Contour
@@ -113,6 +104,8 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
         return point => ((point - frame.Origin) * frame.YAxis < 0d ? jamb : crown) * point;
     }
 
+    // --- [BAYS]
+
     [JsonIgnore]
     public double Pier => Row.Pier.IfNone(() => 2d * Ring.Map(static ring => ring.Foot).IfNone(0d));
 
@@ -120,6 +113,17 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     public int RowCapacity => int.Max(1, ArchRing.MaximumStones * ArchRing.MaximumStones /
         int.Max(int.Max(1, Shape.Profile.Arcs.Count), Ring.Map(ring => int.Clamp(ring.Count, 1, ArchRing.MaximumStones)
             + (Stilt > 0d ? 2 * ArchRing.MaximumStones : 0)).IfNone(1)));
+
+    internal Fin<Seq<Arch>> Bays => Resolved();
+
+    private Fin<Seq<Arch>> Resolved(Option<Seq<ArchSpan>> fitted = default)
+        => Row is { Bays: 1, Rail.IsNone: true } ? Seq(this)
+            : s_bays.GetValue(this, arch => new(() => fitted.Match<Fin<Seq<ArchSpan>>>(
+                Some: spans => spans,
+                None: () => arch.Row.Spans(arch)).Map(spans => spans.Map((span, index) =>
+                arch with { Span = span, Row = new(), Wall = arch.Wall.Bind(wall => wall.AtBay(index)) }).Strict()))).Value;
+
+    internal Seq<Arch> Stood => Bays.ToOption().IfNone([]);
 
     // --- [ACCEPTANCE]
 

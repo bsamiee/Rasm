@@ -85,6 +85,13 @@ public sealed record Settlement(IO<Unit> Accept, IO<Unit> Discard) : Monoid<Sett
 public sealed record StateReading<T>(IO<T> Read, Source<Unit> Changed) where T : notnull;
 
 internal sealed class Broadcast<T>(bool replay = false) where T : notnull {
+    private sealed record UntilEnd : TransducerM<IO, Option<T>, T> {
+        public override ReducerM<IO, Option<T>, TState> Reduce<TState>(ReducerM<IO, T, TState> reducer)
+            => (state, item) => item.Match(
+                Some: value => reducer(state, value),
+                None: () => Reduced.DoneIO(state));
+    }
+
     private readonly Lock _gate = new();
     private Option<(Option<T> Latest, HashSet<Channel<T>> Subscribers)> _state =
         Some((Option<T>.None, HashSet<Channel<T>>()));
@@ -129,13 +136,6 @@ internal sealed class Broadcast<T>(bool replay = false) where T : notnull {
     private void Unsubscribed(Channel<T> channel) {
         lock (_gate) _state = _state.Map(held => (held.Latest, held.Subscribers.Remove(channel)));
         _ = channel.Writer.TryComplete();
-    }
-
-    private sealed record UntilEnd : TransducerM<IO, Option<T>, T> {
-        public override ReducerM<IO, Option<T>, TState> Reduce<TState>(ReducerM<IO, T, TState> reducer)
-            => (state, item) => item.Match(
-                Some: value => reducer(state, value),
-                None: () => Reduced.DoneIO(state));
     }
 }
 
@@ -189,15 +189,9 @@ public sealed class Settlements {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class StateSource {
+    private sealed record Prepared(IO<Unit> Write, IO<Unit> Revert, bool Atomic);
 
     // --- [SOURCES]
-
-    internal static KeyedCommit<T> Keyed<T>(Commit<T> commit, Option<HashSet<Key>> selection = default, bool exact = false) where T : notnull
-        => new(commit.Name, (key, value) => selection.ForAll(selected => selected.Contains(key)) ? commit.Change(value)
-            : exact ? Fault.Of(SkiaReason.Order, key) : value) {
-            Selection = selection,
-            Uniform = selection.IsNone ? Some(commit.Change) : None,
-        };
 
     public static StateSource<T> Held<T>(T initial) where T : notnull => Held(Seq(new Target<T>(new Key.Ordinal(0), initial)));
 
@@ -215,6 +209,13 @@ public static class StateSource {
 
         return Keyed(readKeyed, changes.Source, writeKeyed, atomic: true);
     }
+
+    internal static KeyedCommit<T> Keyed<T>(Commit<T> commit, Option<HashSet<Key>> selection = default, bool exact = false) where T : notnull
+        => new(commit.Name, (key, value) => selection.ForAll(selected => selected.Contains(key)) ? commit.Change(value)
+            : exact ? Fault.Of(SkiaReason.Order, key) : value) {
+            Selection = selection,
+            Uniform = selection.IsNone ? Some(commit.Change) : None,
+        };
 
     public static StateSource<T> Keyed<T>(
         IO<Seq<Target<T>>> read, Source<Unit> changed, Func<KeyedCommit<T>, IO<Unit>> write, bool atomic = false)
@@ -426,8 +427,6 @@ public static class StateSource {
             compose(split, static parts => ((parts.Item1, parts.Item2, parts.Item3, parts.Item4, parts.Item5), parts.Item6)));
 
     // --- [COMMITS]
-
-    private sealed record Prepared(IO<Unit> Write, IO<Unit> Revert, bool Atomic);
 
     private static Fin<Prepared> Staged<T>(TargetBoundary<T> part, string name, Seq<Target<T>> held, Func<Key, T, Fin<T>> change) where T : notnull
         => Changed(held, change).Map(next => Replacing(part, name, Differences(held, next)));

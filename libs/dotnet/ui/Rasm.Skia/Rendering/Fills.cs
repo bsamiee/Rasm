@@ -6,22 +6,11 @@ using Wacton.Unicolour;
 
 namespace Rasm.Skia.Rendering;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record FillKey(LayoutNode Layout, int Index, HashMap<StyleState, float> Tones, SKRect Frame, float Headroom, float Clock, Option<SKPoint> Pointer);
 
 internal sealed record FillContext(PaintPass Pass, LayoutNode Layout, PaintContext Context, SKRect Frame, int Index) {
-    internal Option<SKColorF> Color(ColorValue value) => Context.Color(value, Layout);
-    internal Option<Unicolour> Pigment(ColorValue value) => Context.Pigment(value, Layout);
-
-    internal FillKey Key(PaintInputs inputs)
-        => new(Layout, Index, Context.Tones, Frame, inputs.RequestsHeadroom ? Pass.Cache.Boundary.Headroom : 0f,
-            inputs.Timed || inputs.Arts.Exists(icon => icon switch {
-                Icon.Art art => Pass.Art(Layout, art).Exists(static media => media.Media.Animated),
-                Icon.Outlined => false,
-            }) ? (float)Pass.Time(Layout).TotalSeconds : 0f,
-            inputs.Pointing ? Pass.PointerAt(Layout) : None);
-
     internal PaintTarget Target
         => new(Frame, Color, length => Layout.Style[length], icon => icon switch {
             Icon.Art art => Pass.ArtFrame(Layout, art),
@@ -33,6 +22,17 @@ internal sealed record FillContext(PaintPass Pass, LayoutNode Layout, PaintConte
             Boundary = Pass.Cache.Boundary,
             ResolvePigment = Pigment,
         };
+
+    internal Option<SKColorF> Color(ColorValue value) => Context.Color(value, Layout);
+    internal Option<Unicolour> Pigment(ColorValue value) => Context.Pigment(value, Layout);
+
+    internal FillKey Key(PaintInputs inputs)
+        => new(Layout, Index, Context.Tones, Frame, inputs.RequestsHeadroom ? Pass.Cache.Boundary.Headroom : 0f,
+            inputs.Timed || inputs.Arts.Exists(icon => icon switch {
+                Icon.Art art => Pass.Art(Layout, art).Exists(static media => media.Media.Animated),
+                Icon.Outlined => false,
+            }) ? (float)Pass.Time(Layout).TotalSeconds : 0f,
+            inputs.Pointing ? Pass.PointerAt(Layout) : None);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

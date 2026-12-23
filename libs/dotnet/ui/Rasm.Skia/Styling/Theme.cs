@@ -11,11 +11,15 @@ using Wacton.Unicolour.Datasets;
 
 namespace Rasm.Skia.Styling;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale, Rounding Rounding) {
-
-    // --- [SCHEMES]
+    public Elevation Elevation { get; init; } = new(Drop: 0.1f, Spread: 0.35f, Strength: 0.24f);
+    public Timing Timing { get; init; } = new();
+    public MotionLevel Motion { get; init; } = MotionLevel.Full;
+    public IconFamily Icons { get; init; } = IconFamily.Lucide;
+    public HashMap<Tier, TierStyle> Tiers { get; init; } = TierStyle.Standard;
+    public StyleSheet Rules { get; init; } = StyleSheet.Empty;
 
     public static Theme Of(HostAppearance host)
         => new(host.Palette, new Metrics(host.ControlHeight),
@@ -38,17 +42,6 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
             Tiers = TierStyle.Standard.Union(host.Tiers, static (_, _, stated) => stated)
                 .Map(static (tier, style) => tier == Tier.Panel || tier == Tier.Body ? style : style with { Backdrop = new Backdrop.Glass(GlassStyle.Regular) }),
         };
-
-    // --- [TOKENS]
-
-    public Elevation Elevation { get; init; } = new(Drop: 0.1f, Spread: 0.35f, Strength: 0.24f);
-    public Timing Timing { get; init; } = new();
-    public MotionLevel Motion { get; init; } = MotionLevel.Full;
-    public IconFamily Icons { get; init; } = IconFamily.Lucide;
-    public HashMap<Tier, TierStyle> Tiers { get; init; } = TierStyle.Standard;
-    public StyleSheet Rules { get; init; } = StyleSheet.Empty;
-
-    // --- [SOLVING]
 
     public Fin<SolvedTheme> Solved(HostAppearance host) {
         (double Strong, double Soft, double Mark) floors = host.Choices.Contains(DisplayChoice.MoreContrast) ? Palette.MoreContrast : Palette.Contrast;
@@ -313,14 +306,6 @@ public sealed record TierStyle(Backdrop Backdrop, Gap Inset) {
 }
 
 public closed record Backdrop {
-    internal Seq<Filter> Effects => this switch {
-        Blur { Saturation: not 1d and var saturation } blur
-            => Filter.Css.Validated(FilterFunction.Saturate, (float)saturation).Map(static Filter (css) => css).ToOption().ToSeq() + blur.Filters,
-        Blur blur => blur.Filters,
-        Glass glass => glass.Filters,
-        Solid => [],
-    };
-
     public sealed record Solid : Backdrop;
 
     public sealed record Blur(Metric Radius) : Backdrop {
@@ -333,6 +318,14 @@ public closed record Backdrop {
         public Option<float> Refraction { get; init; }
         public Seq<Filter> Filters { get; init; }
     }
+
+    internal Seq<Filter> Effects => this switch {
+        Blur { Saturation: not 1d and var saturation } blur
+            => Filter.Css.Validated(FilterFunction.Saturate, (float)saturation).Map(static Filter (css) => css).ToOption().ToSeq() + blur.Filters,
+        Blur blur => blur.Filters,
+        Glass glass => glass.Filters,
+        Solid => [],
+    };
 }
 
 public sealed record GlassStyle((Vector2 Side, Vector2 End) Light, (Vector2 Side, Vector2 End) Dark) {

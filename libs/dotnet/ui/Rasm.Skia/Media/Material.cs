@@ -7,43 +7,9 @@ using Wacton.Unicolour;
 
 namespace Rasm.Skia.Media;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Material {
-
-    // --- [SHADERS]
-
-    internal virtual PaintInputs Inputs => default;
-
-    internal abstract Option<SKShader> Shader(PaintTarget target);
-
-    private static Option<SKShader> Pictured(SKRect frame, Action<SKCanvas> draw)
-        => ImageRules.FinitePositive(frame.Size)
-            ? PaintCache.Recorded(frame, draw).Using(picture => Optional(picture.ToShader(SKShaderTileMode.Decal, SKShaderTileMode.Decal, SKFilterMode.Linear, SKMatrix.Identity, frame)))
-            : None;
-
-    private static SKMatrix ToMatrix(Matrix3x2 matrix) => new(matrix.M11, matrix.M21, matrix.M31, matrix.M12, matrix.M22, matrix.M32, 0f, 0f, 1f);
-
-    private static SKMatrix Placed(SKRect frame, SKRect natural, Option<Matrix3x2> transform)
-        => transform.Match(
-            Some: held => ToMatrix(held).PostConcat(SKMatrix.CreateTranslation(frame.Left, frame.Top)),
-            None: () => ImageFit.Mapping(natural, frame));
-
-    internal static Option<SKShader> Placed(Func<SKShader?> create, SKMatrix matrix) {
-        SKShader? shader = null;
-        try {
-            shader = create();
-            SKShader? placed = shader is null || matrix.IsIdentity ? shader : shader.WithLocalMatrix(matrix);
-            if (ReferenceEquals(placed, shader))
-                shader = null;
-            return Optional(placed);
-        } finally {
-            shader?.Dispose();
-        }
-    }
-
-    // --- [CASES]
-
     public sealed record Solid(ColorValue Color) : Material {
         internal override Option<SKShader> Shader(PaintTarget target) => target.Resolve(Color).Map(static color => SKShader.CreateColor(color, SkiaColors.Srgb));
     }
@@ -71,14 +37,14 @@ public closed record Material {
 
         private Drawn(RuntimeEffect<SKShader> effect) => _effect = effect;
 
-        internal override PaintInputs Inputs => _effect.Inputs;
-
         [MethodShape]
         public static Fin<Drawn> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default,
             HashMap<string, Material> children = default, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms = default,
             HashMap<string, SKRuntimeEffectChild> nativeChildren = default)
             => RuntimeEffect<SKShader>.Validated(SKRuntimeEffect.CreateShader, static (program, values, effects, local) => program.ToShader(values, effects, local),
                 sksl, colors, lengths, children, uniforms, nativeChildren).Map(static effect => new Drawn(effect));
+
+        internal override PaintInputs Inputs => _effect.Inputs;
 
         internal override Option<SKShader> Shader(PaintTarget target)
             => _effect.Bound(target, SKMatrix.CreateTranslation(target.Frame.Left, target.Frame.Top));
@@ -154,9 +120,52 @@ public closed record Material {
                 .Filter(static picture => ImageRules.FinitePositive(picture.CullRect.Size))
                 .Bind(picture => Optional(picture.ToShader(Tile, Tile, SKFilterMode.Linear, Placed(target.Frame, picture.CullRect, Transform), picture.CullRect)));
     }
+
+    internal virtual PaintInputs Inputs => default;
+
+    internal abstract Option<SKShader> Shader(PaintTarget target);
+
+    private static Option<SKShader> Pictured(SKRect frame, Action<SKCanvas> draw)
+        => ImageRules.FinitePositive(frame.Size)
+            ? PaintCache.Recorded(frame, draw).Using(picture => Optional(picture.ToShader(SKShaderTileMode.Decal, SKShaderTileMode.Decal, SKFilterMode.Linear, SKMatrix.Identity, frame)))
+            : None;
+
+    private static SKMatrix ToMatrix(Matrix3x2 matrix) => new(matrix.M11, matrix.M21, matrix.M31, matrix.M12, matrix.M22, matrix.M32, 0f, 0f, 1f);
+
+    private static SKMatrix Placed(SKRect frame, SKRect natural, Option<Matrix3x2> transform)
+        => transform.Match(
+            Some: held => ToMatrix(held).PostConcat(SKMatrix.CreateTranslation(frame.Left, frame.Top)),
+            None: () => ImageFit.Mapping(natural, frame));
+
+    internal static Option<SKShader> Placed(Func<SKShader?> create, SKMatrix matrix) {
+        SKShader? shader = null;
+        try {
+            shader = create();
+            SKShader? placed = shader is null || matrix.IsIdentity ? shader : shader.WithLocalMatrix(matrix);
+            if (ReferenceEquals(placed, shader))
+                shader = null;
+            return Optional(placed);
+        } finally {
+            shader?.Dispose();
+        }
+    }
 }
 
 public closed record GradientShape {
+    public sealed record Linear(float Angle) : GradientShape;
+
+    public sealed record Axial(UnitLine Axis) : GradientShape;
+
+    public sealed record Radial(UnitPoint Center) : GradientShape {
+        public Factor Radius { get; init; } = Factor.Unit;
+    }
+
+    public sealed record Sweep(UnitPoint Center, float Start) : GradientShape {
+        public float Span { get; init; } = 360f;
+    }
+
+    public sealed record Conical(UnitPoint From, Fraction FromRadius, UnitPoint To, Fraction ToRadius) : GradientShape;
+
     internal SKShader? Shader(SKRect frame, SKColorF[] colors, SKColorSpace space, float[] positions, SKShaderTileMode tile, SKMatrix local) {
         Vector2 size = new(frame.Width, frame.Height);
         return this switch {
@@ -182,20 +191,6 @@ public closed record GradientShape {
             => SKShader.CreateSweepGradient(center, colors, space, positions, tile, 0f, float.Abs(span),
                 SKMatrix.CreateScale(1f, float.CopySign(1f, span), center.X, center.Y).PostConcat(SKMatrix.CreateRotationDegrees(start % 360f, center.X, center.Y)).PostConcat(local));
     }
-
-    public sealed record Linear(float Angle) : GradientShape;
-
-    public sealed record Axial(UnitLine Axis) : GradientShape;
-
-    public sealed record Radial(UnitPoint Center) : GradientShape {
-        public Factor Radius { get; init; } = Factor.Unit;
-    }
-
-    public sealed record Sweep(UnitPoint Center, float Start) : GradientShape {
-        public float Span { get; init; } = 360f;
-    }
-
-    public sealed record Conical(UnitPoint From, Fraction FromRadius, UnitPoint To, Fraction ToRadius) : GradientShape;
 }
 
 internal sealed record PaintTarget(SKRect Frame, Func<ColorValue, Option<SKColorF>> Resolve, Func<StyleLength, float> Length, Func<Icon, Option<SKPicture>> Art) {

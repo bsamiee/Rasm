@@ -3,7 +3,7 @@ using Rasm.Skia.Media;
 
 namespace Rasm.Skia.Styling;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record IconGlyph(Shape.Outlined Outline) {
     public Option<IconSet> Set { get; init; }

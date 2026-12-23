@@ -13,6 +13,11 @@ namespace Rasm.Imaging.Benchmarks.Pixels;
 [BenchmarkCategory("Pixels", CpuCounterDiagnoser.ProcessCounters)]
 public class PixelFrameBenchmarks {
     private PixelFrame? _frame;
+    private Vector4[] _canvas = [];
+    private ulong _canvasExpected;
+
+    private float[] _samples = [];
+    private ulong _samplesExpected;
 
     [ParamsAllValues]
     public PictureSize Size { get; init; }
@@ -37,9 +42,6 @@ public class PixelFrameBenchmarks {
         => window.Contains(x, y) ? frame.View.Span[y - window.Y, x - window.X] : Vector4.Zero;
 
     // --- [CANVAS]
-
-    private Vector4[] _canvas = [];
-    private ulong _canvasExpected;
 
     [GlobalSetup(Target = nameof(Copy))]
     public void PrepareCanvas() {
@@ -66,9 +68,6 @@ public class PixelFrameBenchmarks {
     public void VerifyCanvas() => DigestValidator.RequireEqual(nameof(Copy), _canvasExpected, DigestValidator.HashSpan(_canvas));
 
     // --- [SAMPLES]
-
-    private float[] _samples = [];
-    private ulong _samplesExpected;
 
     [GlobalSetup(Target = nameof(Samples))]
     public void PrepareSamples() {

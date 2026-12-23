@@ -8,8 +8,6 @@ namespace Rasm.RhinoCommon.Modeling.Surfaces;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union RecognizedSurface(Plane, Sphere, Cylinder, Cone, Torus, Extrusion) : IDisposable {
-    public void Dispose() => (Value as IDisposable)?.Dispose();
-
     public static IO<Option<RecognizedSurface>> Of(Tolerances tolerances, Surface surface)
         => Calls.OnGeometry([surface], IO.lift(() => surface switch {
             _ when surface.TryGetPlane(out Plane plane, tolerances.Absolute) => IO.pure(Some<RecognizedSurface>(plane)),
@@ -32,6 +30,8 @@ public readonly union RecognizedSurface(Plane, Sphere, Cylinder, Cone, Torus, Ex
             Extrusion extrusion => Calls.Copied<Surface>(extrusion),
             Plane or null => None,
         };
+
+    public void Dispose() => (Value as IDisposable)?.Dispose();
 }
 
 [SmartEnum]

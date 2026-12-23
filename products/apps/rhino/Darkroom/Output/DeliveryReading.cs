@@ -74,7 +74,6 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
 
     private sealed record Request(DeliveryPlan.Selection Selection, DeliveryPlan.Host Host, Seq<(Guid Entry, Option<long> Revision)> Generations,
         Option<LocalDate> Date, long Publication) {
-
         internal static Request Of(DeliveryPlan.Selection selection, DeliveryPlan.Host host, long revision) {
             OutputCapture capture = selection.Capture;
             bool named = capture.Naming.Exists(static field => field == NameField.Look);

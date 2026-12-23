@@ -10,7 +10,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Input;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Stylus(Fraction Pressure, Vector2 Tilt, bool Eraser) {
     public Vector2 Tilt { get; init => field = InputCoordinates.Finite(value); } = InputCoordinates.Finite(Tilt);
@@ -44,12 +44,6 @@ public sealed partial class CursorShape {
 }
 
 public closed record Target {
-    public Option<SKPoint> Location => this is At at ? InputCoordinates.OptionalFinite(at.Point) : None;
-
-    public Target Transformed(SKMatrix matrix)
-        => this is At at && !matrix.IsIdentity && InputCoordinates.IsFinite(matrix)
-            ? new At(InputCoordinates.Projected(Vector4.Transform((Vector2)at.Point, (SKMatrix44)matrix))) : this;
-
     public sealed record Focused : Target;
 
     public sealed record At(SKPoint Point) : Target;
@@ -57,48 +51,15 @@ public closed record Target {
     public sealed record Element(Key Id) : Target;
 
     public sealed record Surface : Target;
+
+    public Option<SKPoint> Location => this is At at ? InputCoordinates.OptionalFinite(at.Point) : None;
+
+    public Target Transformed(SKMatrix matrix)
+        => this is At at && !matrix.IsIdentity && InputCoordinates.IsFinite(matrix)
+            ? new At(InputCoordinates.Projected(Vector4.Transform((Vector2)at.Point, (SKMatrix44)matrix))) : this;
 }
 
 public closed record InputEvent {
-    public KeyModifiers Modifiers { get; init => field = value.Canonical; }
-
-    public Option<SKPoint> Location
-        => this switch {
-            Positioned positioned => InputCoordinates.OptionalFinite(positioned.At),
-            Hover hover => hover.At,
-            Perform perform => perform.Target.Location,
-            Keystroke or TextInput or Unfocused or FocusRequested
-                or SelectText or ScrollPosition or Assign or Pasted or Picked => None,
-        };
-
-    public InputEvent Transformed(SKMatrix matrix) {
-        Matrix4x4 transform = (SKMatrix44)matrix;
-        return matrix.IsIdentity || !InputCoordinates.IsFinite(matrix)
-            ? this
-            : this switch {
-                Positioned positioned => Reproject(positioned, Vector4.Transform((Vector2)positioned.At, transform)),
-                Hover hover => hover with { At = hover.At.Map(at => InputCoordinates.Projected(Vector4.Transform((Vector2)at, transform))) },
-                Perform { Target: Target.At } perform => perform with { Target = perform.Target.Transformed(matrix) },
-                Keystroke or TextInput or Unfocused or FocusRequested
-                    or SelectText or ScrollPosition or Assign or Perform or Pasted or Picked => this,
-            };
-
-        Positioned Reproject(Positioned positioned, Vector4 origin) {
-            SKPoint at = InputCoordinates.Projected(origin);
-            return (positioned, InputCoordinates.IsFinite(at)) switch {
-                (Scroll scroll, true) => scroll with { At = at, Delta = InputCoordinates.ProjectedVector(transform, origin, scroll.Delta, !scroll.Precise) },
-                (Pointer pointer, true) => pointer with {
-                    At = at,
-                    Stylus = pointer.Stylus.Map(pen => pen with { Tilt = InputCoordinates.ProjectedVector(transform, origin, pen.Tilt, keepLength: true) }),
-                },
-                (Rotate rotate, true) => rotate with { At = at, Radians = (double)transform.GetDeterminant() * origin.W < 0d ? -rotate.Radians : rotate.Radians },
-                (Pointer or Scroll or Rotate, false) or (Magnify or Drop, _) => positioned with { At = at },
-            };
-        }
-    }
-
-    public InputEvent Translated(SKPoint offset) => Transformed(SKMatrix.CreateTranslation(offset.X, offset.Y));
-
     public closed record Positioned(EditPhase Phase, SKPoint At) : InputEvent;
 
     public sealed record Pointer(EditPhase Phase, SKPoint At, PointerButton Button, int Clicks) : Positioned(Phase, At) {
@@ -144,10 +105,10 @@ public closed record InputEvent {
     }
 
     public sealed record Composed(TextSelection Marked) : TextInput {
-        public Composed(string marked, int caret) : this(new TextSelection(marked).WithCaret(caret)) { }
-
         public Seq<ImeClause> Clauses { get; init; }
         public Option<CaretAffinity> Affinity { get; init; }
+
+        public Composed(string marked, int caret) : this(new TextSelection(marked).WithCaret(caret)) { }
     }
 
     public sealed record Inserted(string Text) : TextInput {
@@ -174,6 +135,45 @@ public closed record InputEvent {
     public sealed record Pasted(Transfer Transfer, uint Request) : InputEvent;
 
     public sealed record Picked(Key Field, Option<string> Path) : InputEvent;
+
+    public KeyModifiers Modifiers { get; init => field = value.Canonical; }
+
+    public Option<SKPoint> Location
+        => this switch {
+            Positioned positioned => InputCoordinates.OptionalFinite(positioned.At),
+            Hover hover => hover.At,
+            Perform perform => perform.Target.Location,
+            Keystroke or TextInput or Unfocused or FocusRequested
+                or SelectText or ScrollPosition or Assign or Pasted or Picked => None,
+        };
+
+    public InputEvent Transformed(SKMatrix matrix) {
+        Matrix4x4 transform = (SKMatrix44)matrix;
+        return matrix.IsIdentity || !InputCoordinates.IsFinite(matrix)
+            ? this
+            : this switch {
+                Positioned positioned => Reproject(positioned, Vector4.Transform((Vector2)positioned.At, transform)),
+                Hover hover => hover with { At = hover.At.Map(at => InputCoordinates.Projected(Vector4.Transform((Vector2)at, transform))) },
+                Perform { Target: Target.At } perform => perform with { Target = perform.Target.Transformed(matrix) },
+                Keystroke or TextInput or Unfocused or FocusRequested
+                    or SelectText or ScrollPosition or Assign or Perform or Pasted or Picked => this,
+            };
+
+        Positioned Reproject(Positioned positioned, Vector4 origin) {
+            SKPoint at = InputCoordinates.Projected(origin);
+            return (positioned, InputCoordinates.IsFinite(at)) switch {
+                (Scroll scroll, true) => scroll with { At = at, Delta = InputCoordinates.ProjectedVector(transform, origin, scroll.Delta, !scroll.Precise) },
+                (Pointer pointer, true) => pointer with {
+                    At = at,
+                    Stylus = pointer.Stylus.Map(pen => pen with { Tilt = InputCoordinates.ProjectedVector(transform, origin, pen.Tilt, keepLength: true) }),
+                },
+                (Rotate rotate, true) => rotate with { At = at, Radians = (double)transform.GetDeterminant() * origin.W < 0d ? -rotate.Radians : rotate.Radians },
+                (Pointer or Scroll or Rotate, false) or (Magnify or Drop, _) => positioned with { At = at },
+            };
+        }
+    }
+
+    public InputEvent Translated(SKPoint offset) => Transformed(SKMatrix.CreateTranslation(offset.X, offset.Y));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -185,16 +185,16 @@ internal static class InputCoordinates {
 
     internal static bool IsFinite(SKPoint point) => float.IsFinite(point.X) && float.IsFinite(point.Y);
 
+    internal static bool IsFinite(SKMatrix matrix)
+        => float.IsFinite(matrix.ScaleX) && float.IsFinite(matrix.SkewX) && float.IsFinite(matrix.TransX)
+            && float.IsFinite(matrix.SkewY) && float.IsFinite(matrix.ScaleY) && float.IsFinite(matrix.TransY)
+            && float.IsFinite(matrix.Persp0) && float.IsFinite(matrix.Persp1) && float.IsFinite(matrix.Persp2);
+
     internal static Option<SKPoint> OptionalFinite(Option<SKPoint> point) => point.Filter(IsFinite);
 
     internal static float Added(float held, float delta) => (float)double.Clamp((double)held + delta, float.MinValue, float.MaxValue);
 
     internal static Vector2 Added(Vector2 held, Vector2 delta) => new(Added(held.X, delta.X), Added(held.Y, delta.Y));
-
-    internal static bool IsFinite(SKMatrix matrix)
-        => float.IsFinite(matrix.ScaleX) && float.IsFinite(matrix.SkewX) && float.IsFinite(matrix.TransX)
-            && float.IsFinite(matrix.SkewY) && float.IsFinite(matrix.ScaleY) && float.IsFinite(matrix.TransY)
-            && float.IsFinite(matrix.Persp0) && float.IsFinite(matrix.Persp1) && float.IsFinite(matrix.Persp2);
 
     internal static SKPoint Projected(Vector4 point) => point.W is not 0f and > float.NegativeInfinity and < float.PositiveInfinity
         ? new(point.X / point.W, point.Y / point.W) : new(float.NaN, float.NaN);

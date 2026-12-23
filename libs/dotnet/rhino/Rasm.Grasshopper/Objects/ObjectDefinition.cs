@@ -69,13 +69,6 @@ public abstract record ObjectDefinition(Guid Id) {
 
 public sealed record ObjectFactory(ObjectDefinition Definition, Type Host, Func<IDocumentObject> Create);
 
-internal static class ObjectDeclaration<TMarker> where TMarker : IDefined<ObjectDefinition> {
-    internal static ObjectDefinition Definition { get; } = TMarker.Definition;
-
-    private static readonly Lazy<Fin<ObjectFactory>> s_factory = new(static () => Try.lift(static () => Definition.Host<TMarker>()).Run());
-    internal static Fin<ObjectFactory> Factory() => s_factory.Value;
-}
-
 public closed record Former {
     public sealed record Identity(Guid Id) : Former;
 
@@ -87,6 +80,13 @@ public closed record Former {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class ObjectDeclaration<TMarker> where TMarker : IDefined<ObjectDefinition> {
+    internal static ObjectDefinition Definition { get; } = TMarker.Definition;
+
+    private static readonly Lazy<Fin<ObjectFactory>> s_factory = new(static () => Try.lift(static () => Definition.Host<TMarker>()).Run());
+    internal static Fin<ObjectFactory> Factory() => s_factory.Value;
+}
 
 public static class ObjectValue {
     private const string Element = "Value";

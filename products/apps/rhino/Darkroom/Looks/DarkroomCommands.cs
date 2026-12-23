@@ -20,6 +20,26 @@ namespace Darkroom.Looks;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class DarkroomCommands {
+    private sealed record Settings(RhinoDoc Document) : EffectReader<IO<(Effect Effect, string Said)>> {
+        public override IO<(Effect Effect, string Said)> Read<T>(Effect<T> effect) {
+            Key state = Property.Of(static (Effect<T> entry) => entry.State).Key;
+            Seq<Property<Effect<T>>> controls = [
+                .. effect.Kind.Mixes ? Seq<Property<Effect<T>>>(
+                    Property.Of(static (Effect<T> entry) => entry.Mix), Property.Of(static (Effect<T> entry) => entry.Blend)) : [],
+                .. effect.Kind.Exposure.Map(_ => Property.Of(static (Effect<T> entry) => entry.Exposure)).ToSeq(),
+                .. Property.Derived<Effect<T>>().Filter(property => property.Key.Within(state)),
+            ];
+            return controls.IsEmpty
+                ? IO.fail<(Effect Effect, string Said)>(Error.New(DarkroomWords.Write(LocalText.Culture, "Command.NoSettings", ("name", effect.Kind.Name))))
+                : new Stages<Effect<T>, (Effect Effect, string Said)>(effect, _ =>
+                    Menu<StageStep<Effect<T>, (Effect, string)>>(DarkroomWords.Write(LocalText.Culture, "Command.Set"))) {
+                    Properties = controls,
+                    Changed = static (current, commit) => IO.lift(commit.Change(current))
+                        .Map<StageStep<Effect<T>, (Effect Effect, string Said)>>(next => new StageStep<Effect<T>, (Effect Effect, string Said)>.Done((next, commit.Name))),
+                }.Ask(Document);
+        }
+    }
+
     public static Seq<CommandDefinition> All { get; }
 
     static DarkroomCommands() {
@@ -205,24 +225,4 @@ internal static class DarkroomCommands {
             Accepts = new() { Nothing = new NothingEntry<T>(None, IO.fail<T>(Errors.Cancelled)) },
             TransparentCommands = false,
         };
-
-    private sealed record Settings(RhinoDoc Document) : EffectReader<IO<(Effect Effect, string Said)>> {
-        public override IO<(Effect Effect, string Said)> Read<T>(Effect<T> effect) {
-            Key state = Property.Of(static (Effect<T> entry) => entry.State).Key;
-            Seq<Property<Effect<T>>> controls = [
-                .. effect.Kind.Mixes ? Seq<Property<Effect<T>>>(
-                    Property.Of(static (Effect<T> entry) => entry.Mix), Property.Of(static (Effect<T> entry) => entry.Blend)) : [],
-                .. effect.Kind.Exposure.Map(_ => Property.Of(static (Effect<T> entry) => entry.Exposure)).ToSeq(),
-                .. Property.Derived<Effect<T>>().Filter(property => property.Key.Within(state)),
-            ];
-            return controls.IsEmpty
-                ? IO.fail<(Effect Effect, string Said)>(Error.New(DarkroomWords.Write(LocalText.Culture, "Command.NoSettings", ("name", effect.Kind.Name))))
-                : new Stages<Effect<T>, (Effect Effect, string Said)>(effect, _ =>
-                    Menu<StageStep<Effect<T>, (Effect, string)>>(DarkroomWords.Write(LocalText.Culture, "Command.Set"))) {
-                    Properties = controls,
-                    Changed = static (current, commit) => IO.lift(commit.Change(current))
-                        .Map<StageStep<Effect<T>, (Effect Effect, string Said)>>(next => new StageStep<Effect<T>, (Effect Effect, string Said)>.Done((next, commit.Name))),
-                }.Ask(Document);
-        }
-    }
 }

@@ -17,7 +17,7 @@ using Rasm.Skia.Typography;
 
 namespace Rasm.Skia.Plotting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SampleIdentity(Key Series, int SampleIndex, Vector2 Data) {
     public Option<Key> Key { get; init; }
@@ -67,8 +67,6 @@ public sealed record ColorAxis(Axis Axis, ColorRamp Ramp) {
 }
 
 public closed record Legend : View.Component {
-    internal static Option<Legend> Of(Option<ColorAxis> color, Option<Swatches> swatches) => color.Map(static axis => (Legend)new Ramp(axis)) | swatches.Map(static held => (Legend)held);
-
     public sealed record Swatches(Seq<Series> Series) : Legend {
         private static readonly Figure s_line = new Figure.Path([new Vector2(0f, 0.5f), new Vector2(1f, 0.5f)]);
         private static readonly Figure s_area = new Figure.Region();
@@ -128,6 +126,8 @@ public closed record Legend : View.Component {
             }.Stretched(plane.Along);
         }
     }
+
+    internal static Option<Legend> Of(Option<ColorAxis> color, Option<Swatches> swatches) => color.Map(static axis => (Legend)new Ramp(axis)) | swatches.Map(static held => (Legend)held);
 }
 
 public sealed record Brush(Bound<PlotPlane> Value) {
@@ -155,8 +155,8 @@ public sealed record Brush(Bound<PlotPlane> Value) {
 }
 
 public sealed record Chart(params Seq<Series> Series) : View.Component {
-
-    // --- [FACTS]
+    private sealed record LayoutKey(Seq<Series> Series, Option<PlotPlane> Plane, Stacking Stacking,
+        Option<Selection> Visible, Option<(Axis Axis, AxisRange Range)> Filter, Func<Reach, Fin<Axis>> X, Func<Reach, Fin<Axis>> Y);
 
     private static readonly Func<Reach, Fin<Axis>> s_fitted = static reach => new Axis.Linear(reach.Rounded);
     private static readonly FastConcurrentLru<LayoutKey, Fin<(PlotPlane Plane, Seq<Series> Arranged)>> s_layoutCache = new(capacity: 128);
@@ -194,6 +194,8 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
     public Selection Selection { get; init; } = Selection.Unselected;
     public Option<Func<Edit<Selection>, IO<Unit>>> Selected { get; init; }
 
+    // --- [LAYOUT]
+
     public new Fin<PlotPlane> Fitted => Laid(Swatches.Visible).Map(static laid => laid.Plane);
 
     public Fin<ChartTable> Tabular(QuantityFormat format) {
@@ -218,9 +220,6 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
     private static PlotPlane Viewport(PlotPlane fitted, Option<Part.Navigate> navigation) => navigation.Bind(static held => held.Plane.Value).IfNone(fitted);
 
     private string Caption(QuantityFormat format) => Title.IfNone(() => format.Culture.TextInfo.Listed(Series.Map(static held => held.Label)));
-
-    private sealed record LayoutKey(Seq<Series> Series, Option<PlotPlane> Plane, Stacking Stacking,
-        Option<Selection> Visible, Option<(Axis Axis, AxisRange Range)> Filter, Func<Reach, Fin<Axis>> X, Func<Reach, Fin<Axis>> Y);
 
     private Option<(Axis Axis, AxisRange Range)> ColorFilter => Color.Bind(static axis => axis.Window);
 

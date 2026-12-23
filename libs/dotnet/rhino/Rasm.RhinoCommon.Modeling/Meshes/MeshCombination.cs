@@ -73,6 +73,12 @@ public closed record Remesh : IOperation<Seq<GeometryBase>, Shapes<Mesh>> {
 
     public sealed record ShrinkWrap(ShrinkWrapParameters Settings) : Remesh { public Option<MeshingParameters> Meshing { get; init; } }
 
+    private sealed record Percent(IProgress<double> Target) : IProgress<int> {
+        public void Report(int value) => Target.Report(value / 100d);
+
+        public static IProgress<int>? Of(Conditions conditions) => conditions.Progress.Map(static IProgress<int> (target) => new Percent(target)).ValueUnsafe();
+    }
+
     public IO<Shapes<Mesh>> Run(Conditions conditions, Seq<GeometryBase> sources)
         => Calls.OnGeometry(this is Quads withGuides ? [.. sources, .. withGuides.Guides] : sources,
             ((this, sources) switch {
@@ -97,10 +103,4 @@ public closed record Remesh : IOperation<Seq<GeometryBase>, Shapes<Mesh>> {
             from valid in IO.lift(() => Fault.Unless(ready || (input.Normals.ComputeNormals() && input.Normals.Count == input.Vertices.Count), RhinoReason.Invalid, mesh.ObjectType))
             from made in Shapes<Mesh>.Computed(token => input.QuadRemesh(blocks, quads.Settings, quads.Guides, Percent.Of(conditions), token))
             select made).Bracket();
-
-    private sealed record Percent(IProgress<double> Target) : IProgress<int> {
-        public void Report(int value) => Target.Report(value / 100d);
-
-        public static IProgress<int>? Of(Conditions conditions) => conditions.Progress.Map(static IProgress<int> (target) => new Percent(target)).ValueUnsafe();
-    }
 }

@@ -106,14 +106,6 @@ public closed record Manipulators {
         }
     }
 
-    private static Widget Windowed(Rail rail, Bound<double> low, Bound<double> high, WidgetStyle style,
-        Func<Bound<double>, Seq<Graduation>> divisions, bool labeled = true) {
-        (Bound<double> from, Bound<double> to) = (low.Below(high), high.Above(low));
-        Seq<Graduation> graduations = divisions(from);
-        return Ticks(new Primitive.Ruler(rail, graduations) { Labeled = labeled }) + Span(rail, from, to, style)
-            + Monoid.combine(Seq(from, to).Map(bound => (Widget)(Handles.Along(bound, rail) with { Graduations = graduations })));
-    }
-
     // --- [EXTENTS]
 
     public sealed record Bounds(Bound<Rhino.Geometry.Interval> X, Bound<Rhino.Geometry.Interval> Y, Plane Plane) : Manipulators {
@@ -284,6 +276,14 @@ public closed record Manipulators {
     }
 
     // --- [PARTS]
+
+    private static Widget Windowed(Rail rail, Bound<double> low, Bound<double> high, WidgetStyle style,
+        Func<Bound<double>, Seq<Graduation>> divisions, bool labeled = true) {
+        (Bound<double> from, Bound<double> to) = (low.Below(high), high.Above(low));
+        Seq<Graduation> graduations = divisions(from);
+        return Ticks(new Primitive.Ruler(rail, graduations) { Labeled = labeled }) + Span(rail, from, to, style)
+            + Monoid.combine(Seq(from, to).Map(bound => (Widget)(Handles.Along(bound, rail) with { Graduations = graduations })));
+    }
 
     private static WidgetPart Ticks(Primitive.Ruler ruler) => new(ruler) { Role = WidgetRole.Tick };
 

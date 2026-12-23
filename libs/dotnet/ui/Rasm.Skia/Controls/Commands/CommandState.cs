@@ -43,11 +43,41 @@ public closed record CommandState<TState> where TState : notnull {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class CommandState {
-    private static readonly Key.Path s_previewKey = new([Key.Slot.Handle, new Key.Named(nameof(EditPhase.Preview))]);
-
     private static class Preview<TState> where TState : notnull {
         internal static readonly Property<TState> s_property = new Property<TState, Unit>(s_previewKey, nameof(EditPhase.Preview), static _ => None);
     }
+
+    private sealed record Resolver<TState>(Snapshot<TState> State, Option<Property<TState>> Member, Seq<TState> Targets) : CommandReader<TState, CommandState<TState>> where TState : notnull {
+        public override CommandState<TState> Read(Update<TState> change) {
+            Key key = (change.Key || Member.Map(static member => member.Key)).IfNone(Key.Slot.Handle);
+            Property<TState> owner = Member.IfNone(() => new Property<TState, Unit>(key, change.Name.IfNone(nameof(Update<>)), static _ => None));
+            Property<TState, Unit> preview = new(s_previewKey.Under(owner.Key), owner.Name, static _ => None);
+            return (from unlocked in Unlocked(State, owner.Key, key)
+                    from ready in Ready(Targets, change.Ready)
+                    select (CommandState<TState>)new CommandState<TState>.Executable(State.Edited(owner, new Edit<TState>(EditPhase.Commit, change.Apply) { Fields = [s_previewKey, key] })) {
+                        Preview = State.Edited(preview, new Edit<TState>(EditPhase.Preview, change.Apply) { Fields = [s_previewKey, s_previewKey.Under(key)] }),
+                    }).IfFail(static error => new CommandState<TState>.Refused(error));
+        }
+
+        public override CommandState<TState> Read(Operation<TState> effect)
+            => Targets.TraverseM(effect.Effect).As()
+                .Map(static CommandState<TState> (runs) => new CommandState<TState>.Executable(runs.IterM(identity)))
+                .IfFail(static error => new CommandState<TState>.Refused(error));
+
+        public override CommandState<TState> Read<T>(Offer<TState, T> offer)
+            => OfferedRows(offer, State, Member).Map(static CommandState<TState> (rows) => new CommandState<TState>.Offered(rows))
+                .IfFail(static error => new CommandState<TState>.Refused(error));
+    }
+
+    private sealed record Offers<TState>(Snapshot<TState> State) : CommandReader<TState, Option<Seq<Row<TState>>>> where TState : notnull {
+        public override Option<Seq<Row<TState>>> Read(Update<TState> change) => None;
+
+        public override Option<Seq<Row<TState>>> Read(Operation<TState> effect) => None;
+
+        public override Option<Seq<Row<TState>>> Read<T>(Offer<TState, T> offer) => OfferedRows(offer, State).ToOption();
+    }
+
+    private static readonly Key.Path s_previewKey = new([Key.Slot.Handle, new Key.Named(nameof(EditPhase.Preview))]);
 
     public static CommandState<TState> Resolve<TState>(Command<TState> command, Snapshot<TState> state, Option<Property<TState>> member = default) where TState : notnull {
         Seq<TState> targets = Targets(state);
@@ -108,34 +138,4 @@ public static class CommandState {
 
     private static Fin<Unit> Ready<TState>(Seq<TState> targets, Func<TState, Fin<Unit>> ready) where TState : notnull
         => targets.FoldM(unit, (_, target) => ready(target)).As();
-
-    private sealed record Resolver<TState>(Snapshot<TState> State, Option<Property<TState>> Member, Seq<TState> Targets) : CommandReader<TState, CommandState<TState>> where TState : notnull {
-        public override CommandState<TState> Read(Update<TState> change) {
-            Key key = (change.Key || Member.Map(static member => member.Key)).IfNone(Key.Slot.Handle);
-            Property<TState> owner = Member.IfNone(() => new Property<TState, Unit>(key, change.Name.IfNone(nameof(Update<>)), static _ => None));
-            Property<TState, Unit> preview = new(s_previewKey.Under(owner.Key), owner.Name, static _ => None);
-            return (from unlocked in Unlocked(State, owner.Key, key)
-                    from ready in Ready(Targets, change.Ready)
-                    select (CommandState<TState>)new CommandState<TState>.Executable(State.Edited(owner, new Edit<TState>(EditPhase.Commit, change.Apply) { Fields = [s_previewKey, key] })) {
-                        Preview = State.Edited(preview, new Edit<TState>(EditPhase.Preview, change.Apply) { Fields = [s_previewKey, s_previewKey.Under(key)] }),
-                    }).IfFail(static error => new CommandState<TState>.Refused(error));
-        }
-
-        public override CommandState<TState> Read(Operation<TState> effect)
-            => Targets.TraverseM(effect.Effect).As()
-                .Map(static CommandState<TState> (runs) => new CommandState<TState>.Executable(runs.IterM(identity)))
-                .IfFail(static error => new CommandState<TState>.Refused(error));
-
-        public override CommandState<TState> Read<T>(Offer<TState, T> offer)
-            => OfferedRows(offer, State, Member).Map(static CommandState<TState> (rows) => new CommandState<TState>.Offered(rows))
-                .IfFail(static error => new CommandState<TState>.Refused(error));
-    }
-
-    private sealed record Offers<TState>(Snapshot<TState> State) : CommandReader<TState, Option<Seq<Row<TState>>>> where TState : notnull {
-        public override Option<Seq<Row<TState>>> Read(Update<TState> change) => None;
-
-        public override Option<Seq<Row<TState>>> Read(Operation<TState> effect) => None;
-
-        public override Option<Seq<Row<TState>>> Read<T>(Offer<TState, T> offer) => OfferedRows(offer, State).ToOption();
-    }
 }

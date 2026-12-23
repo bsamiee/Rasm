@@ -8,11 +8,17 @@ using Rasm.Skia.Typography;
 
 namespace Rasm.Skia.Mounting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Dispatch(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, FrameSchedule Schedule) : Monoid<Dispatch> {
-
-    // --- [STATE]
+    private sealed record PaneDelta(
+        Option<PaneChange> Opened,
+        Option<PaneChange> Moved,
+        Option<PaneChange> Backed,
+        Option<PaneChange> Touchable,
+        Option<PaneChange> Painted,
+        Option<PaneChange> Placed,
+        Option<PaneChange> Spoken);
 
     public static Dispatch Empty { get; } = new([], [], new FrameSchedule.Event());
 
@@ -88,15 +94,6 @@ public sealed record Dispatch(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, Fr
     }
 
     // --- [EMISSION]
-
-    private sealed record PaneDelta(
-        Option<PaneChange> Opened,
-        Option<PaneChange> Moved,
-        Option<PaneChange> Backed,
-        Option<PaneChange> Touchable,
-        Option<PaneChange> Painted,
-        Option<PaneChange> Placed,
-        Option<PaneChange> Spoken);
 
     internal Dispatch Emitted(Mount before, Mount after, FrameSchedule schedule) {
         StageLayout prior = before.Laid;

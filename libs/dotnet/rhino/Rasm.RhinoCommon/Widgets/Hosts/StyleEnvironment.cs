@@ -24,6 +24,23 @@ internal sealed record BoxShadow(double Blur, double Alpha, Option<System.Drawin
 internal sealed class StyleEnvironment(
     Func<ThemeKey, Fin<Unicolour>> palette, Unicolour view, Unicolour alternate, LanguageExt.HashSet<DisplayChoice> choices,
     double pickboxRadius, string face, CultureInfo culture) {
+    private sealed class FrameCache<TKey, TValue> where TKey : notnull where TValue : notnull {
+        private Dictionary<TKey, TValue> _current = [];
+        private Dictionary<TKey, TValue> _previous = [];
+
+        internal Unit Advance() {
+            (_current, _previous) = (_previous, _current);
+            _current.Clear();
+            return unit;
+        }
+
+        internal TValue At(TKey key, Func<TKey, TValue> create)
+            => _current.TryGetValue(key, out TValue? value) ? value : _current[key] = _previous.TryGetValue(key, out TValue? previous) ? previous : create(key);
+    }
+
+    private static readonly Func<bool, Unicolour> s_grounds =
+        memoUnsafe<bool, Unicolour>(static dark => RhinoTheme.ToUnicolour(AppearanceSettings.GetDefaultState(dark).ViewportBackgroundColor));
+
     private readonly FrameCache<(ColorBinding Binding, Unicolour On, double Floor, bool Opaque), Fin<rhino_color>> _colors = new();
     private readonly FrameCache<(BoxShadow Shadow, double Scale), DisplayImage.Pixels> _rasters = new();
 
@@ -47,9 +64,6 @@ internal sealed class StyleEnvironment(
             from color in RhinoTheme.Resolved(key.Binding, palette, key.On, key.Floor)
             let shown = key.Opaque ? key.On.Mix(new Unicolour(ColourSpace.Rgb, color.Rgb.R, color.Rgb.G, color.Rgb.B), ColourSpace.Rgb, color.Alpha.A) : color
             select Native.Argb(RhinoTheme.ToColor(shown)));
-
-    private static readonly Func<bool, Unicolour> s_grounds =
-        memoUnsafe<bool, Unicolour>(static dark => RhinoTheme.ToUnicolour(AppearanceSettings.GetDefaultState(dark).ViewportBackgroundColor));
 
     internal static IO<StyleEnvironment> Of(Option<Rasm.Skia.Styling.SolvedTheme> theme, Option<StyleEnvironment> prior) {
         LanguageExt.HashSet<DisplayChoice> choices = theme.Map(static held => held.Host.Choices).IfNone(HashSet<DisplayChoice>());
@@ -103,19 +117,5 @@ internal sealed class StyleEnvironment(
             context.RestoreState();
         });
         return new DisplayImage.Pixels(pixels, new System.Drawing.Size(side, side));
-    }
-
-    private sealed class FrameCache<TKey, TValue> where TKey : notnull where TValue : notnull {
-        private Dictionary<TKey, TValue> _current = [];
-        private Dictionary<TKey, TValue> _previous = [];
-
-        internal Unit Advance() {
-            (_current, _previous) = (_previous, _current);
-            _current.Clear();
-            return unit;
-        }
-
-        internal TValue At(TKey key, Func<TKey, TValue> create)
-            => _current.TryGetValue(key, out TValue? value) ? value : _current[key] = _previous.TryGetValue(key, out TValue? previous) ? previous : create(key);
     }
 }

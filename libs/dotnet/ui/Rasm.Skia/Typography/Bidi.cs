@@ -10,9 +10,6 @@ namespace Rasm.Skia.Typography;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Bidi {
-
-    // --- [MODELS]
-
     internal sealed class Result(string text, byte[] levels, (int End, byte Level)[] paragraphs, bool simpleLtr) {
         private readonly int[] _ends = System.Array.ConvertAll(paragraphs, static paragraph => paragraph.End);
         internal ReadOnlyMemory<byte> Levels => levels;
@@ -28,8 +25,6 @@ internal static class Bidi {
             return line;
         }
     }
-
-    // --- [RESOLUTION]
 
     internal static Result Resolve(string text, TextDirection requested, CultureInfo culture, Seq<(int Start, int Length, TextStyle Style)> styles = default) {
         if (text.Length is 0) {
@@ -104,29 +99,6 @@ internal static class Bidi {
         return (byte)level;
     }
 
-    internal static Seq<(int Start, int End, byte Level)> Segments(ReadOnlySpan<byte> levels, int start) {
-        List<(int Start, int End, byte Level)> runs = [];
-        while (!levels.IsEmpty) {
-            byte level = levels[0];
-            int count = levels.IndexOfAnyExcept(level) switch { < 0 => levels.Length, var next => next };
-            runs.Add((start, start + count, level));
-            start += count;
-            levels = levels[count..];
-        }
-
-        return toSeq(runs).Strict();
-    }
-
-    internal static TextDirection Direction(byte level) => (level & 1) is 1 ? TextDirection.RTL : TextDirection.LTR;
-
-    internal static Seq<T> VisualOrder<T>(Seq<T> logical, Func<T, byte> levelOf) {
-        if (logical.Count <= 1)
-            return logical;
-        int[] visual = new int[logical.Count];
-        UnicodeBidi.GetVisualOrder([.. logical.Map(levelOf)], visual);
-        return toSeq(visual).Map(index => logical[index]).Strict();
-    }
-
     private static UnicodeBidiDirection Requested(ReadOnlySpan<char> text, TextDirection requested, CultureInfo culture)
         => requested switch {
             TextDirection.LTR => UnicodeBidiDirection.LeftToRight,
@@ -149,5 +121,28 @@ internal static class Bidi {
         }
 
         return false;
+    }
+
+    internal static Seq<(int Start, int End, byte Level)> Segments(ReadOnlySpan<byte> levels, int start) {
+        List<(int Start, int End, byte Level)> runs = [];
+        while (!levels.IsEmpty) {
+            byte level = levels[0];
+            int count = levels.IndexOfAnyExcept(level) switch { < 0 => levels.Length, var next => next };
+            runs.Add((start, start + count, level));
+            start += count;
+            levels = levels[count..];
+        }
+
+        return toSeq(runs).Strict();
+    }
+
+    internal static TextDirection Direction(byte level) => (level & 1) is 1 ? TextDirection.RTL : TextDirection.LTR;
+
+    internal static Seq<T> VisualOrder<T>(Seq<T> logical, Func<T, byte> levelOf) {
+        if (logical.Count <= 1)
+            return logical;
+        int[] visual = new int[logical.Count];
+        UnicodeBidi.GetVisualOrder([.. logical.Map(levelOf)], visual);
+        return toSeq(visual).Map(index => logical[index]).Strict();
     }
 }

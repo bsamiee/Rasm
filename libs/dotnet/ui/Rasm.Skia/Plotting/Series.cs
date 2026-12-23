@@ -9,7 +9,7 @@ using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Plotting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class HistogramState {
@@ -26,16 +26,6 @@ public sealed record HistogramSummary(
     (double Weight, int Count) Overflow,
     (double Weight, int Count) Invalid,
     BinScale Scale) {
-    public int InRangeCount => Bins.Sum(static bin => bin.Count);
-    public double InRangeWeight => Bins.Sum(static bin => bin.Weight);
-    public int TotalSamples => InRangeCount + Underflow.Count + Overflow.Count + Invalid.Count;
-
-    public HistogramState State => (Bins.Exists(static bin => bin.Count > 0), Underflow.Count + Overflow.Count + Invalid.Count) switch {
-        (true, _) => HistogramState.Populated,
-        (_, 0) => HistogramState.Missing,
-        _ => HistogramState.Empty,
-    };
-
     internal static HistogramSummary Measure(Samples values, Option<Samples> weights, Seq<float> cuts, BinScale scale) {
         ImmutableArray<float> edges = [.. cuts];
         ReadOnlySpan<float> edgeSpan = edges.AsSpan();
@@ -56,26 +46,34 @@ public sealed record HistogramSummary(
         return new HistogramSummary(cuts.Zip(cuts.Tail).Map((bin, index) => new HistogramBin(bin.First, bin.Second, totals[index + 1].Weight, totals[index + 1].Count)).Strict(),
             totals[0], totals[count], totals[count + 1], scale);
     }
+
+    public int InRangeCount => Bins.Sum(static bin => bin.Count);
+    public double InRangeWeight => Bins.Sum(static bin => bin.Weight);
+    public int TotalSamples => InRangeCount + Underflow.Count + Overflow.Count + Invalid.Count;
+
+    public HistogramState State => (Bins.Exists(static bin => bin.Count > 0), Underflow.Count + Overflow.Count + Invalid.Count) switch {
+        (true, _) => HistogramState.Populated,
+        (_, 0) => HistogramState.Missing,
+        _ => HistogramState.Empty,
+    };
 }
 
 public closed record BinScale {
+    public sealed record Linear : BinScale;
+
+    public sealed record Logarithmic(float Base = 2f, float Reference = 1f) : BinScale;
+
     public Samples Transform(Samples samples)
         => this switch {
             Linear => samples,
             Logarithmic log => Samples.Immutable([.. samples.Items.Select(raw =>
                 raw is > 0f and < float.PositiveInfinity ? (float)double.Log((double)raw / log.Reference, log.Base) : float.NaN)]),
         };
-
-    public sealed record Linear : BinScale;
-
-    public sealed record Logarithmic(float Base = 2f, float Reference = 1f) : BinScale;
 }
 
 public sealed record Series(Key Key, string Label, Figure Figure) {
     private const double Tail = 3d;
     private static readonly double s_gaussianSupport = double.Sqrt(-2d * double.Log(double.BitIncrement(1d) - 1d));
-
-    public Series(string label, Figure figure) : this(new Key.Named(label), label, figure) { }
 
     public Option<StyleRole> Role { get; init; }
     public Option<ColorValue> Color { get; init; }
@@ -86,6 +84,8 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
     public Option<PlotChannel> Channel { get; init; }
     public Seq<Key> Keys { get; init; }
     public Option<HistogramSummary> HistogramInfo { get; init; }
+
+    public Series(string label, Figure figure) : this(new Key.Named(label), label, figure) { }
 
     public static Fin<Series> Histogram(Key key, string label, Samples samples, Option<Seq<float>> edges = default)
         => WeightedHistogram(key, label, samples, edges: edges);

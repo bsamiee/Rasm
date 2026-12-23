@@ -117,14 +117,9 @@ internal sealed class DictionaryInterpreter(
 
     private readonly Atom<bool> _transferred = Atom(value: false);
 
-    // --- [OWNERSHIP]
-
     protected override StoreCapabilities Capabilities => StoreCapabilities.Documents | StoreCapabilities.DeleteDocument;
 
-    public override ValueTask DisposeAsync() {
-        _ = attachment.Filter(_ => !_transferred.Value).Iter(static data => data.Dispose());
-        return base.DisposeAsync();
-    }
+    // --- [OWNERSHIP]
 
     private IO<T> Hosted<T>(IO<T> work) => IO.lift(() => owner.IsDocumentControlled).Bind(hosted => hosted ? work.OnMainThread : work);
 
@@ -143,6 +138,9 @@ internal sealed class DictionaryInterpreter(
             .Bind(_ => _transferred.SwapIO(static _ => true).Map(unit) >> Published(Some(fresh)).Ensuring(result => when(result.IsFail,
                 IO.lift(() => Fault.Unless(owner.UserData.Remove(fresh), RhinoReason.Declined, name))
                     >> _transferred.SwapIO(static _ => false).Map(unit)).As()));
+
+    private IO<Unit> Published(Option<AttachedDocuments> document)
+        => commit.Map(write => write(owner)).IfNone(unitIO) >> IO.lift(() => document.Iter(static held => held.MarkChanged()));
 
     // --- [DOCUMENTS]
 
@@ -177,9 +175,6 @@ internal sealed class DictionaryInterpreter(
 
     // --- [ENTRIES]
 
-    private IO<Unit> Published(Option<AttachedDocuments> document)
-        => commit.Map(write => write(owner)).IfNone(unitIO) >> IO.lift(() => document.Iter(static held => held.MarkChanged()));
-
     private Fin<Revision> Put(ArchivableDictionary staged, string collection, string key, EncodedBytes content, Option<int> version, Instant at)
         => from entry in content.Dictionary
            from stamped in Fault.Unless(entry.Set(AtKey, at.ToUnixTimeTicks()) && version.ForAll(schema => entry.Set(SchemaKey, schema)),
@@ -204,6 +199,13 @@ internal sealed class DictionaryInterpreter(
            from at in Try.lift(() => Instant.FromUnixTimeTicks(ticks)).Run().MapFail(error => Fault.Of(StorageReason.Unreadable, (key, ticks), inner: error))
            from schema in entry.Find<int>(SchemaKey)
            select content.Stored(key, at, schema);
+
+    // --- [CLEANUP]
+
+    public override ValueTask DisposeAsync() {
+        _ = attachment.Filter(_ => !_transferred.Value).Iter(static data => data.Dispose());
+        return base.DisposeAsync();
+    }
 }
 
 file sealed class ColorJson : JsonConverter<Color> {

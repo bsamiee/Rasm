@@ -18,9 +18,9 @@ namespace Rasm.Storage.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class OperationTests(Fixtures fixtures) {
-    private static readonly IO<Instant> s_now = IO.pure(Instant.FromUnixTimeSeconds(1));
-
     private sealed record Lot(int Number);
+
+    private static readonly IO<Instant> s_now = IO.pure(Instant.FromUnixTimeSeconds(1));
 
     [Fact]
     public void OrdinalIgnoreCasePagingUsesOneOrderingAcrossTheCursorAndLimit()

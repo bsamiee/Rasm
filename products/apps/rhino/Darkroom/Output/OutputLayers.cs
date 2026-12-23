@@ -329,5 +329,4 @@ internal partial record OutputTarget {
             : input == output ? IO.pure(source.As(source.Content.Encoded(output)))
             : PassEncoder.Rendered(PixelPass.Of(source).Converted(input, output), source.Size)
                 .Map(pixels => pixels.As(pixels.Content.Encoded(output)));
-
 }

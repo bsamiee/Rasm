@@ -36,6 +36,7 @@ public closed record ExternalReference(Option<string> RecordedPath, Option<strin
         Option<FilePath> ResolvedPath) : ExternalReference(RecordedPath, RelativePath, ResolvedPath);
 
     public sealed record BitmapEntry(Guid Id, Option<string> RecordedPath, Option<FilePath> ResolvedPath) : ExternalReference(RecordedPath, None, ResolvedPath);
+
     public bool Found => ResolvedPath.IsSome;
 }
 

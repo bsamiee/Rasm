@@ -60,6 +60,14 @@ public closed record Motion {
             });
     }
 
+    private static readonly FrozenDictionary<Easing, rhino_easing> s_easings = Seq<(Easing Curve, rhino_easing Style)>(
+        (Easing.Linear, rhino_easing.linear),
+        (Easing.EaseIn, rhino_easing.ease_in),
+        (Easing.EaseOut, rhino_easing.ease_out),
+        (Easing.EaseInOut, rhino_easing.ease_in_out)).ToFrozenDictionary(static named => named.Curve, static named => named.Style);
+
+    private static readonly TimingCurve s_reduced = new Timing().At(MotionLevel.Less).Fade;
+
     public abstract Bound By { get; init; }
     public Seq<(Scalar From, Scalar To)> Spans { get; init; }
     public Option<ScalarPoint> Origin { get; init; }
@@ -71,6 +79,18 @@ public closed record Motion {
             Spans = (Spans + By.Rows.Map(rows => rows.Skip(Spans.Count).Map(static row => (From: (Scalar)row.Range.T0, To: (Scalar)row.Range.T1))).IfFail([]))
                 .Map(span => (From: factor * span.From, To: factor * span.To)).Strict(),
         };
+
+    internal IO<Motion> Captured(ScalarScope scope) {
+        Motion stable = this with {
+            Origin = Origin.Map(place => (ScalarPoint)place.Value(scope)),
+            Spans = Spans.Map(span => (From: (Scalar)span.From.Value(scope), To: (Scalar)span.To.Value(scope))).Strict(),
+        };
+        return stable switch {
+            Along along => along.Rail.Captured(scope).Map<Motion>(rail => along with { Rail = rail }),
+            Outward outward => outward.Rail.Captured(scope).Map<Motion>(rail => outward with { Rail = rail }),
+            Translate or Rotate or Scale => IO.pure(stable),
+        };
+    }
 
     private (Plane Frame, Axes Axes) Basis
         => this switch {
@@ -216,17 +236,7 @@ public closed record Motion {
 
     private static Fin<Plane> Carried(Plane pose, Transform change) => pose.Transform(change) ? pose : Fault.Of(RhinoReason.Declined, change);
 
-    internal IO<Motion> Captured(ScalarScope scope) {
-        Motion stable = this with {
-            Origin = Origin.Map(place => (ScalarPoint)place.Value(scope)),
-            Spans = Spans.Map(span => (From: (Scalar)span.From.Value(scope), To: (Scalar)span.To.Value(scope))).Strict(),
-        };
-        return stable switch {
-            Along along => along.Rail.Captured(scope).Map<Motion>(rail => along with { Rail = rail }),
-            Outward outward => outward.Rail.Captured(scope).Map<Motion>(rail => outward with { Rail = rail }),
-            Translate or Rotate or Scale => IO.pure(stable),
-        };
-    }
+    // --- [CONSTRAINTS]
 
     public IO<Option<GuideConstraint>> Path(ScalarScope scope, Point3d at)
         => this is Along { Rail: var rail }
@@ -262,14 +272,6 @@ public closed record Motion {
             None: () => Some<GuideConstraint>(new GuideConstraint.OnLine(new Line(at, first)))));
 
     // --- [TIMING]
-
-    private static readonly FrozenDictionary<Easing, rhino_easing> s_easings = Seq<(Easing Curve, rhino_easing Style)>(
-        (Easing.Linear, rhino_easing.linear),
-        (Easing.EaseIn, rhino_easing.ease_in),
-        (Easing.EaseOut, rhino_easing.ease_out),
-        (Easing.EaseInOut, rhino_easing.ease_in_out)).ToFrozenDictionary(static named => named.Curve, static named => named.Style);
-
-    private static readonly TimingCurve s_reduced = new Timing().At(MotionLevel.Less).Fade;
 
     internal static Fin<rhino_transition> Timed(TimingCurve timing, bool lessMotion, bool fades = true)
         => (timing, lessMotion, fades) switch {

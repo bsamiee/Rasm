@@ -22,6 +22,12 @@ public sealed class OptionHandlerRule() : CompilationStartAnalyzer(Descriptors.O
         ImmutableArray<ISymbol> identities = host.Members("O:LanguageExt.Prelude.identity");
         ISymbol? caseProperty = host.Members("P:LanguageExt.Option`1.Case").FirstOrDefault();
 
+        IEnumerable<Diagnostic> Find(
+            IOperation operation, (DiagnosticDescriptor Rule, Edit Edit, ImmutableArray<object?> Arguments)? replacement, CancellationToken token)
+            => replacement is (var rule, var edit, var arguments) && !IsCapturedAsSyntax(operation, host) && operation.SemanticModel is { } model
+                ? [rule.With(operation.Syntax.GetLocation(), model, [edit], token, arguments)]
+                : [];
+
         // --- [HANDLERS]
 
         static bool IsNull(IOperation value)
@@ -125,13 +131,6 @@ public sealed class OptionHandlerRule() : CompilationStartAnalyzer(Descriptors.O
                     [match.Name, name, $"{receiver.Syntax}.{single.Name}({handler.Syntax})"])
                 : null;
 
-        // --- [FINDINGS]
-
-        IEnumerable<Diagnostic> Find(
-            IOperation operation, (DiagnosticDescriptor Rule, Edit Edit, ImmutableArray<object?> Arguments)? replacement, CancellationToken token)
-            => replacement is (var rule, var edit, var arguments) && !IsCapturedAsSyntax(operation, host) && operation.SemanticModel is { } model
-                ? [rule.With(operation.Syntax.GetLocation(), model, [edit], token, arguments)]
-                : [];
         return [
             new AnalyzerAction.MemberReference([.. package.Matches, .. package.Fallbacks], (operation, analysis) =>
                 operation is IInvocationOperation { Instance: { } receiver } call

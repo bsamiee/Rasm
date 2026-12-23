@@ -6,7 +6,7 @@ using Rasm.Skia.Plotting;
 
 namespace Rasm.Skia.Parts;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct StrokePoint(Vector2 At, NodaTime.Duration Time) {
     public Option<Stylus> Stylus { get; init; }
@@ -36,9 +36,6 @@ public closed partial record Part {
 }
 
 internal sealed record Tracking<TState> where TState : notnull {
-
-    // --- [STATE]
-
     private TState Start { get; }
     private TState Last { get; init; }
     private bool Dragging { get; init; }
@@ -64,8 +61,6 @@ internal sealed record Tracking<TState> where TState : notnull {
             T value = project(to);
             return phase == EditPhase.Cancel || !EqDefault<T>.Equals(project(from), value) ? Some(write(phase, value)) : None;
         };
-
-    // --- [STEPS]
 
     internal Option<Reply> Began(Gesture first) => Step(Start, Last, first).Map(state => Continued(state, first is Gesture.Press { Dragged.IsSome: true }));
 

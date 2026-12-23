@@ -17,6 +17,10 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
+    private static readonly StyleSheet s_span = Inked(StyleRole.Span, new ColorValue.Hue(PaletteHue.Mark));
+    private static readonly StyleSheet s_soft = Inked(StyleRole.Handle, new ColorValue.Ink(Ink.Soft));
+    private static readonly StyleSheet s_mark = Inked(StyleRole.Handle, new ColorValue.Hue(PaletteHue.Mark));
+
     public ControlForm Form { get; init; } = ControlForm.Bar;
     public PhysicalAxis Along { get; init; } = PhysicalAxis.Horizontal;
     public bool Filled { get; init; } = true;
@@ -31,10 +35,6 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
     public AxisRange Band { get; init; } = AxisRange.Unit;
     public Option<Func<(View Track, View Entry), View>> Presentation { get; init; }
     public Option<(Factor Pitch, Factor Spacing, Seq<Factor> Steps)> Ladder { get; init; }
-
-    private static readonly StyleSheet s_mark = Inked(StyleRole.Handle, new ColorValue.Hue(PaletteHue.Mark));
-    private static readonly StyleSheet s_soft = Inked(StyleRole.Handle, new ColorValue.Ink(Ink.Soft));
-    private static readonly StyleSheet s_span = Inked(StyleRole.Span, new ColorValue.Hue(PaletteHue.Mark));
 
     private static StyleSheet Inked(StyleRole role, ColorValue color) => new([(role, new ViewStyle { Fills = Seq<Material>(new Material.Solid(color)) })]);
 

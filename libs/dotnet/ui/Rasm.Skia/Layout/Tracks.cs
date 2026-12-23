@@ -10,7 +10,7 @@ using SuperLinq;
 
 namespace Rasm.Skia.Layout;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Tracks(params Seq<Sizing> Sizes) {
     public bool AutoFill { get; init; }
@@ -18,21 +18,11 @@ public sealed record Tracks(params Seq<Sizing> Sizes) {
 }
 
 public sealed record TrackPartition : IInterpolated<TrackPartition> {
-    private TrackPartition(Seq<float> edges) => Edges = edges;
-
     public int Count => Edges.Count - 1;
 
     public Seq<float> Edges { get; }
 
-    public Seq<(float Start, float End)> Spans => Edges.Zip(Edges.Tail);
-
-    public Seq<float> Widths => Spans.Map(static span => span.End - span.Start);
-
-    public Seq<(float Start, float End)> PixelSpans(float origin, float extent)
-        => float.IsFinite(origin) && extent is > 0f and < float.PositiveInfinity
-            ? FromEdges(Edges.Map(edge => edge is 0f or 1f ? edge
-                : (float)((double.Round(double.FusedMultiplyAdd(edge, extent, origin), MidpointRounding.ToEven) - origin) / extent))).Spans
-            : throw new ArgumentOutOfRangeException(!float.IsFinite(origin) ? nameof(origin) : nameof(extent));
+    private TrackPartition(Seq<float> edges) => Edges = edges;
 
     public static TrackPartition Equal(int count)
         => new(Fraction.Partition(int.Max(count, 0) + 1).Map(static edge => (float)edge).Strict());
@@ -60,6 +50,16 @@ public sealed record TrackPartition : IInterpolated<TrackPartition> {
         return sum > 0d ? new(offsets.Map(edge => (float)(edge / sum)).Strict()) : Equal(offsets.Count - 1);
     }
 
+    public Seq<(float Start, float End)> Spans => Edges.Zip(Edges.Tail);
+
+    public Seq<float> Widths => Spans.Map(static span => span.End - span.Start);
+
+    public Seq<(float Start, float End)> PixelSpans(float origin, float extent)
+        => float.IsFinite(origin) && extent is > 0f and < float.PositiveInfinity
+            ? FromEdges(Edges.Map(edge => edge is 0f or 1f ? edge
+                : (float)((double.Round(double.FusedMultiplyAdd(edge, extent, origin), MidpointRounding.ToEven) - origin) / extent))).Spans
+            : throw new ArgumentOutOfRangeException(!float.IsFinite(origin) ? nameof(origin) : nameof(extent));
+
     public static Seq<float> MaxWidths(Seq<TrackPartition> states, float overshoot = 1f) {
         Seq<Seq<float>> widths = states.Map(static state => state.Widths.Strict()).Strict();
         float factor = float.IsFinite(overshoot) ? float.Max(overshoot, 1f) : 1f;
@@ -86,16 +86,15 @@ public sealed record TrackMotion {
     private readonly Seq<TimingCurve> _curves;
     private Option<(double From, double To)> Extents { get; init; }
 
-    private TrackMotion(Key target, TrackPartition from, TrackPartition to, Seq<TimingCurve> curves, NodaTime.Duration start, TimingCurve curve, Seq<Key> keys)
-        => (Target, From, Value, _curves, Start, Curve, Keys) = (target, from, to, curves, start, curve, keys);
-
     public Key Target { get; }
     public TrackPartition From { get; }
     public TrackPartition Value { get; }
     public NodaTime.Duration Start { get; }
     public TimingCurve Curve { get; }
     public Seq<Key> Keys { get; }
-    public Option<double> PointExtent => Extents.Map(static extents => extents.To);
+
+    private TrackMotion(Key target, TrackPartition from, TrackPartition to, Seq<TimingCurve> curves, NodaTime.Duration start, TimingCurve curve, Seq<Key> keys)
+        => (Target, From, Value, _curves, Start, Curve, Keys) = (target, from, to, curves, start, curve, keys);
 
     public static TrackMotion Settled(Key target, TrackPartition partition, NodaTime.Duration now, Seq<Key> keys = default)
         => new(target, partition, partition, [], now, s_instant, keys.Strict());
@@ -114,6 +113,8 @@ public sealed record TrackMotion {
             ? new TrackMotion(target, start, end, [], now, curve, keys.Strict()) { Extents = Some((before, after)) }
             : Settled(target, end, now, keys) with { Extents = Some((after, after)) };
     }
+
+    public Option<double> PointExtent => Extents.Map(static extents => extents.To);
 
     public TrackSample Sample(NodaTime.Duration now) {
         NodaTime.Duration elapsed = NodaTime.Duration.Max(NodaTime.Duration.Zero, now - Start);
@@ -174,18 +175,15 @@ public sealed class VirtualExtentIndex {
     private readonly Option<Func<Key, float>> _estimate;
     private readonly Option<Func<Key, float>> _exact;
 
+    public Seq<Key> Keys { get; }
+    public int PerLine { get; }
+    public float Gap { get; }
+    public HashMap<Key, float> Measured { get; }
+
     private VirtualExtentIndex(Seq<Key> keys, int perLine, float defaultExtent, float gap, Option<Func<Key, float>> estimate, Option<Func<Key, float>> exact,
         double[] starts, float[] extents, FrozenDictionary<Key, int> positions, HashMap<Key, float> measured)
         => (Keys, PerLine, _defaultExtent, Gap, _estimate, _exact, _starts, _extents, _positions, Measured)
             = (keys, perLine, defaultExtent, gap, estimate, exact, starts, extents, positions, measured);
-
-    public Seq<Key> Keys { get; }
-    public int Count => Keys.Count;
-    public int PerLine { get; }
-    public int LineCount => _extents.Length;
-    public float Gap { get; }
-    public float Total => LineCount is 0 ? 0f : (float)(_starts[^2] + _extents[^1]);
-    public HashMap<Key, float> Measured { get; }
 
     public static VirtualExtentIndex Build(Seq<Key> keys, int perLine, float defaultExtent, float gap,
         Option<Func<Key, float>> estimate = default, HashMap<Key, float> measured = default, Option<Func<Key, float>> exact = default)
@@ -214,6 +212,12 @@ public sealed class VirtualExtentIndex {
             || measured.Find(key).Filter(Usable) || estimate.Map(fn => fn(key)).Filter(Usable)).IfNone(fallback);
         static bool Usable(float extent) => extent is > 0f and < float.PositiveInfinity;
     }
+
+    public int Count => Keys.Count;
+
+    public int LineCount => _extents.Length;
+
+    public float Total => LineCount is 0 ? 0f : (float)(_starts[^2] + _extents[^1]);
 
     public (float Start, float Extent) LineSpan(int line)
         => line >= 0 && line < LineCount ? ((float)_starts[line], _extents[line]) : (0f, 0f);
@@ -263,6 +267,11 @@ internal sealed record Ruler(int Count, float Total, Func<int, (float Start, flo
 }
 
 internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, Option<float> Line, Seq<Sizing> Tracks, Seq<Lattice.Cell> Cells) {
+    internal sealed record Cell(int Line, int Track, LayoutNode Layout) {
+        internal int Down { get; init; } = 1;
+        internal int Across { get; init; } = 1;
+    }
+
     internal UnitPoint Align { get; init; }
 
     private float Gap => Layouts.Gap(Layout);
@@ -270,11 +279,6 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
     internal Option<Ruler> Definite => Tracks.Traverse(size => size.Definite(Layout.Cascade.Theme)).As().Map(extents => Ruler.Of(extents, Gap));
 
     // --- [CELLS]
-
-    internal sealed record Cell(int Line, int Track, LayoutNode Layout) {
-        internal int Down { get; init; } = 1;
-        internal int Across { get; init; } = 1;
-    }
 
     internal static Lattice Of(LayoutNode layout, View.Grid grid) {
         int longest = grid.Rows.Map(static row => row.Count).Max(0);
@@ -412,7 +416,6 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
             .AggregateBy(static entry => (entry.Grid, entry.Track), 0f, static (most, entry) => float.Max(most, entry.Extent))
             .GroupBy(static entry => entry.Key.Grid)
             .Select(static group => (group.Key, toHashMap(group.Select(static entry => (entry.Key.Track, entry.Value))))));
-
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

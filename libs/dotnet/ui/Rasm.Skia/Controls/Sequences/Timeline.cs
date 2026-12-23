@@ -81,6 +81,12 @@ public sealed record Lane<T>(Key Key, string Name, Seq<T> Items) where T : notnu
 }
 
 public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lanes, Func<T, Key> Identity, Lens<T, Cue> Timed) : View.Component, ITimelineView where T : notnull {
+    private sealed record CueGrips(SequenceIndex<(T Item, Cue Cue)> Index, Seq<(Grip Grip, int Order, int Slot)> Handles) {
+        private readonly HashMap<Key, (Grip Grip, int Order, int Slot)> _keys = toHashMap(Handles.Map(static held => (held.Grip.Key, held)));
+
+        internal Option<(Grip Grip, int Order, int Slot)> Find(Key key) => _keys.Find(key) || Handles.At(key);
+    }
+
     private static readonly Key s_tracks = new Key.Named(nameof(Tracks));
     private readonly Option<Seq<Guide>> _guides;
 
@@ -311,7 +317,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
         }
     }
 
-    // --- [LANES]
+    // --- [CUES]
 
     private SequenceIndex<(T Item, Cue Cue)> Indexed(Lane<T> lane)
         => SequenceIndex<(T Item, Cue Cue)>.Cached(lane, (Identity, Timed), () => Build(lane.Items));
@@ -326,6 +332,8 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
 
     private static Key Occurrence(SequenceIndex<(T Item, Cue Cue)> index, Key key, int order)
         => index.OrdersOf(key).Head.Exists(first => first != order) ? new Key.Position((uint)order).Under(key) : key;
+
+    // --- [LANES]
 
     private Flex Header(OutlineRow<Lane<T>> row, CultureInfo culture) {
         Lane<T> lane = row.Item;
@@ -375,12 +383,6 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
                 : Found(position.Lane.Children, path.Tail).Map<(Lane<T>, Func<Lane<T>, Seq<Lane<T>>>)>(held =>
                     (held.Lane, next => Replace(position.Lane with { Children = held.Replace(next) })));
         });
-
-    private sealed record CueGrips(SequenceIndex<(T Item, Cue Cue)> Index, Seq<(Grip Grip, int Order, int Slot)> Handles) {
-        private readonly HashMap<Key, (Grip Grip, int Order, int Slot)> _keys = toHashMap(Handles.Map(static held => (held.Grip.Key, held)));
-
-        internal Option<(Grip Grip, int Order, int Slot)> Find(Key key) => _keys.Find(key) || Handles.At(key);
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -16,14 +16,6 @@ namespace Taraz.CSharp.ControlFlow;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TrySibling, Descriptors.TrySiblingAcross) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        ThrowingCalls calls = host.Table(static start => new ThrowingCalls(start));
-        return [
-            new AnalyzerAction.Operation([OperationKind.Invocation, OperationKind.PropertyReference], calls.Find),
-            new AnalyzerAction.CompilationEnd(() => new CrossFileCalls(host, calls)),
-        ];
-    }
-
     private sealed class ThrowingCalls(CompilationStart host) {
         private readonly INamedTypeSymbol? _binaryPrimitives = host.Type("T:System.Buffers.Binary.BinaryPrimitives");
         private readonly INamedTypeSymbol? _enum = host.Type(typeof(Enum));
@@ -221,6 +213,14 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
                where !IsSame(fact.Caller, sibling) && end.Compilation.IsSymbolAccessibleWithin(sibling, fact.Scope)
                let site = fact.Site.GetSyntax(end.CancellationToken)
                select Diagnostic.Create(Descriptors.TrySiblingAcross, site.GetLocation(), site, sibling.Name);
+    }
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        ThrowingCalls calls = host.Table(static start => new ThrowingCalls(start));
+        return [
+            new AnalyzerAction.Operation([OperationKind.Invocation, OperationKind.PropertyReference], calls.Find),
+            new AnalyzerAction.CompilationEnd(() => new CrossFileCalls(host, calls)),
+        ];
     }
 
     private static IMethodSymbol? TrySibling(IMethodSymbol method)

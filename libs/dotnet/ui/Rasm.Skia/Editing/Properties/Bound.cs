@@ -10,16 +10,7 @@ namespace Rasm.Skia.Editing.Properties;
 public abstract record Bound(Key Key, string Name) {
     private static readonly QuantityFormat s_invariant = new(CultureInfo.InvariantCulture);
 
-    public static Bound<T> ReadOnly<T>(Key key, string name, T value) where T : notnull
-        => Reading(key, name, Some(value));
-
-    internal static Bound<T> Reading<T>(Key key, string name, Option<T> value) where T : notnull
-        => new(key, name, value, _ => IO.fail<Unit>(Fault.Of(SkiaReason.Derived, key)));
-
-    public static Bound<T> OnCommit<T>(Key key, string name, T value, Func<T, IO<Unit>> write) where T : notnull
-        => new(key, name, Some(value), edit => when(edit.Phase == EditPhase.Commit, IO.lift(() => edit.Change(value)).Bind(write)).As()) {
-            Settable = true,
-        };
+    public static View Blank { get; } = new View.Layers { Style = new(StyleRole.Checkmark) { States = [StyleState.Mixed] } };
 
     public Option<string> Help { get; init; }
     public bool Settable { get; init; }
@@ -44,7 +35,16 @@ public abstract record Bound(Key Key, string Name) {
             .Filter(static mark => mark.Holds)
             .Map(static mark => mark.State));
 
-    public static View Blank { get; } = new View.Layers { Style = new(StyleRole.Checkmark) { States = [StyleState.Mixed] } };
+    public static Bound<T> ReadOnly<T>(Key key, string name, T value) where T : notnull
+        => Reading(key, name, Some(value));
+
+    internal static Bound<T> Reading<T>(Key key, string name, Option<T> value) where T : notnull
+        => new(key, name, value, _ => IO.fail<Unit>(Fault.Of(SkiaReason.Derived, key)));
+
+    public static Bound<T> OnCommit<T>(Key key, string name, T value, Func<T, IO<Unit>> write) where T : notnull
+        => new(key, name, Some(value), edit => when(edit.Phase == EditPhase.Commit, IO.lift(() => edit.Change(value)).Bind(write)).As()) {
+            Settable = true,
+        };
 
     public abstract IO<Unit> Stepped(int steps, Gear gear);
 

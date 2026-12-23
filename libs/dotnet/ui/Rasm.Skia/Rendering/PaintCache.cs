@@ -10,7 +10,7 @@ using Topten.RichTextKit;
 
 namespace Rasm.Skia.Rendering;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record SubtreePictureKey(LayoutNode Root, float Headroom, SKMatrix Device);
 
@@ -31,12 +31,7 @@ internal sealed record PaintAssets(
         };
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfaceProperties properties, bool detached, ResourcePool pool) : IDisposable {
-
-    // --- [STATE]
-
     private const float Slack = 1f / 1024f;
     private static readonly SKImageFilter s_source = SKImageFilter.CreateOffset(0f, 0f);
 
@@ -47,21 +42,14 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     private bool _disposed;
     private Option<SceneAssets> _retained;
 
-    internal PaintCache(PaintDevice device, SKImageInfo target, SKSurfaceProperties properties, bool detached = false)
-        : this(device, target, properties, detached, new ResourcePool()) => _stopping = _shutdown.Token;
-
     internal ColorBoundary Boundary { get; private set; } = ColorBoundary.Of(target.ColorSpace ?? SkiaColors.Srgb, target.ColorType, 1f);
     internal static SKPaint SourcePaint { get; } = new() { BlendMode = SKBlendMode.Src };
 
+    internal PaintCache(PaintDevice device, SKImageInfo target, SKSurfaceProperties properties, bool detached = false)
+        : this(device, target, properties, detached, new ResourcePool()) => _stopping = _shutdown.Token;
+
     internal bool Detached => detached;
     private SKCanvasSaveLayerRecFlags Precision => target.BytesPerPixel < 8 && Boundary.NeedsExtendedLayer ? SKCanvasSaveLayerRecFlags.F16ColorType : SKCanvasSaveLayerRecFlags.None;
-
-    internal Option<SKTextBlob> Blob(ResourceLease resources, Typeset.Run run) => TextBlobs.GetOrAdd(resources, run, () => Optional(Positioned(run)));
-
-    private SKTextBlob? Positioned(Typeset.Run run) {
-        using SKFont font = TextRuns.FontAt(run.Typeface, run.FontSize, properties, embeddedBitmaps: run.HasColorBitmaps);
-        return SKTextBlob.CreatePositioned(MemoryMarshal.AsBytes(run.Glyphs.Span), SKTextEncoding.GlyphId, font, run.Positions.Span);
-    }
 
     // --- [SCALE_INDEPENDENT_SLOTS]
 
@@ -108,10 +96,6 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
         Seq<(float Position, float Weight, bool Dashed, bool Underline, Seq<(float Start, float End)> Segments)>> TextRules { get; } = new(release: null, pool);
     internal ResourceCache<(FillKey Fill, Backdrop Backdrop, Option<uint> SlopeId), Option<SKImageFilter>> BackdropFilters { get; } = new(Release, pool);
     internal ResourceCache<(GlassStyle Style, bool Dark, uint SlopeId, SKRect Frame), Option<SKPaint>> GlassRims { get; } = new(Release, pool);
-
-    private static void Release(IDisposable held) => held.Dispose();
-
-    private static void Release<T>(Option<T> held) where T : IDisposable => held.Iter(static value => value.Dispose());
 
     // --- [LAYERS]
 
@@ -224,6 +208,13 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     internal Option<SKPicture> Glyph(ResourceLease resources, OutlineKey key, SKColorF color)
         => Outline.Keyed(this, resources, key).Map(outline => Glyphs.GetOrAdd(resources, (key, color),
             () => Recorded(key.Frame, canvas => outline.Draw(canvas, Solid(resources, color, None)))));
+
+    internal Option<SKTextBlob> Blob(ResourceLease resources, Typeset.Run run) => TextBlobs.GetOrAdd(resources, run, () => Optional(Positioned(run)));
+
+    private SKTextBlob? Positioned(Typeset.Run run) {
+        using SKFont font = TextRuns.FontAt(run.Typeface, run.FontSize, properties, embeddedBitmaps: run.HasColorBitmaps);
+        return SKTextBlob.CreatePositioned(MemoryMarshal.AsBytes(run.Glyphs.Span), SKTextEncoding.GlyphId, font, run.Positions.Span);
+    }
 
     // --- [IMAGES]
 
@@ -433,13 +424,15 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
 
     internal void RequireLive() => ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed), this);
 
+    private static void Release(IDisposable held) => held.Dispose();
+
+    private static void Release<T>(Option<T> held) where T : IDisposable => held.Iter(static value => value.Dispose());
+
     public void Dispose() {
         if (!Interlocked.Exchange(ref _disposed, value: true))
             Disposables.DisposeAll([_shutdown.Cancel, _shutdown.Dispose, .. pool.Slots.Map<Action>(static slot => slot.Dispose)]);
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal readonly ref struct CanvasScope : IDisposable {
     private readonly SKCanvas? _canvas;
@@ -455,6 +448,8 @@ internal readonly ref struct CanvasScope : IDisposable {
             _canvas.RestoreToCount(_depth);
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Disposables {
     internal static void DisposeAll(Seq<Action> actions) {

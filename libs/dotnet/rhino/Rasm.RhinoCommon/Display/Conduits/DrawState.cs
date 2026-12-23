@@ -34,8 +34,6 @@ public closed record DrawState {
     }
     public sealed record Captured(ViewportInfo Destination) : DrawState;
 
-    // --- [FRAMES]
-
     private sealed record FrameState {
         private const rhino_frame_push_flags DepthFlags = rhino_frame_push_flags.clears_depth | rhino_frame_push_flags.clears_depth_in_place;
 
@@ -77,6 +75,28 @@ public closed record DrawState {
         }
     }
 
+    // --- [DRAWING]
+
+    public static Action<DisplayPipeline> Around(Seq<DrawState> states, Action<DisplayPipeline> draw) {
+        Func<DisplayPipeline, Fin<Unit>> composed = Within(states, pipeline => Try.lift(() => draw(pipeline)).Run());
+        return pipeline => _ = Try.lift(() => composed(pipeline)).Run().IfFail(static error => Session.Failed(error, nameof(Around)));
+    }
+
+    internal static Func<DisplayPipeline, Fin<Unit>> Within(Seq<DrawState> states, Func<DisplayPipeline, Fin<Unit>> draw)
+        => Composed(states.FoldBack(
+            (Frame: Option<FrameState>.None, Body: draw),
+            static (next, state) => state.Lowered.Match(
+                Left: frame => frame.Flags.HasFlag(rhino_frame_push_flags.clears_depth_in_place)
+                    && next.Frame.Exists(static inner => inner.Flags.HasFlag(rhino_frame_push_flags.clears_depth))
+                    ? (Some(frame), Composed(next))
+                    : (Some(next.Frame.Match(Some: frame.Then, None: () => frame)), next.Body),
+                Right: around => (Option<FrameState>.None, around(Composed(next))))));
+
+    private static Func<DisplayPipeline, Fin<Unit>> Composed((Option<FrameState> Frame, Func<DisplayPipeline, Fin<Unit>> Body) plan)
+        => plan.Frame.Filter(static frame => !frame.Inherited).Match(Some: state => pipeline => state.Pushed(pipeline, plan.Body), None: () => plan.Body);
+
+    // --- [SCOPES]
+
     private unsafe Either<FrameState, Func<Func<DisplayPipeline, Fin<Unit>>, Func<DisplayPipeline, Fin<Unit>>>> Lowered
         => this switch {
             Testing { Enabled: var enabled } => Pushed(pipeline => pipeline.PushDepthTesting(enabled), static pipeline => pipeline.PopDepthTesting()),
@@ -114,26 +134,6 @@ public closed record DrawState {
                 data = new() { captured = (void*)Interop.NativeNonConstPointer(destination) },
             }, body)),
         };
-
-    // --- [DRAWING]
-
-    public static Action<DisplayPipeline> Around(Seq<DrawState> states, Action<DisplayPipeline> draw) {
-        Func<DisplayPipeline, Fin<Unit>> composed = Within(states, pipeline => Try.lift(() => draw(pipeline)).Run());
-        return pipeline => _ = Try.lift(() => composed(pipeline)).Run().IfFail(static error => Session.Failed(error, nameof(Around)));
-    }
-
-    internal static Func<DisplayPipeline, Fin<Unit>> Within(Seq<DrawState> states, Func<DisplayPipeline, Fin<Unit>> draw)
-        => Composed(states.FoldBack(
-            (Frame: Option<FrameState>.None, Body: draw),
-            static (next, state) => state.Lowered.Match(
-                Left: frame => frame.Flags.HasFlag(rhino_frame_push_flags.clears_depth_in_place)
-                    && next.Frame.Exists(static inner => inner.Flags.HasFlag(rhino_frame_push_flags.clears_depth))
-                    ? (Some(frame), Composed(next))
-                    : (Some(next.Frame.Match(Some: frame.Then, None: () => frame)), next.Body),
-                Right: around => (Option<FrameState>.None, around(Composed(next))))));
-
-    private static Func<DisplayPipeline, Fin<Unit>> Composed((Option<FrameState> Frame, Func<DisplayPipeline, Fin<Unit>> Body) plan)
-        => plan.Frame.Filter(static frame => !frame.Inherited).Match(Some: state => pipeline => state.Pushed(pipeline, plan.Body), None: () => plan.Body);
 
     private static Func<Func<DisplayPipeline, Fin<Unit>>, Func<DisplayPipeline, Fin<Unit>>> Applied(Func<DisplayPipeline, Func<DisplayPipeline, Fin<Unit>>, Fin<Unit>> scope)
         => body => pipeline => Try.lift(() => scope(pipeline, body)).Run();

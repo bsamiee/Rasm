@@ -17,14 +17,14 @@ namespace Rasm.Skia.Editing.Properties;
 public abstract record StateMember {
     internal ITypeShape Source { get; }
 
-    private protected StateMember(Key key, string name, ITypeShape shape) => (Key, Name, Source) = (key, name, shape);
-
     public Key Key { get; }
     public string Name { get; }
     public StateShape Shape => StateShape.Of(Source);
     public Option<string> Help { get; init; }
     public bool Identifies { get; init; }
     public Option<(double Low, double High)> Range { get; internal init; }
+
+    private protected StateMember(Key key, string name, ITypeShape shape) => (Key, Name, Source) = (key, name, shape);
 
     public abstract bool Settable { get; }
 
@@ -48,6 +48,10 @@ public abstract record StateMember<TOwner> : StateMember where TOwner : notnull 
 public sealed record StateMember<TOwner, T> : StateMember<TOwner> where TOwner : notnull where T : notnull {
     private readonly Lazy<Option<T>> _fallback;
 
+    public Func<TOwner, Option<T>> Get { get; init; } = static _ => None;
+    public Option<Func<TOwner, T, Fin<TOwner>>> Set { get; init; }
+    public Option<T> Default { get => _fallback.Value; init => _fallback = new(value); }
+
     internal StateMember(Key key, string name, ITypeShape shape, Seq<IGenericCustomAttributeProvider> attributes,
         Func<Option<T>> fallback) : base(key, StateShape.Titled(attributes, name), shape) {
         _fallback = new(fallback);
@@ -56,10 +60,6 @@ public sealed record StateMember<TOwner, T> : StateMember<TOwner> where TOwner :
             Convert.ToDouble(held.Minimum, CultureInfo.InvariantCulture), Convert.ToDouble(held.Maximum, CultureInfo.InvariantCulture))).Run().ToOption());
         Identifies = StateShape.Stated<KeyAttribute>(attributes).IsSome;
     }
-
-    public Func<TOwner, Option<T>> Get { get; init; } = static _ => None;
-    public Option<Func<TOwner, T, Fin<TOwner>>> Set { get; init; }
-    public Option<T> Default { get => _fallback.Value; init => _fallback = new(value); }
 
     public override bool Settable => Set.IsSome;
 
@@ -89,10 +89,10 @@ internal record Argument(Key Key, IParameterShape Shape, Option<IPropertyShape> 
 
 internal sealed record Argument<T, TArgs> : Argument, IShapeReader<(Step<TArgs, Option<object>, LanguageExt.Unit> Put, Option<Step<TArgs, T, LanguageExt.Unit>> Copy)>
     where TArgs : IArgumentState {
-    internal Argument(Argument link) : base(link) => (Put, Copy) = StateShape.Opened(Shape.ParameterType, this);
-
     internal Step<TArgs, Option<object>, LanguageExt.Unit> Put { get; }
     internal Option<Step<TArgs, T, LanguageExt.Unit>> Copy { get; }
+
+    internal Argument(Argument link) : base(link) => (Put, Copy) = StateShape.Opened(Shape.ParameterType, this);
 
     internal Step<TArgs, TInput, LanguageExt.Unit> Assigned<TInput, TValue>(Func<TInput, TValue> read)
         => Shape is IParameterShape<TArgs, TValue> typed

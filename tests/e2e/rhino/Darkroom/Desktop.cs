@@ -53,11 +53,13 @@ internal sealed class Desktop : IDisposable {
         }
     }
 
-    public void Dispose() => _scratch.Delete(recursive: true);
-
     public string Root => _scratch.FullName;
     public static string Workspace => Configured("RepositoryRoot");
     public static string FrameArtifacts => Configured(nameof(FrameArtifacts));
+
+    private static string Configured(string key) => AppContext.GetData(key) as string ?? throw new InvalidOperationException($"Missing test runtime setting {key}");
+
+    private static string Parent(string path) => Path.GetDirectoryName(path) ?? throw new InvalidOperationException($"Expected a parent folder for {path}");
 
     // --- [INSTALLATION]
 
@@ -73,6 +75,20 @@ internal sealed class Desktop : IDisposable {
             VerifyInstall(name, local, Parent(shell));
             return shell;
         }).ToArrayAsync(cancellation).ConfigureAwait(false);
+    }
+
+    private static string Distribution(string name, Version hostBuild) {
+        string folder = Path.Combine(Configured("PackagedArtifacts"), name);
+        IOrderedEnumerable<IGrouping<Version, (string Path, Version Version)>> releases = Directory.GetFiles(folder, "*-rh*-mac.yak", SearchOption.AllDirectories)
+            .Select(static path => {
+                string release = Path.GetFileNameWithoutExtension(path).Split('-')[^2][2..];
+                Version version = Version.Parse(release.Contains('_', StringComparison.Ordinal) ? release.Replace('_', '.') : $"{release}.0");
+                return (Path: path, Version: version);
+            })
+            .Where(archive => archive.Version.Major == hostBuild.Major && archive.Version <= hostBuild)
+            .GroupBy(static archive => archive.Version)
+            .OrderByDescending(static release => release.Key);
+        return Assert.Single(releases.FirstOrDefault() ?? throw new InvalidDataException($"No {name} Yak archive in {folder} supports Rhino {hostBuild} on macOS.")).Path;
     }
 
     private static void VerifyInstall(string name, string archive, string installed) {
@@ -180,6 +196,36 @@ internal sealed class Desktop : IDisposable {
         }
     }
 
+    private async Task<string> ObserveAsync(Func<string?> observed, Process host, CancellationToken cancellation) {
+        Channel<Unit> changed = Channel.CreateBounded<Unit>(new BoundedChannelOptions(1) { SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite });
+        using FileSystemWatcher files = new(Root) { IncludeSubdirectories = true };
+        files.Created += Changed;
+        files.Changed += Changed;
+        files.Renamed += Changed;
+        files.Error += (_, args) => changed.Writer.TryComplete(args.GetException());
+        files.EnableRaisingEvents = true;
+        host.Exited += Changed;
+        try {
+            host.EnableRaisingEvents = true;
+            return await changed.Reader.ReadAllAsync(cancellation).Prepend(unit).Select(_ => Read(host.HasExited))
+                .OfType<string>().FirstAsync(cancellation).ConfigureAwait(false);
+        } finally {
+            host.Exited -= Changed;
+        }
+
+        string? Read(bool exited) {
+            try {
+                return observed() ?? (exited ? throw new InvalidOperationException("Rhino exited before publishing its receipt.") : null);
+            } catch (IOException) when (!exited) {
+                return null;
+            }
+        }
+
+        void Changed(object? _, EventArgs __) => changed.Writer.TryWrite(unit);
+    }
+
+    // --- [RECEIPTS]
+
     private static string ProfileReceipts(string mode, string output, Guid[] sessions, bool seed) {
         const string Camera = "integrator_init_from_camera";
         const string Intersection = "integrator_intersect_closest";
@@ -220,34 +266,6 @@ internal sealed class Desktop : IDisposable {
                 $"No completed Metal dispatches for {string.Join(' ', cells)}.");
             return dispatches;
         }
-    }
-
-    private async Task<string> ObserveAsync(Func<string?> observed, Process host, CancellationToken cancellation) {
-        Channel<Unit> changed = Channel.CreateBounded<Unit>(new BoundedChannelOptions(1) { SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite });
-        using FileSystemWatcher files = new(Root) { IncludeSubdirectories = true };
-        files.Created += Changed;
-        files.Changed += Changed;
-        files.Renamed += Changed;
-        files.Error += (_, args) => changed.Writer.TryComplete(args.GetException());
-        files.EnableRaisingEvents = true;
-        host.Exited += Changed;
-        try {
-            host.EnableRaisingEvents = true;
-            return await changed.Reader.ReadAllAsync(cancellation).Prepend(unit).Select(_ => Read(host.HasExited))
-                .OfType<string>().FirstAsync(cancellation).ConfigureAwait(false);
-        } finally {
-            host.Exited -= Changed;
-        }
-
-        string? Read(bool exited) {
-            try {
-                return observed() ?? (exited ? throw new InvalidOperationException("Rhino exited before publishing its receipt.") : null);
-            } catch (IOException) when (!exited) {
-                return null;
-            }
-        }
-
-        void Changed(object? _, EventArgs __) => changed.Writer.TryWrite(unit);
     }
 
     private static string? CommandReceipt(string path) {
@@ -323,24 +341,6 @@ internal sealed class Desktop : IDisposable {
         return start;
     }
 
-    private static string Distribution(string name, Version hostBuild) {
-        string folder = Path.Combine(Configured("PackagedArtifacts"), name);
-        IOrderedEnumerable<IGrouping<Version, (string Path, Version Version)>> releases = Directory.GetFiles(folder, "*-rh*-mac.yak", SearchOption.AllDirectories)
-            .Select(static path => {
-                string release = Path.GetFileNameWithoutExtension(path).Split('-')[^2][2..];
-                Version version = Version.Parse(release.Contains('_', StringComparison.Ordinal) ? release.Replace('_', '.') : $"{release}.0");
-                return (Path: path, Version: version);
-            })
-            .Where(archive => archive.Version.Major == hostBuild.Major && archive.Version <= hostBuild)
-            .GroupBy(static archive => archive.Version)
-            .OrderByDescending(static release => release.Key);
-        return Assert.Single(releases.FirstOrDefault() ?? throw new InvalidDataException($"No {name} Yak archive in {folder} supports Rhino {hostBuild} on macOS.")).Path;
-    }
-
-    private static string Configured(string key) => AppContext.GetData(key) as string ?? throw new InvalidOperationException($"Missing test runtime setting {key}");
-
-    private static string Parent(string path) => Path.GetDirectoryName(path) ?? throw new InvalidOperationException($"Expected a parent folder for {path}");
-
     internal static ProcessStartInfo StartInfo(string file, IEnumerable<string> args, string directory)
         => new(file, args) {
             WorkingDirectory = directory,
@@ -376,4 +376,8 @@ internal sealed class Desktop : IDisposable {
 
         return process.WaitForExitAsync(CancellationToken.None);
     }
+
+    // --- [CLEANUP]
+
+    public void Dispose() => _scratch.Delete(recursive: true);
 }

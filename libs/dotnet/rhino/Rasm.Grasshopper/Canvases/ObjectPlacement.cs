@@ -49,6 +49,8 @@ public closed record ObjectPlacement {
         }
     }
 
+    private static readonly Seq<float> s_sides = [0f, 0.5f, 1f];
+
     // --- [TEXT]
 
     public string Verb
@@ -75,8 +77,6 @@ public closed record ObjectPlacement {
         };
 
     // --- [COMMANDS]
-
-    private static readonly Seq<float> s_sides = [0f, 0.5f, 1f];
 
     public static Seq<CanvasCommand> Commands { get; } =
         (LayoutAxes.All.Bind(static axis => s_sides.Map(edge => fun(ObjectPlacement (SnappingSettings _) => new Align(axis, edge))))

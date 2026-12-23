@@ -15,8 +15,6 @@ public sealed record PlacedControls<TControl>(
     public HashMap<Key, ((SKRect Frame, SKRect Clip) At, TControl Control)> Controls { get; private init; }
     private (SKPoint Origin, Option<SKRect> Clip) Surface { get; init; }
 
-    public IO<Unit> Released => toSeq(Controls.Values).Map(held => Release(held.Control)).RunEvery().Uninterrupted;
-
     public IO<(PlacedControls<TControl> Next, Option<Error> Cleanup)> Settled(
         PaneChange.Placed placed, Option<AccessibilityTree> spoken, Func<PlacedControls<TControl>, IO<Unit>>? adopt = null)
         => Settled(placed.Controls, Surface, spoken, adopt);
@@ -59,4 +57,6 @@ public sealed record PlacedControls<TControl>(
     }
 
     private IO<Unit> Release(TControl control) => IO.lift(() => Removed(control)).Flatten();
+
+    public IO<Unit> Released => toSeq(Controls.Values).Map(held => Release(held.Control)).RunEvery().Uninterrupted;
 }

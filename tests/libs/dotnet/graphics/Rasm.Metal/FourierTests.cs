@@ -22,11 +22,6 @@ public sealed class FourierTests {
         { WrapMode.Mirror, 8, 51, 207 },
     };
 
-    public static TheoryData<PointSpread> OpticalSpreads { get; } = [
-        new PointSpread.Veiling(0.05d),
-        new PointSpread.Diffraction(Iris.Create(6, 0d, 0.2d, 0d, 1d), 2d, Gamut.StandardRgb),
-    ];
-
     [Theory]
     [MemberData(nameof(AsymmetricBorders), DisableDiscoveryEnumeration = true)]
     public void AnAsymmetricPointSpreadConvolvesWithoutFlippingTheTapsOrLosingTheOuterColumns(
@@ -43,6 +38,11 @@ public sealed class FourierTests {
         float[] columns = [actual.View.Span[1, 0].X, actual.View.Span[1, 2].X, actual.View.Span[1, width - 1].X];
         Expect.Close(expected, columns, 1e-4f);
     }
+
+    public static TheoryData<PointSpread> OpticalSpreads { get; } = [
+        new PointSpread.Veiling(0.05d),
+        new PointSpread.Diffraction(Iris.Create(6, 0d, 0.2d, 0d, 1d), 2d, Gamut.StandardRgb),
+    ];
 
     [Theory]
     [MemberData(nameof(OpticalSpreads), DisableDiscoveryEnumeration = true)]

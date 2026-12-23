@@ -124,6 +124,9 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
 
     internal ArchiveInterpreter(IO<Instant> now, FilePath path, File3dm model, bool readOnly) : base(now, model, None) => (_path, _model, _readOnly) = (path, model, readOnly);
 
+    protected override StoreCapabilities Capabilities
+        => _readOnly ? StoreCapabilities.Documents | StoreCapabilities.Values : StoreCapabilities.Documents | StoreCapabilities.DeleteDocument | StoreCapabilities.Values;
+
     // --- [DOCUMENTS]
 
     protected override Fin<Execution<Option<Stored<EncodedBytes>>>> GetDocument(string collection, string key)
@@ -203,10 +206,7 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
                 }).Return(_changed = true);
         }));
 
-    // --- [LIFECYCLE]
-
-    protected override StoreCapabilities Capabilities
-        => _readOnly ? StoreCapabilities.Documents | StoreCapabilities.Values : StoreCapabilities.Documents | StoreCapabilities.DeleteDocument | StoreCapabilities.Values;
+    // --- [CLEANUP]
 
     public override async ValueTask DisposeAsync() {
         await Access(IO.lift(() => _changed).Bind(changed => when(changed, Archives.Write(_model, _path)).As())

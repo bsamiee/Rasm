@@ -14,6 +14,9 @@ namespace Rasm.RhinoCommon.Tests.Viewport;
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class PageTests(Fixtures fixtures) {
+
+    // --- [DETAILS]
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -72,6 +75,8 @@ public sealed class PageTests(Fixtures fixtures) {
             })
             select unit).OnMainThread);
     }
+
+    // --- [FOCUS]
 
     [Fact]
     public async Task AFocusedDetailActivatesItsPageAndTheHoldReturnsThePriorFocus() {

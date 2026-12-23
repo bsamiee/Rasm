@@ -1,6 +1,6 @@
 namespace Rasm.Skia.Typography;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum CaretAffinity {
     Leading,
@@ -16,11 +16,11 @@ public enum ImeClauseRole {
 public sealed record ImeClause(int Start, int End, ImeClauseRole Role);
 
 public sealed record TextSelection(string Text, int Anchor, int Focus) {
-    public TextSelection(string text) : this(text, text.Length, text.Length) { }
-
     public Option<(int Start, int End)> Marked { get; init; }
     public CaretAffinity Affinity { get; init; } = CaretAffinity.Leading;
     public Seq<ImeClause> Clauses { get; init; }
+
+    public TextSelection(string text) : this(text, text.Length, text.Length) { }
 
     public (int Start, int End) Range => ClampRange(Text, Anchor, Focus);
 
@@ -29,6 +29,10 @@ public sealed record TextSelection(string Text, int Anchor, int Focus) {
     public bool HasMarkedText => Marked.Exists(static range => range.Start < range.End);
 
     public int Length => Text.Length;
+
+    public string Selected => Text[Range.Start..Range.End];
+
+    public Option<int> Caret => Range is var (start, end) && start == end ? Some(start) : None;
 
     internal static int ClampUtf16(string text, int index, bool forward = false) {
         int clamped = int.Clamp(index, 0, text.Length);
@@ -41,10 +45,6 @@ public sealed record TextSelection(string Text, int Anchor, int Focus) {
         int start = ClampUtf16(text, int.Min(first, second));
         return (start, first == second ? start : ClampUtf16(text, int.Max(first, second), forward: true));
     }
-
-    public string Selected => Text[Range.Start..Range.End];
-
-    public Option<int> Caret => Range is var (start, end) && start == end ? Some(start) : None;
 
     public Option<ImeClause> ClauseAt(int offset) => Clauses.Find(clause => offset >= clause.Start && offset < clause.End);
 

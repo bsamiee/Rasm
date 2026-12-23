@@ -11,7 +11,7 @@ using SuperLinq;
 
 namespace Rasm.Skia.Layout;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Stage(SKRect Bounds, float Scale) {
     public Option<(UnitPoint Edge, SKRect Frame)> Panel { get; init; }
@@ -38,7 +38,6 @@ public closed record ToneField {
         int Rows,
         ReadOnlyMemory<(float Darkest, float Lightest)> Cells,
         Option<(float Darkest, float Lightest)> Outside = default) : ToneField {
-
         public Seq<(T Id, UnitPoint At)> Crossings<T>(Seq<(T Id, float Level, UnitPoint Near)> targets, UnitRect area,
             Func<(float Darkest, float Lightest), Option<float>> sample) where T : notnull {
             return targets.IsEmpty || Columns <= 0 || Rows <= 0 || (long)Columns * Rows != Cells.Length ? [] : Find();

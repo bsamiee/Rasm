@@ -8,19 +8,14 @@ using SuperLinq;
 
 namespace Rasm.Skia.Mounting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Focus(Seq<Key> Node) {
     internal bool Traversed { get; init; }
 }
 
 internal sealed class FocusOrder(Seq<PaneFrame> frames, HashMap<Key, AccessibilityTree> spoken) {
-
-    // --- [CONSTANTS]
-
     private const float AlignWeight = 5f;
-
-    // --- [ORDER]
 
     private bool Docked { get; } = frames.Exists(static frame => frame.Plane == PanePlane.Docked);
 
@@ -72,8 +67,6 @@ internal sealed class FocusOrder(Seq<PaneFrame> frames, HashMap<Key, Accessibili
         => toSeq(candidates.Choose(candidate => Distance(origin, candidate.Frame, toward)
             .Map(distance => (candidate.Item, Distance: distance))).MinItemsBy(static held => held.Distance))
             .Head.Map(static held => held.Item);
-
-    // --- [STOPS]
 
     private static Option<AccessibilityNode> Entry(Seq<AccessibilityNode> stop, int sign)
         => stop.Find(static node => node.Selected) || sign switch {

@@ -251,8 +251,7 @@ public static class Reading {
     internal const float Top = 0.25f;
     private static readonly AxisRange s_annulus = new((float)Fraction.Half, (float)Fraction.MaxValue);
 
-    public static View Segments(Seq<TrackSegment> segments, Option<PhysicalAxis> along = default, Option<Seq<float>> boundaries = default, bool showCaptions = true)
-        => new SegmentTrack(segments) { Along = along.IfNone(PhysicalAxis.Horizontal), Boundaries = boundaries, ShowCaptions = showCaptions };
+    // --- [PROGRESS]
 
     public static View Of(Progress progress, ControlForm form)
         => progress switch {
@@ -270,6 +269,32 @@ public static class Reading {
                 Spoken = Accessible.Derived with { Role = AccessRole.Status, StatusText = reason.Message },
             },
         };
+
+    private static View Filled(Fraction share, ControlForm form, Option<(long Done, long Total)> work) {
+        View drawn = form == ControlForm.Gauge
+            ? new View.Plotted(PlotPlane.Polar.Unit, Seq(Arc(Top, Fraction.MaxValue, Fraction.MinValue, Fraction.MaxValue, StyleRole.Track, None, []),
+                Arc(Top, Fraction.MaxValue, Fraction.MinValue, share, StyleRole.Span, None, []))
+                .Somes().Map(static arc => new Pinned(PlotPlane.Polar.Unit.Center, arc))) {
+                Style = new(StyleRole.Spinner),
+                BoxSizing = BoxSizing.Content with { Aspect = PlotPlane.Polar.Unit.Aspect },
+            }
+            : Track(share, None, [], PhysicalAxis.Horizontal);
+        return drawn with {
+            Spoken = Accessible.Derived with {
+                Role = AccessRole.ProgressBar,
+                Value = work.Map(static counts => (AccessValue)new AccessValue.Ranged(counts.Done, 0d, counts.Total))
+                    || Some<AccessValue>(new AccessValue.Ranged((float)share, 0d, 1d)),
+            },
+        };
+    }
+
+    private static View.Layers Busy(ControlForm form)
+        => new() {
+            Style = new(form == ControlForm.Gauge ? StyleRole.Spinner : StyleRole.Track) { States = [StyleState.Busy] },
+            Spoken = Accessible.Derived with { Role = AccessRole.ProgressBar },
+        };
+
+    // --- [BINDINGS]
 
     internal static View Marked(View drawn, Bound bound)
         => drawn with {
@@ -298,6 +323,11 @@ public static class Reading {
             },
         };
 
+    // --- [MARKS]
+
+    public static View Segments(Seq<TrackSegment> segments, Option<PhysicalAxis> along = default, Option<Seq<float>> boundaries = default, bool showCaptions = true)
+        => new SegmentTrack(segments) { Along = along.IfNone(PhysicalAxis.Horizontal), Boundaries = boundaries, ShowCaptions = showCaptions };
+
     internal static Figure.Region Band(PhysicalAxis along, AxisRange span, Option<AxisRange> cross = default)
         => along.Map(horizontal: new Figure.Region { First = span, Second = cross }, vertical: new Figure.Region { First = cross, Second = span });
 
@@ -325,28 +355,4 @@ public static class Reading {
            })) {
                BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
            };
-
-    private static View Filled(Fraction share, ControlForm form, Option<(long Done, long Total)> work) {
-        View drawn = form == ControlForm.Gauge
-            ? new View.Plotted(PlotPlane.Polar.Unit, Seq(Arc(Top, Fraction.MaxValue, Fraction.MinValue, Fraction.MaxValue, StyleRole.Track, None, []),
-                Arc(Top, Fraction.MaxValue, Fraction.MinValue, share, StyleRole.Span, None, []))
-                .Somes().Map(static arc => new Pinned(PlotPlane.Polar.Unit.Center, arc))) {
-                Style = new(StyleRole.Spinner),
-                BoxSizing = BoxSizing.Content with { Aspect = PlotPlane.Polar.Unit.Aspect },
-            }
-            : Track(share, None, [], PhysicalAxis.Horizontal);
-        return drawn with {
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.ProgressBar,
-                Value = work.Map(static counts => (AccessValue)new AccessValue.Ranged(counts.Done, 0d, counts.Total))
-                    || Some<AccessValue>(new AccessValue.Ranged((float)share, 0d, 1d)),
-            },
-        };
-    }
-
-    private static View.Layers Busy(ControlForm form)
-        => new() {
-            Style = new(form == ControlForm.Gauge ? StyleRole.Spinner : StyleRole.Track) { States = [StyleState.Busy] },
-            Spoken = Accessible.Derived with { Role = AccessRole.ProgressBar },
-        };
 }

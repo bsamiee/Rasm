@@ -5,9 +5,21 @@ using Wacton.Unicolour;
 
 namespace Rasm.Skia.Media;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ColorBoundary {
+    internal static ColorBoundary Srgb { get; } = Of(SkiaColors.Srgb, SKColorType.Rgba8888, 1f);
+
+    internal SKColorSpace Destination { get; }
+    internal float Headroom { get; }
+    internal bool IsLinear { get; }
+    internal bool PreservesExtendedRange { get; }
+    internal bool NeedsExtendedLayer { get; }
+    internal Vector3 Luma { get; }
+    internal ReadOnlyMemory<float> Primaries { get; }
+    internal Configuration Configuration { get; }
+    internal Option<ColourSpace> Encoding { get; }
+
     private ColorBoundary(SKColorSpace destination, SKColorType precision, float headroom, SKColorSpaceXyz primaries) {
         Destination = destination;
         Headroom = headroom is > 1f and < float.PositiveInfinity ? headroom : 1f;
@@ -24,18 +36,6 @@ internal sealed class ColorBoundary {
 
         float Luminance(double red, double green, double blue) => (float)new Unicolour(Configuration, ColourSpace.RgbLinear, red, green, blue).RelativeLuminance;
     }
-
-    internal static ColorBoundary Srgb { get; } = Of(SkiaColors.Srgb, SKColorType.Rgba8888, 1f);
-
-    internal SKColorSpace Destination { get; }
-    internal float Headroom { get; }
-    internal bool IsLinear { get; }
-    internal bool PreservesExtendedRange { get; }
-    internal bool NeedsExtendedLayer { get; }
-    internal Vector3 Luma { get; }
-    internal ReadOnlyMemory<float> Primaries { get; }
-    internal Configuration Configuration { get; }
-    internal Option<ColourSpace> Encoding { get; }
 
     internal static ColorBoundary Of(SKColorSpace space, SKColorType precision, float headroom)
         => new(space, precision, headroom, space.ToColorSpaceXyz(out SKColorSpaceXyz matrix) ? matrix : SKColorSpaceXyz.Srgb);

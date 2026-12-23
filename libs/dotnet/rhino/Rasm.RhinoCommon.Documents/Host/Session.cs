@@ -127,6 +127,8 @@ public static class Session {
     private static readonly ThreadLocal<int> s_blockingDepth = new(static () => 0);
     private static readonly AsyncSemaphore s_headlessGate = new(1);
 
+    // --- [ACCESS]
+
     private static Option<HostSession> ResolvePrimary() {
         lock (s_gate) return s_ambient.Value is { } bound && IsExecuting(bound.Registration) ? Some(bound) : LiveLocked(s_ambient.Value);
     }

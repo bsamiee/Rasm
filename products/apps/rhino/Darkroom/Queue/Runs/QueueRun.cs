@@ -354,5 +354,4 @@ internal static partial class QueueRun {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "render queue caution: {Caution}")]
     private static partial void Cautioned(ILogger logger, string caution);
-
 }

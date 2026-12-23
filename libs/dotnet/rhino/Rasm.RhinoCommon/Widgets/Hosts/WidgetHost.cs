@@ -186,6 +186,8 @@ public closed record WidgetHost {
                 };
         });
 
+    // --- [FOLLOWING]
+
     internal static IO<ShownWidget> Follow<TState>(WidgetDefinition<TState> definition, WidgetSource<TState>.Each each) where TState : notnull
         => Follow(definition, (doc, _) => each.In(doc), static _ => IO.pure(HashMap((Guid.Empty, 0u))), static _ => HostEvent.Empty<Unit>());
 
@@ -284,6 +286,8 @@ public closed record WidgetHost {
                     IO.lift(Current).Bind(active => Calls.Each(active.Map(static shown => shown.Interrupt()))).Map(static outcomes => outcomes.Exists(identity)),
                     () => Current().Exists(static shown => shown.IsHeld));
             });
+
+    // --- [REFRESHING]
 
     private enum RefreshState { Closed, Idle, Queued, Drawing, Dirty }
 

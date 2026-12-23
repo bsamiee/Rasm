@@ -4,16 +4,16 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Layout;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class ProjectedCard {
     private readonly SKSize _plane;
     private readonly SKMatrix _transform;
 
+    public SKSize Size { get; }
+
     private ProjectedCard(SKSize plane, SKSize size, SKMatrix transform)
         => (_plane, Size, _transform) = (plane, size, transform);
-
-    public SKSize Size { get; }
 
     public static Option<ProjectedCard> Fit(Factor aspect, SKMatrix tilt, SKSize available) {
         float ratio = (float)aspect;

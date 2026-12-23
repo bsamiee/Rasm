@@ -8,7 +8,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Mounting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record OpenedView(LayoutNode Owner, View.Opening Opening) {
     internal Key Pane => new Key.Path(Owner.Path);
@@ -24,9 +24,6 @@ internal sealed record OpenedView(LayoutNode Owner, View.Opening Opening) {
 }
 
 internal sealed record Openings {
-
-    // --- [STATE]
-
     internal static Openings Idle { get; } = new();
 
     private static readonly Snapshot<Unit> s_commands = new([unit], static (_, _) => unitIO);
@@ -64,6 +61,22 @@ internal sealed record Openings {
                Entrance = Some<Entrance>(new Entrance.Grow(new Key.Path(held.Anchor))),
            });
 
+    internal static Option<OpenedView> Numbered(HitMap map, Option<Seq<Key>> focused, Option<Seq<Key>> hovered) {
+        Seq<(OpenedView View, Option<Key> Scope)> entries = map.Triggers.Choose(static view =>
+            view.Opening.Trigger is Trigger.Typed typed && !view.Owner.Style.Phase.Has(StyleState.Disabled)
+                ? Some((view, typed.Scope)) : None).Strict();
+        return Seq(focused, hovered).Somes().Choose(path => path.Inits.Rev().Choose(map.Node)
+            .Filter(static node => !node.Style.Phase.Has(StyleState.Disabled))
+            .Choose(node => entries.Find(entry => entry.View.Anchor == node.Path || (entry.View.Anchor.StartsWith(node.Path)
+                && entry.Scope.Match(Some: scope => node.View.Key == Some(scope),
+                    None: () => node.View.Spoken.Role == Some(AccessRole.Slider))))
+                .Map(static entry => entry.View)).Head).Head;
+    }
+
+    internal Seq<OpenedView> Picked(HitMap map, Seq<Key> owner)
+        => Layers(map).Filter(held => held.Holds(owner) && owner.Inits.Exists(prefix =>
+            map.Node(prefix).Exists(static layout => layout.View.Spoken.Role.Exists(static role => role.Picks))));
+
     // --- [TRANSITIONS]
 
     internal (Openings Next, Seq<IO<Unit>> Dismissed) Toggled(Seq<OpenedView> shown, OpenedView held, Option<SKPoint> at) {
@@ -92,25 +105,9 @@ internal sealed record Openings {
     internal Openings Kept(HashMap<Seq<Key>, Option<SKPoint>> open)
         => this with { Open = open, Hovered = Hovered.Filter(open.ContainsKey) };
 
-    internal static Option<OpenedView> Numbered(HitMap map, Option<Seq<Key>> focused, Option<Seq<Key>> hovered) {
-        Seq<(OpenedView View, Option<Key> Scope)> entries = map.Triggers.Choose(static view =>
-            view.Opening.Trigger is Trigger.Typed typed && !view.Owner.Style.Phase.Has(StyleState.Disabled)
-                ? Some((view, typed.Scope)) : None).Strict();
-        return Seq(focused, hovered).Somes().Choose(path => path.Inits.Rev().Choose(map.Node)
-            .Filter(static node => !node.Style.Phase.Has(StyleState.Disabled))
-            .Choose(node => entries.Find(entry => entry.View.Anchor == node.Path || (entry.View.Anchor.StartsWith(node.Path)
-                && entry.Scope.Match(Some: scope => node.View.Key == Some(scope),
-                    None: () => node.View.Spoken.Role == Some(AccessRole.Slider))))
-                .Map(static entry => entry.View)).Head).Head;
-    }
-
     internal Openings Typed(HitMap map, Seq<Key> focus)
         => map.Triggers.Filter(held => held.Opening.Trigger is Trigger.Typed && focus.StartsWith(held.Anchor))
             .Fold(this, static (held, view) => held with { Open = held.Open.TryAdd(view.Anchor, None), Hovered = held.Hovered.Remove(view.Anchor) });
-
-    internal Seq<OpenedView> Picked(HitMap map, Seq<Key> owner)
-        => Layers(map).Filter(held => held.Holds(owner) && owner.Inits.Exists(prefix =>
-            map.Node(prefix).Exists(static layout => layout.View.Spoken.Role.Exists(static role => role.Picks))));
 
     // --- [TIMING]
 

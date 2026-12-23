@@ -5,7 +5,7 @@ using Topten.RichTextKit;
 
 namespace Rasm.Skia.Typography;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Halo(ColorValue Color, float Width, float Blur);
 

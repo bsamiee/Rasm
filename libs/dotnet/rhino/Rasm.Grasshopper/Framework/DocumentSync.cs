@@ -103,6 +103,7 @@ public sealed record SynchronizedFrame<T>(ArchiveFrame<T> RhinoFrame, DocumentVa
 public static class DocumentSync {
     internal sealed class Attachment<T>(Func<T, IO<Unit>> open) where T : class {
         private sealed record Mount(T? Target, Owned<Unit>? Work = null);
+
         private readonly Ref<Mount> _active = Ref(new Mount(Target: null));
 
         internal IO<Unit> Set(T? target)

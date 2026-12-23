@@ -15,7 +15,6 @@ namespace Darkroom.Queue.Planning;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class QueueInspection {
-
     private sealed record Reading(QueueJob Job, QueueTarget Target, QueueSettings Settings, bool OtherBusy, RenderFindings Findings, long Bytes);
     private sealed record Observation(bool Visible = false, long Revision = 0, Option<Reading> Measured = default) {
         internal Observation Invalidated => this with { Revision = Revision + 1, Measured = None };
@@ -24,8 +23,6 @@ internal static class QueueInspection {
     private static readonly ConditionalWeakTable<RhinoDoc, Atom<Observation>> s_readings = [];
     private static readonly Atom<(uint Serial, long Revision)> s_changed = Atom((0u, 0L));
 
-    private static Atom<Observation> Of(RhinoDoc doc) => s_readings.GetValue(doc, static _ => Atom(new Observation()));
-
     internal static HostEvent<uint> Changed { get; } = (RenderQueue.Marks + ContentEvent.Family.Of<ContentEvent>().Marks()
         + DocumentEvents.BlocksChanged.Marks() + DocumentEvents.MaterialsChanged.Marks()
         + DocumentEvents.PropertiesChanged.Marks() + DocumentEvents.Saved.Marks()).Choose(serial =>
@@ -33,6 +30,8 @@ internal static class QueueInspection {
                 _ = Of(doc).Swap(static state => state.Invalidated);
                 return serial;
             })) + HostEvent.Of(s_changed).Choose(static mark => Some(mark.Serial));
+
+    private static Atom<Observation> Of(RhinoDoc doc) => s_readings.GetValue(doc, static _ => Atom(new Observation()));
 
     internal static IO<bool> Visible(RhinoDoc doc) => Of(doc).ValueIO.Map(static state => state.Visible);
 

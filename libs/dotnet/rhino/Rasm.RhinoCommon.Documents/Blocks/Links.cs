@@ -206,6 +206,15 @@ public static class Links {
                 new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread
             : IO.fail<Guid>(Native.Unavailable);
 
+    public static unsafe IO<Unit> Keep(RhinoDoc doc, Guid definition, Option<string> name = default)
+        => Native.Available
+            ? Commits.Commit(doc, nameof(Keep),
+                IO.lift(() => Native.Value<byte>(definition, _ => name.Match(
+                    Some: held => Native.Sent(held, text => DocumentNative.rhino_block_keep(doc.RuntimeSerialNumber, definition, &text)),
+                    None: () => DocumentNative.rhino_block_keep(doc.RuntimeSerialNumber, definition, name: null)))),
+                new Redraw.Silent()).Map(static _ => unit).OnMainThread
+            : IO.fail<Unit>(Native.Unavailable);
+
     // --- [UPDATES]
 
     public static IO<Seq<Guid>> Update(RhinoDoc doc, Seq<LinkRepair> repairs)
@@ -315,13 +324,4 @@ public static class Links {
                + linetype.ToSeq()
                + section.ToSeq()
                + material.ToSeq();
-
-    public static unsafe IO<Unit> Keep(RhinoDoc doc, Guid definition, Option<string> name = default)
-        => Native.Available
-            ? Commits.Commit(doc, nameof(Keep),
-                IO.lift(() => Native.Value<byte>(definition, _ => name.Match(
-                    Some: held => Native.Sent(held, text => DocumentNative.rhino_block_keep(doc.RuntimeSerialNumber, definition, &text)),
-                    None: () => DocumentNative.rhino_block_keep(doc.RuntimeSerialNumber, definition, name: null)))),
-                new Redraw.Silent()).Map(static _ => unit).OnMainThread
-            : IO.fail<Unit>(Native.Unavailable);
 }

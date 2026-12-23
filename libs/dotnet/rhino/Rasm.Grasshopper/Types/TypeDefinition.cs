@@ -163,6 +163,16 @@ public sealed record TextForm<T>(Func<T, string> Format, Func<string, string, Op
         };
 }
 
+public sealed record GeometryRole<T>(Func<T, Seq<GeometryBase>> Parts, Func<T, Transform, T> Transformed, Func<T, SpaceMorph, Fin<T>> Morphed) {
+    public HashSet<Metric> Metrics { get; init; }
+    public Option<Action<Pear<T>, DisplayBag>> Draw { get; init; }
+    public Func<Pear<T>, ObjectAttributes, ObjectAttributes> Attributes { get; init; } = static (_, attributes) => attributes;
+
+    internal T Copied(T instance) => Transformed(instance, Transform.Identity);
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public static class TextForm {
     public static TextForm<T> Parsed<T>() where T : notnull, ISpanParsable<T>, IFormattable
         => new(
@@ -173,16 +183,6 @@ public static class TextForm {
 
     internal static Error Refused(RhinoReason reason, string text, int start, int after, Option<Error> inner = default) => Fault.Of(reason, (Text: text, Start: start, After: after), inner: inner);
 }
-
-public sealed record GeometryRole<T>(Func<T, Seq<GeometryBase>> Parts, Func<T, Transform, T> Transformed, Func<T, SpaceMorph, Fin<T>> Morphed) {
-    public HashSet<Metric> Metrics { get; init; }
-    public Option<Action<Pear<T>, DisplayBag>> Draw { get; init; }
-    public Func<Pear<T>, ObjectAttributes, ObjectAttributes> Attributes { get; init; } = static (_, attributes) => attributes;
-
-    internal T Copied(T instance) => Transformed(instance, Transform.Identity);
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class DerivedDefaults<T> where T : notnull {
     private static readonly StateShape s_shape = StateShape.Of<T>();

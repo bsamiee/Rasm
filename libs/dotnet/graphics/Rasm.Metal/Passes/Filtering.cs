@@ -253,6 +253,8 @@ internal static class Filtering {
         return levels is 0 ? sigma : double.Sqrt(double.Max(sigma * sigma - (5d * scale * scale - 1d) / 12d, 0d)) / scale;
     }
 
+    private static double Spread(double sigma, int pitch) => double.Sqrt(double.Max(sigma * sigma - (double)pitch * pitch / 4d, 0d)) / pitch;
+
     private static IO<Unit> Separate(Target target, ImageFilter.Separable separable)
         => Seq((Width: separable.Row.Length, Height: 1, Taps: separable.Row), (Width: 1, Height: separable.Column.Length, Taps: separable.Column))
             .Filter(static pass => pass.Taps is not [1d])
@@ -307,8 +309,6 @@ internal static class Filtering {
                         Matrix3x2.CreateScale(target.Extent.Point(Vector2.One) / extent.Point(Vector2.One)), sampling, (WrapMode.Clamp, WrapMode.Clamp)),
                     Vector4.One)])))
             .Bind(dispatch => target.Dispatch(dispatch, [target.Source]));
-
-    private static double Spread(double sigma, int pitch) => double.Sqrt(double.Max(sigma * sigma - (double)pitch * pitch / 4d, 0d)) / pitch;
 
     // --- [KUWAHARA]
 

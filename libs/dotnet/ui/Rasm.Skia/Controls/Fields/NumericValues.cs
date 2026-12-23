@@ -18,9 +18,25 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>, Fin<T>> Written) where T : notnull {
+    private sealed record Part : IMemberReader<T, Option<(Func<T, Option<double>> Read, Func<T, double, Fin<T>> Write)>> {
+        public Option<(Func<T, Option<double>> Read, Func<T, double, Fin<T>> Write)> Read<TMember>(StateMember<T, TMember> member) where TMember : notnull
+            => member.Set.Bind(set => Domain<TMember>.Crossed.Map<(Func<T, Option<double>>, Func<T, double, Fin<T>>)>(scalar => (
+                owner => member.Get(owner).Map(scalar.Read),
+                (owner, number) => member.Get(owner).ToFin(Fault.Of(SkiaReason.Missing, member.Key))
+                    .Bind(current => scalar.Read(current).Equals(number) ? owner : scalar.Written(Some(current), number).Bind(made => set(owner, made))))));
+    }
+
     internal bool Ordered { get; init; }
 
-    // --- [PARSING]
+    internal static Option<Numbers<T>> Derived { get; } = typeof(T) == typeof((double, double))
+        ? Some(new Numbers<T>(static value => value is ValueTuple<double, double>(var low, var high) ? [low, high] : [],
+            static (_, numbers) => numbers is [var low, var high] && (low, high) is T pair ? pair : Fault.Of(SkiaReason.Derived, numbers)) { Ordered = true })
+        : Domain<T>.Crossed.Map(static scalar => new Numbers<T>(
+            value => Seq(scalar.Read(value)),
+            (value, numbers) => numbers.Head.ToFin(Fault.Of(SkiaReason.Missing, typeof(T)))
+                .Bind(number => scalar.Read(value).Equals(number) ? value : scalar.Written(Some(value), number)))) || Listed() || Composed();
+
+    // --- [EDITS]
 
     internal Fin<T> Parsed(T value, Scale scale, QuantityFormat format, string text)
         => Scanned(scale, format, Read(value), text).Bind(held => held.Limits.Choose(static item => item.Stop.Refusal).Head.Match(
@@ -32,6 +48,14 @@ internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>
             Some: static literal => literal,
             None: () => Written(value, limits.Map(static item => item.Stop.At)));
 
+    internal Fin<T> Linked(T before, T after) {
+        Seq<double> was = Read(before);
+        return was.Zip(Read(after))
+            .Find(static pair => pair.First != pair.Second)
+            .Bind(static pair => pair.First is not 0d && double.IsFinite(pair.Second / pair.First) ? Some(pair.Second / pair.First) : None)
+            .Match(Some: ratio => Written(after, was.Map(held => held * ratio)), None: () => after);
+    }
+
     internal Fin<(Seq<(double Number, Limit Stop)> Limits, Option<T> Exact)> Scanned(Scale scale, QuantityFormat format, Seq<double> basis, string text) {
         Seq<(double, Limit)> Limits(Seq<double> values) => values.Map(number => (number, scale.Nearest(number))).Strict();
         string input = TextField.DecimalDigits(text);
@@ -42,28 +66,12 @@ internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>
 
     // --- [SHAPES]
 
-    internal static Option<Numbers<T>> Derived { get; } = typeof(T) == typeof((double, double))
-        ? Some(new Numbers<T>(static value => value is ValueTuple<double, double>(var low, var high) ? [low, high] : [],
-            static (_, numbers) => numbers is [var low, var high] && (low, high) is T pair ? pair : Fault.Of(SkiaReason.Derived, numbers)) { Ordered = true })
-        : Domain<T>.Crossed.Map(static scalar => new Numbers<T>(
-            value => Seq(scalar.Read(value)),
-            (value, numbers) => numbers.Head.ToFin(Fault.Of(SkiaReason.Missing, typeof(T)))
-                .Bind(number => scalar.Read(value).Equals(number) ? value : scalar.Written(Some(value), number)))) || Listed() || Composed();
-
     internal static Scale Scaled(Domain<T> domain)
         => domain switch {
             Domain<T>.Measured { Scale: var scale } => scale,
             Domain<T>.Any or Domain<T>.Offered or Domain<T>.Text or Domain<T>.File
                 => (StateShape.Of<T>() is StateShape.Value { Notation: var quantity } ? quantity : None).Map(static quantity => new Scale(quantity)).IfNone(Scale.Free),
         };
-
-    internal Fin<T> Linked(T before, T after) {
-        Seq<double> was = Read(before);
-        return was.Zip(Read(after))
-            .Find(static pair => pair.First != pair.Second)
-            .Bind(static pair => pair.First is not 0d && double.IsFinite(pair.Second / pair.First) ? Some(pair.Second / pair.First) : None)
-            .Match(Some: ratio => Written(after, was.Map(held => held * ratio)), None: () => after);
-    }
 
     private static Option<Numbers<T>> Listed()
         => typeof(T) == typeof(Seq<double>)
@@ -84,14 +92,6 @@ internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>
                }) {
                Ordered = typeof(T).IsAssignableTo(typeof(ITuple)),
            };
-
-    private sealed record Part : IMemberReader<T, Option<(Func<T, Option<double>> Read, Func<T, double, Fin<T>> Write)>> {
-        public Option<(Func<T, Option<double>> Read, Func<T, double, Fin<T>> Write)> Read<TMember>(StateMember<T, TMember> member) where TMember : notnull
-            => member.Set.Bind(set => Domain<TMember>.Crossed.Map<(Func<T, Option<double>>, Func<T, double, Fin<T>>)>(scalar => (
-                owner => member.Get(owner).Map(scalar.Read),
-                (owner, number) => member.Get(owner).ToFin(Fault.Of(SkiaReason.Missing, member.Key))
-                    .Bind(current => scalar.Read(current).Equals(number) ? owner : scalar.Written(Some(current), number).Bind(made => set(owner, made))))));
-    }
 }
 
 internal sealed class NumericField<T>(Numbers<T> numbers, Bound<T> bound, QuantityFormat format, Option<Factor> fine, Option<double> neutral, bool ordered = false) where T : notnull {

@@ -31,9 +31,6 @@ public sealed record Varying<T>(T Value) where T : notnull {
 }
 
 public sealed record Coverage(params Seq<CoverageLayer> Layers) {
-
-    // --- [CATALOG]
-
     public static Coverage Whole { get; } = new();
 
     public static Coverage Highlights { get; } = new CoverageSource.Light(EdgeChannel.Luma, new LevelRange(4f * Metering.MiddleGray, float.PositiveInfinity));

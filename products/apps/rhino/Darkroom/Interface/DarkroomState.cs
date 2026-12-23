@@ -175,6 +175,7 @@ internal sealed record DarkroomState(
     public bool CanPreview => Picture.Frame.IsSome && Picture.Active.IsNone && !Walking && !Walled
         && !View.Plain && !View.CornerHeld && View.AcceptsPreview && View.Preview.IsNone;
     public bool StoppedBanner => Picture.Stopped.Exists(stopped => View.DismissedStop != Some(stopped.Id));
+
     public bool HasWordsPill(SessionView session)
         => !Walled && !Run.InProgress
             && (View.ViewportComparison.IsSome || Walking || StoppedBanner || Picture.Active.IsSome || (session.Tool == DarkroomInterface.Picture && View.Tool.Exists(static tool =>

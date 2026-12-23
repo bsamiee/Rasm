@@ -123,6 +123,8 @@ public closed record DocumentEdit {
         (Effects.ExpireDisplay, Effects.ExpireDisplay | Effects.InvalidateDisplay, static target => target.OnDisplayChanged(), static document => document.Display.UpdateDisplay()),
     ];
 
+    // --- [TRANSACTIONS]
+
     public static IO<Applied> Apply(Document document, VerbNoun name, params Seq<DocumentEdit> edits)
         => Apply(document, name, () => edits);
 
@@ -240,6 +242,8 @@ public closed record DocumentEdit {
             .Return(s_responses.Filter(row => (response & row.Record) is not Effects.None))
             .Iter(row => row.Respond(document));
     }
+
+    // --- [EDITS]
 
     private IO<Option<HashMap<Guid, Guid>>> Perform(Document document, ActionList actions) {
         IO<Option<HashMap<Guid, Guid>>> Merged(GrasshopperSource source, PointF point, PasteBehaviour connections = default)

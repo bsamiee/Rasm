@@ -71,12 +71,6 @@ public static partial class ProcessEnvironment {
     [GeneratedRegex(@"\A(?=[0-9]|\z)|[^A-Za-z0-9_]")]
     private static partial Regex InvalidEnvironmentCharacters { get; }
 
-    public static PropagatorScope UsePropagator(TextMapPropagator propagator) => PropagatorScope.Install(propagator);
-
-    public static IServiceCollection RegisterPropagator(IServiceCollection services, TextMapPropagator propagator)
-        => services.AddSingleton(propagator)
-            .ConfigureOpenTelemetryTracerProvider((_, builder) => builder.AddInstrumentation(() => UsePropagator(propagator)));
-
     public static TextMapPropagator Propagator => s_context.Value?.Propagator ?? PropagatorScope.Current;
 
     public static PropagationContext Current {
@@ -86,6 +80,12 @@ public static partial class ProcessEnvironment {
             return new(InheritedParent(activity, local).IfNone(local), Baggage.Current);
         }
     }
+
+    public static PropagatorScope UsePropagator(TextMapPropagator propagator) => PropagatorScope.Install(propagator);
+
+    public static IServiceCollection RegisterPropagator(IServiceCollection services, TextMapPropagator propagator)
+        => services.AddSingleton(propagator)
+            .ConfigureOpenTelemetryTracerProvider((_, builder) => builder.AddInstrumentation(() => UsePropagator(propagator)));
 
     public static IReadOnlyDictionary<string, string?> Encode(
         PropagationContext context, Option<string> program = default, Option<TextMapPropagator> propagator = default, bool includeUnset = false) {

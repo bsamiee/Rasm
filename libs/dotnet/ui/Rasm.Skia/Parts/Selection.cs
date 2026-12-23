@@ -13,7 +13,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Parts;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class SelectionChange {
@@ -35,9 +35,14 @@ public sealed partial class SelectionChange {
 }
 
 public closed record Selection {
-    public static Selection Unselected { get; } = new Many([]);
+    public sealed record One(Option<Key> Chosen) : Selection;
 
-    internal static Selection Of(Option<Bound<Selection>> bound) => bound.Bind(static held => held.Value).IfNone(Unselected);
+    public sealed record Many(Seq<Key> Chosen) : Selection {
+        public Option<Key> Anchor { get; init; }
+        public Option<Key> Focus { get; init; }
+    }
+
+    public static Selection Unselected { get; } = new Many([]);
 
     internal Seq<Key> Ordered
         => this switch {
@@ -51,12 +56,7 @@ public closed record Selection {
             Many many => many.Focus || many.Chosen.Last,
         };
 
-    public sealed record One(Option<Key> Chosen) : Selection;
-
-    public sealed record Many(Seq<Key> Chosen) : Selection {
-        public Option<Key> Anchor { get; init; }
-        public Option<Key> Focus { get; init; }
-    }
+    internal static Selection Of(Option<Bound<Selection>> bound) => bound.Bind(static held => held.Value).IfNone(Unselected);
 
     public bool Holds(Key key)
         => this switch {
@@ -165,6 +165,8 @@ public sealed partial class Marquee {
 
 public closed partial record Part {
     public sealed record Choose(Seq<Key> Keys, Option<Bound<Selection>> Chosen = default) : Part {
+        private readonly record struct Pick(Selection Value, Seq<Key> Order, Option<Figure> Outline = default);
+
         public Option<Func<Key, IO<Unit>>> Activated { get; init; }
         public Option<Key> Anchor { get; init; }
         public HashSet<Key> Pinned { get; init; }
@@ -179,6 +181,14 @@ public closed partial record Part {
         public Option<Func<HashSet<Key>, IO<Unit>>> Viewed { get; init; }
         public HashSet<Key> Highlighted { get; init; }
         public Marquee Marquee { get; init; } = Marquee.Box;
+
+        private Selection Current => Selection.Of(Chosen);
+
+        private Option<Bound<Selection>> Binding => Chosen.Filter(static bound => bound.Settable);
+
+        private Option<Bound<Seq<Key>>> Reordering => Order.Filter(order => Ordered && order.Settable);
+
+        private Option<Bound<Seq<Key>>> Removing => Order.Filter(order => Removable && order.Settable);
 
         // --- [DRAWING]
 
@@ -195,19 +205,11 @@ public closed partial record Part {
             };
         }
 
-        private Selection Current => Selection.Of(Chosen);
-
-        private Option<Bound<Selection>> Binding => Chosen.Filter(static bound => bound.Settable);
-
         private AccessRole Composite
             => Current switch {
                 Selection.One => AccessRole.RadioGroup,
                 Selection.Many => AccessRole.List,
             };
-
-        private Option<Bound<Seq<Key>>> Reordering => Order.Filter(order => Ordered && order.Settable);
-
-        private Option<Bound<Seq<Key>>> Removing => Order.Filter(order => Removable && order.Settable);
 
         private Func<View, Key, View> Members(Option<StyleRole> row) {
             HashSet<Key> selected = toHashSet(Current.Ordered);
@@ -308,8 +310,6 @@ public closed partial record Part {
         }
 
         internal Seq<(Key Key, LayoutNode Layout)> Tiles(LayoutNode layout) => Tiled(layout, toHashSet(Keys));
-
-        private readonly record struct Pick(Selection Value, Seq<Key> Order, Option<Figure> Outline = default);
 
         private Tracking<Pick> Tracking(CursorShape cursor)
             => new(new Pick(Current, Order.Bind(static order => order.Value).IfNone(Keys)),

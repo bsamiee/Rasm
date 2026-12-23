@@ -25,7 +25,7 @@ internal static class ProceduralKernels {
     private static readonly metal_noise_source_parameters s_glint =
         new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, NoiseBasis.Perlin.Plain.Noise.Octaves, 0f, Fractal.Fbm, 0f, 1f)).Parameters();
 
-    // --- [GENERATED]
+    // --- [FIELDS]
 
     internal static Fin<Work> Generated(PixelPass.Generated generated)
         => (generated.Field switch {

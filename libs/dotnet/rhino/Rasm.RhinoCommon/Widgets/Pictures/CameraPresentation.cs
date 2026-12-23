@@ -104,9 +104,9 @@ internal sealed class CameraPresentation(
 
     private sealed record Layer(CameraPicture.Placement Placement, Resident Resident, HashMap<CameraPicture.FrameKey, VisibleFrame> Frames);
 
-    private static readonly ColorMetadata s_srgb = ColorMetadata.FromContent(new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Srgb));
-
     private sealed record Pass(IMTLRenderCommandEncoder Encoder, ViewportPresenter Presenter, NativeHandle Device, PresentTarget Target, MetalFrameInfo Facts);
+
+    private static readonly ColorMetadata s_srgb = ColorMetadata.FromContent(new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Srgb));
 
     private readonly Ref<HashMap<SlotKey, Page>> _pages = Ref(HashMap<SlotKey, Page>());
     private readonly Ref<HashMap<CameraPicture.ReadinessKey, uint>> _outside = Ref(HashMap<CameraPicture.ReadinessKey, uint>());

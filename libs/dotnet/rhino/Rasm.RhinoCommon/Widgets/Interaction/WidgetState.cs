@@ -94,6 +94,10 @@ public sealed record StateEdit(Func<Seq<ObjRef>, Point3d, Option<Guid>, IO<Unit>
 internal sealed class WidgetHistory {
     private sealed record Timeline(HashMap<Key, object> Current, HashMap<uint, HashMap<Key, object>> Before, Seq<UndoRecordEntry> Undoable);
 
+    private sealed record SnapshotOf(Bound Bound) : IShapeReader<Option<object>> {
+        public Option<object> Read<T>() where T : notnull => ((Bound<T>)Bound).Value.Map(static value => (object)value);
+    }
+
     private readonly Atom<Timeline> _timeline = Atom(new Timeline(default, default, default));
 
     internal IO<Unit> Watch(RhinoDoc document) {
@@ -115,10 +119,6 @@ internal sealed class WidgetHistory {
         });
         return timeline.Undoable.Choose(record => timeline.Before.Find(record.SerialNumber).Bind(values => values.Find(bound.Key))
             .Map(value => (value, record, new StateEdit((_, _) => UndoRecords.Undo(document, record.SerialNumber))))).Strict();
-    }
-
-    private sealed record SnapshotOf(Bound Bound) : IShapeReader<Option<object>> {
-        public Option<object> Read<T>() where T : notnull => ((Bound<T>)Bound).Value.Map(static value => (object)value);
     }
 }
 

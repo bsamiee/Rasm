@@ -9,40 +9,13 @@ using Rhino.Runtime;
 
 namespace Arches.Modeling.Placement;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ValueObject<string>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 internal sealed partial class ArcadeRail {
-    internal Fin<T> Read<T>(Func<Curve, Fin<T>> read) {
-        using CommonObject? decoded = CommonObject.FromJSON(_value);
-        return decoded is Curve { IsValid: true } curve ? read(curve) : Fault.Of(RhinoReason.Unreadable, nameof(ArcadeRail));
-    }
-
-    public Fin<ArcadeRail> Moved(Transform motion)
-        => Read(curve => Fault.Unless(curve.Transform(motion), RhinoReason.Declined, motion).Bind(_ => Of(curve)));
-
-    public static Fin<ArcadeRail> Of(Curve curve)
-        => Fault.Unless(curve.IsValid, RhinoReason.Invalid, curve.ObjectType).Bind(_ =>
-            Conversions.Present(curve.ToJSON(new SerializationOptions())).Map(Create).ToFin(Fault.Of(RhinoReason.Unwritable, curve.ObjectType)));
-
     private readonly union Shape(Arc, Line, Curve);
-
-    internal static int Capacity(double pier) => 1 + (System.Array.MaxLength - 2) / (pier > 0d ? 2 : 1);
-
-    internal Fin<double> Span(double pier, int count) => Divided(pier, count, static division => division.Span());
-
-    internal Fin<Seq<Line>> Bays(double pier, int count, Option<double> span = default)
-        => Divided(pier, count, division => span.Match(division.Bays, () => division.Span().Bind(division.Bays)));
-
-    private Fin<T> Divided<T>(double pier, int count, Func<Division, Fin<T>> use)
-        => (count, pier) switch {
-            ( < 1, _) => Fault.Of(ArchReason.NoArch, count),
-            (_, not (>= 0d and < double.PositiveInfinity)) => Fault.Of(ArchReason.Degenerate, pier),
-            _ when count > Capacity(pier) => Fault.Of(ArchReason.CurveShort, count),
-            _ => Read(curve => use(new Division(curve, pier, count))),
-        };
 
     private sealed class Division(Curve curve, double pier, int count) {
         private readonly Line _ends = new(curve.PointAtStart, curve.PointAtEnd);
@@ -118,4 +91,31 @@ internal sealed partial class ArcadeRail {
             => Tolerances.Validated((pier > 0d ? double.Min(span, pier) : span) * share, RhinoMath.SqrtEpsilon, RhinoMath.DefaultAngleTolerance)
                 .Bind(tolerances => new Spacing.Chords(pier > 0d ? [span, pier] : [span]) { Maximum = last }.On(tolerances, curve));
     }
+
+    public static Fin<ArcadeRail> Of(Curve curve)
+        => Fault.Unless(curve.IsValid, RhinoReason.Invalid, curve.ObjectType).Bind(_ =>
+            Conversions.Present(curve.ToJSON(new SerializationOptions())).Map(Create).ToFin(Fault.Of(RhinoReason.Unwritable, curve.ObjectType)));
+
+    internal Fin<T> Read<T>(Func<Curve, Fin<T>> read) {
+        using CommonObject? decoded = CommonObject.FromJSON(_value);
+        return decoded is Curve { IsValid: true } curve ? read(curve) : Fault.Of(RhinoReason.Unreadable, nameof(ArcadeRail));
+    }
+
+    public Fin<ArcadeRail> Moved(Transform motion)
+        => Read(curve => Fault.Unless(curve.Transform(motion), RhinoReason.Declined, motion).Bind(_ => Of(curve)));
+
+    internal static int Capacity(double pier) => 1 + (System.Array.MaxLength - 2) / (pier > 0d ? 2 : 1);
+
+    internal Fin<double> Span(double pier, int count) => Divided(pier, count, static division => division.Span());
+
+    internal Fin<Seq<Line>> Bays(double pier, int count, Option<double> span = default)
+        => Divided(pier, count, division => span.Match(division.Bays, () => division.Span().Bind(division.Bays)));
+
+    private Fin<T> Divided<T>(double pier, int count, Func<Division, Fin<T>> use)
+        => (count, pier) switch {
+            ( < 1, _) => Fault.Of(ArchReason.NoArch, count),
+            (_, not (>= 0d and < double.PositiveInfinity)) => Fault.Of(ArchReason.Degenerate, pier),
+            _ when count > Capacity(pier) => Fault.Of(ArchReason.CurveShort, count),
+            _ => Read(curve => use(new Division(curve, pier, count))),
+        };
 }

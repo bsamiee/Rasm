@@ -731,6 +731,7 @@ internal static class ViewportStyleEditor {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
         };
     }
+
     private static Option<string> Label<T>(CultureInfo culture, Seq<(T Value, string Label)> options, T selected) where T : notnull
         => options.Find(option => Equals(option.Value, selected)).Map(option => DarkroomWords.Write(culture, option.Label));
 }

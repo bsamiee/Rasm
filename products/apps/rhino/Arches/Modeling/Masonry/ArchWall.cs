@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace Arches.Modeling.Masonry;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record ArchWallStation(double Across, double CrestElevation, double Depth);
 

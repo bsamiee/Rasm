@@ -16,11 +16,11 @@ public abstract record Property<TState>(Key Key, string Name) where TState : not
 
     public Option<string> Help { get; init; }
 
+    internal abstract StateShape Shape { get; }
+
     public abstract Seq<TState> Across(TState state, int count);
 
     public abstract Bound In(Snapshot<TState> state, bool primary = false);
-
-    internal abstract StateShape Shape { get; }
 
     public abstract Option<double> Number(TState state);
 
@@ -36,13 +36,13 @@ public abstract record Property<TState>(Key Key, string Name) where TState : not
 }
 
 public sealed record Property<TState, T> : Property<TState> where TState : notnull where T : notnull {
-    public Property(Key key, string name, Func<TState, Option<T>> read) : base(key, name) => Read = read;
-
     public Func<TState, Option<T>> Read { get; }
     public Option<Func<TState, T, Fin<TState>>> Write { get; init; }
     public Func<TState, Domain<T>> Domain { get; init; } = static _ => new Domain<T>.Any();
     public Option<Func<TState, Option<T>>> Default { get; init; }
     internal Option<StateShape> ResolvedShape { get; init; }
+
+    public Property(Key key, string name, Func<TState, Option<T>> read) : base(key, name) => Read = read;
 
     internal override StateShape Shape => ResolvedShape.IfNone(StateShape.Of<T>);
 
@@ -149,79 +149,6 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Property {
-    private static readonly Seq<Scale> s_presets = [Scale.Free, Scale.Count, Scale.Percent, Scale.Length, Scale.Angle];
-
-    // --- [MEMBERS]
-
-    public static Property<TState, T> Of<TState, T>(Expression<Func<TState, T>> member) where TState : notnull where T : notnull
-        => Of<TState, T>(StateShape.Of<TState>(), Chain(member.Body));
-
-    public static Property<TState, T> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, T, Fin<TState>> write) where TState : notnull where T : notnull
-        => Of(member) with { Write = write };
-
-    public static Property<TState, T> Of<TState, T>(params Seq<Key> path) where TState : notnull where T : notnull
-        => Of<TState, T>(StateShape.Of<TState>(), path);
-
-    public static Property<TState, T> Of<TState, T>(StateShape shape, params Seq<Key> path) where TState : notnull where T : notnull
-        => Walked<TState>(shape, path) switch {
-            Property<TState, T> typed => typed,
-            var other => Fault.Of(SkiaReason.Derived, (other.Key, other.GetType())).Throw<Property<TState, T>>(),
-        };
-
-    public static Property<TState, T> Of<TState, TInner, T>(Expression<Func<TState, Option<TInner>>> outer, Expression<Func<TInner, T>> member)
-        where TState : notnull where TInner : notnull where T : notnull {
-        Property<TState, Option<TInner>> held = Of(outer);
-        Property<TState, T> lifted = Of(member).Under<TState>(
-            state => held.Read(state).Bind(static inner => inner),
-            (state, next) => held.Written(state, Some(next)));
-        return lifted with { Key = lifted.Key.Under(held.Key), Write = held.Write.Bind(_ => lifted.Write) };
-    }
-
-    public static Seq<Property<TState>> Derived<TState>() where TState : notnull => Derived<TState>(StateShape.Of<TState>());
-
-    public static Seq<Property<TState>> Derived<TState>(StateShape shape) where TState : notnull
-        => Property<TState>.s_leaves.GetValue(shape, static root => new Lazy<Seq<Property<TState>>>(
-            () => Leaves<TState>(root, root, [], []).Strict(), LazyThreadSafetyMode.PublicationOnly)).Value;
-
-    private static Property<TState> Walked<TState>(StateShape shape, Seq<Key> path) where TState : notnull {
-        Key key = Keyed(path);
-        return Property<TState>.s_walked.GetValue(shape, static _ => new ConcurrentDictionary<Key, Lazy<Property<TState>>>())
-            .GetOrAdd(key, static (named, root) => new Lazy<Property<TState>>(() => {
-                Seq<Key> segments = named is Key.Path { Segments: var flattened } ? flattened : Seq(named);
-                return new Link<TState, TState>(static held => Some(held), Some<Func<TState, TState, Fin<TState>>>(static (_, next) => next), root, named, segments) {
-                    Rulings = segments.IsEmpty ? [] : [(static held => held is IDomains domains ? Some(domains) : None, named)],
-                }.Property;
-            }, LazyThreadSafetyMode.PublicationOnly), shape).Value;
-    }
-
-    internal static Key Keyed(LambdaExpression member) => Keyed(Chain(member.Body));
-
-    private static Seq<Property<TState>> Leaves<TState>(StateShape root, StateShape shape, Seq<Key> path, LanguageExt.HashSet<Type> opened) where TState : notnull
-        => shape switch {
-            StateShape.Record { Members: var members } when !opened.Contains(shape.Type) => members.Bind(member => member.Shape switch {
-                StateShape.Record => Leaves<TState>(root, member.Shape, path.Add(member.Key), opened.TryAdd(shape.Type)),
-                StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping
-                    or StateShape.Maybe => [Walked<TState>(root, path.Add(member.Key))],
-            }),
-            StateShape.Record or StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
-        };
-
-    // --- [CHAINS]
-
-    private static Seq<Key> Chain(Expression body)
-        => body switch {
-            MemberExpression { Expression: { } owner, Member: var member } => Chain(owner)
-                .Add(new Key.Named(member.GetCustomAttribute<PropertyShapeAttribute>(inherit: false)?.Name ?? member.Name)),
-            UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: var operand } => Chain(operand),
-            ParameterExpression => [],
-            _ => Fault.Of(SkiaReason.Derived, body).Throw<Seq<Key>>(),
-        };
-
-    internal static Key Keyed(Seq<Key> path) {
-        Key.Path flattened = new(path);
-        return flattened.Segments is [var only] ? only : flattened;
-    }
-
     private sealed record Link<TState, TOwner>(
         Func<TState, Option<TOwner>> Read, Option<Func<TState, TOwner, Fin<TState>>> Write, StateShape Shape, Key Key, Seq<Key> Rest)
         : IMemberReader<TOwner, Property<TState>> where TState : notnull where TOwner : notnull {
@@ -279,5 +206,78 @@ public static class Property {
                 Range = led.Bind(static from => from.Range) || member.Range,
             }.Property;
         }
+    }
+
+    private static readonly Seq<Scale> s_presets = [Scale.Free, Scale.Count, Scale.Percent, Scale.Length, Scale.Angle];
+
+    // --- [MEMBERS]
+
+    public static Property<TState, T> Of<TState, T>(Expression<Func<TState, T>> member) where TState : notnull where T : notnull
+        => Of<TState, T>(StateShape.Of<TState>(), Chain(member.Body));
+
+    public static Property<TState, T> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, T, Fin<TState>> write) where TState : notnull where T : notnull
+        => Of(member) with { Write = write };
+
+    public static Property<TState, T> Of<TState, T>(params Seq<Key> path) where TState : notnull where T : notnull
+        => Of<TState, T>(StateShape.Of<TState>(), path);
+
+    public static Property<TState, T> Of<TState, T>(StateShape shape, params Seq<Key> path) where TState : notnull where T : notnull
+        => Walked<TState>(shape, path) switch {
+            Property<TState, T> typed => typed,
+            var other => Fault.Of(SkiaReason.Derived, (other.Key, other.GetType())).Throw<Property<TState, T>>(),
+        };
+
+    public static Property<TState, T> Of<TState, TInner, T>(Expression<Func<TState, Option<TInner>>> outer, Expression<Func<TInner, T>> member)
+        where TState : notnull where TInner : notnull where T : notnull {
+        Property<TState, Option<TInner>> held = Of(outer);
+        Property<TState, T> lifted = Of(member).Under<TState>(
+            state => held.Read(state).Bind(static inner => inner),
+            (state, next) => held.Written(state, Some(next)));
+        return lifted with { Key = lifted.Key.Under(held.Key), Write = held.Write.Bind(_ => lifted.Write) };
+    }
+
+    public static Seq<Property<TState>> Derived<TState>() where TState : notnull => Derived<TState>(StateShape.Of<TState>());
+
+    public static Seq<Property<TState>> Derived<TState>(StateShape shape) where TState : notnull
+        => Property<TState>.s_leaves.GetValue(shape, static root => new Lazy<Seq<Property<TState>>>(
+            () => Leaves<TState>(root, root, [], []).Strict(), LazyThreadSafetyMode.PublicationOnly)).Value;
+
+    private static Property<TState> Walked<TState>(StateShape shape, Seq<Key> path) where TState : notnull {
+        Key key = Keyed(path);
+        return Property<TState>.s_walked.GetValue(shape, static _ => new ConcurrentDictionary<Key, Lazy<Property<TState>>>())
+            .GetOrAdd(key, static (named, root) => new Lazy<Property<TState>>(() => {
+                Seq<Key> segments = named is Key.Path { Segments: var flattened } ? flattened : Seq(named);
+                return new Link<TState, TState>(static held => Some(held), Some<Func<TState, TState, Fin<TState>>>(static (_, next) => next), root, named, segments) {
+                    Rulings = segments.IsEmpty ? [] : [(static held => held is IDomains domains ? Some(domains) : None, named)],
+                }.Property;
+            }, LazyThreadSafetyMode.PublicationOnly), shape).Value;
+    }
+
+    private static Seq<Property<TState>> Leaves<TState>(StateShape root, StateShape shape, Seq<Key> path, LanguageExt.HashSet<Type> opened) where TState : notnull
+        => shape switch {
+            StateShape.Record { Members: var members } when !opened.Contains(shape.Type) => members.Bind(member => member.Shape switch {
+                StateShape.Record => Leaves<TState>(root, member.Shape, path.Add(member.Key), opened.TryAdd(shape.Type)),
+                StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping
+                    or StateShape.Maybe => [Walked<TState>(root, path.Add(member.Key))],
+            }),
+            StateShape.Record or StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
+        };
+
+    // --- [CHAINS]
+
+    private static Seq<Key> Chain(Expression body)
+        => body switch {
+            MemberExpression { Expression: { } owner, Member: var member } => Chain(owner)
+                .Add(new Key.Named(member.GetCustomAttribute<PropertyShapeAttribute>(inherit: false)?.Name ?? member.Name)),
+            UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: var operand } => Chain(operand),
+            ParameterExpression => [],
+            _ => Fault.Of(SkiaReason.Derived, body).Throw<Seq<Key>>(),
+        };
+
+    internal static Key Keyed(LambdaExpression member) => Keyed(Chain(member.Body));
+
+    internal static Key Keyed(Seq<Key> path) {
+        Key.Path flattened = new(path);
+        return flattened.Segments is [var only] ? only : flattened;
     }
 }

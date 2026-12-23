@@ -6,7 +6,7 @@ using SuperLinq;
 
 namespace Rasm.Skia.Styling;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class StyleState {
@@ -57,9 +57,9 @@ public sealed record Phase(StyleState Tone, HashSet<StyleState> Marks) {
     public static Phase Of(HashSet<StyleState> states)
         => new(s_tones.Find(states.Contains).IfNone(StyleState.Rest), states.Filter(static state => !state.Tone));
 
-    public bool Has(StyleState state) => Tone == state || Marks.Contains(state);
-
     internal Seq<StyleState> Matching => s_ranked.Filter(Has);
+
+    public bool Has(StyleState state) => Tone == state || Marks.Contains(state);
 
     internal Phase With(StyleState state)
         => state.Tone ? this with { Tone = state } : this with { Marks = Marks.TryAdd(state) };

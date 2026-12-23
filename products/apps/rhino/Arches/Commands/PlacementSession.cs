@@ -13,7 +13,7 @@ using Rasm.Skia.Editing.Quantities;
 
 namespace Arches.Commands;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record ArchDraft(ArchSpan Span, Point3d Anchor, Func<Arch, ArchState> Dress, Option<Vector3d> Eye) {
     public bool SpanPicked { get; init; }
@@ -36,8 +36,6 @@ internal sealed record PlacementRefusal(Error Cause, Option<Scale> Scale) {
 }
 
 internal abstract record PlacementEdit(Key Key) {
-    public abstract (ArchState State, Option<PlacementRefusal> Refusal) Applied(ArchState state);
-
     internal sealed record Value<T>(Property<ArchState, T> Member, T Target, Func<ArchShape, bool> Offered, bool Masonry)
         : PlacementEdit(Member.Key) where T : notnull {
         public override (ArchState State, Option<PlacementRefusal> Refusal) Applied(ArchState state)
@@ -52,6 +50,8 @@ internal abstract record PlacementEdit(Key Key) {
                 Fail: error => (state, Some(new PlacementRefusal(error, scale))));
         }
     }
+
+    public abstract (ArchState State, Option<PlacementRefusal> Refusal) Applied(ArchState state);
 }
 
 internal closed record PlacementSite(ArchGround Ground) {

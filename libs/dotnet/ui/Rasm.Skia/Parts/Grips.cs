@@ -10,7 +10,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Parts;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct Grip(Key Key, Vector2 At);
 
@@ -33,10 +33,35 @@ public sealed record Grips<T>(Func<T, Seq<Grip>> Read, Func<T, Seq<Grip>, KeyMod
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Grips {
-
-    // --- [STATE]
-
     private static readonly Seq<UnitPoint> s_anchors = from y in Fraction.Partition(3) from x in Fraction.Partition(3) select new UnitPoint(x, y);
+
+    public static Grips<UnitPoint> Point { get; } = Fixed(Lens<UnitPoint, Vector2>.New(static point => point.Vector, static to => _ => UnitPoint.Clamped(to)));
+
+    public static Grips<UnitLine> Line { get; } = Fixed(
+        Lens<UnitLine, Vector2>.New(static line => line.From.Vector, static to => line => line with { From = UnitPoint.Clamped(to) }),
+        Lens<UnitLine, Vector2>.New(static line => line.To.Vector, static to => line => line with { To = UnitPoint.Clamped(to) }),
+        Lens<UnitLine, Vector2>.New(static line => line.At(Fraction.Half).Vector, static to => line => Slid(line, to - line.At(Fraction.Half).Vector))) with {
+        Placed = Grips<UnitLine>.s_fixedPlacement,
+    };
+
+    public static Grips<ColorRamp> Ramp { get; } = Listed(
+        static (ColorRamp ramp) => ramp.Stops,
+        static stop => new Vector2(stop.At, Fraction.Half),
+        static (stop, to) => Fraction.Validated(to.X).ToOption().Map(at => stop with { At = at }),
+        static (ramp, stops) => stops.IsEmpty ? None : Some(ramp.WithStops(stops)),
+        static (ramp, at) =>
+            from position in Fraction.Validated(at.X).ToOption()
+            from color in ramp.At(position)
+            select new Stop(color, position),
+        Some<Comparison<Stop>>(static (left, right) => left.At.CompareTo(right.At)));
+
+    public static Grips<ToneCurve> Curve { get; } = Listed(
+        static (ToneCurve curve) => curve.Knots,
+        static knot => knot.Vector,
+        static (_, to) => Some(UnitPoint.Clamped(to)),
+        static (_, knots) => ToneCurve.Validated(knots).ToOption(),
+        static (curve, at) => Fraction.Validated(at.X).ToOption().Map(input => new UnitPoint(input, curve.At(input))),
+        Some<Comparison<UnitPoint>>(static (left, right) => left.X.CompareTo(right.X)));
 
     extension<TItem>(Seq<TItem> items) {
         internal Option<TItem> At(Key key)
@@ -101,15 +126,6 @@ public static class Grips {
                 : None),
         };
 
-    public static Grips<UnitPoint> Point { get; } = Fixed(Lens<UnitPoint, Vector2>.New(static point => point.Vector, static to => _ => UnitPoint.Clamped(to)));
-
-    public static Grips<UnitLine> Line { get; } = Fixed(
-        Lens<UnitLine, Vector2>.New(static line => line.From.Vector, static to => line => line with { From = UnitPoint.Clamped(to) }),
-        Lens<UnitLine, Vector2>.New(static line => line.To.Vector, static to => line => line with { To = UnitPoint.Clamped(to) }),
-        Lens<UnitLine, Vector2>.New(static line => line.At(Fraction.Half).Vector, static to => line => Slid(line, to - line.At(Fraction.Half).Vector))) with {
-        Placed = Grips<UnitLine>.s_fixedPlacement,
-    };
-
     public static Grips<UnitRect> Rect(Option<Factor> aspect)
         => Fixed(s_anchors.Map(anchor => Lens<UnitRect, Vector2>.New(
             rect => rect.At(anchor).Vector,
@@ -118,25 +134,6 @@ public static class Grips {
                 : Bounded(Resized(rect, anchor.Vector, to, aspect).Standardized).IfNone(rect)))) with {
             Placed = Grips<UnitRect>.s_fixedPlacement,
         };
-
-    public static Grips<ColorRamp> Ramp { get; } = Listed(
-        static (ColorRamp ramp) => ramp.Stops,
-        static stop => new Vector2(stop.At, Fraction.Half),
-        static (stop, to) => Fraction.Validated(to.X).ToOption().Map(at => stop with { At = at }),
-        static (ramp, stops) => stops.IsEmpty ? None : Some(ramp.WithStops(stops)),
-        static (ramp, at) =>
-            from position in Fraction.Validated(at.X).ToOption()
-            from color in ramp.At(position)
-            select new Stop(color, position),
-        Some<Comparison<Stop>>(static (left, right) => left.At.CompareTo(right.At)));
-
-    public static Grips<ToneCurve> Curve { get; } = Listed(
-        static (ToneCurve curve) => curve.Knots,
-        static knot => knot.Vector,
-        static (_, to) => Some(UnitPoint.Clamped(to)),
-        static (_, knots) => ToneCurve.Validated(knots).ToOption(),
-        static (curve, at) => Fraction.Validated(at.X).ToOption().Map(input => new UnitPoint(input, curve.At(input))),
-        Some<Comparison<UnitPoint>>(static (left, right) => left.X.CompareTo(right.X)));
 
     public static Grips<Seq<Factor>> Divisions(PhysicalAxis along, float minShare = 0.02f)
         => new(
@@ -155,34 +152,6 @@ public static class Grips {
             Assigned = Some<Func<Seq<Factor>, Key, double, Option<Seq<Factor>>>>((weights, key, target) =>
                 double.IsFinite(target) ? DivisionAt(weights, key, minShare, _ => (float)double.Clamp(target, 0d, 1d)) : None),
         };
-
-    private static Seq<float> DivisionEdges(Seq<Factor> weights)
-        => weights.Count < 2 ? [] : TrackPartition.FromWidths(weights.Map(static weight => (float)weight)).Edges.Tail.Init.Strict();
-
-    private static Option<Seq<Factor>> DivisionAt(Seq<Factor> weights, Key key, float minShare, Func<float, float> target)
-        => key switch {
-            Key.Ordinal { Index: var index } when index < weights.Count - 1 => Divided(weights, minShare,
-                (position, edge) => position == index ? Some(target(edge)) : None),
-            Key.Ordinal or Key.Named or Key.Position or Key.Slot or Key.Path => None,
-        };
-
-    private static Option<Seq<Factor>> Divided(Seq<Factor> weights, float minShare, Func<int, float, Option<float>> place) {
-        Seq<float> edges = DivisionEdges(weights);
-        float floor = edges.IsEmpty ? 0f : float.Clamp(float.IsFinite(minShare) ? minShare : 0f, 0f, 1f / weights.Count);
-        Seq<(float Edge, Option<float> Wanted)> planned = edges.Map((edge, index) => (Edge: edge, Wanted: place(index, edge).Filter(float.IsFinite))).Strict();
-        Seq<float> ceilings = planned.FoldBack((Next: 1f, Bounds: Seq<float>()), (state, item) => {
-            float limit = item.Wanted.IsSome ? float.Min(float.BitDecrement(state.Next), state.Next - floor) : item.Edge;
-            return (limit, limit.Cons(state.Bounds));
-        }).Bounds;
-        Seq<float> updated = planned.Zip(ceilings).Fold((Prev: 0f, Edges: Seq<float>()), (state, item) => {
-            float placed = item.First.Wanted.Map(wanted => {
-                float low = float.Max(float.BitIncrement(state.Prev), state.Prev + floor);
-                return low <= item.Second ? float.Clamp(wanted, low, item.Second) : item.First.Edge;
-            }).IfNone(item.First.Edge);
-            return (placed, state.Edges.Add(placed));
-        }).Edges;
-        return updated == edges ? None : Some(Weighed(weights, edges, updated));
-    }
 
     // --- [KEYS]
 
@@ -232,6 +201,34 @@ public static class Grips {
             : None;
 
     // --- [DIVISIONS]
+
+    private static Seq<float> DivisionEdges(Seq<Factor> weights)
+        => weights.Count < 2 ? [] : TrackPartition.FromWidths(weights.Map(static weight => (float)weight)).Edges.Tail.Init.Strict();
+
+    private static Option<Seq<Factor>> DivisionAt(Seq<Factor> weights, Key key, float minShare, Func<float, float> target)
+        => key switch {
+            Key.Ordinal { Index: var index } when index < weights.Count - 1 => Divided(weights, minShare,
+                (position, edge) => position == index ? Some(target(edge)) : None),
+            Key.Ordinal or Key.Named or Key.Position or Key.Slot or Key.Path => None,
+        };
+
+    private static Option<Seq<Factor>> Divided(Seq<Factor> weights, float minShare, Func<int, float, Option<float>> place) {
+        Seq<float> edges = DivisionEdges(weights);
+        float floor = edges.IsEmpty ? 0f : float.Clamp(float.IsFinite(minShare) ? minShare : 0f, 0f, 1f / weights.Count);
+        Seq<(float Edge, Option<float> Wanted)> planned = edges.Map((edge, index) => (Edge: edge, Wanted: place(index, edge).Filter(float.IsFinite))).Strict();
+        Seq<float> ceilings = planned.FoldBack((Next: 1f, Bounds: Seq<float>()), (state, item) => {
+            float limit = item.Wanted.IsSome ? float.Min(float.BitDecrement(state.Next), state.Next - floor) : item.Edge;
+            return (limit, limit.Cons(state.Bounds));
+        }).Bounds;
+        Seq<float> updated = planned.Zip(ceilings).Fold((Prev: 0f, Edges: Seq<float>()), (state, item) => {
+            float placed = item.First.Wanted.Map(wanted => {
+                float low = float.Max(float.BitIncrement(state.Prev), state.Prev + floor);
+                return low <= item.Second ? float.Clamp(wanted, low, item.Second) : item.First.Edge;
+            }).IfNone(item.First.Edge);
+            return (placed, state.Edges.Add(placed));
+        }).Edges;
+        return updated == edges ? None : Some(Weighed(weights, edges, updated));
+    }
 
     private static Seq<Factor> Weighed(Seq<Factor> weights, Seq<float> before, Seq<float> after) {
         double total = weights.Sum(static weight => (double)(float)weight);

@@ -8,7 +8,7 @@ using Topten.RichTextKit;
 
 namespace Rasm.Skia.Typography;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum RunKind {
     Normal,
@@ -19,13 +19,16 @@ internal enum RunKind {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class TextRuns {
-
-    // --- [ITEMIZATION]
+    private readonly record struct Glyph(ushort Id, int Cluster, GlyphPosition Position, bool Unsafe);
 
     private const int TextPresentation = 0xFE0E;
     private const int EmojiPresentation = 0xFE0F;
     private const char EnclosingKeycap = '\u20E3';
     private const string EmojiScript = "und-Zsye";
+
+    private static readonly Feature[] s_separated = [new(Tag.Parse("liga"), 0u), new(Tag.Parse("clig"), 0u)];
+
+    // --- [ITEMIZATION]
 
     internal static Seq<(int Start, int Length, TextStyle Style, SKTypeface Typeface, byte Level)> Itemize(
         Shaping shaping, string fullText, Seq<(int Start, int Length, TextStyle Style)> styleRuns, Bidi.Result bidi, CultureInfo culture)
@@ -128,6 +131,8 @@ internal static class TextRuns {
         static bool Regional(int point) => UnicodeProperties.GetGraphemeClusterBreak(point) is UnicodeGraphemeClusterBreak.RegionalIndicator;
     }
 
+    // --- [MEASUREMENT]
+
     internal static float Width(Seq<Typeset.Run> runs) => runs.Sum(static run => run.Kind is RunKind.TrailingWhitespace ? 0f : run.Width);
 
     internal static float Alignment(TextAlignment alignment, TextDirection direction)
@@ -137,11 +142,7 @@ internal static class TextRuns {
             _ => 0f,
         };
 
-    // --- [SHAPES]
-
-    private static readonly Feature[] s_separated = [new(Tag.Parse("liga"), 0u), new(Tag.Parse("clig"), 0u)];
-
-    private readonly record struct Glyph(ushort Id, int Cluster, GlyphPosition Position, bool Unsafe);
+    // --- [SHAPING]
 
     internal static Typeset.Run Shaped(Shaping shaping, string context, int contextOffset, int start, int length, TextStyle style,
         SKTypeface typeface, byte bidiLevel, CultureInfo culture, RunKind kind = RunKind.Normal) {

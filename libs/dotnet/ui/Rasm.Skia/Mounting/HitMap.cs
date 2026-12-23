@@ -11,25 +11,15 @@ using SuperLinq;
 
 namespace Rasm.Skia.Mounting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record PartOwner(Seq<Key> Path, LayoutNode Layout, Part Part, SKRect Bounds) {
     internal bool Enabled => !Layout.Style.Phase.Has(StyleState.Disabled);
 }
 
 internal sealed record HitMap {
-
-    // --- [STATE]
-
     private readonly HashMap<Key, (PaneFrame Frame, PaneTree Tree)> _panes;
     private readonly HashSet<Key> _live;
-
-    internal HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> panes) {
-        Panes = panes.Strict();
-        _panes = toHashMap(Panes.Map(static pane => (pane.Tree.Pane, pane)));
-        _live = toHashSet(toSeq(Panes.TakeUntil(static pane => pane.Tree.Tier == Tier.Modal)).Map(static pane => pane.Tree.Pane));
-        Triggers = Openings.Triggered(this);
-    }
 
     internal HashMap<Key, PaneTree> Sampled { get; init; }
     internal HashMap<Key, PaneFrame> SampledFrames { get; init; }
@@ -37,6 +27,13 @@ internal sealed record HitMap {
 
     internal Seq<(PaneFrame Frame, PaneTree Tree)> Panes { get; }
     internal Seq<OpenedView> Triggers { get; }
+
+    internal HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> panes) {
+        Panes = panes.Strict();
+        _panes = toHashMap(Panes.Map(static pane => (pane.Tree.Pane, pane)));
+        _live = toHashSet(toSeq(Panes.TakeUntil(static pane => pane.Tree.Tier == Tier.Modal)).Map(static pane => pane.Tree.Pane));
+        Triggers = Openings.Triggered(this);
+    }
 
     // --- [PANES]
 
@@ -126,11 +123,11 @@ internal sealed record HitMap {
     internal static bool Unclipped(PaneTree tree, Seq<Key> path, SKPoint at)
         => Unclipped(tree, ClippingAncestors(tree, path), at, inclusive: false);
 
-    private static Seq<PlacedNode> ClippingAncestors(PaneTree tree, Seq<Key> path)
-        => path.Inits.Init.Choose(tree.Places.At).Filter(static ancestor => ancestor.Layout.ClipsContent);
-
     private static bool Unclipped(PaneTree tree, Seq<PlacedNode> ancestors, SKPoint at, bool inclusive)
         => ancestors.ForAll(ancestor => ancestor.Place.Local(at).Exists(local => Holds(tree, ancestor.Layout, ancestor.Place, local, 0f, inclusive)));
+
+    private static Seq<PlacedNode> ClippingAncestors(PaneTree tree, Seq<Key> path)
+        => path.Inits.Init.Choose(tree.Places.At).Filter(static ancestor => ancestor.Layout.ClipsContent);
 
     internal static Option<Seq<Key>> HitAt(PaneTree tree, LayoutNode layout, NodePlace place, SKPoint local) {
         View view = layout.View;
@@ -155,7 +152,7 @@ internal sealed record HitMap {
                 : SKRect.Inflate(frame, reach, reach).Contains(local));
     }
 
-    // --- [PARTS]
+    // --- [TARGETS]
 
     internal Option<PartOwner> PartAt(Seq<Key> path) => path.Head.Bind(Presented).Bind(tree => tree.PartAt(path));
 
@@ -171,8 +168,6 @@ internal sealed record HitMap {
         => Presented(pane).Filter(_ => !Inert(pane))
             .Bind(tree => Touched(tree, at, static (placed, _) => Some(placed.Layout.Path)))
             .Map(static path => path.Inits.Rev()).IfNone([]).Choose(ScrollerAt);
-
-    // --- [DROPS]
 
     internal Seq<(Seq<Key> Target, Drop Drop, Option<Key> Child, Placement Placement)> Drops(Key pane, SKPoint at, Option<Seq<Key>> source)
         => from over in Hit(pane, at).Head.ToSeq()

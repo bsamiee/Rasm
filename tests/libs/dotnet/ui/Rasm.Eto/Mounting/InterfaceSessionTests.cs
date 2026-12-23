@@ -94,7 +94,7 @@ public sealed class InterfaceSessionTests {
             Assert.DoesNotContain(session.Mounted.Run().Panes, mounted => mounted.Pane == _pane.Key);
         });
 
-    // --- [PANES]
+    // --- [LAYOUT]
 
     [Fact]
     public Task ASessionWithNoKeptLayoutOpensOnItsStartPageWhateverTheTabOrder()

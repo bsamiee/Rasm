@@ -11,18 +11,15 @@ using Xunit;
 
 namespace Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SlabTests {
-
     private const double Tolerance = 0.001;
+
+    private static readonly Gen<double> Length = Gen.Int[2, 100_000].Select(static units => units * Tolerance);
 
     private static Brep Slab(double width, double depth, double height)
         => Assert.IsType<Brep>(Slabs.Extrude(new Rectangle3d(Plane.WorldXY, width, depth).ToNurbsCurve(), height, Tolerance));
-
-    // --- [GEOMETRY]
-
-    private static readonly Gen<double> Length = Gen.Int[2, 100_000].Select(static units => units * Tolerance);
 
     [Fact]
     public void ExtrudedSlabIsValidSolidWithExactVolume() => Gen.Select(Length, Length, Length).Sample(AssertSolid);
@@ -39,8 +36,6 @@ public sealed class SlabTests {
         Assert.True(slab.IsSolid);
         Assert.Equal(width * depth * height, slab.GetVolume(Tolerance, Tolerance), Tolerance * ((width * depth) + (height * (width + depth))));
     }
-
-    // --- [DOCUMENT]
 
     [Fact]
     public async Task PlacedSlabsShareOneUndoRecordAndSurviveSave() {
@@ -72,8 +67,6 @@ public sealed class SlabTests {
             folder.Delete(recursive: true);
         }
     }
-
-    // --- [INTERFACE]
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]

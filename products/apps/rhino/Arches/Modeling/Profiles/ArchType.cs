@@ -7,15 +7,12 @@ using Rasm.Skia.Interfaces;
 
 namespace Arches.Modeling.Profiles;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<string>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 internal sealed partial class ArchType {
-
-    // --- [PROPORTIONS]
-
     private static readonly double s_equilateral = double.Sqrt(3d) / 2d;
     private static readonly Complex s_persian = new(0.5, -double.Sqrt(0.5));
     private static readonly ArchProfile s_persianProfile = ArchProfile.Of(Strokes.Haunched(s_persian.Real + s_persian.Imaginary, s_persian));
@@ -47,6 +44,32 @@ internal sealed partial class ArchType {
     }
 
     private static double Pointed(double radius) => double.Sqrt(radius - 0.25);
+
+    public ArchFamily Family { get; }
+    public string Help { get; }
+    [IgnoreMember]
+    private Option<string> FormName { get; init; }
+    [IgnoreMember]
+    public Option<Scale> Rises { get; private init; }
+    [IgnoreMember]
+    public double Start { get; private init; }
+    [IgnoreMember]
+    public Option<Func<double, Complex>> Focus { get; private init; }
+    [IgnoreMember]
+    public Seq<ArchCrown> Crowns { get; private init; } = [ArchCrown.Rounded];
+    [IgnoreMember]
+    public Option<int> Lobes { get; private init; }
+    [IgnoreMember]
+    public Func<ArchProfile, Seq<Mark>> Construction { get; private init; } = static _ => [];
+    [IgnoreMember]
+    public Func<double, Func<ArchProfile>, Option<Complex>> Pin { get; private init; } = static (_, profile) => profile().Arcs.Head.Map(static arc => arc.Center);
+
+    public string Title => Item.Named(unit, this).Name;
+    [IgnoreMember]
+    public string Form => FormName.IfNone(() => System.Globalization.CultureInfo.CurrentCulture.TextInfo.ToLower(Title));
+
+    [UseDelegateFromConstructor]
+    public partial ArchProfile Struck(ArchCrown crown, int lobes, double rise);
 
     // --- [CIRCULAR]
 
@@ -254,33 +277,6 @@ internal sealed partial class ArchType {
         Focus = s_skewback, Rises = Range(Limit.Of(0d, ArchReason.StonesHang), Limit.Of(1d / 12d, ArchReason.CamberPassed), new Landmark(1d / 96d, "Usual camber")),
         Start = 1d / 96d,
     };
-
-    // --- [ROWS]
-
-    public string Title => Item.Named(unit, this).Name;
-    public ArchFamily Family { get; }
-    public string Help { get; }
-    [IgnoreMember]
-    public string Form => FormName.IfNone(() => System.Globalization.CultureInfo.CurrentCulture.TextInfo.ToLower(Title));
-    [IgnoreMember]
-    private Option<string> FormName { get; init; }
-    [IgnoreMember]
-    public Option<Scale> Rises { get; private init; }
-    [IgnoreMember]
-    public double Start { get; private init; }
-    [IgnoreMember]
-    public Option<Func<double, Complex>> Focus { get; private init; }
-    [IgnoreMember]
-    public Seq<ArchCrown> Crowns { get; private init; } = [ArchCrown.Rounded];
-    [IgnoreMember]
-    public Option<int> Lobes { get; private init; }
-    [IgnoreMember]
-    public Func<ArchProfile, Seq<Mark>> Construction { get; private init; } = static _ => [];
-    [IgnoreMember]
-    public Func<double, Func<ArchProfile>, Option<Complex>> Pin { get; private init; } = static (_, profile) => profile().Arcs.Head.Map(static arc => arc.Center);
-
-    [UseDelegateFromConstructor]
-    public partial ArchProfile Struck(ArchCrown crown, int lobes, double rise);
 
     // --- [RISE]
 

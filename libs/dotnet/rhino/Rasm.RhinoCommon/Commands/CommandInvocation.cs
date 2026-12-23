@@ -114,6 +114,14 @@ public static class CommandInvocation {
             })
             select result).Bracket();
 
+    private closed record Correlation {
+        public sealed record Tracking(int Depth) : Correlation;
+
+        public sealed record Finished(Result Result) : Correlation;
+
+        public sealed record Closed : Correlation;
+    }
+
     private static IO<Result> RunDirect(RhinoDoc open, string name, bool scripted)
         => (from closed in atomIO(value: false)
             let serial = open.RuntimeSerialNumber
@@ -161,12 +169,4 @@ public static class CommandInvocation {
                 s_depth.Value = prior;
             }
         });
-
-    private closed record Correlation {
-        public sealed record Tracking(int Depth) : Correlation;
-
-        public sealed record Finished(Result Result) : Correlation;
-
-        public sealed record Closed : Correlation;
-    }
 }

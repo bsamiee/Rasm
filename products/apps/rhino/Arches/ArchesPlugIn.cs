@@ -25,10 +25,35 @@ namespace Arches;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
+    private static readonly ConditionalWeakTable<RhinoDoc, Atom<HashSet<Guid>>> s_drafted = [];
+
+    private static readonly CommandPresentation s_title = new(nameof(Arches));
+
+    private static readonly Seq<CommandDefinition> s_actions = [ArchEditing.Edit, ArchEditing.Thrust, WallOpening.Definition, ArchEditing.Stones];
+
+    public static PlugInDefinition Definition { get; } = new() {
+        LoadTime = PlugInLoadTime.AtStartup,
+        Commands = toSeq(ArchFamily.Items).Map(static family => ArchPlacement.Definitions[family]) + ArchIncrements.Definition.Cons(s_actions),
+        Load = [
+            ArchIncrements.Load,
+            DocumentEvents.Each(static doc => ArchObjects.Definition.Observe(doc) >> RetainLooks(doc)),
+            ArchWidget.Definition.Show(new WidgetSource<ArchState>.Following(
+                ArchState.OwnerOf,
+                static (doc, id) => new WidgetSource<ArchState>.State(ArchState.Selected(doc, Some(id)), new WidgetHost.Overlay { Document = Some(doc), Owner = Some(id) }) {
+                    Presence = IO.pure(WidgetPresence.Shown with { Waits = true }),
+                    InspectionKey = Some(Eto.Forms.Keys.Control),
+                    Drafted = Some<Func<Option<(Option<HashSet<Key>> Selection, ArchState Value)>, IO<Unit>>>(held => ShowDraft(doc, id, held.Map(static draft => draft.Value))),
+                })).Map(unit),
+        ],
+        Toolbars = new RuiFile {
+            Toolbars = [new ToolbarDefinition(s_title, [
+                .. ArchFamily.Items.GroupBy(static family => family.Group).OrderBy(static group => group.Key).Select(static group => toSeq(group).Bind(Items).Strict()),
+                Seq<CommandItem<Macro>>(ArchIncrements.Item) + s_actions.Map<CommandItem<Macro>>(static action => action.Item),
+            ])],
+        },
+    };
 
     // --- [WIDGET]
-
-    private static readonly ConditionalWeakTable<RhinoDoc, Atom<HashSet<Guid>>> s_drafted = [];
 
     private static Atom<HashSet<Guid>> Drafts(RhinoDoc doc) => s_drafted.GetValue(doc, static _ => Atom(HashSet<Guid>()));
 
@@ -79,32 +104,4 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
             Presented = static type => new(type.Key) { Caption = type.Title, Help = type.Help, Icon = Icon(type.Key) },
             Whole = ArchPlacement.Definitions[family].Presentation,
         }).Groups.Flatten();
-
-    // --- [PLUG_IN]
-
-    private static readonly CommandPresentation s_title = new(nameof(Arches));
-
-    private static readonly Seq<CommandDefinition> s_actions = [ArchEditing.Edit, ArchEditing.Thrust, WallOpening.Definition, ArchEditing.Stones];
-
-    public static PlugInDefinition Definition { get; } = new() {
-        LoadTime = PlugInLoadTime.AtStartup,
-        Commands = toSeq(ArchFamily.Items).Map(static family => ArchPlacement.Definitions[family]) + ArchIncrements.Definition.Cons(s_actions),
-        Load = [
-            ArchIncrements.Load,
-            DocumentEvents.Each(static doc => ArchObjects.Definition.Observe(doc) >> RetainLooks(doc)),
-            ArchWidget.Definition.Show(new WidgetSource<ArchState>.Following(
-                ArchState.OwnerOf,
-                static (doc, id) => new WidgetSource<ArchState>.State(ArchState.Selected(doc, Some(id)), new WidgetHost.Overlay { Document = Some(doc), Owner = Some(id) }) {
-                    Presence = IO.pure(WidgetPresence.Shown with { Waits = true }),
-                    InspectionKey = Some(Eto.Forms.Keys.Control),
-                    Drafted = Some<Func<Option<(Option<HashSet<Key>> Selection, ArchState Value)>, IO<Unit>>>(held => ShowDraft(doc, id, held.Map(static draft => draft.Value))),
-                })).Map(unit),
-        ],
-        Toolbars = new RuiFile {
-            Toolbars = [new ToolbarDefinition(s_title, [
-                .. ArchFamily.Items.GroupBy(static family => family.Group).OrderBy(static group => group.Key).Select(static group => toSeq(group).Bind(Items).Strict()),
-                Seq<CommandItem<Macro>>(ArchIncrements.Item) + s_actions.Map<CommandItem<Macro>>(static action => action.Item),
-            ])],
-        },
-    };
 }

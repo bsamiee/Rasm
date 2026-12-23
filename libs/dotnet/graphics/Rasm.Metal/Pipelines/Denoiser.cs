@@ -97,9 +97,9 @@ internal static unsafe class Denoiser {
         }
     }
 
-    // --- [STATUS]
-
     internal delegate (metal_status Status, T Value) NativeCall<T>(metal_error** error);
+
+    // --- [STATUS]
 
     internal static Fin<T> Called<T>(NativeCall<T> call, object subject) {
         metal_error* error = null;
@@ -124,13 +124,6 @@ internal static unsafe class Denoiser {
         => error is null ? None : Optional(Marshal.PtrToStringUTF8((nint)NativeMethods.metal_error_message_read(error))).Map(static text => Error.New(text));
 
     // --- [EXECUTION]
-
-    private static metal_denoise_flags Encoding(DenoiseColorEncoding encoding)
-        => encoding switch {
-            DenoiseColorEncoding.HdrLinear => metal_denoise_flags.none,
-            DenoiseColorEncoding.LdrLinear => metal_denoise_flags.ldr_linear,
-            DenoiseColorEncoding.LdrSrgb => metal_denoise_flags.ldr_srgb,
-        };
 
     internal static IO<Unit> Denoised(CommandScope scope, PixelPass.Denoised pass, MPSImage color, MPSImage destination) {
         (metal_denoise_kind kind, metal_denoise_flags flags, float inputScale, Option<DenoiseGuides> guides) = pass.Filter switch {
@@ -174,6 +167,13 @@ internal static unsafe class Denoiser {
                 from loaded in scope.Stream.Blit(blit => blit.CopyFromBuffer(output.Buffer, output.Offset, output.RowBytes, 0, size, destination.Texture, 0, 0, default))
                 select loaded).Bracket();
     }
+
+    private static metal_denoise_flags Encoding(DenoiseColorEncoding encoding)
+        => encoding switch {
+            DenoiseColorEncoding.HdrLinear => metal_denoise_flags.none,
+            DenoiseColorEncoding.LdrLinear => metal_denoise_flags.ldr_linear,
+            DenoiseColorEncoding.LdrSrgb => metal_denoise_flags.ldr_srgb,
+        };
 
     private static IO<PixelExtent> Plane(MPSImage image) {
         IMTLTexture texture = image.Texture;

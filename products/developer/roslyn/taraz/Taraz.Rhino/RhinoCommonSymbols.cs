@@ -138,6 +138,9 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
         $"O:{typeof(Parallel).FullName}.{nameof(Parallel.For)}", $"O:{typeof(Parallel).FullName}.{nameof(Parallel.ForEach)}",
         $"O:{typeof(Parallel).FullName}.{nameof(Parallel.Invoke)}", "O:System.Threading.Tasks.Parallel.ForAsync", "O:System.Threading.Tasks.Parallel.ForEachAsync");
 
+    internal ImmutableHashSet<ISymbol> Workers
+        => field ??= [with(DeclarationComparer.s_shared), .. Backgrounds, .. ParallelLoops, .. host.Members($"O:{typeof(Timer).FullName}.#ctor", "O:System.TimeProvider.CreateTimer")];
+
     internal ImmutableArray<ISymbol> CoreThreadOperations { get; } = host.Members(
         "M:Rhino.Runtime.InProcess.RhinoCore.Run", "M:Rhino.Runtime.InProcess.RhinoCore.RaiseIdle", "M:Rhino.Runtime.InProcess.RhinoCore.DoIdle",
         "M:Rhino.Runtime.InProcess.RhinoCore.DoEvents", "O:Rhino.Runtime.InProcess.RhinoCore.InvokeInHostContext");
@@ -175,9 +178,6 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
     internal bool IsControlMember(ISymbol member)
         => Control is { } control && !member.IsStatic && member is not IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction }
         && InheritsFrom(member.ContainingType, control) && (!IsInSource(member) || (member.IsOverride && OverriddenMembersAndSelf(member).Any(static candidate => !IsInSource(candidate))));
-
-    internal ImmutableHashSet<ISymbol> Workers
-        => field ??= [with(DeclarationComparer.s_shared), .. Backgrounds, .. ParallelLoops, .. host.Members($"O:{typeof(Timer).FullName}.#ctor", "O:System.TimeProvider.CreateTimer")];
 
     internal bool IsThreadBound(ISymbol member) => IsControlMember(member) || ThreadBound.Contains(member);
 

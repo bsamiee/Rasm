@@ -12,7 +12,12 @@ using Rhino.DocObjects;
 
 namespace Arches.Modeling.Masonry;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class WallFit {
+    private readonly record struct Leaf(Line Axis, Interval Depth, Interval Clearance);
+    private readonly record struct Contact(Point3d Anchor, Seq<Leaf> Material);
+
     private static readonly ICache<(uint Object, Arch Arch, Tolerances Tolerances), Option<ArchWall>> s_fits =
         new ConcurrentLruBuilder<(uint Object, Arch Arch, Tolerances Tolerances), Option<ArchWall>>()
             .WithCapacity(64).WithAtomicGetOrAdd().Build();
@@ -77,8 +82,6 @@ internal static class WallFit {
                select depth.Map(span => (index, span))).Traverse(identity).As()
            select depths.Choose(identity).Strict();
 
-    private readonly record struct Leaf(Line Axis, Interval Depth, Interval Clearance);
-    private readonly record struct Contact(Point3d Anchor, Seq<Leaf> Material);
     private static Fin<Seq<Contact>> Contacts(Interior.Solid wall, Arch bay, Tolerances tolerances) {
         Rhino.Geometry.Plane face = bay.Facing;
         double floor = -bay.Stilt / bay.Length;

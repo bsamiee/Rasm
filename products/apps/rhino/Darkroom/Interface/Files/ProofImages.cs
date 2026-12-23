@@ -31,11 +31,11 @@ namespace Darkroom.Interface.Files;
 internal static class ProofImages {
     private static readonly ColorEncoding s_linear = ColorEncoding.Srgb with { Transfer = new Transfer.Linear() };
     private static readonly DisplayMapping.Coordinates s_coordinates = new(Some((Vector3.Zero, Vector3.One))) { UseAlpha = true };
-
     private static readonly LevelRange s_unit = new(0f, 1f);
     private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
     private static readonly FileExtension s_tif = FileExtension.Create(".tif");
     private static readonly FileExtension s_tiff = FileExtension.Create(".tiff");
+
     internal static ItemPicture.Live Print(RhinoDoc doc, PlannedFile.Print print, EffectChain stack, LayerKey layer,
         Option<DifferenceGain> difference = default, float exposure = 0f)
         => new((print.Identity, print.LegacyTime, stack, print.Output, layer, difference, exposure), size => PictureCache.Of(doc).KeptProxy(doc, print.Source,
@@ -141,5 +141,4 @@ internal static class ProofImages {
             from lease in use(IO.lift(encoder.Textures.Leased(pixels)))
             from source in IO.lift(MetalImages.Backed(lease, s_srgb))
             select source).Bracket();
-
 }

@@ -36,7 +36,20 @@ public closed record Domain<T> where T : notnull {
 
     public sealed record File(FileRules Rules) : Domain<T>;
 
-    // --- [NUMBERS]
+    private sealed record Keying : IShapeReader<Option<Crossing<T>>> {
+        public Option<Crossing<T>> Read<TKey>() where TKey : notnull
+            => from inner in Domain<TKey>.Crossed
+               from keys in StateShape.Keys<T, TKey>()
+               select new Crossing<T>(
+                   value => inner.Read(keys.ToKey(value)),
+                   (current, given) => inner.Written(current.Map(keys.ToKey), given).Bind(keys.FromKey)
+                       .MapFail(error => Fault.Of(SkiaReason.Range, given, inner: error))) {
+                   Literal = inner.Literal.Map<(Func<Notation.Number, CultureInfo, string, Option<Fin<T>>>, Func<Notation.Number, CultureInfo, T, string>)>(literal => (
+                       (number, culture, text) => literal.Parse(number, culture, text).Map(parsed => parsed.Bind(keys.FromKey)
+                           .MapFail(error => Fault.Of(SkiaReason.Range, text, inner: error))),
+                       (number, culture, value) => literal.Format(number, culture, keys.ToKey(value)))),
+               };
+    }
 
     private static readonly Notation s_quantity = StateShape.Of<T>() switch {
         StateShape.Value { Notation: var quantity } => quantity.IfNone(Scale.Free.Notation),
@@ -79,6 +92,8 @@ public closed record Domain<T> where T : notnull {
             .Bind(static key => key.Read(new Keying())),
     };
 
+    // --- [NUMBERS]
+
     internal static Option<double> Number(T value) => Crossed.Map(number => number.Read(value));
 
     internal static Option<Fin<T>> Numbered(Option<T> current, double number) => Crossed.Map(crossing => crossing.Written(current, number));
@@ -92,21 +107,6 @@ public closed record Domain<T> where T : notnull {
     private static Fin<T> Guarded(double given, Func<Fin<T>> made) => Try.lift(made).Run().MapFail(_ => Fault.Of(SkiaReason.Range, given));
 
     private static Fin<T> Typed(object made) => made is T held ? held : Fault.Of(SkiaReason.Derived, made);
-
-    private sealed record Keying : IShapeReader<Option<Crossing<T>>> {
-        public Option<Crossing<T>> Read<TKey>() where TKey : notnull
-            => from inner in Domain<TKey>.Crossed
-               from keys in StateShape.Keys<T, TKey>()
-               select new Crossing<T>(
-                   value => inner.Read(keys.ToKey(value)),
-                   (current, given) => inner.Written(current.Map(keys.ToKey), given).Bind(keys.FromKey)
-                       .MapFail(error => Fault.Of(SkiaReason.Range, given, inner: error))) {
-                   Literal = inner.Literal.Map<(Func<Notation.Number, CultureInfo, string, Option<Fin<T>>>, Func<Notation.Number, CultureInfo, T, string>)>(literal => (
-                       (number, culture, text) => literal.Parse(number, culture, text).Map(parsed => parsed.Bind(keys.FromKey)
-                           .MapFail(error => Fault.Of(SkiaReason.Range, text, inner: error))),
-                       (number, culture, value) => literal.Format(number, culture, keys.ToKey(value)))),
-               };
-    }
 
     // --- [VALUES]
 
@@ -201,9 +201,9 @@ internal sealed record Crossing<T>(Func<T, double> Read, Func<Option<T>, double,
 }
 
 public abstract record DomainRule<TState> where TState : notnull {
-    private protected DomainRule(Key key) => Key = key;
-
     internal Key Key { get; }
+
+    private protected DomainRule(Key key) => Key = key;
 }
 
 internal sealed record DomainRule<TState, T>(Key Key, Func<TState, Domain<T>> Domain) : DomainRule<TState>(Key) where TState : notnull where T : notnull;

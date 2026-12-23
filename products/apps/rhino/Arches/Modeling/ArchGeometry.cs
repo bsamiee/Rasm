@@ -16,6 +16,9 @@ namespace Arches.Modeling;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ArchGeometry {
+
+    // --- [PARTS]
+
     public static IO<GeometryBase> Run(Conditions conditions, Arch arch)
         => Scopes.Acquired(Parts(conditions, arch).Map(static parts => new Shapes<GeometryBase>(parts))).Bind(static made => made.Only).Bracket();
 

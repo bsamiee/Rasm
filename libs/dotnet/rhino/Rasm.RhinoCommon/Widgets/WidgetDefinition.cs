@@ -194,6 +194,29 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            let projected = presence.Project(resolved)
            select (Pressed(projected with { AwaitingSamples = projected.AwaitingSamples || resolved.AwaitingSamples }, source.Held, presence.StyleSheet), state);
 
+    private static Widget Pressed(Widget widget, Option<Key> key, WidgetStyleSheet presence)
+        => key.Map(held => widget.MapParts(part => part.Group.IfNone(part).Keyed != Some(held) ? part : part with {
+            Style = part.Style.Combine(widget.SheetFor(part, presence).For(part).States.Find(WidgetStyleState.Pressed)
+                        .IfNone(WidgetStyle.Empty)) with { Reveal = WidgetReveal.Always },
+        })).IfNone(widget);
+
+    private static IO<Unit> Drafts(Func<Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>> drafted, Store<TState> store, Atom<bool> live) {
+        IO<Unit> Sync(Ref<(bool Closed, bool Drafting)> state)
+            => (from snapshot in store.Now
+                let draft = snapshot.Held.Bind(_ => snapshot.Targets.Head).Map(value => (snapshot.Selection, Value: value))
+                from prior in state.Exchange(held => held.Closed || !live.Value ? held : (false, draft.IsSome))
+                from sent in when(!prior.Closed && live.Value && (prior.Drafting || draft.IsSome), drafted(draft)).As()
+                select sent).OnMainThread;
+
+        return from state in IO.lift(static () => Ref((Closed: false, Drafting: false)))
+               from cleared in Scopes.Released(state.Exchange(static _ => (true, false))
+                   .Bind(prior => when(prior.Drafting, drafted(None)).As()).OnMainThread)
+               from followed in HostEvent.Of(store.Changed).Within(_ => live.ValueIO.Bind(active => when(active, Sync(state)).As()))
+               select followed;
+    }
+
+    // --- [OBSERVATION]
+
     private static IO<Unit> ReleasePointer(WidgetSource<TState>.State source, Ref<Option<(Guid Viewport, Point2d Client)>> owned)
         => owned.Exchange(static _ => None).Bind(prior => prior.Traverse(held =>
             source.Pointer.SwapMaybeIO(last => Conversions.Present(last == Some(held), Option<(Guid Viewport, Point2d Client)>.None)).Map(unit)).As().Map(unit));
@@ -231,29 +254,6 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                 .IfNone(unitIO)).As();
     }
 
-    private static Widget Pressed(Widget widget, Option<Key> key, WidgetStyleSheet presence)
-        => key.Map(held => widget.MapParts(part => part.Group.IfNone(part).Keyed != Some(held) ? part : part with {
-            Style = part.Style.Combine(widget.SheetFor(part, presence).For(part).States.Find(WidgetStyleState.Pressed)
-                        .IfNone(WidgetStyle.Empty)) with { Reveal = WidgetReveal.Always },
-        })).IfNone(widget);
-
-    private static IO<Unit> Drafts(Func<Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>> drafted, Store<TState> store, Atom<bool> live) {
-        IO<Unit> Sync(Ref<(bool Closed, bool Drafting)> state)
-            => (from snapshot in store.Now
-                let draft = snapshot.Held.Bind(_ => snapshot.Targets.Head).Map(value => (snapshot.Selection, Value: value))
-                from prior in state.Exchange(held => held.Closed || !live.Value ? held : (false, draft.IsSome))
-                from sent in when(!prior.Closed && live.Value && (prior.Drafting || draft.IsSome), drafted(draft)).As()
-                select sent).OnMainThread;
-
-        return from state in IO.lift(static () => Ref((Closed: false, Drafting: false)))
-               from cleared in Scopes.Released(state.Exchange(static _ => (true, false))
-                   .Bind(prior => when(prior.Drafting, drafted(None)).As()).OnMainThread)
-               from followed in HostEvent.Of(store.Changed).Within(_ => live.ValueIO.Bind(active => when(active, Sync(state)).As()))
-               select followed;
-    }
-
-    // --- [DRAWING]
-
     private static IO<Unit> Inspect(Window control, RhinoDoc document, Keys key, WidgetSource<TState>.State source, Atom<bool> live) {
         bool InView() => live.Value && !document.IsClosing && source.Field.Value.IsNone
             && source.HoverView.Value.Exists(source.IsHoveredIn) && WidgetShortcuts.Accepts(document);
@@ -279,6 +279,8 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                    live.ValueIO.Bind(active => when(active, (owned.Exchange(_ => held) >> source.Inspecting.SwapIO(_ => held)).Map(unit)).As()))
                select watched;
     }
+
+    // --- [DRAWING]
 
     private static IO<Unit> Following(RhinoDoc document, Guid owner, Atom<Option<Transform>> motion, Atom<bool> live)
         => Scopes.Released(motion.SwapIO(static _ => None).Map(unit))

@@ -12,6 +12,44 @@ internal sealed record GradeStep(Guid Effect, Key Setting, string Name, Func<Eff
     Func<EffectChain, Fin<EffectChain>> Reset, Func<EffectChain, Option<double>> Amount);
 
 internal sealed record GradeChange(EffectChain From, EffectChain To) {
+    private sealed record StateCase : EffectReader<Type> {
+        public override Type Read<T>(Effect<T> effect) => effect.State.GetType();
+    }
+
+    private sealed record Compared(Effect Before, Effect After, Property<Effect> Setting) : IShapeReader<Option<GradeStep>> {
+        public Option<GradeStep> Read<T>() where T : notnull
+            => Setting is Property<Effect, T> property && property.Write.IsSome
+                ? from before in property.Read(Before)
+                  from after in property.Read(After)
+                  where !EqualityComparer<T>.Default.Equals(before, after)
+                  select Step(property, before, after)
+                : None;
+
+        private GradeStep Step<T>(Property<Effect, T> property, T before, T after) where T : notnull {
+            Option<double> difference = from start in property.Number(Before) from end in property.Number(After) select end - start;
+            return new(After.Id, property.Key, $"{After.Kind.Name} · {property.Name}", Apply, Reset, Amount);
+
+            Fin<EffectChain> Applied(EffectChain grade, Func<Effect, Fin<Effect>> write)
+                => Find(grade, After, Before.Id).Match(
+                    Some: held => write(held).Bind(effect => grade.Applied(new EffectEdit.Replace(effect))),
+                    None: () => grade);
+
+            Fin<EffectChain> Reset(EffectChain grade) => Applied(grade, held => property.Written(held, before));
+
+            Fin<EffectChain> Apply(EffectChain grade, float share) => Applied(grade, held =>
+                difference.Bind(delta => property.Changed(held, value => value + share * delta)).IfNone(() => property.Read(held).Map(current => (current, before, after) is (Unicolour color, Unicolour start, Unicolour end)
+                        && Moved(color, start, end, share) is T moved ? property.Written(held, moved)
+                        : share >= 0.5f ? property.Written(held, after) : share <= -0.5f ? property.Written(held, before) : held).IfNone(held)));
+
+            Option<double> Amount(EffectChain grade)
+                => from held in Find(grade, After, Before.Id)
+                   from value in property.Read(held)
+                   select difference.Filter(static delta => delta is not 0d)
+                       .Bind(delta => property.Number(Before).Bind(start => property.Number(held).Map(number => (number - start) / delta)))
+                       .IfNone(() => EqualityComparer<T>.Default.Equals(after, value) ? 1d : 0d);
+        }
+    }
+
     internal Seq<GradeStep> Steps => Matched(From, To).Bind(pairs => (pairs.Before, pairs.After) switch {
         ( { IsSome: true }, { IsSome: true }) => pairs.Before.Bind(before => pairs.After.Map(after => Shared(before, after))).IfNone([]),
         ( { IsSome: true }, _) => pairs.Before.Map(effect => Presence(effect, adds: false)).ToSeq(),
@@ -51,10 +89,6 @@ internal sealed record GradeChange(EffectChain From, EffectChain To) {
             })), None: () => grade);
     }
 
-    private sealed record StateCase : EffectReader<Type> {
-        public override Type Read<T>(Effect<T> effect) => effect.State.GetType();
-    }
-
     private static Seq<(Option<Effect> Before, Option<Effect> After)> Matched(EffectChain from, EffectChain to) {
         Seq<Effect> remaining = from.Effects.Filter(effect => to.Find(effect.Id).IsNone);
         (Seq<Effect> unpaired, Seq<(Option<Effect> Before, Option<Effect> After)> pairs) = to.Effects.Fold(
@@ -87,40 +121,6 @@ internal sealed record GradeChange(EffectChain From, EffectChain To) {
             None: () => adds && (effect.Kind.Mixes ? share > 0f : share >= 0.5f)
                 ? grade.Applied(new EffectEdit.Insert(effect with { Mix = effect.Kind.Mixes ? float.Clamp(effect.Mix * share, 0f, 1f) : effect.Mix }))
                 : grade);
-
-    private sealed record Compared(Effect Before, Effect After, Property<Effect> Setting) : IShapeReader<Option<GradeStep>> {
-        public Option<GradeStep> Read<T>() where T : notnull
-            => Setting is Property<Effect, T> property && property.Write.IsSome
-                ? from before in property.Read(Before)
-                  from after in property.Read(After)
-                  where !EqualityComparer<T>.Default.Equals(before, after)
-                  select Step(property, before, after)
-                : None;
-
-        private GradeStep Step<T>(Property<Effect, T> property, T before, T after) where T : notnull {
-            Option<double> difference = from start in property.Number(Before) from end in property.Number(After) select end - start;
-            return new(After.Id, property.Key, $"{After.Kind.Name} · {property.Name}", Apply, Reset, Amount);
-
-            Fin<EffectChain> Applied(EffectChain grade, Func<Effect, Fin<Effect>> write)
-                => Find(grade, After, Before.Id).Match(
-                    Some: held => write(held).Bind(effect => grade.Applied(new EffectEdit.Replace(effect))),
-                    None: () => grade);
-
-            Fin<EffectChain> Reset(EffectChain grade) => Applied(grade, held => property.Written(held, before));
-
-            Fin<EffectChain> Apply(EffectChain grade, float share) => Applied(grade, held =>
-                difference.Bind(delta => property.Changed(held, value => value + share * delta)).IfNone(() => property.Read(held).Map(current => (current, before, after) is (Unicolour color, Unicolour start, Unicolour end)
-                        && Moved(color, start, end, share) is T moved ? property.Written(held, moved)
-                        : share >= 0.5f ? property.Written(held, after) : share <= -0.5f ? property.Written(held, before) : held).IfNone(held)));
-
-            Option<double> Amount(EffectChain grade)
-                => from held in Find(grade, After, Before.Id)
-                   from value in property.Read(held)
-                   select difference.Filter(static delta => delta is not 0d)
-                       .Bind(delta => property.Number(Before).Bind(start => property.Number(held).Map(number => (number - start) / delta)))
-                       .IfNone(() => EqualityComparer<T>.Default.Equals(after, value) ? 1d : 0d);
-        }
-    }
 
     private static Unicolour Moved(Unicolour color, Unicolour from, Unicolour to, float share) {
         (double l, double a, double b) = color.GetRepresentation(ColourSpace.Oklab);

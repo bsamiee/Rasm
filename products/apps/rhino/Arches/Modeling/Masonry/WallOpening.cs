@@ -23,17 +23,10 @@ namespace Arches.Modeling.Masonry;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class WallOpening {
-    private const ObjectType Walls = ObjectType.Brep | ObjectType.Extrusion;
-
-    public static IO<Arch> Check(RhinoDoc doc, RhinoObject wall, Arch arch)
-        => IO.lift(() => Original(doc, wall).Bind(source => WallFit.Around(source, arch).ToFin(Fault.Of(ArchReason.WallMissed, wall.Id)))
-            .Bind(fit => (arch with { Wall = Some(fit), Ring = arch.Ring.Map(ring => ring with { Depth = fit.Depth }) })
-                .Accepted(doc.ModelAbsoluteTolerance))).OnMainThread;
-
-    // --- [OWNERSHIP]
-
     private sealed record Opening(Guid Source, Guid Result, Seq<Guid> Owners) {
         public static readonly DictionaryCodec<Opening> Codec = DictionaryCodec.Json<Opening>(nameof(WallOpening), version: 1);
+
+        public static Option<Opening> Of(RhinoObject source) => Read(source).ToOption().Bind(identity);
 
         public static Fin<Option<Opening>> Read(RhinoObject source)
             => source.Attributes.AttachedDictionary.Find<ArchivableDictionary>(Codec.Name).Bind(found => found
@@ -41,129 +34,12 @@ internal static class WallOpening {
                 .Bind(found => found.Filter(link => link.Source == source.Id)
                     .Traverse(link => Fault.Unless(link.Result != Guid.Empty && link.Result != source.Id && !link.Owners.IsEmpty,
                         RhinoReason.Unreadable, source.Id).Map(_ => link)).As());
-
-        public static Option<Opening> Of(RhinoObject source) => Read(source).ToOption().Bind(identity);
     }
 
     private closed record WallCut(RhinoObject Source) {
         internal sealed record Recorded(RhinoObject Source, Opening Link) : WallCut(Source);
         internal sealed record Earlier(RhinoObject Source, Seq<RhinoObject> Pieces) : WallCut(Source);
     }
-
-    private const string ParentKey = "WallOpeningSource";
-
-    private static Option<RhinoObject> Live(RhinoDoc doc, Guid id)
-        => Optional(doc.Objects.FindId(id)).Filter(static found => !found.IsDeleted);
-
-    private static IO<RhinoObject> Found(RhinoDoc doc, Guid id)
-        => IO.lift(() => Live(doc, id).ToFin(Fault.Of(RhinoReason.Missing, id)));
-
-    private static Option<Guid> Parent(RhinoObject wall)
-        => wall.Attributes.AttachedDictionary.Find<Guid>(ParentKey).ToOption().Bind(identity);
-
-    private static Fin<RhinoObject> Original(RhinoDoc doc, RhinoObject wall)
-        => Parent(wall).Match<Fin<RhinoObject>>(
-            Some: id => Live(doc, id).Match<Fin<RhinoObject>>(
-                Some: source => Opening.Read(source).Map(link => link.Exists(active => active.Result == wall.Id) ? source : wall),
-                None: () => wall.HistoryParents().Contains(id) ? Fault.Of(RhinoReason.Missing, id) : wall),
-            None: () => wall);
-
-    private static Seq<(Guid Source, Fin<Option<WallCut>> Cut)> Links(RhinoDoc doc, Guid owner, Arch arch) {
-        Seq<Guid> sources = arch.OpeningSources.IsEmpty ? arch.Wall.Map(static wall => wall.Source).ToSeq() : arch.OpeningSources;
-        Lazy<HashSet<Guid>> children = new(() => Live(doc, owner).Map(static parent => toHashSet(parent.HistoryChildren())).IfNone([]));
-        return sources.Distinct().Choose(id => Live(doc, id)).Map(source => (source.Id,
-            Opening.Read(source).Map(opening => opening.Match<Option<WallCut>>(
-                Some: link => Conversions.Present<WallCut>(link.Owners.Exists(owner.Equals), new WallCut.Recorded(source, link)),
-                None: () => {
-                    Seq<RhinoObject> pieces = toSeq(source.HistoryChildren()).Filter(children.Value.Contains).Choose(id => Live(doc, id)).Strict();
-                    return Conversions.Present<WallCut>(!pieces.IsEmpty, new WallCut.Earlier(source, pieces));
-                })))).Strict();
-    }
-
-    private static Fin<Seq<WallCut>> Linked(RhinoDoc doc, Guid owner, Arch arch)
-        => Links(doc, owner, arch).TraverseM(static row => row.Cut).As().Map(static linked => linked.Somes().Strict());
-
-    private static bool Published(RhinoDoc doc, WallCut cut)
-        => cut switch {
-            WallCut.Recorded recorded => Live(doc, recorded.Link.Result).Exists(result => Parent(result).Exists(recorded.Source.Id.Equals)),
-            WallCut.Earlier => true,
-        };
-
-    public static bool CutExists(RhinoDoc doc, Guid owner, Arch arch)
-        => Links(doc, owner, arch).Exists(static row => row.Cut.Match(Succ: static cut => cut.IsSome, Fail: static _ => true));
-
-    public static Arch Current(RhinoDoc doc, Guid owner, Arch arch) {
-        Seq<(Guid Source, Fin<Option<WallCut>> Cut)> links = Live(doc, owner).Filter(static held => !ArchObjects.Definition.IsDetached(held))
-            .Map(_ => Links(doc, owner, arch)).IfNone([]);
-        Seq<WallCut> published = links.Choose(static row => row.Cut.ToOption().Bind(identity)).Filter(cut => Published(doc, cut));
-        return Fitted(arch, published.Map(static cut => cut.Source), links.Choose(static row =>
-            Conversions.Present(row.Cut.Match(Succ: static cut => cut.IsSome, Fail: static _ => true), row.Source)));
-    }
-
-    private static Arch Fitted(Arch arch, Seq<RhinoObject> sources, Seq<Guid> markers) {
-        Option<ArchWall> wall = ArchWall.Along(sources.Choose(source => WallFit.Around(source, arch)).Strict())
-            || arch.Wall.Filter(static held => held.Source == Guid.Empty);
-        Seq<Guid> attached = markers.Distinct().Strict();
-        return (arch.Wall, arch.OpeningSources) == (wall, attached) ? arch : arch with { Wall = wall, OpeningSources = attached };
-    }
-
-    private static IO<Unit> Stored(RhinoDoc doc, Guid id, Option<Opening> link)
-        => (from wall in Found(doc, id)
-            from attributes in use(Calls.Of(wall.Attributes.Duplicate))
-            let owner = DictionaryOwner.Of(IO.pure(attributes),
-                Some<Func<ObjectAttributes, IO<Unit>>>(held => Calls.Accepted(() => doc.Objects.ModifyAttributes(id, held, quiet: true))))
-            from written in link.Match(held => owner.Save(Opening.Codec, held), () => owner.Remove(Opening.Codec))
-            select unit).Bracket();
-
-    private static IO<Unit> Associate(RhinoDoc doc, Guid id, Option<Opening> link, EditTransaction transaction)
-        => from wall in Found(doc, id)
-           from prior in IO.lift(() => Opening.Read(wall))
-           from written in transaction.Apply(Stored(doc, id, link), _ => Stored(doc, id, prior))
-           select unit;
-
-    private static IO<Unit> Delete(RhinoDoc doc, EditTransaction transaction, RhinoObject piece)
-        => transaction.Apply(Calls.Accepted(() => doc.Objects.Delete(piece, quiet: true, ignoreModes: true)),
-            _ => Calls.Accepted(() => doc.Objects.Undelete(piece)));
-
-    private static IO<Unit> Visibility(RhinoDoc doc, EditTransaction transaction, RhinoObject source, bool hidden)
-        => source.IsHidden == hidden ? unitIO : transaction.Apply(
-            Calls.Accepted(() => hidden ? doc.Objects.Hide(source.Id, ignoreLayerMode: true) : doc.Objects.Show(source.Id, ignoreLayerMode: true)),
-            _ => Calls.Accepted(() => hidden ? doc.Objects.Show(source.Id, ignoreLayerMode: true) : doc.Objects.Hide(source.Id, ignoreLayerMode: true)));
-
-    private static IO<Unit> Independent(RhinoDoc doc, RhinoObject piece)
-        => IO.lift(() => Fault.Unless(piece.HistoryChildren().All(id => Live(doc, id).IsNone), ArchReason.WallLaterOpenings, piece.Id));
-
-    // --- [GEOMETRY]
-
-    private static IO<Seq<Brep>> CutComponent(Interior.Solid wall, Seq<Arch> arches, Tolerances tolerances)
-        => Scopes.Acquired(Scopes.Transfer(arches.Map(arch =>
-                from accepted in IO.lift(() => (arch with { Wall = None, OpeningSources = [] }).Accepted(tolerances.Absolute))
-                from through in IO.lift(() => WallFit.Cutters(wall, accepted, tolerances))
-                from shapes in ArchGeometry.Voids(tolerances, accepted, through)
-                select shapes.Values))
-                .Map(static voids => voids.Flatten().Strict()))
-            .Bind(cutters => cutters.IsEmpty
-                ? Calls.Of(wall.Brep.DuplicateBrep).Map(static whole => Seq(whole))
-                : new SolidBoolean(SetOperation.Difference) { Prepare = true }.Run(tolerances, new Operands<Brep>([wall.Brep], cutters))
-                    .Map(static cut => cut.Values)).Bracket();
-
-    private static IO<Brep> Carved(Interior.Solid wall, Seq<Arch> arches, Tolerances tolerances)
-        => (from components in Scopes.Acquired(Calls.Many(wall.Brep.GetConnectedComponents, minimum: 0))
-            from pieces in Scopes.Acquired(Scopes.Transfer(components.IsEmpty
-                ? Seq(CutComponent(wall, arches, tolerances)) : components.Map(piece => IO.lift(() => Interior.Solid.Validated(piece))
-                    .Bind(solid => CutComponent(solid, arches, tolerances))))
-                .Map(static cuts => cuts.Flatten().Strict()))
-            from valid in IO.lift(() => Fault.Unless(!pieces.IsEmpty && pieces.ForAll(static piece => piece.IsSolid && piece.IsValid),
-                RhinoReason.Declined, nameof(WallOpening)))
-            from whole in new BrepCombination.Appended().Single(tolerances, pieces)
-            select whole).Bracket();
-
-    // --- [RHINO_HISTORY]
-
-    private static readonly HistoryKey<Tolerances> s_tolerance = HistoryKey.Doubles.Map(static values => values switch {
-        [var absolute, var relative, var angle] => Tolerances.Validated(absolute, relative, angle),
-        _ => Fault.Of(RhinoReason.Mismatched, values),
-    }, static tolerance => Seq(tolerance.Absolute, tolerance.Relative, tolerance.Angle));
 
     private sealed record Earlier((PickCapture Target, Either<Interior.Solid, Extrusion> Held) Wall, (PickCapture Target, Arch Held) Owner, Tolerances Tolerances) {
         public static HistoryKey<Earlier> Key { get; } = HistoryKey.Object(WallFit.Material).Zip(HistoryKey.Object(ArchObjects.Definition.State)).Zip(s_tolerance)
@@ -218,13 +94,135 @@ internal static class WallOpening {
                     .Traverse(ArchObjects.Definition.State).As())).Bracket();
     }
 
+    private const ObjectType Walls = ObjectType.Brep | ObjectType.Extrusion;
+
+    private const string ParentKey = "WallOpeningSource";
+
+    private static readonly HistoryKey<Tolerances> s_tolerance = HistoryKey.Doubles.Map(static values => values switch {
+        [var absolute, var relative, var angle] => Tolerances.Validated(absolute, relative, angle),
+        _ => Fault.Of(RhinoReason.Mismatched, values),
+    }, static tolerance => Seq(tolerance.Absolute, tolerance.Relative, tolerance.Angle));
+
     public static HistoryReplay History { get; } = new OpeningHistory();
+
+    private const string Restore = nameof(Restore);
+    private const string Id = nameof(Id);
+    private const string CommandName = "ArchOpening";
+
+    public static CommandDefinition Definition { get; } = new(CommandName, new CommandInput.Document(static run =>
+        (PickWall(run) with {
+            Options = PromptOptions.Choose<IO<Unit>>([
+                (nameof(Arch), _ =>
+                    from id in PickId(run.Document)
+                    from owner in Target(run.Document, id)
+                    from arch in IO.lift(() => ArchObjects.Definition.State(owner))
+                    let sources = Links(run.Document, owner.Id, arch).Choose(static row => row.Cut.ToOption().Bind(identity)).Map(static cut => cut.Source)
+                        + arch.Wall.Bind(wall => Live(run.Document, wall.Source)).ToSeq()
+                    let source = sources.Find(static wall => !wall.IsReference && !wall.IsLocked)
+                    let picked = source.Bind(wall => Opening.Of(wall).Match(
+                        Some: opening => Live(run.Document, opening.Result).Match(
+                            Some: result => Conversions.Present(!result.IsHidden, result), None: () => Some(wall)),
+                        None: () => Conversions.Present(!wall.IsHidden, wall)))
+                    from selected in picked.Match(wall => IO.pure(CutPicked(run, wall.Id, Some(owner.Id))), () => PickWall(run, Some(owner.Id)).Ask(run.Document))
+                    select selected),
+                (Restore, _ => PickRestore(run, remove: false)),
+                ("Remove", _ => PickRestore(run, remove: true)),
+                ("Update", _ => Picked("Opened wall to update", Walls, found => Opened(run.Document, found),
+                    id => run.Commit("Update wall", EditTransaction.Run(transaction =>
+                        Found(run.Document, id).Bind(wall => RestoreWall(run, transaction, wall, keepArches: true))))).Ask(run.Document)),
+            ]),
+        }).Ask(run.Document).Flatten())) {
+        Presentation = new(CommandName) { Caption = "Opening", Help = "Cut or restore a wall around its arches", Icon = ArchesPlugIn.Icon("Opening") },
+        History = Some(History),
+    };
+
+    // --- [OWNERSHIP]
+
+    private static Option<RhinoObject> Live(RhinoDoc doc, Guid id)
+        => Optional(doc.Objects.FindId(id)).Filter(static found => !found.IsDeleted);
+
+    private static IO<RhinoObject> Found(RhinoDoc doc, Guid id)
+        => IO.lift(() => Live(doc, id).ToFin(Fault.Of(RhinoReason.Missing, id)));
+
+    private static IO<RhinoObject> Target(RhinoDoc doc, Guid id)
+        => Found(doc, id).Bind(found => IO.lift(() => ArchObjects.Definition.OwnerOf(found).ToFin(Fault.Of(RhinoReason.Unsupported, id))));
 
     private static Seq<RhinoObject> EditableOwners(RhinoDoc doc, Seq<Guid> owners)
         => owners.Distinct().Choose(id => Live(doc, id)).Filter(static owner => !ArchObjects.Definition.IsDetached(owner)).Strict();
 
-    private static IO<RhinoObject> Target(RhinoDoc doc, Guid id)
-        => Found(doc, id).Bind(found => IO.lift(() => ArchObjects.Definition.OwnerOf(found).ToFin(Fault.Of(RhinoReason.Unsupported, id))));
+    private static Option<Guid> Parent(RhinoObject wall)
+        => wall.Attributes.AttachedDictionary.Find<Guid>(ParentKey).ToOption().Bind(identity);
+
+    private static Fin<RhinoObject> Original(RhinoDoc doc, RhinoObject wall)
+        => Parent(wall).Match<Fin<RhinoObject>>(
+            Some: id => Live(doc, id).Match<Fin<RhinoObject>>(
+                Some: source => Opening.Read(source).Map(link => link.Exists(active => active.Result == wall.Id) ? source : wall),
+                None: () => wall.HistoryParents().Contains(id) ? Fault.Of(RhinoReason.Missing, id) : wall),
+            None: () => wall);
+
+    private static Seq<(Guid Source, Fin<Option<WallCut>> Cut)> Links(RhinoDoc doc, Guid owner, Arch arch) {
+        Seq<Guid> sources = arch.OpeningSources.IsEmpty ? arch.Wall.Map(static wall => wall.Source).ToSeq() : arch.OpeningSources;
+        Lazy<HashSet<Guid>> children = new(() => Live(doc, owner).Map(static parent => toHashSet(parent.HistoryChildren())).IfNone([]));
+        return sources.Distinct().Choose(id => Live(doc, id)).Map(source => (source.Id,
+            Opening.Read(source).Map(opening => opening.Match<Option<WallCut>>(
+                Some: link => Conversions.Present<WallCut>(link.Owners.Exists(owner.Equals), new WallCut.Recorded(source, link)),
+                None: () => {
+                    Seq<RhinoObject> pieces = toSeq(source.HistoryChildren()).Filter(children.Value.Contains).Choose(id => Live(doc, id)).Strict();
+                    return Conversions.Present<WallCut>(!pieces.IsEmpty, new WallCut.Earlier(source, pieces));
+                })))).Strict();
+    }
+
+    private static Fin<Seq<WallCut>> Linked(RhinoDoc doc, Guid owner, Arch arch)
+        => Links(doc, owner, arch).TraverseM(static row => row.Cut).As().Map(static linked => linked.Somes().Strict());
+
+    private static bool Published(RhinoDoc doc, WallCut cut)
+        => cut switch {
+            WallCut.Recorded recorded => Live(doc, recorded.Link.Result).Exists(result => Parent(result).Exists(recorded.Source.Id.Equals)),
+            WallCut.Earlier => true,
+        };
+
+    public static bool CutExists(RhinoDoc doc, Guid owner, Arch arch)
+        => Links(doc, owner, arch).Exists(static row => row.Cut.Match(Succ: static cut => cut.IsSome, Fail: static _ => true));
+
+    public static Arch Current(RhinoDoc doc, Guid owner, Arch arch) {
+        Seq<(Guid Source, Fin<Option<WallCut>> Cut)> links = Live(doc, owner).Filter(static held => !ArchObjects.Definition.IsDetached(held))
+            .Map(_ => Links(doc, owner, arch)).IfNone([]);
+        Seq<WallCut> published = links.Choose(static row => row.Cut.ToOption().Bind(identity)).Filter(cut => Published(doc, cut));
+        return Fitted(arch, published.Map(static cut => cut.Source), links.Choose(static row =>
+            Conversions.Present(row.Cut.Match(Succ: static cut => cut.IsSome, Fail: static _ => true), row.Source)));
+    }
+
+    private static Arch Fitted(Arch arch, Seq<RhinoObject> sources, Seq<Guid> markers) {
+        Option<ArchWall> wall = ArchWall.Along(sources.Choose(source => WallFit.Around(source, arch)).Strict())
+            || arch.Wall.Filter(static held => held.Source == Guid.Empty);
+        Seq<Guid> attached = markers.Distinct().Strict();
+        return (arch.Wall, arch.OpeningSources) == (wall, attached) ? arch : arch with { Wall = wall, OpeningSources = attached };
+    }
+
+    // --- [GEOMETRY]
+
+    private static IO<Seq<Brep>> CutComponent(Interior.Solid wall, Seq<Arch> arches, Tolerances tolerances)
+        => Scopes.Acquired(Scopes.Transfer(arches.Map(arch =>
+                from accepted in IO.lift(() => (arch with { Wall = None, OpeningSources = [] }).Accepted(tolerances.Absolute))
+                from through in IO.lift(() => WallFit.Cutters(wall, accepted, tolerances))
+                from shapes in ArchGeometry.Voids(tolerances, accepted, through)
+                select shapes.Values))
+                .Map(static voids => voids.Flatten().Strict()))
+            .Bind(cutters => cutters.IsEmpty
+                ? Calls.Of(wall.Brep.DuplicateBrep).Map(static whole => Seq(whole))
+                : new SolidBoolean(SetOperation.Difference) { Prepare = true }.Run(tolerances, new Operands<Brep>([wall.Brep], cutters))
+                    .Map(static cut => cut.Values)).Bracket();
+
+    private static IO<Brep> Carved(Interior.Solid wall, Seq<Arch> arches, Tolerances tolerances)
+        => (from components in Scopes.Acquired(Calls.Many(wall.Brep.GetConnectedComponents, minimum: 0))
+            from pieces in Scopes.Acquired(Scopes.Transfer(components.IsEmpty
+                ? Seq(CutComponent(wall, arches, tolerances)) : components.Map(piece => IO.lift(() => Interior.Solid.Validated(piece))
+                    .Bind(solid => CutComponent(solid, arches, tolerances))))
+                .Map(static cuts => cuts.Flatten().Strict()))
+            from valid in IO.lift(() => Fault.Unless(!pieces.IsEmpty && pieces.ForAll(static piece => piece.IsSolid && piece.IsValid),
+                RhinoReason.Declined, nameof(WallOpening)))
+            from whole in new BrepCombination.Appended().Single(tolerances, pieces)
+            select whole).Bracket();
 
     // --- [EDITS]
 
@@ -299,6 +297,32 @@ internal static class WallOpening {
             from history in unless(result.HasHistoryRecord(), Calls.Accepted(() => result.SetHistory(record))).As()
             select id).Bracket();
 
+    private static IO<Unit> Stored(RhinoDoc doc, Guid id, Option<Opening> link)
+        => (from wall in Found(doc, id)
+            from attributes in use(Calls.Of(wall.Attributes.Duplicate))
+            let owner = DictionaryOwner.Of(IO.pure(attributes),
+                Some<Func<ObjectAttributes, IO<Unit>>>(held => Calls.Accepted(() => doc.Objects.ModifyAttributes(id, held, quiet: true))))
+            from written in link.Match(held => owner.Save(Opening.Codec, held), () => owner.Remove(Opening.Codec))
+            select unit).Bracket();
+
+    private static IO<Unit> Associate(RhinoDoc doc, Guid id, Option<Opening> link, EditTransaction transaction)
+        => from wall in Found(doc, id)
+           from prior in IO.lift(() => Opening.Read(wall))
+           from written in transaction.Apply(Stored(doc, id, link), _ => Stored(doc, id, prior))
+           select unit;
+
+    private static IO<Unit> Delete(RhinoDoc doc, EditTransaction transaction, RhinoObject piece)
+        => transaction.Apply(Calls.Accepted(() => doc.Objects.Delete(piece, quiet: true, ignoreModes: true)),
+            _ => Calls.Accepted(() => doc.Objects.Undelete(piece)));
+
+    private static IO<Unit> Visibility(RhinoDoc doc, EditTransaction transaction, RhinoObject source, bool hidden)
+        => source.IsHidden == hidden ? unitIO : transaction.Apply(
+            Calls.Accepted(() => hidden ? doc.Objects.Hide(source.Id, ignoreLayerMode: true) : doc.Objects.Show(source.Id, ignoreLayerMode: true)),
+            _ => Calls.Accepted(() => hidden ? doc.Objects.Show(source.Id, ignoreLayerMode: true) : doc.Objects.Hide(source.Id, ignoreLayerMode: true)));
+
+    private static IO<Unit> Independent(RhinoDoc doc, RhinoObject piece)
+        => IO.lift(() => Fault.Unless(piece.HistoryChildren().All(id => Live(doc, id).IsNone), ArchReason.WallLaterOpenings, piece.Id));
+
     private static IO<Unit> Unlink(CommandRun run, EditTransaction transaction, Guid owner, WallCut cut)
         => cut switch {
             WallCut.Recorded recorded => Publish(run, transaction, recorded.Source, Some(recorded.Link), recorded.Link.Owners.Filter(id => id != owner).Strict()),
@@ -336,11 +360,12 @@ internal static class WallOpening {
                state => Current(run.Document, owner.Id, state), transaction)).Map(unit)).As()
            select unit;
 
-    // --- [COMMAND]
+    public static IO<Arch> Check(RhinoDoc doc, RhinoObject wall, Arch arch)
+        => IO.lift(() => Original(doc, wall).Bind(source => WallFit.Around(source, arch).ToFin(Fault.Of(ArchReason.WallMissed, wall.Id)))
+            .Bind(fit => (arch with { Wall = Some(fit), Ring = arch.Ring.Map(ring => ring with { Depth = fit.Depth }) })
+                .Accepted(doc.ModelAbsoluteTolerance))).OnMainThread;
 
-    private const string Restore = nameof(Restore);
-    private const string Id = nameof(Id);
-    private const string CommandName = "ArchOpening";
+    // --- [COMMAND]
 
     public static IO<Unit> For(RhinoDoc document, Guid arch, bool restore = false) {
         Seq<string> options = restore ? [Restore, Id] : [nameof(Arch)];
@@ -393,31 +418,4 @@ internal static class WallOpening {
         => Original(doc, found).Match(
             Succ: source => Opening.Read(source).Match(Succ: static link => link.IsSome, Fail: static _ => true),
             Fail: _ => Parent(found).IsSome);
-
-    public static CommandDefinition Definition { get; } = new(CommandName, new CommandInput.Document(static run =>
-        (PickWall(run) with {
-            Options = PromptOptions.Choose<IO<Unit>>([
-                (nameof(Arch), _ =>
-                    from id in PickId(run.Document)
-                    from owner in Target(run.Document, id)
-                    from arch in IO.lift(() => ArchObjects.Definition.State(owner))
-                    let sources = Links(run.Document, owner.Id, arch).Choose(static row => row.Cut.ToOption().Bind(identity)).Map(static cut => cut.Source)
-                        + arch.Wall.Bind(wall => Live(run.Document, wall.Source)).ToSeq()
-                    let source = sources.Find(static wall => !wall.IsReference && !wall.IsLocked)
-                    let picked = source.Bind(wall => Opening.Of(wall).Match(
-                        Some: opening => Live(run.Document, opening.Result).Match(
-                            Some: result => Conversions.Present(!result.IsHidden, result), None: () => Some(wall)),
-                        None: () => Conversions.Present(!wall.IsHidden, wall)))
-                    from selected in picked.Match(wall => IO.pure(CutPicked(run, wall.Id, Some(owner.Id))), () => PickWall(run, Some(owner.Id)).Ask(run.Document))
-                    select selected),
-                (Restore, _ => PickRestore(run, remove: false)),
-                ("Remove", _ => PickRestore(run, remove: true)),
-                ("Update", _ => Picked("Opened wall to update", Walls, found => Opened(run.Document, found),
-                    id => run.Commit("Update wall", EditTransaction.Run(transaction =>
-                        Found(run.Document, id).Bind(wall => RestoreWall(run, transaction, wall, keepArches: true))))).Ask(run.Document)),
-            ]),
-        }).Ask(run.Document).Flatten())) {
-        Presentation = new(CommandName) { Caption = "Opening", Help = "Cut or restore a wall around its arches", Icon = ArchesPlugIn.Icon("Opening") },
-        History = Some(History),
-    };
 }

@@ -17,11 +17,102 @@ using UnitsNet;
 
 namespace Rasm.Skia;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record View {
+    public sealed record Flex(PhysicalAxis Axis, params Seq<View> Views) : View {
+        public Gap Gap { get; init; } = Gap.Cell;
+        public UnitPoint Align { get; init; }
+        public bool Wraps { get; init; }
+        public Option<Baseline> Baseline { get; init; }
+    }
 
-    // --- [FACTS]
+    public sealed record Grid(Tracks Columns, params Seq<Seq<View>> Rows) : View {
+        public UnitPoint Align { get; init; }
+    }
+
+    public sealed record List(PhysicalAxis Axis, Seq<Key> Keys, Func<Key, View> Element) : View {
+        public Option<Metric> Extent { get; init; }
+        public Option<Tracks> Across { get; init; }
+        public UnitPoint Align { get; init; }
+        public StyleRole Rows { get; init; } = StyleRole.ListRow;
+        public Option<Func<Key, float>> Estimate { get; init; }
+        public Option<Func<Key, float>> ExactExtent { get; init; }
+        public bool VariableExtent { get; init; }
+        public Option<Key> Anchor { get; init; }
+
+        internal bool UsesVariableExtent => VariableExtent || Estimate.IsSome || ExactExtent.IsSome;
+    }
+
+    public sealed record Scroll(PhysicalAxis Axis, View Content) : View {
+        public Option<UnitPoint> Snap { get; init; }
+        public Option<Seq<Key>> Follows { get; init; }
+        public bool KeepsEnd { get; init; }
+    }
+
+    public sealed record Layers(params Seq<View> Views) : View {
+        public UnitPoint Align { get; init; }
+    }
+
+    public sealed record Fitted(View First, params Seq<View> Others) : View {
+        public Option<PhysicalAxis> Along { get; init; }
+    }
+
+    public sealed record Overflowing(PhysicalAxis Axis, Seq<View> Views, Func<Seq<Key>, View> Rest) : View {
+        public CollapseEnd From { get; init; } = CollapseEnd.End;
+        public UnitPoint Align { get; init; }
+        public HashSet<Key> Kept { get; init; }
+    }
+
+    public sealed record Opening(View Owner, Lazy<View> Opened) : View {
+        public Trigger Trigger { get; init; } = new Trigger.Press();
+        public Tier Tier { get; init; } = Tier.Menu;
+        public UnitPoint Side { get; init; } = UnitPoint.Bottom;
+        public Gap Gap { get; init; } = Gap.Row;
+        public bool Flips { get; init; } = true;
+        public Option<IO<Unit>> Dismissed { get; init; }
+
+        public Opening(View owner, Func<View> opened) : this(owner, new Lazy<View>(opened)) { }
+    }
+
+    public sealed record Plotted(PlotPlane Plane, params Seq<Pinned> Views) : View {
+        public Seq<Guide> Guides { get; init; }
+        public Option<Func<Option<Vector2>, IO<Unit>>> Hovered { get; init; }
+        public Option<Func<Option<Nearest>, IO<Unit>>> Pointed { get; init; }
+        public Option<Func<Nearest, View>> Crosshair { get; init; }
+    }
+
+    public sealed record Mark(Figure Figure) : View {
+        public bool Inspect { get; init; } = true;
+    }
+
+    public sealed record Text(params Seq<Span> Spans) : View {
+        public Option<TypeRole> Role { get; init; }
+        public Option<int> MaxLines { get; init; }
+        public Option<float> MaxHeight { get; init; }
+        public Fraction Truncation { get; init; } = Fraction.MaxValue;
+        public TextAlignment Alignment { get; init; } = TextAlignment.Auto;
+        public Fraction VerticalAlignment { get; init; }
+        public Option<string> Placeholder { get; init; }
+
+        public string Content => string.Concat(Spans.Map(static span => span.Text));
+    }
+
+    public sealed record Glyph(Icon Icon) : View;
+
+    public sealed record Image(ImageSource Source) : View {
+        public ImageRules Rules { get; init; } = ImageRules.Default;
+    }
+
+    public sealed record Native(Key Control) : View;
+
+    public abstract record Component : View {
+        public abstract View Drawn(Context context);
+    }
+
+    public sealed record Adaptive(Func<Context, View> Draw) : Component {
+        public override View Drawn(Context context) => Draw(context);
+    }
 
     private static readonly Entrance s_fade = new Entrance.Fade();
 
@@ -34,7 +125,7 @@ public closed record View {
     public Entrance Entrance { get; init; } = s_fade;
     public Accessible Spoken { get; init; } = Accessible.Derived;
 
-    // --- [COMPOSITION]
+    // --- [STYLING]
 
     public static View Divider(PhysicalAxis container)
         => new Layers {
@@ -95,102 +186,6 @@ public closed record View {
     internal Option<Figure> Inspectable => this is Mark { Inspect: true, Figure: var figure } ? Some(figure) : None;
 
     internal bool Clips(View child) => this is Scroll || (this is Plotted && child is Mark);
-
-    // --- [CASES]
-
-    public sealed record Flex(PhysicalAxis Axis, params Seq<View> Views) : View {
-        public Gap Gap { get; init; } = Gap.Cell;
-        public UnitPoint Align { get; init; }
-        public bool Wraps { get; init; }
-        public Option<Baseline> Baseline { get; init; }
-    }
-
-    public sealed record Grid(Tracks Columns, params Seq<Seq<View>> Rows) : View {
-        public UnitPoint Align { get; init; }
-    }
-
-    public sealed record List(PhysicalAxis Axis, Seq<Key> Keys, Func<Key, View> Element) : View {
-        public Option<Metric> Extent { get; init; }
-        public Option<Tracks> Across { get; init; }
-        public UnitPoint Align { get; init; }
-        public StyleRole Rows { get; init; } = StyleRole.ListRow;
-        public Option<Func<Key, float>> Estimate { get; init; }
-        public Option<Func<Key, float>> ExactExtent { get; init; }
-        public bool VariableExtent { get; init; }
-        public Option<Key> Anchor { get; init; }
-
-        internal bool UsesVariableExtent => VariableExtent || Estimate.IsSome || ExactExtent.IsSome;
-    }
-
-    public sealed record Scroll(PhysicalAxis Axis, View Content) : View {
-        public Option<UnitPoint> Snap { get; init; }
-        public Option<Seq<Key>> Follows { get; init; }
-        public bool KeepsEnd { get; init; }
-    }
-
-    public sealed record Layers(params Seq<View> Views) : View {
-        public UnitPoint Align { get; init; }
-    }
-
-    public sealed record Fitted(View First, params Seq<View> Others) : View {
-        public Option<PhysicalAxis> Along { get; init; }
-    }
-
-    public sealed record Overflowing(PhysicalAxis Axis, Seq<View> Views, Func<Seq<Key>, View> Rest) : View {
-        public CollapseEnd From { get; init; } = CollapseEnd.End;
-        public UnitPoint Align { get; init; }
-        public HashSet<Key> Kept { get; init; }
-    }
-
-    public sealed record Opening(View Owner, Lazy<View> Opened) : View {
-        public Opening(View owner, Func<View> opened) : this(owner, new Lazy<View>(opened)) { }
-
-        public Trigger Trigger { get; init; } = new Trigger.Press();
-        public Tier Tier { get; init; } = Tier.Menu;
-        public UnitPoint Side { get; init; } = UnitPoint.Bottom;
-        public Gap Gap { get; init; } = Gap.Row;
-        public bool Flips { get; init; } = true;
-        public Option<IO<Unit>> Dismissed { get; init; }
-    }
-
-    public sealed record Plotted(PlotPlane Plane, params Seq<Pinned> Views) : View {
-        public Seq<Guide> Guides { get; init; }
-        public Option<Func<Option<Vector2>, IO<Unit>>> Hovered { get; init; }
-        public Option<Func<Option<Nearest>, IO<Unit>>> Pointed { get; init; }
-        public Option<Func<Nearest, View>> Crosshair { get; init; }
-    }
-
-    public sealed record Mark(Figure Figure) : View {
-        public bool Inspect { get; init; } = true;
-    }
-
-    public sealed record Text(params Seq<Span> Spans) : View {
-        public Option<TypeRole> Role { get; init; }
-        public Option<int> MaxLines { get; init; }
-        public Option<float> MaxHeight { get; init; }
-        public Fraction Truncation { get; init; } = Fraction.MaxValue;
-        public TextAlignment Alignment { get; init; } = TextAlignment.Auto;
-        public Fraction VerticalAlignment { get; init; }
-        public Option<string> Placeholder { get; init; }
-
-        public string Content => string.Concat(Spans.Map(static span => span.Text));
-    }
-
-    public sealed record Glyph(Icon Icon) : View;
-
-    public sealed record Image(ImageSource Source) : View {
-        public ImageRules Rules { get; init; } = ImageRules.Default;
-    }
-
-    public sealed record Native(Key Control) : View;
-
-    public abstract record Component : View {
-        public abstract View Drawn(Context context);
-    }
-
-    public sealed record Adaptive(Func<Context, View> Draw) : Component {
-        public override View Drawn(Context context) => Draw(context);
-    }
 }
 
 public sealed record Pinned(Vector2 At, View View) {
@@ -264,8 +259,6 @@ public sealed record Look(Option<StyleRole> Role) {
 public sealed record Behavior : Monoid<Behavior> {
     public static Behavior None { get; } = new();
 
-    static Behavior Monoid<Behavior>.Empty => None;
-
     public Option<Part> Part { get; init; }
     public Seq<Command<Unit>> Menu { get; init; }
     public Option<View> Help { get; init; }
@@ -273,6 +266,8 @@ public sealed record Behavior : Monoid<Behavior> {
     public Option<Lift> Lift { get; init; }
     public Option<Drop> Drop { get; init; }
     public Option<Expiry> Expires { get; init; }
+
+    static Behavior Monoid<Behavior>.Empty => None;
 
     public Behavior Combine(Behavior rhs)
         => ReferenceEquals(this, None) ? rhs
@@ -294,6 +289,20 @@ public sealed record Expiry(NodaTime.Duration Lifetime, IO<Unit> Elapsed) {
 }
 
 public closed record Trigger {
+    public sealed record Hover(NodaTime.Duration Delay) : Trigger;
+
+    public sealed record Press : Trigger {
+        public Option<NodaTime.Duration> Delay { get; init; }
+    }
+
+    public sealed record Secondary : Trigger;
+
+    public sealed record Typed : Trigger {
+        public Option<Key> Scope { get; init; }
+    }
+
+    public sealed record Held : Trigger;
+
     internal Seq<Act> Acts
         => this switch {
             Press or Typed => [Act.Press, Act.Confirm],
@@ -311,18 +320,4 @@ public closed record Trigger {
             Press { Delay: var delay } => delay,
             Secondary or Typed or Held => None,
         };
-
-    public sealed record Hover(NodaTime.Duration Delay) : Trigger;
-
-    public sealed record Press : Trigger {
-        public Option<NodaTime.Duration> Delay { get; init; }
-    }
-
-    public sealed record Secondary : Trigger;
-
-    public sealed record Typed : Trigger {
-        public Option<Key> Scope { get; init; }
-    }
-
-    public sealed record Held : Trigger;
 }

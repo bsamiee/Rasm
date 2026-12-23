@@ -199,6 +199,9 @@ public sealed record DisplayModeSpec(IO<Seq<DisplayModeDefinition>> Modes) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DisplayModes {
+    private static readonly AsyncSemaphore s_registry = new(1);
+
+    private static readonly Atom<Option<Guid>> s_raised = Atom(Option<Guid>.None);
 
     // --- [IDENTITY]
 
@@ -230,13 +233,21 @@ public static class DisplayModes {
             return Fault.Unless(Shown(viewport) == Some(id), RhinoReason.Declined, (viewport.Id, Mode: id));
         }));
 
+    internal static Option<Guid> Shown(RhinoViewport viewport) {
+        using DisplayModeDescription? mode = viewport.DisplayMode;
+        return mode is not null ? Some(mode.Id) : StoredMode(viewport);
+
+        static Option<Guid> StoredMode(RhinoViewport held) {
+            using ViewInfo recorded = new(held);
+            return Conversions.Present(recorded.DisplayModeId);
+        }
+    }
+
     public static IO<Unit> RefreshPipelines(RhinoDoc doc)
         => Native.Available ? IO.lift(() => Native.Value<Unit>(doc.RuntimeSerialNumber,
             _ => HostNative.rhino_display_pipelines_reset(doc.RuntimeSerialNumber))).OnMainThread : unitIO;
 
     // --- [REGISTRATION]
-
-    private static readonly AsyncSemaphore s_registry = new(1);
 
     internal static IO<T> Serialized<T>(IO<T> body)
         => use(IO.liftAsync(environment => s_registry.EnterAsync(environment.Token))).Bind(_ => body.OnMainThread).Bracket();
@@ -268,6 +279,25 @@ public static class DisplayModes {
                ? ModeStore.WithBasis(source.Mode, source.Basis, draft => ModeStore.Edit(id, appearance.Steps(draft), patch, appearance.Runtime))
                : ModeStore.Edit(id, appearance.Steps(basis: null), patch, appearance.Runtime)
            select changed;
+
+    internal static IO<Seq<Guid>> Commit(Seq<IO<Option<Guid>>> edits, Option<IO<Seq<Guid>>> retire = default, bool notifyImported = true)
+        => from outcomes in edits.MapM(static edit => edit.Try().runFin.As())
+           let changed = outcomes.Choose(static result => result.IfFail(Option<Guid>.None)).Strict()
+           from completed in IO.lift(outcomes.Traverse(identity).As())
+               .Bind(_ => retire.IfNone(IO.pure(Seq<Guid>())))
+               .Ensuring(removed => Published(changed, removed.IfFail(Seq<Guid>()), notifyImported))
+           select changed;
+
+    internal static IO<Unit> Published(Seq<Guid> imported, Seq<Guid> retired = default, bool notifyImported = true)
+        => when(!imported.IsEmpty || !retired.IsEmpty, IO.lift(() => {
+            DisplayModeDescription.SaveDisplayModes();
+            Conversions.Rows(RhinoDoc.OpenDocuments()).Iter(static doc => doc.Views.Redraw());
+            Raise(!Native.Available && notifyImported ? imported + retired : retired);
+        })).As().OnMainThread;
+
+    public static IO<ModeTable> Keys(Guid mode) => ModeStore.Keys(mode);
+
+    public static IO<ModeTable> Keys(DisplayModeDefinition definition) => ModeStore.Basis(definition.Base, definition.Basis);
 
     public static IO<Unit> Restore(Guid mode) => Serialized(ModeStore.Restore(mode).Bind(static changed => Published(changed.ToSeq())));
 
@@ -422,38 +452,7 @@ public static class DisplayModes {
 
     public static IO<Unit> Export(Guid mode, FilePath file) => With(mode, description => Calls.Accepted(() => DisplayModeDescription.ExportToFile(description, file.To())));
 
-    public static IO<ModeTable> Keys(Guid mode) => ModeStore.Keys(mode);
-
-    public static IO<ModeTable> Keys(DisplayModeDefinition definition) => ModeStore.Basis(definition.Base, definition.Basis);
-
-    internal static Option<Guid> Shown(RhinoViewport viewport) {
-        using DisplayModeDescription? mode = viewport.DisplayMode;
-        return mode is not null ? Some(mode.Id) : StoredMode(viewport);
-
-        static Option<Guid> StoredMode(RhinoViewport held) {
-            using ViewInfo recorded = new(held);
-            return Conversions.Present(recorded.DisplayModeId);
-        }
-    }
-
-    internal static IO<Seq<Guid>> Commit(Seq<IO<Option<Guid>>> edits, Option<IO<Seq<Guid>>> retire = default, bool notifyImported = true)
-        => from outcomes in edits.MapM(static edit => edit.Try().runFin.As())
-           let changed = outcomes.Choose(static result => result.IfFail(Option<Guid>.None)).Strict()
-           from completed in IO.lift(outcomes.Traverse(identity).As())
-               .Bind(_ => retire.IfNone(IO.pure(Seq<Guid>())))
-               .Ensuring(removed => Published(changed, removed.IfFail(Seq<Guid>()), notifyImported))
-           select changed;
-
-    internal static IO<Unit> Published(Seq<Guid> imported, Seq<Guid> retired = default, bool notifyImported = true)
-        => when(!imported.IsEmpty || !retired.IsEmpty, IO.lift(() => {
-            DisplayModeDescription.SaveDisplayModes();
-            Conversions.Rows(RhinoDoc.OpenDocuments()).Iter(static doc => doc.Views.Redraw());
-            Raise(!Native.Available && notifyImported ? imported + retired : retired);
-        })).As().OnMainThread;
-
     // --- [SIGNALS]
-
-    private static readonly Atom<Option<Guid>> s_raised = Atom(Option<Guid>.None);
 
     private static HostEvent<DisplayModeChangedEventArgs> ModeChanged
         => HostEvent.Of<DisplayModeChangedEventArgs>(

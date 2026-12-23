@@ -137,8 +137,6 @@ internal sealed class Mutations(CompilationStart host) {
 
     private ImmutableArray<ISymbol> MenuScripts { get; } = host.Members("O:Rhino.RhinoApp.RunMenuScript");
 
-    internal bool IsScript(ISymbol member) => IsOneOf(member, Scripts) || IsOneOf(member, MenuScripts);
-
     internal ImmutableArray<ISymbol> Commits { get; } = host.Members(
         "O:Rhino.DocObjects.RhinoObject.CommitChanges", "O:Rhino.DocObjects.Tables.ObjectTable.ModifyAttributes", "O:Rhino.DocObjects.Tables.ObjectTable.Replace");
 
@@ -154,4 +152,6 @@ internal sealed class Mutations(CompilationStart host) {
 
     internal ImmutableHashSet<ISymbol> Document
         => field ??= [with(DeclarationComparer.s_shared), .. Objects, .. Methods(host, "Rhino.DocObjects.Tables", s_tableEdits), .. Scripts, .. MenuScripts];
+
+    internal bool IsScript(ISymbol member) => IsOneOf(member, Scripts) || IsOneOf(member, MenuScripts);
 }

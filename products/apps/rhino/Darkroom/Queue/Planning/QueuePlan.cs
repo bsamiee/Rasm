@@ -50,6 +50,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedTake> en
     // --- [PLANNING]
 
     internal RenderBatch Sample(int frames) => Batch with { Takes = Batch.Takes.Map(take => take with { Moments = take.Moments.Take(frames) }) };
+
     internal Seq<OutputName> NamesFor(FileOutput output, Seq<Option<SequenceNumber>> positions)
         => Formats.Bind(format => positions.Map(position => new OutputName(output.Scope, output.Version, format.Parts, position, format.Extension)));
 

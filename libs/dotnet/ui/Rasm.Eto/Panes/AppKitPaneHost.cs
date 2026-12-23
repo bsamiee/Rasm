@@ -98,6 +98,20 @@ public sealed class AppKitPaneHost : IPaneHost {
     private bool _awaitingStage;
     private bool _disposed;
 
+    public Func<KeyGuardContext, bool> InterceptsKey { get; init; } = KeyGuardContext.Allowed;
+
+    public Func<Key, Option<AccessibilityNode>, IO<Control>> Native { get; init; } = static (_, _) => IO.pure<Control>(new Panel());
+
+    public Option<Action<Error>> Faulted { get; init; }
+
+    public Control Docked { get; }
+
+    public Shaping Shaping { get; } = new();
+
+    internal AppKitTransfer Transfer { get; } = new();
+
+    internal bool Running { get; private set; }
+
     public AppKitPaneHost(TimeProvider clock) {
         _clock = clock;
         _docked = new AppKitHostView(this);
@@ -137,18 +151,6 @@ public sealed class AppKitPaneHost : IPaneHost {
         });
     }
 
-    public Func<KeyGuardContext, bool> InterceptsKey { get; init; } = KeyGuardContext.Allowed;
-
-    public Func<Key, Option<AccessibilityNode>, IO<Control>> Native { get; init; } = static (_, _) => IO.pure<Control>(new Panel());
-
-    public Option<Action<Error>> Faulted { get; init; }
-
-    public Control Docked { get; }
-
-    public Shaping Shaping { get; } = new();
-
-    internal AppKitTransfer Transfer { get; } = new();
-
     internal NSCursor Pointer => Cursor(_changes.Ledger.Cursor);
 
     private static NSCursor Cursor(CursorShape shape)
@@ -160,8 +162,6 @@ public sealed class AppKitPaneHost : IPaneHost {
     private Option<Overlay> Origin => _overlays.Find(overlay => _origin.Exists(window => overlay.Window.Equals(window))) || _overlays.Head;
 
     private AppKitHostView Staging => Origin.Map(static held => held.View).IfNone(_docked);
-
-    internal bool Running { get; private set; }
 
     private Seq<AppKitHostView> Seats => toSeq(_floated.Values).Map(static held => held.View) + _overlays.Map(static held => held.View) + Seq(_docked);
 
@@ -419,15 +419,17 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer) => IO.lift(() => PaneHost.OnMain(() => ignore(_answer = answer)));
 
+    internal bool Sent(HostSignal signal)
+        => !_disposed && _changes.Admits(signal) && PaneHost.Observed(_answer(signal).RunSafe(), nameof(Sent), Some(ReportFailure)).IfFail(alternative: false);
+
+    // --- [PACING]
+
     public IO<Unit> Run(bool frames)
         => IO.lift(() => PaneHost.OnMain(() => {
             if (_disposed || Running == frames) return unit;
             Running = frames;
             return SyncPacing();
         }));
-
-    internal bool Sent(HostSignal signal)
-        => !_disposed && _changes.Admits(signal) && PaneHost.Observed(_answer(signal).RunSafe(), nameof(Sent), Some(ReportFailure)).IfFail(alternative: false);
 
     internal Unit SyncPacing() {
         if (_disposed) {
@@ -487,6 +489,8 @@ public sealed class AppKitPaneHost : IPaneHost {
         Present(fallbackPanes.Map(static entry => (entry, Option<ICAMetalDrawable>.None)));
         return SyncPacing();
     }
+
+    // --- [INPUT]
 
     internal bool Chorded(NSEvent theEvent, Option<AppKitHostView> seat = default) {
         if (_disposed) return false;

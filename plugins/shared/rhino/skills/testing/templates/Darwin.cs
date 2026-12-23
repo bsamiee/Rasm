@@ -14,13 +14,35 @@ using Xunit;
 
 namespace Tests;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static partial class RhinoProcess {
+    private static string? s_alertLog;
+
+    // --- [LIFECYCLE]
+
+    static partial void RequestWindowedLicense() {
+        SetLicenseProgress(1);
+        try {
+            Assert.True(RhinoApp.RefreshRhinoLicense(), $"The embedded Rhino host could not refresh its {RhinoApp.NodeType} license.");
+        } finally {
+            SetLicenseProgress(0);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static partial void Pump(RhinoCore core, Task tests) {
+        CFRunLoop loop = CFRunLoop.Main;
+        tests.GetAwaiter().UnsafeOnCompleted(() => DispatchQueue.MainQueue.DispatchAsync(loop.Stop));
+        while (!tests.IsCompleted)
+            Assert.True(
+                loop.RunInMode(CFRunLoop.ModeDefault, double.PositiveInfinity, returnAfterSourceHandled: false) is not CFRunLoopExitReason.Finished || tests.IsCompleted,
+                "The Core Foundation run loop lost its event sources before the test run completed.");
+    }
+
+    static partial void EndProcess(int status) => Exit(status);
 
     // --- [PROFILE]
-
-    private static string? s_alertLog;
 
     private static partial DirectoryInfo? CreateProfile() => Directory.CreateTempSubdirectory();
 
@@ -60,31 +82,6 @@ public static partial class RhinoProcess {
         return File.ReadAllLines(taken);
     }
 
-    // --- [LICENSE]
-
-    static partial void RequestWindowedLicense() {
-        SetLicenseProgress(1);
-        try {
-            Assert.True(RhinoApp.RefreshRhinoLicense(), $"The embedded Rhino host could not refresh its {RhinoApp.NodeType} license.");
-        } finally {
-            SetLicenseProgress(0);
-        }
-    }
-
-    // --- [RUN_LOOP]
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static partial void Pump(RhinoCore core, Task tests) {
-        CFRunLoop loop = CFRunLoop.Main;
-        tests.GetAwaiter().UnsafeOnCompleted(() => DispatchQueue.MainQueue.DispatchAsync(loop.Stop));
-        while (!tests.IsCompleted)
-            Assert.True(
-                loop.RunInMode(CFRunLoop.ModeDefault, double.PositiveInfinity, returnAfterSourceHandled: false) is not CFRunLoopExitReason.Finished || tests.IsCompleted,
-                "The Core Foundation run loop lost its event sources before the test run completed.");
-    }
-
-    static partial void EndProcess(int status) => Exit(status);
-
     // --- [DOCUMENTS]
 
     private static partial RhinoDoc Untitled()
@@ -101,7 +98,7 @@ public static partial class RhinoProcess {
         return ((NSNumber)window.ValueForKey(key)).UInt32Value;
     }
 
-    // --- [INTEROP]
+    // --- [NATIVE_METHODS]
 
     [LibraryImport("libc", EntryPoint = "setenv", StringMarshalling = StringMarshalling.Utf8)]
     private static partial int SetNative(string name, string value, int overwrite);

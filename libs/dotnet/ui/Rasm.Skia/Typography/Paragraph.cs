@@ -10,16 +10,16 @@ using Topten.RichTextKit;
 
 namespace Rasm.Skia.Typography;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Passage(Shaping Shaping, CultureInfo Culture, TextStyle Style, Seq<(string Text, TextStyle Style)> Faces, TextAlignment Alignment, Option<int> MaxLines,
     Option<float> MaxHeight, Fraction Truncation);
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class Paragraph {
-
-    // --- [STATE]
+    private sealed record Chunk(int Start, int End, Seq<Typeset.Run> Runs, (float Baseline, float Height) FallbackMetrics, bool HardBreak = false) {
+        internal float Width { get; } = TextRuns.Width(Runs);
+        internal (float Baseline, float Height) Metrics { get; } = Typeset.Line.Measure(Runs, FallbackMetrics);
+    }
 
     private readonly int[]? _toDisplay;
     private readonly int[]? _toSource;
@@ -34,6 +34,12 @@ internal sealed class Paragraph {
     private readonly Lazy<Typeset> _natural;
     private readonly Seq<Chunk> _unbroken;
     private const string Ellipsis = "…";
+
+    internal Passage Passage { get; }
+    internal TextSource Source { get; }
+    internal string DisplayText { get; }
+    internal (float Baseline, float Height) EmptyLineMetrics { get; }
+    internal float CapHeight { get; }
 
     internal Paragraph(Passage passage) {
         (Passage, Shaping shaping) = (passage, passage.Shaping);
@@ -68,12 +74,8 @@ internal sealed class Paragraph {
         _natural = new(() => At(float.PositiveInfinity));
     }
 
-    internal Passage Passage { get; }
-    internal TextSource Source { get; }
-    internal string DisplayText { get; }
     internal ReadOnlySpan<int> DisplayBoundaries => _graphemes.Value;
-    internal (float Baseline, float Height) EmptyLineMetrics { get; }
-    internal float CapHeight { get; }
+
     internal Typeset Natural => Passage.Shaping.Read(_natural);
     internal float MinContent => Passage.Shaping.Read(_minContent);
     internal float Lean => LeanAt(0);
@@ -121,11 +123,6 @@ internal sealed class Paragraph {
             : TextRuns.Shaped(Passage.Shaping, context, contextOffset, start, length, run.Style, run.Typeface, level, Passage.Culture, kind);
 
     // --- [LINES]
-
-    private sealed record Chunk(int Start, int End, Seq<Typeset.Run> Runs, (float Baseline, float Height) FallbackMetrics, bool HardBreak = false) {
-        internal float Width { get; } = TextRuns.Width(Runs);
-        internal (float Baseline, float Height) Metrics { get; } = Typeset.Line.Measure(Runs, FallbackMetrics);
-    }
 
     internal Typeset At(float width) {
         using Shaping.Scope scope = Passage.Shaping.Borrow();

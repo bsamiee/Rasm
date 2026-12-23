@@ -79,6 +79,9 @@ public sealed record GumballPlacedFrame(GumballFrame Frame, Option<BoundingBox> 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class GumballFrames {
+
+    // --- [PLACEMENT]
+
     public static IO<Option<Plane>> Live(RhinoDoc document)
         => IO.lift(() => Conversions.Present(document.GetGumballPlane(out Plane plane), plane)).OnMainThread;
 
@@ -99,49 +102,6 @@ public static class GumballFrames {
 
     public static IO<Seq<GumballPlacedFrame>> Each(RhinoDoc document, Seq<GumballSubject> subjects, Option<GumballPlacement> placement = default)
         => Layout(document, subjects, placement.IfNone(static () => new GumballPlacement()), individual: true);
-
-    public static unsafe IO<Transform> Between(GumballFrame from, GumballFrame to, GumballScaleMode mode)
-        => IO.lift(() => Native.Available ? Native.Value<Transform>(mode, transform => {
-            rhino_gumball_frame first = Lowered(from);
-            rhino_gumball_frame last = Lowered(to);
-            return HostNative.rhino_gumball_frame_xform(&first, &last, mode, transform);
-        }) : Fault.Of(RhinoReason.Unavailable, mode)).OnMainThread;
-
-    internal static GumballFrame Raised(rhino_gumball_frame frame) => new() { Plane = frame.plane, ScaleGripDistance = frame.scale_grip_distance, ScaleMode = frame.scale_mode };
-
-    internal static rhino_gumball_frame Lowered(GumballFrame frame, Option<Axes> extend = default)
-        => new() {
-            plane = frame.Plane, scale_grip_distance = frame.ScaleGripDistance, scale_mode = frame.ScaleMode,
-            reserved = extend.Filter(static axis => axis.Single).Map(static axis => 1u + (uint)System.Numerics.BitOperations.TrailingZeroCount(axis.Mask)).IfNone(0u),
-        };
-
-    internal static Option<Axes> Extension(rhino_gumball_frame frame) => Optional(Seq(Axes.X, Axes.Y, Axes.Z).AsEnumerable().ElementAtOrDefault((int)frame.reserved - 1));
-
-    internal static IO<T> InViewport<T>(RhinoDoc document, Option<ViewportTarget> target, Func<Option<RhinoViewport>, IO<T>> read)
-        => target.Match(Some: viewport => Viewports.With(document, viewport, held => read(Some(held.Viewport))),
-            None: () => IO.lift(() => Optional(document.Views.ActiveView?.ActiveViewport)).Bind(read)).OnMainThread;
-
-    internal static Fin<Seq<(GumballSubject Subject, RhinoObject Object)>> Subjects(RhinoDoc document, Seq<GumballSubject> subjects)
-        => Calls.Each(subjects, (subject, index) =>
-            from found in Conversions.Required(document.Objects.FindId(subject.ObjectId), subject: (subject, index))
-            from live in Fault.Unless(!found.IsDeleted && subject.RuntimeSerial.ForAll(serial => serial == found.RuntimeSerialNumber), RhinoReason.Missing, subject)
-            select (subject with { RuntimeSerial = Conversions.Present(found.RuntimeSerialNumber) }, found));
-
-    internal static ActiveSpace SpaceOf(RhinoDoc doc, Option<RhinoViewport> viewport, Seq<RhinoObject> objects)
-        => viewport.Match(Some: static port => Viewports.SpaceIn(Some(port)) == Space.Page ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace,
-            None: () => objects.Head.Map(static held => held.Attributes.Space).IfNone(() => doc.ActiveSpace));
-
-    internal static Fin<Unit> InSpace(Option<RhinoViewport> viewport, ActiveSpace space, Seq<RhinoObject> objects)
-        => Fault.Unless(objects.ForAll(held => held.Attributes is { Space: var addressSpace, ViewportId: var address } && addressSpace == space
-            && (address == Guid.Empty || viewport.Exists(port => port.Id == address))), RhinoReason.Mismatched, (space, viewport.Map(static port => port.Id)));
-
-    internal static Fin<GumballFrame> Sized(GumballFrame frame, Seq<RhinoObject> objects, uint axes)
-        => Measure(frame.Plane, None, new GumballScale {
-            Mode = Some(frame.ScaleMode),
-            X = Conversions.Present((axes & Axes.X.Mask) is 0u, frame.ScaleGripDistance.X),
-            Y = Conversions.Present((axes & Axes.Y.Mask) is 0u, frame.ScaleGripDistance.Y),
-            Z = Conversions.Present((axes & Axes.Z.Mask) is 0u, frame.ScaleGripDistance.Z),
-        }, objects, ObjectBounds, None).Map(static placed => placed.Frame);
 
     private static IO<Seq<GumballPlacedFrame>> Layout(RhinoDoc doc, Seq<GumballSubject> subjects, GumballPlacement placement, bool individual)
         => InViewport(doc, placement.Viewport, viewport => IO.lift(() =>
@@ -202,6 +162,55 @@ public static class GumballFrames {
     private static Fin<(Plane Plane, Option<GumballFrame> Seed)> ObjectBasis(Option<(GumballSubject Subject, RhinoObject Object)> anchor)
         => anchor.Match<Fin<(Plane, Option<GumballFrame>)>>(Some: static held => held.Subject.Component.IsSome ? Fault.Of(RhinoReason.Unavailable, held.Subject) : (held.Object.ObjectFrame(), None),
             None: static () => (Plane.WorldXY, None));
+
+    // --- [FRAMES]
+
+    public static unsafe IO<Transform> Between(GumballFrame from, GumballFrame to, GumballScaleMode mode)
+        => IO.lift(() => Native.Available ? Native.Value<Transform>(mode, transform => {
+            rhino_gumball_frame first = Lowered(from);
+            rhino_gumball_frame last = Lowered(to);
+            return HostNative.rhino_gumball_frame_xform(&first, &last, mode, transform);
+        }) : Fault.Of(RhinoReason.Unavailable, mode)).OnMainThread;
+
+    internal static GumballFrame Raised(rhino_gumball_frame frame) => new() { Plane = frame.plane, ScaleGripDistance = frame.scale_grip_distance, ScaleMode = frame.scale_mode };
+
+    internal static rhino_gumball_frame Lowered(GumballFrame frame, Option<Axes> extend = default)
+        => new() {
+            plane = frame.Plane, scale_grip_distance = frame.ScaleGripDistance, scale_mode = frame.ScaleMode,
+            reserved = extend.Filter(static axis => axis.Single).Map(static axis => 1u + (uint)System.Numerics.BitOperations.TrailingZeroCount(axis.Mask)).IfNone(0u),
+        };
+
+    internal static Option<Axes> Extension(rhino_gumball_frame frame) => Optional(Seq(Axes.X, Axes.Y, Axes.Z).AsEnumerable().ElementAtOrDefault((int)frame.reserved - 1));
+
+    // --- [SUBJECTS]
+
+    internal static IO<T> InViewport<T>(RhinoDoc document, Option<ViewportTarget> target, Func<Option<RhinoViewport>, IO<T>> read)
+        => target.Match(Some: viewport => Viewports.With(document, viewport, held => read(Some(held.Viewport))),
+            None: () => IO.lift(() => Optional(document.Views.ActiveView?.ActiveViewport)).Bind(read)).OnMainThread;
+
+    internal static Fin<Seq<(GumballSubject Subject, RhinoObject Object)>> Subjects(RhinoDoc document, Seq<GumballSubject> subjects)
+        => Calls.Each(subjects, (subject, index) =>
+            from found in Conversions.Required(document.Objects.FindId(subject.ObjectId), subject: (subject, index))
+            from live in Fault.Unless(!found.IsDeleted && subject.RuntimeSerial.ForAll(serial => serial == found.RuntimeSerialNumber), RhinoReason.Missing, subject)
+            select (subject with { RuntimeSerial = Conversions.Present(found.RuntimeSerialNumber) }, found));
+
+    internal static ActiveSpace SpaceOf(RhinoDoc doc, Option<RhinoViewport> viewport, Seq<RhinoObject> objects)
+        => viewport.Match(Some: static port => Viewports.SpaceIn(Some(port)) == Space.Page ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace,
+            None: () => objects.Head.Map(static held => held.Attributes.Space).IfNone(() => doc.ActiveSpace));
+
+    internal static Fin<Unit> InSpace(Option<RhinoViewport> viewport, ActiveSpace space, Seq<RhinoObject> objects)
+        => Fault.Unless(objects.ForAll(held => held.Attributes is { Space: var addressSpace, ViewportId: var address } && addressSpace == space
+            && (address == Guid.Empty || viewport.Exists(port => port.Id == address))), RhinoReason.Mismatched, (space, viewport.Map(static port => port.Id)));
+
+    // --- [MEASUREMENT]
+
+    internal static Fin<GumballFrame> Sized(GumballFrame frame, Seq<RhinoObject> objects, uint axes)
+        => Measure(frame.Plane, None, new GumballScale {
+            Mode = Some(frame.ScaleMode),
+            X = Conversions.Present((axes & Axes.X.Mask) is 0u, frame.ScaleGripDistance.X),
+            Y = Conversions.Present((axes & Axes.Y.Mask) is 0u, frame.ScaleGripDistance.Y),
+            Z = Conversions.Present((axes & Axes.Z.Mask) is 0u, frame.ScaleGripDistance.Z),
+        }, objects, ObjectBounds, None).Map(static placed => placed.Frame);
 
     private static Fin<BoundingBox> Bounds(RhinoDoc doc, (GumballSubject Subject, RhinoObject Object) target, Plane basis)
         => target.Subject.Component.Match(Some: component => {
@@ -266,6 +275,8 @@ public static class GumballFrames {
             null => false,
         }) ? gumball.Frame : Fault.Of(RhinoReason.Declined, shape);
     }
+
+    // --- [NATIVE]
 
     private static unsafe Fin<Seq<GumballPlacedFrame>> ReadNative(RhinoDoc doc, Option<RhinoViewport> viewport, Seq<GumballSubject> subjects,
         GumballBasis basis, GumballPlacement options, bool individual)

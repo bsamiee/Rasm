@@ -9,14 +9,13 @@ using Wacton.Unicolour;
 
 namespace Rasm.Skia.Rendering;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record PaintContext(SKMatrix Device) {
-
-    // --- [PLACEMENT]
-
     internal HashMap<StyleState, float> Tones { get; init; }
     internal Option<PlotFrame> Plot { get; init; }
+
+    // --- [PLACEMENT]
 
     internal SKPoint Snapped(SKPoint shift)
         => Device switch {

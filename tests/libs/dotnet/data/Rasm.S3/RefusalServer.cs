@@ -64,11 +64,11 @@ public sealed class RefusalServer : IAsyncLifetime {
 
     public async ValueTask InitializeAsync() => await _host.StartAsync(TestContext.Current.CancellationToken);
 
-    public ValueTask DisposeAsync() => _host.DisposeAsync();
-
     private static IResult Accepted(HttpContext context, string key, ConcurrentQueue<string> writes) {
         writes.Enqueue(key);
         context.Response.Headers.ETag = "\"1\"";
         return Results.Ok();
     }
+
+    public ValueTask DisposeAsync() => _host.DisposeAsync();
 }

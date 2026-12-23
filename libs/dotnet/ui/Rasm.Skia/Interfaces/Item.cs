@@ -7,7 +7,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Interfaces;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Item<T>(string Name) where T : notnull {
     internal static Option<Func<T, Key>> Identifier { get; } = StateShape.Of<T>() is StateShape.Record { Members: var members }

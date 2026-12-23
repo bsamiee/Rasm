@@ -30,6 +30,8 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     ScalarScope scope, Atom<Option<(Guid Viewport, Point2d Client)>> pointer, Func<Guid, WidgetPart, WidgetStyleState, bool> stated,
     Option<SolvedTheme> theme, Shaping shaping,
     Func<Paintings.Asset, DisplayPipeline, Rectangle, Unit> present, object request) {
+    private readonly record struct Placement(WidgetPart Part, WidgetAppearance Appearance, Option<WidgetAppearance> Focused, double Reveal, Transform Model);
+
     private static readonly BoundingBox s_unit = new(-1d, -1d, -1d, 1d, 1d, 1d);
     private const int Samples = 64;
     private readonly RhinoDoc _document = document;
@@ -43,13 +45,6 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     internal WidgetPresence Presence { get; } = presence;
     internal object Request { get; } = request;
 
-    internal IO<Unit> Published(DisplayPipeline pipeline, FrameStage stage, Seq<CameraAperture> apertures)
-        => IO.lift(() => Optional(pipeline.Viewport).Filter(_ => !FrameStage.Completes(pipeline))).Bind(port => port.Traverse(viewport => {
-            Seq<CameraAperture> editable = apertures.Filter(Paintings.CanEdit).Strict();
-            return _apertures.SwapIO(held => Viewports.Screen(viewport).Filter(_ => !editable.IsEmpty)
-                .Match(screen => held.AddOrUpdate((viewport.Id, stage), (screen, pipeline.DpiScale, editable)),
-                    () => held.Remove((viewport.Id, stage))));
-        }).As()).Map(unit);
     private ScalarScope Scope { get; } = scope;
 
     private Fin<Tolerances> Tolerance(RhinoViewport viewport)
@@ -58,8 +53,6 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     private Seq<WidgetPart> PartsIn(Guid viewport) => Shown.Parts.Filter(part => part.Viewport.ForAll(viewport.Equals));
 
     // --- [PLACEMENT]
-
-    private readonly record struct Placement(WidgetPart Part, WidgetAppearance Appearance, Option<WidgetAppearance> Focused, double Reveal, Transform Model);
 
     internal bool Live(WidgetPart part)
         => Presence is { Visible: true, Enabled: true } && part.Enabled && part.Group.ForAll(static group => group.Enabled)
@@ -172,6 +165,14 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     // --- [PICKING]
 
     internal readonly record struct Contact(WidgetPart Part, Point3d Anchor, Option<Point3d> Surface, Option<Point3d> Image, ScalarScope Scope);
+
+    internal IO<Unit> Published(DisplayPipeline pipeline, FrameStage stage, Seq<CameraAperture> apertures)
+        => IO.lift(() => Optional(pipeline.Viewport).Filter(_ => !FrameStage.Completes(pipeline))).Bind(port => port.Traverse(viewport => {
+            Seq<CameraAperture> editable = apertures.Filter(Paintings.CanEdit).Strict();
+            return _apertures.SwapIO(held => Viewports.Screen(viewport).Filter(_ => !editable.IsEmpty)
+                .Match(screen => held.AddOrUpdate((viewport.Id, stage), (screen, pipeline.DpiScale, editable)),
+                    () => held.Remove((viewport.Id, stage))));
+        }).As()).Map(unit);
 
     internal Option<Contact> Hit(RhinoViewport viewport, Point2d at, double dpi, bool observe, bool capture = false, Func<WidgetPart, bool>? accepts = null) {
         DisplayPipeline? pipeline = viewport.ParentView?.DisplayPipeline;

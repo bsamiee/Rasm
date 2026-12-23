@@ -3,19 +3,14 @@ using Rasm.Skia.Parts;
 
 namespace Rasm.Skia.Mounting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record FrameSchedule {
-
-    // --- [CASES]
-
     public sealed record Event : FrameSchedule;
 
     public sealed record Frame : FrameSchedule;
 
     public sealed record At(NodaTime.Duration Due) : FrameSchedule;
-
-    // --- [OPERATIONS]
 
     internal FrameSchedule Sooner(FrameSchedule other)
         => (this, other) switch {
@@ -50,9 +45,6 @@ internal sealed record Countdown(NodaTime.Duration Left, Option<NodaTime.Duratio
 }
 
 internal sealed record Timers {
-
-    // --- [DEADLINES]
-
     internal static Timers Idle { get; } = new();
 
     internal HashMap<Seq<Key>, Countdown> Expiries { get; private init; }
@@ -66,8 +58,6 @@ internal sealed record Timers {
             + Seq(Rest, Repeats, Held).Somes().Map(static timer => timer.Due)
             + keys.Pending.Map(static pending => pending.Due).ToSeq()).Min<Seq, NodaTime.Duration>()
             .Match(Some: static due => (FrameSchedule)new FrameSchedule.At(due), None: static () => new FrameSchedule.Event());
-
-    // --- [TRANSITIONS]
 
     internal Timers Rearmed(Mount mount, NodaTime.Duration now) {
         HitMap map = mount.Laid.Map;

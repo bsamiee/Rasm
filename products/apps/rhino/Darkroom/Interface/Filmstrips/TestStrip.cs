@@ -37,8 +37,8 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
     private static readonly Property<Effect, float> s_exposure = Effect.Setting(static (SceneExposure exposure) => exposure.Stops);
 
     internal Guid Session { get; } = Guid.CreateVersion7();
-    internal ComparisonPage Comparison => new(Session, Page);
     public int Page { get; init; }
+    internal ComparisonPage Comparison => new(Session, Page);
 
     internal int PageCount(DarkroomState room) => Source switch {
         StripSource.Looks => ComparisonPage.Count(room.Looks.Stacks.Count),

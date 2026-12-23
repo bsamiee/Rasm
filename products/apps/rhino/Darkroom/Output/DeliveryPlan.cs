@@ -79,26 +79,6 @@ internal sealed record DeliverySize(int Count, int WrittenCount, long WrittenByt
 }
 
 internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, FolderPath Folder) {
-    private static readonly StoreCodec<EffectChain> s_chain = EffectCatalog.Standard.Info;
-
-    internal DeliverySize Size => DeliverySize.Of(Files);
-
-    internal required Guid Key { get; init; }
-    internal Guid ConfigKey { get; init; }
-    internal required OutputCapture Capture { get; init; }
-    internal required HashMap<Guid, Fin<EffectChain>> Grades { get; init; }
-    internal HashSet<Guid> FrozenGrades { get; init; }
-    internal required EffectChain Stack { get; init; }
-    internal required LocalDate Date { get; init; }
-    internal required Seq<(NamePart Stem, OutputName Name)> Names { get; init; }
-    internal int Unmapped { get; init; }
-    internal Option<WorkId> Run { get; init; }
-    internal Option<Host> PrintHost { get; init; }
-
-    internal Fin<EffectChain> Grade(Guid entry) => Grades.Find(entry).IfNone(() => Stack);
-
-    internal Fin<EffectChain> Grade(PlannedFile.Print print) => print.Output.UsesGrade ? Grade(print.View) : EffectChain.Empty;
-
     internal sealed record Host((string Path, string Name) Location, (double Density, UnitSystem Unit) Print) {
         internal Option<Fin<CameraView>> MapCamera { get; init; }
 
@@ -139,20 +119,12 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
             => (Stem, LensName(Output, Conversions.Present(Series, moment)));
     }
 
-    private static IO<Seq<KeptGeneration>> Kept(QueuedRender entry, Option<HashSet<SequenceNumber>> selected,
-        Option<HashMap<int, KeptGeneration>> pinned)
-        => pinned.Map(saved => IO.pure(toSeq(saved.Values.OrderBy(static frame => frame.Moment.To()))))
-            .IfNone(() => entry.Series.IsSome ? KeptFrames.Index(entry.Id) : KeptFrames.At(entry.Id, 0).Map(static written => written.ToSeq()))
-            .Map(moments => moments.Filter(frame => selected.Map(positions => positions.Contains(frame.Moment))
-                .IfNone(pinned.IsSome || frame.Moment.To() < entry.Frames)).Strict());
-
-    public static IO<DeliveryPlan> Of(DarkroomState room) => Selection.Of(room).Build(room.Document);
-
     internal sealed record Selection(OutputCapture Capture, Seq<QueuedRender> Prints, LookLibrary Looks, Option<Guid> ActiveLook, EffectChain Stack,
         Option<HashMap<Guid, HashMap<int, KeptGeneration>>> Pinned, HashMap<Guid, EncodedBytes> Grades, Option<WorkId> Run) {
-        internal bool UsesActiveCamera => Capture.ExportStMap && Prints.IsEmpty && Pinned.IsNone;
         internal HashMap<FileIdentity, (FolderPath Folder, OutputTarget Output, FileReceipt Receipt)> Published { get; init; }
         internal HashMap<Guid, OutputVersion> Versions { get; init; }
+
+        internal bool UsesActiveCamera => Capture.ExportStMap && Prints.IsEmpty && Pinned.IsNone;
 
         internal static Selection Of(DarkroomState room) {
             bool retained = room.UsesRunPrints;
@@ -168,6 +140,35 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
             => For(doc, Capture, Looks, ActiveLook, Stack, Prints, dated: date, pinned: Pinned, capturedGrades: Grades, host: host,
                 published: Published, versions: Versions).Map(plan => plan with { Run = Run });
     }
+
+    private static readonly StoreCodec<EffectChain> s_chain = EffectCatalog.Standard.Info;
+
+    internal required Guid Key { get; init; }
+    internal Guid ConfigKey { get; init; }
+    internal required OutputCapture Capture { get; init; }
+    internal required HashMap<Guid, Fin<EffectChain>> Grades { get; init; }
+    internal HashSet<Guid> FrozenGrades { get; init; }
+    internal required EffectChain Stack { get; init; }
+    internal required LocalDate Date { get; init; }
+    internal required Seq<(NamePart Stem, OutputName Name)> Names { get; init; }
+    internal int Unmapped { get; init; }
+    internal Option<WorkId> Run { get; init; }
+    internal Option<Host> PrintHost { get; init; }
+
+    internal DeliverySize Size => DeliverySize.Of(Files);
+
+    internal Fin<EffectChain> Grade(Guid entry) => Grades.Find(entry).IfNone(() => Stack);
+
+    internal Fin<EffectChain> Grade(PlannedFile.Print print) => print.Output.UsesGrade ? Grade(print.View) : EffectChain.Empty;
+
+    private static IO<Seq<KeptGeneration>> Kept(QueuedRender entry, Option<HashSet<SequenceNumber>> selected,
+        Option<HashMap<int, KeptGeneration>> pinned)
+        => pinned.Map(saved => IO.pure(toSeq(saved.Values.OrderBy(static frame => frame.Moment.To()))))
+            .IfNone(() => entry.Series.IsSome ? KeptFrames.Index(entry.Id) : KeptFrames.At(entry.Id, 0).Map(static written => written.ToSeq()))
+            .Map(moments => moments.Filter(frame => selected.Map(positions => positions.Contains(frame.Moment))
+                .IfNone(pinned.IsSome || frame.Moment.To() < entry.Frames)).Strict());
+
+    public static IO<DeliveryPlan> Of(DarkroomState room) => Selection.Of(room).Build(room.Document);
 
     internal static IO<DeliveryPlan> For(RhinoDoc doc, OutputCapture capture, LookLibrary looks, Option<Guid> activeLook, EffectChain stack, Seq<QueuedRender> prints,
         HashMap<Guid, HashSet<SequenceNumber>> included = default, Option<LocalDate> dated = default, Option<FilePath> original = default,

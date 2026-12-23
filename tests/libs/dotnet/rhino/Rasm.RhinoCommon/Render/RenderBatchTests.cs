@@ -15,6 +15,9 @@ namespace Rasm.RhinoCommon.Tests.Render;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class RenderBatchTests(Fixtures fixtures) {
+
+    // --- [RUNS]
+
     [Fact]
     public async Task PreflightKeepsRefusalsInCheckOrderWithTheirJobNumbersAndExcludesCautionsFromFailure() {
         RenderView absent = new RenderView.Named(Guid.NewGuid().ToString());
@@ -114,6 +117,8 @@ public sealed class RenderBatchTests(Fixtures fixtures) {
         Assert.Equal(0, Assert.IsType<BatchEvent.Rendering>(Assert.Single(notices.Value)).Take);
         Assert.Equal(enabled, await RhinoHost.RunAsync(IO.lift(() => doc.Views.RedrawEnabled).OnMainThread));
     }
+
+    // --- [MOMENTS]
 
     [Theory]
     [InlineData(double.PositiveInfinity)]

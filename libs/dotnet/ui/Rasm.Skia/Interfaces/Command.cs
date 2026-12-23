@@ -3,7 +3,7 @@ using Rasm.Skia.Editing;
 
 namespace Rasm.Skia.Interfaces;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record Command<TState> : Row<TState> where TState : notnull {
     public Emphasis Emphasis { get; init; } = Emphasis.Standard;

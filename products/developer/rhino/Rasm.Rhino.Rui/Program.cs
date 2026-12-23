@@ -8,6 +8,36 @@ namespace Rasm.Rhino.Rui;
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 internal static class Program {
+    private static class Writer {
+        internal static (string Code, string Message)[] Write(string plugIn, string rui)
+            => IO.lift(() => (FilePath.From(plugIn), FilePath.From(rui)).Apply(static (located, written) => (Located: located, Written: written)).As()
+                    .MapFail(error => Fault.Of(RuiReason.Arguments, (PlugIn: plugIn, Rui: rui), inner: error)))
+                .Bind(static paths => RuiDocument.Write(paths.Located, paths.Written))
+                .RunSafe()
+                .Match(Succ: static _ => [], Fail: RuiReason.Diagnostics);
+    }
+
+    private sealed class PlugInContext(string[] references) : AssemblyLoadContext(nameof(PlugInContext), isCollectible: true) {
+        private static readonly FrozenSet<string> s_shared =
+            $"{AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")}".Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                .Where(static path => !path.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase))
+                .Select(Path.GetFileNameWithoutExtension).OfType<string>().ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+        private readonly FrozenDictionary<string, string> _managed = references.Where(static path => path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            .DistinctBy(static path => Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase)
+            .ToFrozenDictionary(static path => Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase);
+
+        protected override Assembly? Load(AssemblyName assemblyName)
+            => assemblyName.Name is { } name && !s_shared.Contains(name) && _managed.TryGetValue(name, out string? path) ? LoadFromAssemblyPath(path) : null;
+
+        protected override nint LoadUnmanagedDll(string unmanagedDllName)
+            => references.Where(path => string.Equals(Path.GetFileName(path), unmanagedDllName, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(Path.GetFileNameWithoutExtension(path), unmanagedDllName, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(Path.GetFileNameWithoutExtension(path), $"lib{unmanagedDllName}", StringComparison.OrdinalIgnoreCase))
+                .Select(static path => NativeLibrary.TryLoad(path, out nint handle) ? handle : 0)
+                .FirstOrDefault(static handle => handle != 0);
+    }
+
     public static int Main(string[] args) => Run(args, Console.Error);
 
     internal static int Run(string[] args, TextWriter diagnostics) {
@@ -37,35 +67,5 @@ internal static class Program {
             or TypeLoadException or TypeInitializationException or MissingMemberException) {
             return [(RuiReason.UnloadableCode, $"{Path.GetFileName(plugIn)} {RuiReason.UnloadableMessage}: {error.GetBaseException().Message.ReplaceLineEndings(": ")}")];
         }
-    }
-
-    private static class Writer {
-        internal static (string Code, string Message)[] Write(string plugIn, string rui)
-            => IO.lift(() => (FilePath.From(plugIn), FilePath.From(rui)).Apply(static (located, written) => (Located: located, Written: written)).As()
-                    .MapFail(error => Fault.Of(RuiReason.Arguments, (PlugIn: plugIn, Rui: rui), inner: error)))
-                .Bind(static paths => RuiDocument.Write(paths.Located, paths.Written))
-                .RunSafe()
-                .Match(Succ: static _ => [], Fail: RuiReason.Diagnostics);
-    }
-
-    private sealed class PlugInContext(string[] references) : AssemblyLoadContext(nameof(PlugInContext), isCollectible: true) {
-        private static readonly FrozenSet<string> s_shared =
-            $"{AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")}".Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-                .Where(static path => !path.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase))
-                .Select(Path.GetFileNameWithoutExtension).OfType<string>().ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-
-        private readonly FrozenDictionary<string, string> _managed = references.Where(static path => path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
-            .DistinctBy(static path => Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase)
-            .ToFrozenDictionary(static path => Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase);
-
-        protected override Assembly? Load(AssemblyName assemblyName)
-            => assemblyName.Name is { } name && !s_shared.Contains(name) && _managed.TryGetValue(name, out string? path) ? LoadFromAssemblyPath(path) : null;
-
-        protected override nint LoadUnmanagedDll(string unmanagedDllName)
-            => references.Where(path => string.Equals(Path.GetFileName(path), unmanagedDllName, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(Path.GetFileNameWithoutExtension(path), unmanagedDllName, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(Path.GetFileNameWithoutExtension(path), $"lib{unmanagedDllName}", StringComparison.OrdinalIgnoreCase))
-                .Select(static path => NativeLibrary.TryLoad(path, out nint handle) ? handle : 0)
-                .FirstOrDefault(static handle => handle != 0);
     }
 }

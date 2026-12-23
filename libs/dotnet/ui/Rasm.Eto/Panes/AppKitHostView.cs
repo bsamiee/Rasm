@@ -23,6 +23,8 @@ internal sealed class AppKitHostView : NSView {
     private Option<CADisplayLink> _link;
     private Option<IDisposable> _watched;
 
+    internal NSView Content { get; } = new();
+
     internal AppKitHostView(AppKitPaneHost host) : base(CGRect.Empty) {
         _host = host;
         _merged.ContentView = Content;
@@ -30,8 +32,6 @@ internal sealed class AppKitHostView : NSView {
     }
 
     internal AppKitHostView(NativeHandle handle) : base(handle) { }
-
-    internal NSView Content { get; } = new();
 
     internal Activity Activity
         => (IsHiddenOrHasHiddenAncestor, Window) switch {

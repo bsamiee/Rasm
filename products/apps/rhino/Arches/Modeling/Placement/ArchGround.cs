@@ -8,10 +8,12 @@ using Rhino.DocObjects;
 
 namespace Arches.Modeling.Placement;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d At, Plane Frame)> Face) {
     public Option<(ObjectRevision Revision, double Depth)> Wall { get; init; }
+
+    private const ObjectType Surfaces = ObjectType.Surface | ObjectType.Brep | ObjectType.Extrusion | ObjectType.Mesh | ObjectType.SubD;
 
     public static Fin<ArchGround> Of(PointPick pick, Option<ViewFrame> coordinates = default)
         => from view in (pick.View || coordinates).ToFin(Fault.Of(RhinoReason.Missing, nameof(PointPick.View)))
@@ -26,24 +28,10 @@ internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d
 
     public static ViewFrame Coordinates => new(new ViewportTarget.Active(), Plane.WorldXY) { Direction = -Vector3d.ZAxis };
 
-    internal Fin<ArchSpan> Baseline(Line line, ArchPlane placement) {
-        (Vector3d along, Vector3d normal, _) = placement.Laid(this);
-        Vector3d direction = line.UnitTangent;
-        Vector3d preferred = placement == ArchPlane.Plumb ? Vector3d.CrossProduct(direction, Vector3d.ZAxis) : normal;
-        return ArchSpan.Validated(line.From, line.To, preferred).BindFail(_ => ArchSpan.Validated(line.From, line.To, placement == ArchPlane.Plumb
-            ? normal : Vector3d.CrossProduct(direction, Vector3d.CrossProduct(normal, along))));
-    }
-
-    private const ObjectType Surfaces = ObjectType.Surface | ObjectType.Brep | ObjectType.Extrusion | ObjectType.Mesh | ObjectType.SubD;
-
-    internal static bool Surface(FaceHit hit) => (hit.Object.ObjectType & Surfaces) is not ObjectType.None;
-
     private Vector3d Right => Vector3d.CrossProduct(View.Direction, Vector3d.ZAxis);
 
     public bool FromAbove => double.Abs(View.Direction.Z) > Right.Length;
     public Plane Construction => View.ConstructionPlane;
-
-    public Point3d At(ArchPlane plane) => plane == ArchPlane.Facing ? Face.Map(static hit => hit.At).IfNone(Point) : Point;
 
     public (Vector3d Along, Vector3d Normal, Option<Vector3d> Eye) Facing
         => Face.Map(static hit => hit.Frame).Match(Some: On, None: () => FromAbove ? On(Construction) : Upright);
@@ -54,6 +42,18 @@ internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d
             return (along, Vector3d.CrossProduct(along, Vector3d.ZAxis), Some(View.Direction));
         }
     }
+
+    internal Fin<ArchSpan> Baseline(Line line, ArchPlane placement) {
+        (Vector3d along, Vector3d normal, _) = placement.Laid(this);
+        Vector3d direction = line.UnitTangent;
+        Vector3d preferred = placement == ArchPlane.Plumb ? Vector3d.CrossProduct(direction, Vector3d.ZAxis) : normal;
+        return ArchSpan.Validated(line.From, line.To, preferred).BindFail(_ => ArchSpan.Validated(line.From, line.To, placement == ArchPlane.Plumb
+            ? normal : Vector3d.CrossProduct(direction, Vector3d.CrossProduct(normal, along))));
+    }
+
+    internal static bool Surface(FaceHit hit) => (hit.Object.ObjectType & Surfaces) is not ObjectType.None;
+
+    public Point3d At(ArchPlane plane) => plane == ArchPlane.Facing ? Face.Map(static hit => hit.At).IfNone(Point) : Point;
 
     public (Vector3d Along, Vector3d Normal, Option<Vector3d> Eye) On(Plane plane) {
         Vector3d normal = View.Direction * plane.Normal > 0d ? -plane.Normal : plane.Normal;

@@ -14,8 +14,9 @@ namespace Rasm.Metal.Pipelines;
 internal static class ColorKernels {
     private static readonly ConditionalWeakTable<RampTable, StrongBox<(PixelPass Colors, Fin<PixelTable> Opacity)>> s_ramps = [];
     private static readonly Seq<HueCurveKind> s_hues = toSeq(HueCurveKind.Items.OrderBy(static kind => kind.Code())).Strict();
-
     private static readonly ConditionalWeakTable<SignalLight, PixelPass> s_lights = [];
+
+    // --- [TRANSFORMS]
 
     internal static Seq<KernelDispatch> Encode(ColorTransform transform, PixelPass input) {
         return transform switch {
@@ -212,6 +213,8 @@ internal static class ColorKernels {
         };
 
     private static PixelPass.Measured Statistic(PixelPass input, FrameStatistic statistic, Gamut working) => new(input, new Measurement.Luminance(statistic, working));
+
+    // --- [LIGHTS]
 
     internal static PixelPass Lit(SignalLight light)
         => s_lights.GetValue(light, static signal => new PixelPass.Point(

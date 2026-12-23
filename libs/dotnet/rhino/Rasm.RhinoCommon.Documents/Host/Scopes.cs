@@ -131,6 +131,8 @@ public static class Scopes {
         }
     }
 
+    // --- [TRANSFERS]
+
     public static IO<TOut> Transfer<T, TOut>(
         Func<T?> make, Func<T, IO<TOut>> to, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class, IDisposable
         => Transfer(IO.lift(() => Conversions.Required(make(), member: member, line: line)), to);
@@ -159,6 +161,8 @@ public static class Scopes {
                     .Try().runFin.As().Uninterrupted);
         }
     }
+
+    // --- [REPLACEMENT]
 
     extension<T>(Ref<T> cell) {
         public IO<T> Exchange(Func<T, T> next) => atomicIO(() => (Held: cell.Value, Next: cell.Swap(next)).Held);

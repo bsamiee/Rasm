@@ -10,7 +10,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Planar;
 
 public sealed class PlanarBoundaryTests {
 
-    // --- [ENCLOSURES]
+    // --- [FITTED_SHAPES]
 
     [Fact]
     public Task AnObliqueRectangleKeepsItsAreaAndWidthInTheRequestedPlane()
@@ -49,6 +49,27 @@ public sealed class PlanarBoundaryTests {
             Assert.All(Seq(origin, east, north), point => Assert.Contains(Seq(triangle.A, triangle.B, triangle.C),
                 vertex => vertex.DistanceTo(point) <= ModelGrid.Model.Absolute));
         });
+
+    [Fact]
+    public async Task InscribedCircleAvoidsTheHoleAndTouchesBothBoundaries() {
+        Plane plane = new(new Point3d(12, -7, 4), Vector3d.ZAxis, Vector3d.XAxis);
+        PolylineCurve Square(double halfSide) => new(new Rectangle3d(plane, new Interval(-halfSide, halfSide), new Interval(-halfSide, halfSide)).ToPolyline());
+        using PolylineCurve shell = Square(5d);
+        using PolylineCurve hole = Square(1d);
+        PlanarRegion region = PlanarRegion.Validated(shell, [hole]).ThrowIfFail();
+        (Circle circle, Seq<Point3d> touching) = await RhinoHost.RunAsync(new FittedCircle.Inscribed().Run(ModelGrid.Model, new PlanarSubject(plane) { Regions = [region] }));
+        Point3d radiusPoint = Assert.Single(touching);
+        double radius = 4d * Math.Sqrt(2d) / (1d + Math.Sqrt(2d));
+        Assert.Equal(radius, circle.Radius, 2d * ModelGrid.Model.Absolute);
+        Assert.Equal(5d - radius, Math.Abs((circle.Center - plane.Origin) * plane.XAxis), 2d * ModelGrid.Model.Absolute);
+        Assert.Equal(5d - radius, Math.Abs((circle.Center - plane.Origin) * plane.YAxis), 2d * ModelGrid.Model.Absolute);
+        Assert.Equal(radius, radiusPoint.DistanceTo(circle.Center), 2d * ModelGrid.Model.Absolute);
+        Assert.True(shell.ClosestPoint(circle.Center, out double outer));
+        Assert.True(hole.ClosestPoint(circle.Center, out double inner));
+        Assert.Equal(radius, shell.PointAt(outer).DistanceTo(circle.Center), 2d * ModelGrid.Model.Absolute);
+        Assert.Equal(radius, hole.PointAt(inner).DistanceTo(circle.Center), 2d * ModelGrid.Model.Absolute);
+        Assert.Equal(0d, plane.DistanceTo(circle.Center), ModelGrid.Model.Absolute);
+    }
 
     // --- [CELLS]
 
@@ -121,28 +142,5 @@ public sealed class PlanarBoundaryTests {
         Fault<RhinoReason> fault = (await boundary.Run(ModelGrid.Model, scan).RequireFailureAsync()).Single<Fault<RhinoReason>>();
         Assert.Equal(Some(RhinoReason.OutOfRange), fault.Reason);
         Assert.Equal(boundary.Criterion, fault.Subject);
-    }
-
-    // --- [INSCRIBED_CIRCLES]
-
-    [Fact]
-    public async Task InscribedCircleAvoidsTheHoleAndTouchesBothBoundaries() {
-        Plane plane = new(new Point3d(12, -7, 4), Vector3d.ZAxis, Vector3d.XAxis);
-        PolylineCurve Square(double halfSide) => new(new Rectangle3d(plane, new Interval(-halfSide, halfSide), new Interval(-halfSide, halfSide)).ToPolyline());
-        using PolylineCurve shell = Square(5d);
-        using PolylineCurve hole = Square(1d);
-        PlanarRegion region = PlanarRegion.Validated(shell, [hole]).ThrowIfFail();
-        (Circle circle, Seq<Point3d> touching) = await RhinoHost.RunAsync(new FittedCircle.Inscribed().Run(ModelGrid.Model, new PlanarSubject(plane) { Regions = [region] }));
-        Point3d radiusPoint = Assert.Single(touching);
-        double radius = 4d * Math.Sqrt(2d) / (1d + Math.Sqrt(2d));
-        Assert.Equal(radius, circle.Radius, 2d * ModelGrid.Model.Absolute);
-        Assert.Equal(5d - radius, Math.Abs((circle.Center - plane.Origin) * plane.XAxis), 2d * ModelGrid.Model.Absolute);
-        Assert.Equal(5d - radius, Math.Abs((circle.Center - plane.Origin) * plane.YAxis), 2d * ModelGrid.Model.Absolute);
-        Assert.Equal(radius, radiusPoint.DistanceTo(circle.Center), 2d * ModelGrid.Model.Absolute);
-        Assert.True(shell.ClosestPoint(circle.Center, out double outer));
-        Assert.True(hole.ClosestPoint(circle.Center, out double inner));
-        Assert.Equal(radius, shell.PointAt(outer).DistanceTo(circle.Center), 2d * ModelGrid.Model.Absolute);
-        Assert.Equal(radius, hole.PointAt(inner).DistanceTo(circle.Center), 2d * ModelGrid.Model.Absolute);
-        Assert.Equal(0d, plane.DistanceTo(circle.Center), ModelGrid.Model.Absolute);
     }
 }

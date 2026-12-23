@@ -9,7 +9,7 @@ using SuperLinq;
 
 namespace Rasm.Skia.Plotting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Datum(float Value) {
     public Option<string> Label { get; init; }
@@ -31,23 +31,6 @@ public sealed record Guide(PhysicalAxis Along) {
 }
 
 internal sealed record Gutter(Vector2 Start, Vector2 End) {
-
-    // --- [GUTTERS]
-
-    private static readonly View s_container = new View.Layers();
-
-    private static Gutter Outside(SKRect data, SKRect reach)
-        => new(Vector2.Max(Vector2.Zero, (Vector2)data.Location - (Vector2)reach.Location),
-            Vector2.Max(Vector2.Zero, new Vector2(reach.Right - data.Right, reach.Bottom - data.Bottom)));
-
-    private Gutter Max(Gutter other) => new(Vector2.Max(Start, other.Start), Vector2.Max(End, other.End));
-
-    private Gutter Along(PhysicalAxis axis) => new(axis.With(Vector2.Zero, axis.Of(Start)), axis.With(Vector2.Zero, axis.Of(End)));
-
-    private SKRect Inside(SKRect box) => SKRect.Create(box.Left + Start.X, box.Top + Start.Y, float.Max(0f, box.Width - Start.X - End.X), float.Max(0f, box.Height - Start.Y - End.Y));
-
-    // --- [PLOTS]
-
     private readonly record struct Line(Figure.Grid Figure, StyleRole Role, SKRect Frame);
 
     private readonly record struct Placement(LayoutNode Layout, SKRect Frame, SKRect Reach) {
@@ -64,15 +47,15 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
     }
 
     private readonly record struct Rail(Guide Guide, PlotFrame Frame) {
+        internal bool Radial => Polar && Guide.Along == PhysicalAxis.Horizontal;
+
+        internal float Share => Radial && Guide.Edge == Fraction.MinValue ? 1f : (float)Guide.Edge;
+
         private bool Polar => Frame.Plane is PlotPlane.Polar;
 
         private bool Outward => Polar || (float)Guide.Edge > 0.5f;
 
         private Vector2 Center => new(Frame.Box.MidX, Frame.Box.MidY);
-
-        internal bool Radial => Polar && Guide.Along == PhysicalAxis.Horizontal;
-
-        internal float Share => Radial && Guide.Edge == Fraction.MinValue ? 1f : (float)Guide.Edge;
 
         internal SKPoint At(float share) => Frame.Projected(Guide.Along.With(new Vector2(Share), share));
 
@@ -153,6 +136,20 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
             return new Placement(label, turned, rail.Beside(rail.At(share), turned, gap + Stem));
         }
     }
+
+    private static readonly View s_container = new View.Layers();
+
+    private static Gutter Outside(SKRect data, SKRect reach)
+        => new(Vector2.Max(Vector2.Zero, (Vector2)data.Location - (Vector2)reach.Location),
+            Vector2.Max(Vector2.Zero, new Vector2(reach.Right - data.Right, reach.Bottom - data.Bottom)));
+
+    private Gutter Max(Gutter other) => new(Vector2.Max(Start, other.Start), Vector2.Max(End, other.End));
+
+    private Gutter Along(PhysicalAxis axis) => new(axis.With(Vector2.Zero, axis.Of(Start)), axis.With(Vector2.Zero, axis.Of(End)));
+
+    private SKRect Inside(SKRect box) => SKRect.Create(box.Left + Start.X, box.Top + Start.Y, float.Max(0f, box.Width - Start.X - End.X), float.Max(0f, box.Height - Start.Y - End.Y));
+
+    // --- [PLOTS]
 
     internal static LayoutNode Plot(AvailableSpace available, View.Plotted plot) => new Gutter(Vector2.Zero, Vector2.Zero).Plotted(available, plot);
 

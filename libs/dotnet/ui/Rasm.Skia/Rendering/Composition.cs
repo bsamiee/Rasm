@@ -6,34 +6,35 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Rendering;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record CompositionPane(Painting Painting, SKRect Frame, float Opacity) {
     public Option<SKRect> Clip { get; init; }
 }
 
 public sealed record Composition {
-
-    // --- [TARGETS]
-
     private static readonly SKSurfaceProperties s_scaled = new(SKSurfacePropsFlags.UseDeviceIndependentFonts, SKPixelGeometry.Unknown);
     private static readonly ConditionalWeakTable<SKColorSpace, SKColorSpace> s_encoded = [];
     private static readonly ConditionalWeakTable<SKColorSpace, SKColorSpace> s_linear = [];
     private static readonly SKSamplingOptions s_sampling = new(SKFilterMode.Linear);
     private static readonly SKImageInfo s_document = new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul);
 
-    public Composition(SKSize size, params Seq<(Painting Painting, SKRect Frame, float Opacity)> panes)
-        : this(size, panes.Map(static pane => new CompositionPane(pane.Painting, pane.Frame, pane.Opacity)).Strict()) { }
-
-    private Composition(SKSize size, Seq<CompositionPane> layers) => (Size, Panes) = (size, layers);
-
     public SKSize Size { get; init; }
     public Seq<CompositionPane> Panes { get; init; }
     public Option<SKImage> Behind { get; init; }
     public bool Linear { get; init; }
 
+    public Composition(SKSize size, params Seq<(Painting Painting, SKRect Frame, float Opacity)> panes)
+        : this(size, panes.Map(static pane => new CompositionPane(pane.Painting, pane.Frame, pane.Opacity)).Strict()) { }
+
+    private Composition(SKSize size, Seq<CompositionPane> layers) => (Size, Panes) = (size, layers);
+
     public static Composition Mounted(SKSize size, Seq<MountedPane> panes, SKPoint origin = default)
         => new(size, panes.Map(pane => new CompositionPane(pane.Painting, Offset(pane.Frame, origin), pane.Opacity) { Clip = Offset(pane.Clip, origin) }).Strict());
+
+    private static SKRect Offset(SKRect frame, SKPoint origin) => SKRect.Create(frame.Location - origin, frame.Size);
+
+    // --- [FORMATS]
 
     internal static SKSizeI Pixels(SKSize size, float scale)
         => size is { Width: > 0f and < float.PositiveInfinity, Height: > 0f and < float.PositiveInfinity }
@@ -164,6 +165,4 @@ public sealed record Composition {
         return Painter.Painted(canvas, cache, resources, pane.Painting, Some((Behind, SKRect.Create(SKPoint.Empty - pane.Frame.Location, Size))),
             pane.Opacity, requestScale: requestScale);
     }
-
-    private static SKRect Offset(SKRect frame, SKPoint origin) => SKRect.Create(frame.Location - origin, frame.Size);
 }

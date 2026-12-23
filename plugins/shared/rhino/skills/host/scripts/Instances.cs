@@ -27,7 +27,7 @@ using static LanguageExt.Prelude;
 
 namespace RhinoInstances;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Server(Uri Url);
 internal sealed record Plugin(Dictionary<string, Server> McpServers);
@@ -70,7 +70,7 @@ internal static class Listing {
     private static extern bool TryGetPortFor([UnsafeAccessorType("Rhino.AI.RhinoAIHost, RhinoAI")] object? host, RhinoDoc document, out int port);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 internal static class Program {
     public static async Task Main()

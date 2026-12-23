@@ -110,12 +110,12 @@ public static class EtoTransfer {
 }
 
 internal static class LocalTransfer {
-    internal const string Format = "rasm.skia.parts.transfer.local";
-
     private sealed record Registry(HashMap<EqStringOrdinal, string, Transfer> Transfers, Option<string> Clipboard) {
         internal Registry WithClipboard(Option<string> next)
             => Clipboard == next ? this : new(Clipboard.Fold(Transfers, static (values, key) => values.Remove(key)), next);
     }
+
+    internal const string Format = "rasm.skia.parts.transfer.local";
 
     private static readonly Atom<Registry> s_registry = Atom(new Registry([], None));
 

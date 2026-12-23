@@ -14,13 +14,15 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Parts;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed partial record Part {
     public abstract record Drag : Part {
-        private protected Drag() { }
-
         public Option<Func<SKRect, IO<Unit>>> Activated { get; init; }
+
+        internal abstract bool RecordsTrail { get; }
+
+        private protected Drag() { }
 
         public abstract View Drawn(PlotPlane plane, params Seq<View> ground);
 
@@ -34,8 +36,6 @@ public closed partial record Part {
 
         internal abstract Option<Reply> Assigned(double value, HitTarget aim);
 
-        internal abstract bool RecordsTrail { get; }
-
         internal abstract HashSet<Seq<Key>> Offered(LayoutNode owner);
 
         internal abstract Option<Seq<Key>> Led(LayoutNode layout);
@@ -44,8 +44,14 @@ public closed partial record Part {
     }
 
     public sealed record Drag<T>(Bound<T> Value, Grips<T> Grips) : Drag where T : notnull {
+        private readonly record struct DragState(T Value, Selection Selection, Option<Vector2> Detent = default) {
+            internal DragMotion Motion { get; init; }
+            internal Option<Figure> Outline { get; init; }
+        }
 
-        // --- [STATE]
+        private readonly record struct DragMotion(Option<SKPoint> At, SKPoint Anchor, double Gear, (double X, double Y) Offset, Vector2 Delta) {
+            internal (double X, double Y) Travel => (Offset.X + Gear * Delta.X, Offset.Y + Gear * Delta.Y);
+        }
 
         public Option<Bound<Selection>> Chosen { get; init; }
         public Option<Marquee> Marquee { get; init; }
@@ -380,15 +386,6 @@ public closed partial record Part {
         }
 
         // --- [READS]
-
-        private readonly record struct DragState(T Value, Selection Selection, Option<Vector2> Detent = default) {
-            internal DragMotion Motion { get; init; }
-            internal Option<Figure> Outline { get; init; }
-        }
-
-        private readonly record struct DragMotion(Option<SKPoint> At, SKPoint Anchor, double Gear, (double X, double Y) Offset, Vector2 Delta) {
-            internal (double X, double Y) Travel => (Offset.X + Gear * Delta.X, Offset.Y + Gear * Delta.Y);
-        }
 
         private static DragState Rebuilt(DragState start, (T Value, HashMap<Key, Option<Key>> Renames) changed)
             => start with { Value = changed.Value, Selection = start.Selection.Renamed(changed.Renames) };

@@ -67,6 +67,8 @@ internal sealed class Paintings {
     private static readonly Key s_pane = new Key.Named(nameof(Primitive.Painting));
     private readonly ConditionalWeakTable<object, Atom<HashMap<int, Raster>>> _painted = [];
 
+    // --- [MOUNTING]
+
     internal IO<(Widget Widget, Seq<CameraPicture> Pictures)> Mounted(Widget widget, Option<SolvedTheme> theme, Option<SessionView> session,
         HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability> readiness) {
         float scale = session.Map(static view => view.Stage.Scale).IfNone(1f);
@@ -158,6 +160,8 @@ internal sealed class Paintings {
         (_, Dispatch ended) = pressed.Receive(s_pane, At(EditPhase.Commit), NodaTime.Duration.Zero);
         return begun.Combine(ended).Effects.Fold(unitIO, static (prior, next) => prior >> next);
     }
+
+    // --- [RASTERS]
 
     private static Fin<DisplayBitmap> Rasterized(Size size, Action<SKCanvas> draw)
         => Try.lift(Fin<DisplayBitmap> () => {

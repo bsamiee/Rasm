@@ -30,13 +30,14 @@ public closed record SequenceDomain {
     }
 
     public sealed record Sampled : SequenceDomain {
-        private Sampled(long first, long count, double rate, bool centered)
-            => (First, Count, Rate, Centered) = (first, count, rate, centered);
-
         public long First { get; }
         public long Count { get; }
         public double Rate { get; }
         public bool Centered { get; }
+
+        private Sampled(long first, long count, double rate, bool centered)
+            => (First, Count, Rate, Centered) = (first, count, rate, centered);
+
         public long Last => First + (Count - 1L);
         public long Origin {
             get {
@@ -92,13 +93,13 @@ public closed record SequenceDomain {
     }
 
     public sealed record Timed : SequenceDomain {
-        private Timed(NodaTime.Duration length, Option<NodaTime.Duration> step, Option<(Instant Origin, DateTimeZone Zone)> clock)
-            => (Length, Step, Clock) = (length, step, clock);
-
         public Instant Origin => Clock.Map(static clock => clock.Origin).IfNone(NodaConstants.UnixEpoch);
         public NodaTime.Duration Length { get; }
         public Option<NodaTime.Duration> Step { get; }
         public Option<(Instant Origin, DateTimeZone Zone)> Clock { get; }
+
+        private Timed(NodaTime.Duration length, Option<NodaTime.Duration> step, Option<(Instant Origin, DateTimeZone Zone)> clock)
+            => (Length, Step, Clock) = (length, step, clock);
 
         public SequenceCoordinates<NodaTime.Duration> Elapsed
             => new(at => NodaTime.Duration.Min(NodaTime.Duration.Max(at, NodaTime.Duration.Zero), Length), static at => (float)at.TotalSeconds,
@@ -147,6 +148,8 @@ public closed record SequenceDomain {
             Timed timed => (Some((0d, timed.Length.TotalSeconds)), 0d, timed.Step.Map(static step => step.TotalSeconds).IfNone(0d)),
         };
 
+    // --- [AXES]
+
     public Fin<Axis> ToAxis(Option<AxisRange> display = default)
         => (display || DisplayRange).ToFin(Fault.Of(SkiaReason.Range, this)).Bind(shown => this switch {
             Continuous continuous => new Axis.Linear(shown) { Notation = continuous.Notation, Unit = continuous.Unit, Name = continuous.Name },
@@ -158,6 +161,8 @@ public closed record SequenceDomain {
 
     public Fin<PlotPlane.Track> Track(Option<PhysicalAxis> along = default, Option<AxisRange> display = default)
         => ToAxis(display).Map(axis => new PlotPlane.Track(along.IfNone(PhysicalAxis.Horizontal), axis));
+
+    // --- [EDITING]
 
     public float Quantize(double raw, AxisRange display, Option<AxisRange> bounds = default, bool snap = true)
         => At(double.IsNaN(raw) ? display.From : raw, EditingLimits(bounds), snap || this is Sampled ? Grid.Step : 0d);
@@ -272,6 +277,8 @@ internal sealed class SequenceIndex<T> where T : notnull {
     private readonly Seq<SequenceEntry<T>> _unbounded;
     private readonly FrozenDictionary<Key, Seq<int>> _ordinals;
 
+    internal Seq<SequenceEntry<T>> Entries { get; }
+
     internal SequenceIndex(Seq<T> items, Func<T, Key> identity, Func<T, Option<SKRect>> bounds) {
         Seq<(SequenceEntry<T> Entry, Option<SKRect> Bounds)> built = items.Map((item, order) =>
             (new SequenceEntry<T>(identity(item), item, order), bounds(item).Filter(SpatialIndex.Finite))).Strict();
@@ -284,8 +291,6 @@ internal sealed class SequenceIndex<T> where T : notnull {
 
     internal static SequenceIndex<T> Cached<TOwner, TPolicy>(TOwner owner, TPolicy policy, Func<SequenceIndex<T>> build) where TOwner : class where TPolicy : notnull
         => Cache<TOwner, TPolicy>.s_indexes.GetValue(owner, static _ => new FastConcurrentLru<TPolicy, SequenceIndex<T>>(capacity: 4)).GetOrAdd(policy, _ => build());
-
-    internal Seq<SequenceEntry<T>> Entries { get; }
 
     internal Seq<int> OrdersOf(Key key) => _ordinals.TryGetValue(key, out Seq<int> orders) ? orders : [];
 

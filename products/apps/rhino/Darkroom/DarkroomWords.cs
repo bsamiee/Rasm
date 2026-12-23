@@ -21,6 +21,23 @@ namespace Darkroom;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class DarkroomWords {
+    private sealed record SettingWords(Effect Prior, QuantityFormat Format) : EffectReader<Option<string>> {
+        public override Option<string> Read<T>(Effect<T> effect)
+            => Prior is Effect<T> old
+                ? Property.Derived<T>()
+                    .Choose(property => property.Open(new ChangedSetting<T>(property, old.State, effect.State, Format)))
+                    .Head
+                : None;
+    }
+
+    private sealed record ChangedSetting<T>(Property<T> Property, T Prior, T Next, QuantityFormat Format)
+        : IShapeReader<Option<string>> where T : class, IEffect<T> {
+        public Option<string> Read<TValue>() where TValue : notnull
+            => Property is Property<T, TValue> { Write.IsSome: true } setting && setting.Read(Prior) != setting.Read(Next)
+                ? Some(setting.Said(Next, Format))
+                : None;
+    }
+
     public static Messages Catalog { get; } = Messages.Of(typeof(DarkroomWords).Assembly);
 
     public static string Write(CultureInfo culture, string key, params Seq<(string Name, MessageValue Value)> args) => Catalog.Write(culture, key, args);
@@ -161,21 +178,4 @@ internal static class DarkroomWords {
     private static string Name(EffectChain stack, Guid id, CultureInfo culture) => stack.Find(id).Map(static effect => effect.Kind.Name).IfNone(() => id.ToString("D", culture));
 
     private static string Name(LookLibrary looks, Guid id, CultureInfo culture) => looks.Find(id).Map(static look => look.Name).IfNone(() => id.ToString("D", culture));
-
-    private sealed record SettingWords(Effect Prior, QuantityFormat Format) : EffectReader<Option<string>> {
-        public override Option<string> Read<T>(Effect<T> effect)
-            => Prior is Effect<T> old
-                ? Property.Derived<T>()
-                    .Choose(property => property.Open(new ChangedSetting<T>(property, old.State, effect.State, Format)))
-                    .Head
-                : None;
-    }
-
-    private sealed record ChangedSetting<T>(Property<T> Property, T Prior, T Next, QuantityFormat Format)
-        : IShapeReader<Option<string>> where T : class, IEffect<T> {
-        public Option<string> Read<TValue>() where TValue : notnull
-            => Property is Property<T, TValue> { Write.IsSome: true } setting && setting.Read(Prior) != setting.Read(Next)
-                ? Some(setting.Said(Next, Format))
-                : None;
-    }
 }

@@ -90,6 +90,8 @@ public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> 
         public BlendCenter Center { get; init; }
     }
 
+    private static readonly Seq<IsoStatus> s_sides = [IsoStatus.West, IsoStatus.South, IsoStatus.East, IsoStatus.North];
+
     public unsafe IO<Shapes<Brep>> Run(Conditions conditions, Seq<GeometryBase> boundary)
         => Calls.OnGeometry([.. boundary.Filter(static item => item is not null), .. this switch {
             Network network => network.Crossing.ToSeq().Bind(static cross => cross.V.Map(static GeometryBase (curve) => curve)),
@@ -185,6 +187,4 @@ public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> 
                  from breps in Scopes.Transfer(faces.Map(static face => Calls.Of(() => Brep.CreateFromSurface(face))))
                  select new Shapes<Brep>(breps)).Bracket(),
         });
-
-    private static readonly Seq<IsoStatus> s_sides = [IsoStatus.West, IsoStatus.South, IsoStatus.East, IsoStatus.North];
 }

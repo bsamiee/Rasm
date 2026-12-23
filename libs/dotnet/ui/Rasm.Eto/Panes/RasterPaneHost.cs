@@ -92,6 +92,14 @@ public sealed class RasterPaneHost : IPaneHost {
     private bool _nonWpfTickQueued;
     private bool _disposed;
 
+    public Func<Key, Option<AccessibilityNode>, IO<Control>> Native { get; init; } = static (_, _) => IO.pure<Control>(new Panel());
+
+    public Option<Action<Error>> Faulted { get; init; }
+
+    public Drawable Docked { get; }
+
+    public Shaping Shaping { get; } = new();
+
     public RasterPaneHost(TimeProvider clock) {
         _clock = clock;
         using (Bitmap probe = new(1, 1, PixelFormat.Format32bppRgba))
@@ -141,14 +149,6 @@ public sealed class RasterPaneHost : IPaneHost {
             .Run(_scope));
         Keyboard.ModifiersChanged += ModifiersChanged;
     }
-
-    public Func<Key, Option<AccessibilityNode>, IO<Control>> Native { get; init; } = static (_, _) => IO.pure<Control>(new Panel());
-
-    public Option<Action<Error>> Faulted { get; init; }
-
-    public Drawable Docked { get; }
-
-    public Shaping Shaping { get; } = new();
 
     private bool ShownForFrames => !_disposed && ((Docked.Loaded && Docked.Visible) || Floated.Exists(static held => held.Window.Form.Visible));
 
@@ -252,9 +252,34 @@ public sealed class RasterPaneHost : IPaneHost {
         return unit;
     }
 
+    private Unit Staged() {
+        if (_disposed) return unit;
+        if (_applyingDepth > 0) {
+            _deferredStage = true;
+            return unit;
+        }
+
+        SKPoint shift = Shift;
+        if (_placedShift != shift) {
+            Seq<IO<Unit>> moves = toSeq(_panes.Values).Filter(static pane => pane.Window.IsNone).Map(pane => Placed(pane));
+            _ = PaneHost.Observed(PaneChanges.Releasing(moves).RunSafe().Map(_ => ignore(_placedShift = shift)), nameof(Staged), Some(ReportFailure));
+            Docked.Invalidate(invalidateChildren: false);
+        }
+
+        Stage next = Measured();
+        if (_lastStage == Some(next)) return unit;
+        _lastStage = Some(next);
+        return ignore(Sent(new HostSignal.Staged(next)));
+    }
+
     // --- [SIGNALS]
 
     public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer) => IO.lift(() => PaneHost.OnUi(() => ignore(_answer = answer)));
+
+    private bool Sent(HostSignal signal)
+        => !_disposed && _changes.Admits(signal) && PaneHost.Observed(_answer(signal).RunSafe(), nameof(Sent), Some(ReportFailure)).IfFail(alternative: false);
+
+    // --- [PACING]
 
     public IO<Unit> Run(bool frames)
         => IO.lift(() => PaneHost.OnUi(() => {
@@ -283,29 +308,6 @@ public sealed class RasterPaneHost : IPaneHost {
     }
 
     private void Kicked() => Docked.Invalidate(new Rectangle(Point.Empty, new Size(1, 1)), invalidateChildren: false);
-
-    private bool Sent(HostSignal signal)
-        => !_disposed && _changes.Admits(signal) && PaneHost.Observed(_answer(signal).RunSafe(), nameof(Sent), Some(ReportFailure)).IfFail(alternative: false);
-
-    private Unit Staged() {
-        if (_disposed) return unit;
-        if (_applyingDepth > 0) {
-            _deferredStage = true;
-            return unit;
-        }
-
-        SKPoint shift = Shift;
-        if (_placedShift != shift) {
-            Seq<IO<Unit>> moves = toSeq(_panes.Values).Filter(static pane => pane.Window.IsNone).Map(pane => Placed(pane));
-            _ = PaneHost.Observed(PaneChanges.Releasing(moves).RunSafe().Map(_ => ignore(_placedShift = shift)), nameof(Staged), Some(ReportFailure));
-            Docked.Invalidate(invalidateChildren: false);
-        }
-
-        Stage next = Measured();
-        if (_lastStage == Some(next)) return unit;
-        _lastStage = Some(next);
-        return ignore(Sent(new HostSignal.Staged(next)));
-    }
 
     private Unit Ticked()
         => _frames && ShownForFrames

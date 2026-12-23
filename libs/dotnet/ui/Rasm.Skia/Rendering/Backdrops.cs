@@ -16,8 +16,6 @@ internal static class Backdrops {
     private static readonly float s_steepest = (float)SpecialFunctions.Erf(Spread / double.Sqrt(2d));
     private static readonly SKSamplingOptions s_linear = new(SKFilterMode.Linear);
 
-    // --- [SHADERS]
-
     private static readonly SKRuntimeEffect s_slope = SKRuntimeEffect.CreateShader("""
         uniform shader coverage;
         uniform float reach;
@@ -56,8 +54,6 @@ internal static class Backdrops {
             return half4(fromLinearSrgb(half3(c * (gain * gain * gain))) * dst.a, dst.a);
         }
         """, out _);
-
-    // --- [BACKDROPS]
 
     internal static Unit Drawn(SKCanvas canvas, PaintPass pass, LayoutNode node, PaintContext context, SKRect frame)
         => (from source in pass.Backdrop
@@ -166,8 +162,6 @@ internal static class Backdrops {
             using SKBlender lightness = s_lightness.ToBlender(curves);
             return new SKPaint { IsAntialias = true, Shader = rim, Blender = lightness };
         }));
-
-    // --- [SLOPES]
 
     private static Option<Material.Image> Sloped(FillContext held, Outline shape, float sigma, float density) {
         float margin = sigma + 2f / density;

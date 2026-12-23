@@ -35,13 +35,13 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
     }
 
     public sealed record Spline(Seq<SurfaceNode> Nodes, params Seq<double> Refinements) : FaceCurve {
+        private delegate rhino_status SolveEntry(rhino_rows* solved, rhino_rows* anchors, void** curve);
+
         public bool Periodic { get; init; }
         public bool CoveringSpace { get; init; }
 
         public Option<int> Levels { get; init; }
         public nuint MaxSamples { get; init; }
-
-        private delegate rhino_status SolveEntry(rhino_rows* solved, rhino_rows* anchors, void** curve);
 
         public IO<Seq<SurfaceNode>> Solved(Surface surface) => Solve(surface).Map(static solution => solution.Nodes);
 

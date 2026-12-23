@@ -114,20 +114,6 @@ public sealed record GrasshopperTree<T>(Map<GrasshopperPath, Seq<Option<T>>> Bra
         }));
 }
 
-public static class GrasshopperTree {
-    public static GrasshopperTree<T> Empty<T>() where T : notnull => new([]);
-
-    public static GrasshopperTree<T> OfItem<T>(T value) where T : notnull => OfList(Seq(Some(value)));
-
-    public static GrasshopperTree<T> OfValues<T>(Seq<T> items) where T : notnull => OfList(items.Map(static value => Some(value)));
-
-    public static GrasshopperTree<T> OfList<T>(Seq<Option<T>> items) where T : notnull => new(Map((GrasshopperPath.Root, items.Strict())));
-
-    public static Fin<GrasshopperTree<T>> OfBranches<T>(Seq<(GrasshopperPath Path, Seq<Option<T>> Items)> branches) where T : notnull
-        => Conversions.Unique(branches.Strict(), static row => row.Path)
-            .Map(static rows => new GrasshopperTree<T>(toMap(rows.Map(static row => (row.Path, row.Items.Strict())))));
-}
-
 internal sealed class GrasshopperPathJson : JsonConverter<GrasshopperPath> {
     public override GrasshopperPath Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => Decoded(reader.GetString());
 
@@ -140,4 +126,20 @@ internal sealed class GrasshopperPathJson : JsonConverter<GrasshopperPath> {
     private static GrasshopperPath Decoded(string? text)
         => Conversions.Present(text).ToFin(Fault.Of(RhinoReason.Unqualified, typeof(GrasshopperPath))).Bind(GrasshopperPath.Parse)
             .IfFail(static error => throw new JsonException(error.Message, error.ToException()));
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class GrasshopperTree {
+    public static GrasshopperTree<T> Empty<T>() where T : notnull => new([]);
+
+    public static GrasshopperTree<T> OfItem<T>(T value) where T : notnull => OfList(Seq(Some(value)));
+
+    public static GrasshopperTree<T> OfValues<T>(Seq<T> items) where T : notnull => OfList(items.Map(static value => Some(value)));
+
+    public static GrasshopperTree<T> OfList<T>(Seq<Option<T>> items) where T : notnull => new(Map((GrasshopperPath.Root, items.Strict())));
+
+    public static Fin<GrasshopperTree<T>> OfBranches<T>(Seq<(GrasshopperPath Path, Seq<Option<T>> Items)> branches) where T : notnull
+        => Conversions.Unique(branches.Strict(), static row => row.Path)
+            .Map(static rows => new GrasshopperTree<T>(toMap(rows.Map(static row => (row.Path, row.Items.Strict())))));
 }

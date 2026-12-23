@@ -15,11 +15,52 @@ using SuperLinq;
 
 namespace Rasm.Skia.Interfaces;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly union MessageValue(double, int, long, string, DateTimeOffset);
 
 public sealed partial record Messages(Func<CultureInfo, string, Option<string>> Pattern) : Monoid<Messages> {
+    private sealed class Formatter : IMessageFormatter {
+        public sealed record Template((string Before, FormatterRequest Request)[] Parts, string End) {
+            public Option<string> Literal => Parts.Length is 0 ? Some(End) : None;
+        }
+
+        private static readonly PatternParser s_parser = new();
+        private static readonly FormatterLibrary s_formats = [];
+        private static readonly MessageFormatter s_literals = new(useCache: false);
+        private static readonly ICache<string, Template> s_templates = new ConcurrentLruBuilder<string, Template>()
+            .WithKeyComparer(StringComparer.Ordinal).WithAtomicGetOrAdd().Build();
+        private static readonly string[] s_asciiDigits = NumberFormatInfo.InvariantInfo.NativeDigits;
+
+        CustomValueFormatter? IMessageFormatter.CustomValueFormatter => null;
+
+        public static Template Parsed(string pattern) => s_templates.GetOrAdd(pattern, static text => {
+            IFormatterRequestCollection requests = s_parser.Parse(new StringBuilder(text));
+            return new Template([.. requests.Select((request, index) => (
+                Decode(text[(index is 0 ? 0 : requests[index - 1].SourceLiteral.EndIndex + 1)..request.SourceLiteral.StartIndex]), request))],
+                Decode(text[(requests.Count is 0 ? 0 : requests[^1].SourceLiteral.EndIndex + 1)..]));
+        });
+
+        string IMessageFormatter.FormatMessage(string pattern, IReadOnlyDictionary<string, object?> argsMap, CultureInfo? culture) {
+            Template template = Parsed(pattern);
+            CultureInfo language = culture ?? CultureInfo.CurrentCulture;
+            return string.Concat(template.Parts.SelectMany(part => new[] { part.Before, Formatted(part.Request, argsMap, language) }).Append(template.End));
+        }
+
+        private string Formatted(FormatterRequest request, IReadOnlyDictionary<string, object?> arguments, CultureInfo culture) {
+            IFormatter format = s_formats.GetFormatter(request);
+            string rendered = arguments.TryGetValue(request.Variable, out object? value) || !format.VariableMustExist
+                ? format.Format(culture, request, arguments, value, this)
+                : throw new VariableNotFoundException(request.Variable);
+            string[] digits = value is not string && format is BaseValueFormatter or VariableFormatter ? culture.NumberFormat.NativeDigits : s_asciiDigits;
+            return digits.AsSpan().SequenceEqual(s_asciiDigits) ? rendered
+                : string.Concat(rendered.Select(character => char.IsAsciiDigit(character) ? digits[character - '0'] : char.ToString(character)));
+        }
+
+        private static string Decode(string literal)
+            => literal.Contains('\'', StringComparison.Ordinal) ? s_literals.FormatMessage(literal, FrozenDictionary<string, object?>.Empty, CultureInfo.InvariantCulture) : literal;
+    }
+
     public static Messages Empty { get; } = new(static (_, _) => None);
 
     private static readonly ConditionalWeakTable<Assembly, Messages> s_catalogs = [];
@@ -80,47 +121,6 @@ public sealed partial record Messages(Func<CultureInfo, string, Option<string>> 
             using JsonDocument? document = stream is null ? null : JsonDocument.Parse(stream);
             return document is null || document.RootElement.ValueKind is JsonValueKind.Null ? []
                 : [.. document.RootElement.EnumerateObject().Reverse().Select(static entry => (entry.Name, entry.Value.GetString()))];
-        }
-    }
-
-    private sealed class Formatter : IMessageFormatter {
-        private static readonly PatternParser s_parser = new();
-        private static readonly FormatterLibrary s_formats = [];
-        private static readonly MessageFormatter s_literals = new(useCache: false);
-        private static readonly ICache<string, Template> s_templates = new ConcurrentLruBuilder<string, Template>()
-            .WithKeyComparer(StringComparer.Ordinal).WithAtomicGetOrAdd().Build();
-        private static readonly string[] s_asciiDigits = NumberFormatInfo.InvariantInfo.NativeDigits;
-
-        CustomValueFormatter? IMessageFormatter.CustomValueFormatter => null;
-
-        public static Template Parsed(string pattern) => s_templates.GetOrAdd(pattern, static text => {
-            IFormatterRequestCollection requests = s_parser.Parse(new StringBuilder(text));
-            return new Template([.. requests.Select((request, index) => (
-                Decode(text[(index is 0 ? 0 : requests[index - 1].SourceLiteral.EndIndex + 1)..request.SourceLiteral.StartIndex]), request))],
-                Decode(text[(requests.Count is 0 ? 0 : requests[^1].SourceLiteral.EndIndex + 1)..]));
-        });
-
-        string IMessageFormatter.FormatMessage(string pattern, IReadOnlyDictionary<string, object?> argsMap, CultureInfo? culture) {
-            Template template = Parsed(pattern);
-            CultureInfo language = culture ?? CultureInfo.CurrentCulture;
-            return string.Concat(template.Parts.SelectMany(part => new[] { part.Before, Formatted(part.Request, argsMap, language) }).Append(template.End));
-        }
-
-        private string Formatted(FormatterRequest request, IReadOnlyDictionary<string, object?> arguments, CultureInfo culture) {
-            IFormatter format = s_formats.GetFormatter(request);
-            string rendered = arguments.TryGetValue(request.Variable, out object? value) || !format.VariableMustExist
-                ? format.Format(culture, request, arguments, value, this)
-                : throw new VariableNotFoundException(request.Variable);
-            string[] digits = value is not string && format is BaseValueFormatter or VariableFormatter ? culture.NumberFormat.NativeDigits : s_asciiDigits;
-            return digits.AsSpan().SequenceEqual(s_asciiDigits) ? rendered
-                : string.Concat(rendered.Select(character => char.IsAsciiDigit(character) ? digits[character - '0'] : char.ToString(character)));
-        }
-
-        private static string Decode(string literal)
-            => literal.Contains('\'', StringComparison.Ordinal) ? s_literals.FormatMessage(literal, FrozenDictionary<string, object?>.Empty, CultureInfo.InvariantCulture) : literal;
-
-        public sealed record Template((string Before, FormatterRequest Request)[] Parts, string End) {
-            public Option<string> Literal => Parts.Length is 0 ? Some(End) : None;
         }
     }
 }

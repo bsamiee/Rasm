@@ -10,12 +10,9 @@ using Wacton.Unicolour;
 
 namespace Rasm.Skia.Styling;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<StyleSheet> {
-
-    // --- [CACHES]
-
     private static readonly FastConcurrentLru<IconFamily, StyleSheet> s_sheets = new(capacity: 16);
     private static readonly ConditionalWeakTable<StyleSheet, ConditionalWeakTable<StyleRole, ViewStyle>> s_prepared = [];
     private static readonly ConditionalWeakTable<StyleSheet, ConditionalWeakTable<StyleSheet, StyleSheet>> s_combined = [];
@@ -53,7 +50,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     private static readonly TextFace s_semiBold = new() { Weight = SKFontStyleWeight.SemiBold };
     private static readonly TextFace s_italic = new() { Italic = true };
 
-    // --- [MATERIALS]
+    // --- [STYLES]
 
     private static readonly Material s_shimmer = Material.Drawn.Validated(
         """
@@ -68,8 +65,6 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         }
         """,
         colors: HashMap(("base", s_strong with { Alpha = new Fraction(0.12f) }), ("sweep", s_accent))).ThrowIfFail();
-
-    // --- [DEFAULTS]
 
     private static readonly Shape s_pill = new Shape.Capsule();
     private static readonly ViewStyle s_ringed = Stroked(s_accent);

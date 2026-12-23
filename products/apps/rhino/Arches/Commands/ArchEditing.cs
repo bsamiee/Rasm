@@ -33,10 +33,10 @@ namespace Arches.Commands;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class ArchEditing {
+    internal sealed record StoneOutput(bool KeepOriginal = false);
+
     internal const string AlongCurve = "Along";
     internal const string Straight = nameof(Straight);
-
-    // --- [SELECTION]
 
     private static readonly ObjectRequest s_pickArches = new(ObjectType.Curve | ObjectType.Brep) {
         Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => ArchState.OwnerOf(found).IsSome), End = new SelectionEnd.OnEnter(),
@@ -44,10 +44,6 @@ internal static class ArchEditing {
 
     private static readonly Prompt<Seq<ObjRef>, Seq<Guid>> s_arches = Prompt.Of("Select arches", s_pickArches,
         static picks => IO.pure(picks.Choose(static pick => Optional(pick.Object()).Bind(ArchState.OwnerOf).Map(static owner => owner.Id)).Distinct().Strict()));
-
-    internal static IO<Unit> Selected(RhinoDoc doc, Seq<Guid> ids) => Selection.OfObjects(ids).Select(doc, SelectionChange.Replaced);
-
-    // --- [EDIT]
 
     private static readonly Domain<ArchType>.Offered s_profiles = new(toSeq(ArchType.Items));
 
@@ -61,6 +57,39 @@ internal static class ArchEditing {
             run.Commit(commit.Name, source.Apply(commit, targets)) >> CommandRun.Tell(commit.Name)))) {
         Presentation = new("ArchEdit") { Caption = "Edit", Help = "Edit arches by typing their values", Icon = ArchesPlugIn.Icon("Edit") },
     };
+
+    public static CommandDefinition Thrust { get; } = new("ArchThrust", new CommandInput.Document(static run =>
+        from selected in s_arches.Ask(run.Document)
+        let masonry = selected.Filter(id => Optional(run.Document.Objects.FindId(id)).Exists(owner =>
+            ArchObjects.Definition.State(owner).ToOption().Exists(static arch => arch.Ring.IsSome))).Strict()
+        from available in IO.lift(() => Fault.Unless(!masonry.IsEmpty, ArchReason.NoStones, selected))
+        from changed in ArchState.Pinned(run.Document).SwapIO(prior => masonry.ForAll(prior.Contains)
+            ? prior.RemoveRange(masonry) : prior.AddRange(masonry))
+        select unit)) {
+        Presentation = new("ArchThrust") { Caption = "Thrust", Help = "Show or hide the thrust line through the selected stone arches", Icon = ArchesPlugIn.Icon(nameof(Thrust)) },
+    };
+
+    internal static Property<StoneOutput, bool> KeepOriginal { get; } = Property.Of(static (StoneOutput settings) => settings.KeepOriginal);
+
+    public static CommandDefinition Stones { get; } = new("ArchStones", new CommandInput.Document(static run =>
+        (from request in StoneSelection(run)
+         from tolerances in Tolerances.Read(run.Document, Space.Model)
+         let format = RhinoQuantities.Of(run.Document, coordinates: true)
+         let volume = new Notation.Spatial { Power = 3 }
+         from prepared in request.Ids.MapM(id => Cut(run.Document, tolerances, id, request.Output.KeepOriginal, value => format.Write(volume, value)))
+         let said = Said(prepared.Sum(static held => held.Members.Count))
+         from placed in run.Commit(said, EditTransaction.Run(transaction =>
+             from pieces in prepared.MapM(held => Loosened(run.Document, transaction, held.Source, held.Name, held.Members))
+             from selected in Selected(run.Document, pieces.Flatten().Strict())
+             select unit))
+         from told in CommandRun.Tell(said)
+         select unit).Bracket()) { Properties = CommandProperties.Of(Some(new StoneOutput()), [KeepOriginal]) }) {
+        Presentation = new("ArchStones") { Caption = "Stones", Help = "Make every stone its own solid, numbered from the left foot", Icon = ArchesPlugIn.Icon("Stones") },
+    };
+
+    // --- [ARCHES]
+
+    internal static IO<Unit> Selected(RhinoDoc doc, Seq<Guid> ids) => Selection.OfObjects(ids).Select(doc, SelectionChange.Replaced);
 
     internal static Seq<Command<ArchState>> RowOptions(RhinoDoc doc, StateSource<ArchState> source,
         Func<Commit<ArchState>, Option<HashSet<Key>>, IO<Unit>> written) => [
@@ -78,22 +107,7 @@ internal static class ArchEditing {
         },
     ];
 
-    public static CommandDefinition Thrust { get; } = new("ArchThrust", new CommandInput.Document(static run =>
-        from selected in s_arches.Ask(run.Document)
-        let masonry = selected.Filter(id => Optional(run.Document.Objects.FindId(id)).Exists(owner =>
-            ArchObjects.Definition.State(owner).ToOption().Exists(static arch => arch.Ring.IsSome))).Strict()
-        from available in IO.lift(() => Fault.Unless(!masonry.IsEmpty, ArchReason.NoStones, selected))
-        from changed in ArchState.Pinned(run.Document).SwapIO(prior => masonry.ForAll(prior.Contains)
-            ? prior.RemoveRange(masonry) : prior.AddRange(masonry))
-        select unit)) {
-        Presentation = new("ArchThrust") { Caption = "Thrust", Help = "Show or hide the thrust line through the selected stone arches", Icon = ArchesPlugIn.Icon(nameof(Thrust)) },
-    };
-
     // --- [STONES]
-
-    internal sealed record StoneOutput(bool KeepOriginal = false);
-
-    internal static Property<StoneOutput, bool> KeepOriginal { get; } = Property.Of(static (StoneOutput settings) => settings.KeepOriginal);
 
     private static IO<(Seq<Guid> Ids, StoneOutput Output)> StoneSelection(CommandRun run) {
         IO<(Seq<Guid> Ids, StoneOutput Output)> Asked(Request<Seq<ObjRef>> request)
@@ -114,22 +128,6 @@ internal static class ArchEditing {
             RunMode.Interactive => Asked(s_arches.Request),
         };
     }
-
-    public static CommandDefinition Stones { get; } = new("ArchStones", new CommandInput.Document(static run =>
-        (from request in StoneSelection(run)
-         from tolerances in Tolerances.Read(run.Document, Space.Model)
-         let format = RhinoQuantities.Of(run.Document, coordinates: true)
-         let volume = new Notation.Spatial { Power = 3 }
-         from prepared in request.Ids.MapM(id => Cut(run.Document, tolerances, id, request.Output.KeepOriginal, value => format.Write(volume, value)))
-         let said = Said(prepared.Sum(static held => held.Members.Count))
-         from placed in run.Commit(said, EditTransaction.Run(transaction =>
-             from pieces in prepared.MapM(held => Loosened(run.Document, transaction, held.Source, held.Name, held.Members))
-             from selected in Selected(run.Document, pieces.Flatten().Strict())
-             select unit))
-         from told in CommandRun.Tell(said)
-         select unit).Bracket()) { Properties = CommandProperties.Of(Some(new StoneOutput()), [KeepOriginal]) }) {
-        Presentation = new("ArchStones") { Caption = "Stones", Help = "Make every stone its own solid, numbered from the left foot", Icon = ArchesPlugIn.Icon("Stones") },
-    };
 
     private static string Said(int count)
         => count switch {

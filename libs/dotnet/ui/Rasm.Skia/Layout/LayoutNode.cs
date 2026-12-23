@@ -43,8 +43,6 @@ internal sealed partial class NodeTrait {
     internal static uint Evaluate(LayoutNode layout) => toSeq(Items).Fold(0u, (mask, trait) => trait.Marks(layout) ? mask | trait.Key : mask);
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 internal sealed record LayoutPass(HashMap<Seq<Key>, LayoutNode> Prior,
     HashMap<Seq<Key>, HashSet<StyleState>> Live, Shaping Shaping, QuantityFormat Format, Tier Tier, float Width) {
     internal HashMap<Seq<Key>, SKRect> Shown { get; init; }
@@ -66,14 +64,33 @@ internal sealed record AvailableSpace(LayoutPass Pass, LayoutNode Layout, Physic
 }
 
 internal closed record LayoutNode {
+    internal sealed record Box : LayoutNode;
+
+    internal sealed record Text(View.Text Written, Typeset Typeset, Inking Inking) : LayoutNode {
+        internal SKPoint Origin { get; init; }
+
+        private protected override SKRect Ink(Option<PlotFrame> plot) {
+            SKRect box = base.Ink(plot);
+            return View is View.Mark { Figure: Figure.Label label }
+                ? plot.Map(frame => {
+                    using SKPath path = Outline.Built(builder => label.Along.Edges(builder, frame,
+                        new Pen(Style[StyleLength.Stroke], Style[StyleLength.Spacing]) { Icon = Style[StyleLength.Icon] }));
+                    float outset = Typeset.PathOutset + Overhang;
+                    return path.IsEmpty ? box : Joined(box, SKRect.Inflate(path.Bounds, outset, outset));
+                }).IfNone(box)
+                : Joined(box, StraightInk());
+
+            SKRect StraightInk() {
+                SKRect set = SKRect.Create(Frame.Location + Origin, Typeset.Size);
+                SKRect painted = Typeset.Overhang;
+                return new SKRect(set.Left - float.Max(Overhang, painted.Left), set.Top - float.Max(Overhang, painted.Top),
+                    set.Right + float.Max(Overhang, painted.Right), set.Bottom + float.Max(Overhang, painted.Bottom));
+            }
+        }
+    }
+
     private static readonly ConditionalWeakTable<LayoutNode, Lazy<float>> s_minimumWidths = [];
     private readonly object _structure = new();
-
-    public virtual bool Equals([NotNullWhen(true)] LayoutNode? other) => ReferenceEquals(this, other);
-
-    public override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
-
-    // --- [FACTS]
 
     internal required Seq<Key> Path { get; init; }
     internal required View View { get; init { field = value; Settled = None; } }
@@ -84,7 +101,6 @@ internal closed record LayoutNode {
     internal HashMap<int, float> Columns { get; init { field = value; _structure = new(); } }
     internal Option<(float CrossExtent, VirtualExtentIndex Index)> Virtual { get; init; }
     internal bool Mirrors { get; init; }
-    internal bool HasSharedColumns => HasSharedMembers || View is View.Grid { Columns.Shared.IsSome: true };
     internal SKSize Offer { get; init; }
     internal SKSize Intrinsic { get; init; }
     internal SKRect Frame { get; init { field = value; Settled = None; } }
@@ -97,10 +113,16 @@ internal closed record LayoutNode {
     private Option<(Option<PlotFrame> Plot, Option<float> Rounded, SKRect Ink, SKRect Reach,
         SKRect Touch, uint Self, uint Subtree, HashMap<LayoutNode, float> StickyLimits)> Settled { get; init; }
 
+    public virtual bool Equals([NotNullWhen(true)] LayoutNode? other) => ReferenceEquals(this, other);
+
+    public override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
+
+    internal bool HasSharedColumns => HasSharedMembers || View is View.Grid { Columns.Shared.IsSome: true };
+
     internal Lazy<float> Least => s_minimumWidths.GetValue(this, static node => new(
         () => Layouts.Measure(node, PhysicalAxis.Horizontal, float.PositiveInfinity, minimum: true)));
 
-    // --- [PROJECTIONS]
+    // --- [BOUNDS]
 
     internal SKRect ContentBox {
         get {
@@ -108,6 +130,12 @@ internal closed record LayoutNode {
             return SKRect.Create(inset, inset, float.Max(0f, Frame.Width - 2f * inset), float.Max(0f, Frame.Height - 2f * inset));
         }
     }
+
+    internal float Inset => View.Style.Role.IsSome ? Style[StyleLength.Inset] : 0f;
+
+    private float Overhang => View.Style.Role.IsSome || View.Traced.IsSome ? Style.Overhang : 0f;
+
+    private protected virtual SKRect Ink(Option<PlotFrame> plot) => SKRect.Inflate(Frame, Overhang, Overhang);
 
     private SKRect InkBounds => Settled.Map(static held => held.Ink).IfNone(() => Ink(None));
 
@@ -125,74 +153,24 @@ internal closed record LayoutNode {
 
     internal SKRect LocalLayerBounds => NodePlace.Absolute(LayerBounds, SKPoint.Empty - Frame.Location);
 
-    internal Seq<LayoutNode> Preorder => toSeq(SuperEnumerable.TraverseDepthFirst(this, static held => held.Children));
-
-    internal Seq<Icon.Art> Artwork
-        => (View.Case<View.Glyph>().Map(static glyph => glyph.Icon).ToSeq()
-            + (View.Style.Role.IsSome || View.Traced.IsSome ? Style.Inputs.Arts : [])
-            + View.Traced.ToSeq().Bind(static figure => figure.Art).Map(static marker => marker.Icon))
-            .Choose(static icon => Optional(icon as Icon.Art));
-
-    internal bool Timed
-        => (View.Style.Role.IsSome && Style.Inputs.Timed) || View is View.Image { Source: ImageSource.Encoded { Animated: true } }
-            || Artwork.Exists(art => art.AnimatedIn(Inner.Background));
-
-    internal bool Visible => Alpha > 0f;
-
-    internal Option<SKMatrix> Transform => View.Style.Transform.Map(turn => Turned(turn, SKPoint.Empty));
-
-    internal float Inset => View.Style.Role.IsSome ? Style[StyleLength.Inset] : 0f;
-
-    internal bool HasBackground => View.Style.Role.IsSome && View.AcceptsBackground && (!Style.Fills.IsEmpty || !Style.Strokes.IsEmpty);
-
-    internal bool ClipsContent => View.Style.Role.IsSome && Style.Cascaded.Clip.Exists(static clip => clip is Clipping.Content);
-    internal bool Clips(View child) => View.Clips(child) || ClipsContent;
-
-    internal bool IsHandle => Path.Last == Some(Key.Slot.Handle);
-
-    internal Option<Text> TextNode => this is Text text ? Some(text) : None;
-
-    internal float Alpha => (float)View.Style.Opacity * (ReferenceEquals(Style, Cascade.Enclosing) ? 1f : Style.Opacity);
-
-    internal Option<Seq<Key>> Lead => View.Behavior.Part.Bind(part => part.Revealed(this));
-
-    private HashSet<StyleState> States => View.Style.States.Union(Live);
-
-    private float Overhang => View.Style.Role.IsSome || View.Traced.IsSome ? Style.Overhang : 0f;
-
-    private protected virtual SKRect Ink(Option<PlotFrame> plot) => SKRect.Inflate(Frame, Overhang, Overhang);
-
-    internal Option<PlotFrame> Plotted(SKPoint origin) => View.Case<View.Plotted>().Map(plotted => plotted.Plane.In(Data).Translated(origin));
-
-    private uint SelfTraits => Settled.Map(static held => held.Self).IfNone(() => NodeTrait.Evaluate(this));
-
-    private uint SubtreeTraits => Settled.Map(static held => held.Subtree).IfNone(() => SelfTraits);
-
-    internal bool HasTrait(NodeTrait trait) => (SubtreeTraits & trait.Key) is not 0u;
-
-    internal bool SameStructure(LayoutNode other) => ReferenceEquals(_structure, other._structure);
-
-    internal Seq<LayoutNode> Bearing(NodeTrait trait) => HasTrait(trait)
-        ? toSeq(SuperEnumerable.TraverseDepthFirst(this, node => node.Children.Filter(child => child.HasTrait(trait))))
-            .Filter(node => (node.SelfTraits & trait.Key) is not 0u)
-        : [];
+    // --- [PLACEMENT]
 
     internal Sizing Sized(PhysicalAxis along) => along.Map(horizontal: View.BoxSizing.Width, vertical: View.BoxSizing.Height);
 
-    internal RoleStyle Styled(StyleRole role) => Cascade.Resolve(role, States);
+    internal Option<SKMatrix> Transform => View.Style.Transform.Map(turn => Turned(turn, SKPoint.Empty));
 
-    internal RoleStyle Within(StyleRole role) => Inner.Resolve(role, States);
+    internal SKMatrix Turned(SKMatrix turn, SKPoint origin) {
+        SKPoint pivot = new(origin.X + Frame.Width / 2f, origin.Y + Frame.Height / 2f);
+        return SKMatrix.CreateTranslation(-pivot.X, -pivot.Y).PostConcat(turn).PostConcat(SKMatrix.CreateTranslation(pivot.X, pivot.Y));
+    }
+
+    internal Option<PlotFrame> Plotted(SKPoint origin) => View.Case<View.Plotted>().Map(plotted => plotted.Plane.In(Data).Translated(origin));
 
     internal SKRect Pictured(View.Image image) => image.Rules.Fitted(ContentBox, image.Source.Info.Size);
 
     internal SKRect Flowed(SKRect rect, bool mirrors) {
         double across = double.Max(Frame.Width, 2d * Inset);
         return mirrors ? new SKRect((float)(across - rect.Right), rect.Top, (float)(across - rect.Left), rect.Bottom) : rect;
-    }
-
-    internal SKMatrix Turned(SKMatrix turn, SKPoint origin) {
-        SKPoint pivot = new(origin.X + Frame.Width / 2f, origin.Y + Frame.Height / 2f);
-        return SKMatrix.CreateTranslation(-pivot.X, -pivot.Y).PostConcat(turn).PostConcat(SKMatrix.CreateTranslation(pivot.X, pivot.Y));
     }
 
     internal SKPoint Stuck(LayoutNode child, SKPoint origin, SKRect clip)
@@ -206,6 +184,58 @@ internal closed record LayoutNode {
             float end = direction * (axis.Of(origin) + limit) - axis.Of(child.Frame.Size);
             return (SKPoint)axis.With(Vector2.Zero, direction * (float.Clamp(edge, start, float.Max(start, end)) - start));
         }).IfNone(SKPoint.Empty);
+
+    // --- [STYLING]
+
+    internal float Alpha => (float)View.Style.Opacity * (ReferenceEquals(Style, Cascade.Enclosing) ? 1f : Style.Opacity);
+
+    internal bool Visible => Alpha > 0f;
+
+    internal bool HasBackground => View.Style.Role.IsSome && View.AcceptsBackground && (!Style.Fills.IsEmpty || !Style.Strokes.IsEmpty);
+
+    internal bool ClipsContent => View.Style.Role.IsSome && Style.Cascaded.Clip.Exists(static clip => clip is Clipping.Content);
+    internal bool Clips(View child) => View.Clips(child) || ClipsContent;
+
+    private HashSet<StyleState> States => View.Style.States.Union(Live);
+
+    internal RoleStyle Styled(StyleRole role) => Cascade.Resolve(role, States);
+
+    internal RoleStyle Within(StyleRole role) => Inner.Resolve(role, States);
+
+    internal Seq<Icon.Art> Artwork
+        => (View.Case<View.Glyph>().Map(static glyph => glyph.Icon).ToSeq()
+            + (View.Style.Role.IsSome || View.Traced.IsSome ? Style.Inputs.Arts : [])
+            + View.Traced.ToSeq().Bind(static figure => figure.Art).Map(static marker => marker.Icon))
+            .Choose(static icon => Optional(icon as Icon.Art));
+
+    internal bool Timed
+        => (View.Style.Role.IsSome && Style.Inputs.Timed) || View is View.Image { Source: ImageSource.Encoded { Animated: true } }
+            || Artwork.Exists(art => art.AnimatedIn(Inner.Background));
+
+    // --- [STRUCTURE]
+
+    internal Seq<LayoutNode> Preorder => toSeq(SuperEnumerable.TraverseDepthFirst(this, static held => held.Children));
+
+    internal bool IsHandle => Path.Last == Some(Key.Slot.Handle);
+
+    internal Option<Text> TextNode => this is Text text ? Some(text) : None;
+
+    internal Option<Seq<Key>> Lead => View.Behavior.Part.Bind(part => part.Revealed(this));
+
+    internal bool SameStructure(LayoutNode other) => ReferenceEquals(_structure, other._structure);
+
+    // --- [TRAITS]
+
+    private uint SelfTraits => Settled.Map(static held => held.Self).IfNone(() => NodeTrait.Evaluate(this));
+
+    private uint SubtreeTraits => Settled.Map(static held => held.Subtree).IfNone(() => SelfTraits);
+
+    internal bool HasTrait(NodeTrait trait) => (SubtreeTraits & trait.Key) is not 0u;
+
+    internal Seq<LayoutNode> Bearing(NodeTrait trait) => HasTrait(trait)
+        ? toSeq(SuperEnumerable.TraverseDepthFirst(this, node => node.Children.Filter(child => child.HasTrait(trait))))
+            .Filter(node => (node.SelfTraits & trait.Key) is not 0u)
+        : [];
 
     // --- [SETTLING]
 
@@ -268,31 +298,4 @@ internal closed record LayoutNode {
         => other is { Width: > 0f, Height: > 0f }
             ? reach is { Width: > 0f, Height: > 0f } ? SKRect.Union(reach, other) : other
             : reach;
-
-    // --- [CASES]
-
-    internal sealed record Box : LayoutNode;
-
-    internal sealed record Text(View.Text Written, Typeset Typeset, Inking Inking) : LayoutNode {
-        internal SKPoint Origin { get; init; }
-
-        private protected override SKRect Ink(Option<PlotFrame> plot) {
-            SKRect box = base.Ink(plot);
-            return View is View.Mark { Figure: Figure.Label label }
-                ? plot.Map(frame => {
-                    using SKPath path = Outline.Built(builder => label.Along.Edges(builder, frame,
-                        new Pen(Style[StyleLength.Stroke], Style[StyleLength.Spacing]) { Icon = Style[StyleLength.Icon] }));
-                    float outset = Typeset.PathOutset + Overhang;
-                    return path.IsEmpty ? box : Joined(box, SKRect.Inflate(path.Bounds, outset, outset));
-                }).IfNone(box)
-                : Joined(box, StraightInk());
-
-            SKRect StraightInk() {
-                SKRect set = SKRect.Create(Frame.Location + Origin, Typeset.Size);
-                SKRect painted = Typeset.Overhang;
-                return new SKRect(set.Left - float.Max(Overhang, painted.Left), set.Top - float.Max(Overhang, painted.Top),
-                    set.Right + float.Max(Overhang, painted.Right), set.Bottom + float.Max(Overhang, painted.Bottom));
-            }
-        }
-    }
 }

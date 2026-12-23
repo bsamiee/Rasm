@@ -43,14 +43,25 @@ internal sealed record RuiElement(XElement Element, HostPlatforms Scope, Seq<Rui
 }
 
 internal sealed class RuiDocument(Guid plugInId, Assembly source) {
-
-    internal Guid Id { get; } = plugInId;
-    internal Option<IconResource> DefaultIcon { get; } = IconResource.PlugIn(source);
-
-    // --- [LOCALIZATION]
+    private sealed record Layout(int Index, HostPlatforms Scope, Seq<RuiTab> Tabs);
 
     private static readonly int s_english = CultureInfo.GetCultureInfo("en-US", predefinedOnly: true).LCID;
     private static readonly XName s_source = Locale(s_english);
+    private static readonly Seq<string> s_ignored = ["mac", "win", "linux"];
+
+    private static readonly XmlWriterSettings s_settings =
+        new() { Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), OmitXmlDeclaration = true, Indent = true, Async = true };
+
+    private static readonly Seq<(Type Contract, Func<object?, Option<PlugInDefinition>> Read)> s_definitions = [
+        Defining<PlugInDefinition>(static definition => definition),
+        Defining<RendererDefinition>(static definition => definition.PlugIn),
+        Defining<FileDefinition<FileReadOptions>>(static definition => definition.PlugIn),
+        Defining<FileDefinition<FileWriteOptions>>(static definition => definition.PlugIn),
+        Defining<DigitizerDefinition>(static definition => definition.PlugIn),
+    ];
+
+    internal Guid Id { get; } = plugInId;
+    internal Option<IconResource> DefaultIcon { get; } = IconResource.PlugIn(source);
 
     private readonly ILookup<string, (XName Locale, string Text)> _localized = (
         from name in source.GetManifestResourceNames()
@@ -71,15 +82,17 @@ internal sealed class RuiDocument(Guid plugInId, Assembly source) {
         .DistinctBy(static row => (row.Key, row.Locale))
         .ToLookup(static row => row.Key, static row => (row.Locale, row.Text), StringComparer.Ordinal);
 
+    private readonly HostPlatforms _target = RuiElement.Coverage(source.GetCustomAttributes<SupportedOSPlatformAttribute>()
+        .SelectMany(os => RuiElement.Hosts.Filter(platform => os.PlatformName.StartsWith(platform.PlatformName, StringComparison.OrdinalIgnoreCase))));
+
+    // --- [LOCALIZATION]
+
     private static XName Locale(int lcid) => string.Create(CultureInfo.InvariantCulture, $"locale_{lcid}");
 
     internal XElement Text(string element, string english)
         => new(element, new XElement(s_source, english), _localized[english].Select(static row => new XElement(row.Locale, row.Text)));
 
     // --- [ICONS]
-
-    private readonly HostPlatforms _target = RuiElement.Coverage(source.GetCustomAttributes<SupportedOSPlatformAttribute>()
-        .SelectMany(os => RuiElement.Hosts.Filter(platform => os.PlatformName.StartsWith(platform.PlatformName, StringComparison.OrdinalIgnoreCase))));
 
     internal Seq<XAttribute> Bitmap(Option<IconResource> icon) => icon.Map(held => new XAttribute("bitmap_id", IconId(held))).ToSeq();
 
@@ -152,19 +165,6 @@ internal sealed class RuiDocument(Guid plugInId, Assembly source) {
     }
 
     // --- [FILES]
-
-    private static readonly Seq<string> s_ignored = ["mac", "win", "linux"];
-
-    private static readonly XmlWriterSettings s_settings =
-        new() { Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), OmitXmlDeclaration = true, Indent = true, Async = true };
-
-    private static readonly Seq<(Type Contract, Func<object?, Option<PlugInDefinition>> Read)> s_definitions = [
-        Defining<PlugInDefinition>(static definition => definition),
-        Defining<RendererDefinition>(static definition => definition.PlugIn),
-        Defining<FileDefinition<FileReadOptions>>(static definition => definition.PlugIn),
-        Defining<FileDefinition<FileWriteOptions>>(static definition => definition.PlugIn),
-        Defining<DigitizerDefinition>(static definition => definition.PlugIn),
-    ];
 
     public static IO<Unit> Write(FilePath plugIn, FilePath rui)
         => from named in IO.lift(() => Fault.Unless(
@@ -243,10 +243,6 @@ internal sealed class RuiDocument(Guid plugInId, Assembly source) {
                 ? (Fin<XElement>)first
                 : Fault.Of(RuiReason.Repeated, first.Element("text")?.Elements().FirstOrDefault()?.Value ?? group.Key);
         }).As();
-
-    // --- [LAYOUT]
-
-    private sealed record Layout(int Index, HostPlatforms Scope, Seq<RuiTab> Tabs);
 
     private Fin<(Seq<XElement> Groups, Seq<RuiElement> Bars)> Toolbars(RuiFile declared) {
         Func<(ToolbarDefinition Toolbar, HostPlatforms Scope), ToolbarLayout> layoutOf = memo(((ToolbarDefinition Toolbar, HostPlatforms Scope) row) => {

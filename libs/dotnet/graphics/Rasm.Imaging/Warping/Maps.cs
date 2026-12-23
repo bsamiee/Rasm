@@ -106,28 +106,16 @@ public closed record Displacement {
     public sealed record Turbulence(NoiseSource Source, Vector2 Amount, double Time, HashSeed Seed) : Displacement;
 
     public sealed record Kaleidoscope : Displacement {
-        private Kaleidoscope(int count, float rotation, float zoom) => (Count, Rotation, Zoom) = (count, rotation, zoom);
-
         public int Count { get; }
         public float Rotation { get; }
         public float Zoom { get; }
+
+        private Kaleidoscope(int count, float rotation, float zoom) => (Count, Rotation, Zoom) = (count, rotation, zoom);
 
         [MethodShape]
         public static Fin<Kaleidoscope> Validated(int count, float rotation, float zoom)
             => Fault.Unless(count >= 1 && float.IsFinite(rotation) && zoom is > 0f and < float.PositiveInfinity, ImagingReason.Range, (count, rotation, zoom))
                 .Map(_ => new Kaleidoscope(count, rotation, zoom));
-    }
-}
-
-internal static class Quadrature {
-    extension(GaussLegendreRule rule) {
-        internal GaussLegendreRule On(double begin, double end)
-            => rule.IntervalBegin == begin && rule.IntervalEnd == end ? rule : new GaussLegendreRule(begin, end, rule.Order);
-
-        internal Seq<T> Project<T>(Func<double, float, T> sample)
-            => toSeq(Range(0, rule.Order)).Map(index => sample(rule.GetAbscissa(index), (float)rule.GetWeight(index)));
-
-        internal Seq<Vector2> Samples => rule.Project(static (position, weight) => new Vector2((float)position, weight));
     }
 }
 
@@ -202,4 +190,18 @@ public closed record CoordinateMap {
                    .Map(shifted => new WarpSample(map(shifted), Vector4.Max(Vector4.Zero, gains) * node.Weight));
            }).As()
            select samples;
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class Quadrature {
+    extension(GaussLegendreRule rule) {
+        internal GaussLegendreRule On(double begin, double end)
+            => rule.IntervalBegin == begin && rule.IntervalEnd == end ? rule : new GaussLegendreRule(begin, end, rule.Order);
+
+        internal Seq<T> Project<T>(Func<double, float, T> sample)
+            => toSeq(Range(0, rule.Order)).Map(index => sample(rule.GetAbscissa(index), (float)rule.GetWeight(index)));
+
+        internal Seq<Vector2> Samples => rule.Project(static (position, weight) => new Vector2((float)position, weight));
+    }
 }

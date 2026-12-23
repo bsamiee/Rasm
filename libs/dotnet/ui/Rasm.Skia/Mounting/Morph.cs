@@ -10,8 +10,6 @@ public interface IInterpolated<TSelf> where TSelf : IInterpolated<TSelf> {
     public float Distance(TSelf to);
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record Morph<T>(T From, T To, NodaTime.Duration Start, TimingCurve Curve) where T : IInterpolated<T> {
     private const double Probe = 1d / 256d;
 

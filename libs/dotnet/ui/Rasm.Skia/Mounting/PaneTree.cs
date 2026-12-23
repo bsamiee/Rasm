@@ -14,25 +14,13 @@ using SuperLinq;
 
 namespace Rasm.Skia.Mounting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record PaneTree {
-
-    // --- [STATE]
-
     private readonly Lazy<Seq<(Seq<Key> Path, LivePicture Live, SKSize Footprint, SKRect Frame, SKRect Clip)>> _pictured;
     private readonly Lazy<(Seq<BackdropShape> Backdrops, HashMap<Key, (SKRect Frame, SKRect Clip)> Placed, Seq<(SKRect Reach, SKRect Bounds)> Sampling)> _hosting;
     private readonly Lazy<(HashMap<Seq<Key>, Scroller> Scrollers, HashMap<Seq<Key>, SKPoint> Shifts)> _scrolling;
     private readonly Lazy<SpatialIndex<PlacedNode>> _spatial;
-
-    internal PaneTree(Key pane, Tier tier, LayoutPass pass, LayoutNode layout, HashMap<Seq<Key>, LayoutNode> index, HashMap<Seq<Key>, float> offsets, HashMap<Seq<Key>, LayoutNode> fragments,
-        Option<ResourceCache<OutlineKey, Outline>> outlines = default) {
-        (Pane, Tier, Pass, Outlines, Layout, Index, Fragments) = (pane, tier, pass,
-            outlines.IfNone(static () => new ResourceCache<OutlineKey, Outline>(static value => value.Dispose())), layout, index, fragments);
-        Offsets = toHashMap(Bearing(NodeTrait.Scrolling).Choose(held => Scroller.Of(held, None, offsets))
-            .Filter(scroller => offsets.ContainsKey(scroller.Stored)).DistinctBy(static scroller => scroller.Stored)
-            .Select(static scroller => (scroller.Stored, scroller.Held(scroller.Value))));
-    }
 
     internal Key Pane { get; }
     internal Tier Tier { get; }
@@ -63,20 +51,14 @@ internal sealed record PaneTree {
         }
     }
 
-    private SKSize AncestorFootprint(Seq<Key> path, SKSize fallback)
-        => path.Inits.Rev().Tail.Choose(prefix =>
-            from ancestor in Index.Find(prefix)
-            from envelope in Footprint(ancestor.View)
-            where ancestor.Frame is { Width: > 0f, Height: > 0f }
-            select new SKSize(
-                fallback.Width * (envelope.Width / ancestor.Frame.Width),
-                fallback.Height * (envelope.Height / ancestor.Frame.Height))).Head.IfNone(fallback);
-
-    internal static Option<SKSize> Footprint(View view)
-        => view.Case<LivePicture>().Bind(static live => live.Rules.Footprint)
-            || view.Case<View.Image>().Bind(static image => image.Rules.Footprint);
-
-    // --- [DERIVED]
+    internal PaneTree(Key pane, Tier tier, LayoutPass pass, LayoutNode layout, HashMap<Seq<Key>, LayoutNode> index, HashMap<Seq<Key>, float> offsets, HashMap<Seq<Key>, LayoutNode> fragments,
+        Option<ResourceCache<OutlineKey, Outline>> outlines = default) {
+        (Pane, Tier, Pass, Outlines, Layout, Index, Fragments) = (pane, tier, pass,
+            outlines.IfNone(static () => new ResourceCache<OutlineKey, Outline>(static value => value.Dispose())), layout, index, fragments);
+        Offsets = toHashMap(Bearing(NodeTrait.Scrolling).Choose(held => Scroller.Of(held, None, offsets))
+            .Filter(scroller => offsets.ContainsKey(scroller.Stored)).DistinctBy(static scroller => scroller.Stored)
+            .Select(static scroller => (scroller.Stored, scroller.Held(scroller.Value))));
+    }
 
     internal PaneColors Colors => Layout.Cascade.Colors;
     internal SKRect Window => SKRect.Create(Layout.Frame.Size);
@@ -251,7 +233,18 @@ internal sealed record PaneTree {
                 from laid in lines.Head.Map(first => lines.Tail.Fold(first, SKRect.Union))
                 select held with { Frame = SKRect.Create(held.Frame.Location + text.Origin + laid.Location, laid.Size) });
 
-    // --- [HOSTING]
+    private SKSize AncestorFootprint(Seq<Key> path, SKSize fallback)
+        => path.Inits.Rev().Tail.Choose(prefix =>
+            from ancestor in Index.Find(prefix)
+            from envelope in Footprint(ancestor.View)
+            where ancestor.Frame is { Width: > 0f, Height: > 0f }
+            select new SKSize(
+                fallback.Width * (envelope.Width / ancestor.Frame.Width),
+                fallback.Height * (envelope.Height / ancestor.Frame.Height))).Head.IfNone(fallback);
+
+    internal static Option<SKSize> Footprint(View view)
+        => view.Case<LivePicture>().Bind(static live => live.Rules.Footprint)
+            || view.Case<View.Image>().Bind(static image => image.Rules.Footprint);
 
     private (Seq<BackdropShape> Backdrops, HashMap<Key, (SKRect Frame, SKRect Clip)> Placed, Seq<(SKRect Reach, SKRect Bounds)> Sampling) Hosting() {
         Seq<PlacedNode> hosting = Bearing(NodeTrait.Hosting).Choose(layout => At(layout.Path)).Strict();
@@ -274,6 +267,14 @@ internal sealed record PaneTree {
 }
 
 internal sealed record Reconciliation(PaneTree Tree, Damage Damage) {
+    private sealed record WalkState(HashMap<Seq<Key>, float> Before, HashMap<Seq<Key>, float> After, bool Restyled, bool Covered,
+        HashMap<Seq<Key>, LayoutNode> Index, Seq<SKRect> Damage) {
+        internal WalkState Damaged(Seq<SKRect> reach)
+            => Covered switch {
+                true => this,
+                false => this with { Damage = Damage + reach },
+            };
+    }
 
     // --- [PAIRING]
 
@@ -339,15 +340,6 @@ internal sealed record Reconciliation(PaneTree Tree, Damage Damage) {
     }
 
     // --- [WALK]
-
-    private sealed record WalkState(HashMap<Seq<Key>, float> Before, HashMap<Seq<Key>, float> After, bool Restyled, bool Covered,
-        HashMap<Seq<Key>, LayoutNode> Index, Seq<SKRect> Damage) {
-        internal WalkState Damaged(Seq<SKRect> reach)
-            => Covered switch {
-                true => this,
-                false => this with { Damage = Damage + reach },
-            };
-    }
 
     private static WalkState Walk(LayoutNode before, LayoutNode after, NodePlace was, NodePlace now, WalkState state, bool reordered = false) {
         bool replotted = (before.View, after.View) switch {

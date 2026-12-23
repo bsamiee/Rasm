@@ -11,9 +11,13 @@ using SuperLinq;
 
 namespace Rasm.Skia.Plotting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
+    private readonly struct Coarsening(int length, (int Low, int High)[] blocks, Func<int, int, (int Low, int High)> reduce) : IAction {
+        public void Invoke(int i) => blocks[i] = reduce(i << Shift, (int)long.Min(length, ((long)i + 1) << Shift));
+    }
+
     private const int Shift = 6;
     private const int Block = 1 << Shift;
     private readonly Lazy<bool[]> _finite;
@@ -21,6 +25,10 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
     private readonly Lazy<ImmutableArray<(int Low, int High)[]>> _levels;
     private readonly Lazy<(Reach Reach, int FiniteCount)> _reach;
     private readonly Lazy<int> _hash;
+
+    public ImmutableArray<float> Items { get; }
+
+    public Option<long> Revision { get; }
 
     public Samples(ReadOnlyMemory<float> values, Option<long> revision = default)
         : this(Canonicalized(values.ToArray()), revision) { }
@@ -56,10 +64,6 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
 
     public ReadOnlyMemory<float> Values => Items.AsMemory();
 
-    public ImmutableArray<float> Items { get; }
-
-    public Option<long> Revision { get; }
-
     public long ApproximateBytes
         => 64L + (long)Items.Length * sizeof(float) + (_finite.IsValueCreated ? (long)_finite.Value.Length * sizeof(bool) : 0L)
             + (_ordered.IsValueCreated ? (long)_ordered.Value.Length * sizeof(double) : 0L)
@@ -72,6 +76,8 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
     public Option<AxisRange> Extent => Reach.Range;
 
     internal AxisRange Indexed => new(0f, int.Max(1, Items.Length - 1));
+
+    internal double[] Ordered => _ordered.Value;
 
     public bool Equals([NotNullWhen(true)] Samples? other)
         => other is not null && (Items == other.Items
@@ -86,6 +92,17 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
     public static bool operator ==(Samples? left, Samples? right) => Equals(left, right);
 
     public static bool operator !=(Samples? left, Samples? right) => !Equals(left, right);
+
+    internal static float Canonical(float value) => value switch { float.NaN => float.NaN, 0f => 0f, _ => value };
+
+    private static ImmutableArray<float> Canonicalized(float[] owned) {
+        foreach (ref float value in owned.AsSpan())
+            value = Canonical(value);
+
+        return ImmutableCollectionsMarshal.AsImmutableArray(owned);
+    }
+
+    // --- [INTERPOLATION]
 
     public Option<Samples> Toward(Samples to, float progress)
         => Some(to).Filter(other => !float.IsNaN(progress) && other.Items.Length == Items.Length).Map(other => {
@@ -103,7 +120,7 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
         };
     }
 
-    internal static float Canonical(float value) => value switch { float.NaN => float.NaN, 0f => 0f, _ => value };
+    // --- [POSITIONS]
 
     internal Samples On(Option<Axis> axis)
         => axis.Filter(held => Extent.Exists(range => !float.IsFinite(held.Fraction(range.From)) || !float.IsFinite(held.Fraction(range.To)))).Map(held => {
@@ -112,8 +129,6 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
             TensorPrimitives.MultiplyAdd(placed, 0f, Items.AsSpan(), placed);
             return Owned(placed);
         }).IfNone(this);
-
-    internal double[] Ordered => _ordered.Value;
 
     internal Option<float> At(int index) => index switch { >= 0 when index < Items.Length => Items[index], _ => None };
 
@@ -129,6 +144,11 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
 
     private double Position(AxisRange domain, float across) => ((double)across - domain.From) / Slot(domain);
 
+    private (double First, double Last) Positions(AxisRange domain, float from, float to) {
+        (double start, double end) = (Position(domain, from), Position(domain, to));
+        return (double.Min(start, end), double.Max(start, end));
+    }
+
     private Vector2 PointAt(AxisRange domain, int index) => new(Across(domain, index), Items[index]);
 
     private Option<(int Index, Vector2 Value)> DatumAt(AxisRange domain, int index)
@@ -138,6 +158,8 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
 
     internal int IndexAt(AxisRange domain, float across)
         => int.Clamp(int.CreateSaturating(Math.Round(Position(domain, across), MidpointRounding.ToEven)), 0, int.Max(0, Items.Length - 1));
+
+    // --- [QUERIES]
 
     internal Option<(int Index, Vector2 Value)> Nearest(AxisRange domain, float across, Axis display, float limit, Func<Vector2, bool> admitted) {
         (int first, int last) = Covered(domain, display.Domain);
@@ -198,11 +220,6 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
         return (from, to);
     }
 
-    private (double First, double Last) Positions(AxisRange domain, float from, float to) {
-        (double start, double end) = (Position(domain, from), Position(domain, to));
-        return (double.Min(start, end), double.Max(start, end));
-    }
-
     internal Seq<(int Start, int End)> Runs((int Start, int End) window) {
         int end = int.Clamp(window.End, 0, Items.Length);
         return Runs(_finite.Value, int.Clamp(window.Start, 0, end), end);
@@ -217,6 +234,8 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
 
         return toSeq(SuperEnumerable.Generate(Run(start), run => Run(run.End)).TakeWhile(static run => run.Start < run.End)).Strict();
     }
+
+    // --- [DECIMATION]
 
     internal Seq<Vector2[]> Decimated(PlotPlane plane, AxisRange domain, float columns, Seq<(int Start, int End)> runs)
         => runs.Map(run => {
@@ -287,13 +306,6 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
         return extremes;
     }
 
-    private static ImmutableArray<float> Canonicalized(float[] owned) {
-        foreach (ref float value in owned.AsSpan())
-            value = Canonical(value);
-
-        return ImmutableCollectionsMarshal.AsImmutableArray(owned);
-    }
-
     private (int Low, int High) Joined((int Low, int High) one, (int Low, int High) other) {
         int Pick(int left, int right, bool minimum) => (left, right) switch {
             ( < 0, _) => right,
@@ -318,21 +330,19 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
         ParallelHelper.For(0, blocks.Length, new Coarsening(length, blocks, reduce), minimumActionsPerThread: 256);
         return blocks;
     }
-
-    private readonly struct Coarsening(int length, (int Low, int High)[] blocks, Func<int, int, (int Low, int High)> reduce) : IAction {
-        public void Invoke(int i) => blocks[i] = reduce(i << Shift, (int)long.Min(length, ((long)i + 1) << Shift));
-    }
 }
 
 public sealed record Reach {
     private readonly float _least;
 
-    private Reach(float low, float high, float least) => (Low, High, _least) = (Samples.Canonical(low), Samples.Canonical(high), Samples.Canonical(least));
-
     public static Reach Empty { get; } = new(float.PositiveInfinity, float.NegativeInfinity, float.PositiveInfinity);
 
     internal float Low { get; }
     internal float High { get; }
+
+    private Reach(float low, float high, float least) => (Low, High, _least) = (Samples.Canonical(low), Samples.Canonical(high), Samples.Canonical(least));
+
+    public static Reach Of(params ReadOnlySpan<float> values) => Measured(values).Reach;
 
     public Option<AxisRange> Range
         => (High - Low) switch {
@@ -344,7 +354,11 @@ public sealed record Reach {
 
     public AxisRange Rounded => ((Cuts(0.1f) is [var low, .., var high] ? AxisRange.Validated(low, high).ToOption() : None) || Range).IfNone(AxisRange.Unit);
 
-    public static Reach Of(params ReadOnlySpan<float> values) => Measured(values).Reach;
+    private (double From, double To) Interval
+        => (High - Low) switch {
+            > 0f => (Low, High),
+            _ => Range.Map(static range => (range.From, range.To)).IfNone((float.NaN, float.NaN)),
+        };
 
     internal static (Reach Reach, int FiniteCount) Measured(ReadOnlySpan<float> values)
         => values.IsEmpty ? (Empty, 0)
@@ -355,12 +369,6 @@ public sealed record Reach {
             };
 
     public Reach Joined(Reach other) => new(float.Min(Low, other.Low), float.Max(High, other.High), float.Min(_least, other._least));
-
-    private (double From, double To) Interval
-        => (High - Low) switch {
-            > 0f => (Low, High),
-            _ => Range.Map(static range => (range.From, range.To)).IfNone((float.NaN, float.NaN)),
-        };
 
     public float Fraction(float value) {
         (double from, double to) = Interval;
@@ -415,17 +423,17 @@ public sealed partial class Summary : IInterpolated<Summary> {
     public static Fin<Summary> Validated(float minimum, float lower, float median, float upper, float maximum)
         => TryCreate(minimum, lower, median, upper, maximum, out Summary? made, out Fault<SkiaReason>? fault) ? made : fault;
 
+    public static Fin<Summary> Of(Samples samples)
+        => Fault.Unless(samples.FiniteCount > 0, SkiaReason.Missing, samples.Values.Length)
+            .Map(_ => SortedArrayStatistics.FiveNumberSummary(samples.Ordered))
+            .Bind(static five => Validated((float)five[0], (float)five[1], (float)five[2], (float)five[3], (float)five[4]));
+
     static partial void ValidateFactoryArguments(ref Fault<SkiaReason>? validationError, ref float minimum, ref float lower, ref float median, ref float upper, ref float maximum) {
         (minimum, lower, median, upper, maximum) = (Samples.Canonical(minimum), Samples.Canonical(lower), Samples.Canonical(median), Samples.Canonical(upper), Samples.Canonical(maximum));
         validationError = float.IsFinite(minimum) && float.IsFinite(maximum)
             && minimum <= lower && lower <= median && median <= upper && upper <= maximum
             ? null : Fault.Of(SkiaReason.Order, (minimum, lower, median, upper, maximum));
     }
-
-    public static Fin<Summary> Of(Samples samples)
-        => Fault.Unless(samples.FiniteCount > 0, SkiaReason.Missing, samples.Values.Length)
-            .Map(_ => SortedArrayStatistics.FiveNumberSummary(samples.Ordered))
-            .Bind(static five => Validated((float)five[0], (float)five[1], (float)five[2], (float)five[3], (float)five[4]));
 
     public Option<Summary> Toward(Summary to, float progress)
         => Validated(float.Lerp(Minimum, to.Minimum, progress), float.Lerp(Lower, to.Lower, progress), float.Lerp(Median, to.Median, progress),

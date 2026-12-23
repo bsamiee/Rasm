@@ -36,6 +36,9 @@ internal closed record Edit(Location Target) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class TextChanges {
+    private const char Escape = '\uFFFD';
+
+    private static readonly char[] s_reserved = [Escape, Edit.Operand, Edit.Type];
 
     // --- [DIAGNOSTICS]
 
@@ -69,10 +72,6 @@ internal static class TextChanges {
     internal static ImmutableQueue<(T Item, TextSpan Span)> Place<T>(IEnumerable<(T Item, TextSpan Span, int Length)> items)
         => items.Aggregate((Shift: 0, Positions: ImmutableQueue<(T, TextSpan)>.Empty), static (state, item) => (
             state.Shift + item.Length - item.Span.Length, state.Positions.Enqueue((item.Item, new TextSpan(item.Span.Start + state.Shift, item.Length))))).Positions;
-
-    private const char Escape = '\uFFFD';
-
-    private static readonly char[] s_reserved = [Escape, Edit.Operand, Edit.Type];
 
     internal static string Literal(string text)
         => text.IndexOfAny(s_reserved) < 0 ? text : Recipe(SourceText.From(text), []);
@@ -115,6 +114,8 @@ internal static class TextChanges {
                 : SourceText.From(replacement.Text).WithChanges(Holes(replacement).Select(part => new TextChange(part.Span,
                     part.Source.SourceTree?.GetText(token).ToString(part.Source.SourceSpan) ?? ""))).ToString(),
         });
+
+    // --- [MERGING]
 
     internal static ImmutableArray<Edit> Merge(ImmutableArray<ImmutableArray<Edit>> groups, CancellationToken token) {
         token.ThrowIfCancellationRequested();
@@ -203,6 +204,9 @@ internal static class TextChanges {
             && (first.Target == second.Target || !(Carries(first, second, left) || Carries(second, first, right)))));
     }
 
+    private static bool IsPrimaryExpression(string text)
+        => SyntaxFactory.ParseExpression(text + ".x") is MemberAccessExpressionSyntax { Expression.Span: var span } && span == new TextSpan(0, text.Length);
+
     private static ImmutableArray<Edit> CombineRemovals(ImmutableArray<Edit> edits, CancellationToken token)
         => [
             .. edits.OfType<Edit.Replacement>().Distinct(),
@@ -257,7 +261,4 @@ internal static class TextChanges {
             ? removal
             : run;
     }
-
-    private static bool IsPrimaryExpression(string text)
-        => SyntaxFactory.ParseExpression(text + ".x") is MemberAccessExpressionSyntax { Expression.Span: var span } && span == new TextSpan(0, text.Length);
 }

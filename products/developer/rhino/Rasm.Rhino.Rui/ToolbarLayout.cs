@@ -22,6 +22,8 @@ internal sealed class ToolbarLayout(Guid id, ToolbarDefinition toolbar, HostPlat
 
     private sealed record Slot(int Group, string Seed, CommandItem<Macro> Item, Option<ToolbarLayout> Child, Seq<(HostPlatforms Scope, Clicks Presses)> Routes);
 
+    private static readonly Guid s_sidebar = new(0x7491ffac, 0xebf2, 0x4214, 0xbf, 0x42, 0xd3, 0xd1, 0xe4, 0xe0, 0xf0, 0xe1);
+
     private readonly Seq<Slot> _slots = toSeq(toolbar.Groups.Index().SelectMany(static cluster => cluster.Item.Select(item => (Group: cluster.Index, Item: item)))
             .IndexBy(static row => row.Item.Presentation.Name, StringComparer.Ordinal))
         .Choose(row => row.item.Item.Presentation.Platforms.Within(scope).Map(allowed => Place(id, row.item.Group, row.item.Item, row.index, allowed)))
@@ -56,8 +58,6 @@ internal sealed class ToolbarLayout(Guid id, ToolbarDefinition toolbar, HostPlat
     }
 
     // --- [CONTAINERS]
-
-    private static readonly Guid s_sidebar = new(0x7491ffac, 0xebf2, 0x4214, 0xbf, 0x42, 0xd3, 0xd1, 0xe4, 0xe0, 0xf0, 0xe1);
 
     public static XElement Container(RuiDocument document, ToolbarContainer container, Seq<RuiTab> tabs, HashMap<Guid, Guid> copied)
         => RuiElement.Node("tool_bar_group", container.Id(document.Id),

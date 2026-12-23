@@ -8,7 +8,7 @@ using SuperLinq;
 
 namespace Rasm.Skia.Layout;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class Baseline {
@@ -149,7 +149,7 @@ internal static partial class Layouts {
             }));
     }
 
-    // --- [CANDIDATES]
+    // --- [FITTING]
 
     private static LayoutNode Chosen(AvailableSpace available, View.Fitted fitted)
         => (available.Along == fitted.Along.IfNone(PhysicalAxis.Horizontal), available.Along == PhysicalAxis.Horizontal) switch {
@@ -161,8 +161,6 @@ internal static partial class Layouts {
             (false, true) => Shown(available.Layout, available.Layout.Members.Map(member => Filled(available, member)).Strict()),
             (false, false) => available.Layout with { Children = available.Layout.Children.Map(child => Filled(available, child)).Strict() },
         };
-
-    // --- [OVERFLOW]
 
     private static Seq<(Key Segment, View View, int Ordinal)> Collapsible(View.Overflowing view) {
         Seq<(Key Segment, View View, int Ordinal)> items = Segments(view.Views).Strict();

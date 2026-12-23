@@ -42,13 +42,11 @@ public sealed class PlugInBody {
             >> HostLifecycle.RegisterShutdownGuard(new ShutdownTrigger(Stop))).ThrowIfFail();
     }
 
-    // --- [IDENTITY]
+    // --- [DEFINITION]
 
     public string? LocalPlugInName => _definition.Presentation.Map(static presentation => presentation.Text).ValueUnsafe();
 
     public object? GetPlugInObject() => _definition.Published.ValueUnsafe();
-
-    public bool AddToHelpMenu => _definition.Help.IsSome || _definition.HelpWindow.IsSome;
 
     public PlugInLoadTime LoadTime
         => _definition.LoadTime.IfNone(() => _definition switch {
@@ -58,9 +56,11 @@ public sealed class PlugInBody {
             _ => PlugInLoadTime.WhenNeeded,
         });
 
-    public static void CreateCommands() { }
-
     public bool IsTextureSupported(RenderTexture texture) => _definition.IsTextureSupported.ForAll(supported => supported(texture));
+
+    // --- [HELP]
+
+    public bool AddToHelpMenu => _definition.Help.IsSome || _definition.HelpWindow.IsSome;
 
     public bool DisplayHelp(nint windowHandle)
         => Owner.Run(_definition.HelpWindow.Match(
@@ -104,6 +104,8 @@ public sealed class PlugInBody {
             nameof(ReadDocument)));
 
     // --- [LIFECYCLE]
+
+    public static void CreateCommands() { }
 
     public (LoadReturnCode Code, string Message) OnLoad()
         => Owner.Run(Telemetry.Realized, nameof(Telemetry.Realized)).Bind(_ =>

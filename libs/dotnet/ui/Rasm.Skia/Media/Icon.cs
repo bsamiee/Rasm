@@ -9,7 +9,7 @@ using Svg.Skia;
 
 namespace Rasm.Skia.Media;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ComplexValueObject]
 [ValidationError<Fault<SkiaReason>>]
@@ -22,10 +22,10 @@ public sealed partial class IconSet {
     public float Grid { get; }
     public float Stem { get; }
 
-    internal SKRect Box => SKRect.Create(Grid, Grid);
-
     [MethodShape]
     public static Fin<IconSet> Validated(float grid, float stem) => TryCreate(grid, stem, out IconSet? made, out Fault<SkiaReason>? fault) ? made : fault;
+
+    internal SKRect Box => SKRect.Create(Grid, Grid);
 
     static partial void ValidateFactoryArguments(ref Fault<SkiaReason>? validationError, ref float grid, ref float stem)
         => validationError = grid is > 0f and < float.PositiveInfinity && stem is >= 0f and < float.PositiveInfinity
@@ -33,28 +33,6 @@ public sealed partial class IconSet {
 }
 
 public closed record Icon {
-
-    // --- [RESOURCES]
-
-    private static readonly Seq<string> s_kinds = ["svg", "json"];
-
-    public static Fin<Icon> Embedded(Assembly assembly, string name) {
-        Seq<(string Light, string Dark)> tried = s_kinds.Map(kind => (Light: $"icons/{name}.{kind}", Dark: $"icons/{name}.dark.{kind}")).Strict();
-        return tried
-            .Choose(resources => from light in Read(assembly, resources.Light)
-                                 let dark = Read(assembly, resources.Dark)
-                                 select (Icon)new Art(string.Join('/', [assembly.GetName().Name, resources.Light, .. dark.Map(_ => resources.Dark).ToSeq()]), light) {
-                                     Dark = dark,
-                                 })
-            .Head
-            .ToFin(Fault.Of(SkiaReason.Missing, tried.Map(static resources => resources.Light)));
-    }
-
-    private static Option<SKData> Read(Assembly assembly, string resource)
-        => Optional(assembly.GetManifestResourceStream(resource)).Bind(static stream => stream.Using(static held => Optional(SKData.Create(held))));
-
-    // --- [CASES]
-
     public sealed record Outlined(Shape.Icon Shape) : Icon;
 
     public sealed record Art(string Key, SKData Light) : Icon {
@@ -94,4 +72,21 @@ public closed record Icon {
 
         private static bool Same(SKData one, SKData other) => ReferenceEquals(one, other) || one.AsSpan().SequenceEqual(other.AsSpan());
     }
+
+    private static readonly Seq<string> s_kinds = ["svg", "json"];
+
+    public static Fin<Icon> Embedded(Assembly assembly, string name) {
+        Seq<(string Light, string Dark)> tried = s_kinds.Map(kind => (Light: $"icons/{name}.{kind}", Dark: $"icons/{name}.dark.{kind}")).Strict();
+        return tried
+            .Choose(resources => from light in Read(assembly, resources.Light)
+                                 let dark = Read(assembly, resources.Dark)
+                                 select (Icon)new Art(string.Join('/', [assembly.GetName().Name, resources.Light, .. dark.Map(_ => resources.Dark).ToSeq()]), light) {
+                                     Dark = dark,
+                                 })
+            .Head
+            .ToFin(Fault.Of(SkiaReason.Missing, tried.Map(static resources => resources.Light)));
+    }
+
+    private static Option<SKData> Read(Assembly assembly, string resource)
+        => Optional(assembly.GetManifestResourceStream(resource)).Bind(static stream => stream.Using(static held => Optional(SKData.Create(held))));
 }

@@ -4,17 +4,9 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Media;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Shape {
-    internal bool Weighted
-        => this switch {
-            Icon => true,
-            Placed { Inner.Weighted: var weighted } => weighted,
-            Combined { First.Weighted: var first, Second.Weighted: var second } => first || second,
-            Rounded or Capsule or Outlined => false,
-        };
-
     public sealed record Rounded : Shape;
 
     public sealed record Capsule : Shape;
@@ -22,17 +14,13 @@ public closed record Shape {
     public sealed record Outlined : Shape {
         private readonly int _hash;
 
-        private Outlined(SKPath path, SKRect bounds, string data)
-            => (Path, Bounds, PathData, _hash) = (path, bounds, data, StringComparer.Ordinal.GetHashCode(data));
-
         public string PathData { get; }
 
         internal SKPath Path { get; }
         internal SKRect Bounds { get; }
 
-        public bool Equals([NotNullWhen(true)] Outlined? other) => other is not null && _hash == other._hash && string.Equals(PathData, other.PathData, StringComparison.Ordinal);
-
-        public override int GetHashCode() => _hash;
+        private Outlined(SKPath path, SKRect bounds, string data)
+            => (Path, Bounds, PathData, _hash) = (path, bounds, data, StringComparer.Ordinal.GetHashCode(data));
 
         [MethodShape]
         public static Fin<Outlined> Validated(string pathData)
@@ -45,6 +33,10 @@ public closed record Shape {
                             && float.IsFinite(bounds.Width) && float.IsFinite(bounds.Height), SkiaReason.Unreadable, pathData)
                         .BiMap(Succ: _ => new Outlined(path, bounds, pathData), Fail: refused => path.Using(_ => refused));
                 });
+
+        public bool Equals([NotNullWhen(true)] Outlined? other) => other is not null && _hash == other._hash && string.Equals(PathData, other.PathData, StringComparison.Ordinal);
+
+        public override int GetHashCode() => _hash;
     }
 
     public sealed record Icon(IconSet Set, Outlined Outline) : Shape;
@@ -52,4 +44,12 @@ public closed record Shape {
     public sealed record Placed(Shape Inner, SKRect Unit) : Shape;
 
     public sealed record Combined(Shape First, SKPathOp Op, Shape Second) : Shape;
+
+    internal bool Weighted
+        => this switch {
+            Icon => true,
+            Placed { Inner.Weighted: var weighted } => weighted,
+            Combined { First.Weighted: var first, Second.Weighted: var second } => first || second,
+            Rounded or Capsule or Outlined => false,
+        };
 }

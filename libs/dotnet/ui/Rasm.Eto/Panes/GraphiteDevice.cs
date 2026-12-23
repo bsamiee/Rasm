@@ -25,9 +25,6 @@ public sealed class GraphiteDevice : IDisposable {
 
     private readonly SKGraphiteContext _context;
 
-    private GraphiteDevice(long generation, IMTLDevice device, IMTLCommandQueue queue, SKGraphiteContext context, SKGraphiteRecorder recorder)
-        => (Generation, Device, Queue, _context, Recorder) = (generation, device, queue, context, recorder);
-
     internal long Generation { get; }
 
     public IMTLDevice Device { get; }
@@ -35,6 +32,9 @@ public sealed class GraphiteDevice : IDisposable {
     public IMTLCommandQueue Queue { get; }
 
     public SKGraphiteRecorder Recorder { get; }
+
+    private GraphiteDevice(long generation, IMTLDevice device, IMTLCommandQueue queue, SKGraphiteContext context, SKGraphiteRecorder recorder)
+        => (Generation, Device, Queue, _context, Recorder) = (generation, device, queue, context, recorder);
 
     public static Fin<GraphiteDevice> Shared {
         get {

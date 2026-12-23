@@ -8,34 +8,22 @@ namespace Taraz.Rhino.Documents.Lifetimes;
 
 internal sealed class EffectSdk(CompilationStart host) {
     private readonly INamedTypeSymbol? _lower = host.Type("T:LanguageExt.Lower");
-
     private readonly INamedTypeSymbol? _extensions = host.Type("T:LanguageExt.IOExtensions");
-
     private readonly INamedTypeSymbol? _io = host.Type("T:LanguageExt.IO`1");
-
     private readonly INamedTypeSymbol? _kind = host.Type("T:LanguageExt.Traits.K`2");
-
     private readonly INamedTypeSymbol? _ioTrait = host.Type("T:LanguageExt.IO");
-
     private readonly ImmutableArray<ISymbol> _pure = host.Members("O:LanguageExt.IO.pure");
+    private readonly ImmutableArray<ISymbol> _synchronousRuns = host.Members("O:LanguageExt.IO`1.Run", "O:LanguageExt.IOExtensions.Run");
+    private readonly ImmutableArray<ISymbol> _actions = host.Members("O:LanguageExt.IOExtensions.Action", "O:LanguageExt.MonadExtensions.Action");
 
     internal ImmutableArray<ISymbol> EffectLifts { get; } = [
         .. host.Members("O:LanguageExt.IO.lift", "O:LanguageExt.IO.liftAsync", "O:LanguageExt.IO.liftVAsync").OfType<IMethodSymbol>()
             .Where(static method => method.Parameters.Any(static parameter => parameter.Type.TypeKind is TypeKind.Delegate)),
     ];
 
-    private readonly ImmutableArray<ISymbol> _synchronousRuns = host.Members("O:LanguageExt.IO`1.Run", "O:LanguageExt.IOExtensions.Run");
-
-    internal IInvocationOperation? ImmediateRun(IInvocationOperation lift)
-        => (ExplicitParent(lift) is IArgumentOperation argument ? argument.Parent : ExplicitParent(lift)) is IInvocationOperation run
-        && IsOneOf(run.TargetMethod, _synchronousRuns) && Receiver(run) is { } source && SkipConversions(source).Syntax == lift.Syntax
-            ? run : null;
-
     internal ImmutableArray<ISymbol> Binds { get; } = host.Members(
         "O:LanguageExt.IO`1.Bind", "O:LanguageExt.IO`1.SelectMany", "O:LanguageExt.IOExtensions.SelectMany", "O:LanguageExt.MonadExtensions.Bind",
         "O:LanguageExt.MonadExtensions.SelectMany");
-
-    private readonly ImmutableArray<ISymbol> _actions = host.Members("O:LanguageExt.IOExtensions.Action", "O:LanguageExt.MonadExtensions.Action");
 
     internal ImmutableArray<ISymbol> UninterruptibleScopes { get; } = host.Members("O:LanguageExt.Prelude.uninterruptible", "O:LanguageExt.IO`1.Uninterruptible");
 
@@ -47,6 +35,11 @@ internal sealed class EffectSdk(CompilationStart host) {
         .. host.Members("O:LanguageExt.Traits.Final`1.Finally", "O:LanguageExt.Traits.FinalExtensions.Finally"),
         .. host.Members(MemberRole.Cleanup),
     ];
+
+    internal IInvocationOperation? ImmediateRun(IInvocationOperation lift)
+        => (ExplicitParent(lift) is IArgumentOperation argument ? argument.Parent : ExplicitParent(lift)) is IInvocationOperation run
+        && IsOneOf(run.TargetMethod, _synchronousRuns) && Receiver(run) is { } source && SkipConversions(source).Syntax == lift.Syntax
+            ? run : null;
 
     internal IOperation? Unwrap(IOperation value) => Prepared(value)
         ?? (value is IInvocationOperation { Arguments: [var lifted] } call && IsOneOf(call.TargetMethod, _pure) ? lifted.Value : null);

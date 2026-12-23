@@ -88,7 +88,7 @@ public sealed class SubDEditTests {
         Assert.Equal(4, split.Edges.Count(edge => edge.VertexFrom.Id == hub.Id || edge.VertexTo.Id == hub.Id));
     }
 
-    // --- [CONTROL_NETS]
+    // --- [TAGS_AND_SYMMETRY]
 
     [Fact]
     public Task SmoothingMovesEveryLimitCornerInwardAndLeavesTheOriginalSharp()

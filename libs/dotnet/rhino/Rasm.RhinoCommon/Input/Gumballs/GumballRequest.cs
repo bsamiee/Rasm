@@ -61,6 +61,23 @@ public sealed record GumballSnap {
 }
 
 public sealed record GumballAppearance {
+    private static readonly Seq<(Func<GumballAppearanceSettings, bool> Enabled, rhino_gumball_control_flags Flag)> s_controls = [
+        (static settings => settings.RelocateEnabled, rhino_gumball_control_flags.relocate),
+        (static settings => settings.MenuEnabled, rhino_gumball_control_flags.menu),
+        (static settings => settings.TranslateXEnabled, rhino_gumball_control_flags.translate_x),
+        (static settings => settings.TranslateYEnabled, rhino_gumball_control_flags.translate_y),
+        (static settings => settings.TranslateZEnabled, rhino_gumball_control_flags.translate_z),
+        (static settings => settings.TranslateXYEnabled, rhino_gumball_control_flags.translate_xy),
+        (static settings => settings.TranslateYZEnabled, rhino_gumball_control_flags.translate_yz),
+        (static settings => settings.TranslateZXEnabled, rhino_gumball_control_flags.translate_zx),
+        (static settings => settings.RotateXEnabled, rhino_gumball_control_flags.rotate_x),
+        (static settings => settings.RotateYEnabled, rhino_gumball_control_flags.rotate_y),
+        (static settings => settings.RotateZEnabled, rhino_gumball_control_flags.rotate_z),
+        (static settings => settings.ScaleXEnabled, rhino_gumball_control_flags.scale_x),
+        (static settings => settings.ScaleYEnabled, rhino_gumball_control_flags.scale_y),
+        (static settings => settings.ScaleZEnabled, rhino_gumball_control_flags.scale_z),
+    ];
+
     public GumballAppearanceSettings Settings { get; init; } = new();
     public Option<Axes> Extrude { get; init; }
     public Option<Axes> Cut { get; init; }
@@ -101,23 +118,6 @@ public sealed record GumballAppearance {
         MenuDistance = Settings.MenuDistance,
         MenuSize = Settings.MenuSize,
     };
-
-    private static readonly Seq<(Func<GumballAppearanceSettings, bool> Enabled, rhino_gumball_control_flags Flag)> s_controls = [
-        (static settings => settings.RelocateEnabled, rhino_gumball_control_flags.relocate),
-        (static settings => settings.MenuEnabled, rhino_gumball_control_flags.menu),
-        (static settings => settings.TranslateXEnabled, rhino_gumball_control_flags.translate_x),
-        (static settings => settings.TranslateYEnabled, rhino_gumball_control_flags.translate_y),
-        (static settings => settings.TranslateZEnabled, rhino_gumball_control_flags.translate_z),
-        (static settings => settings.TranslateXYEnabled, rhino_gumball_control_flags.translate_xy),
-        (static settings => settings.TranslateYZEnabled, rhino_gumball_control_flags.translate_yz),
-        (static settings => settings.TranslateZXEnabled, rhino_gumball_control_flags.translate_zx),
-        (static settings => settings.RotateXEnabled, rhino_gumball_control_flags.rotate_x),
-        (static settings => settings.RotateYEnabled, rhino_gumball_control_flags.rotate_y),
-        (static settings => settings.RotateZEnabled, rhino_gumball_control_flags.rotate_z),
-        (static settings => settings.ScaleXEnabled, rhino_gumball_control_flags.scale_x),
-        (static settings => settings.ScaleYEnabled, rhino_gumball_control_flags.scale_y),
-        (static settings => settings.ScaleZEnabled, rhino_gumball_control_flags.scale_z),
-    ];
 
     internal rhino_gumball_appearance Lowered
         => new() {

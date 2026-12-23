@@ -21,6 +21,11 @@ public closed record ConduitBinding {
 public sealed record ConduitLighting(DisplayPipelineAttributes.LightingSchema Scheme, Seq<Light> Lights);
 
 public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
+    private sealed record Ports(Seq<ViewportRef> Views) {
+        internal HashMap<Guid, (uint View, Option<uint> Detail)> Bindings { get; } = toHashMap(Views.Map(static row =>
+            (row.Id, (row.View.RuntimeSerialNumber, row.Detail.Map(static detail => detail.RuntimeSerialNumber)))));
+    }
+
     public ConduitBinding Binding { get; init; } = new ConduitBinding.Everywhere();
     public ObjectScope Scope { get; init; } = new();
     public ActiveSpace Space { get; init; } = ActiveSpace.None;
@@ -118,11 +123,6 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
             .Bind(documents => documents.Fold(change, (body, document) => Commits.Drawn(document, redraw, body)));
 
     // --- [VIEWPORTS]
-
-    private sealed record Ports(Seq<ViewportRef> Views) {
-        internal HashMap<Guid, (uint View, Option<uint> Detail)> Bindings { get; } = toHashMap(Views.Map(static row =>
-            (row.Id, (row.View.RuntimeSerialNumber, row.Detail.Map(static detail => detail.RuntimeSerialNumber)))));
-    }
 
     private static IO<Ports> Resolve(ConduitBinding binding, bool refresh)
         => binding switch {

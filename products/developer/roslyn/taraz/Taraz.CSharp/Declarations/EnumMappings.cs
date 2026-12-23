@@ -9,25 +9,6 @@ namespace Taraz.CSharp.Declarations;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class SameNameEnumMappingRule() : CompilationStartAnalyzer(Descriptors.SameNameEnumMapping) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        EnumNames names = new(host);
-        string advice = host.Type("T:Riok.Mapperly.Abstractions.MapEnumAttribute") is null
-            ? "delete the same-named copy"
-            : "delete the same-named copy, or map through `[MapEnum(EnumMappingStrategy.ByName)]` where both enums stay";
-        IEnumerable<Diagnostic> Find((IOperation Site, ITypeSymbol Source, ITypeSymbol Target)? mapping)
-            => mapping is ( { } site, { } source, { } target) && !IsSame(source, target)
-                ? [
-                    Diagnostic.Create(
-                        Descriptors.SameNameEnumMapping, site.Syntax.GetLocation(), source.ToDisplayString(s_displayFormat), target.ToDisplayString(s_displayFormat), advice),
-                ]
-                : [];
-        return [
-            new AnalyzerAction.Operation([OperationKind.SwitchExpression], (choice, analysis) => Find(names.SwitchMapping((ISwitchExpressionOperation)choice, analysis))),
-            new AnalyzerAction.MemberReference(names.Parses, (parse, analysis) => Find(names.ParseMapping(parse, analysis))),
-            new AnalyzerAction.MemberReference(names.Listings, (listing, analysis) => Find(names.SearchMapping(listing, analysis))),
-        ];
-    }
-
     private sealed class EnumNames(CompilationStart host) {
         private readonly ImmutableArray<IMethodSymbol> _searches = GetMethods(host.Type(typeof(Enumerable)),
             nameof(Enumerable.First), nameof(Enumerable.FirstOrDefault), nameof(Enumerable.Single), nameof(Enumerable.SingleOrDefault),
@@ -142,5 +123,24 @@ public sealed class SameNameEnumMappingRule() : CompilationStartAnalyzer(Descrip
         private static ITypeSymbol? EnumType(IOperation value)
             => SkipConversions(value) switch { ITypeOfOperation { TypeOperand: var type } => type, var operand => operand.Type } is { } candidate
                 && (candidate.TypeKind is TypeKind.Enum || candidate.SpecialType is SpecialType.System_Enum) ? candidate : null;
+    }
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        EnumNames names = new(host);
+        string advice = host.Type("T:Riok.Mapperly.Abstractions.MapEnumAttribute") is null
+            ? "delete the same-named copy"
+            : "delete the same-named copy, or map through `[MapEnum(EnumMappingStrategy.ByName)]` where both enums stay";
+        IEnumerable<Diagnostic> Find((IOperation Site, ITypeSymbol Source, ITypeSymbol Target)? mapping)
+            => mapping is ( { } site, { } source, { } target) && !IsSame(source, target)
+                ? [
+                    Diagnostic.Create(
+                        Descriptors.SameNameEnumMapping, site.Syntax.GetLocation(), source.ToDisplayString(s_displayFormat), target.ToDisplayString(s_displayFormat), advice),
+                ]
+                : [];
+        return [
+            new AnalyzerAction.Operation([OperationKind.SwitchExpression], (choice, analysis) => Find(names.SwitchMapping((ISwitchExpressionOperation)choice, analysis))),
+            new AnalyzerAction.MemberReference(names.Parses, (parse, analysis) => Find(names.ParseMapping(parse, analysis))),
+            new AnalyzerAction.MemberReference(names.Listings, (listing, analysis) => Find(names.SearchMapping(listing, analysis))),
+        ];
     }
 }

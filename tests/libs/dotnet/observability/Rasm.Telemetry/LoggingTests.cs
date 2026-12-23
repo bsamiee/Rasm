@@ -13,6 +13,8 @@ namespace Rasm.Telemetry.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed partial class LoggingTests(Fixtures fixtures) {
+    [LoggerMessage(Level = LogLevel.Information, Message = "Saved frame {Frame}")]
+    private static partial void Saved(ILogger logger, int frame);
 
     // --- [SETTINGS]
 
@@ -162,7 +164,4 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
         Assert.Equal(Enumerable.Range(1, 64), frames.Where(static frame => frame > 0));
         Assert.Equal(Enumerable.Range(-64, 64).Reverse(), frames.Where(static frame => frame < 0));
     }
-
-    [LoggerMessage(Level = LogLevel.Information, Message = "Saved frame {Frame}")]
-    private static partial void Saved(ILogger logger, int frame);
 }

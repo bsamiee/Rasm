@@ -107,6 +107,22 @@ public sealed class SettingsStore : IDisposable {
         return toSeq(prior.Nodes).Iter(current.AddNode);
     }
 
+    // --- [FOLDERS]
+
+    public static SettingsFolder OpenFolder(string relative) => new(relative);
+
+    public static IO<Seq<string>> FileNames(SettingsFolder folder, string pattern = "*")
+        => IO.lift(() => toSeq(folder.FileNames(pattern)).Strict());
+
+    public static IO<Option<string>> ReadText(SettingsFolder folder, string name) => IO.lift(() => Optional(folder.GetText(name)));
+
+    public static IO<Unit> WriteText(SettingsFolder folder, string name, string text) => IO.lift(() => { folder.SetText(name, text); });
+
+    public static IO<Option<ReadOnlyMemory<byte>>> ReadBytes(SettingsFolder folder, string name)
+        => IO.lift(() => Optional(folder.GetBytes(name)).Map(static bytes => (ReadOnlyMemory<byte>)bytes));
+
+    public static IO<Unit> WriteBytes(SettingsFolder folder, string name, ReadOnlyMemory<byte> data) => IO.lift(() => { folder.SetBytes(name, data.ToArray()); });
+
     // --- [LIFECYCLE]
 
     public IO<bool> Save() => Serialized(static file => Fin.Succ(file.TrySaveSettingsToFile()));
@@ -133,8 +149,6 @@ public sealed class SettingsStore : IDisposable {
 
     public static IO<Unit> RegisterSoftReloadAll(string name = "gh2.settings") => PlugInReload.RegisterSoft(new SoftReloadStep(name, ReloadAll()));
 
-    public void Dispose() => ignore(_shared.Use(_ => s_open.Remove(this)));
-
     private IO<T> Serialized<T>(Func<SettingsFile, Fin<T>> action)
         => IO.lift(() => _shared.Use<Fin<T>>(file => s_open.TryGetValue(this, out _) ? action(file) : Fault.Of(RhinoReason.Unavailable, Location)));
 
@@ -157,21 +171,7 @@ public sealed class SettingsStore : IDisposable {
             .Bind(groups => Calls.Each(groups.Map(handles => IO.lift(() => handles.Key.Use(file =>
                 handles.Any(static handle => s_open.TryGetValue(handle, out _)) ? action(file) : unit)))).Map(static _ => unit));
 
-    // --- [FOLDERS]
-
-    public static SettingsFolder OpenFolder(string relative) => new(relative);
-
-    public static IO<Seq<string>> FileNames(SettingsFolder folder, string pattern = "*")
-        => IO.lift(() => toSeq(folder.FileNames(pattern)).Strict());
-
-    public static IO<Option<string>> ReadText(SettingsFolder folder, string name) => IO.lift(() => Optional(folder.GetText(name)));
-
-    public static IO<Unit> WriteText(SettingsFolder folder, string name, string text) => IO.lift(() => { folder.SetText(name, text); });
-
-    public static IO<Option<ReadOnlyMemory<byte>>> ReadBytes(SettingsFolder folder, string name)
-        => IO.lift(() => Optional(folder.GetBytes(name)).Map(static bytes => (ReadOnlyMemory<byte>)bytes));
-
-    public static IO<Unit> WriteBytes(SettingsFolder folder, string name, ReadOnlyMemory<byte> data) => IO.lift(() => { folder.SetBytes(name, data.ToArray()); });
+    public void Dispose() => ignore(_shared.Use(_ => s_open.Remove(this)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

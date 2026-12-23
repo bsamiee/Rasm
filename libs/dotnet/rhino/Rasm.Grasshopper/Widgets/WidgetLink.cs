@@ -245,6 +245,8 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
         => Decomposition.Between(start, end, Rhino.RhinoMath.ZeroTolerance).Bind(sample => sample(double.Clamp(progress, 0d, 1d)));
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public static class WidgetLink {
     public static Seq<WidgetLink<TState>> Derived<TState>() where TState : notnull
         => Property.Derived<TState>().Choose(static property => property.Open(new Opened<TState>(property))).Strict();

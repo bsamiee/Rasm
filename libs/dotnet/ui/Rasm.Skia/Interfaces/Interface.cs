@@ -14,12 +14,9 @@ using UnitsNet;
 
 namespace Rasm.Skia.Interfaces;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TState : notnull {
-
-    // --- [DECLARATION]
-
     public Seq<Pane<TState>> Panes { get; init; }
     public Seq<Row<TState>> Commands { get; init; }
     public Option<Func<TState, Seq<FileSystemInfo>, Fin<IO<Unit>>>> Dropped { get; init; }
@@ -46,8 +43,6 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
         StateScope<TState, TState> scope = StateScope.Localized<TState>(Messages, culture);
         return this with { Tools = Tools.Map(tool => tool.Under(scope)), Panes = Panes.Map(pane => pane.Under(scope)), Commands = Commands.Map(row => row.Under(scope)) };
     }
-
-    // --- [PAGES]
 
     internal Seq<Row<TState>> Rows(SessionView view)
         => Tools.Map(static Row<TState> (tool) => tool.Entry([.. tool.Groups, .. tool.Actions], tool.Shown))
@@ -179,8 +174,6 @@ public sealed record Toast(string Text) {
 }
 
 public closed record Place {
-    public Place Anchored(Option<Spot> spot) => this is Pointer pointer ? pointer with { Anchor = spot || pointer.Anchor } : this;
-
     public sealed record Panel : Place;
 
     public sealed record Beside(Option<Key> Source = default) : Place;
@@ -197,6 +190,8 @@ public closed record Place {
     }
 
     public sealed record Modal : Place;
+
+    public Place Anchored(Option<Spot> spot) => this is Pointer pointer ? pointer with { Anchor = spot || pointer.Anchor } : this;
 }
 
 [SmartEnum]

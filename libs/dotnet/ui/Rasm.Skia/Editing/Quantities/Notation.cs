@@ -44,6 +44,8 @@ public closed record Notation {
 
     public Seq<UnitKey> Subunits { get; init; }
 
+    // --- [UNITS]
+
     public Option<UnitInfo> UnitInfo
         => this switch {
             Angle { Unit: var unit } => Registered(UnitKey.ForUnit(unit)),
@@ -77,6 +79,13 @@ public closed record Notation {
                Number or Time => new Physical(unit),
            }) with { Subunits = [] };
 
+    internal static bool Additive(UnitInfo unit) => QuantityValue.IsZero(unit.ConversionToBase.Evaluate(QuantityValue.Zero));
+
+    private static Option<UnitInfo> Registered(UnitKey unit)
+        => UnitsNetSetup.Default.Quantities.TryGetUnitInfo(unit, out UnitInfo? info) ? Some(info) : None;
+
+    // --- [CONVERSION]
+
     public double FromBase(double value) => Converted(value, UnitInfo, fromBase: true);
 
     public double ToBase(double value) => Converted(value, UnitInfo, fromBase: false);
@@ -89,10 +98,12 @@ public closed record Notation {
 
     internal bool Uniform => UnitInfo.ForAll(static unit => unit.ConversionToBase is { Exponent: 1, NestedFunction: null });
 
-    internal static bool Additive(UnitInfo unit) => QuantityValue.IsZero(unit.ConversionToBase.Evaluate(QuantityValue.Zero));
-
-    private static Option<UnitInfo> Registered(UnitKey unit)
-        => UnitsNetSetup.Default.Quantities.TryGetUnitInfo(unit, out UnitInfo? info) ? Some(info) : None;
+    internal double Raised(double factor)
+        => this switch {
+            Spatial { Power: var power } => double.Pow(factor, power),
+            Physical { CoordinatePower: var power } => double.Pow(factor, power),
+            Number or Angle or Time => 1d,
+        };
 
     internal static QuantityValue Converted(QuantityValue value, UnitInfo unit, bool fromBase = false, Option<QuantityValue> around = default)
         => (fromBase ? unit.ConversionFromBase : unit.ConversionToBase) switch {
@@ -116,16 +127,11 @@ public closed record Notation {
         => value.ToDouble() is var number && (double.IsNormal(number) || QuantityValue.IsZero(value) || !QuantityValue.IsFinite(value))
             ? number : double.Parse(value.ToString("G17", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
 
+    // --- [PRECISION]
+
     internal static double Shortest(double value)
         => double.Parse(value.ToString("G15", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture) is var nearby
             && double.Abs(value - nearby) <= 2d * double.Abs(value - double.BitDecrement(value)) ? nearby : value;
-
-    internal double Raised(double factor)
-        => this switch {
-            Spatial { Power: var power } => double.Pow(factor, power),
-            Physical { CoordinatePower: var power } => double.Pow(factor, power),
-            Number or Angle or Time => 1d,
-        };
 
     internal Notation Stepped(double step) => step > 0d ? Precise(Converted(step, Components.Last, fromBase: true, around: 0d)) : this;
 
@@ -158,12 +164,12 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
         ["tau"] = double.Tau,
     }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
-    private DurationPattern TimePattern => DurationPattern.Create("-H:mm:ss.FFFFFFFFF", Culture);
-
     public Func<Notation, double, Option<(string Figure, Option<string> Unit)>> Written { get; init; } = static (_, _) => None;
     public Func<Notation, string, Option<Fin<double>>> Parsed { get; init; } = static (_, _) => None;
 
     private double SpatialFactor { get; init; } = 1d;
+
+    private DurationPattern TimePattern => DurationPattern.Create("-H:mm:ss.FFFFFFFFF", Culture);
 
     public QuantityFormat Rescaled(double factor)
         => SpatialFactor * factor is > 0d and < double.PositiveInfinity and var combined && combined != SpatialFactor
@@ -324,6 +330,9 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
         }).Map(static number => number is [.. var magnitude, '-'] ? $"-{magnitude.TrimEnd()}" : number)
             .Filter(static number => !number.Contains('%', StringComparison.Ordinal));
 
+    private static Fin<double> Finite(double value, string original)
+        => double.IsFinite(value) ? value : Fault.Of(SkiaReason.Range, original);
+
     // --- [MEASUREMENTS]
 
     private Fin<QuantityValue> Based(Notation notation, string input, string text, string original, Option<QuantityValue> around, int sign) {
@@ -457,6 +466,8 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
                 }, held.Tokens.Add((token, held.Scopes.IsEmpty, held.Scopes.TryPeek().Exists(identity))))).Tokens;
     }
 
+    // --- [TEXT]
+
     private string Point => Regex.Escape(Culture.NumberFormat.NumberDecimalSeparator);
 
     private string RationalPattern => $"[0-9]+/[0-9]+(?![0-9]|{Point}[0-9])";
@@ -506,9 +517,6 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
 
     private static string Replaced(string text, string before, string after)
         => before.Length is 0 || string.Equals(before, after, StringComparison.Ordinal) ? text : text.Replace(before, after, StringComparison.Ordinal);
-
-    private static Fin<double> Finite(double value, string original)
-        => double.IsFinite(value) ? value : Fault.Of(SkiaReason.Range, original);
 
     [GeneratedRegex("[^\u0000-\u007F]", RegexOptions.CultureInvariant)]
     private static partial Regex LocalCharacters { get; }

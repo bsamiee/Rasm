@@ -21,6 +21,59 @@ namespace Rasm.Skia.Controls.Collections;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Func<T, Key> Identity) : View.Component where T : notnull {
+    private sealed class CollectionItem(T item, Func<T, Item<T>> describe, Option<(Option<string> Section, bool Pinned)> metadata) {
+        internal T Item => item;
+        internal Item<T> Face => field ??= describe(item);
+        internal bool Pinned => metadata.Map(static hints => hints.Pinned).IfNone(() => Face.Pinned);
+        internal Option<string> Section => metadata.Map(static hints => hints.Section).IfNone(() => Face.Section);
+    }
+
+    private sealed class Projection(Seq<OutlineRow<CollectionItem>> rows, HashSet<Key> selected, bool sectioned = false) {
+        internal Seq<OutlineRow<CollectionItem>> Rows { get; } = toSeq(rows.DistinctBy(static row => row.Key)).Strict();
+        internal Seq<Key> Keys => field = field.IsEmpty ? Rows.Map(static row => row.Key).Strict() : field;
+        internal HashMap<Key, (OutlineRow<CollectionItem> Row, int Index)> ByKey
+            => field = field.IsEmpty ? Keyed.Index(Rows.Map(static (row, index) => (row.Key, (row, index)))) : field;
+        internal bool Flat => !sectioned || Rows.ForAll(static row => row.Item.Section.IsNone);
+        internal HashSet<Key> Selected { get; } = selected;
+
+        internal Option<T> Find(Key key) => ByKey.Find(key).Map(static entry => entry.Row.Item.Item);
+
+        private Seq<(Option<string> Name, Seq<OutlineRow<CollectionItem>> Rows)> Sections
+            => Rows.IsEmpty ? [] : Flat ? [(None, Rows)] : toSeq(Rows.GroupAdjacent(static row => row.Item.Section,
+                static (name, group) => (name, toSeq(group).Strict())));
+
+        private static Text Heading(string name, Key first)
+            => new(name) {
+                Key = new Key.Named(nameof(StyleRole.Section)).Under(first),
+                Role = TypeRole.Label,
+                Style = new(StyleRole.Header),
+                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Sticks = PhysicalAxis.Vertical },
+                Spoken = Accessible.Derived with { Role = AccessRole.Heading },
+            };
+
+        internal Seq<View> Sectioned(Func<Seq<OutlineRow<CollectionItem>>, View> draw)
+            => Sections.Bind(section => section.Name.Map<View>(name => Heading(name, section.Rows[0].Key)).ToSeq().Add(draw(section.Rows)));
+
+        internal List Window(Option<View> addition, Func<OutlineRow<CollectionItem>, int, int, View> draw,
+            Func<OutlineRow<CollectionItem>, int, int, float> estimate, float fallback) {
+            Seq<(Option<View> Heading, Seq<Key> Keys)> sections = Sections.Map(section => (
+                section.Name.Map<View>(name => Heading(name, section.Rows[0].Key)), section.Rows.Map(static row => row.Key).Strict())).Strict();
+            HashMap<Key, (int Index, int Count)> positions = Flat ? [] : Keyed.Index(sections.Bind(static section => section.Keys.Map((key, index) => (key, (index, section.Keys.Count)))));
+            HashMap<Key, View> extras = Keyed.Index((sections.Choose(static section => section.Heading) + addition.ToSeq()).Choose(view => view.Key.Map(key => (key, view))));
+            Seq<Key> keys = sections.Bind(section => section.Heading.Bind(static view => view.Key).ToSeq() + section.Keys) + addition.Bind(static view => view.Key).ToSeq();
+            return new List(PhysicalAxis.Vertical, keys.Strict(), key => At(key, draw).IfNone(() => extras.Find(key).IfNone(Empty))) {
+                Estimate = Some<Func<Key, float>>(key => At(key, estimate).IfNone(fallback)),
+                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            };
+
+            Option<TValue> At<TValue>(Key key, Func<OutlineRow<CollectionItem>, int, int, TValue> select) where TValue : notnull
+                => ByKey.Find(key).Map(entry => {
+                    (int index, int count) = positions.Find(key).IfNone((entry.Index, Rows.Count));
+                    return select(entry.Row, index, count);
+                });
+        }
+    }
+
     private static readonly Key s_added = new Key.Named(nameof(Added));
 
     public Arrangement Arrangement { get; init; } = new Arrangement.List();
@@ -89,60 +142,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
         return Disabled ? marked.WithState(StyleState.Disabled) : marked;
     }
 
-    // --- [ROWS]
-
-    private sealed class CollectionItem(T item, Func<T, Item<T>> describe, Option<(Option<string> Section, bool Pinned)> metadata) {
-        internal T Item => item;
-        internal Item<T> Face => field ??= describe(item);
-        internal bool Pinned => metadata.Map(static hints => hints.Pinned).IfNone(() => Face.Pinned);
-        internal Option<string> Section => metadata.Map(static hints => hints.Section).IfNone(() => Face.Section);
-    }
-
-    private sealed class Projection(Seq<OutlineRow<CollectionItem>> rows, HashSet<Key> selected, bool sectioned = false) {
-        internal Seq<OutlineRow<CollectionItem>> Rows { get; } = toSeq(rows.DistinctBy(static row => row.Key)).Strict();
-        internal Seq<Key> Keys => field = field.IsEmpty ? Rows.Map(static row => row.Key).Strict() : field;
-        internal HashMap<Key, (OutlineRow<CollectionItem> Row, int Index)> ByKey
-            => field = field.IsEmpty ? Keyed.Index(Rows.Map(static (row, index) => (row.Key, (row, index)))) : field;
-        internal bool Flat => !sectioned || Rows.ForAll(static row => row.Item.Section.IsNone);
-        internal HashSet<Key> Selected { get; } = selected;
-
-        internal Option<T> Find(Key key) => ByKey.Find(key).Map(static entry => entry.Row.Item.Item);
-
-        private Seq<(Option<string> Name, Seq<OutlineRow<CollectionItem>> Rows)> Sections
-            => Rows.IsEmpty ? [] : Flat ? [(None, Rows)] : toSeq(Rows.GroupAdjacent(static row => row.Item.Section,
-                static (name, group) => (name, toSeq(group).Strict())));
-
-        private static Text Heading(string name, Key first)
-            => new(name) {
-                Key = new Key.Named(nameof(StyleRole.Section)).Under(first),
-                Role = TypeRole.Label,
-                Style = new(StyleRole.Header),
-                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Sticks = PhysicalAxis.Vertical },
-                Spoken = Accessible.Derived with { Role = AccessRole.Heading },
-            };
-
-        internal Seq<View> Sectioned(Func<Seq<OutlineRow<CollectionItem>>, View> draw)
-            => Sections.Bind(section => section.Name.Map<View>(name => Heading(name, section.Rows[0].Key)).ToSeq().Add(draw(section.Rows)));
-
-        internal List Window(Option<View> addition, Func<OutlineRow<CollectionItem>, int, int, View> draw,
-            Func<OutlineRow<CollectionItem>, int, int, float> estimate, float fallback) {
-            Seq<(Option<View> Heading, Seq<Key> Keys)> sections = Sections.Map(section => (
-                section.Name.Map<View>(name => Heading(name, section.Rows[0].Key)), section.Rows.Map(static row => row.Key).Strict())).Strict();
-            HashMap<Key, (int Index, int Count)> positions = Flat ? [] : Keyed.Index(sections.Bind(static section => section.Keys.Map((key, index) => (key, (index, section.Keys.Count)))));
-            HashMap<Key, View> extras = Keyed.Index((sections.Choose(static section => section.Heading) + addition.ToSeq()).Choose(view => view.Key.Map(key => (key, view))));
-            Seq<Key> keys = sections.Bind(section => section.Heading.Bind(static view => view.Key).ToSeq() + section.Keys) + addition.Bind(static view => view.Key).ToSeq();
-            return new List(PhysicalAxis.Vertical, keys.Strict(), key => At(key, draw).IfNone(() => extras.Find(key).IfNone(Empty))) {
-                Estimate = Some<Func<Key, float>>(key => At(key, estimate).IfNone(fallback)),
-                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            };
-
-            Option<TValue> At<TValue>(Key key, Func<OutlineRow<CollectionItem>, int, int, TValue> select) where TValue : notnull
-                => ByKey.Find(key).Map(entry => {
-                    (int index, int count) = positions.Find(key).IfNone((entry.Index, Rows.Count));
-                    return select(entry.Row, index, count);
-                });
-        }
-    }
+    // --- [ARRANGEMENTS]
 
     private Seq<OutlineRow<CollectionItem>> Rows(CultureInfo culture) {
         Func<T, Item<T>> describe = item => Face(item).In(culture);
@@ -301,6 +301,16 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
         };
     }
 
+    private Seq<Command<Unit>> Acting(Projection projection, Seq<Command<T>> actions, OutlineRow<CollectionItem> row) {
+        Snapshot<T> Targets() {
+            Seq<OutlineRow<CollectionItem>> selected = Arrangement is not (Arrangement.Sheets or Arrangement.List { ExpandSelection: true }) && projection.Selected.Contains(row.Key)
+                ? projection.Rows.Filter(held => projection.Selected.Contains(held.Key)).Strict() : [row];
+            return SnapshotOf(selected.Map(static held => (held.Item.Item, held.Path)));
+        }
+
+        return Disabled || actions.IsEmpty ? [] : Strip<T>.Listed(actions, Targets());
+    }
+
     // --- [ITEMS]
 
     private Seq<(T Item, Seq<Key> Path)> Descendants(Seq<T> items)
@@ -348,14 +358,4 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
         => Open.Bind(static open => open.Value).Map(open => open.Contains(key)).IfNone(() => Layout.Exists(layout => layout.Unfolded.Contains(Unfolding(key))));
 
     private Key Unfolding(Key key) => Key.Map(key.Under).IfNone(key);
-
-    private Seq<Command<Unit>> Acting(Projection projection, Seq<Command<T>> actions, OutlineRow<CollectionItem> row) {
-        Snapshot<T> Targets() {
-            Seq<OutlineRow<CollectionItem>> selected = Arrangement is not (Arrangement.Sheets or Arrangement.List { ExpandSelection: true }) && projection.Selected.Contains(row.Key)
-                ? projection.Rows.Filter(held => projection.Selected.Contains(held.Key)).Strict() : [row];
-            return SnapshotOf(selected.Map(static held => (held.Item.Item, held.Path)));
-        }
-
-        return Disabled || actions.IsEmpty ? [] : Strip<T>.Listed(actions, Targets());
-    }
 }

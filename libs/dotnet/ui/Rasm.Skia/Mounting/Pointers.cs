@@ -10,12 +10,9 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Mounting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Pointers {
-
-    // --- [STATE]
-
     internal static Pointers Idle { get; } = new();
 
     internal Option<(Key Pane, SKPoint At)> Pointer { get; init; }
@@ -29,8 +26,6 @@ internal sealed record Pointers {
     internal Option<Seq<Key>> HelpDismissed { get; init; }
     internal Option<(Seq<Key> Node, Error Reason)> Refusal { get; init; }
     internal CursorShape Cursor { get; init; } = CursorShape.Default;
-
-    // --- [DERIVED]
 
     internal Option<Seq<Key>> Pressed => Capture.Map(static capture => capture.Hit);
 
@@ -102,14 +97,6 @@ internal sealed record Pointers {
 
     internal Pointers Dismissed => this with { Help = None, Refusal = None };
 
-    internal Option<(Seq<Key> Node, Error Reason)> Rejected(HitMap map)
-        => Refusal || (from part in Part
-                       from owner in map.PartAt(part.Owner)
-                       from choose in Optional(owner.Part as Part.Choose)
-                       from error in choose.Order.Bind(static order => order.Refused)
-                       let target = choose.Tiles(owner.Layout).Find(tile => part.Hit.StartsWith(tile.Layout.Path))
-                       select (Node: target.Map(static tile => tile.Layout.Path).IfNone(part.Hit), Reason: error));
-
     internal (Pointers Next, Dispatch Dispatch) Dropped(HitMap map, Key pane, InputEvent.Drop drop)
         => (drop.Phase == EditPhase.Cancel ? None : Accepted(map.Drops(pane, drop.At, None), drop.Transfer)).Match(
             Some: result => result.Answer.Match(
@@ -147,6 +134,8 @@ internal sealed record Pointers {
         };
     }
 
+    // --- [WATCHING]
+
     internal Seq<IO<Unit>> Watching(StageLayout laid, StageLayout was, Pointers prior) {
         return (was.Map.SameGeometry(laid.Map) && prior.Hover == Hover && prior.Pointer == Pointer && prior.Nearest == Nearest) switch {
             true => [],
@@ -177,6 +166,22 @@ internal sealed record Pointers {
 
     private static Seq<IO<Unit>> Left(HoverState state) => Watched(Some(state), state with { Hover = [], Pointer = None, Nearest = None });
 
+    private static Seq<IO<Unit>> Watched(Option<HoverState> before, HoverState after)
+        => after.Layout.View.Behavior.Part.Map(part => part.Watched(before.Filter(static held => held.Layout.View.Behavior.Part.IsSome), after)).IfNone([])
+            + after.Layout.View.Case<View.Plotted>().ToSeq().Bind(plot =>
+                (from hovered in plot.Hovered let at = after.Plotted where before.Bind(static was => was.Plotted) != at select hovered(at)).ToSeq()
+                + (from pointed in plot.Pointed let near = after.Near where before.Bind(static was => was.Near) != near select pointed(near)).ToSeq());
+
+    // --- [READS]
+
+    internal Option<(Seq<Key> Node, Error Reason)> Rejected(HitMap map)
+        => Refusal || (from part in Part
+                       from owner in map.PartAt(part.Owner)
+                       from choose in Optional(owner.Part as Part.Choose)
+                       from error in choose.Order.Bind(static order => order.Refused)
+                       let target = choose.Tiles(owner.Layout).Find(tile => part.Hit.StartsWith(tile.Layout.Path))
+                       select (Node: target.Map(static tile => tile.Layout.Path).IfNone(part.Hit), Reason: error));
+
     internal HashMap<Seq<Key>, View> Overlays(HitMap map)
         => toHashMap((from near in Nearest
                       from layout in map.Node(near.Plot)
@@ -200,8 +205,6 @@ internal sealed record Pointers {
                               where Edge(held.Frame, held.Tree, at.At).IsSome
                               select CursorShape.Resizing(PhysicalAxis.Horizontal))
                     | (from path in Hover.Head from at in Pointer select Prospective(laid.Map, path, at.At))).IfNone(CursorShape.Default)));
-
-    // --- [READS]
 
     internal static Option<Scroller> Thumb(HitMap map, Seq<Key> path) => map.ScrollerAt(path).Filter(scroller => scroller.Owner != path);
 
@@ -262,12 +265,6 @@ internal sealed record Pointers {
            select (target.Tree.Pane, point - shown.Frame.Location);
 
     internal static Option<SKPoint> Staged(HitMap map, Key pane, SKPoint at) => map.PresentedFrame(pane).Map(frame => frame.Frame.Location + at);
-
-    private static Seq<IO<Unit>> Watched(Option<HoverState> before, HoverState after)
-        => after.Layout.View.Behavior.Part.Map(part => part.Watched(before.Filter(static held => held.Layout.View.Behavior.Part.IsSome), after)).IfNone([])
-            + after.Layout.View.Case<View.Plotted>().ToSeq().Bind(plot =>
-                (from hovered in plot.Hovered let at = after.Plotted where before.Bind(static was => was.Plotted) != at select hovered(at)).ToSeq()
-                + (from pointed in plot.Pointed let near = after.Near where before.Bind(static was => was.Near) != near select pointed(near)).ToSeq());
 
     private static View Selected(HitMap map, Seq<Key> owner, Figure figure) {
         View.Mark mark = new(figure) { Style = new Look(StyleRole.Selection) };

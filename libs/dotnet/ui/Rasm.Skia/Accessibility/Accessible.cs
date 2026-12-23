@@ -243,17 +243,17 @@ public sealed partial class AccessRole {
     public static readonly AccessRole Grid = new(Row, picks: false);
     public static readonly AccessRole Menu = new(MenuItem, picks: true);
 
-    private AccessRole(bool namedByContents, bool selectable = false)
-        : this(composite: false, namedByContents, None, picks: false, selectable) { }
-
-    private AccessRole(AccessRole owns, bool picks, bool selectable = false)
-        : this(composite: true, namedByContents: false, Some(owns), picks, selectable) { }
-
     public bool Composite { get; }
     internal bool NamedByContents { get; }
     public Option<AccessRole> Owns { get; }
     internal bool Picks { get; }
     public bool Selectable { get; }
+
+    private AccessRole(bool namedByContents, bool selectable = false)
+        : this(composite: false, namedByContents, None, picks: false, selectable) { }
+
+    private AccessRole(AccessRole owns, bool picks, bool selectable = false)
+        : this(composite: true, namedByContents: false, Some(owns), picks, selectable) { }
 
     public bool IsCollection => Owns.IsSome && this != Row;
 

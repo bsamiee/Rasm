@@ -190,12 +190,12 @@ internal sealed class PaneChanges {
 
     internal static IO<Unit> Releasing(Seq<IO<Unit>> steps) => steps.RunEvery().Uninterrupted;
 
+    private static bool Supported(PanePlane plane) => plane != PanePlane.Framed;
+
     internal void Clear() {
         _closed = true;
         Ledger = Ledger.Cleared();
         _shown = [];
         _speaking = [];
     }
-
-    private static bool Supported(PanePlane plane) => plane != PanePlane.Framed;
 }

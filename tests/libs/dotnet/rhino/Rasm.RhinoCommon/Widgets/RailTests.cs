@@ -14,6 +14,8 @@ namespace Rasm.RhinoCommon.Tests.Widgets;
 public sealed class RailTests {
     private static readonly double s_close = ModelGrid.Model.Absolute;
 
+    // --- [SHAPES]
+
     [Fact]
     public void EqualCirclesKeepTheirGeometryIdentityAcrossRedraws()
         => ModelGrid.Frame.Select(ModelGrid.Size).Sample(static (frame, radius) => {
@@ -21,25 +23,6 @@ public sealed class RailTests {
 
             Assert.Equal(first.Shape, Rail.Around(new Circle(frame, radius)).Shape);
             Assert.NotEqual(first.Shape, Rail.Around(new Circle(frame, 2d * radius)).Shape);
-        });
-
-    [Fact]
-    public void ThroughStationsMapEachValueToItsOwnPointInBothDirections()
-        => ModelGrid.Frame.Select(ModelGrid.Size, Gen.Bool).Sample(static (frame, size, descending) => {
-            Seq<(double At, Point3d Point)> stations = Seq(0d, 1d, 7d, 8d)
-                .Map((at, index) => (At: descending ? -at : at, Point: frame.PointAt(size * index, size * index * index))).Strict();
-            Rail rail = Assert.Single(Rail.Through(stations).ToSeq());
-
-            Assert.All(stations, station => RhinoHost.PointsClose(station.Point, rail.At(station.At).ThrowIfFail().Origin, s_close));
-            Assert.All(stations, station => Assert.Equal(station.At,
-                rail.Moved(ScalarScope.Still, stations[0].At, stations[0].Point, station.Point, snapped: true).ThrowIfFail(), s_close));
-        });
-
-    [Fact]
-    public void ThroughRefusesStationsThatRepeatAPointOrTurnBack()
-        => ModelGrid.Point.Select(ModelGrid.Offset).Where(static pair => pair.Item2.Length > s_close).Sample(static (start, step) => {
-            Assert.True(Rail.Through(Seq((0d, start), (1d, start), (2d, start + step))).IsNone);
-            Assert.True(Rail.Through(Seq((0d, start), (2d, start + step), (1d, start + 2d * step))).IsNone);
         });
 
     [Fact]
@@ -66,6 +49,35 @@ public sealed class RailTests {
         RhinoHost.PointsClose(Point3d.Origin, shape.PointAtStart, s_close);
     }
 
+    // --- [STATIONS]
+
+    [Fact]
+    public void ThroughStationsMapEachValueToItsOwnPointInBothDirections()
+        => ModelGrid.Frame.Select(ModelGrid.Size, Gen.Bool).Sample(static (frame, size, descending) => {
+            Seq<(double At, Point3d Point)> stations = Seq(0d, 1d, 7d, 8d)
+                .Map((at, index) => (At: descending ? -at : at, Point: frame.PointAt(size * index, size * index * index))).Strict();
+            Rail rail = Assert.Single(Rail.Through(stations).ToSeq());
+
+            Assert.All(stations, station => RhinoHost.PointsClose(station.Point, rail.At(station.At).ThrowIfFail().Origin, s_close));
+            Assert.All(stations, station => Assert.Equal(station.At,
+                rail.Moved(ScalarScope.Still, stations[0].At, stations[0].Point, station.Point, snapped: true).ThrowIfFail(), s_close));
+        });
+
+    [Fact]
+    public void ThroughRefusesStationsThatRepeatAPointOrTurnBack()
+        => ModelGrid.Point.Select(ModelGrid.Offset).Where(static pair => pair.Item2.Length > s_close).Sample(static (start, step) => {
+            Assert.True(Rail.Through(Seq((0d, start), (1d, start), (2d, start + step))).IsNone);
+            Assert.True(Rail.Through(Seq((0d, start), (2d, start + step), (1d, start + 2d * step))).IsNone);
+        });
+
+    // --- [GRID_LATTICE]
+
+    private static DraftingAids Drafting(Plane frame, double spacing, bool snapping) {
+        ModelAidSettingsState aids = ModelAidSettings.GetDefaultState();
+        aids.GridSnap = snapping;
+        return new DraftingAids(aids, new ConstructionPlane { Plane = frame, SnapSpacing = spacing }, SmartTrackSettings.GetDefaultState());
+    }
+
     [Fact]
     public void TheGridLatticeFollowsTheConstructionPlaneOnlyWhileGridSnapIsOn()
         => ModelGrid.Frame.Select(ModelGrid.Size, Gen.Bool).Sample(static (frame, spacing, snapping) => {
@@ -87,10 +99,4 @@ public sealed class RailTests {
             Assert.True(Drafting(turned, spacing, snapping: true).Lattice(new Vector3d(1d, 1d, 0d)).IsNone);
             Assert.True(Drafting(turned, spacing, snapping: true).Lattice(Vector3d.XAxis).IsSome);
         });
-
-    private static DraftingAids Drafting(Plane frame, double spacing, bool snapping) {
-        ModelAidSettingsState aids = ModelAidSettings.GetDefaultState();
-        aids.GridSnap = snapping;
-        return new DraftingAids(aids, new ConstructionPlane { Plane = frame, SnapSpacing = spacing }, SmartTrackSettings.GetDefaultState());
-    }
 }

@@ -95,7 +95,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
                 or GuideConstraint.OnConstructionPlane or GuideConstraint.OnTargetPlane or GuideConstraint.OnVirtualPlane => [],
         };
 
-    // --- [SOLVING]
+    // --- [REQUESTS]
 
     private readonly record struct Pointer(Point3d At, Option<System.Drawing.Point> Parent, Option<PointSnap> Snap, Option<ViewFrame> View, HeldKey Keys, bool Typed) {
         internal bool Exact => Typed || Snap.Exists(static snap => snap.Mode is not OsnapModes.None || snap.At.IsSome);
@@ -325,6 +325,8 @@ public sealed record Drag(params Seq<Motion> Motions) {
     private static Option<T> Closest<T>(Seq<T> candidates, double radius, Func<T, double> distance) where T : struct
         => candidates.Map(value => (Value: Some(value), Distance: distance(value))).Filter(hit => hit.Distance <= radius)
             .DefaultIfEmpty().MinBy(static hit => hit.Distance).Value;
+
+    // --- [SOLVING]
 
     internal IO<Unit> Moved(ScalarScope scope, Point3d start, Point3d end, EditPhase phase, bool snapped = false,
         Option<(RhinoViewport Viewport, HeldKey Keys)> ruling = default, Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> feedback = default,

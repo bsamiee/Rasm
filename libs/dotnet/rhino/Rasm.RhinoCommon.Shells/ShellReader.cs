@@ -13,6 +13,19 @@ internal sealed record Binding(string Name, IMethodSymbol Method, bool Exposed, 
 }
 
 internal sealed class ShellReader(Compilation compilation, ShellOptions options, CancellationToken token) {
+    private sealed record Match(IMethodSymbol? Method, Diagnostic? Error);
+    private sealed record Family(ITypeSymbol Element, ITypeSymbol Collection, string Property, ImmutableArray<Match> Matches) {
+        internal string Access => $"{Registered}.{Spelling.Identifier(Property)}";
+
+        internal string Declaration {
+            get {
+                IEnumerable<string> calls = Matches.Select(static match => match.Method).OfType<IMethodSymbol>().Select(static method => $"{Spelling.Call(method)}()")
+                    .OrderBy(static call => call, StringComparer.Ordinal);
+                return $"    public static {Spelling.Name(Collection)} {Spelling.Identifier(Property)} {{ get; }} = [{string.Join(", ", calls)}];";
+            }
+        }
+    }
+
     internal const string Entry = "PlugInEntry";
     private const string Registered = "Registered";
 
@@ -55,19 +68,6 @@ internal sealed class ShellReader(Compilation compilation, ShellOptions options,
     private Diagnostic Contract(Location site, string subject, string detail) => ShellDiagnostics.s_outputContract.At(site, options.Kind.ToString(), subject, detail);
 
     // --- [BODY]
-
-    private sealed record Match(IMethodSymbol? Method, Diagnostic? Error);
-    private sealed record Family(ITypeSymbol Element, ITypeSymbol Collection, string Property, ImmutableArray<Match> Matches) {
-        internal string Access => $"{Registered}.{Spelling.Identifier(Property)}";
-
-        internal string Declaration {
-            get {
-                IEnumerable<string> calls = Matches.Select(static match => match.Method).OfType<IMethodSymbol>().Select(static method => $"{Spelling.Call(method)}()")
-                    .OrderBy(static call => call, StringComparer.Ordinal);
-                return $"    public static {Spelling.Name(Collection)} {Spelling.Identifier(Property)} {{ get; }} = [{string.Join(", ", calls)}];";
-            }
-        }
-    }
 
     private ShellPlan Body() {
         ImmutableArray<ShellRow> rows = options is { Body.Length: 0, Kind: HostOutputKind.None } ? [] : options.Shells;

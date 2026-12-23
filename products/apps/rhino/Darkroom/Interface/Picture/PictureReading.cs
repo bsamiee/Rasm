@@ -69,6 +69,77 @@ internal sealed class LevelsReading(
 internal sealed record KeptCamera(KeptGeneration Source, CameraView Camera);
 
 internal sealed record PictureReading(Option<GradedFrame> Frame) {
+    private sealed class Exposure(Guid id, Option<KeptGeneration> kept, Option<GradedFrame> frame,
+        DocumentMark mark, Option<Guid> session, bool final) {
+        private sealed record Grade(long Revision, EffectChain Stack, Option<ScopeKind> Scope);
+
+        private readonly Atom<Option<(Grade Grade, PictureReading Picture)>> _grade = Atom(Option<(Grade, PictureReading)>.None);
+        private readonly Conduit<Unit, Unit> _requests = Conduit.make(Buffer<Unit>.Newest(1));
+
+        private readonly Ref<(Option<Grade> Requested, Option<(Grade Grade, Option<LevelsReading> Levels)> Measured)> _preview =
+            Ref((Option<Grade>.None, Option<(Grade, Option<LevelsReading>)>.None));
+
+        public Guid Id => id;
+        public Option<KeptGeneration> Kept => kept;
+        public Option<Guid> SessionId => session;
+        public bool Final => final;
+
+        public IO<PictureReading> Read(long revision, EffectChain stack, EffectChain displayed, Option<ScopeKind> scope)
+            => frame.Map(graded => Read(graded, new Grade(revision, stack, scope), displayed))
+                .IfNone(static () => IO.pure(new PictureReading(None)));
+
+        private IO<PictureReading> Read(GradedFrame frame, Grade grade, EffectChain displayed)
+            => from edits in mark.Read
+               from cached in _grade.ValueIO
+               let reusable = cached.Filter(held => held.Grade.Revision == grade.Revision)
+               from picture in reusable.Filter(held => held.Grade == grade).Map(static held => IO.pure(held.Picture))
+                   .IfNone(() => frame.Proxy(RenderPicture.ProxySide, proxy =>
+                       reusable.Map(static held => IO.pure(held.Picture)).IfNone(() => Plain(proxy, new PictureReading(Some(frame)) {
+                           Working = frame.Working, SourceId = id, Revision = grade.Revision, Kept = kept,
+                       })).Bind(plain => plain.Graded(proxy, grade.Stack, grade.Scope, includeTones: true)))
+                       .Bind(measured => _grade.SwapIO(_ => Some((grade, measured))).Map(_ => measured)))
+               from shown in Presented(picture, Conversions.Present(displayed != grade.Stack, grade with { Stack = displayed }))
+               select shown with { Changes = edits };
+
+        private IO<PictureReading> Presented(PictureReading picture, Option<Grade> requested)
+            => from prior in _preview.Exchange(held => (requested, held.Measured))
+               from posted in when(requested.IsSome && prior.Requested != requested, _requests.Post(unit)).As()
+               from current in atomicIO(() => _preview.Value)
+               select requested.Fold(picture, (visible, grade) => current.Measured.Match(
+                   Some: found => found.Grade == grade ? visible with { Levels = found.Levels }
+                       : visible with {
+                           LevelsPending = true,
+                           Levels = found.Grade.Revision == grade.Revision && found.Grade.Scope == grade.Scope
+                               ? found.Levels || visible.Levels : visible.Levels,
+                       },
+                   None: () => visible with { LevelsPending = true }));
+
+        public IO<Unit> Measure(GradedFrame frame, IO<Unit> arrived)
+            => _requests.Source.ReduceIO(unit, (_, _) =>
+                from current in atomicIO(() => _preview.Value)
+                from measured in current.Requested.Filter(grade => current.Measured.ForAll(found => found.Grade != grade))
+                    .Traverse(grade => Measured(frame, grade, arrived)).As()
+                select Reduced.Continue(unit));
+
+        private IO<Unit> Measured(GradedFrame frame, Grade requested, IO<Unit> arrived)
+            => from cached in _grade.ValueIO
+               from levels in cached.Filter(held => held.Grade.Revision == requested.Revision)
+                   .Map(held => frame.Proxy(RenderPicture.ProxySide, proxy => held.Picture.Graded(proxy, requested.Stack, requested.Scope, includeTones: false))
+                       .Map(static picture => picture.Levels)
+                       | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.lift(() => Session.Failed(error))
+                           .Map(static _ => Option<LevelsReading>.None)))
+                   .IfNone(() => IO.pure(Option<LevelsReading>.None))
+               from prior in _preview.Exchange(held => held.Requested == Some(requested) ? (held.Requested, Some((requested, levels))) : held)
+               from posted in when(prior.Requested == Some(requested), arrived).As()
+               select unit;
+    }
+
+    private static readonly ConditionalWeakTable<RhinoDoc, StateReading<PictureReading>> s_readings = [];
+    private static readonly PixelExtent s_grid = PixelExtent.Validated(108, 74).ThrowIfFail();
+    private static readonly ColorEncoding s_linearDisplay = new(ColorEncoding.Srgb.Gamut, new Transfer.Linear());
+    private static readonly float s_labelHeadroom = ScopeKind.Stops.High;
+    private static readonly Fin<Rasm.Imaging.Pixels.Scope> s_histogram = ScopeKind.Histogram.Scoped(s_linearDisplay.Gamut);
+
     public Guid SourceId { get; init; }
     public long Revision { get; init; }
     internal Option<KeptGeneration> Kept { get; init; }
@@ -131,8 +202,6 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             .Apply(static (across, down) => new UnitPoint(across, down)).As().ToOption();
 
     // --- [SOURCES]
-
-    private static readonly ConditionalWeakTable<RhinoDoc, StateReading<PictureReading>> s_readings = [];
 
     public static StateReading<PictureReading> Of(RhinoDoc doc, StateSource<DarkroomView> view)
         => s_readings.GetValue(doc, target => Reading(target, view, PictureCache.Of(target)));
@@ -294,77 +363,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         => toHashMap(toSeq(doc.Views.GetViewList(ViewTypeFilter.All)).Choose(view => view.ActiveViewport.ToSheet(sheet)
             .Map(xform => ((Key)new Key.Ordinal(view.RuntimeSerialNumber), xform))));
 
-    private sealed class Exposure(Guid id, Option<KeptGeneration> kept, Option<GradedFrame> frame,
-        DocumentMark mark, Option<Guid> session, bool final) {
-        private sealed record Grade(long Revision, EffectChain Stack, Option<ScopeKind> Scope);
-
-        public Guid Id => id;
-        public Option<KeptGeneration> Kept => kept;
-        public Option<Guid> SessionId => session;
-        public bool Final => final;
-
-        private readonly Atom<Option<(Grade Grade, PictureReading Picture)>> _grade = Atom(Option<(Grade, PictureReading)>.None);
-        private readonly Conduit<Unit, Unit> _requests = Conduit.make(Buffer<Unit>.Newest(1));
-        private readonly Ref<(Option<Grade> Requested, Option<(Grade Grade, Option<LevelsReading> Levels)> Measured)> _preview =
-            Ref((Option<Grade>.None, Option<(Grade, Option<LevelsReading>)>.None));
-
-        public IO<PictureReading> Read(long revision, EffectChain stack, EffectChain displayed, Option<ScopeKind> scope)
-            => frame.Map(graded => Read(graded, new Grade(revision, stack, scope), displayed))
-                .IfNone(static () => IO.pure(new PictureReading(None)));
-
-        private IO<PictureReading> Read(GradedFrame frame, Grade grade, EffectChain displayed)
-            => from edits in mark.Read
-               from cached in _grade.ValueIO
-               let reusable = cached.Filter(held => held.Grade.Revision == grade.Revision)
-               from picture in reusable.Filter(held => held.Grade == grade).Map(static held => IO.pure(held.Picture))
-                   .IfNone(() => frame.Proxy(RenderPicture.ProxySide, proxy =>
-                       reusable.Map(static held => IO.pure(held.Picture)).IfNone(() => Plain(proxy, new PictureReading(Some(frame)) {
-                           Working = frame.Working, SourceId = id, Revision = grade.Revision, Kept = kept,
-                       })).Bind(plain => plain.Graded(proxy, grade.Stack, grade.Scope, includeTones: true)))
-                       .Bind(measured => _grade.SwapIO(_ => Some((grade, measured))).Map(_ => measured)))
-               from shown in Presented(picture, Conversions.Present(displayed != grade.Stack, grade with { Stack = displayed }))
-               select shown with { Changes = edits };
-
-        private IO<PictureReading> Presented(PictureReading picture, Option<Grade> requested)
-            => from prior in _preview.Exchange(held => (requested, held.Measured))
-               from posted in when(requested.IsSome && prior.Requested != requested, _requests.Post(unit)).As()
-               from current in atomicIO(() => _preview.Value)
-               select requested.Fold(picture, (visible, grade) => current.Measured.Match(
-                   Some: found => found.Grade == grade ? visible with { Levels = found.Levels }
-                       : visible with {
-                           LevelsPending = true,
-                           Levels = found.Grade.Revision == grade.Revision && found.Grade.Scope == grade.Scope
-                               ? found.Levels || visible.Levels : visible.Levels,
-                       },
-                   None: () => visible with { LevelsPending = true }));
-
-        public IO<Unit> Measure(GradedFrame frame, IO<Unit> arrived)
-            => _requests.Source.ReduceIO(unit, (_, _) =>
-                from current in atomicIO(() => _preview.Value)
-                from measured in current.Requested.Filter(grade => current.Measured.ForAll(found => found.Grade != grade))
-                    .Traverse(grade => Measured(frame, grade, arrived)).As()
-                select Reduced.Continue(unit));
-
-        private IO<Unit> Measured(GradedFrame frame, Grade requested, IO<Unit> arrived)
-            => from cached in _grade.ValueIO
-               from levels in cached.Filter(held => held.Grade.Revision == requested.Revision)
-                   .Map(held => frame.Proxy(RenderPicture.ProxySide, proxy => held.Picture.Graded(proxy, requested.Stack, requested.Scope, includeTones: false))
-                       .Map(static picture => picture.Levels)
-                       | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.lift(() => Session.Failed(error))
-                           .Map(static _ => Option<LevelsReading>.None)))
-                   .IfNone(() => IO.pure(Option<LevelsReading>.None))
-               from prior in _preview.Exchange(held => held.Requested == Some(requested) ? (held.Requested, Some((requested, levels))) : held)
-               from posted in when(prior.Requested == Some(requested), arrived).As()
-               select unit;
-    }
-
     // --- [MEASUREMENTS]
-
-    private static readonly PixelExtent s_grid = PixelExtent.Validated(108, 74).ThrowIfFail();
-    private static readonly ColorEncoding s_linearDisplay = new(ColorEncoding.Srgb.Gamut, new Transfer.Linear());
-    private static readonly float s_labelHeadroom = ScopeKind.Stops.High;
-
-    private static readonly Fin<Rasm.Imaging.Pixels.Scope> s_histogram = ScopeKind.Histogram.Scoped(s_linearDisplay.Gamut);
 
     private static IO<PictureReading> Plain(GradedFrame proxy, PictureReading picture) {
         PixelPass.Frame frame = new();

@@ -23,6 +23,19 @@ namespace Darkroom.Interface.Grading;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectReader<Seq<Group<Effect>>> {
+    private sealed record Parameter(DarkroomState Room, Property<Effect> Property, Effect Effect, Field<Effect> Field, bool Proof) : IShapeReader<Field<Effect>> {
+        public Field<Effect> Read<T>() where T : notnull
+            => (Property, Field) is (Property<Effect, T> member, Field<Effect, T> row) && member.Domain(Effect) is Domain<T>.Measured
+                ? row with {
+                    Member = member with { Default = Some<Func<Effect, Option<T>>>(_ => member.Read(LookLibrary.Basis(Room.BaseLook, Effect))) },
+                    Arrangement = new Arrangement.List(),
+                    Control = new FieldForm<T>.Drawn(bound => GradeTrack.Of(bound with { Name = row.Name.IfNone(bound.Name) }, proof: Proof)),
+                    Actions = row.Actions + Some(member).Filter(property => Proof && property.Read(Effect).Bind(static value => Domain.Number(value)).IsSome)
+                        .Map<Command<Effect>>(property => Row.Run<Effect>(DarkroomWords.Write(LocalText.Culture, "Picture.TestValues"),
+                            held => EffectRows.Test(Room, held, property.Key)) with { Icon = DarkroomPanes.IconFor("Steps") }).ToSeq(),
+                } : Field;
+    }
+
     private static readonly Notation.Number s_stops = CoverageControls.Stops with { Decimals = 2 };
 
     private static readonly Property<Effect, Option<float>> s_threshold = Effect.Setting(static (Bloom state) => state.Threshold);
@@ -31,6 +44,21 @@ internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectRead
     private static readonly Seq<Group<Motion>> s_motion =
         Group.Derived<MotionCurve>().Map(static group => group.Under<Motion>(static held => Some(held.Curve), static (held, curve) => held with { Curve = curve }))
         + Group.Derived<EffectClock>().Map(static group => group.Under<Motion>(static held => Some(held.Clock), static (held, clock) => held with { Clock = clock }));
+
+    private static readonly Key s_range = Property.Of(static (SelectiveColor state) => state.Range).Key;
+    private static readonly Key s_curves = Property.Of(static (HueCurveGrade state) => state.Curves).Key;
+
+    private static readonly Property<Effect, float> s_cutoff = new(s_threshold.Key, s_threshold.Name,
+        static held => s_threshold.Read(held).Bind(identity)) {
+        Write = Some<Func<Effect, float, Fin<Effect>>>(static (held, threshold) => s_threshold.Written(held, Some(threshold))),
+        Domain = static _ => new Domain<float>.Measured(new Scale(s_stops) { Step = 0.01d, Usual = (-4d, 4d) }),
+    };
+
+    private static readonly Property<Effect, float> s_radius = s_spread.Mapped<float>(static size => size, static share =>
+        ShortSideLength.TryCreate(share, out ShortSideLength? size, out Fault<ImagingReason>? fault) ? size : fault) with {
+        Name = DarkroomWords.Write(LocalText.Culture, "Picture.Spread"),
+        Domain = static _ => new Domain<float>.Measured(Scale.Percent with { High = double.PositiveInfinity, Usual = (0d, 1d) }),
+    };
 
     public override Seq<Group<Effect>> Read<T>(Effect<T> effect) {
         Seq<(Key Setting, string Name)> settings = effect.Kind.Mixes ? Motion.Settings(effect.State) : [];
@@ -159,21 +187,6 @@ internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectRead
         };
     }
 
-    private static readonly Key s_range = Property.Of(static (SelectiveColor state) => state.Range).Key;
-    private static readonly Key s_curves = Property.Of(static (HueCurveGrade state) => state.Curves).Key;
-
-    private static readonly Property<Effect, float> s_cutoff = new(s_threshold.Key, s_threshold.Name,
-        static held => s_threshold.Read(held).Bind(identity)) {
-        Write = Some<Func<Effect, float, Fin<Effect>>>(static (held, threshold) => s_threshold.Written(held, Some(threshold))),
-        Domain = static _ => new Domain<float>.Measured(new Scale(s_stops) { Step = 0.01d, Usual = (-4d, 4d) }),
-    };
-
-    private static readonly Property<Effect, float> s_radius = s_spread.Mapped<float>(static size => size, static share =>
-        ShortSideLength.TryCreate(share, out ShortSideLength? size, out Fault<ImagingReason>? fault) ? size : fault) with {
-        Name = DarkroomWords.Write(LocalText.Culture, "Picture.Spread"),
-        Domain = static _ => new Domain<float>.Measured(Scale.Percent with { High = double.PositiveInfinity, Usual = (0d, 1d) }),
-    };
-
     private static Field<Effect, bool> AllLight()
         => new(s_threshold.Mapped(static held => held.IsNone, static all => all ? Option<float>.None : Some(0f)) with {
             Key = new Key.Named(nameof(AllLight)),
@@ -218,19 +231,6 @@ internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectRead
             Arrangement = new Arrangement.List(),
             Control = new FieldForm<(double First, double Second)>.Drawn(static bound => GradeTrack.Of(bound) with { Ends = true }),
         };
-
-    private sealed record Parameter(DarkroomState Room, Property<Effect> Property, Effect Effect, Field<Effect> Field, bool Proof) : IShapeReader<Field<Effect>> {
-        public Field<Effect> Read<T>() where T : notnull
-            => (Property, Field) is (Property<Effect, T> member, Field<Effect, T> row) && member.Domain(Effect) is Domain<T>.Measured
-                ? row with {
-                    Member = member with { Default = Some<Func<Effect, Option<T>>>(_ => member.Read(LookLibrary.Basis(Room.BaseLook, Effect))) },
-                    Arrangement = new Arrangement.List(),
-                    Control = new FieldForm<T>.Drawn(bound => GradeTrack.Of(bound with { Name = row.Name.IfNone(bound.Name) }, proof: Proof)),
-                    Actions = row.Actions + Some(member).Filter(property => Proof && property.Read(Effect).Bind(static value => Domain.Number(value)).IsSome)
-                        .Map<Command<Effect>>(property => Row.Run<Effect>(DarkroomWords.Write(LocalText.Culture, "Picture.TestValues"),
-                            held => EffectRows.Test(Room, held, property.Key)) with { Icon = DarkroomPanes.IconFor("Steps") }).ToSeq(),
-                } : Field;
-    }
 
     public static Fin<Effect> AppliedHue(Effect effect, Vector3 linearLight)
         => Fault.Unless(HueRange.HasHue(linearLight), ImagingReason.Range, linearLight).Bind(_ => effect switch {

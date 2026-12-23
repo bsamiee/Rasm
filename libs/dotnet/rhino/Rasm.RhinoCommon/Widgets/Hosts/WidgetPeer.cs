@@ -26,6 +26,12 @@ namespace Rasm.RhinoCommon.Widgets.Hosts;
 
 [SupportedOSPlatform("macos")]
 internal abstract unsafe class WidgetPeer : IDisposable {
+    protected sealed record TransferredShell(ObjectTable Table, uint Serial, RhinoObject Object) {
+        internal Unit Forget()
+            => Optional(Tracked(Table)).Filter(tracked => tracked.TryGetValue(Serial, out RhinoObject? held) && ReferenceEquals(held, Object))
+                .Iter(tracked => tracked.Remove(Serial));
+    }
+
     internal abstract IO<rhino_status> On(rhino_display_event raised);
     internal abstract rhino_status Adopted(uint hovered, ulong definition);
     internal abstract rhino_status Patterned(ulong definition, uint part, uint primitive, uint fill, DisplayPipeline pipeline);
@@ -40,14 +46,6 @@ internal abstract unsafe class WidgetPeer : IDisposable {
 
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     private static extern DisplayPipeline BorrowedPipeline(nint pipeline);
-
-    public abstract void Dispose();
-
-    protected sealed record TransferredShell(ObjectTable Table, uint Serial, RhinoObject Object) {
-        internal Unit Forget()
-            => Optional(Tracked(Table)).Filter(tracked => tracked.TryGetValue(Serial, out RhinoObject? held) && ReferenceEquals(held, Object))
-                .Iter(tracked => tracked.Remove(Serial));
-    }
 
     protected static Fin<TransferredShell> Transfer(ObjectTable objects, RhinoObject made, void** replacement)
         => OwnedPointer(made) is not 0 and var native && *replacement is null && made.Document is null
@@ -81,6 +79,8 @@ internal abstract unsafe class WidgetPeer : IDisposable {
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_rhinoobject_serial_number")]
     private static extern ref uint ObjectSerial(RhinoObject made);
+
+    public abstract void Dispose();
 }
 
 [SupportedOSPlatform("macos")]
@@ -319,14 +319,6 @@ internal sealed unsafe class WidgetPeer<TState>(
             ? unit : ignore(key.IsNone || viewport != Guid.Empty || changed
                 ? source.HoverView.Swap(_ => key.Bind(_ => Conversions.Present(viewport != Guid.Empty, viewport)))
                 : source.HoverView.Value).Return(changed ? ignore(source.ObservedHover.Swap(_ => key)) : unit);
-    }
-
-    public override void Dispose() {
-        _ = (_focus.Release(), _field.Release());
-        (Option<Definition> shown, Option<Definition> pending, _, _) = _mount.Value;
-        _ = (_mount.Swap(static _ => default), Interlocked.Exchange(ref _spare, value: null), _environment.Swap(static _ => None),
-            pictures.Swap(static _ => []), Pointed(None));
-        _ = shown.Iter(static frame => ignore(frame.List.Cleared())).Return(pending.Iter(static frame => ignore(frame.List.Cleared())));
     }
 
     // --- [LOWERING]
@@ -737,4 +729,14 @@ internal sealed unsafe class WidgetPeer<TState>(
             from made in Scopes.Acquired(construct(state, Fidelity.Final), static held => IO.lift(() => Release(held)).OnMainThread)
             from moved in IO.lift(() => Transfer(doc.Objects, made, replacement)).OnMainThread
             select moved).Bracket();
+
+    // --- [CLEANUP]
+
+    public override void Dispose() {
+        _ = (_focus.Release(), _field.Release());
+        (Option<Definition> shown, Option<Definition> pending, _, _) = _mount.Value;
+        _ = (_mount.Swap(static _ => default), Interlocked.Exchange(ref _spare, value: null), _environment.Swap(static _ => None),
+            pictures.Swap(static _ => []), Pointed(None));
+        _ = shown.Iter(static frame => ignore(frame.List.Cleared())).Return(pending.Iter(static frame => ignore(frame.List.Cleared())));
+    }
 }

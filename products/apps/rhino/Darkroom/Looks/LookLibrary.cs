@@ -169,5 +169,4 @@ internal sealed record LookLibrary {
         => toSeq(paths.Distinct(StringComparer.Ordinal)).MapM(path => read(path).Map(static _ => Option<string>.None)
                 | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), _ => IO.pure(Some(path))))
             .Map(static rows => rows.Somes().Strict());
-
 }

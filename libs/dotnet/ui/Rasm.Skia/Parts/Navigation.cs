@@ -14,7 +14,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Parts;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed partial record Part {
     public sealed record Navigate(Bound<PlotPlane> Plane) : Part {
@@ -25,6 +25,8 @@ public closed partial record Part {
         public Option<Vector2> Natural { get; init; }
         public Factor Notch { get; init; } = new(1.2f);
 
+        private bool CanMove => Plane.Settable && Plane.Value.Exists(plane => !Movable(plane).IsEmpty);
+
         // --- [DRAWING]
 
         private Bound<PlotPlane> Selection
@@ -34,8 +36,6 @@ public closed partial record Part {
                     : edit.From(Plane.Value).ToOption().Bind(next => Selected(Plane.Value.IfNone(next), next)).Bind(Contained)
                         .Map(plane => Plane.Write(edit.Phase, plane)).IfNone(unitIO),
             };
-
-        private bool CanMove => Plane.Settable && Plane.Value.Exists(plane => !Movable(plane).IsEmpty);
 
         public View Zooms
             => new View.Adaptive(context => {

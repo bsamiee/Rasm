@@ -10,8 +10,6 @@ namespace Rasm.Skia.Interfaces;
 [Flags]
 public enum KeyModifiers { None = 0, Primary = 1, Option = 1 << 1, Shift = 1 << 2, Control = 1 << 3 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public readonly union KeyName(char, ConsoleKey) : IEquatable<KeyName> {
     public static bool operator ==(KeyName left, KeyName right) => left.Equals(right);
 
@@ -25,10 +23,21 @@ public readonly union KeyName(char, ConsoleKey) : IEquatable<KeyName> {
 }
 
 public closed record Shortcut(KeyName Key) {
+    public sealed record Pressed(KeyName Key) : Shortcut(Key), Semigroup<Pressed> {
+        public Option<Pressed> Then { get; init; }
+
+        internal Seq<Pressed> Strokes => toSeq(SuperEnumerable.Generate(Some(this), static next => next.Bind(static chord => chord.Then))
+            .TakeWhile(static next => next.IsSome)).Somes();
+
+        public Pressed Combine(Pressed rhs) => Strokes.Rev().Fold(rhs, static (tail, stroke) => stroke with { Then = tail });
+
+        public static Pressed operator +(Pressed lhs, Pressed rhs) => lhs.Combine(rhs);
+    }
+
+    public sealed record Held(KeyName Key) : Shortcut(Key);
+
     private static readonly FrozenDictionary<KeyName, ConsoleKey> s_named = Enum.GetValues<ConsoleKey>()
         .GroupBy(static key => ((KeyName)key).Canonical).ToFrozenDictionary(static group => group.Key, static group => group.First());
-
-    // --- [STATE]
 
     public KeyModifiers Modifiers { get; init; } = KeyModifiers.Primary;
 
@@ -36,7 +45,7 @@ public closed record Shortcut(KeyName Key) {
         => (Modifiers.Canonical & (KeyModifiers.Primary | KeyModifiers.Control | KeyModifiers.Option)) is KeyModifiers.None
             && Key.Canonical is not (ConsoleKey and >= ConsoleKey.F1 and <= ConsoleKey.F24);
 
-    // --- [IDENTITY]
+    // --- [MATCHING]
 
     public virtual bool Equals([NotNullWhen(true)] Shortcut? other)
         => other is not null && EqualityContract == other.EqualityContract && Modifiers.Canonical == other.Modifiers.Canonical && Key.Canonical == other.Key.Canonical;
@@ -58,7 +67,7 @@ public closed record Shortcut(KeyName Key) {
     private static bool Matches((KeyName Key, KeyModifiers Modifiers) first, (KeyName Key, KeyModifiers Modifiers) second, ModifierConvention convention)
         => convention.Normalize(first.Modifiers) == convention.Normalize(second.Modifiers) && first.Key.Canonical == second.Key.Canonical;
 
-    // --- [COMPOSITION]
+    // --- [CHORDS]
 
     public static (Seq<TTarget> Fired, Seq<(TTarget Target, Pressed Next)> Armed) Advance<TTarget>(
         Seq<(TTarget Target, Shortcut Keys)> bindings, Seq<(TTarget Target, Pressed Pending)> armed, KeyName key, KeyModifiers modifiers, ModifierConvention? convention = null) {
@@ -74,7 +83,7 @@ public closed record Shortcut(KeyName Key) {
             (var pending, var fired) => (fired, pending.Choose(static row => row.Keys is Pressed { Then: var then } ? then.Map(rest => (row.Target, rest)) : None)),
         };
 
-    // --- [SIGNS]
+    // --- [SPELLING]
 
     internal string Spelled => Spell();
 
@@ -90,19 +99,4 @@ public closed record Shortcut(KeyName Key) {
                 ? catalog.Localized(culture ?? CultureInfo.CurrentUICulture, $"{nameof(ConsoleKey)}.{named}", sign) : sign;
         }
     }
-
-    // --- [CASES]
-
-    public sealed record Pressed(KeyName Key) : Shortcut(Key), Semigroup<Pressed> {
-        public Option<Pressed> Then { get; init; }
-
-        internal Seq<Pressed> Strokes => toSeq(SuperEnumerable.Generate(Some(this), static next => next.Bind(static chord => chord.Then))
-            .TakeWhile(static next => next.IsSome)).Somes();
-
-        public Pressed Combine(Pressed rhs) => Strokes.Rev().Fold(rhs, static (tail, stroke) => stroke with { Then = tail });
-
-        public static Pressed operator +(Pressed lhs, Pressed rhs) => lhs.Combine(rhs);
-    }
-
-    public sealed record Held(KeyName Key) : Shortcut(Key);
 }

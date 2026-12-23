@@ -122,6 +122,16 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     }
 
     [Fact]
+    public void CurvatureShapesItsSharpAreaWiderThanTallByItsAspect() {
+        EffectResult.Picture picture = Assert.IsType<EffectResult.Picture>(
+            Assert.Single(new Defocus.Curvature(Aspect: 2f).Pass(new PixelPass.Frame(), EffectSamples.Context()).ThrowIfFail().ToSeq()));
+        ImageFilter.BokehGather gather = Assert.IsType<ImageFilter.BokehGather>(Assert.IsType<PixelPass.Filtered>(picture.Pass).Filter);
+        DistanceField.Ellipse sharp = Assert.IsType<DistanceField.Ellipse>(Assert.IsType<ProceduralField.Focus>(Assert.IsType<PixelPass.Generated>(gather.Radius).Field).Region);
+
+        Assert.Equal(2f, sharp.Half.X / sharp.Half.Y, 1e-6f);
+    }
+
+    [Fact]
     public void OnlyActiveRaysRequestTheirSourceAndDestinationMattes() {
         Guid light = Guid.NewGuid();
         Guid owner = Guid.NewGuid();
@@ -204,16 +214,6 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
 
         Assert.True(Placed(1.25f).IsSucc);
         Assert.Equal((scatter.Size.Value, scatter.Spacing, scatter.Levels, 1f), Expect.FailedReason(Placed(1.3f), ImagingReason.Range).Subject);
-    }
-
-    [Fact]
-    public void CurvatureShapesItsSharpAreaWiderThanTallByItsAspect() {
-        EffectResult.Picture picture = Assert.IsType<EffectResult.Picture>(
-            Assert.Single(new Defocus.Curvature(Aspect: 2f).Pass(new PixelPass.Frame(), EffectSamples.Context()).ThrowIfFail().ToSeq()));
-        ImageFilter.BokehGather gather = Assert.IsType<ImageFilter.BokehGather>(Assert.IsType<PixelPass.Filtered>(picture.Pass).Filter);
-        DistanceField.Ellipse sharp = Assert.IsType<DistanceField.Ellipse>(Assert.IsType<ProceduralField.Focus>(Assert.IsType<PixelPass.Generated>(gather.Radius).Field).Region);
-
-        Assert.Equal(2f, sharp.Half.X / sharp.Half.Y, 1e-6f);
     }
 
     // --- [WARPS]

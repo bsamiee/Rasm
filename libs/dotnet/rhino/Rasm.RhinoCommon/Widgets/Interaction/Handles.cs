@@ -299,6 +299,8 @@ public static class Handles {
 
     internal static WidgetStyle Held { get; } = new() { Reveal = WidgetReveal.Held };
 
+    // --- [MOTIONS]
+
     public static Handle Of(Drag drag)
         => new(new WidgetPart(s_origin) {
             Role = WidgetRole.Handle,
@@ -319,6 +321,11 @@ public static class Handles {
             Right: curve => new Motion.Along(value, Ranged(value).Map(range => new Rail(curve, range.T0, range.T1)).IfNone(() => new Rail(curve, 0d, curve.GetLength())))));
 
     public static Handle Along(Bound value, Rail rail) => Of(new Motion.Along(value, rail));
+
+    internal static Option<Interval> Ranged(Bound bound)
+        => bound.Rows.ToOption().Bind(static rows => rows.Head)
+            .Map(static row => row.Range)
+            .Filter(static range => range.IsValid && double.IsFinite(range.Length));
 
     public static Handle Around(Bound angle, Circle path)
         => Along(angle, Rail.Around(path)) with { Graduations = Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees) };
@@ -352,6 +359,8 @@ public static class Handles {
                 .Map(axis => new SnapCurve(new Rail(new Primitive.Path(plane.Origin, plane.Origin + axis), 0d, 1d)) { Extent = CurveExtent.Infinite }),
         });
 
+    // --- [ARRANGEMENT]
+
     public static Seq<Handle> Paired(KeyModifiers pairing, Seq<Handle> alone, Seq<Handle> paired)
         => alone.Map(handle => handle.While(1d - Scalar.Held(pairing))) + paired.Map(handle => handle.While(Scalar.Held(pairing)));
 
@@ -371,6 +380,8 @@ public static class Handles {
         return row.Map((handle, index) => index == row.Count - 1 ? handle with { Attached = handle.Attached + lit.While(engaged) } : handle);
     }
 
+    // --- [EDITORS]
+
     public static Handle Frame(RhinoDoc doc, Bound<Plane> frame, GumballDirections directions)
         => Frame(doc, frame, plane => IO.pure(new GumballRequest(new GumballFrame { Plane = plane }, []) { Directions = Some(directions) }));
 
@@ -387,9 +398,4 @@ public static class Handles {
         GripCommit publication = GripCommit.InPlace, Option<Func<GripObject, IO<GumballRequest>>> request = default,
         Option<Func<Committed<GripPublication>, IO<Unit>>> published = default)
         => new(grip with { Input = new PartInput.Press(StateEdit.ControlPoints(doc, name, points, publication, request, published)) { Key = grip.Keyed | grip.FocusKey } });
-
-    internal static Option<Interval> Ranged(Bound bound)
-        => bound.Rows.ToOption().Bind(static rows => rows.Head)
-            .Map(static row => row.Range)
-            .Filter(static range => range.IsValid && double.IsFinite(range.Length));
 }

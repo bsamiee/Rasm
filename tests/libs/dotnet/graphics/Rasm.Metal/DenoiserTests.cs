@@ -13,15 +13,6 @@ namespace Rasm.Metal.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class DenoiserTests(TestHost host) {
-    public static TheoryData<DenoiseFilter, DenoiseQuality> FilterModes { get; } = new() {
-        { new DenoiseFilter.Beauty(None), DenoiseQuality.Fast },
-        { new DenoiseFilter.Beauty(None), DenoiseQuality.Balanced },
-        { new DenoiseFilter.Lightmap(Directional: false), DenoiseQuality.Fast },
-        { new DenoiseFilter.Lightmap(Directional: true), DenoiseQuality.Fast },
-        { new DenoiseFilter.Albedo(), DenoiseQuality.Fast },
-        { new DenoiseFilter.Normal(), DenoiseQuality.Fast },
-    };
-
     [Fact]
     public async Task CleanAlbedoAndNormalsSteerHdrDenoisingWithoutClippingLight() {
         PixelExtent extent = PixelExtent.Validated(61, 37).ThrowIfFail();
@@ -48,6 +39,15 @@ public sealed class DenoiserTests(TestHost host) {
         Vector4[] texels = [.. actual.View.Span];
         Expect.Close(expected, [.. texels.Select(Vector.AsVector3)], 0.01f, ImageError);
     }
+
+    public static TheoryData<DenoiseFilter, DenoiseQuality> FilterModes { get; } = new() {
+        { new DenoiseFilter.Beauty(None), DenoiseQuality.Fast },
+        { new DenoiseFilter.Beauty(None), DenoiseQuality.Balanced },
+        { new DenoiseFilter.Lightmap(Directional: false), DenoiseQuality.Fast },
+        { new DenoiseFilter.Lightmap(Directional: true), DenoiseQuality.Fast },
+        { new DenoiseFilter.Albedo(), DenoiseQuality.Fast },
+        { new DenoiseFilter.Normal(), DenoiseQuality.Fast },
+    };
 
     [Theory]
     [MemberData(nameof(FilterModes), DisableDiscoveryEnumeration = true)]

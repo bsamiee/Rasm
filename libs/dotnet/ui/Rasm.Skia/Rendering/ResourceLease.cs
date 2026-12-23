@@ -2,7 +2,7 @@ using System.Collections.Generic;
 
 namespace Rasm.Skia.Rendering;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class ResourceLease : IDisposable {
     private readonly Lock _gate = new();

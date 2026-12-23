@@ -84,6 +84,9 @@ public closed record ConversionProgress(int Index, int Count, FileConversion Ite
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Exchange {
+
+    // --- [READS]
+
     extension(FilePath path) {
         internal IO<FilePath> Existing => IO.lift(() => Fault.Unless(File.Exists(path), RhinoReason.Missing, path).Map(_ => path));
     }
@@ -132,6 +135,8 @@ public static class Exchange {
                     => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (doc.RuntimeSerialNumber, mode, scaleGeometry, useScaleGeometry, allowHeadlessUi, format))),
             }
             select Conversions.Rows(doc.Objects.AllObjectsSince(next > 0u ? next - 1u : 0u)).Map(static found => found.Id).Strict()).OnMainThread;
+
+    // --- [WRITES]
 
     public static IO<FileWritten> Write(DocumentSource source, WriteTarget target, WriteFormat format = default, Option<ObjectTarget> scope = default)
         => IO.lift(() => format.Lowered).Bind(lowered => (source, target, lowered.Writing, scope.IsNone) switch {

@@ -86,8 +86,6 @@ internal sealed class ComparerContracts(CompilationStart host) {
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ValueEqualityRule() : CompilationStartAnalyzer(Descriptors.ValueEquality) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [new AnalyzerAction.CompilationEnd(() => new ComparedTypes(host))];
-
     private sealed class ComparedTypes(CompilationStart host) : ScopeAnalyzer<(ITypeSymbol Type, (Location Location, string Name)? Output), CompilationAnalysisContext> {
         private readonly ComparerContracts _comparers = host.Table(static start => new ComparerContracts(start));
 
@@ -186,6 +184,8 @@ public sealed class ValueEqualityRule() : CompilationStartAnalyzer(Descriptors.V
             => type.IsRecord && type.GetMembers(nameof(Equals)).OfType<IMethodSymbol>().Any(method
                 => method is { IsImplicitlyDeclared: true, Parameters: [{ Type: var other }] } && SymbolEqualityComparer.Default.Equals(other, type));
     }
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [new AnalyzerAction.CompilationEnd(() => new ComparedTypes(host))];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]

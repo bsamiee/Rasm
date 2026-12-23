@@ -73,15 +73,6 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
 
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
 
-    public async ValueTask DisposeAsync() {
-        await _gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-        try {
-            _ = _worker is { } worker ? await RetireAsync(worker, terminate: false).ConfigureAwait(false) : null;
-        } finally {
-            _gate.Dispose();
-        }
-    }
-
     internal Task<ExrReadReport> ReadExrAsync(string path, CancellationToken cancellation) => CallAsync<ExrReadReport>(new { op = "read-exr", path }, cancellation);
 
     internal Task WriteExrAsync(string path, ImmutableDictionary<string, object> header, ImmutableDictionary<string, ExrWriteChannel> channels, CancellationToken cancellation)
@@ -165,6 +156,15 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
                 if (!process.HasExited)
                     process.Kill(entireProcessTree: true);
             } catch (InvalidOperationException) when (process.HasExited) { }
+        }
+    }
+
+    public async ValueTask DisposeAsync() {
+        await _gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try {
+            _ = _worker is { } worker ? await RetireAsync(worker, terminate: false).ConfigureAwait(false) : null;
+        } finally {
+            _gate.Dispose();
         }
     }
 }

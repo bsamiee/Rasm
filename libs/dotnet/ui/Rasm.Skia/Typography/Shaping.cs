@@ -15,17 +15,79 @@ using Topten.RichTextKit;
 
 namespace Rasm.Skia.Typography;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record TextMetrics(SKSize Advance, SKRect InkBounds, Seq<float> Baselines) {
     public Seq<(int Ordinal, SKRect Box)> Runs { get; init; }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class Shaping(Seq<SKTypeface> embedded = default, SKFontManager? fonts = null) : IDisposable {
+    private sealed class Scratch : IDisposable {
+        private (CultureInfo Culture, BreakIterator Iterator)? _line;
+        private (CultureInfo Culture, BreakIterator Iterator)? _word;
+        private ShapeBuffer? _buffer;
+        internal ShapeBuffer Buffer => _buffer ??= new();
 
-    // --- [STATE]
+        internal BreakIterator Iterator(CultureInfo culture, bool line) {
+            ref (CultureInfo Culture, BreakIterator Iterator)? slot = ref (line ? ref _line : ref _word);
+            return slot is { } held && held.Culture.Equals(culture) ? held.Iterator
+                : (slot = (culture, line ? BreakIterator.GetLineInstance(culture) : BreakIterator.GetWordInstance(culture))).Value.Iterator;
+        }
+
+        public void Dispose() => _buffer?.Dispose();
+    }
+
+    private sealed class Instanced : IDisposable {
+        private readonly bool _ownsFace;
+        private readonly Lazy<Face> _face;
+
+        internal Seq<SKFontVariationPositionCoordinate> Position { get; }
+        internal Seq<SKFontVariationAxis> Axes { get; }
+        internal Lazy<Font> Font { get; }
+        internal Lazy<int> DarkPalette { get; }
+        internal Lazy<bool> HasColorBitmaps { get; }
+
+        internal Instanced(SKTypeface typeface, Option<Instanced> origin) {
+            (_ownsFace, Position, Axes) = (origin.IsNone, toSeq(typeface.VariationDesignPosition).Strict(), toSeq(typeface.VariationDesignParameters).Strict());
+            _face = origin.Map(static held => held._face).IfNone(() => new(() => {
+                using Blob blob = Optional(typeface.OpenStream(out int index)).Map(static stream => stream.ToHarfBuzzBlob()).IfNone(Blob.Empty);
+                Face face = new OpenTypeFace(blob, index);
+                face.MakeImmutable();
+                return face;
+            }));
+            Font = new(() => {
+                Font font = new OpenTypeFont(_face.Value);
+                font.SetVariations([.. Position.Map(static at => new Variation { Tag = (uint)at.Axis, Value = at.Value })]);
+                return font;
+            });
+            DarkPalette = new(() => Range(0, _face.Value.PaletteCount)
+                .Find(index => _face.Value.GetPaletteFlags(index).HasFlag(OpenTypeColorPaletteFlags.UsableWithDarkBackground)).IfNone(0));
+            HasColorBitmaps = new(() => _face.Value.HasColorPng);
+        }
+
+        public void Dispose() {
+            if (Font.IsValueCreated)
+                Font.Value.Dispose();
+            if (_ownsFace && _face.IsValueCreated)
+                _face.Value.Dispose();
+        }
+    }
+
+    private sealed class OpenTypeFace(Blob blob, int index) : Face(blob, index) {
+        protected override void Dispose(bool disposing) => base.Dispose(disposing: true);
+    }
+
+    private sealed class OpenTypeFont(Face face) : Font(face) {
+        protected override void Dispose(bool disposing) => base.Dispose(disposing: true);
+    }
+
+    private sealed class ShapeBuffer : HarfBuzzSharp.Buffer {
+        protected override void Dispose(bool disposing) => base.Dispose(disposing: true);
+    }
+
+    internal readonly ref struct Scope(ReaderWriterLockSlim lifetime) : IDisposable {
+        public void Dispose() => lifetime.ExitReadLock();
+    }
 
     private static readonly float[] s_widthPercents = [50f, 62.5f, 75f, 87.5f, 100f, 112.5f, 125f, 150f, 200f];
     private static readonly HashMap<Tag, Func<TextStyle, SKFontVariationAxis, float>> s_derived = [
@@ -56,6 +118,8 @@ public sealed class Shaping(Seq<SKTypeface> embedded = default, SKFontManager? f
 
     internal HarfBuzzSharp.Buffer Buffer => _scratch.Value!.Buffer;
 
+    // --- [BREAKS]
+
     public Seq<int> LineBreaks(string text, CultureInfo culture) => Boundaries(text, culture, line: true);
 
     public Seq<int> WordBreaks(string text, CultureInfo culture) => Boundaries(text, culture, line: false);
@@ -63,13 +127,6 @@ public sealed class Shaping(Seq<SKTypeface> embedded = default, SKFontManager? f
     private Seq<int> Boundaries(string text, CultureInfo culture, bool line) {
         using Scope scope = Borrow();
         return Breaks(_scratch.Value!.Iterator(culture, line), text);
-    }
-
-    public static Seq<int> GraphemeBreaks(ReadOnlySpan<char> text) {
-        List<int> breaks = [0];
-        foreach (System.Range grapheme in Unicode.EnumerateGraphemeClusters(text))
-            breaks.Add(grapheme.End.GetOffset(text.Length));
-        return toSeq(breaks).Strict();
     }
 
     internal static Seq<int> Breaks(BreakIterator iterator, string text) {
@@ -83,6 +140,15 @@ public sealed class Shaping(Seq<SKTypeface> embedded = default, SKFontManager? f
             iterator.SetText("");
         }
     }
+
+    public static Seq<int> GraphemeBreaks(ReadOnlySpan<char> text) {
+        List<int> breaks = [0];
+        foreach (System.Range grapheme in Unicode.EnumerateGraphemeClusters(text))
+            breaks.Add(grapheme.End.GetOffset(text.Length));
+        return toSeq(breaks).Strict();
+    }
+
+    // --- [LAYOUT]
 
     public float Width(string text, TextFace face, float size, CultureInfo culture)
         => Set([(text, TextFace.Empty)], face, size, culture).Size.Width;
@@ -175,74 +241,7 @@ public sealed class Shaping(Seq<SKTypeface> embedded = default, SKFontManager? f
         }
     }
 
-    private sealed class Scratch : IDisposable {
-        private (CultureInfo Culture, BreakIterator Iterator)? _line;
-        private (CultureInfo Culture, BreakIterator Iterator)? _word;
-        private ShapeBuffer? _buffer;
-        internal ShapeBuffer Buffer => _buffer ??= new();
-
-        internal BreakIterator Iterator(CultureInfo culture, bool line) {
-            ref (CultureInfo Culture, BreakIterator Iterator)? slot = ref (line ? ref _line : ref _word);
-            return slot is { } held && held.Culture.Equals(culture) ? held.Iterator
-                : (slot = (culture, line ? BreakIterator.GetLineInstance(culture) : BreakIterator.GetWordInstance(culture))).Value.Iterator;
-        }
-
-        public void Dispose() => _buffer?.Dispose();
-    }
-
-    private sealed class Instanced : IDisposable {
-        private readonly bool _ownsFace;
-        private readonly Lazy<Face> _face;
-
-        internal Instanced(SKTypeface typeface, Option<Instanced> origin) {
-            (_ownsFace, Position, Axes) = (origin.IsNone, toSeq(typeface.VariationDesignPosition).Strict(), toSeq(typeface.VariationDesignParameters).Strict());
-            _face = origin.Map(static held => held._face).IfNone(() => new(() => {
-                using Blob blob = Optional(typeface.OpenStream(out int index)).Map(static stream => stream.ToHarfBuzzBlob()).IfNone(Blob.Empty);
-                Face face = new OpenTypeFace(blob, index);
-                face.MakeImmutable();
-                return face;
-            }));
-            Font = new(() => {
-                Font font = new OpenTypeFont(_face.Value);
-                font.SetVariations([.. Position.Map(static at => new Variation { Tag = (uint)at.Axis, Value = at.Value })]);
-                return font;
-            });
-            DarkPalette = new(() => Range(0, _face.Value.PaletteCount)
-                .Find(index => _face.Value.GetPaletteFlags(index).HasFlag(OpenTypeColorPaletteFlags.UsableWithDarkBackground)).IfNone(0));
-            HasColorBitmaps = new(() => _face.Value.HasColorPng);
-        }
-
-        internal Seq<SKFontVariationPositionCoordinate> Position { get; }
-        internal Seq<SKFontVariationAxis> Axes { get; }
-        internal Lazy<Font> Font { get; }
-        internal Lazy<int> DarkPalette { get; }
-        internal Lazy<bool> HasColorBitmaps { get; }
-
-        public void Dispose() {
-            if (Font.IsValueCreated)
-                Font.Value.Dispose();
-            if (_ownsFace && _face.IsValueCreated)
-                _face.Value.Dispose();
-        }
-    }
-
-    // --- [RELEASE]
-
-    private sealed class OpenTypeFace(Blob blob, int index) : Face(blob, index) {
-        protected override void Dispose(bool disposing) => base.Dispose(disposing: true);
-    }
-
-    private sealed class OpenTypeFont(Face face) : Font(face) {
-        protected override void Dispose(bool disposing) => base.Dispose(disposing: true);
-    }
-
-    private sealed class ShapeBuffer : HarfBuzzSharp.Buffer {
-        protected override void Dispose(bool disposing) => base.Dispose(disposing: true);
-    }
-
-    internal readonly ref struct Scope(ReaderWriterLockSlim lifetime) : IDisposable {
-        public void Dispose() => lifetime.ExitReadLock();
-    }
+    // --- [LIFECYCLE]
 
     internal Scope Borrow() {
         _lifetime.EnterReadLock();

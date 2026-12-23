@@ -20,8 +20,6 @@ public sealed class BrepEditTests {
         _ = await Expect.FailReasonAsync(merge.Run(ModelGrid.Model, box), RhinoReason.Mismatched);
     }
 
-    // --- [LOOPS]
-
     [Fact]
     public async Task RemovingAnOuterLoopFailsAsMismatchedAtTheRequestedLoop() {
         using Brep box = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep();

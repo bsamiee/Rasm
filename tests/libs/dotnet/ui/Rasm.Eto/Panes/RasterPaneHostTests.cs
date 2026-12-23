@@ -159,7 +159,7 @@ public sealed class RasterPaneHostTests {
             Face = (_, frame) => new Item<Frame>(nameof(Frame)) { Picture = Some<ItemPicture>(ItemPicture.Live.Of(frame, size => render(frame, size))) },
         })), s_details) { Collapses = false };
 
-    // --- [CAPTURE]
+    // --- [CAPTURE_AND_WINDOWS]
 
     [Fact]
     public Task ASecondaryReleaseLeavesThePrimaryDragRoutedToItsPaneOutsideTheHitShape()
@@ -207,8 +207,6 @@ public sealed class RasterPaneHostTests {
                 view.ReleaseMouseCapture();
             }
         });
-
-    // --- [WINDOWS]
 
     [Fact]
     public Task DisposingTheHostClosesAndReleasesTheWindowItOwns()

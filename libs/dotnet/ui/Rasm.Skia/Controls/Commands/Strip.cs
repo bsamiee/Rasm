@@ -36,6 +36,8 @@ public sealed partial class GroupPresentation {
 }
 
 public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State) : View.Component where TState : notnull {
+    private sealed record Slot(CommandEntry<TState> Entry, bool Separated, Option<IO<Unit>> Preview, Func<Option<bool>, View> Draw);
+
     public PhysicalAxis Axis { get; init; } = PhysicalAxis.Vertical;
     public Func<TState, Key, Option<string>> Badges { get; init; } = static (_, _) => None;
     public LabelPresentation Labels { get; init; } = LabelPresentation.Adaptive;
@@ -199,8 +201,6 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
             None: () => new Fitted(Face(caption), Face([icon])) { Along = PhysicalAxis.Horizontal }) : Face(caption);
         return badge.Map<View>(mark => new Layers(face, CommandAppearance.Overlay(mark))).IfNone(face);
     }
-
-    private sealed record Slot(CommandEntry<TState> Entry, bool Separated, Option<IO<Unit>> Preview, Func<Option<bool>, View> Draw);
 
     // --- [COMMANDS]
 

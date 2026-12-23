@@ -5,7 +5,7 @@ using SuperLinq;
 
 namespace Rasm.Skia.Typography;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Span(string Text) {
     public Option<StyleRole> Role { get; init; }

@@ -14,6 +14,10 @@ namespace Rasm.Eto.Panes;
 internal sealed class AppKitBackdrop : IDisposable {
     private readonly NSView _content;
 
+    internal NSView View { get; }
+
+    internal float Spacing { get; private set; }
+
     private AppKitBackdrop(NSView view, NSView content) {
         (_content, View) = (content, view);
         if (view is NSGlassEffectView glass) glass.ContentView = content;
@@ -22,10 +26,6 @@ internal sealed class AppKitBackdrop : IDisposable {
             view.AddSubview(content);
         }
     }
-
-    internal NSView View { get; }
-
-    internal float Spacing { get; private set; }
 
     internal static Option<AppKitPaneView> ContentOf(NSView view)
         => view switch {

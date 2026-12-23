@@ -220,6 +220,16 @@ internal sealed record StylePainting {
 }
 
 internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Edits) {
+    private sealed record Stored(Guid Id, string Source, Guid Basis, Option<DisplayModeBasis> Inheritance, StyleEdits Edits) {
+        internal IO<StyleVariation> Open(Seq<VisualStyle> presets)
+            => presets.Find(style => string.Equals(style.Name, Source, StringComparison.Ordinal) && style.Basis == Basis).Match(
+                Some: IO.pure,
+                None: () => VisualStyle.Registered(Basis, Source)
+                    | @catch(static error => error.IsExpected && !error.IsCancellation,
+                        _ => IO.pure(new VisualStyle(Source, Basis, new ViewportStyle()) { Inheritance = Inheritance })))
+                .Map(source => new StyleVariation(Id, source, Edits));
+    }
+
     internal long Revision { get; private init; }
     internal VisualStyle Style => Source.Styled(Edits.Layer(Source)) with {
         Name = Named().Edits.Name,
@@ -355,16 +365,6 @@ internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Ed
 
     private static Preference<Option<Seq<Stored>>> Setting(Guid owner)
         => Preference.Stored<Seq<Stored>>(new SettingsNode(new SettingsRoot.PlugInNode(owner)), new Key.Named(nameof(StyleVariation)));
-
-    private sealed record Stored(Guid Id, string Source, Guid Basis, Option<DisplayModeBasis> Inheritance, StyleEdits Edits) {
-        internal IO<StyleVariation> Open(Seq<VisualStyle> presets)
-            => presets.Find(style => string.Equals(style.Name, Source, StringComparison.Ordinal) && style.Basis == Basis).Match(
-                Some: IO.pure,
-                None: () => VisualStyle.Registered(Basis, Source)
-                    | @catch(static error => error.IsExpected && !error.IsCancellation,
-                        _ => IO.pure(new VisualStyle(Source, Basis, new ViewportStyle()) { Inheritance = Inheritance })))
-                .Map(source => new StyleVariation(Id, source, Edits));
-    }
 }
 
 internal sealed record StyleEdits(string Name) {

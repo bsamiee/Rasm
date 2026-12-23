@@ -42,6 +42,31 @@ public closed partial record MachinePower {
 
     public sealed record ShutDown(NodaTime.Duration Delay) : MachinePower;
 
+    [SupportedOSPlatform("macos")]
+    private sealed class CoreFoundationString : SafeHandle {
+        public CoreFoundationString(string text) : base(0, ownsHandle: true) => SetHandle(CFStringCreateWithCharacters(0, text, text.Length));
+
+        public override bool IsInvalid => handle == 0;
+
+        protected override bool ReleaseHandle() {
+            CFRelease(handle);
+            return true;
+        }
+    }
+
+    private enum PowerRequestType {
+        DisplayRequired,
+        SystemRequired,
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct ReasonContext(uint Version, uint Flags, nint SimpleReasonString, uint Reserved0, uint Reserved1, nint Reserved2);
+
+    private const uint AssertionLevelOn = 255;
+
+    private const uint PowerRequestContextVersion = 0;
+    private const uint PowerRequestContextSimpleString = 1;
+
     private static readonly NodaTime.Duration s_maxTimer = NodaTime.Duration.FromMilliseconds(uint.MaxValue - 1);
 
     // --- [ACTIONS]
@@ -194,20 +219,6 @@ public closed partial record MachinePower {
     // --- [DARWIN]
 
     [SupportedOSPlatform("macos")]
-    private sealed class CoreFoundationString : SafeHandle {
-        public CoreFoundationString(string text) : base(0, ownsHandle: true) => SetHandle(CFStringCreateWithCharacters(0, text, text.Length));
-
-        public override bool IsInvalid => handle == 0;
-
-        protected override bool ReleaseHandle() {
-            CFRelease(handle);
-            return true;
-        }
-    }
-
-    private const uint AssertionLevelOn = 255;
-
-    [SupportedOSPlatform("macos")]
     private static IO<Unit> SuspendedDarwin()
         => use(
                 IO.lift(static Fin<uint> () => IOPMFindPowerManagement(0) switch {
@@ -272,14 +283,6 @@ public closed partial record MachinePower {
 
     // --- [WINDOWS]
 
-    private const uint PowerRequestContextVersion = 0;
-    private const uint PowerRequestContextSimpleString = 1;
-
-    private enum PowerRequestType {
-        DisplayRequired,
-        SystemRequired,
-    }
-
     [SupportedOSPlatform("windows")]
     private static IO<Unit> SuspendedWindows()
         => IO.lift(static Fin<Unit> () => SetSuspendState(hibernate: false, force: false, disableWakeEvent: false)
@@ -315,9 +318,6 @@ public closed partial record MachinePower {
                 active => IO.lift(Fin<Unit> () => PowerClearRequest(request, active) ? unit : HostingReason.Refusal(nameof(PowerClearRequest))))
             .Bind(_ => body)
             .Bracket();
-
-    [StructLayout(LayoutKind.Sequential)]
-    private readonly record struct ReasonContext(uint Version, uint Flags, nint SimpleReasonString, uint Reserved0, uint Reserved1, nint Reserved2);
 
     [LibraryImport("kernel32", SetLastError = true)]
     [SupportedOSPlatform("windows")]

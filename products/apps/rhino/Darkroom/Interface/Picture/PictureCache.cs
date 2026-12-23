@@ -33,6 +33,15 @@ internal sealed record ViewportStyleKey(ViewportCapture Capture, DocumentStamp S
 
 [SupportedOSPlatform("macos")]
 internal sealed class PictureCache : IDisposable {
+    private sealed class Rendered(TextureLease texture, Option<MeasuredValue.Reach> reach) : IDisposable {
+        private int _read;
+
+        internal TextureLease Texture { get; } = texture;
+        internal Option<MeasuredValue.Reach> Reach { get; } = reach;
+        internal bool First() => Interlocked.Exchange(ref _read, 1) is 0;
+        public void Dispose() => Texture.Dispose();
+    }
+
     private const int Pictures = 256;
     private static readonly ConditionalWeakTable<RhinoDoc, PictureCache> s_documents = [];
 
@@ -53,6 +62,7 @@ internal sealed class PictureCache : IDisposable {
     private readonly Channel<Unit> _displaying = Channel.CreateBounded<Unit>(1);
     private readonly Channel<Unit> _reading = Channel.CreateBounded<Unit>(1);
     private int _disposed;
+    internal EnvIO Lifetime { get; } = EnvIO.New(token: CancellationToken.None);
 
     static PictureCache()
         => RhinoDoc.CloseDocument += static (_, args) => toSeq(s_documents)
@@ -61,7 +71,6 @@ internal sealed class PictureCache : IDisposable {
     public static PictureCache Of(RhinoDoc doc) => s_documents.GetValue(doc, static _ => new PictureCache());
 
     public Source<Unit> Changed => _changes.Source;
-    internal EnvIO Lifetime { get; } = EnvIO.New(token: CancellationToken.None);
 
     internal IO<T> Read<T>(IO<T> read)
         => IO.env.Bind(scope => Serialized(_reading, read.Scoped(Some(scope))));
@@ -204,13 +213,4 @@ internal sealed class PictureCache : IDisposable {
                 => _ = (Volatile.Read(ref _disposed) is not 0 || page.Exists(requested => !_active.Value.Exists(next => next.Value.Page == requested)))
                     && cache.TryRemove(key);
         });
-
-    private sealed class Rendered(TextureLease texture, Option<MeasuredValue.Reach> reach) : IDisposable {
-        private int _read;
-
-        internal TextureLease Texture { get; } = texture;
-        internal Option<MeasuredValue.Reach> Reach { get; } = reach;
-        internal bool First() => Interlocked.Exchange(ref _read, 1) is 0;
-        public void Dispose() => Texture.Dispose();
-    }
 }

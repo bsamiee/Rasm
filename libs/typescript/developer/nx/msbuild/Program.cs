@@ -7,17 +7,17 @@ using Microsoft.Build.Logging;
 
 namespace MsbuildAnalyzer;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Outcome(bool Success, string TerminalOutput, long StartTime, long EndTime);
 internal sealed record BatchOutcome(ImmutableDictionary<string, Outcome> Projects, string BatchErrors);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 internal static class Program {
-    private const int EvaluationPropertyReads = 4 | 8;
-
     private readonly record struct BuildScope(int Project, int Target);
+
+    private const int EvaluationPropertyReads = 4 | 8;
 
     internal static readonly JsonSerializerOptions s_json = new(JsonSerializerDefaults.Web) { RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true };
 

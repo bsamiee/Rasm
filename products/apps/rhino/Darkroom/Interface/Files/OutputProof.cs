@@ -28,12 +28,6 @@ internal closed record OutputProof(FilePath Path) {
         internal Option<Detail> Focus { get; init; }
     }
 
-    internal Option<PlannedFile> Locate(DeliveryPlan plan) => this switch {
-        Planned planned => plan.Files.Find(file => file.Identity == planned.File),
-        Reading reading => reading.Publication.Bind(publication => publication.Locate(plan, Path)),
-        Read read => read.Publication.Bind(publication => publication.Locate(plan, Path)),
-    };
-
     internal sealed record PublishedFile(Guid Plan, FileIdentity File, FolderPath Folder, FileReceipt Receipt) {
         internal Option<PlannedFile> Locate(DeliveryPlan plan, FilePath path) => plan.Key == Plan
             ? plan.Files.Find(file => file.Identity == File && file.Destination == path && file.Receipt == Some(Receipt))
@@ -59,9 +53,6 @@ internal closed record OutputProof(FilePath Path) {
     internal sealed record Inspection(FileStamp Stamp, Option<CameraView> Camera, Option<double> Density, UnitSystem PrintUnit, Seq<Sheet> Sheets) {
         internal Option<PixelExtent> Extent => Sheets.Choose(static sheet => sheet.Extent).Distinct().Strict() is [var only] ? Some(only) : None;
     }
-
-    private static readonly StoreCodec<CameraView> s_camera = DictionaryCodec.Info<CameraView>();
-    private static readonly ConditionalWeakTable<RhinoDoc, Inspector> s_inspectors = [];
 
     private sealed class Inspector {
         private readonly Lock _gate = new();
@@ -101,6 +92,15 @@ internal closed record OutputProof(FilePath Path) {
         internal IO<T> Held<T>(FilePath path, IO<T> read)
             => Check(path) >> read.Bind(value => Check(path).Map(_ => value));
     }
+
+    private static readonly StoreCodec<CameraView> s_camera = DictionaryCodec.Info<CameraView>();
+    private static readonly ConditionalWeakTable<RhinoDoc, Inspector> s_inspectors = [];
+
+    internal Option<PlannedFile> Locate(DeliveryPlan plan) => this switch {
+        Planned planned => plan.Files.Find(file => file.Identity == planned.File),
+        Reading reading => reading.Publication.Bind(publication => publication.Locate(plan, Path)),
+        Read read => read.Publication.Bind(publication => publication.Locate(plan, Path)),
+    };
 
     internal static IO<Unit> Open(DarkroomState room, FilePath path) => Inspect(room, path);
 
@@ -192,5 +192,4 @@ internal closed record OutputProof(FilePath Path) {
                 OutputProof.Planned or OutputProof.Read or OutputProof.Reading => None,
             })
         });
-
 }

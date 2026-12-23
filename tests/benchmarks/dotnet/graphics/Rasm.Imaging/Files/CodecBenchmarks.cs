@@ -81,16 +81,6 @@ public abstract class CodecBenchmarks<TImage, TResult> : IDisposable where TImag
         }
     }
 
-    public void Dispose() {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
-    }
-
-    protected virtual void Dispose(bool disposing) {
-        using RecyclableMemoryStream? stream = disposing ? Interlocked.Exchange(ref _stream, value: null) : null;
-        using TemporaryFolder? folder = disposing ? Interlocked.Exchange(ref _folder, value: null) : null;
-    }
-
     private protected static bool Holds(PixelFrame source, PixelFrame decoded, OutputDepth depth, bool mask = false)
         => source.Window == decoded.Window && source.Extent == decoded.Extent
             && (depth == OutputDepth.Float32 && !mask
@@ -103,4 +93,14 @@ public abstract class CodecBenchmarks<TImage, TResult> : IDisposable where TImag
                         _ when depth == OutputDepth.Float16 => pair.Actual == (float)(Half)pair.Sample,
                         _ => pair.Actual == pair.Sample,
                     }));
+
+    public void Dispose() {
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing) {
+        using RecyclableMemoryStream? stream = disposing ? Interlocked.Exchange(ref _stream, value: null) : null;
+        using TemporaryFolder? folder = disposing ? Interlocked.Exchange(ref _folder, value: null) : null;
+    }
 }

@@ -84,7 +84,7 @@ public sealed class PassEncoder : IDisposable {
         Oidn = new OidnDevice(queue);
     }
 
-    // --- [FRAMES]
+    // --- [DEVICES]
 
     public static IO<PassEncoder> Default
         => IO.lift(static () => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(MetalReason.Missing, nameof(MTLDevice.SystemDefault)))).Bind(For);
@@ -100,22 +100,7 @@ public sealed class PassEncoder : IDisposable {
         }
     }
 
-    public static Fin<TextureLease> Mapped(TextureLease source)
-        => source.Retain().ToFin(Fault.Of(MetalReason.Missing, source.Shape)).Bind<TextureLease>(static held =>
-            held.Texture is { Buffer.StorageMode: MTLStorageMode.Shared } ? held
-            : use(() => held).Bind(copy => For(copy.Texture.Device).Bind(encoder => encoder.Staged(copy))).Bracket().RunSafe());
-
-    private IO<TextureLease> Staged(TextureLease source)
-        => IO.lift(Retained).Using(_ => IO.lift(() => Textures.Mapped(source.Shape with { Usage = MTLTextureUsage.ShaderRead }))
-            .Transferring(target =>
-                from stream in use(IO.lift(() => CommandStream.Opened(Queue)))
-                let extent = source.Shape.Extent
-                from encoded in CommandStream.Encoded(() => stream.BlitCommandEncoder,
-                    blit => blit.CopyFromTexture(source.Texture, 0, 0, default, new MTLSize(extent.Width, extent.Height, 1), target.Texture, 0, 0, default),
-                    source.Shape)
-                from copied in Completed(stream).Uninterrupted
-                select target,
-                static target => IO.lift(target.Dispose)), _ => IO.lift(ReleaseStream));
+    // --- [FRAMES]
 
     public IO<MPSCommandBuffer> Encode(PixelPass pass, FrameTextures frame, Option<IProgress<double>> progress = default, Seq<PixelPass.Measured> readings = default)
         => (from buffer in use(Opened())
@@ -284,6 +269,23 @@ public sealed class PassEncoder : IDisposable {
             from done in Completed(buffer)
             from value in collect(buffer, pending)
             select value).Bracket();
+
+    public static Fin<TextureLease> Mapped(TextureLease source)
+        => source.Retain().ToFin(Fault.Of(MetalReason.Missing, source.Shape)).Bind<TextureLease>(static held =>
+            held.Texture is { Buffer.StorageMode: MTLStorageMode.Shared } ? held
+            : use(() => held).Bind(copy => For(copy.Texture.Device).Bind(encoder => encoder.Staged(copy))).Bracket().RunSafe());
+
+    private IO<TextureLease> Staged(TextureLease source)
+        => IO.lift(Retained).Using(_ => IO.lift(() => Textures.Mapped(source.Shape with { Usage = MTLTextureUsage.ShaderRead }))
+            .Transferring(target =>
+                from stream in use(IO.lift(() => CommandStream.Opened(Queue)))
+                let extent = source.Shape.Extent
+                from encoded in CommandStream.Encoded(() => stream.BlitCommandEncoder,
+                    blit => blit.CopyFromTexture(source.Texture, 0, 0, default, new MTLSize(extent.Width, extent.Height, 1), target.Texture, 0, 0, default),
+                    source.Shape)
+                from copied in Completed(stream).Uninterrupted
+                select target,
+                static target => IO.lift(target.Dispose)), _ => IO.lift(ReleaseStream));
 
     private static PixelPass Ramp(PixelExtent extent, Vector4 low, Vector4 high) {
         int count = extent.Width * extent.Height;

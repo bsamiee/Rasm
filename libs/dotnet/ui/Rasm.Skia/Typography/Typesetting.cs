@@ -9,7 +9,7 @@ using Topten.RichTextKit;
 
 namespace Rasm.Skia.Typography;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record GlyphInk(SKColorF Color, UnderlineStyle Underline, StrikeThroughStyle StrikeThrough,
     Option<SKColorF> Ground, Option<(SKColorF Color, float Width, float Blur)> Halo) {
@@ -28,7 +28,6 @@ internal sealed record TextStyle {
     internal int FontWeight { get; init; }
     internal SKFontStyleWidth FontWidth { get; init; }
     internal bool FontItalic { get; init; }
-    internal SKFontStyleSlant Slant => FontItalic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright;
     internal float LineHeight { get; init; }
     internal float LetterSpacing { get; init; }
     internal TextDirection TextDirection { get; init; }
@@ -45,12 +44,13 @@ internal sealed record TextStyle {
     internal Option<int> Ordinal { get; init; }
     internal Option<int> Part { get; init; }
     internal TextCase Case { get; init; } = TextCase.Written;
+
+    internal SKFontStyleSlant Slant => FontItalic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Typesetting {
-
     private const float DefaultFontSize = 16f;
     private const float DefaultLineHeight = 1f;
 

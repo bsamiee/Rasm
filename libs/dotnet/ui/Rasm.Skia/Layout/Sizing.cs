@@ -7,7 +7,7 @@ using SuperLinq;
 
 namespace Rasm.Skia.Layout;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum<int>(SkipIComparable = true)]
 public sealed partial class PhysicalAxis {
@@ -31,6 +31,14 @@ public sealed partial class PhysicalAxis {
 }
 
 public closed record Sizing {
+    public sealed record Fixed(Metric Extent) : Sizing;
+
+    public sealed record Fit : Sizing;
+
+    public sealed record Grow(Factor Weight) : Sizing;
+
+    public sealed record Share(Fraction Of) : Sizing;
+
     public static Sizing Content { get; } = new Fit();
     public static Sizing Fill { get; } = new Grow(Factor.Unit);
 
@@ -67,14 +75,6 @@ public closed record Sizing {
     }
 
     internal float Based(float fit, float space, SolvedTheme theme) => Track(fit, space, theme).Basis;
-
-    public sealed record Fixed(Metric Extent) : Sizing;
-
-    public sealed record Fit : Sizing;
-
-    public sealed record Grow(Factor Weight) : Sizing;
-
-    public sealed record Share(Fraction Of) : Sizing;
 }
 
 public sealed record BoxSizing(Sizing Width, Sizing Height) {

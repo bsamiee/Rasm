@@ -6,6 +6,8 @@ using Rasm.Skia.Editing.Quantities;
 
 namespace Rasm.Skia.Plotting;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public closed partial record Axis {
     public sealed record Time : Axis {
         private static readonly LocalDateTime s_epoch = new LocalDate(0, 1, 1).AtMidnight();
@@ -19,11 +21,11 @@ public closed partial record Axis {
             from count in row.Counts
             select (row.Unit, count);
 
-        private Time(AxisRange domain, Instant origin, DateTimeZone zone) : base(domain) => (Origin, Zone) = (origin, zone);
-
         public Instant Origin { get; }
         public DateTimeZone Zone { get; }
         public IsoDayOfWeek WeekStart { get; init; } = IsoDayOfWeek.Monday;
+
+        private Time(AxisRange domain, Instant origin, DateTimeZone zone) : base(domain) => (Origin, Zone) = (origin, zone);
 
         [MethodShape]
         public static Fin<Time> Validated(AxisRange domain, Instant origin, DateTimeZone zone)

@@ -131,6 +131,8 @@ internal sealed class GraduatedRail(WidgetPart grip, Motion motion, ComponentRow
                 Places = LabelPlace.Beside, Priority = priority, Most = most, Leads = true,
             }).Strict());
 
+    // --- [TRACKS]
+
     internal static Option<GraduatedRail> Along(Handle handle, Motion motion, Seq<Motion> outer) {
         WidgetPart grip = handle.Grip;
         Seq<Graduation> graduations = handle.Graduations;

@@ -94,6 +94,8 @@ public sealed class SkinBody {
     private readonly SkinMembers _members;
     private readonly Lazy<Fin<HostSession>> _started;
 
+    public string ApplicationName { get; }
+
     internal SkinBody(Skin host, Assembly assembly, SkinDefinition definition, SkinMembers members) {
         (_assembly, _definition, _members) = (assembly, definition, members);
         ApplicationName = definition.ApplicationName
@@ -101,9 +103,9 @@ public sealed class SkinBody {
         _started = new(() => Telemetry.Open(host, assembly, [], owner => HostLifecycle.Closing.Within(_ => owner.Close)));
     }
 
-    // --- [IDENTITY]
+    private Fin<T> Run<T>(IO<T> work, [CallerMemberName] string operation = "") => _started.Value.Bind(owner => owner.Run(work, operation));
 
-    public string ApplicationName { get; }
+    // --- [ICONS]
 
     public System.Drawing.Bitmap? MainRhinoIcon
         => OperatingSystem.IsWindows()
@@ -111,7 +113,13 @@ public sealed class SkinBody {
                 .IfFail(Option<System.Drawing.Bitmap>.None).ValueUnsafe()
             : null;
 
-    private Fin<T> Run<T>(IO<T> work, [CallerMemberName] string operation = "") => _started.Value.Bind(owner => owner.Run(work, operation));
+    [SupportedOSPlatform("macos")]
+    private IO<Unit> ApplicationIcon
+        => IconResource.PlugIn(_assembly).Traverse(static art => Icons.Frames(art, IconSlot.ApplicationIcon).Bind(icon => IO.lift(() => {
+            using NSData data = NSData.FromArray(icon.GetFrame(scale: 1).Bitmap.ToByteArray(ImageFormat.Png));
+            using NSImage image = new(data);
+            NSApplication.SharedApplication.ApplicationIconImage = image;
+        }))).As().Map(unit).OnMainThread;
 
     // --- [LOADS]
 
@@ -149,14 +157,6 @@ public sealed class SkinBody {
     public void OnLicenseCheckCompleted() => ignore(Run(_definition.LicenseChecked.OnMainThread));
 
     public void OnBuiltInCommandsRegistered() => ignore(Run(_definition.CommandsRegistered.OnMainThread));
-
-    [SupportedOSPlatform("macos")]
-    private IO<Unit> ApplicationIcon
-        => IconResource.PlugIn(_assembly).Traverse(static art => Icons.Frames(art, IconSlot.ApplicationIcon).Bind(icon => IO.lift(() => {
-            using NSData data = NSData.FromArray(icon.GetFrame(scale: 1).Bitmap.ToByteArray(ImageFormat.Png));
-            using NSImage image = new(data);
-            NSApplication.SharedApplication.ApplicationIconImage = image;
-        }))).As().Map(unit).OnMainThread;
 
     // --- [SPLASH]
 

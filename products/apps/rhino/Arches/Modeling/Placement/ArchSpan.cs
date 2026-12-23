@@ -2,7 +2,7 @@ using Rhino;
 
 namespace Arches.Modeling.Placement;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [ComplexValueObject]
 [ValidationError<Fault<ArchReason>>]
@@ -11,12 +11,12 @@ internal sealed partial class ArchSpan {
     public Point3d End { get; }
     public Vector3d Normal { get; }
 
+    public static Fin<ArchSpan> Validated(Point3d start, Point3d end, Vector3d normal) => TryCreate(start, end, normal, out ArchSpan? span, out Fault<ArchReason>? fault) ? span : fault;
+
     public double Length => Start.DistanceTo(End);
 
     [IgnoreMember]
     public Plane Frame => field.IsValid ? field : field = Framed(Start, End, Normal);
-
-    private static Vector3d Level(Vector3d along) => Vector3d.CrossProduct(Vector3d.ZAxis, along);
 
     public Option<Plane> Turning
         => Level(Frame.XAxis) switch {
@@ -26,6 +26,12 @@ internal sealed partial class ArchSpan {
 
     public Option<double> Tilt => Turning.Map(turning => double.Atan2(Frame.YAxis * turning.YAxis, Frame.YAxis * turning.XAxis));
 
+    public double Heading => HeadingIn(Plan(0d));
+
+    public ArchSpan Reversed => Create(End, Start, -Normal);
+
+    private static Vector3d Level(Vector3d along) => Vector3d.CrossProduct(Vector3d.ZAxis, along);
+
     public Fin<ArchSpan> Tilted(double angle)
         => Turning.ToFin(Fault.Of(ArchReason.Degenerate, angle))
             .Bind(turning => Validated(Start, End, Vector3d.CrossProduct(Frame.XAxis, turning.XAxis * double.Cos(angle) + turning.YAxis * double.Sin(angle))));
@@ -33,8 +39,6 @@ internal sealed partial class ArchSpan {
     public Point3d At(double share) => new Line(Start, End).PointAt(share);
 
     public Plane Plan(double still) => new(At(still), Level(Frame.XAxis).IsTiny() ? Normal : Vector3d.ZAxis);
-
-    public double Heading => HeadingIn(Plan(0d));
 
     internal double HeadingIn(Plane plane) => double.Atan2(Frame.XAxis * plane.YAxis, Frame.XAxis * plane.XAxis);
 
@@ -55,8 +59,6 @@ internal sealed partial class ArchSpan {
         return Validated(turn * Start, turn * End, turn * Normal);
     }
 
-    public ArchSpan Reversed => Create(End, Start, -Normal);
-
     internal Fin<ArchSpan> Along(Line bay) {
         Vector3d direction = bay.UnitTangent;
         Vector3d level = Level(direction);
@@ -64,8 +66,6 @@ internal sealed partial class ArchSpan {
         return Validated(bay.From, bay.To, transported).Bind(span =>
             Tilt.Filter(_ => !level.IsTiny()).Match(span.Tilted, () => span));
     }
-
-    public static Fin<ArchSpan> Validated(Point3d start, Point3d end, Vector3d normal) => TryCreate(start, end, normal, out ArchSpan? span, out Fault<ArchReason>? fault) ? span : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref Point3d start, ref Point3d end, ref Vector3d normal)
         => (validationError, normal) = Framed(start, end, normal) switch {

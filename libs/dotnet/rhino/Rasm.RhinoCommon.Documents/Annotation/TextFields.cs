@@ -160,6 +160,7 @@ public closed record TitleSource {
         (TitleField.Custom.ProjectName, new DocumentText("project-name")),
         (TitleField.Custom.Client, new DocumentText("client")),
         (TitleField.Custom.Checker, new LayoutText("checker")));
+
     public Option<string> Key
         => this switch {
             DocumentText { Stored: var stored } => stored,

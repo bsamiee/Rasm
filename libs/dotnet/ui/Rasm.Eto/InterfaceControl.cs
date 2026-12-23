@@ -36,6 +36,8 @@ public closed record PaneHost {
 
     public IPaneHost Hosted => this switch { AppKit appKit => appKit.Host, Raster raster => raster.Host };
 
+    // --- [COVERING]
+
     public IO<Unit> Cover(Window main, HashMap<Key, (Window Owner, RectangleF Frame)> regions)
         => this switch {
             Raster raster => raster.Host.Cover(main, regions),
@@ -65,6 +67,8 @@ public closed record PaneHost {
     internal static SKRect RegionUnion(Seq<RectangleF> frames, SKPoint origin)
         => frames.Select(frame => SKRect.Create(frame.X - origin.X, frame.Y - origin.Y, frame.Width, frame.Height)).Aggregate(SKRect.Union);
 
+    // --- [FAILURES]
+
     internal static Unit Recorded(string operation, Error error, Option<Action<Error>> faulted) {
         if (!error.IsCancellation) {
             using Activity? span = Activities.StartActivity(operation);
@@ -80,6 +84,8 @@ public closed record PaneHost {
 
     internal static Unit Observed(Fin<Unit> result, string operation, Option<Action<Error>> faulted)
         => result.IfFail(error => Recorded(operation, error, faulted));
+
+    // --- [PAINTING]
 
     internal static void Prefetch(Painter painter, Painting painting, float scale, Action invalidate, Action<Error> faulted, CancellationToken token) {
         ResourceLease lease = painting.Retain();
@@ -99,6 +105,8 @@ public closed record PaneHost {
             scope.Dispose();
         }
     }
+
+    // --- [DISPATCH]
 
     internal static T OnUi<T>(Func<T> action)
         => Application.Instance is { IsUIThread: false } app ? app.Invoke(action) : action();
@@ -135,6 +143,10 @@ public sealed class InterfaceControl : Panel {
     private volatile bool _closed;
     private bool _detached;
 
+    public Func<Key, Accessible, IO<Control>> Native { get; init; } = static (_, _) => IO.lift<Control>(static () => new Panel());
+
+    public PaneHost Host { get; }
+
     public InterfaceControl(TimeProvider clock, Option<Func<KeyGuardContext, bool>> interceptsKey = default) {
         _clock = clock;
         IO<Control> Placed(Key key, Option<AccessibilityNode> node) => Native(key, node.Map(static held => held.Spoken).IfNone(Accessible.Derived));
@@ -148,10 +160,6 @@ public sealed class InterfaceControl : Panel {
             PaneHost.AppKit => throw new PlatformNotSupportedException(),
         };
     }
-
-    public Func<Key, Accessible, IO<Control>> Native { get; init; } = static (_, _) => IO.lift<Control>(static () => new Panel());
-
-    public PaneHost Host { get; }
 
     public IO<InterfaceSession<TState>> Show<TState>(Store<TState> store, StateSource<SessionLayout> layout, Interface<TState> declared) where TState : notnull
         => IO.liftVAsync(environment => ShowAsync(declared.Open(Host.Hosted, store, layout, _clock), environment))

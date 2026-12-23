@@ -27,6 +27,8 @@ namespace Darkroom.Interface.Cameras;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class CameraMotion {
+    private sealed record Timing([property: Range(2, int.MaxValue)] int Frames, [property: Range(1d, 240d)] double Rate);
+
     private static readonly Seq<bool> s_rails = [false, true];
     private static readonly Notation.Time s_cueTime = new(NodaTime.Duration.FromMilliseconds(1));
 
@@ -306,8 +308,6 @@ internal static class CameraMotion {
             Key = new Key.Named(nameof(Points)).Under(new Key.Named(rail).Under(DarkroomInterface.KeyOf(entry.Id))),
         };
     }
-
-    private sealed record Timing([property: Range(2, int.MaxValue)] int Frames, [property: Range(1d, 240d)] double Rate);
 
     internal static Seq<View> TimingRows(DarkroomState room, QueuedRender entry, AnimationSeries series) => [
         CameraRows.Number(entry, "Camera.FrameCount", series.Count, Scale.Count.Within(MinimumFrames(series.Sequence.Kind), int.MaxValue),

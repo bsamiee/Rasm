@@ -16,6 +16,8 @@ namespace Rasm.RhinoCommon.Tests.Widgets;
 public sealed class PlacementTests {
     private static Bound<T> Held<T>(string name, T value) where T : notnull => new(new Key.Named(name), name, Some(value), static _ => unitIO);
 
+    // --- [MOTIONS]
+
     [Fact]
     public void TwoAxisMotionsComposeInFrameOrderAndLeaveTheSkippedScaleAxisAlone()
         => ModelGrid.Frame.Select(ModelGrid.Point).Sample(static (frame, point) => {
@@ -50,6 +52,8 @@ public sealed class PlacementTests {
             });
         });
 
+    // --- [COORDINATES]
+
     [Fact]
     public void APolarOffsetFollowsTheLocalAxesAsTheViewportPointSizeChanges()
         => ModelGrid.Frame.Select(ModelGrid.Size, ModelGrid.Fraction).Sample(static (frame, radius, share) => {
@@ -61,6 +65,21 @@ public sealed class PlacementTests {
             RhinoHost.PointsClose(expected, marker.Value(scope), RhinoMath.SqrtEpsilon);
             RhinoHost.PointsClose(frame.Origin + 2d * (expected - frame.Origin), marker.Value(scope with { PointSize = 2d * radius }), RhinoMath.SqrtEpsilon);
         });
+
+    [Fact]
+    public void AnAreaOnASideSheetTracesItsFourCornersFromTheTopLeftOfTheSheet() {
+        UnitRect area = new(new UnitPoint(Fraction.Clamped(0.25f), Fraction.Clamped(0.5f)), new UnitPoint(Fraction.Clamped(0.75f), Fraction.Clamped(1f)));
+        Rectangle3d sheet = new(Plane.WorldYZ, new Interval(0d, 4d), new Interval(0d, 2d));
+        Primitive.Path outline = Assert.IsType<Primitive.Path>(Assert.Single(sheet.Area(Held(nameof(area), area)).Parts[0].Primitives));
+
+        Assert.True(outline.Closed);
+        Assert.Equal(Some(area.Low), sheet.CoordinatesAt(sheet.PointAt(area.Low)));
+        Assert.Equal(Some(area.High), sheet.CoordinatesAt(sheet.PointAt(area.High)));
+        Assert.Equal(Seq(new Point3d(0d, 1d, 1d), new Point3d(0d, 3d, 1d), new Point3d(0d, 3d, 0d), new Point3d(0d, 1d, 0d)),
+            outline.Through.Map(static corner => corner.Value(ScalarScope.Still)));
+    }
+
+    // --- [BOUND_VALUES]
 
     [Theory]
     [InlineData(2)]
@@ -90,18 +109,5 @@ public sealed class PlacementTests {
     public void IsHoldsOnlyForTheOfferedItemTheBoundCurrentlyPicks() {
         Bound<string> choice = Held(nameof(choice), "second") with { Domain = new Domain<string>.Offered(Seq("first", "second")) };
         Assert.Equal(Seq(0d, 1d, 0d), Seq("first", "second", "absent").Map(item => choice.Is(item).Value(ScalarScope.Still)));
-    }
-
-    [Fact]
-    public void AnAreaOnASideSheetTracesItsFourCornersFromTheTopLeftOfTheSheet() {
-        UnitRect area = new(new UnitPoint(Fraction.Clamped(0.25f), Fraction.Clamped(0.5f)), new UnitPoint(Fraction.Clamped(0.75f), Fraction.Clamped(1f)));
-        Rectangle3d sheet = new(Plane.WorldYZ, new Interval(0d, 4d), new Interval(0d, 2d));
-        Primitive.Path outline = Assert.IsType<Primitive.Path>(Assert.Single(sheet.Area(Held(nameof(area), area)).Parts[0].Primitives));
-
-        Assert.True(outline.Closed);
-        Assert.Equal(Some(area.Low), sheet.CoordinatesAt(sheet.PointAt(area.Low)));
-        Assert.Equal(Some(area.High), sheet.CoordinatesAt(sheet.PointAt(area.High)));
-        Assert.Equal(Seq(new Point3d(0d, 1d, 1d), new Point3d(0d, 3d, 1d), new Point3d(0d, 3d, 0d), new Point3d(0d, 1d, 0d)),
-            outline.Through.Map(static corner => corner.Value(ScalarScope.Still)));
     }
 }

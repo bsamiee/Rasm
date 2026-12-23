@@ -142,6 +142,8 @@ public static class UndoRecords {
             _ => UndoActivity.Idle,
         }).OnMainThread;
 
+    // --- [RECORDING]
+
     public static IO<bool> RecordingEnabled(RhinoDoc doc) => IO.lift(() => doc.UndoRecordingEnabled).OnMainThread;
 
     public static IO<bool> RecordingActive(RhinoDoc doc) => IO.lift(() => doc.UndoRecordingIsActive).OnMainThread;
@@ -149,6 +151,8 @@ public static class UndoRecords {
     public static IO<Option<string>> CurrentDescription(RhinoDoc doc) => IO.lift(() => Conversions.Present(doc.CurrentUndoRecordDescription)).OnMainThread;
 
     public static IO<Unit> SetCurrentDescription(RhinoDoc doc, string description) => Calls.Accepted(() => doc.SetCurrentUndoRecordDescription(description)).OnMainThread;
+
+    public static IO<Unit> Describe(RhinoDoc doc, string description) => SetCurrentDescription(doc, description);
 
     // --- [STEPS]
 
@@ -159,8 +163,6 @@ public static class UndoRecords {
     public static IO<UndoStepResult> UndoTo(RhinoDoc doc, uint serial) => Stepped(doc, doc.Undo, doc.GetUndoRecords, Some(serial));
 
     public static IO<UndoStepResult> RedoTo(RhinoDoc doc, uint serial) => Stepped(doc, doc.Redo, doc.GetRedoRecords, Some(serial));
-
-    public static IO<Unit> Describe(RhinoDoc doc, string description) => SetCurrentDescription(doc, description);
 
     private static IO<UndoStepResult> Stepped(
         RhinoDoc doc, Func<bool> step, Func<UndoRecordEntry[]> pending, Option<uint> through, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
@@ -199,7 +201,7 @@ public static class UndoRecords {
             return (prior - count(), Option<nuint>.None);
         });
 
-    // --- [CUSTOM]
+    // --- [REGISTRATION]
 
     public static IO<Unit> Register(RhinoDoc doc, string description, IO<Unit> undo, IO<Unit> redo)
         => RegisterCore(doc, description, _ => undo, _ => redo, UndoReplayMode.Immediate, None, None);

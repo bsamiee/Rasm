@@ -31,15 +31,15 @@ public readonly partial struct Fraction : IInterpolated<Fraction> {
         return toSeq(Enumerable.Range(0, int.Max(0, count))).Map(index => new Fraction((float)((double)index / intervals)));
     }
 
-    [MethodShape]
-    public static Fin<Fraction> Validated(float value) => TryCreate(value, out Fraction fraction, out Fault<SkiaReason>? fault) ? fraction : fault;
-
     public static Fraction Clamped(float value)
         => value switch {
             > 0f and <= 1f => new(value),
             > 1f => MaxValue,
             _ => MinValue,
         };
+
+    [MethodShape]
+    public static Fin<Fraction> Validated(float value) => TryCreate(value, out Fraction fraction, out Fault<SkiaReason>? fault) ? fraction : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<SkiaReason>? validationError, ref float value)
         => (validationError, value) = value switch {
@@ -54,15 +54,15 @@ public readonly partial struct Fraction : IInterpolated<Fraction> {
 public sealed partial class Factor {
     public static Factor Unit { get; } = new(1f);
 
-    [MethodShape]
-    public static Fin<Factor> Validated(float value) => TryCreate(value, out Factor? factor, out Fault<SkiaReason>? fault) ? factor : fault;
-
     public static Factor Clamped(float value)
         => value switch {
             > 0f and < float.PositiveInfinity => new(value),
             > 0f => new(float.MaxValue),
             _ => new(float.Epsilon),
         };
+
+    [MethodShape]
+    public static Fin<Factor> Validated(float value) => TryCreate(value, out Factor? factor, out Fault<SkiaReason>? fault) ? factor : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<SkiaReason>? validationError, ref float value)
         => validationError = value is > 0f and < float.PositiveInfinity ? null : Fault.Of(SkiaReason.Range, value);

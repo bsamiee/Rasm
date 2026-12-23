@@ -10,63 +10,15 @@ using SuperLinq;
 
 namespace Rasm.Skia.Plotting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PlotFrame {
     private readonly Option<SKMatrix> _inverse;
 
-    internal PlotFrame(PlotPlane plane, SKMatrix matrix) => (Plane, Matrix) = (plane, matrix);
-
     public PlotPlane Plane { get; init; }
     public SKMatrix Matrix { get; init { field = value.Canonical; _inverse = field.Inverse; } }
 
-    public PlotFrame Magnified(SKPoint center, Factor scale) => this with { Matrix = Matrix.PostConcat(SKMatrix.CreateScale((float)scale, (float)scale, center.X, center.Y)) };
-
-    public Fin<Seq<Figure>> Dimensioned(Vector2 start, Vector2 end, float offset, Vector2 tick, float extension, Seq<Span> text) {
-        Vector2 origin = Point(start);
-        Vector2 target = Point(end);
-        float length = Vector2.Distance(origin, target);
-        return from valid in Fault.Unless(length is > 0f and < float.PositiveInfinity && Figure.Placeable(tick)
-                   && float.IsFinite(offset) && extension is >= 0f and < float.PositiveInfinity, SkiaReason.Range, (start, end, offset, tick, extension))
-               let tangent = (target - origin) / length
-               let normal = new Vector2(-tangent.Y, tangent.X)
-               let shift = offset * normal
-               let stroke = tick.X * tangent + tick.Y * normal
-               let left = origin + shift
-               let right = target + shift
-               let overhang = tangent * extension
-               let segments = Seq<(Vector2 From, Vector2 To)>((left - overhang, right + overhang),
-                   (origin, left), (target, right), (left - stroke, left + stroke), (right - stroke, right + stroke))
-               from points in Valued([.. segments.Bind(static segment => Seq((SKPoint)segment.From, (SKPoint)segment.To))])
-                   .Filter(static values => values.ForAll(Figure.Placeable)).ToFin(Fault.Of(SkiaReason.Unfit, (start, end)))
-               let lines = toSeq(points.Chunk(2)).Map(static pair => new Figure.Path(toSeq(pair))).Strict()
-               select (Seq<Figure>)[.. lines, new Figure.Label(lines[0], text)];
-    }
-
-    public SKPoint Point(Vector2 value) => Map(value, wrap: true);
-
-    public Seq<SKPoint> Points(Seq<Vector2> values) => toSeq(Placed(values));
-
-    public Option<Vector2> At(SKPoint local) => Valued(local).Map(Plane.Constrained);
-
-    public float Pixels(PhysicalAxis along) => Pixels(along, SKMatrix.Identity);
-
-    internal float Pixels(PhysicalAxis along, SKMatrix device)
-        => device.MapVector(Matrix.MapVector(along.With(Vector2.Zero, 1f))).Length * Plane.Length(along);
-
-    public SKPoint Clamped(SKPoint local) {
-        SKRect box = Box.Standardized;
-        return new SKPoint(float.Clamp(local.X, box.Left, box.Right), float.Clamp(local.Y, box.Top, box.Bottom));
-    }
-
-    public SKRect Clamped(SKRect rect) {
-        SKRect box = Box.Standardized;
-        SKRect item = rect.Standardized;
-        Vector2 size = Vector2.Min(new Vector2(item.Width, item.Height), new Vector2(box.Width, box.Height));
-        Vector2 low = box.Location;
-        Vector2 high = Vector2.Max(low, new Vector2(box.Right, box.Bottom) - size);
-        return SKRect.Create(Vector2.Clamp(item.Location, low, high), new SKSize(size.X, size.Y));
-    }
+    internal PlotFrame(PlotPlane plane, SKMatrix matrix) => (Plane, Matrix) = (plane, matrix);
 
     public bool IsIsotropicLinear
         => (Plane, Matrix) switch {
@@ -81,27 +33,14 @@ public sealed record PlotFrame {
 
     internal bool Resolves => Plane.Dimensions.ForAll(held => held.Axis.Resolves(Pixels(held.Along)));
 
-    internal int Sign(PhysicalAxis along) => along.Map(horizontal: MathF.Sign(Matrix.ScaleX), vertical: MathF.Sign(Matrix.ScaleY));
+    public float Pixels(PhysicalAxis along) => Pixels(along, SKMatrix.Identity);
 
-    internal int Sign(Bearing toward) => toward.Sign * Sign(toward.Along);
+    internal float Pixels(PhysicalAxis along, SKMatrix device)
+        => device.MapVector(Matrix.MapVector(along.With(Vector2.Zero, 1f))).Length * Plane.Length(along);
 
-    internal Option<Vector2> Delta(SKPoint origin, SKPoint target)
-        => from start in Valued(origin)
-           from end in Valued(target)
-           select Plane.Dimensions.Fold(Vector2.Zero, (travel, held) => held.Along.With(travel, held.Axis.Delta(held.Along.Of(start), held.Along.Of(end))));
+    // --- [TRANSFORMS]
 
-    internal Vector2 Stepped(Vector2 held, PhysicalAxis along, int steps, float least)
-        => Free(along).Map(free => free.Along.With(held, free.Axis.Snapped(free.Along.Of(held), steps, least / Pixels(free.Along)))).IfNone(held);
-
-    internal Vector2 Ended(Vector2 held, PhysicalAxis along, int sign) => Free(along).Map(free => free.Along.With(held, sign > 0 ? free.Axis.Domain.To : free.Axis.Domain.From)).IfNone(held);
-
-    internal Option<int> Nearest(Vector2 raw, Seq<Vector2> detents, float reach) {
-        SKPoint position = Point(raw);
-        return toSeq(Points(detents)
-            .Map((at, index) => (Index: index, Distance: double.Hypot((double)at.X - position.X, (double)at.Y - position.Y)))
-            .Filter(detent => double.IsFinite(detent.Distance) && detent.Distance <= reach)
-            .MinItemsBy(static detent => detent.Distance)).Head.Map(static detent => detent.Index);
-    }
+    public PlotFrame Magnified(SKPoint center, Factor scale) => this with { Matrix = Matrix.PostConcat(SKMatrix.CreateScale((float)scale, (float)scale, center.X, center.Y)) };
 
     internal (PlotFrame Frame, SKPoint Local) Anchored(SKPoint local) {
         SKPoint origin = new(Matrix.TransX, Matrix.TransY);
@@ -109,6 +48,12 @@ public sealed record PlotFrame {
     }
 
     internal PlotFrame Translated(SKPoint by) => this with { Matrix = Matrix.PostConcat(SKMatrix.CreateTranslation(by.X, by.Y)) };
+
+    // --- [PROJECTION]
+
+    public SKPoint Point(Vector2 value) => Map(value, wrap: true);
+
+    public Seq<SKPoint> Points(Seq<Vector2> values) => toSeq(Placed(values));
 
     internal SKPoint[] Placed(Seq<Vector2> values) {
         SKPoint[] placed = new SKPoint[values.Count];
@@ -121,17 +66,17 @@ public sealed record PlotFrame {
 
     internal SKPoint Projected(Vector2 fractions) => Map(fractions, wrap: false);
 
+    internal SKPoint[] Projected(Vector2[] fractions) {
+        SKPoint[] placed = MemoryMarshal.Cast<Vector2, SKPoint>(fractions.AsSpan()).ToArray();
+        Mapped(MemoryMarshal.Cast<SKPoint, Vector2>(placed.AsSpan()));
+        return placed;
+    }
+
     private SKPoint Map(Vector2 value, bool wrap) {
         Span<Vector2> point = [value];
         if (wrap) Plane.Wrapped(point);
         Mapped(point);
         return point[0];
-    }
-
-    internal SKPoint[] Projected(Vector2[] fractions) {
-        SKPoint[] placed = MemoryMarshal.Cast<Vector2, SKPoint>(fractions.AsSpan()).ToArray();
-        Mapped(MemoryMarshal.Cast<SKPoint, Vector2>(placed.AsSpan()));
-        return placed;
     }
 
     private void Mapped(Span<Vector2> fractions) {
@@ -182,6 +127,10 @@ public sealed record PlotFrame {
         }
     }
 
+    // --- [UNPROJECTION]
+
+    public Option<Vector2> At(SKPoint local) => Valued(local).Map(Plane.Constrained);
+
     internal Option<Vector2> Valued(SKPoint local) => _inverse.Map(inverse => Plane.Value(inverse.MapPoint(local)));
 
     internal Option<Seq<Vector2>> Valued(SKPoint[] local) => _inverse.Map(held => Unplaced(held, local));
@@ -193,16 +142,77 @@ public sealed record PlotFrame {
             Space = PathSpace.Screen,
         });
 
-    internal bool Contains(SKPoint local, Option<AxisRange> across, Option<AxisRange> up)
-        => Valued(local).Exists(at => Plane.Contains(PhysicalAxis.Horizontal, across, at.X) && Plane.Contains(PhysicalAxis.Vertical, up, at.Y));
-
-    private Option<(PhysicalAxis Along, Axis Axis)> Free(PhysicalAxis along) => Plane.Dimensions.Find(held => held.Along == along) | Plane.Dimensions.Head;
-
     private Seq<Vector2> Unplaced(SKMatrix inverse, ReadOnlySpan<SKPoint> local) {
         Vector2[] square = new Vector2[local.Length];
         inverse.MapPoints(MemoryMarshal.Cast<Vector2, SKPoint>(square.AsSpan()), local);
         Plane.Unprojected(square);
         return toSeq(square);
+    }
+
+    internal bool Contains(SKPoint local, Option<AxisRange> across, Option<AxisRange> up)
+        => Valued(local).Exists(at => Plane.Contains(PhysicalAxis.Horizontal, across, at.X) && Plane.Contains(PhysicalAxis.Vertical, up, at.Y));
+
+    internal Option<Vector2> Delta(SKPoint origin, SKPoint target)
+        => from start in Valued(origin)
+           from end in Valued(target)
+           select Plane.Dimensions.Fold(Vector2.Zero, (travel, held) => held.Along.With(travel, held.Axis.Delta(held.Along.Of(start), held.Along.Of(end))));
+
+    public Fin<Seq<Figure>> Dimensioned(Vector2 start, Vector2 end, float offset, Vector2 tick, float extension, Seq<Span> text) {
+        Vector2 origin = Point(start);
+        Vector2 target = Point(end);
+        float length = Vector2.Distance(origin, target);
+        return from valid in Fault.Unless(length is > 0f and < float.PositiveInfinity && Figure.Placeable(tick)
+                   && float.IsFinite(offset) && extension is >= 0f and < float.PositiveInfinity, SkiaReason.Range, (start, end, offset, tick, extension))
+               let tangent = (target - origin) / length
+               let normal = new Vector2(-tangent.Y, tangent.X)
+               let shift = offset * normal
+               let stroke = tick.X * tangent + tick.Y * normal
+               let left = origin + shift
+               let right = target + shift
+               let overhang = tangent * extension
+               let segments = Seq<(Vector2 From, Vector2 To)>((left - overhang, right + overhang),
+                   (origin, left), (target, right), (left - stroke, left + stroke), (right - stroke, right + stroke))
+               from points in Valued([.. segments.Bind(static segment => Seq((SKPoint)segment.From, (SKPoint)segment.To))])
+                   .Filter(static values => values.ForAll(Figure.Placeable)).ToFin(Fault.Of(SkiaReason.Unfit, (start, end)))
+               let lines = toSeq(points.Chunk(2)).Map(static pair => new Figure.Path(toSeq(pair))).Strict()
+               select (Seq<Figure>)[.. lines, new Figure.Label(lines[0], text)];
+    }
+
+    // --- [BOUNDS]
+
+    public SKPoint Clamped(SKPoint local) {
+        SKRect box = Box.Standardized;
+        return new SKPoint(float.Clamp(local.X, box.Left, box.Right), float.Clamp(local.Y, box.Top, box.Bottom));
+    }
+
+    public SKRect Clamped(SKRect rect) {
+        SKRect box = Box.Standardized;
+        SKRect item = rect.Standardized;
+        Vector2 size = Vector2.Min(new Vector2(item.Width, item.Height), new Vector2(box.Width, box.Height));
+        Vector2 low = box.Location;
+        Vector2 high = Vector2.Max(low, new Vector2(box.Right, box.Bottom) - size);
+        return SKRect.Create(Vector2.Clamp(item.Location, low, high), new SKSize(size.X, size.Y));
+    }
+
+    // --- [STEPS]
+
+    internal int Sign(PhysicalAxis along) => along.Map(horizontal: MathF.Sign(Matrix.ScaleX), vertical: MathF.Sign(Matrix.ScaleY));
+
+    internal int Sign(Bearing toward) => toward.Sign * Sign(toward.Along);
+
+    internal Vector2 Stepped(Vector2 held, PhysicalAxis along, int steps, float least)
+        => Free(along).Map(free => free.Along.With(held, free.Axis.Snapped(free.Along.Of(held), steps, least / Pixels(free.Along)))).IfNone(held);
+
+    internal Vector2 Ended(Vector2 held, PhysicalAxis along, int sign) => Free(along).Map(free => free.Along.With(held, sign > 0 ? free.Axis.Domain.To : free.Axis.Domain.From)).IfNone(held);
+
+    private Option<(PhysicalAxis Along, Axis Axis)> Free(PhysicalAxis along) => Plane.Dimensions.Find(held => held.Along == along) | Plane.Dimensions.Head;
+
+    internal Option<int> Nearest(Vector2 raw, Seq<Vector2> detents, float reach) {
+        SKPoint position = Point(raw);
+        return toSeq(Points(detents)
+            .Map((at, index) => (Index: index, Distance: double.Hypot((double)at.X - position.X, (double)at.Y - position.Y)))
+            .Filter(detent => double.IsFinite(detent.Distance) && detent.Distance <= reach)
+            .MinItemsBy(static detent => detent.Distance)).Head.Map(static detent => detent.Index);
     }
 }
 

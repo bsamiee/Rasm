@@ -274,9 +274,11 @@ public closed record ImageFile {
         public override IO<Unit> Write(FileMetadata metadata, Stream stream) => Documents.Written(this, metadata, stream);
     }
 
-    // --- [READING]
-
     private static readonly TiffImageFormatDetector s_tiff = new();
+    private static DecoderOptions Preserving { get; } = Decoding(ColorProfileHandling.Preserve);
+    private static DecoderOptions Converting { get; } = Decoding(ColorProfileHandling.Convert);
+
+    // --- [READING]
 
     public static IO<PixelFrame> Read(string path, Option<string> layer = default)
         => Opened(path, (stream, family) => family switch {
@@ -337,9 +339,6 @@ public closed record ImageFile {
 
     private static Option<T> Tagged<T>(ImageMetadata image, ExifTag<T> tag)
         => Optional(image.ExifProfile).Bind(exif => exif.TryGetValue(tag, out IExifValue<T>? found) && found.Value is { } held ? Some(held) : None);
-
-    private static DecoderOptions Preserving { get; } = Decoding(ColorProfileHandling.Preserve);
-    private static DecoderOptions Converting { get; } = Decoding(ColorProfileHandling.Convert);
 
     private static DecoderOptions Decoding(ColorProfileHandling handling) => new() { MaxFrames = 1, SegmentIntegrityHandling = SegmentIntegrityHandling.Strict, ColorProfileHandling = handling };
 

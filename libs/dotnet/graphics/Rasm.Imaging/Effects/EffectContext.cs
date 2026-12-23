@@ -124,19 +124,6 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     internal EffectResult Layer(ProceduralField field, Func<PixelPass, PixelPass>? finish = null)
         => new EffectResult.Layer(finish is null ? Field(field) : finish(Field(field)));
 
-    // --- [COLORS]
-
-    public EffectContext Shown(DisplayDevice display)
-        => this with { Display = display, Working = display.Encoding.Gamut, Signal = display.Encoding.Transfer, DisplayReferred = true };
-
-    public SignalLight Encoded(Unicolour color) => new(Working.Linear(color), Signal.Encode);
-
-    internal PixelPass Decoded(PixelPass pass) => Signal is Transfer.Linear ? pass : new PixelPass.Point(pass, Signal.Decode);
-
-    internal PixelPass Encoded(PixelPass pass) => Signal is Transfer.Linear ? pass : new PixelPass.Point(pass, Signal.Encode);
-
-    public Fin<RampTable> Ramp(ColorRamp ramp) => RampTable.Of(ramp, Working, RampSampling.Endpoint);
-
     public PixelPass Diffused(PixelPass layer, PixelPass input, Option<ShortSideLength> radius)
         => radius.Fold(layer, (held, reach) => held.Times(new PixelPass.Filtered(input.Straight, new ImageFilter.Gaussian(reach.Pixels(Extent) / 3d, WrapMode.Clamp))));
 
@@ -158,6 +145,19 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
                  select BlendingMode.Normal.Mixed(input, spread, strength, []).Map(static EffectResult (mixed) => mixed),
         };
     }
+
+    // --- [COLORS]
+
+    public EffectContext Shown(DisplayDevice display)
+        => this with { Display = display, Working = display.Encoding.Gamut, Signal = display.Encoding.Transfer, DisplayReferred = true };
+
+    public SignalLight Encoded(Unicolour color) => new(Working.Linear(color), Signal.Encode);
+
+    internal PixelPass Decoded(PixelPass pass) => Signal is Transfer.Linear ? pass : new PixelPass.Point(pass, Signal.Decode);
+
+    internal PixelPass Encoded(PixelPass pass) => Signal is Transfer.Linear ? pass : new PixelPass.Point(pass, Signal.Encode);
+
+    public Fin<RampTable> Ramp(ColorRamp ramp) => RampTable.Of(ramp, Working, RampSampling.Endpoint);
 
     public Fin<PixelPass> Table(Seq<Unicolour> colors) => PixelPass.Table([.. colors.Map(Working.Linear)]).Map(straight => new PixelPass.Point(straight.Opaque, Signal.Encode).WithAlpha(straight));
 

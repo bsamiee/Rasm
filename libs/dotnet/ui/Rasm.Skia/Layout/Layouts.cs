@@ -54,6 +54,8 @@ internal static partial class Layouts {
         return new SKSize(wide.Frame.Width, float.Min(Basis(wide, PhysicalAxis.Vertical, offered.Height), offered.Height));
     }
 
+    // --- [COMPARISON]
+
     private static Option<LayoutNode> Reused(LayoutNode layout, HashMap<Seq<Key>, LayoutNode> prior)
         => prior.Find(layout.Path).Filter(layout.SameStructure);
 
@@ -102,14 +104,7 @@ internal static partial class Layouts {
             _ => false,
         };
 
-    private static Option<float> Aspect(LayoutNode layout)
-        => (layout.View.BoxSizing.Aspect
-                || layout.View.Style.Role.Bind(_ => layout.Style.Cascaded.Aspect)
-                || layout.View.Case<View.Plotted>().Bind(static plotted => plotted.Plane.Aspect)).Map(static ratio => (float)ratio)
-            || layout.View.Case<View.Image>().Map(static image => image.Rules.NaturalSize(image.Source.Info.Size))
-                .Map(static size => size.Width / size.Height).Filter(static ratio => ratio is > 0f and < float.PositiveInfinity);
-
-    // --- [BUILD]
+    // --- [CONSTRUCTION]
 
     internal static LayoutNode Built(LayoutPass pass, Cascade cascade, Seq<Key> path, View node, Option<LayoutNode> prior, Option<SKSize> allocated = default) {
         HashSet<StyleState> live = pass.Live.Find(path).IfNone(HashSet<StyleState>());
@@ -243,7 +238,7 @@ internal static partial class Layouts {
     private static Seq<(Key Segment, View View, int Ordinal)> Segments(Seq<View> nodes)
         => nodes.Map(static (node, index) => (Segment: node.Key.IfNone(() => new Key.Position((uint)index)), View: node, Ordinal: index));
 
-    // --- [FITS]
+    // --- [MEASUREMENT]
 
     internal static float Measure(LayoutNode layout, PhysicalAxis along, float offer, bool minimum = false) {
         float Reach(LayoutNode child) => minimum ? MinimumWidth(child) : Basis(child, along, float.PositiveInfinity);
@@ -282,6 +277,13 @@ internal static partial class Layouts {
 
     private static float IntrinsicHeight(LayoutNode layout, float width)
         => Aspect(layout).Map(aspect => width / aspect).IfNone(() => Measure(layout, PhysicalAxis.Vertical, width));
+
+    private static Option<float> Aspect(LayoutNode layout)
+        => (layout.View.BoxSizing.Aspect
+                || layout.View.Style.Role.Bind(_ => layout.Style.Cascaded.Aspect)
+                || layout.View.Case<View.Plotted>().Bind(static plotted => plotted.Plane.Aspect)).Map(static ratio => (float)ratio)
+            || layout.View.Case<View.Image>().Map(static image => image.Rules.NaturalSize(image.Source.Info.Size))
+                .Map(static size => size.Width / size.Height).Filter(static ratio => ratio is > 0f and < float.PositiveInfinity);
 
     internal static float Basis(LayoutNode layout, PhysicalAxis along, float space) => layout.Sized(along).Based(along.Of(layout.Intrinsic), space, layout.Cascade.Theme);
 

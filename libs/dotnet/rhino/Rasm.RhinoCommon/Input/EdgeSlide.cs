@@ -101,6 +101,13 @@ public sealed unsafe class EdgeSlider<TGeometry> where TGeometry : GeometryBase 
            from created in Native.Value<nint>(geometry.ObjectType, made => Created(geometry, edges, vertices, minimumEdgeLength, made), geometry, edges, vertices)
            select new Handle(created);
 
+    private static rhino_status Created(GeometryBase geometry, int[] edges, int[] vertices, double minimumEdgeLength, nint* made) {
+        fixed (int* edge = edges, vertex = vertices) {
+            return HostNative.rhino_edge_slider_create(
+                (void*)Interop.NativeGeometryConstPointer(geometry), edge, (nuint)edges.Length, vertex, (nuint)vertices.Length, minimumEdgeLength, (rhino_edge_slider**)made);
+        }
+    }
+
     public IO<Option<(TGeometry Geometry, EdgeSlide Slide, Point3d Point)>> Track(EdgeSlide slide, Point3d point)
         => IO.lift(() => Native.Value<rhino_edge_slide_track>(point, track => Held(slider => HostNative.rhino_edge_slider_track((rhino_edge_slider*)slider, point, slide.Lowered, track)))
             .Found.Bind(found => found.Traverse(track => {
@@ -122,13 +129,6 @@ public sealed unsafe class EdgeSlider<TGeometry> where TGeometry : GeometryBase 
             return rhino_status.missing;
         } finally {
             held.Free();
-        }
-    }
-
-    private static rhino_status Created(GeometryBase geometry, int[] edges, int[] vertices, double minimumEdgeLength, nint* made) {
-        fixed (int* edge = edges, vertex = vertices) {
-            return HostNative.rhino_edge_slider_create(
-                (void*)Interop.NativeGeometryConstPointer(geometry), edge, (nuint)edges.Length, vertex, (nuint)vertices.Length, minimumEdgeLength, (rhino_edge_slider**)made);
         }
     }
 }

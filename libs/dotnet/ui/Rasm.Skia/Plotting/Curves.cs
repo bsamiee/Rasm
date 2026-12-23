@@ -13,6 +13,8 @@ using SuperLinq;
 
 namespace Rasm.Skia.Plotting;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public enum PathSpace { Data, Screen }
 
 [SmartEnum]
@@ -89,8 +91,6 @@ public sealed partial class Interpolation {
 }
 
 public closed partial record Figure {
-    private static Seq<Vector2[]> Unbroken(Vector2[] fractions) => Samples.Runs(System.Array.ConvertAll(fractions, Placeable), 0, fractions.Length).Map(run => fractions[run.Start..run.End]);
-
     public sealed record Path(Seq<Vector2> Vertices) : Figure {
         public bool Closed { get; init; }
         public Interpolation Interpolation { get; init; } = Interpolation.Linear;
@@ -168,11 +168,11 @@ public closed partial record Figure {
     }
 
     public sealed record Curve(AxisRange Domain, Samples Samples) : Figure {
-        public Curve(Samples samples) : this(samples.Indexed, samples) { }
-
         public Option<Fraction> Step { get; init; }
         public Option<Floor> Fill { get; init; }
         public Interpolation Interpolation { get; init; } = Interpolation.Linear;
+
+        public Curve(Samples samples) : this(samples.Indexed, samples) { }
 
         private protected override Option<(AxisRange Domain, Samples Values)> Sampled => (Domain, Samples);
 
@@ -231,9 +231,9 @@ public closed partial record Figure {
 
         internal Samples Probed => s_probes.GetValue(this, static graph => new Samples(Generate.LinearSpacedMap(256, 0d, 1d, graph.Probe)));
 
-        internal float Probe(double fraction) => Function((float)double.Lerp(Domain.From, Domain.To, fraction));
-
         public override Seq<(int Index, Vector2 Value)> Data => Probed.Data(Domain);
+
+        internal float Probe(double fraction) => Function((float)double.Lerp(Domain.From, Domain.To, fraction));
 
         internal override Reach Reached(PhysicalAxis along)
             => along.Switch(this, horizontal: static graph => Reach.Of(graph.Domain.From, graph.Domain.To), vertical: static graph => graph.Probed.Reach);
@@ -265,4 +265,6 @@ public closed partial record Figure {
                   where float.IsFinite(value) && admitted(datum.Value)
                   select datum;
     }
+
+    private static Seq<Vector2[]> Unbroken(Vector2[] fractions) => Samples.Runs(System.Array.ConvertAll(fractions, Placeable), 0, fractions.Length).Map(run => fractions[run.Start..run.End]);
 }

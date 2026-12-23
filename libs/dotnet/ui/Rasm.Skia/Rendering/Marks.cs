@@ -12,7 +12,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.Skia.Rendering;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record MarkKey(Figure Figure, PlotFrame Frame, Pen Pen) {
     internal static MarkKey Of(Figure figure, PlotFrame frame, Pen pen)
@@ -42,9 +42,6 @@ internal readonly record struct Sprite(SKPoint At, float Degrees, float Diameter
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Marks {
-
-    // --- [EFFECTS]
-
     internal const int Steps = byte.MaxValue + 1;
 
     private static readonly Vector2[] s_corners = [Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY];
@@ -129,6 +126,14 @@ internal static class Marks {
         return layout.Style.Strokes.Choose(stroke => context.Color(stroke.Color, layout)
             .Map(color => pass.Cache.Stroke(pass.Resources, stroke, color.WithAlpha(color.Alpha * weight), key.Pen.Stroke, ordinal, (float)pass.Time(layout).TotalSeconds, None))).Strict();
     }
+
+    internal static Unit Label(SKCanvas canvas, PaintPass pass, LayoutNode.Text layout, PaintContext context, Figure.Label label, SKColorF color)
+        => context.Plot.Iter(frame => {
+            MarkKey geometry = MarkKey.Of(label.Along, frame, context.Pen(layout.Style)).Geometry();
+            Outline.Traced along = geometry.Contour(pass);
+            pass.Cache.Labels.GetOrAdd(pass.Resources, (layout.Typeset, geometry, Samples.Canonical(label.Offset)), () => GlyphGeometry.Along(layout.Typeset, along.Path, label.Offset))
+                .Iter(blob => canvas.DrawText(blob, 0f, 0f, pass.Cache.Solid(pass.Resources, color, None)));
+        });
 
     // --- [SPRITES]
 
@@ -280,15 +285,5 @@ internal static class Marks {
             1 => Optional(SKShader.CreateColor(stops[0].Color, boundary.Destination)),
             _ => Optional(SKShader.CreateLinearGradient(SKPoint.Empty, new SKPoint(1f, 0f), [.. stops.Map(static stop => stop.Color)],
                 boundary.Destination, [.. stops.Map(static stop => (float)stop.At)], SKShaderTileMode.Clamp)),
-        });
-
-    // --- [LABELS]
-
-    internal static Unit Label(SKCanvas canvas, PaintPass pass, LayoutNode.Text layout, PaintContext context, Figure.Label label, SKColorF color)
-        => context.Plot.Iter(frame => {
-            MarkKey geometry = MarkKey.Of(label.Along, frame, context.Pen(layout.Style)).Geometry();
-            Outline.Traced along = geometry.Contour(pass);
-            pass.Cache.Labels.GetOrAdd(pass.Resources, (layout.Typeset, geometry, Samples.Canonical(label.Offset)), () => GlyphGeometry.Along(layout.Typeset, along.Path, label.Offset))
-                .Iter(blob => canvas.DrawText(blob, 0f, 0f, pass.Cache.Solid(pass.Resources, color, None)));
         });
 }

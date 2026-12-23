@@ -266,6 +266,8 @@ public sealed record CageDefinition {
                 => Fault.Unless(!points.IsEmpty && !direction.Knots.IsEmpty, RhinoReason.Mismatched, ((CageAxis)index, nameof(CageDirection.Knots))))
                 .Map(static _ => unit);
 
+    // --- [LOCALIZERS]
+
     internal static Fin<Seq<CageLocalizer>> ValidatedLocalizers(Seq<CageLocalizer> localizers)
         => Calls.Each(localizers, static (region, index) => Fault.Ensure(region, static held =>
             held.Shape is not null && held.SupportDistance >= 0d && held.FalloffDistance > 0d && RhinoMath.IsValidDouble(held.SupportDistance + held.FalloffDistance),

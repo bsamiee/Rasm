@@ -74,39 +74,6 @@ public sealed class DroppedOutcomeRule() : CompilationStartAnalyzer(Descriptors.
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class DroppedStructEditRule() : CompilationStartAnalyzer(Descriptors.DroppedStructEdit) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        Disposal runtime = host.Table(static start => new Disposal(start));
-        ReceiverEdits edits = host.Table(static start => new ReceiverEdits(start));
-        return [
-            new AnalyzerAction.Operation(DroppedCalls.s_kinds, (operation, analysis)
-                => DroppedCalls.DroppedCall(operation) is {
-                    TargetMethod: { IsStatic: false, IsReadOnly: false, ContainingType: { TypeKind: TypeKind.Struct, IsReadOnly: false } } method,
-                    Instance: { } instance,
-                } call
-                    && !call.Arguments.Any(static argument => argument.Parameter?.RefKind is RefKind.Out)
-                    && IsCopy(SkipConversions(instance), CallGraph.EnclosingFunction(call) is null && analysis.ContainingSymbol is IMethodSymbol writer ? writer : null)
-                    && !runtime.IsDispose(method) && edits.IsEdit(method.OriginalDefinition, analysis.CancellationToken)
-                        ? [Diagnostic.Create(Descriptors.DroppedStructEdit, call.Syntax.GetLocation(), method.Name, instance.Syntax)]
-                        : []),
-        ];
-    }
-
-    private static bool IsCopy(IOperation instance, IMethodSymbol? writer)
-        => instance switch {
-            IPropertyReferenceOperation { Property.ReturnsByRef: false } => true,
-            IInvocationOperation { TargetMethod.ReturnsByRef: false } => true,
-            IObjectCreationOperation or IDefaultValueOperation => true,
-            IConversionOperation { Operand.Type.IsReferenceType: true } => true,
-            IFieldReferenceOperation { Field: { IsReadOnly: true } field, Instance: var owner }
-                => !(IsSame(writer?.ContainingType, field.ContainingType) && (field.IsStatic
-                    ? writer is { MethodKind: MethodKind.StaticConstructor }
-                    : writer is { MethodKind: MethodKind.Constructor } or { IsInitOnly: true } && owner is IInstanceReferenceOperation)),
-            IFieldReferenceOperation { Instance: { Type.IsValueType: true } owner } => IsCopy(SkipConversions(owner), writer),
-            IParameterReferenceOperation { Parameter.RefKind: RefKind.In or RefKind.RefReadOnlyParameter } => true,
-            ILocalReferenceOperation { Local: { IsForEach: true, RefKind: RefKind.None } or { RefKind: RefKind.RefReadOnly } } => true,
-            _ => false,
-        };
-
     private sealed class ReceiverEdits(CompilationStart host) {
         private readonly ImmutableHashSet<ISymbol> _declaredEdits = [
             with(DeclarationComparer.s_shared),
@@ -142,6 +109,39 @@ public sealed class DroppedStructEditRule() : CompilationStartAnalyzer(Descripto
                     : [], SymbolEqualityComparer.Default)
                 .Any(static part => part is IPointerTypeSymbol or IFunctionPointerTypeSymbol or { SpecialType: SpecialType.System_IntPtr or SpecialType.System_UIntPtr });
     }
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        Disposal runtime = host.Table(static start => new Disposal(start));
+        ReceiverEdits edits = host.Table(static start => new ReceiverEdits(start));
+        return [
+            new AnalyzerAction.Operation(DroppedCalls.s_kinds, (operation, analysis)
+                => DroppedCalls.DroppedCall(operation) is {
+                    TargetMethod: { IsStatic: false, IsReadOnly: false, ContainingType: { TypeKind: TypeKind.Struct, IsReadOnly: false } } method,
+                    Instance: { } instance,
+                } call
+                    && !call.Arguments.Any(static argument => argument.Parameter?.RefKind is RefKind.Out)
+                    && IsCopy(SkipConversions(instance), CallGraph.EnclosingFunction(call) is null && analysis.ContainingSymbol is IMethodSymbol writer ? writer : null)
+                    && !runtime.IsDispose(method) && edits.IsEdit(method.OriginalDefinition, analysis.CancellationToken)
+                        ? [Diagnostic.Create(Descriptors.DroppedStructEdit, call.Syntax.GetLocation(), method.Name, instance.Syntax)]
+                        : []),
+        ];
+    }
+
+    private static bool IsCopy(IOperation instance, IMethodSymbol? writer)
+        => instance switch {
+            IPropertyReferenceOperation { Property.ReturnsByRef: false } => true,
+            IInvocationOperation { TargetMethod.ReturnsByRef: false } => true,
+            IObjectCreationOperation or IDefaultValueOperation => true,
+            IConversionOperation { Operand.Type.IsReferenceType: true } => true,
+            IFieldReferenceOperation { Field: { IsReadOnly: true } field, Instance: var owner }
+                => !(IsSame(writer?.ContainingType, field.ContainingType) && (field.IsStatic
+                    ? writer is { MethodKind: MethodKind.StaticConstructor }
+                    : writer is { MethodKind: MethodKind.Constructor } or { IsInitOnly: true } && owner is IInstanceReferenceOperation)),
+            IFieldReferenceOperation { Instance: { Type.IsValueType: true } owner } => IsCopy(SkipConversions(owner), writer),
+            IParameterReferenceOperation { Parameter.RefKind: RefKind.In or RefKind.RefReadOnlyParameter } => true,
+            ILocalReferenceOperation { Local: { IsForEach: true, RefKind: RefKind.None } or { RefKind: RefKind.RefReadOnly } } => true,
+            _ => false,
+        };
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]

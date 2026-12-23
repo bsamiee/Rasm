@@ -31,7 +31,7 @@ public sealed record Authorization(Seq<string> Scope) {
 
 public static class Accounts {
 
-    // --- [ACCOUNT]
+    // --- [USER]
 
     public static IO<Option<T>> LoggedInUser<T>(Func<string, Image, T> read)
         => IO.lift(static () => RhinoApp.UserIsLoggedIn ? Conversions.Present(RhinoApp.LoggedInUserName) : Option<string>.None)

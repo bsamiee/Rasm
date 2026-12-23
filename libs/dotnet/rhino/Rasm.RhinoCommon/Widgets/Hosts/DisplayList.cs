@@ -118,6 +118,14 @@ internal sealed unsafe class DisplayList {
         return _rows.Outcome;
     }
 
+    public DisplayList Cleared() {
+        _rows.Clear();
+        _programs.Controls(default);
+        _laid.Clear();
+        (_header, _transition, Targets) = (default, default, default);
+        return this;
+    }
+
     private uint Edited(StateEdit edit) => DisplayRows.Index(_edits, edit, _ => (uint)_edits.Count);
 
     internal Option<(uint Part, ulong Identity, uint Primitive)> Aperture(CameraAperture aperture)
@@ -266,14 +274,6 @@ internal sealed unsafe class DisplayList {
             };
             return HostNative.rhino_display_list_values_set(session, list, 0u, values: null, count: 0, default, &samples);
         }
-    }
-
-    public DisplayList Cleared() {
-        _rows.Clear();
-        _programs.Controls(default);
-        _laid.Clear();
-        (_header, _transition, Targets) = (default, default, default);
-        return this;
     }
 
     // --- [REFUSALS]

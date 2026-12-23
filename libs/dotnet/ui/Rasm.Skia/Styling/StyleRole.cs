@@ -1,16 +1,13 @@
 namespace Rasm.Skia.Styling;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class StyleRole {
-
-    // --- [LINEAGE]
+    public Seq<StyleRole> Lineage { get; }
 
     public StyleRole() => Lineage = [this];
 
     public StyleRole(StyleRole origin) => Lineage = this.Cons(origin.Lineage);
-
-    public Seq<StyleRole> Lineage { get; }
 
     public bool Is(StyleRole role) => Lineage.Exists(ancestor => ReferenceEquals(ancestor, role));
 

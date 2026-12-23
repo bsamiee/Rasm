@@ -79,6 +79,50 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
 
     internal readonly record struct ReadinessKey(Option<Guid> Viewport, FrameKey Frame, Option<(object Identity, int Primitive)> Site);
 
+    internal readonly record struct Slot(bool Grouped, object Id, PictureProjection Projection, CameraView Camera);
+
+    internal readonly record struct Placement(FrameScreenPort Port, SKRect Frame, SKRect Located, SKRect Surface, Size Size, Vector2 Grid, UnitRect Support) {
+        internal Vector4 Destination {
+            get {
+                Point2d first = Port.ToMetalClip(new Point2d(Frame.Left, Frame.Top));
+                Point2d last = Port.ToMetalClip(new Point2d(Frame.Right, Frame.Bottom));
+                return new Vector4((float)first.X, (float)first.Y, (float)last.X, (float)last.Y);
+            }
+        }
+
+        internal Option<(UnitRect Clip, Seq<UnitPoint> Coverage)> ClipFor(CameraPicture picture) {
+            UnitRect crop = picture.Clip.IfNone(UnitRect.Unit);
+            (Vector2 low, Vector2 high) = (crop.Low.Vector, crop.High.Vector);
+            (low, high) = picture is { SnapCropToPixels: true, FrameGroup.IsNone: true } && low.X < high.X && low.Y < high.Y
+                ? (Vector2.Round(low * Grid) / Grid, Vector2.Round(high * Grid) / Grid) : (low, high);
+            UnitRect clip = new(UnitPoint.Clamped(Vector2.Max(low, Support.Low.Vector)), UnitPoint.Clamped(Vector2.Min(high, Support.High.Vector)));
+            Seq<UnitPoint> coverage = picture.Coverage(clip);
+            return Conversions.Present(coverage.Count >= 3, (clip, coverage));
+        }
+
+        internal Option<CameraAperture> Aperture(CameraPicture picture, CameraPicture.FrameKey source, Seq<UnitPoint> coverage, LengthUnit unit,
+            Option<Transform> worldToClip, ReadOnlyMemory<Point4d> sections, bool plane) {
+            FrameScreenPort screen = Port;
+            Rectangle port = screen.Bounds;
+            SKRect frame = Frame;
+            Option<Rectangle3d> sheet = picture.Projection is PictureProjection.Screen ? None : Some(picture.Camera.In(unit).Sheet);
+            Seq<(Point2d Device, UnitPoint Image, double W, Option<double> Depth)> projected = picture.Projection.Flat
+                ? coverage.Map(at => (new Point2d(frame.Left - port.Left + (float)at.X * frame.Width,
+                    frame.Top - port.Top + (float)at.Y * frame.Height), at, 1d, Option<double>.None)).Strict()
+                : (from form in sheet
+                   from matrix in worldToClip
+                   where plane
+                   select ProjectedCoverage(form, matrix, coverage, screen, sections)).IfNone([]);
+            return from occurrence in picture.Occurrence
+                   where projected.Count >= 3
+                   select new CameraAperture(occurrence.Part, occurrence.Primitive, projected, sheet) {
+                       Source = source,
+                       Ordinal = picture.OrdinalIn(occurrence.Part, occurrence.Primitive),
+                       Site = picture.Site,
+                   };
+        }
+    }
+
     public PictureProjection Projection { get; init; } = new PictureProjection.Matched();
     public Option<object> FrameGroup { get; init; }
     public Option<(string Loading, string Failed)> Unavailable { get; init; }
@@ -90,16 +134,19 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
     public Schedule Retry { get; init; } = Schedule.Never;
     public float Opacity { get; init; } = 1f;
 
+    internal bool Output { get; init; }
+    internal Option<(WidgetPart Part, int Primitive)> Occurrence { get; init; }
+    internal Func<DisplayPipeline, FrameStage, Seq<CameraAperture>, IO<Unit>>? Published { get; init; }
+    internal Func<DisplayPipeline, bool>? Serves { get; init; }
+
     public (CameraPicture Left, CameraPicture Right) Divided(UnitLine edge, CameraPicture right, object group)
         => (this with { FrameGroup = Some(group), Side = Some(edge) },
             right with { FrameGroup = Some(group), Side = Some(new UnitLine(edge.To, edge.From)) });
 
     internal FrameKey Frame => new(new Track(Projection, FrameGroup, Identity), Camera, Content);
 
-    internal bool Output { get; init; }
-    internal Option<(WidgetPart Part, int Primitive)> Occurrence { get; init; }
-    internal Func<DisplayPipeline, FrameStage, Seq<CameraAperture>, IO<Unit>>? Published { get; init; }
-    internal Func<DisplayPipeline, bool>? Serves { get; init; }
+    internal Slot Batch => new(FrameGroup.IsSome, FrameGroup.IfNone(Identity), Projection, Camera);
+
     internal Option<Guid> ScopedViewport
         => Projection is PictureProjection.Matched matched ? matched.Viewport | Occurrence.Bind(static at => at.Part.Viewport)
             : Occurrence.Bind(static at => at.Part.Viewport);
@@ -183,6 +230,26 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             })
             : None);
 
+    internal static IO<Ref<HashMap<uint, CameraSample>>> Shown(Atom<Seq<CameraPicture>> pictures, Atom<HashMap<ReadinessKey, Availability>> ready, RhinoDoc document)
+        => OperatingSystem.IsMacOS()
+            ? from scope in IO.env
+              from tolerances in Tolerances.Read(document)
+              from samples in IO.lift(static () => Ref(HashMap<uint, CameraSample>()))
+              from progressed in MainLoop.Mailbox<CameraPresentation.SlotKey, IO<Unit>>(static rows => Calls.Each(toSeq(rows.Values)).Map(unit).OnMainThread)
+              from enabled in new CameraPresentation(pictures, ready, document, samples, tolerances, scope, progressed).Enabled
+              select samples
+            : from samples in IO.lift(static () => Ref(HashMap<uint, CameraSample>()))
+              from availability in pictures.ValueIO.Bind(held => UnavailableIn(ready, held))
+              from watched in HostEvent.Of(pictures).Within(_ => pictures.ValueIO.Bind(held => UnavailableIn(ready, held)).OnMainThread)
+              select samples;
+
+    private static IO<Unit> UnavailableIn(Atom<HashMap<ReadinessKey, Availability>> ready, Seq<CameraPicture> held)
+        => ready.SwapMaybeIO(prior => {
+            HashMap<ReadinessKey, Availability> next = toHashMap(held.Filter(static picture => picture.ActiveIn(None))
+                .Map(static picture => (picture.ReadinessAt(picture.ScopedViewport), Availability.Failed)).Distinct());
+            return Conversions.Present(prior != next, next);
+        }).Map(unit);
+
     // --- [PLACEMENT]
 
     internal Seq<Point3d> OutlineIn(LengthUnit unit) {
@@ -213,48 +280,6 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                 => Seq(between(edge.First, edge.Second, first / (first - last))),
             _ => [],
         }).Distinct().Strict();
-
-    internal readonly record struct Placement(FrameScreenPort Port, SKRect Frame, SKRect Located, SKRect Surface, Size Size, Vector2 Grid, UnitRect Support) {
-        internal Vector4 Destination {
-            get {
-                Point2d first = Port.ToMetalClip(new Point2d(Frame.Left, Frame.Top));
-                Point2d last = Port.ToMetalClip(new Point2d(Frame.Right, Frame.Bottom));
-                return new Vector4((float)first.X, (float)first.Y, (float)last.X, (float)last.Y);
-            }
-        }
-
-        internal Option<(UnitRect Clip, Seq<UnitPoint> Coverage)> ClipFor(CameraPicture picture) {
-            UnitRect crop = picture.Clip.IfNone(UnitRect.Unit);
-            (Vector2 low, Vector2 high) = (crop.Low.Vector, crop.High.Vector);
-            (low, high) = picture is { SnapCropToPixels: true, FrameGroup.IsNone: true } && low.X < high.X && low.Y < high.Y
-                ? (Vector2.Round(low * Grid) / Grid, Vector2.Round(high * Grid) / Grid) : (low, high);
-            UnitRect clip = new(UnitPoint.Clamped(Vector2.Max(low, Support.Low.Vector)), UnitPoint.Clamped(Vector2.Min(high, Support.High.Vector)));
-            Seq<UnitPoint> coverage = picture.Coverage(clip);
-            return Conversions.Present(coverage.Count >= 3, (clip, coverage));
-        }
-
-        internal Option<CameraAperture> Aperture(CameraPicture picture, CameraPicture.FrameKey source, Seq<UnitPoint> coverage, LengthUnit unit,
-            Option<Transform> worldToClip, ReadOnlyMemory<Point4d> sections, bool plane) {
-            FrameScreenPort screen = Port;
-            Rectangle port = screen.Bounds;
-            SKRect frame = Frame;
-            Option<Rectangle3d> sheet = picture.Projection is PictureProjection.Screen ? None : Some(picture.Camera.In(unit).Sheet);
-            Seq<(Point2d Device, UnitPoint Image, double W, Option<double> Depth)> projected = picture.Projection.Flat
-                ? coverage.Map(at => (new Point2d(frame.Left - port.Left + (float)at.X * frame.Width,
-                    frame.Top - port.Top + (float)at.Y * frame.Height), at, 1d, Option<double>.None)).Strict()
-                : (from form in sheet
-                   from matrix in worldToClip
-                   where plane
-                   select ProjectedCoverage(form, matrix, coverage, screen, sections)).IfNone([]);
-            return from occurrence in picture.Occurrence
-                   where projected.Count >= 3
-                   select new CameraAperture(occurrence.Part, occurrence.Primitive, projected, sheet) {
-                       Source = source,
-                       Ordinal = picture.OrdinalIn(occurrence.Part, occurrence.Primitive),
-                       Site = picture.Site,
-                   };
-        }
-    }
 
     private static Seq<(Point2d Device, UnitPoint Image, double W, Option<double> Depth)> ProjectedCoverage(
         Rectangle3d sheet, Transform matrix, Seq<UnitPoint> coverage, FrameScreenPort port, ReadOnlyMemory<Point4d> sections) {
@@ -337,28 +362,4 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
 
         static int Pixels(double span, int most) => int.Clamp(int.CreateSaturating(double.Ceiling(span)), 1, most);
     }
-
-    internal readonly record struct Slot(bool Grouped, object Id, PictureProjection Projection, CameraView Camera);
-
-    internal Slot Batch => new(FrameGroup.IsSome, FrameGroup.IfNone(Identity), Projection, Camera);
-
-    internal static IO<Ref<HashMap<uint, CameraSample>>> Shown(Atom<Seq<CameraPicture>> pictures, Atom<HashMap<ReadinessKey, Availability>> ready, RhinoDoc document)
-        => OperatingSystem.IsMacOS()
-            ? from scope in IO.env
-              from tolerances in Tolerances.Read(document)
-              from samples in IO.lift(static () => Ref(HashMap<uint, CameraSample>()))
-              from progressed in MainLoop.Mailbox<CameraPresentation.SlotKey, IO<Unit>>(static rows => Calls.Each(toSeq(rows.Values)).Map(unit).OnMainThread)
-              from enabled in new CameraPresentation(pictures, ready, document, samples, tolerances, scope, progressed).Enabled
-              select samples
-            : from samples in IO.lift(static () => Ref(HashMap<uint, CameraSample>()))
-              from availability in pictures.ValueIO.Bind(held => UnavailableIn(ready, held))
-              from watched in HostEvent.Of(pictures).Within(_ => pictures.ValueIO.Bind(held => UnavailableIn(ready, held)).OnMainThread)
-              select samples;
-
-    private static IO<Unit> UnavailableIn(Atom<HashMap<ReadinessKey, Availability>> ready, Seq<CameraPicture> held)
-        => ready.SwapMaybeIO(prior => {
-            HashMap<ReadinessKey, Availability> next = toHashMap(held.Filter(static picture => picture.ActiveIn(None))
-                .Map(static picture => (picture.ReadinessAt(picture.ScopedViewport), Availability.Failed)).Distinct());
-            return Conversions.Present(prior != next, next);
-        }).Map(unit);
 }

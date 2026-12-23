@@ -18,6 +18,17 @@ public sealed record RayHit(int Target, Option<ComponentIndex> Component, Point3
 }
 
 public sealed record RayCast(IterableNE<Ray3d> Rays) {
+    private sealed record Traced(int At, Option<Ray3d> Ray, Seq<RayHit> Hits) {
+        internal Traced Advanced(Ray3d ray, RayHit hit, double offset, int remaining)
+            => this with {
+                Hits = Hits.Add(hit),
+                Ray = hit.Normal.Filter(_ => remaining > 1)
+                    .Map(normal => Transform.Mirror(hit.Point, normal) * ray.Direction)
+                    .Filter(static direction => direction.IsValid && !direction.IsZero)
+                    .Map(direction => new Ray3d(hit.Point + direction * (offset / direction.Length), direction)),
+            };
+    }
+
     private const int MaximumReflections = 1000;
 
     [Range(1, MaximumReflections)]
@@ -39,17 +50,6 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
     private Fin<double[]> Parameters(Mesh mesh, Seq<Ray3d> rays, Option<int> index = default)
         => Conversions.Required(Intersection.MeshRays(mesh, rays, Threaded), index)
             .Bind(values => Fault.Unless(values.Length == rays.Count, RhinoReason.Mismatched, (values.Length, rays.Count), index).Map(_ => values));
-
-    private sealed record Traced(int At, Option<Ray3d> Ray, Seq<RayHit> Hits) {
-        internal Traced Advanced(Ray3d ray, RayHit hit, double offset, int remaining)
-            => this with {
-                Hits = Hits.Add(hit),
-                Ray = hit.Normal.Filter(_ => remaining > 1)
-                    .Map(normal => Transform.Mirror(hit.Point, normal) * ray.Direction)
-                    .Filter(static direction => direction.IsValid && !direction.IsZero)
-                    .Map(direction => new Ray3d(hit.Point + direction * (offset / direction.Length), direction)),
-            };
-    }
 
     public IO<Seq<Seq<RayHit>>> Run(Conditions conditions, Seq<GeometryBase> targets)
         => Calls.OnGeometry(targets,

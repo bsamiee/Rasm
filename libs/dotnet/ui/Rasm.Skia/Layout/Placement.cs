@@ -9,7 +9,7 @@ using SuperLinq;
 
 namespace Rasm.Skia.Layout;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record NodePlace(SKPoint Origin, SKRect Clip, Option<PlotFrame> Plot) {
     private readonly Option<SKMatrix> _inverse = Some(SKMatrix.Identity);

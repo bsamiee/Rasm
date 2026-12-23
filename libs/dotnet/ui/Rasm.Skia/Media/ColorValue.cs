@@ -5,38 +5,9 @@ using Wacton.Unicolour;
 
 namespace Rasm.Skia.Media;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record ColorValue {
-
-    // --- [FACTS]
-
-    public Fraction Alpha { get; init; } = Fraction.MaxValue;
-    public Option<ColorValue> Fallback { get; init; }
-
-    public Option<Unicolour> Literal
-        => Resolved(static value => value.Literal, static _ => None);
-
-    internal Option<Unicolour> Resolved(Func<ColorValue, Option<Unicolour>> read, Func<ColorValue, Option<Unicolour>> context,
-        Func<Unicolour, Unicolour>? grounded = null, Option<Unicolour> missing = default)
-        => (this switch {
-            Fixed { Color: var color } => Some(color),
-            Mixed mixed => from start in read(mixed.From)
-                           from end in read(mixed.To)
-                           select start.Mix(end, mixed.Space, (float)mixed.Amount, mixed.Turn),
-            Contrasting contrasting => read(contrasting.Over).Bind(over => {
-                Unicolour background = grounded is null ? over : grounded(over);
-                return Optional(contrasting.Candidates.Choose(read).MaxBy(candidate => Faded(candidate).ContrastOver(background)));
-            }),
-            Relative relative => read(relative.From).Map(relative.Shifted),
-            Ground or Ink or Fill or Hue or Current or Data => context(this),
-        } || Fallback.Bind(read) || missing)
-            .Map(Faded);
-
-    private Unicolour Faded(Unicolour color) => Alpha == Fraction.MaxValue ? color : color.WithAlpha(color.Alpha.A * (float)Alpha);
-
-    // --- [CASES]
-
     public sealed record Fixed(Unicolour Color) : ColorValue;
 
     public sealed record Ground : ColorValue;
@@ -71,6 +42,30 @@ public closed record ColorValue {
             return new(origin.Configuration, Space, shifted[0], shifted[1], shifted[2], double.IsNaN(shifted[3]) ? 0d : double.Clamp(shifted[3], 0d, 1d));
         }
     }
+
+    public Fraction Alpha { get; init; } = Fraction.MaxValue;
+    public Option<ColorValue> Fallback { get; init; }
+
+    public Option<Unicolour> Literal
+        => Resolved(static value => value.Literal, static _ => None);
+
+    internal Option<Unicolour> Resolved(Func<ColorValue, Option<Unicolour>> read, Func<ColorValue, Option<Unicolour>> context,
+        Func<Unicolour, Unicolour>? grounded = null, Option<Unicolour> missing = default)
+        => (this switch {
+            Fixed { Color: var color } => Some(color),
+            Mixed mixed => from start in read(mixed.From)
+                           from end in read(mixed.To)
+                           select start.Mix(end, mixed.Space, (float)mixed.Amount, mixed.Turn),
+            Contrasting contrasting => read(contrasting.Over).Bind(over => {
+                Unicolour background = grounded is null ? over : grounded(over);
+                return Optional(contrasting.Candidates.Choose(read).MaxBy(candidate => Faded(candidate).ContrastOver(background)));
+            }),
+            Relative relative => read(relative.From).Map(relative.Shifted),
+            Ground or Ink or Fill or Hue or Current or Data => context(this),
+        } || Fallback.Bind(read) || missing)
+            .Map(Faded);
+
+    private Unicolour Faded(Unicolour color) => Alpha == Fraction.MaxValue ? color : color.WithAlpha(color.Alpha.A * (float)Alpha);
 }
 
 public sealed record DataSeries(uint Ordinal) {

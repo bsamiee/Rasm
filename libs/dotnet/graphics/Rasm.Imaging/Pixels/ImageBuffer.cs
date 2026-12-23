@@ -67,6 +67,20 @@ public sealed class ImageBuffer : IDisposable {
             };
     }
 
+    private ImageBuffer CopyFrom(ReadOnlySpan2D<byte> rows) {
+        rows.CopyTo(Rows);
+        return this;
+    }
+
+    private ImageBuffer CopyReversed(ReadOnlySpan<byte> source, int stride) {
+        Span2D<byte> destination = Rows;
+        ReadOnlySpan2D<byte> rows = source.AsSpan2D(offset: 0, Size.Height, RowWidth, stride - RowWidth);
+        for (int row = 0; row < rows.Height; row++)
+            rows.GetRowSpan(rows.Height - row - 1).CopyTo(destination.GetRowSpan(row));
+
+        return this;
+    }
+
     public Span<byte> AsBytes() => Owner.Span[..ByteLength];
 
     public Memory<byte> AsMemory() => Owner.Memory[..ByteLength];
@@ -84,6 +98,13 @@ public sealed class ImageBuffer : IDisposable {
 
     public Span2D<T> AsSpan2D<T>() where T : unmanaged
         => MemoryMarshal.Cast<byte, T>(AsBytes()).AsSpan2D(offset: 0, Size.Height, Size.Width, Span2DPitch<T>());
+
+    private int Span2DPitch<T>() where T : unmanaged {
+        int elementSize = Unsafe.SizeOf<T>();
+        return elementSize == Format.BytesPerPixel && ByteStride % elementSize is 0
+            ? (ByteStride - RowWidth) / elementSize
+            : throw new InvalidOperationException("Span2D element size must match BytesPerPixel and divide ByteStride.");
+    }
 
     internal static ulong NextRevision() => s_revision.Swap(static revision => unchecked(revision + 1ul));
 
@@ -106,27 +127,6 @@ public sealed class ImageBuffer : IDisposable {
                 hash.Rows(Rows);
             });
         }
-    }
-
-    private ImageBuffer CopyFrom(ReadOnlySpan2D<byte> rows) {
-        rows.CopyTo(Rows);
-        return this;
-    }
-
-    private ImageBuffer CopyReversed(ReadOnlySpan<byte> source, int stride) {
-        Span2D<byte> destination = Rows;
-        ReadOnlySpan2D<byte> rows = source.AsSpan2D(offset: 0, Size.Height, RowWidth, stride - RowWidth);
-        for (int row = 0; row < rows.Height; row++)
-            rows.GetRowSpan(rows.Height - row - 1).CopyTo(destination.GetRowSpan(row));
-
-        return this;
-    }
-
-    private int Span2DPitch<T>() where T : unmanaged {
-        int elementSize = Unsafe.SizeOf<T>();
-        return elementSize == Format.BytesPerPixel && ByteStride % elementSize is 0
-            ? (ByteStride - RowWidth) / elementSize
-            : throw new InvalidOperationException("Span2D element size must match BytesPerPixel and divide ByteStride.");
     }
 
     public void Dispose() {

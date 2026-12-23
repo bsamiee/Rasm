@@ -306,6 +306,7 @@ internal static class LightPoint {
         => [Mark(SceneExposure.Default.Stops, "Light.AsRendered"),
             .. sample.Filter(static read => read.SceneRgb.IsSome).Bind(read => ExposureAt(room, -read.Stops)).Map(static at => Mark(at, "Light.MiddleGray")).ToSeq(),
             .. room.Picture.HighlightStops.Bind(at => ExposureAt(room, ScopeKind.BurnStops - at)).Map(static at => Mark(at, "Light.NoBurn")).ToSeq()];
+
     private static Seq<Landmark> BalanceMarks(Option<WhiteBalance> neutral)
         => [Mark(WhiteBalance.Default.White.Cct, "Light.AsRendered"), Mark(3200d, "Light.Tungsten"),
             .. neutral.Map(static balance => Mark(balance.White.Cct, "Light.Neutral")).ToSeq()];

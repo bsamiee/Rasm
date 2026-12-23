@@ -31,6 +31,8 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
         BakeKey.BakeObjectGuid, BakeKey.BakeObjectHash, BakeKey.BakeProcessName, BakeKey.BakeProcessGuid, BakeKey.BakeTwigIndex, BakeKey.BakeItemIndex, BakeKey.BakePartIndex,
     ];
 
+    // --- [TABLES]
+
     internal IO<int> LayerNamed(string path, EditTransaction staging)
         => this switch {
             RhinoDoc document => IO.lift(() => Conversions.Present(document.Layers.AddFlexible(path)).ToFin(Fault.Of(RhinoReason.Declined, path))),
@@ -87,6 +89,8 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
             File3dm { AllGroups: var groups } => Added(staging, groups, groups.AddGroup, groups.FindIndex).Map(static group => group.Index),
         }).Bind(index => IO.lift(() => attributes.AddToGroup(index)));
 
+    // --- [READING]
+
     private static BakeDataState StateOf(BakeDataState state, ObjectAttributes attributes, GeometryBase shape)
         => state is BakeDataState.Valid && attributes.UserDictionary.TryGetPoint3d(LocationKey, out Point3d original)
             && (shape is not Point point || point.Location != original) ? BakeDataState.Expired : state;
@@ -122,6 +126,8 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                 entry.Row.Key.ItemIndex >= 0 && entry.Data.TryGetValue(PathKey, out object path) && path is int[] { Length: > 0 } indices && indices.All(static value => value >= 0)
                     ? Some(new Site(new Grasshopper2.Data.Path(indices), entry.Row.Key.ItemIndex)) : None,
                 Conversions.Present(entry.Data.GetGuid(PartKey, Guid.Empty)))).Strict();
+
+    // --- [WRITING]
 
     internal IO<Guid> Write(BakeKey key, Site site, Option<Guid> partId, GeometryBase shape, ObjectAttributes styled, Option<Guid> prior, EditTransaction staging)
         => (from target in IO.pure(this)

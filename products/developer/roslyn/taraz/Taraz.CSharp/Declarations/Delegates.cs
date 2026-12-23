@@ -10,10 +10,6 @@ namespace Taraz.CSharp.Declarations;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class FuncEquivalentDelegateRule() : CompilationStartAnalyzer(Descriptors.FuncEquivalentDelegate) {
-    internal override GeneratedCodeAnalysisFlags GeneratedCodeAnalysis => GeneratedCodeAnalysisFlags.Analyze;
-
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [new AnalyzerAction.CompilationEnd(() => new MarshaledTypes(host))];
-
     private sealed class MarshaledTypes(CompilationStart host) : ScopeAnalyzer<(ITypeSymbol Type, bool Marshaled), CompilationAnalysisContext> {
         private readonly INamedTypeSymbol _object = host.Compilation.GetSpecialType(SpecialType.System_Object);
 
@@ -85,4 +81,8 @@ public sealed class FuncEquivalentDelegateRule() : CompilationStartAnalyzer(Desc
 
         private static IEnumerable<ITypeSymbol> SignatureTypes(IMethodSymbol method) => method.Parameters.Select(static parameter => parameter.Type).Append(method.ReturnType);
     }
+
+    internal override GeneratedCodeAnalysisFlags GeneratedCodeAnalysis => GeneratedCodeAnalysisFlags.Analyze;
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [new AnalyzerAction.CompilationEnd(() => new MarshaledTypes(host))];
 }

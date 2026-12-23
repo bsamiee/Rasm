@@ -16,6 +16,11 @@ namespace Arches.Viewport.Controls;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ArchGuides {
+    private static readonly ICache<(Arch Arch, RingSection Section, double From, double To), Seq<(int Index, Rail Rail, Line Bed)>> s_jointRails =
+        new ConcurrentLruBuilder<(Arch, RingSection, double, double), Seq<(int, Rail, Line)>>().WithCapacity(32).WithAtomicGetOrAdd().Build();
+
+    private static readonly ConditionalWeakTable<Arch, Lazy<(Option<Rail> Bays, Option<Rail> Pier)>> s_rowTracks = [];
+
     public static (Ray3d Ray, double Factor) CrownRay(Arch arch)
         => (new Ray3d(arch.Facing.Origin, arch.Span.Frame.YAxis), arch.Shape.Profile.Foiled ? arch.Shape.Profile.Rise / double.Abs(arch.Shape.Rise) : 1d);
 
@@ -68,9 +73,6 @@ internal static class ArchGuides {
                 return (corner, new Ray3d(corner, through / through.Length), through.Length);
             }).Strict();
     }
-
-    private static readonly ICache<(Arch Arch, RingSection Section, double From, double To), Seq<(int Index, Rail Rail, Line Bed)>> s_jointRails =
-        new ConcurrentLruBuilder<(Arch, RingSection, double, double), Seq<(int, Rail, Line)>>().WithCapacity(32).WithAtomicGetOrAdd().Build();
 
     public static Seq<(int Index, Rail Rail, Line Bed)> JointGuides(Arch arch, RingSection section, Scale scale)
         => s_jointRails.GetOrAdd((arch, section, scale.High.At, scale.Low.At), static key => JointGuides(key.Arch, key.Section, key.From, key.To));
@@ -132,8 +134,6 @@ internal static class ArchGuides {
     }
 
     public static Ray3d PierRay(Arch arch) => new(arch.Span.End, arch.Span.Frame.XAxis);
-
-    private static readonly ConditionalWeakTable<Arch, Lazy<(Option<Rail> Bays, Option<Rail> Pier)>> s_rowTracks = [];
 
     public static (Option<Rail> Bays, Option<Rail> Pier) RowTracks(Arch arch)
         => s_rowTracks.GetValue(arch, static held => new(() => held.Row.Rail

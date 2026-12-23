@@ -31,7 +31,6 @@ namespace Darkroom.Output;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed partial record OutputTarget {
-
     public Guid Recipe { get; init; }
 
     private static readonly StoreCodec<CameraView> s_camera = DictionaryCodec.Info<CameraView>();

@@ -12,15 +12,15 @@ namespace Taraz;
 internal readonly record struct Operand(IOperation Value, ImmutableArray<ISymbol> Parameters) {
     internal bool IsImplicitThis => SkipConversions(Value) is IInstanceReferenceOperation { IsImplicit: true };
 
-    internal bool Matches(IOperation value, ImmutableArray<ISymbol> parameters)
-        => Parameters.SequenceEqual(parameters, SymbolEqualityComparer.Default) && OperationShape.Equivalent(SkipConversions(Value), SkipConversions(value));
-
     internal string LambdaHead
         => Parameters switch {
             [] => "",
             [var only] => $"{Modifier(only)}{Rewrite.Identifier(only)} => ",
             [var first, ..] => $"{Modifier(first)}({string.Join(", ", Parameters.Select(Rewrite.Identifier))}) => ",
         };
+
+    internal bool Matches(IOperation value, ImmutableArray<ISymbol> parameters)
+        => Parameters.SequenceEqual(parameters, SymbolEqualityComparer.Default) && OperationShape.Equivalent(SkipConversions(Value), SkipConversions(value));
 
     private static string Modifier(ISymbol variable) => variable.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction, IsStatic: true } ? "static " : "";
 }
@@ -76,6 +76,8 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IAnonymousFunctio
                 SingleLine(string.Join(" ", match.Sites.Select(static site => site.ToString()))),
                 SingleLine(match.Rendered.Display))
             : null;
+
+    private static string SingleLine(string code) => string.Join(" ", code.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     private (ImmutableArray<SyntaxNode> Sites, (Edit.Replacement Edit, string Display) Rendered)? FindExpression(IOperation subject, SemanticModel model)
         => Matches(Root, subject, Bindings.s_empty).FirstOrDefault(KeepsEvaluation) is { } match ? ([subject.Syntax], replacement.Render(subject.Syntax, model, match)) : null;
@@ -285,6 +287,4 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IAnonymousFunctio
                 => Unify([.. left.Parameters.Select(static parameter => parameter.Type)], [.. right.Parameters.Select(static parameter => parameter.Type)], result),
             _ => SymbolEqualityComparer.Default.Equals(pattern, subject) ? bindings : null,
         };
-
-    private static string SingleLine(string code) => string.Join(" ", code.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 }

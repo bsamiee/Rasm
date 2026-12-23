@@ -2,7 +2,7 @@ using Microsoft.VisualStudio.Threading;
 
 namespace Rasm.Skia.Mounting;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class TurnGate<TItem> : IDisposable {
     private readonly AsyncSemaphore _serial = new(1);

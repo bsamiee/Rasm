@@ -4,11 +4,16 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Layout;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct SpatialEntry<T>(SKRect Bounds, T Item, int Order) where T : notnull;
 
 public sealed class SpatialIndex<T> where T : notnull {
+    private sealed class EnvelopeDistance : IItemDistance<Envelope, (Envelope Bounds, SpatialEntry<T> Entry)> {
+        public double Distance(IBoundable<Envelope, (Envelope Bounds, SpatialEntry<T> Entry)> item1, IBoundable<Envelope, (Envelope Bounds, SpatialEntry<T> Entry)> item2)
+            => item1.Bounds.Distance(item2.Bounds);
+    }
+
     private static readonly EnvelopeDistance s_distance = new();
 
     private readonly ImmutableArray<(Envelope Bounds, SpatialEntry<T> Entry)> _entries;
@@ -31,6 +36,11 @@ public sealed class SpatialIndex<T> where T : notnull {
         => float.IsFinite(point.X) && float.IsFinite(point.Y) ? QueryEntries(new Envelope(point.X, point.X, point.Y, point.Y)) : [];
 
     public Seq<SpatialEntry<T>> QueryEntries(SKRect region) => SpatialIndex.Finite(region) ? QueryEntries(EnvelopeOf(region)) : [];
+
+    private Seq<SpatialEntry<T>> QueryEntries(Envelope region)
+        => _tree.Match(
+            Some: tree => toSeq(tree.Query(region).Select(static item => item.Entry).OrderBy(static entry => entry.Order)).Strict(),
+            None: () => toSeq(from item in _entries where item.Bounds.Intersects(region) select item.Entry));
 
     public bool Overlaps(SKRect region) {
         SKRect box = region.Standardized;
@@ -71,17 +81,7 @@ public sealed class SpatialIndex<T> where T : notnull {
         return tree;
     }
 
-    private Seq<SpatialEntry<T>> QueryEntries(Envelope region)
-        => _tree.Match(
-            Some: tree => toSeq(tree.Query(region).Select(static item => item.Entry).OrderBy(static entry => entry.Order)).Strict(),
-            None: () => toSeq(from item in _entries where item.Bounds.Intersects(region) select item.Entry));
-
     private static Envelope EnvelopeOf(SKRect rect) => new(rect.Left, rect.Right, rect.Top, rect.Bottom);
-
-    private sealed class EnvelopeDistance : IItemDistance<Envelope, (Envelope Bounds, SpatialEntry<T> Entry)> {
-        public double Distance(IBoundable<Envelope, (Envelope Bounds, SpatialEntry<T> Entry)> item1, IBoundable<Envelope, (Envelope Bounds, SpatialEntry<T> Entry)> item2)
-            => item1.Bounds.Distance(item2.Bounds);
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

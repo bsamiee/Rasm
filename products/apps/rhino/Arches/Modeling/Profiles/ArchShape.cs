@@ -4,11 +4,18 @@ using BitFaster.Caching.Lru;
 
 namespace Arches.Modeling.Profiles;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 internal sealed record ArchShape {
     public const int MaximumLobes = 4096;
 
     private static readonly ICache<(ArchType Type, ArchCrown Crown, int Lobes, double Rise), ArchProfile> s_profiles =
         new ConcurrentLruBuilder<(ArchType Type, ArchCrown Crown, int Lobes, double Rise), ArchProfile>().WithCapacity(128).WithAtomicGetOrAdd().Build();
+
+    public ArchType Type { get; }
+    public ArchCrown Crown { get; }
+    public int Lobes { get; }
+    public double Rise { get; }
 
     public ArchShape(ArchType type, ArchCrown crown, int lobes, double rise) {
         Type = type;
@@ -23,18 +30,13 @@ internal sealed record ArchShape {
             : throw new ArgumentOutOfRangeException(nameof(rise), rise, ArchReason.Degenerate.Message);
     }
 
-    public ArchType Type { get; }
-    public ArchCrown Crown { get; }
-    public int Lobes { get; }
-    public double Rise { get; }
+    public static ArchShape First(ArchType type) => new(type, type.Crowns[0], type.Lobes.IfNone(1), type.Start);
 
     [JsonIgnore]
     public ArchProfile Profile => ProfileAt(Type.Rises.IsSome ? double.Abs(Rise) : 0d);
 
     private ArchProfile ProfileAt(double rise)
         => s_profiles.GetOrAdd((Type, Crown, Lobes, rise), static key => key.Type.Struck(key.Crown, key.Lobes, key.Rise));
-
-    public static ArchShape First(ArchType type) => new(type, type.Crowns[0], type.Lobes.IfNone(1), type.Start);
 
     public ArchShape Taking(ArchType type)
         => new(type, Crown, type.Lobes.Exists(_ => Lobes > 1) ? Lobes : type.Lobes.IfNone(1),

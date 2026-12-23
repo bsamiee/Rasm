@@ -15,24 +15,6 @@ namespace Taraz.CSharp.Declarations;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.SingleReader, Descriptors.ForwardingProperty, Descriptors.FoldedMember, Descriptors.ForwardingMethod) {
-    internal override GeneratedCodeAnalysisFlags GeneratedCodeAnalysis => GeneratedCodeAnalysisFlags.Analyze;
-
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        MemberFolding folding = new(host, host.Compilation.GetEntryPoint(token));
-        return [
-            new AnalyzerAction.NamedType(folding.Open),
-            new AnalyzerAction.CompilationEnd(() => new MemberReferences<CompilationAnalysisContext>(folding.IsCandidate, folding.Find, SymbolKind.Property)),
-        ];
-    }
-
-    private static string ReaderName(ISymbol reader) => reader is IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor } ? reader.ContainingType.Name : reader.Name;
-
-    private static IEnumerable<string> DeclaredNames(SyntaxNode node, SemanticModel model, CancellationToken token)
-        => from identifier in node.DescendantTokens()
-           where identifier.IsKind(SyntaxKind.IdentifierToken) && identifier.Parent is not SimpleNameSyntax
-               && model.GetDeclaredSymbol(identifier.Parent!, token) is ILocalSymbol or IParameterSymbol or IRangeVariableSymbol or ITypeParameterSymbol or IMethodSymbol { MethodKind: MethodKind.LocalFunction }
-           select identifier.ValueText;
-
     private sealed class MemberFolding(CompilationStart host, IMethodSymbol? entryPoint) {
         private readonly bool _hasFriendAssembly = HasFriendAssembly(host);
 
@@ -414,6 +396,24 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
 
         protected override IEnumerable<Diagnostic> Find(ImmutableArray<(ISymbol Member, MemberRead? Read)> facts, TEnd end) => find(new(facts), end);
     }
+
+    internal override GeneratedCodeAnalysisFlags GeneratedCodeAnalysis => GeneratedCodeAnalysisFlags.Analyze;
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        MemberFolding folding = new(host, host.Compilation.GetEntryPoint(token));
+        return [
+            new AnalyzerAction.NamedType(folding.Open),
+            new AnalyzerAction.CompilationEnd(() => new MemberReferences<CompilationAnalysisContext>(folding.IsCandidate, folding.Find, SymbolKind.Property)),
+        ];
+    }
+
+    private static string ReaderName(ISymbol reader) => reader is IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor } ? reader.ContainingType.Name : reader.Name;
+
+    private static IEnumerable<string> DeclaredNames(SyntaxNode node, SemanticModel model, CancellationToken token)
+        => from identifier in node.DescendantTokens()
+           where identifier.IsKind(SyntaxKind.IdentifierToken) && identifier.Parent is not SimpleNameSyntax
+               && model.GetDeclaredSymbol(identifier.Parent!, token) is ILocalSymbol or IParameterSymbol or IRangeVariableSymbol or ITypeParameterSymbol or IMethodSymbol { MethodKind: MethodKind.LocalFunction }
+           select identifier.ValueText;
 
     private static bool IsDeferred(IOperation operation, IOperation root)
         => Iterate(operation, static child => child.Parent).TakeWhile(ancestor => ancestor != root)

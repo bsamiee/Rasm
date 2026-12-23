@@ -28,6 +28,8 @@ public closed record EditorExtension {
 
     private static readonly ConditionalWeakTable<Canvas, Atom<Seq<PanelCommands>>> s_panels = [];
 
+    // --- [ATTACHMENT]
+
     public static IO<Unit> Attach(Editor editor, params Seq<EditorExtension> extensions)
         => (from commands in IO.lift(() => Registered(editor, extensions.Bind(static item => item is Commands batch ? batch.Items : []).Strict())).Flatten()
             from attached in extensions.Choose(static item => Optional(item as Attached)).MapM(extension => extension.Body(editor))
@@ -65,6 +67,8 @@ public closed record EditorExtension {
                        .Within(args => unless(args.Handled, IO.lift(() => Keyed(canvas, shortcuts[args.KeyData], args)).Bind(static keyed => keyed)).As())).As()
                select unit;
     }
+
+    // --- [PANELS]
 
     private static IO<Unit> RegisteredPanels(Canvas canvas, PanelCommands batch)
         => from panels in IO.lift(() => s_panels.GetValue(canvas, static _ => Atom(Seq<PanelCommands>())))
@@ -121,49 +125,7 @@ public closed record EditorExtension {
 
     private static IconTextStyle Styled(CanvasCommand command) => command.Icon.IsSome ? IconTextStyle.Both : IconTextStyle.Text;
 
-    private static bool HasContext(CanvasCommand command)
-        => command.Places.Exists(static place => place is CommandPlace.Context)
-            || (command.Action is CanvasAction.Group group && group.Commands.Exists(HasContext));
-
-    private static Option<CanvasCommand> Placed(CanvasCommand command, Func<CommandPlace, bool> include, bool inherited = false) {
-        bool present = command.Places.IsEmpty ? inherited : command.Places.Exists(include);
-        return command.Action switch {
-            CanvasAction.Group group => group.Commands.Choose(child => Placed(child, include, present)).Strict() switch {
-                [] => None,
-                var children => Some(command with { Action = new CanvasAction.Group(children) }),
-            },
-            _ => Conversions.Present(present, command),
-        };
-    }
-
-    private static Seq<CanvasCommand> Shortcuts(CanvasCommand command, Seq<CommandPlace> inherited = default) {
-        Seq<CommandPlace> places = command.Places.IsEmpty ? inherited : command.Places;
-        return command.Action switch {
-            CanvasAction.Group group => group.Commands.Bind(child => Shortcuts(child.Under(command), places)),
-            CanvasAction.Choice => [],
-            CanvasAction.Run or CanvasAction.Edit or CanvasAction.Picked or CanvasAction.Toggle or CanvasAction.Number
-                => command.Shortcut is Keys.None || (command.Action is not CanvasAction.Picked && places.Exists(static place => place is CommandPlace.Menu))
-                    ? [] : [command with { Places = places }],
-        };
-    }
-
-    private static IO<Unit> Keyed(Canvas canvas, IEnumerable<CanvasCommand> commands, KeyEventArgs args) {
-        Lazy<Option<SelectionResult>> hovered = new(() => Hovered(canvas));
-        return toSeq(commands).Choose(command => Targeted(command, hovered).Filter(pick => command.Available(canvas, pick)).Map(pick => (Command: command, Pick: pick))).Head
-            .Traverse(chosen => IO.lift(() => args.Handled = true) >> IO.lift(() => chosen.Command.Execute(canvas, chosen.Pick))).As().Map(unit);
-    }
-
-    private static Option<Option<SelectionResult>> Targeted(CanvasCommand command, Lazy<Option<SelectionResult>> hovered)
-        => (command.Action, command.Places.Exists(static place => place is CommandPlace.Context)) switch {
-            (_, true) => hovered.Value.Filter(hit => command.Places.Exists(place => Matches(place, hit))).Map(static hit => Some(hit)),
-            (CanvasAction.Picked, false) => Some(hovered.Value.Filter(static hit => hit.Kind is not Pick.None)),
-            _ => Some(Option<SelectionResult>.None),
-        };
-
-    private static Option<SelectionResult> Hovered(Canvas canvas) {
-        PointF point = canvas.PointFromScreen(Mouse.Position);
-        return Conversions.Present(new RectangleF(canvas.Size).Contains(point), point).Bind(inside => Picked(canvas, inside));
-    }
+    // --- [MENUS]
 
     private static IO<Unit> Menued(Editor editor, Canvas canvas, Seq<CanvasCommand> commands)
         => from host in IO.lift(() => Conversions.Cast<EditorMainMenu>(editor.Menu))
@@ -206,6 +168,54 @@ public closed record EditorExtension {
 
         menu.Closed += Closed;
         return unit;
+    }
+
+    // --- [SHORTCUTS]
+
+    private static Seq<CanvasCommand> Shortcuts(CanvasCommand command, Seq<CommandPlace> inherited = default) {
+        Seq<CommandPlace> places = command.Places.IsEmpty ? inherited : command.Places;
+        return command.Action switch {
+            CanvasAction.Group group => group.Commands.Bind(child => Shortcuts(child.Under(command), places)),
+            CanvasAction.Choice => [],
+            CanvasAction.Run or CanvasAction.Edit or CanvasAction.Picked or CanvasAction.Toggle or CanvasAction.Number
+                => command.Shortcut is Keys.None || (command.Action is not CanvasAction.Picked && places.Exists(static place => place is CommandPlace.Menu))
+                    ? [] : [command with { Places = places }],
+        };
+    }
+
+    private static IO<Unit> Keyed(Canvas canvas, IEnumerable<CanvasCommand> commands, KeyEventArgs args) {
+        Lazy<Option<SelectionResult>> hovered = new(() => Hovered(canvas));
+        return toSeq(commands).Choose(command => Targeted(command, hovered).Filter(pick => command.Available(canvas, pick)).Map(pick => (Command: command, Pick: pick))).Head
+            .Traverse(chosen => IO.lift(() => args.Handled = true) >> IO.lift(() => chosen.Command.Execute(canvas, chosen.Pick))).As().Map(unit);
+    }
+
+    private static Option<Option<SelectionResult>> Targeted(CanvasCommand command, Lazy<Option<SelectionResult>> hovered)
+        => (command.Action, command.Places.Exists(static place => place is CommandPlace.Context)) switch {
+            (_, true) => hovered.Value.Filter(hit => command.Places.Exists(place => Matches(place, hit))).Map(static hit => Some(hit)),
+            (CanvasAction.Picked, false) => Some(hovered.Value.Filter(static hit => hit.Kind is not Pick.None)),
+            _ => Some(Option<SelectionResult>.None),
+        };
+
+    private static Option<SelectionResult> Hovered(Canvas canvas) {
+        PointF point = canvas.PointFromScreen(Mouse.Position);
+        return Conversions.Present(new RectangleF(canvas.Size).Contains(point), point).Bind(inside => Picked(canvas, inside));
+    }
+
+    // --- [PLACES]
+
+    private static bool HasContext(CanvasCommand command)
+        => command.Places.Exists(static place => place is CommandPlace.Context)
+            || (command.Action is CanvasAction.Group group && group.Commands.Exists(HasContext));
+
+    private static Option<CanvasCommand> Placed(CanvasCommand command, Func<CommandPlace, bool> include, bool inherited = false) {
+        bool present = command.Places.IsEmpty ? inherited : command.Places.Exists(include);
+        return command.Action switch {
+            CanvasAction.Group group => group.Commands.Choose(child => Placed(child, include, present)).Strict() switch {
+                [] => None,
+                var children => Some(command with { Action = new CanvasAction.Group(children) }),
+            },
+            _ => Conversions.Present(present, command),
+        };
     }
 
     private static bool Matches(CommandPlace place, SelectionResult pick)

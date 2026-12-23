@@ -28,6 +28,8 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
     private Option<AccessibilityNode> Current => _surface.Current(path, this);
     internal AccessibilityNode Node => Current.ValueUnsafe() ?? throw new ElementNotAvailableException();
 
+    internal AccessibilityText Text => new(Node, _surface.Entering);
+
     // --- [CHANGES]
 
     internal Unit Revised(AccessibilityNode prior, bool placementChanged) {
@@ -490,8 +492,6 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
     private WpfTextRange TextRange(AccessibilityText text, (int Start, int End) range, Option<CaretAffinity> affinity = default)
         => new(this, range.Start, range.End, text.Session.Map(static session => new WeakReference<TextSession>(session)), affinity || text.Affinity);
-
-    internal AccessibilityText Text => new(Node, _surface.Entering);
 
     internal Rect ScreenedTextRect(SKRect paneRect) => _surface.Screened(paneRect);
 

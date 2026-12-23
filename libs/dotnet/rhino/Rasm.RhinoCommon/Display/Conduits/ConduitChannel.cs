@@ -83,51 +83,6 @@ public closed record ConduitChannel {
     public sealed record Pixels(Action<RhinoViewport, PixelView> Read, bool Alpha = false, bool BottomUp = false) : ConduitChannel;
     public sealed record Widget(ShownWidget Shown) : ConduitChannel;
 
-    // --- [REGISTRATION]
-
-    internal static IO<(Seq<DisplayConduit> Managed, Seq<rhino_handle> Lists)> Compile(ViewConduit conduit, Func<Guid, uint, ActiveSpace, bool> contains, IO<Unit> redraw) {
-        bool unselected = conduit.Scope.Selection is SelectionFilter.Unselected;
-
-        bool Shows(DrawEventArgs args) => (!conduit.LiveOnly || !FrameStage.Completes(args.Display))
-            && ((conduit.Binding is ConduitBinding.Everywhere && conduit.Space is ActiveSpace.None)
-                || (args.Viewport is { } viewport && contains(viewport.Id, args.RhinoDoc?.RuntimeSerialNumber ?? viewport.ParentView?.Document?.RuntimeSerialNumber ?? 0u,
-                    viewport.ViewportType is ViewportType.PageViewMainViewport ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace)));
-
-        return from plan in conduit.Channels.FoldM(new Plan(conduit.LiveOnly), (prior, channel) => channel switch {
-            Bounds bounds => IO.pure(prior.Include(bounds.Box, bounds.ZoomExtents)),
-            Culling cull => IO.pure(prior with {
-                Cull = prior.Cull + (args => args.CullObject = args.CullObject || ((!unselected || conduit.Scope.MatchesSelection(args.RhinoObject)) && cull.Culled(args))),
-            }),
-            BeforeObject before => IO.pure(prior with {
-                Before = prior.Before + (args => args.DrawObject = args.DrawObject && ((unselected && !conduit.Scope.MatchesSelection(args.RhinoObject)) || before.Draws(args))),
-            }),
-            AfterObject after => IO.pure(prior with { After = prior.After + after.Draw }),
-            FrameStart start => IO.pure(prior with { Start = prior.Start + (frame => start.Draw(new FrameStartContext(frame))) }),
-            Drawn drawn => IO.pure(prior.At(drawn.Stage, drawn.Draw, drawn.IncludeInCapture)),
-            Figures figures => Figure.Drawn(figures.Shown, redraw).Map(scene =>
-                prior.Scene(figures.Stage, scene.Bounds, scene.Draw, conduit.Extents || figures.ZoomExtents, figures.IncludeInCapture)),
-            Pixels pixels => IO.pure(prior with { Readers = prior.Readers.Add(pixels) }),
-            Widget { Shown.Handle: { pool: not 0 } list } when conduit.Binding is not ConduitBinding.Bound { Exclusive: true } || conduit.Channels.Count is 1
-                => IO.pure(prior with { Lists = prior.Lists.Add(list) }),
-            Widget widget => IO.pure(prior.Scene(FrameStage.AfterObjects,
-                () => Session.Run(widget.Shown.Bounds).IfFail(BoundingBox.Empty), pipeline => ignore(Session.Run(widget.Shown.Draw(pipeline))), conduit.Extents, capture: true)),
-        })
-               from start in plan.Start is null ? unitIO : Beginning(conduit.LiveOnly, frame => {
-                   if (contains(frame.viewport, frame.document, frame.page_space ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace))
-                       Run(plan.Start, frame, nameof(FrameStart));
-               })
-               from transparent in plan.Transparent is null ? unitIO
-                   : HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.PreDrawTransparentObjects += h, static h => DisplayPipeline.PreDrawTransparentObjects -= h)
-                       .Choose(args => Conversions.Present(Shows(args), args))
-                       .Subscribe(args => Run(plan.Transparent, args, nameof(DisplayPipeline.PreDrawTransparentObjects)))
-               from after in plan.After is null ? unitIO
-                   : IO.lift(conduit.Scope.Compile).Bind(matches =>
-                       HostEvent.Of<DrawObjectEventArgs>(static h => DisplayPipeline.PostDrawObject += h, static h => DisplayPipeline.PostDrawObject -= h)
-                           .Choose(args => Conversions.Present(Shows(args) && args.RhinoObject is { } obj && matches(obj), args))
-                           .Subscribe(args => Run(plan.After, args, nameof(DisplayPipeline.PostDrawObject))))
-               select (plan.Conduits(conduit.Binding is ConduitBinding.Bound { Exclusive: true }), plan.Lists);
-    }
-
     private sealed record Plan(bool LiveOnly) {
         internal Action<CalculateBoundingBoxEventArgs>? Box { get; init; }
         internal Action<CalculateBoundingBoxEventArgs>? Zoom { get; init; }
@@ -207,6 +162,51 @@ public closed record ConduitChannel {
                 if (!FrameStage.Completes(args.Display))
                     Run(handlers, args);
             };
+    }
+
+    // --- [REGISTRATION]
+
+    internal static IO<(Seq<DisplayConduit> Managed, Seq<rhino_handle> Lists)> Compile(ViewConduit conduit, Func<Guid, uint, ActiveSpace, bool> contains, IO<Unit> redraw) {
+        bool unselected = conduit.Scope.Selection is SelectionFilter.Unselected;
+
+        bool Shows(DrawEventArgs args) => (!conduit.LiveOnly || !FrameStage.Completes(args.Display))
+            && ((conduit.Binding is ConduitBinding.Everywhere && conduit.Space is ActiveSpace.None)
+                || (args.Viewport is { } viewport && contains(viewport.Id, args.RhinoDoc?.RuntimeSerialNumber ?? viewport.ParentView?.Document?.RuntimeSerialNumber ?? 0u,
+                    viewport.ViewportType is ViewportType.PageViewMainViewport ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace)));
+
+        return from plan in conduit.Channels.FoldM(new Plan(conduit.LiveOnly), (prior, channel) => channel switch {
+            Bounds bounds => IO.pure(prior.Include(bounds.Box, bounds.ZoomExtents)),
+            Culling cull => IO.pure(prior with {
+                Cull = prior.Cull + (args => args.CullObject = args.CullObject || ((!unselected || conduit.Scope.MatchesSelection(args.RhinoObject)) && cull.Culled(args))),
+            }),
+            BeforeObject before => IO.pure(prior with {
+                Before = prior.Before + (args => args.DrawObject = args.DrawObject && ((unselected && !conduit.Scope.MatchesSelection(args.RhinoObject)) || before.Draws(args))),
+            }),
+            AfterObject after => IO.pure(prior with { After = prior.After + after.Draw }),
+            FrameStart start => IO.pure(prior with { Start = prior.Start + (frame => start.Draw(new FrameStartContext(frame))) }),
+            Drawn drawn => IO.pure(prior.At(drawn.Stage, drawn.Draw, drawn.IncludeInCapture)),
+            Figures figures => Figure.Drawn(figures.Shown, redraw).Map(scene =>
+                prior.Scene(figures.Stage, scene.Bounds, scene.Draw, conduit.Extents || figures.ZoomExtents, figures.IncludeInCapture)),
+            Pixels pixels => IO.pure(prior with { Readers = prior.Readers.Add(pixels) }),
+            Widget { Shown.Handle: { pool: not 0 } list } when conduit.Binding is not ConduitBinding.Bound { Exclusive: true } || conduit.Channels.Count is 1
+                => IO.pure(prior with { Lists = prior.Lists.Add(list) }),
+            Widget widget => IO.pure(prior.Scene(FrameStage.AfterObjects,
+                () => Session.Run(widget.Shown.Bounds).IfFail(BoundingBox.Empty), pipeline => ignore(Session.Run(widget.Shown.Draw(pipeline))), conduit.Extents, capture: true)),
+        })
+               from start in plan.Start is null ? unitIO : Beginning(conduit.LiveOnly, frame => {
+                   if (contains(frame.viewport, frame.document, frame.page_space ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace))
+                       Run(plan.Start, frame, nameof(FrameStart));
+               })
+               from transparent in plan.Transparent is null ? unitIO
+                   : HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.PreDrawTransparentObjects += h, static h => DisplayPipeline.PreDrawTransparentObjects -= h)
+                       .Choose(args => Conversions.Present(Shows(args), args))
+                       .Subscribe(args => Run(plan.Transparent, args, nameof(DisplayPipeline.PreDrawTransparentObjects)))
+               from after in plan.After is null ? unitIO
+                   : IO.lift(conduit.Scope.Compile).Bind(matches =>
+                       HostEvent.Of<DrawObjectEventArgs>(static h => DisplayPipeline.PostDrawObject += h, static h => DisplayPipeline.PostDrawObject -= h)
+                           .Choose(args => Conversions.Present(Shows(args) && args.RhinoObject is { } obj && matches(obj), args))
+                           .Subscribe(args => Run(plan.After, args, nameof(DisplayPipeline.PostDrawObject))))
+               select (plan.Conduits(conduit.Binding is ConduitBinding.Bound { Exclusive: true }), plan.Lists);
     }
 
     // --- [FRAME_BUFFER]

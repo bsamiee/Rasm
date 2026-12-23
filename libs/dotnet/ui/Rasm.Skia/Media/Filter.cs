@@ -7,7 +7,7 @@ using UnitsNet;
 
 namespace Rasm.Skia.Media;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
 public sealed partial class FilterFunction {
@@ -68,8 +68,104 @@ public sealed partial class FilterFunction {
 }
 
 public closed record Filter {
+    public sealed record Css : Filter {
+        public FilterFunction Function { get; }
+        public float Amount { get; }
 
-    // --- [CHAINS]
+        private Css(FilterFunction function, float amount) => (Function, Amount) = (function, amount);
+
+        [MethodShape]
+        public static Fin<Css> Validated(FilterFunction function, float amount) => Fault.Unless(function.Accepts(amount), SkiaReason.Range, amount).Map(_ => new Css(function, amount));
+    }
+
+    public sealed record Displace(Material Source, float Scale) : Filter {
+        public SKColorChannel Horizontal { get; init; } = SKColorChannel.R;
+        public SKColorChannel Vertical { get; init; } = SKColorChannel.G;
+    }
+
+    public sealed record Lit(LightSource Source, Reflection Surface, ColorValue Color, float SurfaceScale) : Filter {
+        internal SKImageFilter? White(SKImageFilter? input)
+            => (Source, Surface) switch {
+                (LightSource.Distant distant, Reflection.Diffuse diffuse)
+                    => SKImageFilter.CreateDistantLitDiffuse(distant.Direction, SKColors.White, SurfaceScale, diffuse.Constant, input),
+                (LightSource.Distant distant, Reflection.Specular specular)
+                    => SKImageFilter.CreateDistantLitSpecular(distant.Direction, SKColors.White, SurfaceScale, specular.Constant, specular.Shininess, input),
+                (LightSource.Point point, Reflection.Diffuse diffuse)
+                    => SKImageFilter.CreatePointLitDiffuse(point.Position, SKColors.White, SurfaceScale, diffuse.Constant, input),
+                (LightSource.Point point, Reflection.Specular specular)
+                    => SKImageFilter.CreatePointLitSpecular(point.Position, SKColors.White, SurfaceScale, specular.Constant, specular.Shininess, input),
+                (LightSource.Spot spot, Reflection.Diffuse diffuse)
+                    => SKImageFilter.CreateSpotLitDiffuse(spot.Position, spot.Target, spot.Falloff, (float)spot.Cone.Degrees, SKColors.White, SurfaceScale, diffuse.Constant, input),
+                (LightSource.Spot spot, Reflection.Specular specular)
+                    => SKImageFilter.CreateSpotLitSpecular(spot.Position, spot.Target, spot.Falloff, (float)spot.Cone.Degrees, SKColors.White,
+                        SurfaceScale, specular.Constant, specular.Shininess, input),
+            };
+    }
+
+    public sealed record Magnify(float Zoom, float Inset) : Filter {
+        public SKSamplingOptions Sampling { get; init; } = new(SKFilterMode.Linear);
+    }
+
+    public sealed record Morphology : Filter {
+        public float RadiusX { get; }
+        public float RadiusY { get; }
+        public bool Erode { get; }
+
+        private Morphology(float radiusX, float radiusY, bool erode) => (RadiusX, RadiusY, Erode) = (radiusX, radiusY, erode);
+
+        [MethodShape]
+        public static Fin<Morphology> Validated(float radiusX, float radiusY, bool erode = false)
+            => Fault.Unless(radiusX is >= 0f and < float.PositiveInfinity && radiusY is >= 0f and < float.PositiveInfinity, SkiaReason.Range, (radiusX, radiusY))
+                .Map(_ => new Morphology(radiusX, radiusY, erode));
+    }
+
+    public sealed record Convolve : Filter {
+        public SKSizeI Size { get; }
+        public Seq<float> Kernel { get; }
+        public float Gain { get; }
+        public float Bias { get; }
+        public SKPointI Anchor { get; }
+        public SKShaderTileMode Tile { get; init; } = SKShaderTileMode.Clamp;
+        public Option<SKRect> Region { get; init; }
+        public bool ConvolveAlpha { get; init; }
+
+        private Convolve(SKSizeI size, Seq<float> kernel, float gain, float bias, SKPointI anchor)
+            => (Size, Kernel, Gain, Bias, Anchor) = (size, kernel, gain, bias, anchor);
+
+        [MethodShape]
+        public static Fin<Convolve> Validated(SKSizeI size, Seq<float> kernel, float gain, float bias, Option<SKPointI> anchor = default) {
+            Seq<float> weights = kernel.Strict();
+            SKPointI pivot = anchor.IfNone(new SKPointI(size.Width / 2, size.Height / 2));
+            return Fault.Unless(size is { Width: > 0, Height: > 0 } && weights.Count == Math.BigMul(size.Width, size.Height)
+                    && float.IsFinite(gain) && float.IsFinite(bias) && weights.ForAll(float.IsFinite), SkiaReason.Range, (size, weights.Count, gain, bias))
+                .Bind(_ => Optional(SKImageFilter.CreateMatrixConvolution(size, weights.AsSpan(), gain, bias, pivot, SKShaderTileMode.Decal, convolveAlpha: false))
+                    .ToFin(Fault.Of(SkiaReason.Range, (size, pivot))))
+                .Map(accepted => accepted.Using(_ => new Convolve(size, weights, gain, bias, pivot)));
+        }
+    }
+
+    public sealed record Effect : Filter {
+        internal RuntimeEffect<SKColorFilter> Program { get; }
+
+        private Effect(RuntimeEffect<SKColorFilter> program) => Program = program;
+
+        [MethodShape]
+        public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default,
+            HashMap<string, Material> children = default, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms = default,
+            HashMap<string, SKRuntimeEffectChild> nativeChildren = default)
+            => RuntimeEffect<SKColorFilter>.Validated(SKRuntimeEffect.CreateColorFilter, static (program, values, effects, _) => program.ToColorFilter(values, effects),
+                sksl, colors, lengths, children, uniforms, nativeChildren).Map(static program => new Effect(program));
+    }
+
+    public sealed record ColorFilter(SKColorFilter Source) : Filter;
+
+    internal PaintInputs Inputs
+        => this switch {
+            Css { Function: var function } => new() { RequestsHeadroom = function != FilterFunction.Blur && function != FilterFunction.Opacity },
+            Displace { Source.Inputs: var inputs } => inputs,
+            Effect { Program.Inputs: var inputs } => inputs,
+            Lit or Magnify or Morphology or Convolve or ColorFilter => default,
+        };
 
     internal static SKRect Expand(Seq<Filter> filters, SKRect source)
         => Expanded(source, filters.Fold(Vector4.Zero, static (reach, step) =>
@@ -89,14 +185,6 @@ public closed record Filter {
             Convolve { Size: var size, Anchor: var anchor } => new(anchor.X, anchor.Y, size.Width - anchor.X - 1, size.Height - anchor.Y - 1),
             Morphology { RadiusX: var rx, RadiusY: var ry } => new(rx, ry, rx, ry),
             Displace or Magnify or Effect or ColorFilter => Vector4.Zero,
-        };
-
-    internal PaintInputs Inputs
-        => this switch {
-            Css { Function: var function } => new() { RequestsHeadroom = function != FilterFunction.Blur && function != FilterFunction.Opacity },
-            Displace { Source.Inputs: var inputs } => inputs,
-            Effect { Program.Inputs: var inputs } => inputs,
-            Lit or Magnify or Morphology or Convolve or ColorFilter => default,
         };
 
     private SKImageFilter? Built(PaintTarget target, SKImageFilter? input, SKShaderTileMode blurTile)
@@ -132,99 +220,6 @@ public closed record Filter {
                 : chained.Using(unbounded => Optional(SKImageFilter.CreateCrop(Expand(filters, region), SKShaderTileMode.Decal, unbounded)));
         });
     }
-
-    // --- [CASES]
-
-    public sealed record Css : Filter {
-        private Css(FilterFunction function, float amount) => (Function, Amount) = (function, amount);
-
-        public FilterFunction Function { get; }
-        public float Amount { get; }
-
-        [MethodShape]
-        public static Fin<Css> Validated(FilterFunction function, float amount) => Fault.Unless(function.Accepts(amount), SkiaReason.Range, amount).Map(_ => new Css(function, amount));
-    }
-
-    public sealed record Displace(Material Source, float Scale) : Filter {
-        public SKColorChannel Horizontal { get; init; } = SKColorChannel.R;
-        public SKColorChannel Vertical { get; init; } = SKColorChannel.G;
-    }
-
-    public sealed record Lit(LightSource Source, Reflection Surface, ColorValue Color, float SurfaceScale) : Filter {
-        internal SKImageFilter? White(SKImageFilter? input)
-            => (Source, Surface) switch {
-                (LightSource.Distant distant, Reflection.Diffuse diffuse)
-                    => SKImageFilter.CreateDistantLitDiffuse(distant.Direction, SKColors.White, SurfaceScale, diffuse.Constant, input),
-                (LightSource.Distant distant, Reflection.Specular specular)
-                    => SKImageFilter.CreateDistantLitSpecular(distant.Direction, SKColors.White, SurfaceScale, specular.Constant, specular.Shininess, input),
-                (LightSource.Point point, Reflection.Diffuse diffuse)
-                    => SKImageFilter.CreatePointLitDiffuse(point.Position, SKColors.White, SurfaceScale, diffuse.Constant, input),
-                (LightSource.Point point, Reflection.Specular specular)
-                    => SKImageFilter.CreatePointLitSpecular(point.Position, SKColors.White, SurfaceScale, specular.Constant, specular.Shininess, input),
-                (LightSource.Spot spot, Reflection.Diffuse diffuse)
-                    => SKImageFilter.CreateSpotLitDiffuse(spot.Position, spot.Target, spot.Falloff, (float)spot.Cone.Degrees, SKColors.White, SurfaceScale, diffuse.Constant, input),
-                (LightSource.Spot spot, Reflection.Specular specular)
-                    => SKImageFilter.CreateSpotLitSpecular(spot.Position, spot.Target, spot.Falloff, (float)spot.Cone.Degrees, SKColors.White,
-                        SurfaceScale, specular.Constant, specular.Shininess, input),
-            };
-    }
-
-    public sealed record Magnify(float Zoom, float Inset) : Filter {
-        public SKSamplingOptions Sampling { get; init; } = new(SKFilterMode.Linear);
-    }
-
-    public sealed record Morphology : Filter {
-        private Morphology(float radiusX, float radiusY, bool erode) => (RadiusX, RadiusY, Erode) = (radiusX, radiusY, erode);
-
-        public float RadiusX { get; }
-        public float RadiusY { get; }
-        public bool Erode { get; }
-
-        [MethodShape]
-        public static Fin<Morphology> Validated(float radiusX, float radiusY, bool erode = false)
-            => Fault.Unless(radiusX is >= 0f and < float.PositiveInfinity && radiusY is >= 0f and < float.PositiveInfinity, SkiaReason.Range, (radiusX, radiusY))
-                .Map(_ => new Morphology(radiusX, radiusY, erode));
-    }
-
-    public sealed record Convolve : Filter {
-        private Convolve(SKSizeI size, Seq<float> kernel, float gain, float bias, SKPointI anchor)
-            => (Size, Kernel, Gain, Bias, Anchor) = (size, kernel, gain, bias, anchor);
-
-        public SKSizeI Size { get; }
-        public Seq<float> Kernel { get; }
-        public float Gain { get; }
-        public float Bias { get; }
-        public SKPointI Anchor { get; }
-        public SKShaderTileMode Tile { get; init; } = SKShaderTileMode.Clamp;
-        public Option<SKRect> Region { get; init; }
-        public bool ConvolveAlpha { get; init; }
-
-        [MethodShape]
-        public static Fin<Convolve> Validated(SKSizeI size, Seq<float> kernel, float gain, float bias, Option<SKPointI> anchor = default) {
-            Seq<float> weights = kernel.Strict();
-            SKPointI pivot = anchor.IfNone(new SKPointI(size.Width / 2, size.Height / 2));
-            return Fault.Unless(size is { Width: > 0, Height: > 0 } && weights.Count == Math.BigMul(size.Width, size.Height)
-                    && float.IsFinite(gain) && float.IsFinite(bias) && weights.ForAll(float.IsFinite), SkiaReason.Range, (size, weights.Count, gain, bias))
-                .Bind(_ => Optional(SKImageFilter.CreateMatrixConvolution(size, weights.AsSpan(), gain, bias, pivot, SKShaderTileMode.Decal, convolveAlpha: false))
-                    .ToFin(Fault.Of(SkiaReason.Range, (size, pivot))))
-                .Map(accepted => accepted.Using(_ => new Convolve(size, weights, gain, bias, pivot)));
-        }
-    }
-
-    public sealed record Effect : Filter {
-        private Effect(RuntimeEffect<SKColorFilter> program) => Program = program;
-
-        internal RuntimeEffect<SKColorFilter> Program { get; }
-
-        [MethodShape]
-        public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default,
-            HashMap<string, Material> children = default, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms = default,
-            HashMap<string, SKRuntimeEffectChild> nativeChildren = default)
-            => RuntimeEffect<SKColorFilter>.Validated(SKRuntimeEffect.CreateColorFilter, static (program, values, effects, _) => program.ToColorFilter(values, effects),
-                sksl, colors, lengths, children, uniforms, nativeChildren).Map(static program => new Effect(program));
-    }
-
-    public sealed record ColorFilter(SKColorFilter Source) : Filter;
 }
 
 public closed record LightSource {

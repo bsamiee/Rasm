@@ -50,6 +50,9 @@ public sealed partial class Resolution {
     [MethodShape]
     public static Fin<Resolution> Validated(UnitsNet.Length length) => TryCreate(length, out Resolution? resolution, out Fault<RhinoReason>? fault) ? resolution : fault;
 
+    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref UnitsNet.Length length)
+        => validationError = QuantityValue.IsFinite(length.Value) && length.Value > QuantityValue.Zero ? null : Fault.Of(RhinoReason.OutOfRange, length);
+
     public static Resolution Of(DistanceDisplayMode display, int precision, LengthUnit spaceUnit)
         => new(display switch {
             DistanceDisplayMode.Decimal => Quantities.From(QuantityValue.FromPowerOfTen(1, -precision), spaceUnit),
@@ -74,9 +77,6 @@ public sealed partial class Resolution {
             ? Enumerable.Sequence(clamped - 1, 0, -1).FirstOrDefault(digits => digits is 0 || Of(display, digits - 1, spaceUnit).Length > Length)
             : Enumerable.Sequence(clamped, FinestPrecision, 1).FirstOrDefault(digits => Of(display, digits, spaceUnit).Length <= Length, FinestPrecision);
     }
-
-    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref UnitsNet.Length length)
-        => validationError = QuantityValue.IsFinite(length.Value) && length.Value > QuantityValue.Zero ? null : Fault.Of(RhinoReason.OutOfRange, length);
 }
 
 [ComplexValueObject(SkipToString = true)]
@@ -180,10 +180,10 @@ public sealed partial class Space {
             => (doc.PageAbsoluteTolerance, doc.PageRelativeTolerance, doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision) =
             (value.Tolerances.Absolute, value.Tolerances.Relative, value.Tolerances.Angle, value.Display, value.Precision));
 
+    public string Name { get; }
+
     private static Fin<DocumentUnits> Held(LengthUnit units, double absolute, double relative, double angle, DistanceDisplayMode display, int precision)
         => Tolerances.Validated(absolute, relative, angle).Bind(tolerances => DocumentUnits.Validated(units, tolerances, display, precision));
-
-    public string Name { get; }
 
     [UseDelegateFromConstructor]
     public partial Fin<DocumentUnits> Read(RhinoDoc doc);

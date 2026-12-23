@@ -42,15 +42,6 @@ public class ArchiveGraphBenchmarks : IDisposable {
         }
     }
 
-    public void Dispose() {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
-    }
-
-    protected virtual void Dispose(bool disposing) {
-        using File3dm? archive = disposing ? Interlocked.Exchange(ref _archive, value: null) : null;
-    }
-
     private ulong Digest() {
         ArchiveGraph graph = Of();
         DigestValidator.Require(nameof(Of), graph.Coverage.Find(RelationKind.InGroup).IfNone(0) == Objects
@@ -62,5 +53,14 @@ public class ArchiveGraphBenchmarks : IDisposable {
         ulong coverageDigest = DigestValidator.HashSpan(coverage);
         ulong danglingDigest = DigestValidator.HashSpan(dangling);
         return DigestValidator.RequireNonZeroDigest(nameof(Of), DigestValidator.HashSpan([coverageDigest, danglingDigest]));
+    }
+
+    public void Dispose() {
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing) {
+        using File3dm? archive = disposing ? Interlocked.Exchange(ref _archive, value: null) : null;
     }
 }

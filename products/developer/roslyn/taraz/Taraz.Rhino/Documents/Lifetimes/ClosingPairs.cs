@@ -63,6 +63,13 @@ internal sealed class ClosingPairs(CompilationStart host, RhinoCommonSymbols sdk
 
     internal static bool IsSameReceiver(DataFlow flow, IOperation? left, IOperation? right) => flow.SameOrigin(left, right, static property => !IsInSource(property));
 
+    internal bool IsDrawCall(IOperation operation, ISymbol container, DataFlow flow, ImmutableArray<ISymbol> callbacks)
+        => container is IMethodSymbol { IsOverride: true } method && OverriddenMembersAndSelf(method).Any(member => IsOneOf(member, callbacks))
+        && operation is IInvocationOperation { Instance: { } pipeline } && CallGraph.EnclosingFunction(operation) is null
+        && flow.ReachingDefinitions(pipeline) is [IPropertyReferenceOperation { Instance: { } receiver } property]
+        && IsOneOf(property.Property, DrawPipeline) && flow.ReachingDefinitions(receiver) is [IParameterReferenceOperation argument]
+        && IsSame(argument.Parameter.ContainingSymbol, method);
+
     // --- [LEAKS]
 
     private (ISymbol Property, IOperation? Instance, IOperation Value)? SwitchWrite(IOperation step)
@@ -176,11 +183,4 @@ internal sealed class ClosingPairs(CompilationStart host, RhinoCommonSymbols sdk
         return implementation.DeclaringSyntaxReferences.Select(declaration => host.Operation(declaration.GetSyntax(token), token)).OfType<IOperation>()
             .ToImmutableArray() is { IsEmpty: false } bodies && bodies.All(Paired);
     }
-
-    internal bool IsDrawCall(IOperation operation, ISymbol container, DataFlow flow, ImmutableArray<ISymbol> callbacks)
-        => container is IMethodSymbol { IsOverride: true } method && OverriddenMembersAndSelf(method).Any(member => IsOneOf(member, callbacks))
-        && operation is IInvocationOperation { Instance: { } pipeline } && CallGraph.EnclosingFunction(operation) is null
-        && flow.ReachingDefinitions(pipeline) is [IPropertyReferenceOperation { Instance: { } receiver } property]
-        && IsOneOf(property.Property, DrawPipeline) && flow.ReachingDefinitions(receiver) is [IParameterReferenceOperation argument]
-        && IsSame(argument.Parameter.ContainingSymbol, method);
 }

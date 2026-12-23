@@ -88,15 +88,6 @@ public class LayoutsBenchmarks : IDisposable {
         }
     }
 
-    public void Dispose() {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
-    }
-
-    protected virtual void Dispose(bool disposing) {
-        using MountedPanel? panel = disposing ? Interlocked.Exchange(ref _panel, value: null) : null;
-    }
-
     private static (HashMap<Seq<Key>, LayoutNode> Prior, LayoutPass Pass) PagePass(LayoutPass openPass, Cascade root, View view, Seq<Key> listPath, SKSize viewport) {
         LayoutNode opened = Layouts.Arrange(openPass, root, MountedPanel.Pane, view, viewport);
         HashMap<Seq<Key>, LayoutNode> prior = toHashMap(opened.Preorder.Map(static node => (node.Path, node)));
@@ -110,4 +101,13 @@ public class LayoutsBenchmarks : IDisposable {
         => arranged.Children.Find(static child => child.View is View.List).IfNone(static () => throw new InvalidDataException("The scroll container has no virtualized list."));
 
     private static ulong FrameDigest(LayoutNode list) => DigestValidator.HashSpan([list.Frame, .. list.Children.Map(static child => child.Frame)]);
+
+    public void Dispose() {
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing) {
+        using MountedPanel? panel = disposing ? Interlocked.Exchange(ref _panel, value: null) : null;
+    }
 }

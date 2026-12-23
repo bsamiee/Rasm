@@ -171,8 +171,6 @@ internal sealed class PassGraph {
         return lowered.Choose(node => kept.Find(node.Digest)).Strict();
     }
 
-    // --- [FUSION]
-
     private Option<Node> Fuse(Node inner, LanguageExt.HashSet<UInt128> readers, HashMap<UInt128, Node> kept)
         => !_retained.Contains(inner.Digest) && (inner.Work, readers) is (Work.FusedChain before, { Count: 1 })
             ? kept.Find(readers.First()).Bind(outer => outer.Work is Work.FusedChain after && outer.Constant == inner.Constant && _digests.TryGetValue(after.Source,

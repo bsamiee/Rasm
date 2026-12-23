@@ -167,22 +167,6 @@ public sealed class LightTests {
     }
 
     [Fact]
-    public void SnowAtFullDensityAddsHalfAStreakOfAssociatedWhiteOnlyInTheSelectedHalf() {
-        PixelExtent extent = PixelExtent.Validated(16, 5).ThrowIfFail();
-        Vector4 black = new(0f, 0f, 0f, 0.5f);
-        PixelPass source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => black), extent);
-        PixelPass region = PixelPass.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
-        PositionalOperation.Snow snow = new(5, 1d, 1f, new VaryingNumber(1f, Coverage: Some(region)),
-            0f, 0d, Gamut.StandardRgb.Luminance, HashSeed.Of(NoiseSequence.VideoSnow, 15));
-        PixelFrame frame = PassEncoder.Rendered(new PixelPass.Positional(source, snow), extent).Run();
-
-        Assert.All(Enumerable.Range(0, 5), y => {
-            Assert.Equal(black, frame.View.Span[y, 1]);
-            Assert.Equal(new Vector4(0.25f, 0.25f, 0.25f, 0.5f), frame.View.Span[y, 14]);
-        });
-    }
-
-    [Fact]
     public async Task EachAdditionalHalfDistanceHalvesOnlyTheLightAboveTheFogColorAfterExposure() {
         PixelExtent extent = PixelExtent.Validated(6, 1).ThrowIfFail();
         PixelPass depth = PixelPass.Table([new(1f), new(2f), new(5f), new(8f), new(8f), new(8f)]).ThrowIfFail();
@@ -295,6 +279,22 @@ public sealed class LightTests {
         PixelFrame patch = Render(chain, cropped, context with { Extent = detail, Window = Some((extent, origin)) });
         Vector4[] expected = PixelSamples.Create(detail.Width, detail.Height, pixel => sheet[At(pixel.X, pixel.Y)]);
         Expect.Close(expected, [.. patch.View.Span], 1e-6f);
+    }
+
+    [Fact]
+    public void SnowAtFullDensityAddsHalfAStreakOfAssociatedWhiteOnlyInTheSelectedHalf() {
+        PixelExtent extent = PixelExtent.Validated(16, 5).ThrowIfFail();
+        Vector4 black = new(0f, 0f, 0f, 0.5f);
+        PixelPass source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => black), extent);
+        PixelPass region = PixelPass.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
+        PositionalOperation.Snow snow = new(5, 1d, 1f, new VaryingNumber(1f, Coverage: Some(region)),
+            0f, 0d, Gamut.StandardRgb.Luminance, HashSeed.Of(NoiseSequence.VideoSnow, 15));
+        PixelFrame frame = PassEncoder.Rendered(new PixelPass.Positional(source, snow), extent).Run();
+
+        Assert.All(Enumerable.Range(0, 5), y => {
+            Assert.Equal(black, frame.View.Span[y, 1]);
+            Assert.Equal(new Vector4(0.25f, 0.25f, 0.25f, 0.5f), frame.View.Span[y, 14]);
+        });
     }
 
     [Theory]

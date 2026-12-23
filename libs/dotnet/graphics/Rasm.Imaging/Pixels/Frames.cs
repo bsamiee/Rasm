@@ -133,6 +133,8 @@ public sealed class PixelFrame {
     public ReadOnlyMemory2D<Vector4> View => new(_pixels, Size.Height, Size.Width);
     public Rectangle Window => new(Origin, new Size(Size.Width, Size.Height));
 
+    // --- [CREATION]
+
     public static Fin<PixelFrame> Row(ReadOnlySpan<Vector4> texels, PixelContent content) {
         Vector4[] row = texels.ToArray();
         return PixelExtent.Validated(row.Length, 1).Map(extent => new PixelFrame(default, extent, extent, content, row));
@@ -171,15 +173,25 @@ public sealed class PixelFrame {
            from filled in fill(new(frame._pixels, size.Height, size.Width))
            select frame;
 
+    // --- [CONVERSIONS]
+
     internal PixelFrame WithUInt32Samples(ReadOnlyMemory2D<uint> samples) => new(Origin, Size, Extent, Content, _pixels, Some(samples));
 
     public PixelFrame As(PixelContent content) => new(Origin, Size, Extent, content, _pixels, UInt32Samples);
 
     public PixelFrame Rebased() => Origin.IsEmpty && Size == Extent ? this : new(default, Size, Size, Content, _pixels, UInt32Samples);
 
+    internal PixelFrame Straight
+        => Content is PixelContent.Colors colors && colors.Alpha != AlphaConvention.Straight
+            ? new PixelFrame(Origin, Size, Extent, colors with { Alpha = AlphaConvention.Straight },
+                block => Content.To(AlphaConvention.Straight)(_pixels, MemoryMarshal.Cast<float, Vector4>(block)))
+            : this;
+
     public PixelFrame Map(PixelContent content, Func<Vector4, Vector4> transform)
         => new(Origin, Size, Extent, content,
             block => ((ReadOnlySpan<Vector4>)_pixels).Into(MemoryMarshal.Cast<float, Vector4>(block), new Transforming(transform)));
+
+    // --- [COPIES]
 
     public void CopyTo(Memory<Vector4> canvas, AlphaConvention alpha) => CopyCanvas(canvas, alpha);
 
@@ -198,12 +210,6 @@ public sealed class PixelFrame {
             Span<Vector4> colors = Scanline(y, canvas.Slice(y * Extent.Width, Extent.Width).Span, alpha);
             convert?.Invoke(colors);
         }));
-
-    internal PixelFrame Straight
-        => Content is PixelContent.Colors colors && colors.Alpha != AlphaConvention.Straight
-            ? new PixelFrame(Origin, Size, Extent, colors with { Alpha = AlphaConvention.Straight },
-                block => Content.To(AlphaConvention.Straight)(_pixels, MemoryMarshal.Cast<float, Vector4>(block)))
-            : this;
 
     internal void Samples(int y, Span<float> samples) {
         if (samples.Length == 4 * Extent.Width) {

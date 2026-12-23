@@ -72,7 +72,12 @@ internal sealed class MountedPanel : IDisposable {
         }
     }
 
-    public void Dispose() => Shaping.Dispose();
+    private static string? FontPath(DirectoryInfo? directory)
+        => directory switch {
+            null => null,
+            _ when Path.Combine(directory.FullName, Font) is var path && File.Exists(path) => path,
+            _ => FontPath(directory.Parent),
+        };
 
     // --- [CONTENT]
 
@@ -117,10 +122,7 @@ internal sealed class MountedPanel : IDisposable {
             .. toSeq(step.Dispatch.Changes.OfType<PaneChange.Painted>()).Bind(static paint => paint.Damage),
         ]);
 
-    private static string? FontPath(DirectoryInfo? directory)
-        => directory switch {
-            null => null,
-            _ when Path.Combine(directory.FullName, Font) is var path && File.Exists(path) => path,
-            _ => FontPath(directory.Parent),
-        };
+    // --- [CLEANUP]
+
+    public void Dispose() => Shaping.Dispose();
 }

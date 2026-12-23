@@ -152,6 +152,9 @@ public sealed record ViewportPainting {
     public static ModeField<Color> Field(PaintingColor color)
         => new(new ModeKey(Section, color.ToString()), ModeValue.ReadColor, static value => new ModeValue.Colour(value));
 
+    public static ModeField<float> Field(PaintingControl control)
+        => new(new ModeKey(Section, control.ToString()), ModeValue.Number<float>, static value => new ModeValue.Real(value));
+
     private static ModeField<T> Choice<T>(string name) where T : struct, Enum
         => new(new ModeKey(Section, name), static text => ModeValue.Number<int>(text).Bind(static value =>
                 Enum.IsDefined(typeof(T), value) ? Some((T)Enum.ToObject(typeof(T), value)) : None),
@@ -160,9 +163,6 @@ public sealed record ViewportPainting {
     private static ModeField<bool> Flag(string name)
         => new(new ModeKey(Section, name), static text => text switch { "y" => Some(value: true), "n" => Some(value: false), _ => None },
             static value => new ModeValue.Flag(value));
-
-    public static ModeField<float> Field(PaintingControl control)
-        => new(new ModeKey(Section, control.ToString()), ModeValue.Number<float>, static value => new ModeValue.Real(value));
 }
 
 public sealed partial record ViewportStyle {

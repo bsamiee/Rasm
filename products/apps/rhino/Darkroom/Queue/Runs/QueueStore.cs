@@ -140,5 +140,4 @@ internal static class QueueStore {
 
     private static (long Length, DateTime Created, DateTime Written) FileRevision(string path)
         => new FileInfo(path) is { Exists: true } file ? (file.Length, file.CreationTimeUtc, file.LastWriteTimeUtc) : default;
-
 }

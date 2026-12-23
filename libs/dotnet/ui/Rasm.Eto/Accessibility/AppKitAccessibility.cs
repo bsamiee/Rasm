@@ -45,7 +45,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     private Option<AccessibilityText> Text => Current.Map(static current => new AccessibilityText(current.Node, current.Tree.Entering));
 
-    // --- [SPEECH]
+    // --- [UPDATES]
 
     internal Unit Update(AccessibilityNode node, AppKitAccessibilityTree tree) {
         AccessibilityText text = new(node, tree.Entering);
@@ -199,6 +199,14 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
         }));
     }
 
+    public override NSObject? GetAccessibilityCellForColumn(nint column, nint row)
+        => column is >= 0 and <= int.MaxValue && row is >= 0 and <= int.MaxValue
+            ? Current.Filter(static held => held.Node.HasGrid)
+                .Bind(held => held.Node.CellAt((int)row, (int)column).Bind(held.Tree.Element)).ValueUnsafe()
+            : null;
+
+    // --- [TEXT]
+
     public override nint AccessibilityNumberOfCharacters {
         get => Text.Map(static text => (nint)text.Length).IfNone(0);
         set => base.AccessibilityNumberOfCharacters = value;
@@ -289,12 +297,6 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     public override NSRange GetAccessibilityRange(nint index)
         => Text.Map(text => CocoaRange(text.Character(int.CreateSaturating(index)))).IfNone(default(NSRange));
-
-    public override NSObject? GetAccessibilityCellForColumn(nint column, nint row)
-        => column is >= 0 and <= int.MaxValue && row is >= 0 and <= int.MaxValue
-            ? Current.Filter(static held => held.Node.HasGrid)
-                .Bind(held => held.Node.CellAt((int)row, (int)column).Bind(held.Tree.Element)).ValueUnsafe()
-            : null;
 
     private static (int Start, int End) ClampedRange(int length, NSRange range) {
         int start = (int)nint.Clamp(range.Location, 0, length);

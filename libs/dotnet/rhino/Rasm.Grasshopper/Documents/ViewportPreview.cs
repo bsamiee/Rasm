@@ -59,6 +59,8 @@ public static class ViewportPreview {
 
     private sealed record PreviewFrame(Guises Guises, DisplayRules Rules, bool Wires, bool Faces, bool OnlySelected, Seq<PreviewOwner> Owners);
 
+    // --- [FRAMING]
+
     public static IO<Option<BoundingBox>> Bounds(Document document, RhinoDoc model, Guid viewport, bool selectedOnly = false)
         => IO.lift(() => Fault.Unless(Visible(document, model), RhinoReason.Unavailable, viewport)).OnMainThread
             >> BoundsOf(document, model, viewport, selectedOnly).Map(Conversions.Present);
@@ -73,6 +75,18 @@ public static class ViewportPreview {
                     ? IO.lift(() => viewport.SetCameraTarget(box.Center, updateCameraLocation: true))
                     : Calls.Accepted(() => viewport.ZoomBoundingBox(box))
                 select unit, new Redraw.AllViews(Deferred: true));
+
+    private static IO<BoundingBox> BoundsOf(Document document, RhinoDoc model, Guid viewport, bool selectedOnly)
+        => IO.lift(() => document.Objects.DisplayableObjects()
+            .Where(owner => DocumentVisibility.IsDrawn(owner, document.Display) && (!selectedOnly || owner.Selected))
+            .FoldM(BoundingBox.Empty, (bounds, owner) => (owner is Component component and IDeclaredHost declared
+                ? declared.Host.Widgets.Values.FoldM(
+                    toSeq(DisplayParameters(component)).Fold(component.DisplayCache?.Clipping ?? BoundingBox.Empty,
+                        static (box, parameter) => BoundingBox.Union(box, parameter.DisplayBounds())),
+                    (current, widget) => widget.BoundsIn(model, viewport).Map(next => BoundingBox.Union(current, next)))
+                : IO.pure(owner.DisplayBounds())).Map(next => BoundingBox.Union(bounds, next)))).Flatten().OnMainThread;
+
+    // --- [PRESENTATION]
 
     public static IO<ViewportRef> Present(
         TimeProvider clock, Document document, SolutionReport solution, RhinoDoc model, ViewportTarget target, TimeSpan timeout)
@@ -196,20 +210,12 @@ public static class ViewportPreview {
             })).OnMainThread
             select handled).OnMainThread.Catch(error => IO.lift(() => ignore(reached.TrySetResult(error)))).As());
 
-    private static IO<BoundingBox> BoundsOf(Document document, RhinoDoc model, Guid viewport, bool selectedOnly)
-        => IO.lift(() => document.Objects.DisplayableObjects()
-            .Where(owner => DocumentVisibility.IsDrawn(owner, document.Display) && (!selectedOnly || owner.Selected))
-            .FoldM(BoundingBox.Empty, (bounds, owner) => (owner is Component component and IDeclaredHost declared
-                ? declared.Host.Widgets.Values.FoldM(
-                    toSeq(DisplayParameters(component)).Fold(component.DisplayCache?.Clipping ?? BoundingBox.Empty,
-                        static (box, parameter) => BoundingBox.Union(box, parameter.DisplayBounds())),
-                    (current, widget) => widget.BoundsIn(model, viewport).Map(next => BoundingBox.Union(current, next)))
-                : IO.pure(owner.DisplayBounds())).Map(next => BoundingBox.Union(bounds, next)))).Flatten().OnMainThread;
-
     private static Fin<Unit> Active(Document document, SolutionId solution, RhinoDoc model)
         => from current in Fault.Unless(document.Solution.State.RelevantId == solution, RhinoReason.Mismatched, solution)
            from active in Fault.Unless(Visible(document, model), RhinoReason.Unavailable, solution)
            select unit;
+
+    // --- [VISIBILITY]
 
     private static bool Visible(Document document, RhinoDoc model)
         => !model.IsClosing && !model.IsHeadless && DocumentVisibility.Enabled(document.Display);

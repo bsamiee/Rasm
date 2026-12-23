@@ -26,7 +26,7 @@ public static partial class ErrorDiagnostics {
     private const string ErrorMessageTag = "error.message";
     private const string ErrorIndexTag = "error.index";
 
-    // --- [EXTENSIONS]
+    // --- [REPORTING]
 
     extension(Error error) {
         public bool IsCancellation => IsCanceled(Primary(error));
@@ -118,13 +118,6 @@ public static partial class ErrorDiagnostics {
             => error.Report(annotateActivity ? Activity.Current : null, logger, member: member);
     }
 
-    public static Option<string> Stated<TState>(TState state, Exception? exception)
-        => (exception, state) switch {
-            (null, IEnumerable<KeyValuePair<string, object?>> fields) =>
-                Optional(fields.Where(static field => field.Key is ErrorMessageTag).Select(static field => field.Value).OfType<string>().FirstOrDefault()),
-            _ => None,
-        };
-
     // --- [CAUSES]
 
     private static bool IsCanceled(Error error) => (error.IsExpected && error.Is(Errors.Cancelled)) || error.HasException<OperationCanceledException>();
@@ -146,6 +139,13 @@ public static partial class ErrorDiagnostics {
         }))).Where(static item => item is not ManyErrors);
 
     // --- [RECORDS]
+
+    public static Option<string> Stated<TState>(TState state, Exception? exception)
+        => (exception, state) switch {
+            (null, IEnumerable<KeyValuePair<string, object?>> fields) =>
+                Optional(fields.Where(static field => field.Key is ErrorMessageTag).Select(static field => field.Value).OfType<string>().FirstOrDefault()),
+            _ => None,
+        };
 
     private static Unit Emit(Error error, Error primary, Activity? span, ILogger? logger, string member, ActivityTagsCollection? tags) {
         string type = primary.ErrorType;

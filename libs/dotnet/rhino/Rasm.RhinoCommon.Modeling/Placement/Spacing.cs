@@ -88,6 +88,31 @@ public closed record Spacing {
         });
     }
 
+    private static Fin<Seq<double>> Walked(Tolerances tolerances, Curve curve, Chords chords) {
+        Interval domain = curve.Domain;
+
+        Option<(Fin<double>, (double At, int Step))> Advance((double At, int Step) held) {
+            double chord = chords.Steps[held.Step % chords.Steps.Count];
+            Point3d origin = curve.PointAt(held.At);
+            double accuracy = double.Min(tolerances.Absolute, chord * tolerances.Relative);
+            using RevSurface? sphere = new Sphere(origin, chord).ToRevSurface();
+            using CurveIntersections? hits = sphere is null ? null
+                : Intersection.CurveSurface(curve, new Interval(held.At, domain.T1), sphere, accuracy, accuracy);
+            return hits is null
+                ? Some((Fin.Fail<double>(Fault.Of(RhinoReason.Declined, (origin, chord), held.Step)), (domain.T1, held.Step)))
+                : (toSeq(hits).Map(static hit => hit.ParameterA).Filter(t => t > held.At && t <= domain.T1).Min<Seq, double>()
+                    | Conversions.Present(double.Abs(origin.DistanceTo(curve.PointAtEnd) - chord) <= tolerances.Absolute, domain.T1))
+                    .Map(t => (Fin.Succ(t), (t, held.Step + 1)));
+        }
+
+        return from valid in Fault.Unless(!chords.Steps.IsEmpty && chords.Maximum.ForAll(static count => count >= 0), RhinoReason.OutOfRange, chords)
+               from lengths in Calls.Each(chords.Steps, static (step, index) =>
+                   Fault.Unless(step is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, step, index))
+               from divisions in toSeq(LanguageExt.List.unfold((At: domain.T0, Step: 0), held =>
+                   held.At < domain.T1 && chords.Maximum.ForAll(limit => held.Step < limit) ? Advance(held) : None)).Traverse(identity).As()
+               select domain.T0.Cons(divisions).Strict();
+    }
+
     private static Fin<Seq<double>> Contoured(Tolerances tolerances, Curve curve, Contour contour) {
         Line axis = new(contour.From, contour.To);
         return from valid in Fault.Unless(axis.IsValid && double.IsFinite(axis.Length), RhinoReason.Invalid, contour)
@@ -124,31 +149,6 @@ public closed record Spacing {
            let length = reached[^1].Length
            from valid in Fault.Unless(length is > 0d and < double.PositiveInfinity, RhinoReason.Invalid, span)
            select reached.Init.Map(station => (station.Parameter, Normalized: station.Length / length)).Strict();
-
-    private static Fin<Seq<double>> Walked(Tolerances tolerances, Curve curve, Chords chords) {
-        Interval domain = curve.Domain;
-
-        Option<(Fin<double>, (double At, int Step))> Advance((double At, int Step) held) {
-            double chord = chords.Steps[held.Step % chords.Steps.Count];
-            Point3d origin = curve.PointAt(held.At);
-            double accuracy = double.Min(tolerances.Absolute, chord * tolerances.Relative);
-            using RevSurface? sphere = new Sphere(origin, chord).ToRevSurface();
-            using CurveIntersections? hits = sphere is null ? null
-                : Intersection.CurveSurface(curve, new Interval(held.At, domain.T1), sphere, accuracy, accuracy);
-            return hits is null
-                ? Some((Fin.Fail<double>(Fault.Of(RhinoReason.Declined, (origin, chord), held.Step)), (domain.T1, held.Step)))
-                : (toSeq(hits).Map(static hit => hit.ParameterA).Filter(t => t > held.At && t <= domain.T1).Min<Seq, double>()
-                    | Conversions.Present(double.Abs(origin.DistanceTo(curve.PointAtEnd) - chord) <= tolerances.Absolute, domain.T1))
-                    .Map(t => (Fin.Succ(t), (t, held.Step + 1)));
-        }
-
-        return from valid in Fault.Unless(!chords.Steps.IsEmpty && chords.Maximum.ForAll(static count => count >= 0), RhinoReason.OutOfRange, chords)
-               from lengths in Calls.Each(chords.Steps, static (step, index) =>
-                   Fault.Unless(step is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, step, index))
-               from divisions in toSeq(LanguageExt.List.unfold((At: domain.T0, Step: 0), held =>
-                   held.At < domain.T1 && chords.Maximum.ForAll(limit => held.Step < limit) ? Advance(held) : None)).Traverse(identity).As()
-               select domain.T0.Cons(divisions).Strict();
-    }
 
     // --- [SCANS]
 

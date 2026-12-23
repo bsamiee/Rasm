@@ -185,13 +185,6 @@ public sealed partial class LutFormat {
     private static LutFormat Xml(string key, Func<XDocument, Fin<ColorTransform>> read, Func<ColorTransform, string, Option<XElement>> write, bool shaped = false)
         => new(key, $".{key}", bytes => ProcessLists.Loaded(bytes).Bind(read), (table, name, _) => Written(write(table, name), key, ProcessLists.Saved), shaped);
 
-    // --- [CUBE]
-
-    private static string Bounded(Option<string> range, Vector3 minimum, Vector3 maximum)
-        => (minimum, maximum) == s_unitDomain ? "" : range.Match(
-            Some: keyword => string.Create(CultureInfo.InvariantCulture, $"{keyword} {minimum.X} {maximum.X}\n"),
-            None: () => $"{DomainMin} {Spaced(minimum)}\n{DomainMax} {Spaced(maximum)}\n");
-
     // --- [SPI]
 
     private static Fin<ColorTransform> ParseSpi1d(Memory<char> text)
@@ -480,6 +473,11 @@ public sealed partial class LutFormat {
             (table, name, _) => Written(render(table, name.ReplaceLineEndings(" ")), key, static (sections, stream) => Section.Written(sections, (text, token) => stream.WriteAsync(text, token))), shaped);
 
     internal static string Spaced(Vector3 value) => string.Create(CultureInfo.InvariantCulture, $"{value.X} {value.Y} {value.Z}");
+
+    private static string Bounded(Option<string> range, Vector3 minimum, Vector3 maximum)
+        => (minimum, maximum) == s_unitDomain ? "" : range.Match(
+            Some: keyword => string.Create(CultureInfo.InvariantCulture, $"{keyword} {minimum.X} {maximum.X}\n"),
+            None: () => $"{DomainMin} {Spaced(minimum)}\n{DomainMax} {Spaced(maximum)}\n");
 
     internal static Option<T> Single<T>(string text) where T : struct, INumberBase<T>
         => T.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out T value) && T.IsFinite(value) ? Some(value) : None;

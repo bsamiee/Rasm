@@ -87,18 +87,6 @@ public class PainterBenchmarks : IDisposable {
         }
     }
 
-    public void Dispose() {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
-    }
-
-    protected virtual void Dispose(bool disposing) {
-        using Painter? painter = disposing ? Interlocked.Exchange(ref _painter, value: null) : null;
-        using SKSurface? surface = disposing ? Interlocked.Exchange(ref _surface, value: null) : null;
-        using SKSurfaceProperties? properties = disposing ? Interlocked.Exchange(ref _properties, value: null) : null;
-        using MountedPanel? panel = disposing ? Interlocked.Exchange(ref _panel, value: null) : null;
-    }
-
     private static ulong EraseRow(SKSurface surface, SKRect row) {
         SKCanvas canvas = surface.Canvas;
         using (new SKAutoCanvasRestore(canvas)) {
@@ -112,5 +100,17 @@ public class PainterBenchmarks : IDisposable {
     private static ulong PixelDigest(SKSurface surface) {
         using SKPixmap pixels = surface.PeekPixels();
         return DigestValidator.HashSpan(pixels.GetPixelSpan());
+    }
+
+    public void Dispose() {
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing) {
+        using Painter? painter = disposing ? Interlocked.Exchange(ref _painter, value: null) : null;
+        using SKSurface? surface = disposing ? Interlocked.Exchange(ref _surface, value: null) : null;
+        using SKSurfaceProperties? properties = disposing ? Interlocked.Exchange(ref _properties, value: null) : null;
+        using MountedPanel? panel = disposing ? Interlocked.Exchange(ref _panel, value: null) : null;
     }
 }

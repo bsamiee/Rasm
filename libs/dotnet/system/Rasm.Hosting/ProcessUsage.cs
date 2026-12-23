@@ -42,10 +42,35 @@ public sealed partial record ProcessUsage(
     Option<(long Bytes, long PeakBytes)> Footprint,
     NodaTime.Duration User,
     NodaTime.Duration System) {
+    [SupportedOSPlatform("macos")]
+    private readonly record struct Timebase(uint Numerator, uint Denominator) {
+        internal static Fin<Timebase> Clock { get; } = mach_timebase_info(out Timebase scale) switch {
+            0 when scale.Denominator > 0 => scale,
+            0 => new HostingReason.Refused(nameof(mach_timebase_info), 0),
+            var status => new HostingReason.Refused(nameof(mach_timebase_info), status),
+        };
 
-    // --- [METRICS]
+        internal NodaTime.Duration Elapsed(ulong ticks)
+            => NodaTime.Duration.FromNanoseconds(((Int128)ticks * Numerator + Denominator / 2u) / Denominator);
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 296)]
+    private readonly struct ResourceUsage {
+        internal const int Version = 4;
+
+        [FieldOffset(16)] public readonly ulong UserTime;
+        [FieldOffset(24)] public readonly ulong SystemTime;
+        [FieldOffset(64)] public readonly ulong ResidentSize;
+        [FieldOffset(72)] public readonly ulong Footprint;
+        [FieldOffset(80)] public readonly ulong StartTime;
+        [FieldOffset(240)] public readonly ulong LifetimeMaxFootprint;
+    }
+
+    private const int Esrch = 3;
 
     private Option<ulong> Birth { get; init; }
+
+    // --- [METRICS]
 
     public NodaTime.Duration TotalCpu => User + System;
 
@@ -118,8 +143,6 @@ public sealed partial record ProcessUsage(
 
     // --- [DARWIN]
 
-    private const int Esrch = 3;
-
     [SupportedOSPlatform("macos")]
     private static IO<ProcessUsage> Darwin(int processId)
         => IO.lift(() => proc_pid_rusage(processId, ResourceUsage.Version, out ResourceUsage usage) switch {
@@ -135,30 +158,6 @@ public sealed partial record ProcessUsage(
                 var error => new HostingReason.Refused(nameof(proc_pid_rusage), error),
             },
         });
-
-    [SupportedOSPlatform("macos")]
-    private readonly record struct Timebase(uint Numerator, uint Denominator) {
-        internal static Fin<Timebase> Clock { get; } = mach_timebase_info(out Timebase scale) switch {
-            0 when scale.Denominator > 0 => scale,
-            0 => new HostingReason.Refused(nameof(mach_timebase_info), 0),
-            var status => new HostingReason.Refused(nameof(mach_timebase_info), status),
-        };
-
-        internal NodaTime.Duration Elapsed(ulong ticks)
-            => NodaTime.Duration.FromNanoseconds(((Int128)ticks * Numerator + Denominator / 2u) / Denominator);
-    }
-
-    [StructLayout(LayoutKind.Explicit, Size = 296)]
-    private readonly struct ResourceUsage {
-        internal const int Version = 4;
-
-        [FieldOffset(16)] public readonly ulong UserTime;
-        [FieldOffset(24)] public readonly ulong SystemTime;
-        [FieldOffset(64)] public readonly ulong ResidentSize;
-        [FieldOffset(72)] public readonly ulong Footprint;
-        [FieldOffset(80)] public readonly ulong StartTime;
-        [FieldOffset(240)] public readonly ulong LifetimeMaxFootprint;
-    }
 
     [LibraryImport("/usr/lib/libSystem.B.dylib")]
     [SupportedOSPlatform("macos")]

@@ -32,6 +32,7 @@ internal static class CoverageControls {
     internal static Notation.Number Stops { get; } = new(1) { Signed = true, Suffix = DarkroomWords.Write(LocalText.Culture, "Light.Stops") };
     internal static Scale LightStops { get; } = new Scale(Stops).Within(ScopeKind.Stops.Low, ScopeKind.Stops.High) with { Step = 0.1d };
     internal static Scale DistanceScale { get; } = Scale.Length.Above(0d);
+    internal static CoverageSource.Ramp DefaultRamp { get; } = new(new UnitLine(Inside(UnitPoint.Top), Inside(UnitPoint.Bottom)));
 
     internal static Command<DarkroomState> Done { get; } = Row.Run<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Pill.Done"), static room =>
         DarkroomState.Write(room.Document, static view => view with { Tool = None, Preview = None }));
@@ -47,8 +48,6 @@ internal static class CoverageControls {
     internal static Fin<IO<Unit>> Leaving(DarkroomState room, Guid id, Func<Effect, Fin<Effect>> edit)
         => room.Stack.Find(id).ToFin(Fault.Of(DarkroomReason.Missing, id)).Bind(edit).Map(next =>
             room.Apply(new EffectEdit.Replace(next)) >> DarkroomState.Write(room.Document, static view => view with { Tool = None, Preview = None }));
-
-    internal static CoverageSource.Ramp DefaultRamp { get; } = new(new UnitLine(Inside(UnitPoint.Top), Inside(UnitPoint.Bottom)));
 
     private static UnitPoint Inside(UnitPoint at) => UnitPoint.Clamped(System.Numerics.Vector2.Lerp(UnitPoint.Center.Vector, at.Vector, (float)Fraction.Half));
 

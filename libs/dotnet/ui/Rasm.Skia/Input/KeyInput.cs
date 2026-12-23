@@ -8,7 +8,7 @@ using Rasm.Skia.Typography;
 
 namespace Rasm.Skia.Input;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ModifierConvention {
     public static ModifierConvention Apple { get; } = new() {
@@ -26,8 +26,6 @@ public sealed record ModifierConvention {
         Signs = [(KeyModifiers.Primary, "Ctrl+"), (KeyModifiers.Option, "Alt+"), (KeyModifiers.Shift, "Shift+")],
     };
 
-    public static ModifierConvention Current => OperatingSystem.IsMacOS() ? Apple : Standard;
-
     public bool ControlIsPrimary { get; init; }
     public KeyModifiers Word { get; init; }
     public KeyModifiers Line { get; init; }
@@ -38,6 +36,8 @@ public sealed record ModifierConvention {
     public Func<KeyName, string> KeySign { get; init; } = static key => Named(key.Canonical, symbols: false);
     public Func<KeyName, KeyModifiers, Option<Act>> Bindings { get; init; } = Act.Of;
     public Func<Act, bool> Repeats { get; init; } = static act => act.Repeats;
+
+    public static ModifierConvention Current => OperatingSystem.IsMacOS() ? Apple : Standard;
 
     public KeyModifiers Normalize(KeyModifiers modifiers) {
         KeyModifiers canonical = modifiers.Canonical;
@@ -149,14 +149,6 @@ public sealed partial class Act {
     public static readonly Act Top = new(PhysicalAxis.Vertical, -1, Granularity.End, Chord(ConsoleKey.Home, KeyModifiers.Primary, KeyModifiers.Shift));
     public static readonly Act Bottom = new(PhysicalAxis.Vertical, 1, Granularity.End, Chord(ConsoleKey.End, KeyModifiers.Primary, KeyModifiers.Shift));
 
-    private Act(PhysicalAxis along, int sign, Granularity granularity, (KeyName Key, KeyModifiers Required, KeyModifiers Allowed) chord,
-        [CallerMemberName] string name = "")
-        : this(Some(new Bearing(along, sign, granularity)), offered: false, activates: false, repeats: true, name: name, keys: [chord]) { }
-
-    private Act(Seq<(KeyName Key, KeyModifiers Required, KeyModifiers Allowed)> keys = default, bool offered = true, bool activates = false, bool repeats = false,
-        [CallerMemberName] string name = "")
-        : this(None, offered, activates, repeats, name: name, keys: keys) { }
-
     internal Option<Bearing> Toward { get; }
     internal bool Offered { get; }
     internal bool Activates { get; }
@@ -171,6 +163,14 @@ public sealed partial class Act {
                 .OrderByDescending(static chord => int.PopCount((int)chord.Required))
                 .ThenBy(static chord => int.PopCount((int)chord.Allowed))
                 .Select(static chord => (chord.Required, chord.Allowed, chord.Act))).Strict()))));
+
+    private Act(PhysicalAxis along, int sign, Granularity granularity, (KeyName Key, KeyModifiers Required, KeyModifiers Allowed) chord,
+        [CallerMemberName] string name = "")
+        : this(Some(new Bearing(along, sign, granularity)), offered: false, activates: false, repeats: true, name: name, keys: [chord]) { }
+
+    private Act(Seq<(KeyName Key, KeyModifiers Required, KeyModifiers Allowed)> keys = default, bool offered = true, bool activates = false, bool repeats = false,
+        [CallerMemberName] string name = "")
+        : this(None, offered, activates, repeats, name: name, keys: keys) { }
 
     public static Option<Act> Of(KeyName key, KeyModifiers modifiers)
         => s_bindings.Value.Find(key.Canonical)

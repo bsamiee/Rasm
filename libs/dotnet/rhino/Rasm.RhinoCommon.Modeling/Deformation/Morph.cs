@@ -394,10 +394,6 @@ public sealed class PreparedMorph {
     internal PreparedMorph(Morph source, Morph.Built built, rhino_morph_settings settings, Resources resources)
         => (_source, _built, _settings, _resources) = (source, built, settings, resources);
 
-    public IO<Unit> Release => IO.lift(() => {
-        lock (_gate) Interlocked.Exchange(ref _resources, value: null)?.Dispose();
-    }).Uninterrupted;
-
     private IO<T> Using<T>(Func<Fin<T>> run) => IO.lift(() => {
         lock (_gate) return _resources is null ? Fault.Of(RhinoReason.Unavailable, _source) : run();
     });
@@ -486,6 +482,10 @@ public sealed class PreparedMorph {
                && Vector3d.CrossProduct(dx / dx.Length, dy / dy.Length).Length > RhinoMath.ZeroTolerance, RhinoReason.Declined, source)
            from frame in Fault.Ensure(Plane.CreateFromFrame(origin, dx, dy), static plane => plane.IsValid, RhinoReason.Declined)
            select frame;
+
+    public IO<Unit> Release => IO.lift(() => {
+        lock (_gate) Interlocked.Exchange(ref _resources, value: null)?.Dispose();
+    }).Uninterrupted;
 }
 
 file sealed class RailFlow {

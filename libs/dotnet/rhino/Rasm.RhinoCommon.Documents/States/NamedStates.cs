@@ -31,6 +31,7 @@ public sealed partial class StateName {
 
 public sealed record NamedWrite(IO<Unit> Revert, IO<Unit> Release) {
     public static NamedWrite Undoable { get; } = new(IO.pure(unit));
+
     public NamedWrite(IO<Unit> revert) : this(revert, IO.pure(unit)) { }
 
     internal IO<Unit> Undone => Calls.Each(Seq(Revert, Release)).Map(unit);

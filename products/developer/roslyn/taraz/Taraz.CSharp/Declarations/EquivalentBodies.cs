@@ -14,21 +14,6 @@ namespace Taraz.CSharp.Declarations;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class DuplicateBodyRule() : CompilationStartAnalyzer(Descriptors.DuplicateBody) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        IMethodSymbol? currentMethod = GetMethods(host.Type(typeof(MethodBase)), nameof(MethodBase.GetCurrentMethod)).FirstOrDefault();
-        IMethodSymbol? entryPoint = host.Compilation.GetEntryPoint(token);
-        return [
-            new AnalyzerAction.NamedType(type => type.GetMembers().OfType<IMethodSymbol>().Where(CanShareBody).Skip(1).Any() ? new MethodBodies(type, currentMethod, entryPoint) : null),
-        ];
-    }
-
-    private static bool CanShareBody(IMethodSymbol method)
-        => method is {
-            MethodKind: MethodKind.Ordinary, DeclaredAccessibility: not Accessibility.Public,
-            IsAsync: false, IsVirtual: false, IsOverride: false, IsPartialDefinition: false, PartialDefinitionPart: null, Arity: 0,
-            ReturnsByRef: false, ReturnsByRefReadonly: false, ExplicitInterfaceImplementations.IsEmpty: true, IsImplicitlyDeclared: false,
-        } && !ImplementsInterfaceMember(method);
-
     private sealed record Body(IMethodSymbol Method, ImmutableArray<OperationShape> Operations, ImmutableArray<(ForEachStatementInfo Enumerator, RefKind Element)> Iterations) {
         private readonly int _hash = Operations.Aggregate(
             (Method.IsStatic, Method.IsReadOnly, Method.Parameters.Length).GetHashCode(), static (hash, operation) => (hash, operation).GetHashCode());
@@ -85,4 +70,19 @@ public sealed class DuplicateBodyRule() : CompilationStartAnalyzer(Descriptors.D
                 _ => [],
             };
     }
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        IMethodSymbol? currentMethod = GetMethods(host.Type(typeof(MethodBase)), nameof(MethodBase.GetCurrentMethod)).FirstOrDefault();
+        IMethodSymbol? entryPoint = host.Compilation.GetEntryPoint(token);
+        return [
+            new AnalyzerAction.NamedType(type => type.GetMembers().OfType<IMethodSymbol>().Where(CanShareBody).Skip(1).Any() ? new MethodBodies(type, currentMethod, entryPoint) : null),
+        ];
+    }
+
+    private static bool CanShareBody(IMethodSymbol method)
+        => method is {
+            MethodKind: MethodKind.Ordinary, DeclaredAccessibility: not Accessibility.Public,
+            IsAsync: false, IsVirtual: false, IsOverride: false, IsPartialDefinition: false, PartialDefinitionPart: null, Arity: 0,
+            ReturnsByRef: false, ReturnsByRefReadonly: false, ExplicitInterfaceImplementations.IsEmpty: true, IsImplicitlyDeclared: false,
+        } && !ImplementsInterfaceMember(method);
 }

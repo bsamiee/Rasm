@@ -23,6 +23,16 @@ public closed record SelectionEnd {
 }
 
 public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
+    private static readonly Seq<(SelectionScope Scope, Action<GetObject, bool> Set)> s_scopes = [
+        (SelectionScope.SubObjects, static (getter, on) => getter.SubObjectSelect = on),
+        (SelectionScope.Groups, static (getter, on) => getter.GroupSelect = on),
+        (SelectionScope.References, static (getter, on) => getter.ReferenceObjectSelect = on),
+        (SelectionScope.Locked, static (getter, on) => getter.LockedObjectSelect = on),
+        (SelectionScope.Grips, static (getter, on) => getter.EnableIgnoreGrips(!on)),
+        (SelectionScope.InactiveDetails, static (getter, on) => getter.InactiveDetailPickEnabled = on),
+        (SelectionScope.BottomObject, static (getter, on) => getter.BottomObjectPreference = on),
+    ];
+
     public GeometryAttributeFilter Attributes { get; init; }
     public Option<GetObjectGeometryFilter> Filter { get; init; }
     public Option<int> Minimum { get; init; } = 1;
@@ -77,16 +87,6 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
            }))).As()
            from result in IO.lift(() => getter.GetMultiple(range.Minimum, range.Maximum))
            select result;
-
-    private static readonly Seq<(SelectionScope Scope, Action<GetObject, bool> Set)> s_scopes = [
-        (SelectionScope.SubObjects, static (getter, on) => getter.SubObjectSelect = on),
-        (SelectionScope.Groups, static (getter, on) => getter.GroupSelect = on),
-        (SelectionScope.References, static (getter, on) => getter.ReferenceObjectSelect = on),
-        (SelectionScope.Locked, static (getter, on) => getter.LockedObjectSelect = on),
-        (SelectionScope.Grips, static (getter, on) => getter.EnableIgnoreGrips(!on)),
-        (SelectionScope.InactiveDetails, static (getter, on) => getter.InactiveDetailPickEnabled = on),
-        (SelectionScope.BottomObject, static (getter, on) => getter.BottomObjectPreference = on),
-    ];
 
     private void Configure(GetObject getter) {
         getter.GeometryFilter = Geometry;

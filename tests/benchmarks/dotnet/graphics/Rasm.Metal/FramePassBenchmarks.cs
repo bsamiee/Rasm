@@ -14,6 +14,18 @@ namespace Rasm.Metal.Benchmarks;
 
 [BenchmarkCategory("Metal", CpuCounterDiagnoser.ProcessCounters)]
 public abstract class FramePassBenchmarks {
+    private const int RingDepth = 3;
+    private EnvIO? _scope;
+
+    private PassEncoder? _encoder;
+    private Seq<PixelPass.Measured> _readings;
+
+    private ImmutableArray<(PixelPass Pass, FrameTextures Textures)> _frames;
+    private ImmutableArray<(ulong Digest, Option<ImmutableArray<Vector4>> Reference)> _expected;
+
+    private MPSCommandBuffer? _pending;
+    private int _next;
+
     [ParamsAllValues]
     public PictureSize Size { get; init; }
 
@@ -29,16 +41,6 @@ public abstract class FramePassBenchmarks {
     private protected virtual FramePixels Source(uint seed) => Plates.Hdr(Extent, new PixelContent.Colors(AlphaConvention.Straight), seed);
 
     // --- [LIFECYCLE]
-
-    private const int RingDepth = 3;
-
-    private EnvIO? _scope;
-    private PassEncoder? _encoder;
-    private Seq<PixelPass.Measured> _readings;
-    private ImmutableArray<(PixelPass Pass, FrameTextures Textures)> _frames;
-    private ImmutableArray<(ulong Digest, Option<ImmutableArray<Vector4>> Reference)> _expected;
-    private MPSCommandBuffer? _pending;
-    private int _next;
 
     [GlobalSetup]
     public void Prepare() {

@@ -5,7 +5,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Media;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal readonly record struct EffectUniform(string Name, Func<PaintTarget, SKRuntimeEffectUniform> Read, PaintInputs Inputs = default);
 

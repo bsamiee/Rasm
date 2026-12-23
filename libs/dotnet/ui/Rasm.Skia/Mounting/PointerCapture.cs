@@ -10,32 +10,9 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Mounting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record PointerCapture {
-
-    // --- [OWNERSHIP]
-
-    private PointerCapture(Seq<Key> owner, Seq<Key> hit) => (Owner, Hit) = (owner, hit);
-
-    internal Seq<Key> Owner { get; }
-    internal Seq<Key> Hit { get; }
-
-    internal Seq<IO<Unit>> Cancelled
-        => this switch {
-            Part part => part.Released + part.Track.Cancelled(),
-            Handle or Pane => [],
-        };
-
-    internal bool Owned(HitMap map, Option<TextSession> entering)
-        => Owner.Head.Exists(pane => !map.Inert(pane)) && this switch {
-            Part part => part.OwnedPart(map, entering),
-            Handle handle => map.ScrollerAt(handle.Owner).IsSome,
-            Pane grip => grip.Owner.Head.Exists(pane => map.Frame(pane).IsSome),
-        };
-
-    // --- [CASES]
-
     internal sealed record Part(Seq<Key> Owner, Seq<Key> Hit, Gesture.Press Press, Track Track) : PointerCapture(Owner, Hit) {
         internal bool Opened { get; init; }
         internal Seq<IO<Unit>> Released { get; init; }
@@ -97,6 +74,24 @@ internal closed record PointerCapture {
                 _ => Fraction.MinValue,
             };
     }
+
+    internal Seq<Key> Owner { get; }
+    internal Seq<Key> Hit { get; }
+
+    private PointerCapture(Seq<Key> owner, Seq<Key> hit) => (Owner, Hit) = (owner, hit);
+
+    internal Seq<IO<Unit>> Cancelled
+        => this switch {
+            Part part => part.Released + part.Track.Cancelled(),
+            Handle or Pane => [],
+        };
+
+    internal bool Owned(HitMap map, Option<TextSession> entering)
+        => Owner.Head.Exists(pane => !map.Inert(pane)) && this switch {
+            Part part => part.OwnedPart(map, entering),
+            Handle handle => map.ScrollerAt(handle.Owner).IsSome,
+            Pane grip => grip.Owner.Head.Exists(pane => map.Frame(pane).IsSome),
+        };
 
     // --- [CAPTURE]
 

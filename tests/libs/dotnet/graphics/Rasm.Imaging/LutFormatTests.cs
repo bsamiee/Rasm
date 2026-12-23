@@ -76,6 +76,16 @@ public sealed class LutFormatTests(Fixtures fixtures) {
         => Assert.Equal(Some(3), Expect.FailedReason(LutFormat.Cube.Decode(Encoding.UTF8.GetBytes($"TITLE \"t\"{first}LUT_3D_SIZE 2{second}BOGUS 1{second}")),
             ImagingReason.Malformed).Index);
 
+    [Fact]
+    public async Task FileReadDistinguishesAnUnrecognizedFormatFromAnUnreadableFile() {
+        string unfamiliar = await fixtures.PathAsync("table.unsupported");
+        string absent = await fixtures.PathAsync("absent" + LutFormat.Cube.Extension);
+        await File.WriteAllTextAsync(unfamiliar, "LUT_1D_SIZE 2\n0 0 0\n1 1 1", TestContext.Current.CancellationToken);
+
+        _ = await Expect.FailReasonAsync(LutFormat.Read(unfamiliar), ImagingReason.UnknownFormat);
+        _ = await Expect.FailReasonAsync(LutFormat.Read(absent), ImagingReason.Unreadable);
+    }
+
     // --- [SPI]
 
     [Fact]
@@ -287,17 +297,5 @@ public sealed class LutFormatTests(Fixtures fixtures) {
 
         byte[] file = stream.ToArray();
         Assert.Equal(0x89010100u, BinaryPrimitives.ReadUInt32LittleEndian(file.AsSpan(148)));
-    }
-
-    // --- [FILES]
-
-    [Fact]
-    public async Task FileReadDistinguishesAnUnrecognizedFormatFromAnUnreadableFile() {
-        string unfamiliar = await fixtures.PathAsync("table.unsupported");
-        string absent = await fixtures.PathAsync("absent" + LutFormat.Cube.Extension);
-        await File.WriteAllTextAsync(unfamiliar, "LUT_1D_SIZE 2\n0 0 0\n1 1 1", TestContext.Current.CancellationToken);
-
-        _ = await Expect.FailReasonAsync(LutFormat.Read(unfamiliar), ImagingReason.UnknownFormat);
-        _ = await Expect.FailReasonAsync(LutFormat.Read(absent), ImagingReason.Unreadable);
     }
 }

@@ -14,6 +14,9 @@ public sealed class TextFlow {
 
     private readonly int[] _starts;
 
+    public Seq<string> Parts { get; }
+    public string Content { get; }
+
     private TextFlow(Seq<string> parts) {
         Parts = parts;
         Content = string.Join('\n', parts.AsEnumerable());
@@ -21,9 +24,6 @@ public sealed class TextFlow {
     }
 
     public static TextFlow Of(Seq<string> parts) => s_flows.GetOrAdd(parts, static held => new(held));
-
-    public Seq<string> Parts { get; }
-    public string Content { get; }
 
     public Option<int> PartAt(int offset)
         => Parts.IsEmpty ? None : Some(_starts.AsSpan().BinarySearch(offset) switch { < 0 and var next => int.Max(0, ~next - 1), var exact => exact });

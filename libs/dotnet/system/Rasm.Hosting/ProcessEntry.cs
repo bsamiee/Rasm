@@ -176,8 +176,6 @@ public static partial class ProcessEntry {
         internal PosixSignalRegistration? Listen(PosixSignal signal)
             => _source is { } source ? PosixSignalRegistration.Create(signal, context => Received(source, context)) : null;
 
-        public void Dispose() => _source?.Dispose();
-
         private void Received(CancellationTokenSource source, PosixSignalContext context) {
             int status = context.Signal switch {
                 PosixSignal.SIGINT => Interrupted,
@@ -189,6 +187,8 @@ public static partial class ProcessEntry {
             context.Cancel |= first;
             ignore(when(first, IO.lift(() => ignore(Try.lift(source.Cancel).Run()))).As().RunSafe());
         }
+
+        public void Dispose() => _source?.Dispose();
     }
 
     private sealed class Terminations(ILogger logger, Seq<Func<int, bool>> flushes, TimeProvider time, NodaTime.Duration flushBudget) : IHostedService, IDisposable {
@@ -200,11 +200,6 @@ public static partial class ProcessEntry {
                 AppDomain.CurrentDomain.UnhandledException += Crashed;
                 TaskScheduler.UnobservedTaskException += Faulted;
             }
-        }
-
-        public void Dispose() {
-            lock (_subscriptions)
-                Unsubscribe();
         }
 
         Task IHostedService.StartAsync(CancellationToken cancellationToken) {
@@ -242,6 +237,11 @@ public static partial class ProcessEntry {
                 })).As()).RunSafe());
 
         private void Faulted(object? sender, UnobservedTaskExceptionEventArgs args) => ignore(Try.lift(() => Unobserved(logger, args.Exception)).Run());
+
+        public void Dispose() {
+            lock (_subscriptions)
+                Unsubscribe();
+        }
     }
 
     // --- [LOGGING]

@@ -13,18 +13,6 @@ namespace Rasm.Metal.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class SortingAndReductionsTests {
-    public static TheoryData<SortDirection, float[]> SpanOrder { get; } = new() {
-        { SortDirection.Down, [0.9f, 0.3f, 0.6f, 0.1f, 0.2f, 0.5f] },
-        { SortDirection.Up, [0.9f, 0.6f, 0.3f, 0.1f, 0.5f, 0.2f] },
-    };
-
-    public static TheoryData<int, bool, float[]> PrefixSums { get; } = new() {
-        { 0, false, [1f, 2f, 3f, 5f, 7f, 9f] },
-        { 0, true, [0f, 0f, 0f, 1f, 2f, 3f] },
-        { 1, false, [1f, 3f, 6f, 4f, 9f, 15f] },
-        { 1, true, [0f, 1f, 3f, 0f, 4f, 9f] },
-    };
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -44,6 +32,11 @@ public sealed class SortingAndReductionsTests {
             Assert.Equal(expected, actual);
         }, iter: 12, threads: 1);
 
+    public static TheoryData<SortDirection, float[]> SpanOrder { get; } = new() {
+        { SortDirection.Down, [0.9f, 0.3f, 0.6f, 0.1f, 0.2f, 0.5f] },
+        { SortDirection.Up, [0.9f, 0.6f, 0.3f, 0.1f, 0.5f, 0.2f] },
+    };
+
     [Theory]
     [MemberData(nameof(SpanOrder), DisableDiscoveryEnumeration = true)]
     public void VerticalSortKeepsOutOfRangeBarriersFixedAndOnlyReordersEachSpan(SortDirection direction, float[] expected) {
@@ -58,6 +51,13 @@ public sealed class SortingAndReductionsTests {
         Expect.Close(expected, actual, 1e-5f);
         Assert.All(Enumerable.Range(0, levels.Length), y => Assert.Equal(Vector4.One, result.View.Span[y, 1]));
     }
+
+    public static TheoryData<int, bool, float[]> PrefixSums { get; } = new() {
+        { 0, false, [1f, 2f, 3f, 5f, 7f, 9f] },
+        { 0, true, [0f, 0f, 0f, 1f, 2f, 3f] },
+        { 1, false, [1f, 3f, 6f, 4f, 9f, 15f] },
+        { 1, true, [0f, 1f, 3f, 0f, 4f, 9f] },
+    };
 
     [Theory]
     [MemberData(nameof(PrefixSums))]

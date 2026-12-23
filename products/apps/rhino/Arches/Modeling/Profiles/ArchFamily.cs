@@ -4,6 +4,8 @@ using Rasm.Skia.Interfaces;
 
 namespace Arches.Modeling.Profiles;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 [SmartEnum<string>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]

@@ -19,6 +19,12 @@ public sealed class WireGraph {
     private readonly Lazy<Seq<Seq<Guid>>> _layers;
     private readonly Lazy<Seq<SEquatableEdge<Guid>>> _redundant;
 
+    public ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>> Graph { get; }
+
+    public Seq<Seq<Guid>> Cycles { get; }
+
+    public IReadOnlyDictionary<Guid, int> Ranks { get; }
+
     private WireGraph(Connectivity connectivity) {
         _connectivity = connectivity;
         Graph = connectivity.AllNodes.Select(static node => node.Id)
@@ -36,6 +42,8 @@ public sealed class WireGraph {
             return toSeq(Graph.Edges.Where(shortcuts.Contains)).Strict();
         });
     }
+
+    public static WireGraph Of(Connectivity connectivity) => new(connectivity);
 
     private (FrozenDictionary<Guid, int> Ranks, Lazy<Seq<Seq<Guid>>> Layers) Ranked<TVertex, TEdge>(IVertexAndEdgeListGraph<TVertex, TEdge> graph)
         where TVertex : class, IVertexSet<Guid> where TEdge : IEdge<TVertex> {
@@ -57,15 +65,7 @@ public sealed class WireGraph {
             });
     }
 
-    public static WireGraph Of(Connectivity connectivity) => new(connectivity);
-
-    public ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>> Graph { get; }
-
-    public Seq<Seq<Guid>> Cycles { get; }
-
     public bool HasCycles => !Cycles.IsEmpty;
-
-    public IReadOnlyDictionary<Guid, int> Ranks { get; }
 
     public Seq<Guid> Sources => toSeq(Graph.Vertices.Where(Graph.IsInEdgesEmpty)).Strict();
 

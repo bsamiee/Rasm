@@ -114,6 +114,32 @@ public sealed class StatisticsAndMeasurementsTests {
         Assert.Equal(Vector4.Zero, difference.Difference.View.Span[0, 3]);
     }
 
+    [Fact]
+    public void PaletteReportsCoveredAreaAndDoesNotGiveBlankPixelsAColor() {
+        PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
+        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => p.X switch {
+            < 3 => new Vector4(1f, 0f, 0f, 1f),
+            < 12 => new Vector4(0f, 0f, 1f, 1f),
+            _ => Vector4.Zero,
+        });
+        PixelPass source = TextureSamples.Pass(pixels, extent);
+
+        MeasuredValue.Palette measured = Assert.IsType<MeasuredValue.Palette>(
+            PassEncoder.Measure(source, new Measurement.Palette(2, None, Gamut.StandardRgb)).Run());
+
+        Assert.Collection(measured.Entries.OrderBy(static entry => entry.Share),
+            static red => {
+                Assert.Equal(0.25f, red.Share, 1e-4f);
+                Expect.Close(Vector3.UnitX, red.Color, 1e-4);
+            },
+            static blue => {
+                Assert.Equal(0.75f, blue.Share, 1e-4f);
+                Expect.Close(Vector3.UnitZ, blue.Color, 1e-4);
+            });
+    }
+
+    // --- [REGIONS]
+
     [Theory]
     [InlineData(0.51f, 1f)]
     [InlineData(1f, 0.51f)]
@@ -235,30 +261,6 @@ public sealed class StatisticsAndMeasurementsTests {
         Assert.Equal(1f, plane.Span[8, 8]);
         Assert.Equal(1f, plane.Span[4, 15]);
         Assert.Equal(2f, cells.Sum());
-    }
-
-    [Fact]
-    public void PaletteReportsCoveredAreaAndDoesNotGiveBlankPixelsAColor() {
-        PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => p.X switch {
-            < 3 => new Vector4(1f, 0f, 0f, 1f),
-            < 12 => new Vector4(0f, 0f, 1f, 1f),
-            _ => Vector4.Zero,
-        });
-        PixelPass source = TextureSamples.Pass(pixels, extent);
-
-        MeasuredValue.Palette measured = Assert.IsType<MeasuredValue.Palette>(
-            PassEncoder.Measure(source, new Measurement.Palette(2, None, Gamut.StandardRgb)).Run());
-
-        Assert.Collection(measured.Entries.OrderBy(static entry => entry.Share),
-            static red => {
-                Assert.Equal(0.25f, red.Share, 1e-4f);
-                Expect.Close(Vector3.UnitX, red.Color, 1e-4);
-            },
-            static blue => {
-                Assert.Equal(0.75f, blue.Share, 1e-4f);
-                Expect.Close(Vector3.UnitZ, blue.Color, 1e-4);
-            });
     }
 
     // --- [LIGHTING]

@@ -42,6 +42,68 @@ namespace Darkroom.Interface.Picture;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class DarkroomModel {
+    private sealed record EffectHandles(WidgetState<DarkroomState> Room, GradedFrame Frame) : EffectReader<Widget> {
+        public override Widget Read<T>(Effect<T> effect)
+            => Spatial(effect)
+                + Frame.Camera.Sheet.Each(Focus(effect.Id,
+                        static held => held is Effect<T> own ? Some(own.State) : None,
+                        static Fin<Effect> (held, state) => held is Effect<T> current ? current with { State = state } : Fault.Of(DarkroomReason.Missing, held.Id)).Derived
+                    + Focus(effect.Id,
+                        static held => held switch {
+                            Effect<LensFlare> { State.Source: FlareSource.Point point } => Some(point),
+                            Effect<LightRays> { State.Source: FlareSource.Point point } => Some(point),
+                            _ => None,
+                        },
+                        static Fin<Effect> (held, point) => held switch {
+                            Effect<LensFlare> flare => flare with { State = flare.State with { Source = point } },
+                            Effect<LightRays> rays => rays with { State = rays.State with { Source = point } },
+                            _ => Fault.Of(DarkroomReason.Missing, held.Id),
+                        }).Derived.Filter(static bound => bound is Bound<Vector2> { Value.IsSome: true }))
+                + Monoid.combine(effect.Where.Layers.Map((layer, at) => Placed(effect.Id, layer.Source, at)));
+
+        private WidgetState<TPart> Focus<TPart>(Guid id, Func<Effect, Option<TPart>> read, Func<Effect, TPart, Fin<Effect>> write) where TPart : notnull
+            => Room.Under(room => room.Stack.Find(id).Bind(read), (room, part) => room.Edited(id, held => write(held, part)));
+
+        private Widget Spatial(Effect effect)
+            => effect switch {
+                Effect<Vignette> { State: Vignette.Outline outline } => VignetteHandle(effect.Id, outline),
+                Effect<Fog> { State: Fog.Depth } => DepthFogHandle(effect.Id),
+                _ => Widget.Empty,
+            };
+
+        private Widget VignetteHandle(Guid id, Vignette.Outline outline) {
+            Rectangle3d sheet = Frame.Camera.Sheet;
+            WidgetState<Vignette.Outline> oval = Focus(id,
+                static held => held is Effect<Vignette> { State: Vignette.Outline current } ? Some(current) : None,
+                static Fin<Effect> (held, next) => held is Effect<Vignette> vignette ? vignette with { State = next } : Fault.Of(DarkroomReason.Missing, held.Id));
+            return outline.Boundary(Frame.Extent).ToOption()
+                    .Map(boundary => sheet.Contour(Frame.Extent, boundary, new WidgetStyle { Stroke = Some(s_white) })).IfNone(Widget.Empty)
+                + sheet.Sized(oval.Of(static value => value.Center), (oval.Of(static value => value.Width), oval.Of(static value => value.Height)));
+        }
+
+        private Widget DepthFogHandle(Guid id)
+            => Handles.Along(Focus(id,
+                static held => held is Effect<Fog> { State: Fog.Depth depth } ? Some(depth) : None,
+                static Fin<Effect> (held, depth) => held is Effect<Fog> fog ? fog with { State = depth } : Fault.Of(DarkroomReason.Missing, held.Id))
+                .Of(static depth => depth.Start), new Ray3d(Frame.Camera.Pose.Frame.Origin, Frame.Camera.Pose.Target - Frame.Camera.Pose.Frame.Origin));
+
+        private Widget Placed(Guid effect, CoverageSource source, int at)
+            => source switch {
+                CoverageSource.Ramp => Frame.Camera.Sheet.Line(Sourced<CoverageSource.Ramp>(effect, at).Of(static ramp => ramp.Along)),
+                CoverageSource.Shape => Frame.Camera.Sheet.Area(Sourced<CoverageSource.Shape>(effect, at).Under(
+                    shape => Some(shape.Region.Bounds(Frame.Extent)),
+                    (shape, area) => shape.Region.Filling(area, Frame.Extent).Map(region => shape with { Region = region })).Of(static area => area)),
+                CoverageSource.Clouds or CoverageSource.Scattered or CoverageSource.Image or CoverageSource.Light or CoverageSource.Color
+                    or CoverageSource.Peaks or CoverageSource.Distance or CoverageSource.Elevation
+                    or CoverageSource.Sky or CoverageSource.Facing or CoverageSource.Objects or CoverageSource.Materials or CoverageSource.Subject => Widget.Empty,
+            };
+
+        private WidgetState<TSource> Sourced<TSource>(Guid effect, int at) where TSource : CoverageSource
+            => Focus(effect,
+                held => held.Where.Layers.At(at).Bind(static layer => layer.Source is TSource own ? Some(own) : None),
+                (held, source) => held with { Where = new Coverage(held.Where.Layers.Map((layer, index) => index == at ? layer with { Source = source } : layer)) });
+    }
+
     private static readonly ConditionalWeakTable<GradedFrame, PictureProjection.Worn> s_projections = [];
     private static readonly WidgetPaint s_white = new Unicolour(ColourSpace.Rgb, 1d);
     private static readonly WidgetPaint s_clear = new WidgetPaint.Hsv(0d, 0d, 0d, 0d);
@@ -355,68 +417,6 @@ internal static class DarkroomModel {
                 + Caption(DarkroomWords.Write(culture, "Compare.WithinDistance", ("look", name),
                     ("distance", room.Units.Format(distance.Within))), 0.5d, 0.26d);
         }).IfNone(Widget.Empty);
-    }
-
-    private sealed record EffectHandles(WidgetState<DarkroomState> Room, GradedFrame Frame) : EffectReader<Widget> {
-        public override Widget Read<T>(Effect<T> effect)
-            => Spatial(effect)
-                + Frame.Camera.Sheet.Each(Focus(effect.Id,
-                        static held => held is Effect<T> own ? Some(own.State) : None,
-                        static Fin<Effect> (held, state) => held is Effect<T> current ? current with { State = state } : Fault.Of(DarkroomReason.Missing, held.Id)).Derived
-                    + Focus(effect.Id,
-                        static held => held switch {
-                            Effect<LensFlare> { State.Source: FlareSource.Point point } => Some(point),
-                            Effect<LightRays> { State.Source: FlareSource.Point point } => Some(point),
-                            _ => None,
-                        },
-                        static Fin<Effect> (held, point) => held switch {
-                            Effect<LensFlare> flare => flare with { State = flare.State with { Source = point } },
-                            Effect<LightRays> rays => rays with { State = rays.State with { Source = point } },
-                            _ => Fault.Of(DarkroomReason.Missing, held.Id),
-                        }).Derived.Filter(static bound => bound is Bound<Vector2> { Value.IsSome: true }))
-                + Monoid.combine(effect.Where.Layers.Map((layer, at) => Placed(effect.Id, layer.Source, at)));
-
-        private WidgetState<TPart> Focus<TPart>(Guid id, Func<Effect, Option<TPart>> read, Func<Effect, TPart, Fin<Effect>> write) where TPart : notnull
-            => Room.Under(room => room.Stack.Find(id).Bind(read), (room, part) => room.Edited(id, held => write(held, part)));
-
-        private Widget Spatial(Effect effect)
-            => effect switch {
-                Effect<Vignette> { State: Vignette.Outline outline } => VignetteHandle(effect.Id, outline),
-                Effect<Fog> { State: Fog.Depth } => DepthFogHandle(effect.Id),
-                _ => Widget.Empty,
-            };
-
-        private Widget VignetteHandle(Guid id, Vignette.Outline outline) {
-            Rectangle3d sheet = Frame.Camera.Sheet;
-            WidgetState<Vignette.Outline> oval = Focus(id,
-                static held => held is Effect<Vignette> { State: Vignette.Outline current } ? Some(current) : None,
-                static Fin<Effect> (held, next) => held is Effect<Vignette> vignette ? vignette with { State = next } : Fault.Of(DarkroomReason.Missing, held.Id));
-            return outline.Boundary(Frame.Extent).ToOption()
-                    .Map(boundary => sheet.Contour(Frame.Extent, boundary, new WidgetStyle { Stroke = Some(s_white) })).IfNone(Widget.Empty)
-                + sheet.Sized(oval.Of(static value => value.Center), (oval.Of(static value => value.Width), oval.Of(static value => value.Height)));
-        }
-
-        private Widget DepthFogHandle(Guid id)
-            => Handles.Along(Focus(id,
-                static held => held is Effect<Fog> { State: Fog.Depth depth } ? Some(depth) : None,
-                static Fin<Effect> (held, depth) => held is Effect<Fog> fog ? fog with { State = depth } : Fault.Of(DarkroomReason.Missing, held.Id))
-                .Of(static depth => depth.Start), new Ray3d(Frame.Camera.Pose.Frame.Origin, Frame.Camera.Pose.Target - Frame.Camera.Pose.Frame.Origin));
-
-        private Widget Placed(Guid effect, CoverageSource source, int at)
-            => source switch {
-                CoverageSource.Ramp => Frame.Camera.Sheet.Line(Sourced<CoverageSource.Ramp>(effect, at).Of(static ramp => ramp.Along)),
-                CoverageSource.Shape => Frame.Camera.Sheet.Area(Sourced<CoverageSource.Shape>(effect, at).Under(
-                    shape => Some(shape.Region.Bounds(Frame.Extent)),
-                    (shape, area) => shape.Region.Filling(area, Frame.Extent).Map(region => shape with { Region = region })).Of(static area => area)),
-                CoverageSource.Clouds or CoverageSource.Scattered or CoverageSource.Image or CoverageSource.Light or CoverageSource.Color
-                    or CoverageSource.Peaks or CoverageSource.Distance or CoverageSource.Elevation
-                    or CoverageSource.Sky or CoverageSource.Facing or CoverageSource.Objects or CoverageSource.Materials or CoverageSource.Subject => Widget.Empty,
-            };
-
-        private WidgetState<TSource> Sourced<TSource>(Guid effect, int at) where TSource : CoverageSource
-            => Focus(effect,
-                held => held.Where.Layers.At(at).Bind(static layer => layer.Source is TSource own ? Some(own) : None),
-                (held, source) => held with { Where = new Coverage(held.Where.Layers.Map((layer, index) => index == at ? layer with { Source = source } : layer)) });
     }
 
     // --- [FRAME]

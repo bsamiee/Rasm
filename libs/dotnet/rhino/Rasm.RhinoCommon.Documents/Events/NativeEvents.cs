@@ -39,14 +39,6 @@ public closed record EventRow<TEvent>(Type Case) where TEvent : class {
     public sealed record Hosted(Type Case, HostEvent<TEvent> Source) : EventRow<TEvent>(Case);
 }
 
-public static class EventRow {
-    public static EventRow<TEvent>.Watched Of<TEvent, TCase>(rhino_event_kind kind, Func<RaisedEvent, Option<TCase>> read) where TEvent : class where TCase : class, TEvent
-        => new(typeof(TCase), kind, raised => read(raised).Map<TEvent>(static found => found));
-
-    public static EventRow<TEvent> Of<TEvent, TCase>(HostEvent<TCase> source) where TEvent : class where TCase : class, TEvent
-        => new EventRow<TEvent>.Hosted(typeof(TCase), source.Choose(static found => Some<TEvent>(found)));
-}
-
 public sealed record EventFamily<TEvent>(string Label, Func<TEvent, Option<uint>> Document, params Seq<EventRow<TEvent>> Rows) where TEvent : class {
     public Option<Guid> Subject { get; init; }
 
@@ -106,6 +98,14 @@ public closed record ApplicationEvent {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class EventRow {
+    public static EventRow<TEvent>.Watched Of<TEvent, TCase>(rhino_event_kind kind, Func<RaisedEvent, Option<TCase>> read) where TEvent : class where TCase : class, TEvent
+        => new(typeof(TCase), kind, raised => read(raised).Map<TEvent>(static found => found));
+
+    public static EventRow<TEvent> Of<TEvent, TCase>(HostEvent<TCase> source) where TEvent : class where TCase : class, TEvent
+        => new EventRow<TEvent>.Hosted(typeof(TCase), source.Choose(static found => Some<TEvent>(found)));
+}
 
 internal static unsafe class EventWatches {
     internal static IO<Unit> Register(string label, rhino_watch watch, NativeEntry<rhino_event> receive)

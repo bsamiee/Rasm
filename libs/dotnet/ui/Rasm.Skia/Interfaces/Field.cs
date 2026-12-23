@@ -6,7 +6,7 @@ using Wacton.Unicolour;
 
 namespace Rasm.Skia.Interfaces;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record Field<TState> : Row<TState> where TState : notnull {
     public abstract Property<TState> Property { get; }

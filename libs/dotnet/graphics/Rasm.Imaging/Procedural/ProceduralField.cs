@@ -56,13 +56,7 @@ public closed record ProceduralField {
 
     public sealed record Spectral(double Exponent, double Scale, double Density, HashSeed Seed) : ProceduralField;
 
-    public sealed record Spread(PointSpread Function) : ProceduralField;
-
-    public sealed record Surface(GlassSurface Glass, float Scale, HashSeed Seed, Option<PointScatter> Drops) : ProceduralField;
-
     public sealed record Noise(NoiseSource Source, Matrix3x2 Frame, double Time, HashSeed Seed, float FourthCoordinate = 0f) : ProceduralField;
-
-    public sealed record STMap(CoordinateMap Map, PixelExtent Source) : ProceduralField;
 
     public sealed record NoiseLayer(
         NoiseSource Source, NoiseBasis WarpBasis, float Warp, double Time, Matrix3x2 Frame, HashSeed Seed, RampTable Colors, Option<RampTable> Glow, ColorEncoding Encoding,
@@ -85,6 +79,14 @@ public closed record ProceduralField {
 
     public sealed record Peaks(
         PixelPass Input, PixelPass Finest, PixelPass Fine, PixelPass Coarse, PixelPass Coarsest, PixelPass Brightest, float Stops, float Within, Gamut Working) : ProceduralField;
+
+    // --- [OPTICS]
+
+    public sealed record Spread(PointSpread Function) : ProceduralField;
+
+    public sealed record Surface(GlassSurface Glass, float Scale, HashSeed Seed, Option<PointScatter> Drops) : ProceduralField;
+
+    public sealed record STMap(CoordinateMap Map, PixelExtent Source) : ProceduralField;
 
     // --- [ATMOSPHERE]
 

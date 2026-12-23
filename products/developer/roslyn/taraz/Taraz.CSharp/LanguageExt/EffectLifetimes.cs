@@ -64,6 +64,9 @@ public sealed class EffectReleaseRule() : CompilationStartAnalyzer(
                     Parameter.OriginalDefinition.Type: INamedTypeSymbol { DelegateInvokeMethod.ReturnType: ITypeParameterSymbol },
                     Parent: IInvocationOperation { TargetMethod: var method } map,
                 } && InAssemblyOf(method, package.Prelude) && IsNestedEffect(map.Type));
+
+        // --- [RELEASES]
+
         ITypeSymbol? ReleasedType(IInvocationOperation call)
             => call is { Arguments.Length: 1, TargetMethod.TypeArguments: [.., var resource] }
                 ? disposal.HasAsyncDispose(resource) ? resource : null

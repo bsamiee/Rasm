@@ -27,8 +27,6 @@ public closed record ColorRamp {
     private const ColourSpace TableSpace = ColourSpace.Rgb;
     private static readonly ConditionalWeakTable<Colourmap, Lazy<Seq<Stop>>> s_sampled = [];
 
-    private ColorRamp(Seq<Stop> stops) => Stops = stops;
-
     public Seq<Stop> Stops {
         get => this is Mapped mapped ? Sectioned(mapped) : field;
         private init => field = toSeq(value.OrderBy(static stop => stop.At)).Strict();
@@ -36,6 +34,8 @@ public closed record ColorRamp {
 
     public Option<ColorValue> Under { get; init; }
     public Option<ColorValue> Over { get; init; }
+
+    private ColorRamp(Seq<Stop> stops) => Stops = stops;
 
     private static Seq<Stop> Sectioned(Mapped mapped) {
         (Fraction from, Fraction to) = mapped.Section;

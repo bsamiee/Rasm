@@ -82,16 +82,16 @@ internal sealed class AppKitPaneView : NSView {
     private bool _released;
     private int _references = 1;
 
+    internal bool Focused { get; set; }
+
+    internal bool RasterFallback { get; private set; }
+
     internal AppKitPaneView(AppKitPaneHost host, Key key) : base(CGRect.Empty) {
         (_held, _placed, WantsLayer) = ((host, key), Slots(), true);
         PressureConfiguration = new NSPressureConfiguration(NSPressureBehavior.PrimaryDeepClick);
     }
 
     internal AppKitPaneView(NativeHandle handle) : base(handle) => _placed = Slots();
-
-    internal bool Focused { get; set; }
-
-    internal bool RasterFallback { get; private set; }
 
     internal bool HasMetalLink => _metalLink.IsSome && !RasterFallback && CanDisplay;
 

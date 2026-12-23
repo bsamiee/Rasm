@@ -104,19 +104,11 @@ public static unsafe partial class DocumentEvents {
         (rhino_event_kind.rendering_settings_changed, static (_, value) => Conversions.Present(s_sceneSettings.Contains((rhino_rendering_info)value), Refresh.SceneOnly)),
     ];
 
-    public static IO<DocumentStamp> Stamp(RhinoDoc doc)
-        => IO.lift(() => Fault.Unless(Reading(doc), RhinoReason.Missing, doc.RuntimeSerialNumber).Map(_ => Captured(doc))).OnMainThread;
+    // --- [CHANGES]
 
     public static HostEvent<Unit> ModelChanged(RhinoDoc doc)
         => Touches(doc).Choose(static change => Conversions.Present(change.Rescan || !change.Objects.IsEmpty, unit))
             + UnitsChanged.In(doc).Signal();
-
-    public static DocumentChanges Diff(DocumentStamp prior, DocumentStamp current)
-        => ReferenceEquals(prior, current)
-            ? DocumentChanges.Empty
-            : Difference(prior, current, prior.Objects.Keys.Union(current.Objects.Keys), []);
-
-    public static IO<DocumentChanges> Diff(RhinoDoc doc, DocumentStamp prior) => Stamp(doc).Map(current => Diff(prior, current));
 
     public static IO<DocumentMark> Since(RhinoDoc doc, Option<DocumentStamp> baseline = default)
         => (from opened in Stamp(doc)
@@ -144,8 +136,6 @@ public static unsafe partial class DocumentEvents {
             select new DocumentMark(marks.ValueIO.Map(static mark => mark.Changes), changed, marks.ValueIO.Map(static mark => mark.Current), stamped,
                 rebase, IO.lift(() => Fault.Unless(Reading(doc), RhinoReason.Missing, doc.RuntimeSerialNumber)).OnMainThread >> apply(Refresh.Full),
                 reset.OnMainThread, watched.Release.OnMainThread)).OnMainThread;
-
-    private static bool Reading(RhinoDoc doc) => RhinoDoc.FromRuntimeSerialNumber(doc.RuntimeSerialNumber) is { IsClosing: false };
 
     private static HostEvent<Refresh> Touches(RhinoDoc doc) {
         HostEvent<RhinoObjectEventArgs> lifecycle = ObjectAdded.WithHeadless().In(doc) + ObjectUndeleted.WithHeadless().In(doc)
@@ -201,6 +191,13 @@ public static unsafe partial class DocumentEvents {
         { IsInstanceDefinitionGeometry: true } => Refresh.Full,
         _ => Conversions.Present(id).Map(key => new Refresh(HashSet(key), Rescan: false, Scene: item is ClippingPlaneObject, BoundsChanged: boundsChanged)),
     };
+
+    // --- [STAMPS]
+
+    public static IO<DocumentStamp> Stamp(RhinoDoc doc)
+        => IO.lift(() => Fault.Unless(Reading(doc), RhinoReason.Missing, doc.RuntimeSerialNumber).Map(_ => Captured(doc))).OnMainThread;
+
+    private static bool Reading(RhinoDoc doc) => RhinoDoc.FromRuntimeSerialNumber(doc.RuntimeSerialNumber) is { IsClosing: false };
 
     private static DocumentStamp Captured(RhinoDoc doc) {
         Func<RhinoObject, (uint Crc, BoundingBox Bounds)> read = Fingerprints(doc);
@@ -356,6 +353,15 @@ public static unsafe partial class DocumentEvents {
             .Integer(Convert.ToInt32(ground.ShowUnderside)).Number(ground.Enabled && ground.AutoAltitude ? doc.Objects.BoundingBoxVisible.Min.Z : ground.Altitude)
             .Id(ground.MaterialInstanceId).Integer(Optional(doc.RenderMaterials.Find(ground.MaterialInstanceId)).Map(static material => material.RenderHash).IfNone(0u))
             .Number(ground.TextureOffset.X).Number(ground.TextureOffset.Y).Number(ground.TextureSize.X).Number(ground.TextureSize.Y).Number(ground.TextureRotation)));
+
+    // --- [DIFFERENCES]
+
+    public static DocumentChanges Diff(DocumentStamp prior, DocumentStamp current)
+        => ReferenceEquals(prior, current)
+            ? DocumentChanges.Empty
+            : Difference(prior, current, prior.Objects.Keys.Union(current.Objects.Keys), []);
+
+    public static IO<DocumentChanges> Diff(RhinoDoc doc, DocumentStamp prior) => Stamp(doc).Map(current => Diff(prior, current));
 
     private static DocumentChanges Difference(DocumentStamp prior, DocumentStamp current, System.Collections.Generic.IEnumerable<Guid> touched, HashMap<Guid, ObjectChange> existing) {
         HashMap<Guid, ObjectChange> changes = touched.Aggregate(existing, (held, id) => Change(id, prior.Objects.Find(id), current.Objects.Find(id))

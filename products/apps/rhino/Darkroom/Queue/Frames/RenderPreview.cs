@@ -88,5 +88,4 @@ internal static class RenderPreview {
 
     private static IO<Unit> Preview(IO<Unit> render)
         => IO.lift(() => ignore(Session.StartAsync(render.Bracket().Ensuring(QueueStore.Signal))));
-
 }

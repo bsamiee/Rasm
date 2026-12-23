@@ -13,6 +13,7 @@ namespace Rasm.RhinoCommon.Display.Modes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ModeStore {
+    private static readonly Atom<HashMap<Guid, NativeAppearance>> s_authored = Atom(HashMap<Guid, NativeAppearance>());
 
     // --- [READS]
 
@@ -56,6 +57,12 @@ internal static class ModeStore {
 
     private static IO<ModeNativeProfile> Runtime(DisplayModeDescription draft)
         => Native.Available ? ModeNativeProfile.Read(draft) : IO.pure(ModeNativeProfile.Empty);
+
+    internal static IO<ModeNativeProfile> Runtime(Guid id)
+        => DisplayModes.With(id, Runtime);
+
+    internal static NativeAppearance Authored(Guid id)
+        => s_authored.Value.Find(id).IfNone(NativeAppearance.None);
 
     // --- [STAGING]
 
@@ -101,14 +108,6 @@ internal static class ModeStore {
             Edited(draft, mode) >>
             Overlay(draft, new ModeTable(table.Rows.Filter(static (key, _) => !key.IsRegistration))) >>
             runtime.Write(draft) >> body(draft));
-
-    private static readonly Atom<HashMap<Guid, NativeAppearance>> s_authored = Atom(HashMap<Guid, NativeAppearance>());
-
-    internal static NativeAppearance Authored(Guid id)
-        => s_authored.Value.Find(id).IfNone(NativeAppearance.None);
-
-    internal static IO<ModeNativeProfile> Runtime(Guid id)
-        => DisplayModes.With(id, Runtime);
 
     internal static IO<ModeNativeProfile> Baseline(DisplayModeDefinition mode, ModeTable rows)
         => WithBasis(mode.Base, mode.Basis, draft =>

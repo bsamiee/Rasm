@@ -4,7 +4,7 @@ using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.Skia.Interfaces;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record StateScope<TOuter, TState>(Func<TOuter, Option<TState>> Read) where TOuter : notnull where TState : notnull {
     public Option<Func<TOuter, TState, Fin<TOuter>>> Write { get; init; }

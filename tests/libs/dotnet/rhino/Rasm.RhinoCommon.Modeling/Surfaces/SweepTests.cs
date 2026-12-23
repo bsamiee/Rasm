@@ -13,7 +13,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
 
 public sealed class SweepTests {
 
-    // --- [EXTRUSION]
+    // --- [EXTRUSIONS_AND_REVOLUTIONS]
 
     [Fact]
     public Task AnObliqueTwoSidedSweepDoublesNormalHeightAndKeepsTheProfileCentered()
@@ -35,8 +35,6 @@ public sealed class SweepTests {
         Sweep.Straight sweep = new(4d * Vector3d.ZAxis) { BothSides = true, Taper = Some<Taper>(new Taper.FromBase(0.1d)) };
         _ = await Expect.FailReasonAsync(sweep.Run(ModelGrid.Model, [profile]), RhinoReason.Unsupported);
     }
-
-    // --- [REVOLUTION]
 
     [Fact]
     public async Task ARevolutionCannotIgnoreAnAngleOnARailOrScaleHeightWithoutOne() {
@@ -92,6 +90,8 @@ public sealed class SweepTests {
         Assert.Equal(Some(1), failure.Index);
     }
 
+    // --- [STATIONS]
+
     [Fact]
     public async Task StationsOnADocumentEdgeAreEvaluatedOnRhinosThreadEvenFromAWorker() {
         using Brep box = new Box(new BoundingBox(0, 0, 0, 4, 6, 8)).ToBrep();
@@ -113,8 +113,6 @@ public sealed class SweepTests {
         _ = Expect.FailedReason(result, RhinoReason.Invalid);
         Assert.Equal(Some(value: true), sampled.Value);
     }
-
-    // --- [STATIONS]
 
     [Fact]
     public async Task AStationOnTheWrongDomainReportsItsProfileBeforeSweepConstruction() {

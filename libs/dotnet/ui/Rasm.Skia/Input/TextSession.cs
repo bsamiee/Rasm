@@ -6,7 +6,7 @@ using SuperLinq;
 
 namespace Rasm.Skia.Input;
 
-// --- [GEOMETRY] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record TextCaret(SKRect Primary, Option<SKRect> Secondary, int Line, bool IsRtl, float Baseline);
 
@@ -30,8 +30,6 @@ public sealed record TextGeometry {
             .Select(static (line, index) => (Gap: line.Index - index, line.Item.Start, line.Item.End))
             .GroupAdjacent(static range => range.Gap, static (_, rows) => (rows[0].Start, rows[^1].End))).Strict();
 }
-
-// --- [EDITOR] --------------------------------------------------------------------------
 
 public sealed record TextSession(Key Pane, Key Field, TextSelection Selection, TextRules Rules) {
     public required Func<int, int, SKRect> Bounds { get; init; }

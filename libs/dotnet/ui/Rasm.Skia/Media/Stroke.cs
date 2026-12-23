@@ -4,7 +4,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Media;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Stroke(ColorValue Color) {
     private static readonly float s_miter = new SKPaint().Using(static paint => paint.StrokeMiter);
@@ -21,6 +21,48 @@ public sealed record Stroke(ColorValue Color) {
 }
 
 public closed record PathEffect {
+    public sealed record Dash : PathEffect {
+        public Seq<float> Rhythm { get; }
+        public float Phase { get; init; }
+        public float Drift { get; init; }
+        internal double Period { get; }
+
+        private Dash(Seq<float> rhythm, double period) => (Rhythm, Period) = (rhythm, period);
+
+        [MethodShape]
+        public static Fin<Dash> Validated(Seq<float> rhythm) {
+            Seq<float> beats = rhythm.Strict();
+            double period = beats.AsEnumerable().Sum(static beat => (double)beat);
+            return Fault.Unless(int.IsEvenInteger(beats.Count) && period is > 0d and <= float.MaxValue
+                && beats.ForAll(static beat => beat >= 0f), SkiaReason.Range, rhythm).Map(_ => new Dash(beats, period));
+        }
+    }
+
+    public sealed record Trim(Fraction From, Fraction To) : PathEffect;
+
+    public sealed record Stamp(Shape.Outlined Mark, Factor Advance) : PathEffect {
+        public SKPath1DPathEffectStyle Style { get; init; } = SKPath1DPathEffectStyle.Rotate;
+        public float Phase { get; init; }
+        public float Drift { get; init; }
+    }
+
+    public sealed record Corner(Factor Radius) : PathEffect;
+
+    public sealed record Parallel(Seq<Seq<PathEffect>> Branches) : PathEffect;
+
+    public sealed record Discrete : PathEffect {
+        public Factor Segment { get; }
+        public float Deviation { get; }
+        public uint Seed { get; }
+
+        private Discrete(Factor segment, float deviation, uint seed) => (Segment, Deviation, Seed) = (segment, deviation, seed);
+
+        [MethodShape]
+        public static Fin<Discrete> Validated(Factor segment, float deviation, uint seed = 0u)
+            => Fault.Unless(deviation is >= 0f and < float.PositiveInfinity, SkiaReason.Range, deviation)
+                .Map(_ => new Discrete(segment, deviation, seed));
+    }
+
     internal bool Timed
         => this switch {
             Dash { Drift: var drift } => Moves(drift),
@@ -53,46 +95,4 @@ public closed record PathEffect {
             (SKPathEffect first, SKPathEffect second) => first.Using(one => second.Using(two => combine(one, two))),
             (var first, var second) => first ?? second,
         });
-
-    public sealed record Dash : PathEffect {
-        private Dash(Seq<float> rhythm, double period) => (Rhythm, Period) = (rhythm, period);
-
-        public Seq<float> Rhythm { get; }
-        public float Phase { get; init; }
-        public float Drift { get; init; }
-        internal double Period { get; }
-
-        [MethodShape]
-        public static Fin<Dash> Validated(Seq<float> rhythm) {
-            Seq<float> beats = rhythm.Strict();
-            double period = beats.AsEnumerable().Sum(static beat => (double)beat);
-            return Fault.Unless(int.IsEvenInteger(beats.Count) && period is > 0d and <= float.MaxValue
-                && beats.ForAll(static beat => beat >= 0f), SkiaReason.Range, rhythm).Map(_ => new Dash(beats, period));
-        }
-    }
-
-    public sealed record Trim(Fraction From, Fraction To) : PathEffect;
-
-    public sealed record Stamp(Shape.Outlined Mark, Factor Advance) : PathEffect {
-        public SKPath1DPathEffectStyle Style { get; init; } = SKPath1DPathEffectStyle.Rotate;
-        public float Phase { get; init; }
-        public float Drift { get; init; }
-    }
-
-    public sealed record Corner(Factor Radius) : PathEffect;
-
-    public sealed record Parallel(Seq<Seq<PathEffect>> Branches) : PathEffect;
-
-    public sealed record Discrete : PathEffect {
-        private Discrete(Factor segment, float deviation, uint seed) => (Segment, Deviation, Seed) = (segment, deviation, seed);
-
-        public Factor Segment { get; }
-        public float Deviation { get; }
-        public uint Seed { get; }
-
-        [MethodShape]
-        public static Fin<Discrete> Validated(Factor segment, float deviation, uint seed = 0u)
-            => Fault.Unless(deviation is >= 0f and < float.PositiveInfinity, SkiaReason.Range, deviation)
-                .Map(_ => new Discrete(segment, deviation, seed));
-    }
 }

@@ -13,7 +13,7 @@ using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Mounting;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class SessionPanes<TState>(
     Messages messages,
@@ -22,7 +22,6 @@ internal sealed class SessionPanes<TState>(
     Func<Key, IO<Unit>> dismissToast,
     Func<Edit<string>, IO<Unit>> editSearch,
     IO<Unit> unsearched) where TState : notnull {
-
     internal static Seq<Pane<TState>> Visible(Interface<TState> declared, SessionState state, SessionView view, Snapshot<TState> snapshot)
         => declared.Panes.Filter(pane => (!state.Hidden || pane.WhileHidden) && snapshot.Targets.Head.Exists(head => pane.Shown(head, view))
             && declared.Shows(pane, snapshot, state.Layout.Tool)).Strict();

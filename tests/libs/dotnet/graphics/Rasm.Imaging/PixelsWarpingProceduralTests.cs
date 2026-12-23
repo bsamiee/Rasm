@@ -104,12 +104,6 @@ public sealed class PixelsWarpingProceduralTests {
     }
 
     [Fact]
-    public void NonFiniteShaderCoefficientsAreRefusedEvenWhenTheDoubleIsFinite() {
-        _ = Expect.FailedReason(LensDistortion.Validated(0d, 0d, double.MaxValue, 0d, 0d), ImagingReason.Range);
-        _ = Expect.FailedReason(LensDistortion.Validated(0d, 0d, 0d, 0d, double.NaN), ImagingReason.Range);
-    }
-
-    [Fact]
     public void HistogramMassIncludesTheSelectedBinAndIgnoresExposureOfTheCounts()
         => Gen.Int[1, 200].Sample(static weight => {
             double share = Assert.Single(Scope.Histogram.Cumulative([weight, weight * 3, weight * 4], 1).ToSeq());
@@ -121,6 +115,12 @@ public sealed class PixelsWarpingProceduralTests {
     public void AHistogramWithoutLightHasNoPercentile() => Assert.True(Scope.Histogram.Cumulative([0f, 0f], 0).IsNone);
 
     // --- [WARPING]
+
+    [Fact]
+    public void NonFiniteShaderCoefficientsAreRefusedEvenWhenTheDoubleIsFinite() {
+        _ = Expect.FailedReason(LensDistortion.Validated(0d, 0d, double.MaxValue, 0d, 0d), ImagingReason.Range);
+        _ = Expect.FailedReason(LensDistortion.Validated(0d, 0d, 0d, 0d, double.NaN), ImagingReason.Range);
+    }
 
     [Fact]
     public void LensDistortionFoldChoosesTheEarliestPositiveRootOfFactoredRadialPolynomials()

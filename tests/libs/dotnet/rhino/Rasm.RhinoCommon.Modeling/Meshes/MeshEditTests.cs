@@ -17,7 +17,7 @@ public sealed class MeshEditTests {
         return mesh;
     }
 
-    // --- [SPLITS]
+    // --- [TOPOLOGY]
 
     [Fact]
     public async Task ARejectedSplitCannotLeaveAnEarlierCutOnTheEdge() {
@@ -28,8 +28,6 @@ public sealed class MeshEditTests {
         Assert.Equal(4, sheet.Vertices.Count);
         Assert.Single(sheet.Faces);
     }
-
-    // --- [PATCHES]
 
     [Theory]
     [InlineData(ComponentIndexType.MeshFace, 0)]

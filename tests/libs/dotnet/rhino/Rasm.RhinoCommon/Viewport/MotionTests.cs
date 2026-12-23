@@ -14,8 +14,9 @@ namespace Rasm.RhinoCommon.Tests.Viewport;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MotionTests(Fixtures fixtures) {
-
     private static readonly Tolerances s_close = Tolerances.Validated(1e-6, 0.01, 1e-6).ThrowIfFail();
+
+    // --- [POSES]
 
     [Fact]
     public void AnOrbitPastHalfATurnTakesTheShortArcWithoutCuttingThroughItsTarget()
@@ -62,6 +63,33 @@ public sealed class MotionTests(Fixtures fixtures) {
         RhinoHost.PointsClose(eye, location, s_close.Absolute);
         RhinoHost.PointsClose(target, aimed, s_close.Absolute);
     }
+
+    [Fact]
+    public void TwoPointUpTurningToItsOppositeStaysUnitAndClosesTheHalfTurnEvenly()
+        => ModelGrid.Direction.Select(ModelGrid.Fraction).Sample(static (up, t) => {
+            CameraLens.TwoPoint near = new(double.Pi / 4d, up);
+            CameraLens.TwoPoint shown = Assert.IsType<CameraLens.TwoPoint>(near.Toward(near with { Up = -up })(t));
+            double traveled = double.Atan2(Vector3d.CrossProduct(up, shown.Up).Length, up * shown.Up);
+
+            Assert.Equal(1d, shown.Up.Length, s_close.Angle);
+            Assert.Equal(t * double.Pi, traveled, s_close.Angle);
+        });
+
+    [Fact]
+    public void ParallelZoomScalesTheExtentGeometricallySoHalfwayIsTheMeanRatio() {
+        CameraView halfway = Plan(1d).Toward(Plan(16d))(0.5d).ThrowIfFail();
+
+        Assert.Equal(8d, halfway.Window.Width, precision: 9);
+        Assert.Equal(4d, Assert.IsType<CameraLens.Parallel>(halfway.Pose.Lens).Extent, precision: 9);
+
+        static CameraView Plan(double extent)
+            => new(new CameraPose(new Plane(new Point3d(0, 0, 10), Vector3d.XAxis, Vector3d.YAxis), Point3d.Origin, new CameraLens.Parallel(extent)),
+                new FrustumWindow(-extent, extent, -extent, extent, 1d, 100d), new System.Drawing.Size(200, 200), default);
+    }
+
+    // --- [MOVES]
+
+    private static CameraPose Shift(CameraPose pose, Vector3d offset) => pose with { Frame = pose.Frame with { Origin = pose.Frame.Origin + offset }, Target = pose.Target + offset };
 
     [Fact(Timeout = 30_000)]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
@@ -132,16 +160,16 @@ public sealed class MotionTests(Fixtures fixtures) {
         RhinoHost.PointsClose(opening.Target + offset / 2d, targetPoint, s_close.Absolute);
     }
 
-    [Fact]
-    public void TwoPointUpTurningToItsOppositeStaysUnitAndClosesTheHalfTurnEvenly()
-        => ModelGrid.Direction.Select(ModelGrid.Fraction).Sample(static (up, t) => {
-            CameraLens.TwoPoint near = new(double.Pi / 4d, up);
-            CameraLens.TwoPoint shown = Assert.IsType<CameraLens.TwoPoint>(near.Toward(near with { Up = -up })(t));
-            double traveled = double.Atan2(Vector3d.CrossProduct(up, shown.Up).Length, up * shown.Up);
+    // --- [TRACKS]
 
-            Assert.Equal(1d, shown.Up.Length, s_close.Angle);
-            Assert.Equal(t * double.Pi, traveled, s_close.Angle);
-        });
+    private static CameraView Keyed(Point3d target, double angle) {
+        Vector3d away = new(double.Cos(angle), double.Sin(angle), 0d);
+        FrustumWindow window = new(-1d, 1d, -0.75d, 0.75d, 1d, 100d);
+        return new CameraView(
+            new CameraPose(new Plane(target + 10d * away, Vector3d.CrossProduct(Vector3d.ZAxis, away), Vector3d.ZAxis), target,
+                new CameraLens.Perspective(double.Atan2(window.Top, window.Near))),
+            window, new System.Drawing.Size(400, 300), default);
+    }
 
     [Fact]
     public void SplineKeyframesCircleAFixedTargetWhileEveryFrameStaysAimedAtIt() {
@@ -172,27 +200,4 @@ public sealed class MotionTests(Fixtures fixtures) {
         RhinoHost.PointsClose(second.View.Pose.Frame.Origin, eyes[3], s_close.Absolute);
         RhinoHost.PointsClose(third.View.Pose.Frame.Origin, eyes[10], s_close.Absolute);
     }
-
-    [Fact]
-    public void ParallelZoomScalesTheExtentGeometricallySoHalfwayIsTheMeanRatio() {
-        CameraView halfway = Plan(1d).Toward(Plan(16d))(0.5d).ThrowIfFail();
-
-        Assert.Equal(8d, halfway.Window.Width, precision: 9);
-        Assert.Equal(4d, Assert.IsType<CameraLens.Parallel>(halfway.Pose.Lens).Extent, precision: 9);
-
-        static CameraView Plan(double extent)
-            => new(new CameraPose(new Plane(new Point3d(0, 0, 10), Vector3d.XAxis, Vector3d.YAxis), Point3d.Origin, new CameraLens.Parallel(extent)),
-                new FrustumWindow(-extent, extent, -extent, extent, 1d, 100d), new System.Drawing.Size(200, 200), default);
-    }
-
-    private static CameraView Keyed(Point3d target, double angle) {
-        Vector3d away = new(double.Cos(angle), double.Sin(angle), 0d);
-        FrustumWindow window = new(-1d, 1d, -0.75d, 0.75d, 1d, 100d);
-        return new CameraView(
-            new CameraPose(new Plane(target + 10d * away, Vector3d.CrossProduct(Vector3d.ZAxis, away), Vector3d.ZAxis), target,
-                new CameraLens.Perspective(double.Atan2(window.Top, window.Near))),
-            window, new System.Drawing.Size(400, 300), default);
-    }
-
-    private static CameraPose Shift(CameraPose pose, Vector3d offset) => pose with { Frame = pose.Frame with { Origin = pose.Frame.Origin + offset }, Target = pose.Target + offset };
 }

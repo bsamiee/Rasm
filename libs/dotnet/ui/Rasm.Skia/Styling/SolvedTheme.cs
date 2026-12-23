@@ -13,17 +13,26 @@ using Wacton.Unicolour;
 
 namespace Rasm.Skia.Styling;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SolvedTheme {
-
-    // --- [SERIES]
-
     private static readonly Seq<Cvd> s_cvds = [.. Enum.GetValues<Cvd>()];
     private static readonly ConditionalWeakTable<SolvedTheme, Lazy<Seq<Unicolour>>> s_series = [];
     private static readonly ConditionalWeakTable<SolvedTheme, FastConcurrentLru<(Tier Tier, Option<(double Darkest, double Lightest)> Beneath), PaneColors>> s_panes = [];
 
-    // --- [SOLVED]
+    public Theme Theme { get; }
+    public HostAppearance Host { get; }
+    public float Control { get; }
+    public float Stem { get; }
+    public bool Dark => Theme.Palette.Dark;
+    public MotionLevel Motion { get; }
+    public Timing Timing { get; }
+    internal StyleSheet Sheet { get; }
+
+    private (double Strong, double Soft, double Mark) Floors { get; }
+    private (Unicolour Ground, HashMap<Ink, Unicolour> Inks) Surface { get; }
+    private HashMap<(Tier Tier, bool Light), (Unicolour Ground, HashMap<Ink, Unicolour> Inks)> Surfaces { get; }
+    private HashMap<TypeRole, SolvedType> Types { get; }
 
     internal SolvedTheme(Theme theme, HostAppearance host, (double Strong, double Soft, double Mark) floors, HashMap<TypeRole, SolvedType> types, float stem) {
         (Theme, Host, Floors, Types, Stem) = (theme, host, floors, types, stem);
@@ -47,26 +56,12 @@ public sealed record SolvedTheme {
         }
     }
 
-    public Theme Theme { get; }
-    public HostAppearance Host { get; }
-    public float Control { get; }
-    public float Stem { get; }
-    public bool Dark => Theme.Palette.Dark;
-    public MotionLevel Motion { get; }
-    public Timing Timing { get; }
-    internal StyleSheet Sheet { get; }
-
-    private (double Strong, double Soft, double Mark) Floors { get; }
-    private (Unicolour Ground, HashMap<Ink, Unicolour> Inks) Surface { get; }
-    private HashMap<(Tier Tier, bool Light), (Unicolour Ground, HashMap<Ink, Unicolour> Inks)> Surfaces { get; }
-    private HashMap<TypeRole, SolvedType> Types { get; }
-
     public bool Equals([NotNullWhen(true)] SolvedTheme? other)
         => ReferenceEquals(this, other) || (other is not null && Stem.CompareTo(other.Stem) is 0 && Theme == other.Theme && Host == other.Host);
 
     public override int GetHashCode() => HashCode.Combine(Theme, Host, Stem);
 
-    // --- [VALUES]
+    // --- [TOKENS]
 
     public float Points(Metric length)
         => length switch {
@@ -170,9 +165,6 @@ public sealed record SolvedType(TextFace Face, float Size, Ink Ink, float Tracki
 }
 
 public sealed record PaneColors {
-
-    // --- [SEARCH]
-
     private const double Accuracy = 1e-6;
     private const int Iterations = 100;
     private const double FallbackChroma = 0.14d;
@@ -180,15 +172,6 @@ public sealed record PaneColors {
     private static readonly ConditionalWeakTable<PaneColors, FastConcurrentLru<Unicolour, PaneColors>> s_filled = [];
 
     private readonly int _hash;
-
-    // --- [SOLVED]
-
-    internal PaneColors(Unicolour ground, Fraction opacity, HashMap<Ink, Unicolour> inks, Unicolour accent, Unicolour mark,
-        (double Resting, double Hover, double Press) fills, Configuration gamut, (double Darkest, double Lightest) grounds,
-        (double Strong, double Soft, double Mark) floors, double accentFloor) {
-        (Ground, Opacity, Inks, Accent, Mark, Fills, Gamut, Grounds, Floors, AccentFloor) = (ground, opacity, inks, accent, mark, fills, gamut, grounds, floors, accentFloor);
-        _hash = HashCode.Combine(ground, opacity, accent, mark, grounds, accentFloor, gamut);
-    }
 
     private (double Darkest, double Lightest) Grounds { get; }
     private (double Strong, double Soft, double Mark) Floors { get; }
@@ -198,9 +181,17 @@ public sealed record PaneColors {
     private HashMap<Ink, Unicolour> Inks { get; }
     public Unicolour Accent { get; }
     public Unicolour Mark { get; }
-    internal bool Dark => Inks[Ink.Strong].RelativeLuminance > (Grounds.Darkest + Grounds.Lightest) / 2d;
     private (double Resting, double Hover, double Press) Fills { get; }
     private Configuration Gamut { get; }
+
+    internal PaneColors(Unicolour ground, Fraction opacity, HashMap<Ink, Unicolour> inks, Unicolour accent, Unicolour mark,
+        (double Resting, double Hover, double Press) fills, Configuration gamut, (double Darkest, double Lightest) grounds,
+        (double Strong, double Soft, double Mark) floors, double accentFloor) {
+        (Ground, Opacity, Inks, Accent, Mark, Fills, Gamut, Grounds, Floors, AccentFloor) = (ground, opacity, inks, accent, mark, fills, gamut, grounds, floors, accentFloor);
+        _hash = HashCode.Combine(ground, opacity, accent, mark, grounds, accentFloor, gamut);
+    }
+
+    internal bool Dark => Inks[Ink.Strong].RelativeLuminance > (Grounds.Darkest + Grounds.Lightest) / 2d;
 
     public bool Equals([NotNullWhen(true)] PaneColors? other)
         => ReferenceEquals(this, other) || (other is not null && _hash == other._hash && Opacity == other.Opacity
@@ -208,8 +199,6 @@ public sealed record PaneColors {
             && Ground.Equals(other.Ground) && Accent.Equals(other.Accent) && Mark.Equals(other.Mark) && Inks == other.Inks && Fills == other.Fills);
 
     public override int GetHashCode() => _hash;
-
-    // --- [COLORS]
 
     public Unicolour Inked(Ink ink) => Inks[ink];
 
@@ -245,13 +234,13 @@ public sealed record PaneColors {
         return Contrast(mapped.RelativeLuminance, Grounds, mapped.Alpha.Clipped.A);
     }
 
-    public (Unicolour Shade, double Reached) AtContrast(Unicolour color, double ratio) => Adjusted(color, Grounds, ratio, Gamut);
-
     internal static double Contrast(double ink, (double Darkest, double Lightest) grounds, double alpha = 1d) {
         double nearest = double.Clamp(ink, grounds.Darkest, grounds.Lightest);
         double composite = double.Lerp(nearest, ink, alpha);
         return (double.Max(nearest, composite) + 0.05d) / (double.Min(nearest, composite) + 0.05d);
     }
+
+    public (Unicolour Shade, double Reached) AtContrast(Unicolour color, double ratio) => Adjusted(color, Grounds, ratio, Gamut);
 
     internal static (Unicolour Shade, double Reached) Adjusted(Unicolour color, (double Darkest, double Lightest) grounds, double ratio, Configuration gamut) {
         Unicolour held = color.ConvertToConfiguration(gamut).MapToRgbGamut();

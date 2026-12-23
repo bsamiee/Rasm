@@ -154,6 +154,13 @@ internal static partial class ProcessLists {
     private const string Compatible = "compCLFversion";
     private const string Version = "version";
 
+    // --- [READING]
+
+    internal static Fin<XDocument> Loaded(ReadOnlyMemory<byte> bytes)
+        => Try.lift(() => XDocument.Load(bytes.AsStream(), LoadOptions.SetLineInfo)).Run()
+            .MapFail(static error => error.Exception.Bind(static cause => cause is XmlException xml ? Some((xml.LineNumber, xml.LinePosition)) : None)
+                .Match(Some: at => Fault.Of(ImagingReason.Malformed, at, inner: error), None: () => error));
+
     internal static Fin<ColorTransform> Read(XDocument document, Dialect dialect)
         => from root in document.Root is { Name.LocalName: ProcessListNode } held ? Fin.Succ(held) : Fault.Of(ImagingReason.Malformed, dialect, document.Root is { } other
             ? Line(other) : 1)
@@ -179,39 +186,10 @@ internal static partial class ProcessLists {
 
     private static float Scale(OutputDepth depth) => depth.Levels.Map(static levels => levels.MaxCode).IfNone(1f);
 
-    internal static Option<XElement> Written(ColorTransform table, string name, Dialect dialect)
-        => Nodes(table.Steps, dialect).Filter(_ => dialect == Dialect.Ctf || !string.IsNullOrWhiteSpace(name)).Map(nodes =>
-            new XElement(ProcessListNode, new XAttribute(Identifier, name),
-                dialect == Dialect.Ctf ? new XAttribute(Version, table.Steps.Exists(static step => step is ColorTransform.GamutCompression)
-                    ? "2.1" : "2") : new XAttribute(Compatible, "3.0"),
-                nodes.IsEmpty ? Seq(Matrix(Matrix4x4.Identity)) : nodes));
-
     internal static Fin<ColorTransform> Corrected(XDocument document)
         => toSeq(document.Descendants()).Find(static element => element.Name.LocalName is CorrectionNode).ToFin(Fault.Of(ImagingReason.Missing, CorrectionNode))
             .Bind(CorrectionValues)
             .Map(static values => (ColorTransform)new ColorTransform.Cdl(CdlStyle.FwdNoClamp, values.Slope, values.Offset, values.Power, values.Saturation));
-
-    internal static Option<XElement> Correction(ColorTransform table, string name, Seq<string> ancestors)
-        => table.Steps is [ColorTransform.Cdl cdl] && cdl.Style == CdlStyle.FwdNoClamp
-            ? Some(ancestors.FoldBack(new XElement(s_asc + CorrectionNode, new XAttribute(Identifier, name), CorrectionNodes(s_asc, cdl)), static (inner, ancestor)
-                => new XElement(s_asc + ancestor, inner)))
-            : None;
-
-    internal static IO<Unit> Saved(XElement root, Stream stream)
-        => IO.liftAsync(async env => {
-            XmlWriter writer = XmlWriter.Create(stream, new XmlWriterSettings {
-                Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), Indent = true,
-                NewLineChars = "\n", Async = true,
-            });
-            await using (writer.ConfigureAwait(false))
-                await root.SaveAsync(writer, env.Token).ConfigureAwait(false);
-            return unit;
-        });
-
-    internal static Fin<XDocument> Loaded(ReadOnlyMemory<byte> bytes)
-        => Try.lift(() => XDocument.Load(bytes.AsStream(), LoadOptions.SetLineInfo)).Run()
-            .MapFail(static error => error.Exception.Bind(static cause => cause is XmlException xml ? Some((xml.LineNumber, xml.LinePosition)) : None)
-                .Match(Some: at => Fault.Of(ImagingReason.Malformed, at, inner: error), None: () => error));
 
     private static Fin<ColorTransform> ReadCurve(XElement node, (float In, float Out) scales, Func<ColorTransform, Fin<ColorTransform>> direction) {
         return
@@ -362,7 +340,43 @@ internal static partial class ProcessLists {
             from values in LutFormat.Numbers(array.Value)
             select (dimensions, values)).ToFin(Malformed(node));
 
+    private static Option<XElement> Child(XElement node, string name) => Children(node, name).Head;
+
+    private static Seq<XElement> Children(XElement node, string name) => toSeq(node.Elements()).Filter(element => string.Equals(element.Name.LocalName, name, StringComparison.OrdinalIgnoreCase));
+
+    private static Option<string> Attribute(XElement node, string name) => Optional(node.Attribute(name)?.Value);
+
+    private static int Line(XElement node) => ((IXmlLineInfo)node).LineNumber;
+
+    private static Fault<ImagingReason> Malformed(XElement node) => Fault.Of(ImagingReason.Malformed, node.Name.LocalName, Line(node));
+
     private static string Token(OutputDepth depth) => string.Create(CultureInfo.InvariantCulture, $"{depth.Bits}{(depth.Levels.IsSome ? 'i' : 'f')}");
+
+    // --- [WRITING]
+
+    internal static Option<XElement> Written(ColorTransform table, string name, Dialect dialect)
+        => Nodes(table.Steps, dialect).Filter(_ => dialect == Dialect.Ctf || !string.IsNullOrWhiteSpace(name)).Map(nodes =>
+            new XElement(ProcessListNode, new XAttribute(Identifier, name),
+                dialect == Dialect.Ctf ? new XAttribute(Version, table.Steps.Exists(static step => step is ColorTransform.GamutCompression)
+                    ? "2.1" : "2") : new XAttribute(Compatible, "3.0"),
+                nodes.IsEmpty ? Seq(Matrix(Matrix4x4.Identity)) : nodes));
+
+    internal static Option<XElement> Correction(ColorTransform table, string name, Seq<string> ancestors)
+        => table.Steps is [ColorTransform.Cdl cdl] && cdl.Style == CdlStyle.FwdNoClamp
+            ? Some(ancestors.FoldBack(new XElement(s_asc + CorrectionNode, new XAttribute(Identifier, name), CorrectionNodes(s_asc, cdl)), static (inner, ancestor)
+                => new XElement(s_asc + ancestor, inner)))
+            : None;
+
+    internal static IO<Unit> Saved(XElement root, Stream stream)
+        => IO.liftAsync(async env => {
+            XmlWriter writer = XmlWriter.Create(stream, new XmlWriterSettings {
+                Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), Indent = true,
+                NewLineChars = "\n", Async = true,
+            });
+            await using (writer.ConfigureAwait(false))
+                await root.SaveAsync(writer, env.Token).ConfigureAwait(false);
+            return unit;
+        });
 
     private static Option<Seq<XElement>> Nodes(ColorTransform step, Dialect dialect)
         => step switch {
@@ -458,14 +472,4 @@ internal static partial class ProcessLists {
     private static Seq<XAttribute> Attributes(Seq<(string Name, float Value)> held) => held.Map(static attribute => new XAttribute(attribute.Name, Invariant(attribute.Value)));
 
     private static string Invariant(float value) => value.ToString(CultureInfo.InvariantCulture);
-
-    private static Option<XElement> Child(XElement node, string name) => Children(node, name).Head;
-
-    private static Seq<XElement> Children(XElement node, string name) => toSeq(node.Elements()).Filter(element => string.Equals(element.Name.LocalName, name, StringComparison.OrdinalIgnoreCase));
-
-    private static Option<string> Attribute(XElement node, string name) => Optional(node.Attribute(name)?.Value);
-
-    private static int Line(XElement node) => ((IXmlLineInfo)node).LineNumber;
-
-    private static Fault<ImagingReason> Malformed(XElement node) => Fault.Of(ImagingReason.Malformed, node.Name.LocalName, Line(node));
 }

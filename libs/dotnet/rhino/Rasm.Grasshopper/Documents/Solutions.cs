@@ -97,13 +97,6 @@ public static class Solutions {
 
     // --- [SCHEDULING]
 
-    public static RhinoDoc? Model(Solution solution) => s_context.GetValueOrDefault(solution.Token).Model;
-
-    public static AnimationFrame? Frame(Solution solution) => s_context.GetValueOrDefault(solution.Token).Frame;
-
-    internal static bool TryContext(Solution solution, out (RhinoDoc? Model, AnimationFrame? Frame) context)
-        => s_context.TryGetValue(solution.Token, out context);
-
     internal static void Schedule(Document? document)
         => Optional(document).Filter(static doc => doc.State is DocumentState.Active && !Deferred(doc) && SolutionServer.EnableSolutions)
             .Iter(static doc => _ = doc.Solution.Start());
@@ -149,6 +142,13 @@ public static class Solutions {
         => Try.lift(() => SolutionServer.EnableSolutions = value).Run().Map(static _ => unit).IfFail(static error => Session.Failed(error));
 
     // --- [SOLVING]
+
+    public static RhinoDoc? Model(Solution solution) => s_context.GetValueOrDefault(solution.Token).Model;
+
+    public static AnimationFrame? Frame(Solution solution) => s_context.GetValueOrDefault(solution.Token).Frame;
+
+    internal static bool TryContext(Solution solution, out (RhinoDoc? Model, AnimationFrame? Frame) context)
+        => s_context.TryGetValue(solution.Token, out context);
 
     internal static SolutionReport Report(Solution solution)
         => new(solution.Id, solution.Phase, solution.Age.ToDuration(), toSeq(

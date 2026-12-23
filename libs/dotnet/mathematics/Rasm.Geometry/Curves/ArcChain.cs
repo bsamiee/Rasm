@@ -12,6 +12,12 @@ public sealed partial class ArcChain {
 
     public double Tolerance { get; }
 
+    [IgnoreMember]
+    private STRtree<(CircularArc Arc, int Index)> Index => field ??= Indexed(Arcs);
+
+    [IgnoreMember]
+    private double[] Reached => field ??= [.. Arcs.Scan(0d, static (sum, arc) => sum + arc.Length)];
+
     public Complex Start => Arcs[0].Start;
 
     public Complex End => Arcs[^1].End;
@@ -33,12 +39,81 @@ public sealed partial class ArcChain {
             ? Some(Arcs.Sum(static arc => 0.5d * arc.Start.Cross(arc.End) + arc.SignedSegmentArea))
             : None;
 
-    public ArcChain Reversed() => new(Arcs.Rev().Map(static arc => arc.Reversed()).Strict(), Tolerance);
-
     public Seq<double> Stations => toSeq(Reached).Tail.Map(reached => reached / Length);
+
+    // --- [CREATION]
+
+    [MethodShape]
+    public static Fin<ArcChain> Validated(Seq<CircularArc> arcs, double tolerance)
+        => from valid in (guard<Error>(!arcs.IsEmpty, () => new GeometryReason.Cardinality<int>(arcs.Count)).ToFin(),
+                guard<Error>(tolerance is > 0d and < double.PositiveInfinity, () => new GeometryReason.Range<double>(tolerance)).ToFin(),
+                arcs.Map(static (arc, index) => guard<Error>(arc.Length is > 0d and < double.PositiveInfinity && Complex.IsFinite(arc.End),
+                    () => new GeometryReason.Degenerate<CircularArc>(arc, index)).ToFin()).Traverse(identity).As(),
+                arcs.Zip(arcs.Tail).Map((pair, index) =>
+                    guard<Error>(Complex.Abs(pair.First.End - pair.Second.Start) <= tolerance,
+                        () => new GeometryReason.Shape<(CircularArc, CircularArc)>(pair, index + 1)).ToFin()).Traverse(identity).As())
+               .Apply(static (_, _, _, _) => unit).As()
+           let merged = arcs.Tail.Fold(Seq(arcs[0]), (held, arc) =>
+               Complex.Abs(held[^1].Center - arc.Center) <= tolerance
+               && double.Abs(held[^1].Radius - arc.Radius) <= tolerance
+               && double.Sign(held[^1].Sweep) == double.Sign(arc.Sweep)
+                   ? held.Init.Add(held[^1] with { Sweep = held[^1].Sweep + arc.Sweep })
+                   : held.Add(arc))
+           let chain = new ArcChain(merged, tolerance)
+           from measured in guard<Error>(double.IsFinite(chain.Length) && chain.Reached.Zip(chain.Reached.Skip(1)).All(static pair => pair.First < pair.Second),
+               () => new GeometryReason.Range<double>(chain.Length)).ToFin()
+           select chain;
+
+    public static Fin<ArcChain> About(Complex start, Seq<ArcTurn> turns, double tolerance)
+        => turns.Map(static (turn, index) => (Turn: turn, Index: index)).FoldM(Seq<CircularArc>(),
+                (arcs, row) => row.Turn.Resolve(arcs.Last, start, turns.At(row.Index + 1), tolerance, row.Index)
+                    .Map(next => next.Match(arcs.Add, () => arcs))).As()
+            .Bind(arcs => Validated(arcs, tolerance));
+
+    // --- [STATIONS]
+
+    public (Complex Point, Complex Tangent, int Index) At(double along) {
+        (int index, double t) = Locate(along);
+        CircularArc arc = Arcs[index];
+        Complex point = arc.At(t);
+        return (point, arc.Heading(point), index);
+    }
+
+    private (int Index, double Local) Locate(double along) {
+        double reach = along * Length;
+        int found = Reached.AsSpan(1).BinarySearch(reach);
+        int index = int.Min(found < 0 ? ~found : found, Arcs.Count - 1);
+        return (index, (reach - Reached[index]) / (Reached[index + 1] - Reached[index]));
+    }
+
+    private double Station(int index, double local) => double.Lerp(Reached[index], Reached[index + 1], local) / Length;
+
+    private double Seam(double station) => station is 1d && IsClosed ? 0d : station;
 
     public Seq<double> ParametersAt(Complex point)
         => Deduplicated(Arcs.Map((arc, index) => arc.ParametersAt(point, Tolerance).Map(local => Station(index, local))).Flatten());
+
+    private Seq<double> Deduplicated(Seq<double> stations) {
+        double threshold = Tolerance / Length;
+        return toSeq(stations.Map(Seam).Order()).Fold(Seq<double>(), (held, station) =>
+            held.Last.Exists(prior => station - prior <= threshold) ? held : held.Add(station));
+    }
+
+    public Option<(double Along, Complex Point, double Distance, int Index)> Closest(Complex point)
+        => Complex.IsFinite(point)
+            ? Some(Arcs.Map((arc, index) => {
+                (double local, Complex hit, double distance) = arc.Closest(point);
+                return (Along: Station(index, local), Point: hit, Distance: distance, Index: index);
+            }).MinBy(static row => row.Distance))
+            : None;
+
+    public Fin<Seq<(double Along, Complex Point, Complex Tangent, int Index)>> Sample(double chordTolerance, int minimumPerArc = 1)
+        => CircularArc.Sampling(chordTolerance, minimumPerArc).Bind(_ => Arcs.Map((arc, index) => arc.Sampled(chordTolerance, minimumPerArc)
+                .Map(samples => (index > 0 ? samples.Tail : samples).Map(sample =>
+                    (Station(index, sample.Parameter), sample.Point, sample.Tangent, index))))
+            .Traverse(identity).As().Map(static groups => groups.Flatten().Strict()));
+
+    // --- [CROSSINGS]
 
     public Seq<double> Crossings(Complex through, Complex direction)
         => Deduplicated(LineHits(through, direction).Map(static hit => hit.Station));
@@ -76,9 +151,6 @@ public sealed partial class ArcChain {
                     : held.Add(row));
     }
 
-    [IgnoreMember]
-    private STRtree<(CircularArc Arc, int Index)> Index => field ??= Indexed(Arcs);
-
     private static STRtree<(CircularArc Arc, int Index)> Indexed(Seq<CircularArc> arcs) {
         STRtree<(CircularArc Arc, int Index)> tree = new();
         arcs.Map(static (arc, index) => (Item: arc, Index: index)).Iter(row => tree.Insert(EnvelopeOf(row.Item), (row.Item, row.Index)));
@@ -91,73 +163,9 @@ public sealed partial class ArcChain {
         return new(min.Real - padding, max.Real + padding, min.Imaginary - padding, max.Imaginary + padding);
     }
 
-    public Option<(double Along, Complex Point, double Distance, int Index)> Closest(Complex point)
-        => Complex.IsFinite(point)
-            ? Some(Arcs.Map((arc, index) => {
-                (double local, Complex hit, double distance) = arc.Closest(point);
-                return (Along: Station(index, local), Point: hit, Distance: distance, Index: index);
-            }).MinBy(static row => row.Distance))
-            : None;
+    // --- [TRANSFORMS]
 
-    public Fin<Seq<(double Along, Complex Point, Complex Tangent, int Index)>> Sample(double chordTolerance, int minimumPerArc = 1)
-        => CircularArc.Sampling(chordTolerance, minimumPerArc).Bind(_ => Arcs.Map((arc, index) => arc.Sampled(chordTolerance, minimumPerArc)
-                .Map(samples => (index > 0 ? samples.Tail : samples).Map(sample =>
-                    (Station(index, sample.Parameter), sample.Point, sample.Tangent, index))))
-            .Traverse(identity).As().Map(static groups => groups.Flatten().Strict()));
-
-    private Seq<double> Deduplicated(Seq<double> stations) {
-        double threshold = Tolerance / Length;
-        return toSeq(stations.Map(Seam).Order()).Fold(Seq<double>(), (held, station) =>
-            held.Last.Exists(prior => station - prior <= threshold) ? held : held.Add(station));
-    }
-
-    private double Station(int index, double local) => double.Lerp(Reached[index], Reached[index + 1], local) / Length;
-
-    private double Seam(double station) => station is 1d && IsClosed ? 0d : station;
-
-    [IgnoreMember]
-    private double[] Reached => field ??= [.. Arcs.Scan(0d, static (sum, arc) => sum + arc.Length)];
-
-    public (Complex Point, Complex Tangent, int Index) At(double along) {
-        (int index, double t) = Locate(along);
-        CircularArc arc = Arcs[index];
-        Complex point = arc.At(t);
-        return (point, arc.Heading(point), index);
-    }
-
-    private (int Index, double Local) Locate(double along) {
-        double reach = along * Length;
-        int found = Reached.AsSpan(1).BinarySearch(reach);
-        int index = int.Min(found < 0 ? ~found : found, Arcs.Count - 1);
-        return (index, (reach - Reached[index]) / (Reached[index + 1] - Reached[index]));
-    }
-
-    [MethodShape]
-    public static Fin<ArcChain> Validated(Seq<CircularArc> arcs, double tolerance)
-        => from valid in (guard<Error>(!arcs.IsEmpty, () => new GeometryReason.Cardinality<int>(arcs.Count)).ToFin(),
-                guard<Error>(tolerance is > 0d and < double.PositiveInfinity, () => new GeometryReason.Range<double>(tolerance)).ToFin(),
-                arcs.Map(static (arc, index) => guard<Error>(arc.Length is > 0d and < double.PositiveInfinity && Complex.IsFinite(arc.End),
-                    () => new GeometryReason.Degenerate<CircularArc>(arc, index)).ToFin()).Traverse(identity).As(),
-                arcs.Zip(arcs.Tail).Map((pair, index) =>
-                    guard<Error>(Complex.Abs(pair.First.End - pair.Second.Start) <= tolerance,
-                        () => new GeometryReason.Shape<(CircularArc, CircularArc)>(pair, index + 1)).ToFin()).Traverse(identity).As())
-               .Apply(static (_, _, _, _) => unit).As()
-           let merged = arcs.Tail.Fold(Seq(arcs[0]), (held, arc) =>
-               Complex.Abs(held[^1].Center - arc.Center) <= tolerance
-               && double.Abs(held[^1].Radius - arc.Radius) <= tolerance
-               && double.Sign(held[^1].Sweep) == double.Sign(arc.Sweep)
-                   ? held.Init.Add(held[^1] with { Sweep = held[^1].Sweep + arc.Sweep })
-                   : held.Add(arc))
-           let chain = new ArcChain(merged, tolerance)
-           from measured in guard<Error>(double.IsFinite(chain.Length) && chain.Reached.Zip(chain.Reached.Skip(1)).All(static pair => pair.First < pair.Second),
-               () => new GeometryReason.Range<double>(chain.Length)).ToFin()
-           select chain;
-
-    public static Fin<ArcChain> About(Complex start, Seq<ArcTurn> turns, double tolerance)
-        => turns.Map(static (turn, index) => (Turn: turn, Index: index)).FoldM(Seq<CircularArc>(),
-                (arcs, row) => row.Turn.Resolve(arcs.Last, start, turns.At(row.Index + 1), tolerance, row.Index)
-                    .Map(next => next.Match(arcs.Add, () => arcs))).As()
-            .Bind(arcs => Validated(arcs, tolerance));
+    public ArcChain Reversed() => new(Arcs.Rev().Map(static arc => arc.Reversed()).Strict(), Tolerance);
 
     public Fin<ArcChain> Joined(ArcChain next) => Validated(Arcs + next.Arcs, double.Max(Tolerance, next.Tolerance));
 

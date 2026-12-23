@@ -5,7 +5,7 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Typography;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum TextMove {
     Left,
@@ -23,9 +23,14 @@ public enum TextMove {
 }
 
 public sealed record TextEditorState(TextSelection Selection, string BaselineText) {
-    private const int MaxUndoDepth = 128;
+    private enum Change {
+        None,
+        Typing,
+        Backspace,
+        ForwardDelete,
+    }
 
-    public TextEditorState(TextSelection selection) : this(selection, selection.Text) { }
+    private const int MaxUndoDepth = 128;
 
     private Option<TextSelection> BeforeComposition { get; init; }
     public Seq<TextSelection> UndoHistory { get; init; }
@@ -35,12 +40,7 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
     public Option<string> PendingConfirmation { get; init; }
     private Change LastKind { get; init; }
 
-    private enum Change {
-        None,
-        Typing,
-        Backspace,
-        ForwardDelete,
-    }
+    public TextEditorState(TextSelection selection) : this(selection, selection.Text) { }
 
     public bool CanUndo => !UndoHistory.IsEmpty || IsComposing;
 
@@ -50,11 +50,15 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
 
     public bool Dirty => !string.Equals(Selection.Text, BaselineText, StringComparison.Ordinal) || IsComposing;
 
+    private TextSelection BeforeEdit => BeforeComposition.IfNone(Selection.Unmarked);
+
     public static TextEditorState From(TextSelection selection, string? baseline = null, int revision = 0)
         => new(selection, baseline ?? selection.Text) {
             Revision = revision,
             BeforeComposition = selection.Marked.Filter(static range => range.Start < range.End).Map(_ => selection.Unmarked()),
         };
+
+    // --- [EDITING]
 
     public static string Normalize(string text, TextRules rules) {
         (string source, string separator) = LineInput(text, rules);
@@ -134,6 +138,8 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
         return target == start ? this : Saved(Selection.Replaced(new TextSelection(""), Some((start, target)), marking: false), kind);
     }
 
+    // --- [NAVIGATION]
+
     internal TextEditorState Move(TextMove move, bool extend, Option<Typeset> typeset, float pageHeight) {
         (int start, int end) = Selection.Range;
         int focus = TextSelection.ClampUtf16(Selection.Text, Selection.Focus);
@@ -161,6 +167,8 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
         TextEditorState settled = Settle(commit: true, rules);
         return settled.Navigated(settled.Selection.WithRange(anchor, focus, affinity));
     }
+
+    // --- [HISTORY]
 
     public (TextEditorState State, bool Changed) Undo() => Recalled(undo: true);
 
@@ -196,8 +204,6 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
             PendingConfirmation = None,
             LastKind = Change.None,
         };
-
-    private TextSelection BeforeEdit => BeforeComposition.IfNone(Selection.Unmarked);
 
     private (TextEditorState State, bool Accepted) Accepted(TextSelection next, TextRules rules, Change kind)
         => FitsLength(next.Text, rules) ? (Saved(next, kind), true) : (this, false);

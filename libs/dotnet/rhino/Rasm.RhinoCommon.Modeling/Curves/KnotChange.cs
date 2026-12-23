@@ -40,9 +40,9 @@ public closed record KnotChange {
     public sealed record Spaced(double Step, bool Periodic = false) : KnotChange;
     public sealed record Rational(bool Value) : KnotChange;
 
-    // --- [BASIS]
-
     internal const int MaximumDegree = 11;
+
+    // --- [BASIS]
 
     private static Interval PointCounts(int degree, int limit) => new(degree + 1d, limit);
 

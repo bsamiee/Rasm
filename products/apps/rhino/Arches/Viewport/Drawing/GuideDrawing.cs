@@ -16,16 +16,29 @@ namespace Arches.Viewport.Drawing;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class GuideDrawing {
-
-    // --- [PAINT]
-
-    private static ColorBinding.Set Rgb(double red, double green, double blue) => new(new Unicolour(ColourSpace.Rgb255, red, green, blue));
-
     public static ColorBinding Ground { get; } = new ColorBinding.Inherit(new ThemeKey.Ground(), []);
     public static ColorBinding Ink { get; } = WidgetStyleSheet.Ink;
     public static ColorBinding Active { get; } = Visible(new ColorBinding.Pair(Rgb(0, 104, 102), Rgb(111, 226, 209)), 4.5d);
     public static ColorBinding Caught { get; } = Visible(new ColorBinding.Pair(Rgb(156, 31, 108), Rgb(255, 161, 211)), 4.5d);
     public static ColorBinding Fault { get; } = WidgetStyleSheet.Refused;
+
+    private static readonly WidgetStyle s_ink = new() {
+        Stroke = Some<WidgetPaint>(Ink), Ink = Some<WidgetPaint>(Ink), HaloWidth = 0d, Depth = WidgetDepth.XRay,
+        OccludedOpacity = 0.28d, OccludedDash = Mark.Drawn, Reveal = WidgetReveal.Always,
+    };
+
+    private static readonly WidgetStyle s_struck = s_ink with { Width = Some<Scalar>(1.55d) };
+    private static readonly WidgetStyle s_enclosing = s_ink with { Width = Some<Scalar>(1d), Dash = Mark.Drawn, Opacity = Some<Scalar>(0.64d) };
+
+    private static readonly Seq<ColorBinding> s_compass = [
+        Active,
+        Visible(new ColorBinding.Pair(Rgb(139, 65, 14), Rgb(240, 168, 108))),
+        Visible(new ColorBinding.Pair(Rgb(77, 97, 20), Rgb(186, 206, 116))),
+    ];
+
+    // --- [PAINT]
+
+    private static ColorBinding.Set Rgb(double red, double green, double blue) => new(new Unicolour(ColourSpace.Rgb255, red, green, blue));
 
     internal static ColorBinding Visible(ColorBinding color, double ratio = 3d) => color.With(new ColorModifier.Legible(new ThemeKey.Ground(), ratio));
 
@@ -35,18 +48,6 @@ internal static class GuideDrawing {
         => Some<WidgetPaint>(new ColorBinding.Pair(
             Faded(color, light),
             Faded(color, dark)));
-
-    private static readonly WidgetStyle s_ink = new() {
-        Stroke = Some<WidgetPaint>(Ink), Ink = Some<WidgetPaint>(Ink), HaloWidth = 0d, Depth = WidgetDepth.XRay,
-        OccludedOpacity = 0.28d, OccludedDash = Mark.Drawn, Reveal = WidgetReveal.Always,
-    };
-    private static readonly WidgetStyle s_struck = s_ink with { Width = Some<Scalar>(1.55d) };
-    private static readonly WidgetStyle s_enclosing = s_ink with { Width = Some<Scalar>(1d), Dash = Mark.Drawn, Opacity = Some<Scalar>(0.64d) };
-    private static readonly Seq<ColorBinding> s_compass = [
-        Active,
-        Visible(new ColorBinding.Pair(Rgb(139, 65, 14), Rgb(240, 168, 108))),
-        Visible(new ColorBinding.Pair(Rgb(77, 97, 20), Rgb(186, 206, 116))),
-    ];
 
     internal static WidgetPart Trace(Primitive primitive, WidgetStyle style) => Traces(style, primitive);
     private static WidgetPart Traces(WidgetStyle style, params Seq<Primitive> paths) => new(paths) { Role = WidgetRole.Trace, Style = style };

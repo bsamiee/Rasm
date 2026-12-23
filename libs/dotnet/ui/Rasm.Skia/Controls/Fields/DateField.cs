@@ -297,6 +297,37 @@ file sealed record Clock<TDate>(
 file static class Clock {
     internal static LocalDate Epoch { get; } = new(2000, 1, 1);
 
+    internal static Clock<LocalDate> Dates { get; } = new(
+        static held => (double)(held.Day - 1) / (Slots(held) - 1),
+        static (held, share, gear) => {
+            int stride = gear == Gear.Coarse ? NodaConstants.DaysPerWeek : 1;
+            int last = Slots(held) - 1;
+            int slot = (int)double.Min(Slot(share, (double)last / stride) * stride, last);
+            return new LocalDate(held.Year, held.Month, slot + 1, held.Calendar);
+        },
+        static (held, units, gear) => gear == Gear.Coarse ? held.PlusMonths(units) : held.PlusDays(units)) {
+        Days = Some(Lens.identity<LocalDate>()),
+    };
+
+    internal static Clock<LocalDateTime> Moments { get; } = new(
+        static held => ((held.Day - 1) * NodaConstants.HoursPerDay + (double)held.Hour) / (Slots(held.Date) * NodaConstants.HoursPerDay - 1),
+        static (held, share, gear) => {
+            int days = Slots(held.Date);
+            double hour = share * (days * NodaConstants.HoursPerDay - 1d);
+            return gear == Gear.Fine
+                ? held.PlusHours((long)double.Round(hour, MidpointRounding.ToEven) - (held.Day - 1L) * NodaConstants.HoursPerDay - held.Hour)
+                : Dates.Positioned(held.Date, double.Clamp((hour - held.Hour) / ((days - 1d) * NodaConstants.HoursPerDay), 0d, 1d), gear).At(held.TimeOfDay);
+        },
+        static (held, units, gear) => gear == Gear.Fine ? held.PlusHours(units)
+            : gear == Gear.Coarse ? held.PlusMonths(units) : held.PlusDays(units)) {
+        Days = Some(Lens<LocalDateTime, LocalDate>.New(static held => held.Date, static day => held => day + held.TimeOfDay)),
+    };
+
+    internal static Clock<YearMonth> Months { get; } = new(
+        static held => (double)(held.Month - 1) / (held.Calendar.GetMonthsInYear(held.Year) - 1),
+        static (held, share, _) => new YearMonth(held.Year, (int)Slot(share, held.Calendar.GetMonthsInYear(held.Year) - 1) + 1, held.Calendar),
+        static (held, units, gear) => gear == Gear.Coarse ? held.OnDayOfMonth(1).PlusYears(units).ToYearMonth() : held.PlusMonths(units));
+
     internal static Fin<LocalDate> InCalendar(LocalDate day, CalendarSystem calendar)
         => day.Calendar == calendar ? day : Try.lift(() => day.WithCalendar(calendar)).Run()
             .MapFail(error => Fault.Of(SkiaReason.Range, day, inner: error));
@@ -328,18 +359,6 @@ file static class Clock {
 
     private static double Slot(double share, double last) => double.Round(share * last, MidpointRounding.ToEven);
 
-    internal static Clock<LocalDate> Dates { get; } = new(
-        static held => (double)(held.Day - 1) / (Slots(held) - 1),
-        static (held, share, gear) => {
-            int stride = gear == Gear.Coarse ? NodaConstants.DaysPerWeek : 1;
-            int last = Slots(held) - 1;
-            int slot = (int)double.Min(Slot(share, (double)last / stride) * stride, last);
-            return new LocalDate(held.Year, held.Month, slot + 1, held.Calendar);
-        },
-        static (held, units, gear) => gear == Gear.Coarse ? held.PlusMonths(units) : held.PlusDays(units)) {
-        Days = Some(Lens.identity<LocalDate>()),
-    };
-
     internal static Clock<LocalTime> Times(bool cyclic) {
         long last = LocalTime.MaxValue.NanosecondOfDay;
         static long Unit(Gear gear) => gear == Gear.Fine ? NodaConstants.NanosecondsPerSecond
@@ -350,23 +369,4 @@ file static class Clock {
                 ? held.PlusNanoseconds(units % (NodaConstants.NanosecondsPerDay / Unit(gear)) * Unit(gear))
                 : LocalTime.FromNanosecondsSinceMidnight((long)double.Clamp(held.NanosecondOfDay + units * (double)Unit(gear), 0d, last)));
     }
-
-    internal static Clock<LocalDateTime> Moments { get; } = new(
-        static held => ((held.Day - 1) * NodaConstants.HoursPerDay + (double)held.Hour) / (Slots(held.Date) * NodaConstants.HoursPerDay - 1),
-        static (held, share, gear) => {
-            int days = Slots(held.Date);
-            double hour = share * (days * NodaConstants.HoursPerDay - 1d);
-            return gear == Gear.Fine
-                ? held.PlusHours((long)double.Round(hour, MidpointRounding.ToEven) - (held.Day - 1L) * NodaConstants.HoursPerDay - held.Hour)
-                : Dates.Positioned(held.Date, double.Clamp((hour - held.Hour) / ((days - 1d) * NodaConstants.HoursPerDay), 0d, 1d), gear).At(held.TimeOfDay);
-        },
-        static (held, units, gear) => gear == Gear.Fine ? held.PlusHours(units)
-            : gear == Gear.Coarse ? held.PlusMonths(units) : held.PlusDays(units)) {
-        Days = Some(Lens<LocalDateTime, LocalDate>.New(static held => held.Date, static day => held => day + held.TimeOfDay)),
-    };
-
-    internal static Clock<YearMonth> Months { get; } = new(
-        static held => (double)(held.Month - 1) / (held.Calendar.GetMonthsInYear(held.Year) - 1),
-        static (held, share, _) => new YearMonth(held.Year, (int)Slot(share, held.Calendar.GetMonthsInYear(held.Year) - 1) + 1, held.Calendar),
-        static (held, units, gear) => gear == Gear.Coarse ? held.OnDayOfMonth(1).PlusYears(units).ToYearMonth() : held.PlusMonths(units));
 }

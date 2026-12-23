@@ -6,15 +6,18 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Mounting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record Latch {
+    internal sealed record Part(Seq<Key> Owner, Option<(Gesture Gesture, Track Track)> Active) : Latch(Owner);
 
-    // --- [OWNERSHIP]
-
-    private Latch(Seq<Key> owner) => Owner = owner;
+    internal sealed record Scroll(Seq<Key> Owner) : Latch(Owner) {
+        internal bool Active { get; init; }
+    }
 
     internal Seq<Key> Owner { get; }
+
+    private Latch(Seq<Key> owner) => Owner = owner;
 
     internal bool Live
         => this switch {
@@ -28,27 +31,17 @@ internal closed record Latch {
             Scroll => [],
         };
 
-    internal bool Owned(HitMap map)
-        => Owner.Head.Exists(pane => !map.Inert(pane)) && this switch {
-            Part part => map.EnabledPartAt(part.Owner).IsSome,
-            Scroll scroll => map.ScrollerAt(scroll.Owner).IsSome,
-        };
-
     internal Latch Rested
         => this switch {
             Part part => part with { Active = None },
             Scroll scroll => scroll with { Active = false },
         };
 
-    // --- [CASES]
-
-    internal sealed record Part(Seq<Key> Owner, Option<(Gesture Gesture, Track Track)> Active) : Latch(Owner);
-
-    internal sealed record Scroll(Seq<Key> Owner) : Latch(Owner) {
-        internal bool Active { get; init; }
-    }
-
-    // --- [ROUTING]
+    internal bool Owned(HitMap map)
+        => Owner.Head.Exists(pane => !map.Inert(pane)) && this switch {
+            Part part => map.EnabledPartAt(part.Owner).IsSome,
+            Scroll scroll => map.ScrollerAt(scroll.Owner).IsSome,
+        };
 
     internal static Mount Received(Mount mount, Key pane, EditPhase phase, SKPoint at, Gesture input, NodaTime.Duration now) {
         Option<SKPoint> valid = InputCoordinates.OptionalFinite(at);

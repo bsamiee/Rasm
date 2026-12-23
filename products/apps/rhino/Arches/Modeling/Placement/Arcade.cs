@@ -1,6 +1,6 @@
 namespace Arches.Modeling.Placement;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Arcade(int Bays = 1) {
     public Option<double> Pier { get; init; }

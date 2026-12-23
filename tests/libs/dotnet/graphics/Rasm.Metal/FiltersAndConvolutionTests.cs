@@ -56,22 +56,6 @@ public sealed class FiltersAndConvolutionTests {
         Expect.Close([.. convolved.View.Span], [.. correlated.View.Span], 1e-4f);
     }
 
-    public static TheoryData<ImageFilter> IncompleteKernels { get; } = [
-        new ImageFilter.Correlation(2, 3, [1f, 0f, 1f, 0f, 1f], WrapMode.Clamp),
-        new ImageFilter.Dilate(2, 3, [0f, 0f, 0f, 0f, 0f]),
-    ];
-
-    [Theory]
-    [MemberData(nameof(IncompleteKernels), DisableDiscoveryEnumeration = true)]
-    public async Task AFilterRefusesAnIncompleteKernelWithItsCountReason(ImageFilter filter) {
-        PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
-        PixelPass source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.One), extent);
-
-        _ = await Expect.FailReasonAsync(PassEncoder.Rendered(new PixelPass.Filtered(source, filter), extent), ImagingReason.Miscounted);
-    }
-
-    // --- [RESAMPLING]
-
     [Theory]
     [InlineData(false, 22f, 1176f)]
     [InlineData(true, 186f, 38024f)]
@@ -104,6 +88,22 @@ public sealed class FiltersAndConvolutionTests {
         Assert.All(inside, point => Assert.Equal(1f, result.View.Span[point.Y, point.X].X, 1e-5f));
         Assert.All(outside, point => Assert.Equal(0f, result.View.Span[point.Y, point.X].X, 1e-5f));
     }
+
+    public static TheoryData<ImageFilter> IncompleteKernels { get; } = [
+        new ImageFilter.Correlation(2, 3, [1f, 0f, 1f, 0f, 1f], WrapMode.Clamp),
+        new ImageFilter.Dilate(2, 3, [0f, 0f, 0f, 0f, 0f]),
+    ];
+
+    [Theory]
+    [MemberData(nameof(IncompleteKernels), DisableDiscoveryEnumeration = true)]
+    public async Task AFilterRefusesAnIncompleteKernelWithItsCountReason(ImageFilter filter) {
+        PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
+        PixelPass source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.One), extent);
+
+        _ = await Expect.FailReasonAsync(PassEncoder.Rendered(new PixelPass.Filtered(source, filter), extent), ImagingReason.Miscounted);
+    }
+
+    // --- [RESAMPLING]
 
     public static TheoryData<int, int, float[]> NearestScales { get; } = new() {
         { 5, 2, [1f, 3f] },

@@ -10,10 +10,6 @@ namespace Rasm.RhinoCommon.Display.Conduits;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class FigureScene : IDisposable {
-    private readonly Lock _gate = new();
-    private Frame? _frame;
-    private bool _closed;
-
     private sealed class Frame(Scoped<EnvIO> resources, BoundingBox bounds,
         FrozenDictionary<DisplayImage, Image> images, Func<DisplayPipeline, Fin<Unit>> paint) {
         private readonly Lock _gate = new();
@@ -53,6 +49,10 @@ internal sealed class FigureScene : IDisposable {
                 resources.Dispose();
         }
     }
+
+    private readonly Lock _gate = new();
+    private Frame? _frame;
+    private bool _closed;
 
     internal BoundingBox Bounds => Volatile.Read(ref _frame)?.Bounds ?? BoundingBox.Empty;
 

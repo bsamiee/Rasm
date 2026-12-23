@@ -38,6 +38,10 @@ internal closed record Mark {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class SettingOut {
+    private static readonly ICache<(ArchType Type, ArchCrown Crown, int Lobes, double Low, double High, Seq<double> Landmarks),
+        Seq<(double Rise, Complex Center)>> s_loci = new ConcurrentLruBuilder<
+            (ArchType Type, ArchCrown Crown, int Lobes, double Low, double High, Seq<double> Landmarks), Seq<(double Rise, Complex Center)>>()
+        .WithCapacity(64).WithAtomicGetOrAdd().Build();
 
     // --- [GEOMETRY]
 
@@ -136,11 +140,6 @@ internal static class SettingOut {
     }
 
     // --- [LOCI]
-
-    private static readonly ICache<(ArchType Type, ArchCrown Crown, int Lobes, double Low, double High, Seq<double> Landmarks),
-        Seq<(double Rise, Complex Center)>> s_loci = new ConcurrentLruBuilder<
-            (ArchType Type, ArchCrown Crown, int Lobes, double Low, double High, Seq<double> Landmarks), Seq<(double Rise, Complex Center)>>()
-        .WithCapacity(64).WithAtomicGetOrAdd().Build();
 
     private static Option<Complex> Visible(Option<Complex> center) => center.Filter(static at => at.Magnitude < 1.36);
 

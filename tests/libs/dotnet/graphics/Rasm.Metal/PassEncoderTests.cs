@@ -85,7 +85,7 @@ public sealed class PassEncoderTests(TestHost host) {
         ], TextureSamples.ReadRgba16(output));
     }
 
-    // --- [FRAMES]
+    // --- [SUBMISSIONS]
 
     [Fact(Timeout = 15000)]
     public async Task CancellingAWaitAllowsAnotherWaitOnTheSameSubmission() {
@@ -189,7 +189,7 @@ public sealed class PassEncoderTests(TestHost host) {
         Assert.Equal(original, kept);
     }
 
-    // --- [FILTERS]
+    // --- [UNWRITTEN_TARGETS]
 
     public static TheoryData<ImageFilter> AbandonedFilters { get; } = [
         new ImageFilter.Gaussian(8d, WrapMode.Clamp),

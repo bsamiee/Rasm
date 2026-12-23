@@ -18,22 +18,21 @@ using SuperLinq;
 
 namespace Rasm.Skia.Mounting;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class InterfaceSession<TState> : IDisposable where TState : notnull {
-
-    // --- [STATE]
-
-    private static readonly Seq<(Key Key, Seq<Key> Segments)> s_properties = toSeq(Property.Derived<TState>()
-        .Map(static property => (property.Key, new Key.Path([property.Key]).Segments))
-        .Filter(static property => !property.Segments.IsEmpty).OrderByDescending(static property => property.Segments.Count)).Strict();
-
     private sealed record Held(Mount Mount, SessionState State, Snapshot<TState> Snapshot, long Revision) {
         internal Seq<(Key Key, Toast Toast, NodaTime.Duration Lifetime)> Toasts { get; init; }
         internal Seq<(object Asked, PaneContent Pane, IO<Unit> Dismissed, Option<(Key Pane, Key Node)> Returns)> Questions { get; init; }
         internal Option<(string Query, Seq<Row<TState>> Rows)> Search { get; init; }
         internal Option<UnitPoint> DockEdge { get; init; }
         internal Option<Key> SceneHover { get; init; }
+        internal HashMap<KeyName, (KeyModifiers Modifiers, IO<Unit> Released)> Holding { get; init; }
+        internal Option<PendingChord<Binding>> Pending { get; init; }
+        internal LivePictures.State Pictures { get; init; } = new();
+        internal FrameSchedule Schedule { get; init; } = new FrameSchedule.Event();
+        private uint Told { get; init; }
+
         internal SessionView View => new(Mount.Stage, State.Layout.Panel, State.Layout.Tool, State.Hidden) {
             Spot = State.Spot,
             Hover = from key in State.Hovered
@@ -41,11 +40,6 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                     from frame in Mount.Laid.Map.Staged(path)
                     select (key, frame),
         };
-        internal HashMap<KeyName, (KeyModifiers Modifiers, IO<Unit> Released)> Holding { get; init; }
-        internal Option<PendingChord<Binding>> Pending { get; init; }
-        internal LivePictures.State Pictures { get; init; } = new();
-        internal FrameSchedule Schedule { get; init; } = new FrameSchedule.Event();
-        private uint Told { get; init; }
 
         internal Held Notified(Toast toast, Messages messages)
             => this with {
@@ -57,6 +51,10 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private sealed record Binding(Func<Held, Fin<(Held Next, Dispatch Dispatch)>> Struck) {
         internal Option<IO<Unit>> Released { get; init; }
     }
+
+    private static readonly Seq<(Key Key, Seq<Key> Segments)> s_properties = toSeq(Property.Derived<TState>()
+        .Map(static property => (property.Key, new Key.Path([property.Key]).Segments))
+        .Filter(static property => !property.Segments.IsEmpty).OrderByDescending(static property => property.Segments.Count)).Strict();
 
     private readonly LivePictures _pictures;
     private readonly SessionPanes<TState> _panes;
@@ -114,7 +112,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     private NodaTime.Duration Now => _clock.GetElapsedTime(_epoch).ToDuration();
 
-    // --- [LIFETIME]
+    // --- [LIFECYCLE]
 
     internal static IO<InterfaceSession<TState>> Opened(IPaneHost host, Store<TState> store, StateSource<SessionLayout> layout, Interface<TState> declared, TimeProvider clock)
         => (from context in IO.lift(static () => Optional(SynchronizationContext.Current).Map(static held => (Context: held, Thread: Thread.CurrentThread)))
@@ -245,8 +243,6 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private Fin<(Held Next, Dispatch Dispatch)> Unsearched(Held held)
         => Reshown(held with { Search = None }, held.State)
             .Map(shown => (shown.Next, shown.Dispatch with { Effects = shown.Dispatch.Effects.Add(CommandState.CancelPreview(held.Snapshot)) }));
-
-    // --- [SIGNALS]
 
     private IO<bool> Answered(HostSignal signal)
         => signal switch {
@@ -379,7 +375,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     private static Fin<(Held Next, Dispatch Dispatch)> Unchanged(Held held) => (held, Dispatch.Empty);
 
-    // --- [RUN]
+    // --- [TURNS]
 
     private static Option<Key> Hovered(Held held) {
         Mount mount = held.Mount;

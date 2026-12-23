@@ -412,9 +412,9 @@ public sealed unsafe class Snapshots : NamedTable {
 file sealed class SnapshotInterpreter(IO<Instant> now, RhinoDoc doc, SnapshotName name) : StoreInterpreter(now) {
     private const int HeaderLength = sizeof(int) + sizeof(long) + sizeof(byte);
 
-    // --- [DOCUMENTS]
-
     protected override StoreCapabilities Capabilities => StoreCapabilities.Documents | StoreCapabilities.DeleteDocument;
+
+    // --- [DOCUMENTS]
 
     protected override Fin<Execution<Option<Stored<EncodedBytes>>>> GetDocument(string collection, string key)
         => Addressed(collection, key).Map(client => Execution.Direct(Chunk(client)));

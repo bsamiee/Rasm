@@ -101,6 +101,8 @@ public sealed class ScalerCoreImagePresenterTests(TestHost host, ViewportTarget 
         Expect.Close([leftTop, rightTop, leftBottom, rightBottom], interiors, 0.03f);
     }
 
+    private static PixelPass Plane(PixelExtent extent, Vector4 value) => TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => value), extent).Opaque;
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -288,6 +290,4 @@ public sealed class ScalerCoreImagePresenterTests(TestHost host, ViewportTarget 
 
         Assert.All(actual, pixel => Assert.Equal(visible ? Vector4.One : Vector4.Zero, pixel));
     }
-
-    private static PixelPass Plane(PixelExtent extent, Vector4 value) => TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => value), extent).Opaque;
 }

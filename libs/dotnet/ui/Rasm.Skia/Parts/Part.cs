@@ -6,11 +6,43 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Parts;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public closed partial record Part {
+    public sealed record Press(Func<SKRect, IO<Unit>> Run) : Part {
+        public Option<NodaTime.Duration> Repeats { get; init; }
+        public Option<Func<SKRect, IO<Unit>>> RepeatAction { get; init; }
+        public Option<IO<Unit>> Cancelled { get; init; }
+        public Option<Func<SKRect, IO<Unit>>> Secondary { get; init; }
+        public Option<IO<Unit>> Reset { get; init; }
+        public Option<IO<Unit>> Delete { get; init; }
 
-    // --- [TARGETS]
+        public Option<Func<SKRect, IO<Unit>>> Activated { get; init; }
+        public Option<Func<bool, IO<Unit>>> Held { get; init; }
+
+        internal Reply Holding(SKRect bounds, Func<SKPoint, bool>? hit = null)
+            => new([], Some(new Track(_ => Holding(bounds, hit),
+                gesture => gesture is Gesture.Press press && (hit ?? bounds.Contains)(press.Pointer) ? [Run(bounds)] : Cancelled.ToSeq(),
+                Cancelled.ToSeq)));
+
+        internal bool CanPerform(Act act)
+            => act.SwitchPartially(
+                this,
+                @default: static (_, action) => action.Activates,
+                showMenu: static held => held.Secondary.IsSome,
+                reset: static held => held.Reset.IsSome,
+                delete: static held => held.Delete.IsSome);
+
+        internal Option<IO<Unit>> Acted(Act act, SKRect bounds)
+            => act.SwitchPartially(
+                (Press: this, Bounds: bounds),
+                @default: static (held, action) => action.Activates
+                    ? Some(held.Press.Held.Map(hold => hold(true).Bind(_ => hold(false)).Bind(_ => held.Press.Run(held.Bounds))).IfNone(() => held.Press.Run(held.Bounds)))
+                    : None,
+                showMenu: static held => held.Press.Secondary.Map(secondary => secondary(held.Bounds)),
+                reset: static held => held.Press.Reset,
+                delete: static held => held.Press.Delete);
+    }
 
     internal HashSet<Seq<Key>> Offers(LayoutNode owner)
         => this switch {
@@ -57,41 +89,4 @@ public closed partial record Part {
 
     private static Reply Carried(IO<Transfer> lifted, CursorShape cursor)
         => new([], Some(new Track(static _ => new Reply([], None), static _ => [], static () => []) { Cursor = cursor, Lifted = Some(lifted) }));
-
-    // --- [CASES]
-
-    public sealed record Press(Func<SKRect, IO<Unit>> Run) : Part {
-        public Option<NodaTime.Duration> Repeats { get; init; }
-        public Option<Func<SKRect, IO<Unit>>> RepeatAction { get; init; }
-        public Option<IO<Unit>> Cancelled { get; init; }
-        public Option<Func<SKRect, IO<Unit>>> Secondary { get; init; }
-        public Option<IO<Unit>> Reset { get; init; }
-        public Option<IO<Unit>> Delete { get; init; }
-
-        public Option<Func<SKRect, IO<Unit>>> Activated { get; init; }
-        public Option<Func<bool, IO<Unit>>> Held { get; init; }
-
-        internal Reply Holding(SKRect bounds, Func<SKPoint, bool>? hit = null)
-            => new([], Some(new Track(_ => Holding(bounds, hit),
-                gesture => gesture is Gesture.Press press && (hit ?? bounds.Contains)(press.Pointer) ? [Run(bounds)] : Cancelled.ToSeq(),
-                Cancelled.ToSeq)));
-
-        internal bool CanPerform(Act act)
-            => act.SwitchPartially(
-                this,
-                @default: static (_, action) => action.Activates,
-                showMenu: static held => held.Secondary.IsSome,
-                reset: static held => held.Reset.IsSome,
-                delete: static held => held.Delete.IsSome);
-
-        internal Option<IO<Unit>> Acted(Act act, SKRect bounds)
-            => act.SwitchPartially(
-                (Press: this, Bounds: bounds),
-                @default: static (held, action) => action.Activates
-                    ? Some(held.Press.Held.Map(hold => hold(true).Bind(_ => hold(false)).Bind(_ => held.Press.Run(held.Bounds))).IfNone(() => held.Press.Run(held.Bounds)))
-                    : None,
-                showMenu: static held => held.Press.Secondary.Map(secondary => secondary(held.Bounds)),
-                reset: static held => held.Press.Reset,
-                delete: static held => held.Press.Delete);
-    }
 }

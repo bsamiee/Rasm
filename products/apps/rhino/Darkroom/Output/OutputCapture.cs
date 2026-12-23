@@ -115,6 +115,15 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
 }
 
 internal sealed record OutputEdit(OutputCapture Capture, int Current) {
+    private sealed class CaseProperties : IShapeReader<Seq<Property<OutputEdit>>> {
+        internal static CaseProperties Instance { get; } = new();
+
+        public Seq<Property<OutputEdit>> Read<T>() where T : notnull
+            => Property.Derived<T>().Map(static property => property.Under<OutputEdit>(
+                static edit => edit.Target.Bind(static target => target is T held ? Some(held) : None),
+                static (edit, held) => Conversions.Cast<OutputTarget>(held).Bind(target => edit.Edited(_ => target))));
+    }
+
     private Option<OutputTarget> Target => Capture.Targets.At(Current);
 
     private Fin<OutputEdit> Edited(Func<OutputTarget, Option<OutputTarget>> change)
@@ -158,13 +167,4 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
         Row.Run<OutputEdit>("ExportLut", _ => OutputExport.Lut.Default.Run(doc)),
         Row.Run<OutputEdit>("ExportStMap", _ => new OutputExport.StMap().Run(doc)),
     ];
-
-    private sealed class CaseProperties : IShapeReader<Seq<Property<OutputEdit>>> {
-        internal static CaseProperties Instance { get; } = new();
-
-        public Seq<Property<OutputEdit>> Read<T>() where T : notnull
-            => Property.Derived<T>().Map(static property => property.Under<OutputEdit>(
-                static edit => edit.Target.Bind(static target => target is T held ? Some(held) : None),
-                static (edit, held) => Conversions.Cast<OutputTarget>(held).Bind(target => edit.Edited(_ => target))));
-    }
 }

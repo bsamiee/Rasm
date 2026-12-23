@@ -6,7 +6,7 @@ using SuperLinq;
 
 namespace Rasm.Skia.Layout;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record Overflow(float Content, float Viewport) {
     internal float Max => float.Min(float.MaxNumber(Content - Viewport, 0f), float.MaxValue);
@@ -20,6 +20,8 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
     internal (float Start, float End) Fades { get; init; }
 
     internal float Thumb => ThumbRatio > 0f ? Value / ThumbRatio : 0f;
+
+    // --- [NAVIGATION]
 
     internal float Held(float value) => KeepsEnd && value >= Overflow.Max ? float.PositiveInfinity : value;
 

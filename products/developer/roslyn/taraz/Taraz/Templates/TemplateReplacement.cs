@@ -12,8 +12,6 @@ namespace Taraz;
 internal sealed class TemplateReplacement(IMethodSymbol owner, IAnonymousFunctionOperation lambda, CancellationToken token) {
     private readonly record struct Slot(TextSpan Span, int Parameter, int DotLength, ITypeSymbol? Type);
 
-    internal IMethodSymbol Owner { get; } = owner;
-
     private readonly (SourceText Text, ImmutableArray<Slot> Slots, ImmutableDictionary<int, int?> Positions) _body = Compile(lambda, token);
 
     private readonly bool _isExpression = lambda.Syntax is LambdaExpressionSyntax { ExpressionBody: not null };
@@ -22,6 +20,8 @@ internal sealed class TemplateReplacement(IMethodSymbol owner, IAnonymousFunctio
         .. lambda.Body.Descendants().Select(TargetSymbol).OfType<ISymbol>().Where(static member => member is not IMethodSymbol { MethodKind: MethodKind.DelegateInvoke })
             .Select(OriginalDeclaration).Distinct(SymbolEqualityComparer.Default),
     ];
+
+    internal IMethodSymbol Owner { get; } = owner;
 
     internal (bool Complete, ImmutableDictionary<int, int> Eager) Evaluation(IAnonymousFunctionOperation pattern) {
         ImmutableDictionary<int, int?> inputs = Positions(Uses(pattern));

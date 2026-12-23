@@ -12,7 +12,7 @@ using Rasm.RhinoCommon.Documents.Host;
 
 namespace Arches.Modeling.Masonry;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record ArchRing(double Crown, double Depth) {
     internal const int MaximumStones = 99;
@@ -117,6 +117,26 @@ internal sealed class RingSection {
     private readonly Lazy<(Option<ArcChain> Arcs, Func<double, Complex> At, double End, Seq<double> Breaks)> _extrados;
     private readonly Lazy<(Option<ArcChain> Arcs, Func<double, Complex> At, double End, Seq<double> Breaks)> _raisedExtrados;
 
+    public ArchShape Shape { get; }
+
+    public ArchRing Ring { get; }
+
+    private ArchProfile Profile { get; }
+
+    public Option<Complex> Aim { get; }
+
+    public Option<int> Middle { get; }
+
+    public double KeystoneLimit { get; }
+
+    public Seq<double> Beds { get; }
+
+    public Seq<(double From, double To)> Stones { get; }
+
+    internal bool JointsFit { get; }
+
+    private Func<double, double> Cut { get; }
+
     public RingSection(ArchShape shape, ArchRing ring) {
         (Shape, Profile, Aim) = (shape, shape.Profile, shape.Type.Focus.Map(focus => focus(ring.Slope)));
         int count = ring.Count;
@@ -159,33 +179,15 @@ internal sealed class RingSection {
         });
     }
 
-    public ArchShape Shape { get; }
-
-    public ArchRing Ring { get; }
-
-    private ArchProfile Profile { get; }
-
     public double Length => 2d * Profile.Bedding.Length;
 
-    public Option<Complex> Aim { get; }
-
     // --- [STONES]
-
-    public Option<int> Middle { get; }
-
-    public double KeystoneLimit { get; }
-
-    public Seq<double> Beds { get; }
 
     public Seq<Joint> Sections => _sections.Value.Joints;
 
     internal Seq<double> Stations => _sections.Value.Stations;
 
     public Joint Across(double along) => new(Inner(along), Outer(along));
-
-    public Seq<(double From, double To)> Stones { get; }
-
-    internal bool JointsFit { get; }
 
     public double Raised(int stone) => Middle == Some(stone) ? Ring.KeyProjection : 0d;
 
@@ -227,8 +229,6 @@ internal sealed class RingSection {
 
     public Option<(Complex At, int Arc)> Center(double along)
         => Profile.Bedding.Bed(along).Arc.Map(index => (along > 1d ? -Complex.Conjugate(Profile.Arcs[index].Center) : Profile.Arcs[index].Center, index));
-
-    private Func<double, double> Cut { get; }
 
     public Complex Inner(double along) => Profile.Line.At(Cut(along));
 

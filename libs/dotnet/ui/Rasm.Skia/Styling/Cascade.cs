@@ -10,19 +10,41 @@ using Wacton.Unicolour;
 
 namespace Rasm.Skia.Styling;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record RoleStyle {
-
-    // --- [DEFAULTS]
-
     private static readonly ColorValue s_inherited = new ColorValue.Current(Channel.Text);
     private static readonly Shape s_rounded = new Shape.Rounded();
     private static readonly ConditionalWeakTable<RoleStyle, FastConcurrentLru<(ColorValue Ink, Option<ColorValue> Data), Option<(Unicolour Pigment, Lazy<SKColorF> Color)>>> s_inks = [];
 
     private readonly int _hash;
 
-    // --- [CONSTRUCTION]
+    internal StyleRole Role { get; }
+    internal Option<RoleStyle> Enclosing { get; }
+    internal HashSet<StyleState> States { get; }
+    internal Phase Phase { get; }
+    internal ViewStyle Cascaded { get; }
+    internal SolvedType Type { get; }
+    internal TextFace Face { get; }
+    internal MotionLevel Motion { get; }
+    internal float Opacity { get; }
+    internal float Overhang { get; }
+    internal float HalfStroke { get; }
+    internal float StrokeOffset { get; }
+    private bool Faded { get; }
+    private Phase Shown { get; }
+    private ViewStyle Basis { get; }
+    internal SKColorF Background { get; }
+    internal PaneColors Colors { get; }
+    private PaneColors Beneath { get; }
+    private SolvedTheme Solved { get; }
+    private Option<Angle> Accent { get; }
+    private HashMap<StyleLength, Metric> Lengths { get; }
+
+    internal Option<ColorValue> Solid { get; }
+    internal PaintInputs Inputs { get; }
+    internal PaintInputs FilterInputs { get; }
+    internal PaintInputs BackdropInputs { get; }
 
     internal RoleStyle(SolvedTheme theme, PaneColors colors, PaneColors beneath, StyleSheet sheet, StyleRole role, HashSet<StyleState> stated, Option<RoleStyle> enclosing,
         Option<Angle> tint, Option<MotionLevel> motion, Option<TypeRole> type, SKColorF background, bool ownsRole = true) {
@@ -86,31 +108,8 @@ internal sealed record RoleStyle {
 
     public override int GetHashCode() => _hash;
 
-    // --- [RESOLVED]
-
-    internal StyleRole Role { get; }
-    internal Option<RoleStyle> Enclosing { get; }
-    internal HashSet<StyleState> States { get; }
-    internal Phase Phase { get; }
-    internal ViewStyle Cascaded { get; }
-    internal SolvedType Type { get; }
-    internal TextFace Face { get; }
     internal Option<TimingCurve> Transition => (Cascaded.Transition || Solved.Timing.For(Role)).Filter(_ => Motion != MotionLevel.None)
         .Map(curve => Motion == MotionLevel.Less && curve.Animates ? Solved.Timing.Fade.Reduced() : curve);
-    internal MotionLevel Motion { get; }
-    internal float Opacity { get; }
-    internal float Overhang { get; }
-    internal float HalfStroke { get; }
-    internal float StrokeOffset { get; }
-    private bool Faded { get; }
-    private Phase Shown { get; }
-    private ViewStyle Basis { get; }
-    internal SKColorF Background { get; }
-    internal PaneColors Colors { get; }
-    private PaneColors Beneath { get; }
-    private SolvedTheme Solved { get; }
-    private Option<Angle> Accent { get; }
-    private HashMap<StyleLength, Metric> Lengths { get; }
 
     // --- [CHANNELS]
 
@@ -124,10 +123,6 @@ internal sealed record RoleStyle {
     internal bool Covers => Shape is Shape.Rounded or Shape.Capsule
         || (Shape is Shape.Placed { Inner: Shape.Rounded or Shape.Capsule, Unit: var unit } && unit.Contains(SKRect.Create(1f, 1f)));
     internal Option<Backdrop> Backdrop => Cascaded.Backdrop;
-    internal Option<ColorValue> Solid { get; }
-    internal PaintInputs Inputs { get; }
-    internal PaintInputs FilterInputs { get; }
-    internal PaintInputs BackdropInputs { get; }
 
     private ViewStyle Accessible(ViewStyle style)
         => Phase.Has(StyleState.LessTransparency) ? style with {
@@ -200,17 +195,17 @@ internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet 
     private static readonly ConditionalWeakTable<SolvedTheme, FastConcurrentLru<(Cascade Scope, Option<StyleRole> Role, HashSet<StyleState> States, Option<Fraction> Surface,
         Option<Angle> Tint, Option<MotionLevel> Motion, Option<TypeRole> Type), Cascade>> s_entered = [];
 
-    public bool Equals([NotNullWhen(true)] Cascade? other)
-        => ReferenceEquals(this, other)
-            || (other is not null && Background == other.Background && Enclosing == other.Enclosing && Colors == other.Colors && Sheet == other.Sheet && Theme == other.Theme);
-
-    public override int GetHashCode() => HashCode.Combine(Background, Enclosing, Colors.Ground, Sheet.Styles.Count);
-
     internal static Cascade Root(SolvedTheme theme, PaneColors colors, Tier tier)
         => s_roots.GetValue(theme, static _ => new(RootCapacity)).GetOrAdd((colors, tier), static (key, solved) => {
             SKColorF background = key.Colors.Ground.ToSKColorF().WithAlpha((float)key.Colors.Opacity);
             return new(solved, key.Colors, solved.Sheet, new(solved, key.Colors, key.Colors, solved.Sheet, key.Tier.Role, [], None, None, None, None, background), background);
         }, theme);
+
+    public bool Equals([NotNullWhen(true)] Cascade? other)
+        => ReferenceEquals(this, other)
+            || (other is not null && Background == other.Background && Enclosing == other.Enclosing && Colors == other.Colors && Sheet == other.Sheet && Theme == other.Theme);
+
+    public override int GetHashCode() => HashCode.Combine(Background, Enclosing, Colors.Ground, Sheet.Styles.Count);
 
     internal RoleStyle Resolve(StyleRole role, HashSet<StyleState> states)
         => Entered(Some(role).Filter(named => named != Enclosing.Role), states, None, None, None, None).Enclosing;

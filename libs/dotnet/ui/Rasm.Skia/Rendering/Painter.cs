@@ -7,11 +7,10 @@ using SuperLinq;
 
 namespace Rasm.Skia.Rendering;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfaceProperties properties) : IDisposable {
-
-    // --- [STATE]
+    private sealed record Extent(bool Still, bool Snaps, int Nodes);
 
     private const int StaticSubtreeThreshold = 8;
     private static readonly SKPaint s_clearPaint = new() { IsAntialias = true, BlendMode = SKBlendMode.Clear };
@@ -21,6 +20,8 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
 
     private readonly PaintCache _cache = new(device, target, properties);
     private readonly Lock _drawGate = new();
+
+    // --- [DRAWING]
 
     public IO<Unit> Draw(SKCanvas canvas, Painting painting, Seq<SKRect> damage, Option<(SKImage Image, SKRect Frame)> backdrop = default, bool nativeBackdrop = false)
         => DrawRetained(canvas, painting, damage, backdrop, nativeBackdrop).Map(static lease => lease.Using(static _ => unit));
@@ -62,11 +63,6 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
             await _cache.PrefetchAsync(painting, scale, invalidate.ValueUnsafe(), env.Token).ConfigureAwait(false);
             return unit;
         });
-
-    public void Dispose() {
-        lock (_drawGate)
-            _cache.Dispose();
-    }
 
     // --- [PANES]
 
@@ -195,8 +191,6 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
             node.View is View.Glyph { Icon: Icon.Art }, Nodes: 1),
             static (held, inner) => new(held.Still && inner.Still, held.Snaps || inner.Snaps, held.Nodes + inner.Nodes)));
 
-    private sealed record Extent(bool Still, bool Snaps, int Nodes);
-
     private static Unit DrawSelf(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, float alpha) {
         SKRect local = SKRect.Create(layout.Frame.Size);
         RoleStyle style = layout.Style;
@@ -294,31 +288,6 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
             });
     }
 
-    // --- [BACKGROUND]
-
-    private static bool Background(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, SKRect frame, Outline shape) {
-        RoleStyle style = layout.Style;
-        Seq<(Material Material, SKPaint Paint)> fills = style.Fills.Map((material, index) =>
-            Fills.Painted(new FillContext(pass, layout, context, frame, index), material)
-                .Map(paint => (Material: material, Paint: paint))).Somes().Strict();
-        bool geometricShadow = !fills.IsEmpty || (!style.Strokes.IsEmpty && layout.Children.IsEmpty && layout.View is not (View.Text or View.Glyph or View.Image or View.Mark));
-        Elevated(canvas, pass, layout, frame, geometricShadow ? Shadows(style) : [], () => {
-            if (pass.Backdrop.IsNone && pass.Painting.Backed.Contains(layout.Path))
-                shape.Draw(canvas, s_clearPaint);
-
-            fills.Iter(fill => Fills.Draw(canvas, shape, frame, fill.Material, fill.Paint));
-        });
-        style.Strokes.Head.Bind(_ => pass.Outlined(layout, frame, style.StrokeOffset))
-            .Map(rim => (Rim: rim, Bounding: layout.View.Behavior.Part.IsSome
-                && style.Solid.Bind(value => context.Color(value,
-                    layout)).ForAll(solid => solid.Contrast(layout.Cascade.Background) < layout.Cascade.Theme.Theme.Palette.Contrast.Mark)))
-            .Iter(held => style.Strokes.Iter(stroke => context.Color(held.Bounding ? s_mark : stroke.Color, layout)
-                .Iter(color => held.Rim.Draw(canvas, pass.Cache.Stroke(pass.Resources, stroke, color, style[StyleLength.Stroke], 0u, (float)pass.Time(layout).TotalSeconds, None)))));
-        return geometricShadow;
-    }
-
-    // --- [RING]
-
     private static Unit FocusRing(SKCanvas canvas, PaintPass pass, PlacedNode ring, float weight)
         => Placed(canvas, ring.Place, ring.Place.Clip, () => {
             RoleStyle style = ring.Style;
@@ -358,5 +327,33 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
                 canvas.DrawImage(ready, readySource, target, sampling, pass.Cache.Solid(pass.Resources, tint, None));
                 return unit;
             });
+    }
+
+    private static bool Background(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, SKRect frame, Outline shape) {
+        RoleStyle style = layout.Style;
+        Seq<(Material Material, SKPaint Paint)> fills = style.Fills.Map((material, index) =>
+            Fills.Painted(new FillContext(pass, layout, context, frame, index), material)
+                .Map(paint => (Material: material, Paint: paint))).Somes().Strict();
+        bool geometricShadow = !fills.IsEmpty || (!style.Strokes.IsEmpty && layout.Children.IsEmpty && layout.View is not (View.Text or View.Glyph or View.Image or View.Mark));
+        Elevated(canvas, pass, layout, frame, geometricShadow ? Shadows(style) : [], () => {
+            if (pass.Backdrop.IsNone && pass.Painting.Backed.Contains(layout.Path))
+                shape.Draw(canvas, s_clearPaint);
+
+            fills.Iter(fill => Fills.Draw(canvas, shape, frame, fill.Material, fill.Paint));
+        });
+        style.Strokes.Head.Bind(_ => pass.Outlined(layout, frame, style.StrokeOffset))
+            .Map(rim => (Rim: rim, Bounding: layout.View.Behavior.Part.IsSome
+                && style.Solid.Bind(value => context.Color(value,
+                    layout)).ForAll(solid => solid.Contrast(layout.Cascade.Background) < layout.Cascade.Theme.Theme.Palette.Contrast.Mark)))
+            .Iter(held => style.Strokes.Iter(stroke => context.Color(held.Bounding ? s_mark : stroke.Color, layout)
+                .Iter(color => held.Rim.Draw(canvas, pass.Cache.Stroke(pass.Resources, stroke, color, style[StyleLength.Stroke], 0u, (float)pass.Time(layout).TotalSeconds, None)))));
+        return geometricShadow;
+    }
+
+    // --- [CLEANUP]
+
+    public void Dispose() {
+        lock (_drawGate)
+            _cache.Dispose();
     }
 }

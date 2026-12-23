@@ -41,6 +41,12 @@ public sealed class ObjectBlobTests(RustFs server) : BlobTests {
 
 [Collection<RustFsFixture>]
 public sealed class ObjectStageTests(RustFs server) : StageTests {
+    protected override async ValueTask<(StoreAddress Address, Func<string, byte[], Task> Write)> WorkspaceAsync() {
+        S3Address address = await server.BucketAsync(TestContext.Current.CancellationToken);
+        return (address, (key, bytes) => address.Use(Now, store => store.Run(Blob.Write(new BlobTarget.Named(key), new BlobSource.Bytes(bytes))))
+            .RunAsync(TestContext.Current.CancellationToken).AsTask());
+    }
+
     public static TheoryData<Precondition> UnsupportedConditions
         => [
             new Precondition.Exists(),
@@ -57,11 +63,5 @@ public sealed class ObjectStageTests(RustFs server) : StageTests {
         _ = Expect.FailedReason(store.Check(StagedSet.Recover("jobs", NodaTime.Duration.Zero, condition)), StorageReason.Unsupported);
         StageManifest stage = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "first")])).RunAsync(token);
         _ = Expect.FailedReason(store.Check(stage.Commit(condition)), StorageReason.Unsupported);
-    }
-
-    protected override async ValueTask<(StoreAddress Address, Func<string, byte[], Task> Write)> WorkspaceAsync() {
-        S3Address address = await server.BucketAsync(TestContext.Current.CancellationToken);
-        return (address, (key, bytes) => address.Use(Now, store => store.Run(Blob.Write(new BlobTarget.Named(key), new BlobSource.Bytes(bytes))))
-            .RunAsync(TestContext.Current.CancellationToken).AsTask());
     }
 }

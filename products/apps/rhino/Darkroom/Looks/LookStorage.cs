@@ -72,6 +72,11 @@ internal static class LookStorage {
         public Claims Add(Claims other) => new(Ids.Union(other.Ids), Names.Union(other.Names));
     }
 
+    private closed record Publication(uint Serial) {
+        internal sealed record Saved(uint Serial, FilePath Path, Seq<PendingMove> Moves) : Publication(Serial);
+        internal sealed record Closed(uint Serial) : Publication(Serial);
+    }
+
     private const int FileSchemaVersion = 1;
 
     private static readonly DictionaryCodec<Seq<StoredLook>> s_document =
@@ -346,11 +351,6 @@ internal static class LookStorage {
             .Match(Some: move => moves.AddOrUpdate((serial, change.Id), move), None: () => moves.Remove((serial, change.Id)));
 
     // --- [PUBLICATION]
-
-    private closed record Publication(uint Serial) {
-        internal sealed record Saved(uint Serial, FilePath Path, Seq<PendingMove> Moves) : Publication(Serial);
-        internal sealed record Closed(uint Serial) : Publication(Serial);
-    }
 
     internal static IO<Unit> Follow
         => from channel in Scopes.Acquired(IO.lift(static () => Channel.CreateUnbounded<Publication>()),

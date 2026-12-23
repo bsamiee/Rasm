@@ -33,6 +33,9 @@ public static partial class Scene {
     internal const string CyclesProfiling = "CYCLES_METAL_PROFILING";
     internal const string QueueStore = "queue.db";
     private const string CyclesDevicePrefix = "\nDarkroom Cycles render device ";
+    private const string CyclesCore = "RhinoCyclesCore.Core.RcCore, RhinoCyclesCore";
+    private const string CyclesAllSettings = "RhinoCyclesCore.Settings.ApplicationAndDocumentSettings, RhinoCyclesCore";
+    private const string CyclesDevice = "ccl.Device, csycles";
     private const string NativeRhino = "librasm-rhino.dylib";
     private static readonly Guid s_imageFormationId = new(0x72433230u, 0x65e7, 0x4c28, 0xb1, 0xa9, 0x0a, 0xfa, 0x4e, 0x6f, 0x32, 0xe2);
     private static readonly Guid s_stripesId = new(0x45ae93a8u, 0x0400, 0x486a, 0xaf, 0x24, 0xb7, 0x0e, 0x9f, 0x05, 0x59, 0x8d);
@@ -334,20 +337,35 @@ public static partial class Scene {
         static string Variable(string name) => Environment.GetEnvironmentVariable(name) ?? throw new InvalidOperationException($"Missing {name}");
     }
 
+    private static bool HostFailure(Exception error)
+        => error is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException
+            or ApplicationException or TypeLoadException or MissingMemberException or TypeInitializationException;
+
+    // --- [PATHS]
+
     internal static bool DirectoryUnder(string directory, string path) {
         string relative = Path.GetRelativePath(directory, path);
         return !Path.IsPathRooted(relative) && relative is not ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
 
-    private static void Publish(string path, string text) {
-        string temporary = path + ".tmp";
-        File.WriteAllText(temporary, text);
-        File.Move(temporary, path, overwrite: true);
+    internal static string Canonical(string path) {
+        nint resolved = RealPath(path, nint.Zero) is not 0 and var pointer
+            ? pointer
+            : throw new IOException(string.Create(CultureInfo.InvariantCulture, $"Cannot resolve {path}. realpath errno {Marshal.GetLastPInvokeError()}."));
+        try {
+            return Marshal.PtrToStringUTF8(resolved) ?? throw new IOException($"Cannot decode resolved path for {path}.");
+        } finally {
+            Free(resolved);
+        }
     }
 
-    private const string CyclesCore = "RhinoCyclesCore.Core.RcCore, RhinoCyclesCore";
-    private const string CyclesAllSettings = "RhinoCyclesCore.Settings.ApplicationAndDocumentSettings, RhinoCyclesCore";
-    private const string CyclesDevice = "ccl.Device, csycles";
+    [LibraryImport("/usr/lib/libSystem.B.dylib", EntryPoint = "realpath", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+    private static partial nint RealPath(string path, nint resolved);
+
+    [LibraryImport("/usr/lib/libSystem.B.dylib", EntryPoint = "free")]
+    private static partial void Free(nint pointer);
+
+    // --- [CYCLES]
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "get_It")]
     [return: UnsafeAccessorType(CyclesCore)]
@@ -440,9 +458,13 @@ public static partial class Scene {
         }
     }
 
-    private static bool HostFailure(Exception error)
-        => error is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException
-            or ApplicationException or TypeLoadException or MissingMemberException or TypeInitializationException;
+    // --- [RECEIPTS]
+
+    private static void Publish(string path, string text) {
+        string temporary = path + ".tmp";
+        File.WriteAllText(temporary, text);
+        File.Move(temporary, path, overwrite: true);
+    }
 
     internal static (string Device, string Output) ReadDeviceReceipt(string output)
         => output.Split(CyclesDevicePrefix, StringSplitOptions.None) switch {
@@ -457,38 +479,23 @@ public static partial class Scene {
         _ = Flush(nint.Zero);
     }
 
+    [LibraryImport("/usr/lib/libSystem.B.dylib", EntryPoint = "fflush")]
+    private static partial int Flush(nint stream);
+
+    [LibraryImport("/usr/lib/libSystem.B.dylib", EntryPoint = "puts", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int PutLine(string line);
+
+    // --- [NATIVE_LIBRARIES]
+
     private static string[] LoadedRhinoLibraries()
         => [.. Enumerable.Range(0, checked((int)ImageCount()))
         .Select(static index => Marshal.PtrToStringUTF8(ImageName((uint)index)))
         .OfType<string>()
         .Where(static path => string.Equals(Path.GetFileName(path), NativeRhino, StringComparison.Ordinal))];
 
-    internal static string Canonical(string path) {
-        nint resolved = RealPath(path, nint.Zero) is not 0 and var pointer
-            ? pointer
-            : throw new IOException(string.Create(CultureInfo.InvariantCulture, $"Cannot resolve {path}. realpath errno {Marshal.GetLastPInvokeError()}."));
-        try {
-            return Marshal.PtrToStringUTF8(resolved) ?? throw new IOException($"Cannot decode resolved path for {path}.");
-        } finally {
-            Free(resolved);
-        }
-    }
-
-    [LibraryImport("/usr/lib/libSystem.B.dylib", EntryPoint = "realpath", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-    private static partial nint RealPath(string path, nint resolved);
-
-    [LibraryImport("/usr/lib/libSystem.B.dylib", EntryPoint = "free")]
-    private static partial void Free(nint pointer);
-
     [LibraryImport("/usr/lib/libSystem.B.dylib", EntryPoint = "_dyld_image_count")]
     private static partial uint ImageCount();
 
     [LibraryImport("/usr/lib/libSystem.B.dylib", EntryPoint = "_dyld_get_image_name")]
     private static partial nint ImageName(uint index);
-
-    [LibraryImport("/usr/lib/libSystem.B.dylib", EntryPoint = "fflush")]
-    private static partial int Flush(nint stream);
-
-    [LibraryImport("/usr/lib/libSystem.B.dylib", EntryPoint = "puts", StringMarshalling = StringMarshalling.Utf8)]
-    private static partial int PutLine(string line);
 }

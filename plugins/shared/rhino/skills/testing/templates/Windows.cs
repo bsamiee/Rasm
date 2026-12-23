@@ -9,27 +9,11 @@ using Xunit;
 
 namespace Tests;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static partial class RhinoProcess {
 
-    // --- [PROFILE]
-
-    private static partial DirectoryInfo? CreateProfile() => null;
-
-    private static partial void Prepare(string application) {
-        Resolver.Initialize(Path.GetFullPath(Path.Join(application, "..")));
-        string[] runtimes = Directory.GetDirectories(
-            Path.GetFullPath(Path.Join(Resolver.RhinoSystemDirectory, "..", "Plug-ins")),
-            "net*.*",
-            new EnumerationOptions { RecurseSubdirectories = true });
-        AssemblyLoadContext.Default.Resolving += (context, name) =>
-            runtimes.Select(folder => Path.Combine(folder, $"{name.Name}.dll")).Where(File.Exists).Select(context.LoadFromAssemblyPath).FirstOrDefault();
-    }
-
-    internal static partial string[] TakeRefusals() => [];
-
-    // --- [RUN_LOOP]
+    // --- [LIFECYCLE]
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static partial void Pump(RhinoCore core, Task tests) {
@@ -52,6 +36,22 @@ public static partial class RhinoProcess {
             RhinoFaults.Report($"{nameof(RhinoCore)}.{nameof(RhinoCore.DoIdle)}", exception);
         }
     }
+
+    // --- [PROFILE]
+
+    private static partial DirectoryInfo? CreateProfile() => null;
+
+    private static partial void Prepare(string application) {
+        Resolver.Initialize(Path.GetFullPath(Path.Join(application, "..")));
+        string[] runtimes = Directory.GetDirectories(
+            Path.GetFullPath(Path.Join(Resolver.RhinoSystemDirectory, "..", "Plug-ins")),
+            "net*.*",
+            new EnumerationOptions { RecurseSubdirectories = true });
+        AssemblyLoadContext.Default.Resolving += (context, name) =>
+            runtimes.Select(folder => Path.Combine(folder, $"{name.Name}.dll")).Where(File.Exists).Select(context.LoadFromAssemblyPath).FirstOrDefault();
+    }
+
+    internal static partial string[] TakeRefusals() => [];
 
     // --- [DOCUMENTS]
 

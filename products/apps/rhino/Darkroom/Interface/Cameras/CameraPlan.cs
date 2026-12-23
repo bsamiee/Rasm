@@ -36,8 +36,6 @@ namespace Darkroom.Interface.Cameras;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [SNAPSHOTS]
-
 internal sealed record KeyPlanCamera(Option<Guid> Entry, Vector2 Position, Vector2 Direction, Seq<Vector2> Field, GradientShape Fade, CameraView Camera) {
     internal Option<double> HorizontalAngle => Camera.HorizontalFieldOfView;
 }
@@ -46,30 +44,10 @@ internal sealed record KeyPlanCue(CameraCue Cue, int Frame, Point3d Eye, Vector2
 internal sealed record KeyPlanTrace(bool Aim, Seq<Point3d> World, Seq<Vector2> Plan);
 
 internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<KeyPlanCamera> Cameras, DocumentUnits Units) {
-    internal Seq<KeyPlanTrace> Tracks { get; init; }
-    internal Seq<KeyPlanCue> Cues { get; init; }
-    internal Option<double> ModelWidth { get; init; }
-    internal bool NorthUp { get; init; }
-    private Option<PlanProjection> Projection { get; init; }
-    private Option<(Guid Entry, CameraTrack Track)> Selection { get; init; }
-
-    internal Seq<int> Cuts(Guid entry) => Selection.Filter(held => held.Entry == entry).Map(static held => held.Track.CutFrames).IfNone([]);
-
-    internal Seq<KeyPlanCamera> Displayed(DarkroomView view) {
-        Option<KeyPlanCamera> current =
-            from frame in view.CameraPlayback.Bind(live => live.Camera.Map(camera => (live.Entry, Camera: camera)))
-                || (from held in Selection
-                    from moment in view.CameraFrame.Filter(frame => frame.Entry == held.Entry)
-                    from camera in held.Track.Frame(moment.Frame).ToOption()
-                    select (held.Entry, Camera: camera))
-            from plan in Projection
-            select Projected(plan, Some(frame.Entry), In(frame.Camera, Units.Length));
-        return current.Fold(Cameras, static (cameras, now) =>
-            cameras.Map(station => station.Entry == now.Entry ? now : station).Strict());
-    }
-
     private sealed record Site(long Revision, DocumentUnits Units, Option<Rhino.Geometry.Plane> Compass, BoundingBox Model);
+
     internal sealed record Request((long Model, long Cameras) Revision, Seq<Source> Sources, Option<CameraView> Live, Option<Guid> Moving);
+
     internal sealed record Source(Guid Entry, RenderView View, Option<Guid> Id, Option<AnimationSeries> Motion, Option<CameraFraming> Framing, Option<Size> Pixels, Option<long> Projection);
 
     private sealed record Travel(Seq<(bool Aim, Seq<Point3d> Points)> Paths, Seq<(CameraCue Cue, int Frame, Point3d Eye)> Cues) {
@@ -91,6 +69,28 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
     internal static Size Points { get; } = new(276, 184);
     internal static Size Pixels { get; } = new(Points.Width * 2, Points.Height * 2);
     internal static Factor Aspect { get; } = Factor.Clamped((float)Points.Width / Points.Height);
+
+    internal Seq<KeyPlanTrace> Tracks { get; init; }
+    internal Seq<KeyPlanCue> Cues { get; init; }
+    internal Option<double> ModelWidth { get; init; }
+    internal bool NorthUp { get; init; }
+    private Option<PlanProjection> Projection { get; init; }
+    private Option<(Guid Entry, CameraTrack Track)> Selection { get; init; }
+
+    internal Seq<int> Cuts(Guid entry) => Selection.Filter(held => held.Entry == entry).Map(static held => held.Track.CutFrames).IfNone([]);
+
+    internal Seq<KeyPlanCamera> Displayed(DarkroomView view) {
+        Option<KeyPlanCamera> current =
+            from frame in view.CameraPlayback.Bind(live => live.Camera.Map(camera => (live.Entry, Camera: camera)))
+                || (from held in Selection
+                    from moment in view.CameraFrame.Filter(frame => frame.Entry == held.Entry)
+                    from camera in held.Track.Frame(moment.Frame).ToOption()
+                    select (held.Entry, Camera: camera))
+            from plan in Projection
+            select Projected(plan, Some(frame.Entry), In(frame.Camera, Units.Length));
+        return current.Fold(Cameras, static (cameras, now) =>
+            cameras.Map(station => station.Entry == now.Entry ? now : station).Strict());
+    }
 
     private static float Reach => Points.Height / 8f;
 
@@ -242,8 +242,6 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
             ? new GradientShape.Radial(from) : new GradientShape.Axial(new UnitLine(from, to));
     }
 }
-
-// --- [PRESENTATION]
 
 internal sealed record CameraPlan(DarkroomState Room) : View.Component {
     internal Option<Key> Hover { get; init; }

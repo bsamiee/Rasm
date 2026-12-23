@@ -58,6 +58,8 @@ public closed record GrasshopperSource {
 
     public sealed record Migrated(string Xml) : GrasshopperSource;
 
+    // --- [CONTENT]
+
     public static IO<Fragment> Capture(Document document, ObjectQuery objects)
         => DocumentEdit.Exclusive(document, IO.lift(Fin<Fragment> () => {
             Seq<IDocumentObject> roots = objects.Find(document).Map(static member => member.FoundingObject).Distinct().Strict();
@@ -90,6 +92,8 @@ public closed record GrasshopperSource {
 
     private static IO<T> Harvest<T>(FilePath path, Func<string, T> read)
         => IO.lift(() => Fault.Unless(File.Exists(path.To()), RhinoReason.Missing, path).Map(_ => read(path.To())));
+
+    // --- [OPENING]
 
     internal static IO<Unit> Close(Document document)
         => IO.lift(() => {
