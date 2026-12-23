@@ -59,7 +59,7 @@ Sockets pile up when a server never unlinks its path or dies by KILL, in `/priva
 Identify the binder before attributing a UUID or hex name. Keep live endpoints for fsmonitor, jobservers, shell history, password managers, SSH agents, harnesses and VMs.
 
 - Microsoft.Testing.Platform creates the shared folder named by `TESTINGPLATFORM_PIPE_DIRECTORY` on Unix. A forced exit can still leave a socket. Windows ignores the setting
-- Forge defaults `DOTNET_EnableDiagnostics` to `0` for the binlog MCP server. Set it to `1` on the target before launch to attach a debugger, `dotnet-trace`, `dotnet-counters` or `dotnet-dump`. Children inherit the setting
+- `DOTNET_EnableDiagnostics=0` in the environment turns the diagnostic port off. Set it to `1` on the target before launch to attach a debugger, `dotnet-trace`, `dotnet-counters` or `dotnet-dump`. Children inherit the setting
 - `-nodeReuse:false` ends MSBuild workers with the build. `UseSharedCompilation=false` bypasses the Roslyn compiler server. `dotnet build-server shutdown` stops existing servers once
 
 ## [03]-[TEMP]

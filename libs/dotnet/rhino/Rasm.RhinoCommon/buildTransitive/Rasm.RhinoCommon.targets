@@ -374,9 +374,9 @@
 
     <Target Name="PreparePlugInShellInputs" DependsOnTargets="BuildPlugInIcon;ListPlugInShells" Condition="'$(_IsRhinoShellOutput)' == 'true' and '$(DesignTimeBuild)' != 'true'">
         <Hash ItemsToHash="@(PlugInShell->'%(FullPath)|%(Sources)|%(References)|%(Resources)');
-                           @(ReferencePath->'%(FullPath)|%(Aliases)|%(EmbedInteropTypes)');@(AdditionalFiles->'AdditionalFiles:%(FullPath)');
-                           @(Analyzer->'Analyzer:%(FullPath)');@(EditorConfigFiles->'EditorConfigFiles:%(FullPath)');
-                           $(TargetFrameworkMonikerAssemblyAttributesPath);$(ResolvedCodeAnalysisRuleSet);$(KeyOriginatorFile);$(_SkipAnalyzers)">
+            @(ReferencePath->'%(FullPath)|%(Aliases)|%(EmbedInteropTypes)');@(AdditionalFiles->'AdditionalFiles:%(FullPath)');
+            @(Analyzer->'Analyzer:%(FullPath)');@(EditorConfigFiles->'EditorConfigFiles:%(FullPath)');
+            $(TargetFrameworkMonikerAssemblyAttributesPath);$(ResolvedCodeAnalysisRuleSet);$(KeyOriginatorFile);$(_SkipAnalyzers)">
             <Output TaskParameter="HashResult" PropertyName="_PlugInShellInputHash" />
         </Hash>
         <MakeDir Directories="$(_PlugInAssetDir);@(PlugInShell->'%(RootDir)%(Directory)')" />

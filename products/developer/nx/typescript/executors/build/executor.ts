@@ -1,40 +1,35 @@
-import { createRequire } from 'node:module';
+
 import { dirname, join, relative, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { normalizePath } from '@nx/devkit';
 import { hashFile } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
-import type { API } from '@typescript/native/async';
-import { Array, Cause, Effect, Fiber, FileSystem, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Fiber, FileSystem, Function, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { npmRunPathEnv } from 'npm-run-path';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const DECLARATION = /\.d\.(?:[cm]?ts|[^.\/]+\.ts)$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Products = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
+const Emitted = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeProducts = Schema.decodeEffect(Products);
-const encodeProducts = Schema.encodeEffect(Products);
+const decodeEmitted = Schema.decodeEffect(Emitted);
+const encodeEmitted = Schema.encodeEffect(Emitted);
 
-const listEmit = Effect.fnUntraced(function* (compiler: string, cwd: string, configs: readonly string[]) {
-    const library = yield* Effect.tryPromise({ try: (): Promise<{ readonly API: typeof API }> => import(pathToFileURL(createRequire(join(cwd, 'package.json')).resolve(`${compiler}/async`)).href), catch: (cause) => new Cause.UnknownError(cause, `${compiler}/async does not load from ${cwd}`) });
-    const api = yield* Effect.acquireDisposable(Effect.sync(() => new library.API({ cwd })));
-    return yield* Effect.forEach(
-        configs,
-        (config) =>
-            Effect.tryPromise({
-                try: () =>
-                    api
-                        .parseConfigFile(resolve(cwd, config))
-                        .then(({ fileNames, options, projectReferences }) => api.createProgram(fileNames, { ...options, noCheck: true, noEmitOnError: false }, { projectReferences }))
-                        .then((program) => program.emitToString())
-                        .then(({ outputFiles }) => outputFiles.keys().toArray().toSorted()),
-                catch: (cause) => new Cause.UnknownError(cause, `${compiler} lists no emit of ${config}`),
-            }),
-        { concurrency: 'unbounded' },
-    );
+const listEmit = Effect.fnUntraced(function* (configs: readonly string[]) {
+    const { default: ts } = yield* Effect.promise(() => import('typescript'));
+    const host = { ...ts.sys, onUnRecoverableConfigFileDiagnostic: Function.constVoid };
+    return configs.map((config) => {
+        const { options = {}, fileNames = [], projectReferences = [] } = ts.getParsedCommandLineOfConfigFile(config, {}, host) ?? {};
+        const program = options.composite === true || options.noEmit === true ? undefined : ts.createProgram({ rootNames: fileNames, options, projectReferences });
+        const members = program?.getSourceFiles().flatMap((file) => (program.isSourceFileFromExternalLibrary(file) ? [] : [file.fileName])) ?? fileNames;
+        const sources = members.filter((file) => options.noEmit !== true && !DECLARATION.test(file));
+        return sources.flatMap((file) => ts.getOutputFileNames({ options, fileNames: sources, errors: [] }, file, !ts.sys.useCaseSensitiveFileNames));
+    });
 });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -43,48 +38,52 @@ const build = executor(
     Schema.Struct({
         programs: Schema.Struct(Struct.Record(['config', 'state'], Schema.NonEmptyString))
             .pipe(Schema.NonEmptyArray)
-            .annotate({ description: 'Programs compiled in order, each config relative to cwd and its private build information relative to the workspace root' }),
-        emit: Schema.Struct(Struct.Record(['compiler', 'products'], Schema.NonEmptyString))
-            .pipe(Schema.optionalKey)
-            .annotate({ description: 'Compiler package whose API lists what the programs emit, and the workspace-relative record of those files that a later build retires dropped ones by' }),
+            .annotate({ description: 'Programs compiled in order, each config relative to cwd and its build information relative to the workspace root' }),
+        emitted: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Workspace-relative record of the files each program emits, which binds its build information to them and names those a later build removes' }),
         cwd: executor.cwd,
-    }).annotate({ description: 'Compiles TypeScript programs from their retained build information, then removes each file only an earlier build emitted' }),
-    function* ({ programs, emit, cwd, __unparsed__ }, { root }) {
+    }).annotate({ description: 'Compiles TypeScript programs on one thread each from their build information, then removes each file only an earlier build emitted' }),
+    function* ({ programs, emitted, cwd, __unparsed__ }, { root }) {
         const fs = yield* FileSystem.FileSystem;
         const workingDir = resolve(root, cwd);
         const env = npmRunPathEnv({ cwd: workingDir });
-        const compile = ({ config, state }: (typeof programs)[number]) => run(['tsc', '-p', config, '--incremental', '--tsBuildInfoFile', resolve(root, state), ...__unparsed__], { cwd: workingDir, env, stdout: 'inherit', stderr: 'inherit' });
-        const read = (at: string) => fs.readFileString(resolve(root, at)).pipe(Effect.flatMap(decodeProducts), Effect.option);
-        const write = (at: string, products: typeof Products.Type) =>
-            fs.makeDirectory(dirname(resolve(root, at)), { recursive: true }).pipe(
-                Effect.andThen(encodeProducts(products)),
-                Effect.flatMap((text) => fs.writeFileString(resolve(root, at), text)),
-            );
+        const compile = ({ config, state }: (typeof programs)[number]) => run(['tsc', '-p', config, '--singleThreaded', '--incremental', '--tsBuildInfoFile', resolve(root, state), ...__unparsed__], { cwd: workingDir, env, stdout: 'inherit', stderr: 'inherit' });
         const isIntact = (digest: string, path: string) => hashFile(join(root, path)) === digest;
-        const compileEmitting = Effect.fnUntraced(function* ({ compiler, products }: NonNullable<typeof emit>) {
-            const listed = yield* Effect.forkScoped(listEmit(compiler, workingDir, programs.map(Struct.get('config'))));
-            const compiled = yield* Effect.forEach(
+        const compileEmitting = Effect.fnUntraced(function* (at: string) {
+            const write = (record: typeof Emitted.Type) =>
+                fs.makeDirectory(dirname(at), { recursive: true }).pipe(
+                    Effect.andThen(encodeEmitted(record)),
+                    Effect.flatMap((text) => fs.writeFileString(at, text)),
+                );
+            const listed = yield* Effect.forkScoped(listEmit(programs.map(({ config }) => resolve(workingDir, config))));
+            const held = yield* fs.readFileString(at).pipe(Effect.flatMap(decodeEmitted), Effect.orElseSucceed(Record.empty<string, Record.ReadonlyRecord<string, string>>));
+            const compiled = yield* Effect.reduce(
                 programs,
-                Effect.fnUntraced(function* (program, index) {
-                    const binding = `${program.state}.json`;
-                    const held = yield* read(binding);
-                    yield* Option.exists(held, Record.every(isIntact)) ? Effect.void : fs.remove(resolve(root, program.state), { force: true });
+                () => held,
+                Effect.fnUntraced(function* (record, program, index) {
+                    const bound = Record.get(held, program.config);
+                    yield* Option.exists(bound, Record.every(isIntact)) ? Effect.void : fs.remove(resolve(root, program.state), { force: true });
                     yield* compile(program);
-                    const written = Record.fromIterableWith((yield* Fiber.join(listed))[index] ?? [], (at) => [normalizePath(relative(root, at)), hashFile(at) ?? '']);
-                    yield* write(binding, written);
-                    return { held, written };
+                    const written = Record.fromIterableWith((yield* Fiber.join(listed))[index] ?? [], (file) => [normalizePath(relative(root, file)), hashFile(file) ?? '']);
+                    const next = { ...record, [program.config]: { ...Option.getOrElse(bound, Record.empty), ...written } };
+                    return yield* Effect.as(write(next), next);
                 }),
             );
-            const current = Array.reduce(compiled, Record.empty<string, string>(), (whole, { written }) => ({ ...whole, ...written }));
-            const earlier = Array.getSomes([yield* read(products), ...compiled.map(Struct.get('held'))]).flatMap(Record.toEntries);
-            yield* Effect.forEach(
-                earlier.filter(([path, digest]) => !Record.has(current, path) && isIntact(digest, path)),
-                ([path]) => fs.remove(join(root, path), { force: true }),
-                { concurrency: 'unbounded', discard: true },
-            );
-            yield* write(products, current);
+            const current = new Set((yield* Fiber.join(listed)).flat().map((file) => NxWorkspace.relativize(root, file)));
+            const retired = Record.values(compiled).flatMap((files) => Record.toEntries(files).filter(([path]) => !current.has(path)));
+            yield* Array.match(retired, {
+                onEmpty: () => Effect.void,
+                onNonEmpty: Effect.fnUntraced(function* (files) {
+                    yield* Effect.forEach(files, ([path, digest]) => (isIntact(digest, path) ? fs.remove(join(root, path)) : Effect.void), { concurrency: 'unbounded', discard: true });
+                    yield* write(
+                        Record.map(
+                            Struct.pick(compiled, programs.map(Struct.get('config'))),
+                            Record.filter((_, path) => current.has(path)),
+                        ),
+                    );
+                }),
+            });
         });
-        yield* UndefinedOr.match(emit, { onUndefined: () => Effect.forEach(programs, compile, { discard: true }), onDefined: compileEmitting });
+        yield* UndefinedOr.match(emitted, { onUndefined: () => Effect.forEach(programs, compile, { discard: true }), onDefined: (at) => compileEmitting(resolve(root, at)) });
     },
 );
 

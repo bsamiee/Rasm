@@ -107,7 +107,7 @@ jobs:
                   INFRA: ${{ steps.cloud.outputs.infra }}
               run: |-
                   DEFER_WEBHOOK_ENDPOINT=true nx run "${INFRA}:deploy"
-                  jq -r --arg project "${INFRA}" 'select(.project == $project) | "receiver=\(.outputs.pendingReceiver.value)"' "${RUNNER_TEMP}/stacks.ndjson" >> "${GITHUB_OUTPUT}"
+                  jq -r --arg project "${INFRA}" 'select(.project == $project) | "receiver=\(.outputs.pendingReceiver.value)"' "${RUNNER_TEMP}"/stacks/*.ndjson >> "${GITHUB_OUTPUT}"
             - name: ${{ steps.cloud.outputs.title }}
               if: ${{ inputs.preview == true && steps.cloud.outputs.projects != '' }}
               env:
@@ -120,7 +120,7 @@ jobs:
                   INFRA: ${{ steps.cloud.outputs.infra }}
               run: |-
                   nx run "${RECEIVER}:deploy"
-                  nx run "${INFRA}:deploy" --no-refresh
+                  nx run "${INFRA}:deploy"
             - name: Deploy apps
               if: ${{ inputs.preview != true && (steps.cloud.outputs.apps != '' || steps.infrastructure.outputs.receiver != '') }}
               env:
@@ -135,5 +135,5 @@ jobs:
               env:
                   PROJECTS: ${{ steps.cloud.outputs.projects }}
               run: |-
-                  touch "${RUNNER_TEMP}/stacks.ndjson"
-                  jq -sr -L .github 'include "delivery"; stack_summary($ENV.PROJECTS | split(",") - [""])' "${RUNNER_TEMP}/stacks.ndjson" >> "${GITHUB_STEP_SUMMARY}"
+                  shopt -s nullglob
+                  jq -sr -L .github 'include "delivery"; stack_summary($ENV.PROJECTS | split(",") - [""])' "${RUNNER_TEMP}/stacks/"*.ndjson < /dev/null >> "${GITHUB_STEP_SUMMARY}"

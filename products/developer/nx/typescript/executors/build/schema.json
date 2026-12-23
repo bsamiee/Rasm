@@ -6,21 +6,15 @@
         "programs": {
             "type": "array",
             "minItems": 1,
-            "description": "Programs compiled in order, each config relative to cwd and its private build information relative to the workspace root",
+            "description": "Programs compiled in order, each config relative to cwd and its build information relative to the workspace root",
             "items": [{ "type": "object", "properties": { "config": { "type": "string", "minLength": 1 }, "state": { "type": "string", "minLength": 1 } }, "required": ["config", "state"], "additionalProperties": true }],
             "additionalItems": { "type": "object", "properties": { "config": { "type": "string", "minLength": 1 }, "state": { "type": "string", "minLength": 1 } }, "required": ["config", "state"], "additionalProperties": true }
         },
-        "emit": {
-            "type": "object",
-            "properties": { "compiler": { "type": "string", "minLength": 1 }, "products": { "type": "string", "minLength": 1 } },
-            "required": ["compiler", "products"],
-            "additionalProperties": true,
-            "description": "Compiler package whose API lists what the programs emit, and the workspace-relative record of those files that a later build retires dropped ones by"
-        },
+        "emitted": { "type": "string", "minLength": 1, "description": "Workspace-relative record of the files each program emits, which binds its build information to them and names those a later build removes" },
         "cwd": { "type": "string", "description": "Working directory relative to the workspace root", "default": "." },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "required": ["programs"],
     "additionalProperties": true,
-    "description": "Compiles TypeScript programs from their retained build information, then removes each file only an earlier build emitted"
+    "description": "Compiles TypeScript programs on one thread each from their build information, then removes each file only an earlier build emitted"
 }

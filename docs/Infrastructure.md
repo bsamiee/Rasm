@@ -18,8 +18,8 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 - Workflow runs of that branch detached at their own commit select production too
 - Nx passes the hosted configs and tracks their imports and package manifests
 - One `App.Binding.Webhook` supplies the production URL and binding name. The Worker reads the signing value from the infrastructure stack
-- On a workflow runner, each stack operation appends its checkout, platform pin, result, change summary, link and public outputs to `$RUNNER_TEMP/stacks.ndjson` for the run summary. Pulumi Cloud keeps the history of every update
-- Cloud operations refresh provider state first. Add `--no-refresh` for a stack the same run already refreshed
+- On a workflow runner, each stack operation appends its checkout, platform pin, result, change summary, link and public outputs to `$RUNNER_TEMP/stacks/<stack>.ndjson` for the run summary. Pulumi Cloud keeps the history of every update
+- Cloud operations refresh provider state first, once per stack in a workflow job
 
 ## [02]-[LOCAL_CONTAINERS]
 

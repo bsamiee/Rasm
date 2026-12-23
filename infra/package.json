@@ -39,10 +39,7 @@
     "nx": {
         "metadata": {
             "pulumi": {
-                "appConfig": "hosting.config.ts",
-                "builds": {
-                    "install": "build--node"
-                }
+                "appConfig": "hosting.config.ts"
             },
             "docker": {
                 "images": {
