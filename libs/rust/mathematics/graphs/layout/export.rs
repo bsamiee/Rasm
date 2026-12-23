@@ -109,7 +109,7 @@ where Ty: EdgeType {
             })
             .map(drop)
     };
-    let mut xml = Writer::new_with_indent(writer, b' ', 2);
+    let mut xml = Writer::new_with_indent(writer, ' ', 2);
     xml.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))?;
     xml.create_element("graphml")
         .with_attribute(("xmlns", "http://graphml.graphdrawing.org/xmlns"))

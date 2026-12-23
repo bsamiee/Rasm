@@ -41,7 +41,7 @@ impl Scheduling {
 #[cfg(target_os = "macos")]
 #[expect(unsafe_code, reason = "The calling thread supplies valid out-parameters to its QoS query and owns any returned override handle")]
 pub(crate) fn raised<T>(run: impl FnOnce() -> Result<T, BenchError>) -> Result<T, BenchError> {
-    use libc::qos_class_t::{QOS_CLASS_UNSPECIFIED, QOS_CLASS_USER_INTERACTIVE};
+    use libc::{QOS_CLASS_UNSPECIFIED, QOS_CLASS_USER_INTERACTIVE};
 
     let worker = unsafe { libc::pthread_self() };
     let mut class = QOS_CLASS_UNSPECIFIED;
