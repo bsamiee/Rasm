@@ -76,7 +76,10 @@
             "codegen": [
                 "{projectRoot}/delivery/install.ts",
                 "{projectRoot}/executors/codegen/*",
-                "{projectRoot}/{errors,executor,launch,runtime,workspace}.ts"
+                "{projectRoot}/{errors,executor,launch,runtime,workspace}.ts",
+                {
+                    "env": "NX_DRY_RUN"
+                }
             ]
         },
         "targets": {

@@ -31,5 +31,5 @@
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "additionalProperties": true,
-    "description": "Builds a flake package, runs generators into a private folder, and publishes every declared output of the target together"
+    "description": "Builds flake packages of batched tasks in one evaluation, runs generators into a private folder, and publishes every declared output of a target together"
 }
