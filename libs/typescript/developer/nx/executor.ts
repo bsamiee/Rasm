@@ -81,7 +81,7 @@ const executor = Object.assign(
                         const id = createTaskId(project.name, of, configurationName);
                         const inspected = (yield* inspector).inspectTaskInputs({ project: project.name, target: of, ...(configurationName !== undefined && { configuration: configurationName }) });
                         const written = inspected[id]?.depOutputs ?? [];
-                        const dependencies = Array.difference(Record.keys(inspected), [id]);
+                        const dependencies = (project.data.targets?.[of]?.inputs ?? []).some(Predicate.hasProperty('dependentTasksOutputFiles')) ? Array.difference(Record.keys(inspected), [id]) : [];
                         return written.length > 0 || dependencies.length === 0 ? written.toSorted() : yield* new Cause.NoSuchElementError(`dependentTasksOutputFiles of ${id} from ${dependencies.join(' ')}`);
                     });
                     const files = outputs(target);

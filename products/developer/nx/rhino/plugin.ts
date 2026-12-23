@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
-import { Effect, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -44,7 +44,7 @@ const plugin = Plugin({
                                   const stamps = stamp(root, { files: [file, ...imports] });
                                   const released = version !== null;
                                   const outputPath = context.resolveOutput(options.outputPath, root, name).replaceAll('{version}', version ?? '');
-                                  const single = Predicate.isTupleOf(platforms, 1);
+                                  const yakPlatforms = Array.flatMapNullishOr(platforms, (os) => YAK_PLATFORMS[os]);
                                   return publishable && YAK_EXTENSIONS.has(targetExt.toLowerCase())
                                       ? {
                                             projects: {
@@ -57,13 +57,13 @@ const plugin = Plugin({
                                                             verb: 'pack',
                                                             technology: 'yak',
                                                             release: released,
-                                                            platforms: single ? platforms : [],
+                                                            platforms: platforms.length === 1 ? platforms : [],
                                                             target: {
                                                                 executor: context.executor('pack'),
                                                                 cache: false,
                                                                 dependsOn: [buildName],
                                                                 inputs: ['default', { dependentTasksOutputFiles: '**/*', transitive: true }, context.platformInput, { runtime: 'yak version' }],
-                                                                options: { ...(options.source !== undefined && { source: context.resolveOutput(options.source, root, name) }), outputPath, platform: (single ? YAK_PLATFORMS[platforms[0]] : undefined) ?? 'any', outputs: [posix.join(escapeGlob(outputPath), '*.yak')] },
+                                                                options: { ...(options.source !== undefined && { source: context.resolveOutput(options.source, root, name) }), outputPath, platform: Predicate.isTupleOf(yakPlatforms, 1) ? yakPlatforms[0] : 'any', outputs: [posix.join(escapeGlob(outputPath), '*.yak')] },
                                                                 metadata: { description: `Packs ${name} into a Rhino Yak archive` },
                                                             },
                                                         },
