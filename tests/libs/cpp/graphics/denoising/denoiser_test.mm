@@ -196,7 +196,7 @@ struct Denoiser {
     Denoiser() {
         checked(supporting(device, "OpenImageDenoise Metal devices", oidn::isMetalDeviceSupported(device)));
         REQUIRE(queue != nil);
-        require_done(call<metal_denoiser_create>(DENOISING_INTERFACE_DIGEST, (__bridge void*)queue, std::out_ptr(denoiser)));
+        require_done(call<metal_denoiser_create>(denoising_interface_digest, (__bridge void*)queue, std::out_ptr(denoiser)));
         REQUIRE(denoiser != nullptr);
     }
 
@@ -307,7 +307,7 @@ auto reference_denoise(oidn::DeviceRef& device, const Denoiser& fixture, const m
 TEST_CASE("Denoiser creation refuses a missing queue, handle slot, or foreign digest and clears the caller's handle", "[abi]") {
     @autoreleasepool {
         const auto [queued, digest, stored, reason] = GENERATE(table<bool, std::uint64_t, bool, std::string_view>(
-            {{false, DENOISING_INTERFACE_DIGEST, true, "queue"}, {true, DENOISING_INTERFACE_DIGEST ^ 1ULL, true, "interface"}, {true, DENOISING_INTERFACE_DIGEST, false, "output"}}));
+            {{false, denoising_interface_digest, true, "queue"}, {true, denoising_interface_digest ^ 1ULL, true, "interface"}, {true, denoising_interface_digest, false, "output"}}));
         CAPTURE(queued, digest, stored);
         const Denoiser fixture;
         metal_denoiser* handle = fixture.denoiser.get();

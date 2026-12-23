@@ -21,7 +21,7 @@ static bool reject_single_bit_changes(uint64_t digest, uint64_t bit) { return bi
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 int main(void) {
-    const uint64_t digest = RHINO_INTERFACE_DIGEST;
+    const uint64_t digest = rhino_interface_digest;
     const uint64_t highest_bit = UINT64_MAX ^ (UINT64_MAX >> 1U);
     return verify(digest, rhino_status_done) && reject_single_bit_changes(digest, highest_bit) && verify(digest, rhino_status_done) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

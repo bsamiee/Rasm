@@ -285,13 +285,12 @@ function(set_member_options)
             set(digest_script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/digest.cmake")
             set(sidecar "${CMAKE_CURRENT_BINARY_DIR}/${target}.digest")
             string(REGEX REPLACE "^[^-]+-" "" library "${target}")
-            string(MAKE_C_IDENTIFIER "${library}_INTERFACE_DIGEST" macro)
-            string(TOUPPER "${macro}" macro)
+            string(MAKE_C_IDENTIFIER "${library}_interface_digest" constant)
             add_custom_command(
                 OUTPUT "${digest_header}" "${sidecar}"
                 COMMAND
                     "${CMAKE_COMMAND}" "-Dinterface_root=${bases}" "-Dinterface_headers=${interface}" "-Dinterface_output=${digest_header};${sidecar}"
-                    "-Dinterface_content=#define ${macro} 0x@digest@ULL;@digest@" -P "${digest_script}"
+                    "-Dinterface_content=#pragma once\\n\\nconstexpr unsigned long long ${constant} = 0x@digest@\\;;@digest@" -P "${digest_script}"
                 DEPENDS ${interface} "${digest_script}"
                 VERBATIM
             )

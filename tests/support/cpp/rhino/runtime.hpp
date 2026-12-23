@@ -49,7 +49,7 @@ inline auto with_session(benchmark::State& state, std::invocable<const std::uniq
             return ON_CreateUuid(identity) ? status_of("rhino_open", rhino_open(std::bit_cast<rhino_uuid>(identity), std::out_ptr(session)))
                                            : std::unexpected{std::string{"ON_CreateUuid could not create the benchmark product identity"}};
         };
-        auto opened = status_of("rhino_interface_verify", rhino_interface_verify(RHINO_INTERFACE_DIGEST)).and_then([&] -> std::expected<void, std::string> {
+        auto opened = status_of("rhino_interface_verify", rhino_interface_verify(rhino_interface_digest)).and_then([&] -> std::expected<void, std::string> {
             return rhino::values::on_main_thread() ? open_session() : std::unexpected{std::string{"Rhino session creation requires the Rhino main thread"}};
         });
         return std::move(opened).and_then([&] -> std::expected<decltype(session), std::string> {

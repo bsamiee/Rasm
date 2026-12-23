@@ -342,7 +342,7 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` and return before `project(
 - Shared libraries install a CPS package through `install(PACKAGE_INFO)`, and others CMake configs through `install(EXPORT)` under `<project>::`
 - Config packages find `package_dependencies` again and take `SameMinorVersion`, architecture-independent for header-only members
 - Shared libraries export their public headers' C functions alone, read from clang's symbol graph into an export list or version script
-- Shared libraries generate `interface_digest.h`, defining `<LIBRARY>_INTERFACE_DIGEST`, and a `.digest` sidecar
+- Shared libraries generate `interface_digest.h`, declaring constant `<library>_interface_digest`, and a `.digest` sidecar
 - Digests are the first 64 bits of a SHA-256 over sorted header paths and declarations, so comments and spacing keep it
 - Changed digests rebuild only units including `interface_digest.h`
 - Shared libraries take Mach-O versions from `PROJECT_VERSION`, publish their C standard, and verify each header as C outside lint trees
