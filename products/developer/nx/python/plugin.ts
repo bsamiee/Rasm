@@ -483,7 +483,7 @@ const plugin = Plugin({
                                           cwd: member.root,
                                           commands: Array.map(
                                               Array.prepend(
-                                                  (hits.get(scriptLocks) ?? []).filter((at) => outside.isDisjointFrom(new Set(NxWorkspace.ancestors(at)))).map((at) => ['--script', posix.relative(member.root, posix.format(Struct.pick(posix.parse(at), ['dir', 'name'])))]),
+                                                  (hits.get(scriptLocks) ?? []).filter((at) => outside.isDisjointFrom(new Set(NxWorkspace.ancestors(at)))).map((at) => ['--no-config', '--script', posix.relative(member.root, posix.format(Struct.pick(posix.parse(at), ['dir', 'name'])))]),
                                                   ['--project', '.'],
                                               ),
                                               (selected) => ({ apply: Array.make('uv', 'lock', '--upgrade', ...selected), preview: Array.make('uv', 'lock', '--upgrade', ...selected, '--dry-run') }),

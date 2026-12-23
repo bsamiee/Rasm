@@ -167,7 +167,7 @@ Blender extension manifests:
 - Manifests under `tests/`, or beside `test_*.py` or `bench_*.py`, are probes, which get no `install` or release
 
 PEP 723 scripts outside the workspace:
-- Executable scripts open with `#!/usr/bin/env -S uv run --locked --script`
+- Executable scripts open with `#!/usr/bin/env -S uv run --no-config --locked --script`
 - Headers declare the root `requires-python`, unversioned dependencies with their stub packages, and `[tool.uv] prerelease = "allow"`
 - Headers add `[tool.ty.*]` tables where a script's environment departs from root `[tool.ty]`
 - `<script>.py.lock` beside each script holds its resolution
@@ -357,7 +357,7 @@ Add a dependency:
 
 Add a script:
 1. Write the shebang and PEP 723 header from `[03]-[MANIFESTS]` at the top of `<script>.py`
-2. Run `uv lock --script <script>.py` and commit script and lock
+2. Run `uv lock --no-config --script <script>.py` and commit script and lock
 
 Change a setting:
 1. Find its owner in `[01]-[LAYOUT]`, a root checker table for anything every member reads

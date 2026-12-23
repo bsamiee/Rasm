@@ -173,7 +173,7 @@ const make = Effect.gen(function* () {
             listSnapshot(folder),
             Effect.gen(function* () {
                 const CLAUDE_CODE_SESSION_ID = yield* engine.id;
-                const exited = yield* run(['uv', 'run', '--locked', '--script', scriptPath, ...args], { env: { CLAUDE_CODE_SESSION_ID, PYTHON_LAZY_IMPORTS: 'all', UV_CACHE_DIR: undefined }, within: Duration.minutes(2) }).pipe(
+                const exited = yield* run(['uv', 'run', '--no-config', '--locked', '--script', scriptPath, ...args], { env: { CLAUDE_CODE_SESSION_ID, PYTHON_LAZY_IMPORTS: 'all', UV_CACHE_DIR: undefined }, within: Duration.minutes(2) }).pipe(
                     provideSpawner,
                     Effect.map(({ stdout }) => ({ failed: false, stdout, stderr: '' })),
                     Effect.catchTag('ExitError', ({ stdout, stderr }) => Effect.succeed({ failed: true, stdout, stderr })),

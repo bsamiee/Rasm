@@ -208,7 +208,7 @@ local configured: Mapping<String, Step> = new {
       command(
         #"""
         \#(selectScripts)
-        [[ -z ${scripts[*]} ]] || printf '%s\0' "${scripts[@]}" | xargs -0 -n 1 -P 0 uv lock --check --quiet --script
+        [[ -z ${scripts[*]} ]] || printf '%s\0' "${scripts[@]}" | xargs -0 -n 1 -P 0 uv lock --check --quiet --no-config --script
         """#,
         "write",
       )

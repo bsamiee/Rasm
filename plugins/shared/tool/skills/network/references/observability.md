@@ -82,7 +82,7 @@ Linux host triage complements active probes with the USE Method (Utilization, Sa
 
 ```bash
 # Unattended monitor stream until SIGINT or SIGTERM
-uv run --locked --script scripts/network.py monitor --duration 0 --interval-ms 100 --wifi --out <stream>.ndjson
+uv run --no-config --locked --script scripts/network.py monitor --duration 0 --interval-ms 100 --wifi --out <stream>.ndjson
 
 # Bounded-memory multi-day logging
 fping -J -l -D --timestamp-format=rfc3339 -p 1000 <gateway> 1.1.1.1 2606:4700:4700::1111 >> <ping>.ndjson
@@ -155,15 +155,15 @@ Automated drift checks compare live workstation, LAN, and remote Linux router or
 
 ```bash
 # Record golden baselines
-uv run --locked --script <script> diagnose --save <state-dir>/diag-base.json
-uv run --locked --script <script> lan --active --save <state-dir>/lan-base.json
-uv run --locked --script <script> remote <ssh-host> > <state-dir>/<ssh-host>-base.json
+uv run --no-config --locked --script <script> diagnose --save <state-dir>/diag-base.json
+uv run --no-config --locked --script <script> lan --active --save <state-dir>/lan-base.json
+uv run --no-config --locked --script <script> remote <ssh-host> > <state-dir>/<ssh-host>-base.json
 
 # Alert gates (exit non-zero on new findings, LAN membership drift, or gateway_mac_changed)
-uv run --locked --script <script> diagnose --baseline <state-dir>/diag-base.json | jq -e 'isempty(.comparison.new_findings[])'
-uv run --locked --script <script> lan --no-dns --baseline <state-dir>/lan-base.json \
+uv run --no-config --locked --script <script> diagnose --baseline <state-dir>/diag-base.json | jq -e 'isempty(.comparison.new_findings[])'
+uv run --no-config --locked --script <script> lan --no-dns --baseline <state-dir>/lan-base.json \
   | jq -e 'isempty(.diff.added[], .diff.removed[], (.findings[] | select(.code == "gateway_mac_changed")))'
-uv run --locked --script <script> remote <ssh-host> | jq -e 'isempty(.findings[])'
+uv run --no-config --locked --script <script> remote <ssh-host> | jq -e 'isempty(.findings[])'
 ```
 
 2. Schedule checks with native timers (macOS `/Library/LaunchDaemons/local.network-drift.plist` or Linux `systemd` service and `.timer`):
@@ -173,7 +173,7 @@ uv run --locked --script <script> remote <ssh-host> | jq -e 'isempty(.findings[]
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>local.network-drift</string>
-  <key>ProgramArguments</key><array><string>uv</string><string>run</string><string>--locked</string><string>--script</string><string><script></string><string>lan</string><string>--no-dns</string><string>--baseline</string><string><state-dir>/lan-base.json</string></array>
+  <key>ProgramArguments</key><array><string>uv</string><string>run</string><string>--no-config</string><string>--locked</string><string>--script</string><string><script></string><string>lan</string><string>--no-dns</string><string>--baseline</string><string><state-dir>/lan-base.json</string></array>
   <key>StandardOutPath</key><string><state-dir>/lan-last.json</string>
   <key>StartInterval</key><integer>3600</integer><key>ProcessType</key><string>Background</string><key>LowPriorityBackgroundIO</key><true/>
 </dict></plist>
@@ -186,7 +186,7 @@ Description=Read-only network baseline drift check
 After=network-online.target
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/env uv run --locked --script <script> remote <ssh-host>
+ExecStart=/usr/bin/env uv run --no-config --locked --script <script> remote <ssh-host>
 ```
 
 - `LaunchAgent` privileges -> user agents run unprivileged (empty `arp`/`ndp`); use passwordless `sudoers` or a root `LaunchDaemon` for `lan`

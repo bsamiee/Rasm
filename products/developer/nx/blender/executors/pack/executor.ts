@@ -15,7 +15,7 @@ import { Pyproject } from '#/pyproject';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const VENDORED = ['uv', '--color', 'never', 'run', '--locked', '--script', fileURLToPath(import.meta.resolve('#/executors/pack/vendored.py'))] as const;
+const VENDORED = ['uv', '--color', 'never', 'run', '--no-config', '--locked', '--script', fileURLToPath(import.meta.resolve('#/executors/pack/vendored.py'))] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
