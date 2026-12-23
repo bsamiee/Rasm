@@ -128,7 +128,7 @@ TEST_CASE("A solid straight loft between concentric circles encloses the volume 
     CHECK_THAT(enclosed(loft(rhino_loft_kind_straight, rhino_loft_simplification_none, frustum)), Catch::Matchers::WithinRel(frustum.volume(), tolerance));
 }
 
-TEST_CASE("A refitted solid loft requested away from the main thread with no active document encloses its frustum within its surface area times the refit tolerance", "[modeling][loft]") {
+TEST_CASE("A refitted solid loft requested away from the main thread with no active document encloses its frustum within its surface area times the refit tolerance", "[isolated][modeling][loft]") {
     const auto kind = GENERATE(rhino_loft_kind_straight, rhino_loft_kind_normal);
     const auto frustum = GENERATE(Frustum{.radius = 1.25, .top = 2.0, .height = 2.5}, Frustum{.radius = 3.5, .top = 2.0, .height = 9.0});
     CAPTURE(kind, frustum.radius, frustum.top, frustum.height);
