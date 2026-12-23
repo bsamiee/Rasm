@@ -23,7 +23,7 @@ const SCRIPT = /\.[cm]?ts$/v;
 
 const decodePackageManifest = Schema.decodeEffect(Schema.fromJsonString(WorkspaceDependencies));
 const decodePublished = Schema.decodeUnknownOption(Schema.Struct({ outDir: Schema.String, emitDeclarationOnly: Schema.optionalKey(Schema.Literal(false)) }));
-const decodeTypescriptOptions = Schema.decodeUnknownEffect(Schema.UndefinedOr(Schema.Struct(Struct.Record(['oxlintConfig', 'stylelintConfig'], Schema.optionalKey(Schema.String)))));
+const decodeTypescriptOptions = Schema.decodeUnknownEffect(Schema.UndefinedOr(Schema.Struct(Struct.Record(['compiler', 'oxlintConfig', 'stylelintConfig'], Schema.optionalKey(Schema.String)))));
 
 const hashedPackages = (targets: readonly TargetConfiguration[]) => new Set(targets.flatMap(({ inputs = [] }) => inputs.flatMap((input) => (Predicate.isString(input) || !('externalDependencies' in input) ? [] : input.externalDependencies))));
 const scripts = (held: unknown): string[] => (Predicate.isObjectOrArray(held) ? [...(Array.isArray(held) && held[0] === 'node' ? held.filter(Predicate.isString).filter((word) => SCRIPT.test(word)) : []), ...Record.values<string, unknown>({ ...held }).flatMap(scripts)] : []);
@@ -57,7 +57,7 @@ const configuration = Effect.gen(function* () {
     const { chromeManifests, claudeManifests, generators, hostingConfigs, packageDeclarations, packageManifests, vitestConfigs } = Record.map(suffixes, (suffix) => paths.filter((file) => file === suffix || file.endsWith(`/${suffix}`)));
     const workspaces = new Map(packageManifests.map(dirname).map((root) => [root, root]));
     const workspaceOf = (root: string) => findProjectForPath(root, workspaces) ?? '.';
-    const { oxlintConfig, stylelintConfig } = (yield* decodeTypescriptOptions(Array.findFirst(nxConfig.plugins ?? [], (plugin) => (Predicate.isObject(plugin) && plugin.plugin === '@rasm/nx-typescript' ? Option.fromUndefinedOr(plugin.options) : Option.none())).pipe(Option.getOrUndefined))) ?? {};
+    const { compiler, oxlintConfig, stylelintConfig } = (yield* decodeTypescriptOptions(Array.findFirst(nxConfig.plugins ?? [], (plugin) => (Predicate.isObject(plugin) && plugin.plugin === '@rasm/nx-typescript' ? Option.fromUndefinedOr(plugin.options) : Option.none())).pipe(Option.getOrUndefined))) ?? {};
 
     // --- [SOURCES]
 
@@ -112,7 +112,7 @@ const configuration = Effect.gen(function* () {
         Record.toEntries(Array.groupBy(projects, ({ data }) => workspaceOf(data.root))),
         ([workspace, nodes]) => {
             const [compiled, plain] = Array.partition(nodes, (node) => (node.data.metadata?.technologies?.includes('typescript') === true ? Result.succeed(node) : Result.fail(node)));
-            const consumed = hashedPackages(plain.flatMap(({ data }) => Record.values(data.targets ?? {})));
+            const consumed = hashedPackages(plain.flatMap(({ data }) => Record.values(data.targets ?? {}))).union(new Set(workspace === '.' ? Array.fromNullishOr(compiler) : []));
             const generating = hashedPackages(compiled.flatMap(({ data }) => (generators.includes(join(data.root, Generator.file)) ? Array.fromNullishOr(data.targets?.['codegen']) : [])));
             const emitted = compiled.flatMap(({ data }) => Record.values(data.targets ?? {}).flatMap(({ options }) => Option.toArray(decodePublished(options)).map(({ outDir }) => join(workspaceRoot, outDir))));
             return Effect.all({
@@ -166,7 +166,6 @@ const configuration = Effect.gen(function* () {
         workspaces: Record.union(
             {
                 '.': { entry: vitestConfigs.filter((file) => !workspaces.has(dirname(file))), ignoreDependencies: ['@adobe-uxp-types/uxp', '@rasm/extendscript', 'dprint', 'dprint-plugin-malva', 'dprint-plugin-markup', 'oxfmt', ...(nxConfig.conformance === undefined ? [] : ['@nx/conformance'])], project: [] },
-                'libs/typescript/documents/pdf': { ignoreDependencies: ['@typescript/native'] },
                 'libs/typescript/typography/harfbuzz': { entry: ['emscripten.d.ts'] },
                 'products/apps/adobe/atelier/server': { ignoreDependencies: ['es5-shim'] },
                 'tests/libs/typescript/adobe/platform/object-model': { entry: ['press/index.d.ts'] },

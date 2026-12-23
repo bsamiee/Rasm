@@ -53,6 +53,7 @@
         "detect-newline": "catalog:",
         "jsonc-parser": "catalog:",
         "npm-run-path": "catalog:",
+        "oxc-parser": "catalog:",
         "which": "catalog:"
     },
     "devDependencies": {

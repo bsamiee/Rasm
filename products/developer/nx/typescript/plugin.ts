@@ -1,16 +1,16 @@
 import { existsSync } from 'node:fs';
-import { extname, join, posix, resolve } from 'node:path';
+import { join, posix } from 'node:path';
 import { platform } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { DependencyType, detectPackageManager, escapeGlob, getPackageManagerCommand, hashArray, readJsonFile, type TargetConfiguration } from '@nx/devkit';
-import { findProjectForPath, getCatalogManager, getLockFileName, isRelativePath, type PackageJson, readFileIfExisting, readTsConfigWithoutFiles } from '@nx/devkit/internal';
+import { findProjectForPath, getCatalogManager, getLockFileName, isRelativePath, type PackageJson } from '@nx/devkit/internal';
 import { evaluate } from '@rasm/nx/evaluate';
 import { Generator } from '@rasm/nx/generator';
 import { Plugin } from '@rasm/nx/plugin';
-import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace, WorkspaceDependencies } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, Function, Match, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { hashFile } from 'nx/src/native';
+import { openSolution } from '#/programs';
 import { Supported } from '#/supported';
 import { handle } from '#/worker';
 
@@ -77,22 +77,12 @@ const plugin = Plugin({
                 .filter((root) => (root === '.' ? context.configFiles.includes(NxWorkspace.MANIFESTS[0]) : isProject(root)))
                 .map((root) => [root, root] as const),
         );
-        const readConfigs = new Set<string>();
-        const host = {
-            getCurrentDirectory: () => workspaceRoot,
-            readFile: (at: string) => {
-                readConfigs.add(resolve(workspaceRoot, at));
-                return readFileIfExisting(resolve(workspaceRoot, at));
-            },
-        };
-        const parsed = new Map<string, ReturnType<typeof readTsConfigWithoutFiles>>();
-        const parse = (at: string) => parsed.getOrInsertComputed(at, () => readTsConfigWithoutFiles(at, host));
-        const solution = join(workspaceRoot, SOLUTION);
-        const runtimes = existsSync(solution) ? Reach.from([solution], (at) => (parse(at).projectReferences ?? []).map(({ path }) => resolve(extname(path) === '.json' ? path : join(path, SOLUTION)))) : [];
-        const ambient = Array.dedupe(runtimes.flatMap((at) => parse(at).options.types ?? []));
-        const [configs, installedConfigs] = Array.partition(readConfigs, (at) => Result.liftPredicate(relativize(at), NxWorkspace.isWorkspacePath, () => at));
+        const owner = (file: string) => findProjectForPath(file, owners) ?? '.';
+        const programs = existsSync(join(workspaceRoot, SOLUTION)) ? yield* openSolution(workspaceRoot, context.options.compiler, SOLUTION, true).pipe(Effect.map(Struct.get('programs')), Effect.scoped) : [];
+        const runtimes = programs.map(({ files, options, configs }) => ({ configs, projects: new Set(files.values().map((file) => owner(relativize(file)))), types: options.types ?? [] }));
+        const [configs, installedConfigs] = Array.partition(new Set(runtimes.flatMap(Struct.get('configs'))), (at) => Result.liftPredicate(relativize(at), NxWorkspace.isWorkspacePath, () => at));
         const typed = configs.length === 0 ? [] : (yield* glob([TYPED_SOURCES])).flat();
-        const sourcesOf = Map.groupBy(typed, (file) => findProjectForPath(file, owners) ?? '.');
+        const sourcesOf = Map.groupBy(typed, owner);
         const catalogs = getCatalogManager(workspaceRoot);
         const manifests = new Map(
             context.configFiles
@@ -110,27 +100,26 @@ const plugin = Plugin({
                         return Array.fromNullishOr(byName.get(name)).map((target) => ({ target, renamed: key !== name }));
                     });
                 const links = [manifest.dependencies, manifest.devDependencies, manifest.optionalDependencies].flatMap(linked);
-                return [root, { manifest, names, links, versioned: Array.dedupe([...links, ...linked(manifest.peerDependencies)].map(Struct.get('target'))) }] as const;
+                return [
+                    root,
+                    {
+                        manifest,
+                        names,
+                        links,
+                        platforms: NxWorkspace.platforms(manifest.os ?? []),
+                        publishable: manifest.version !== undefined && manifest.private !== true,
+                        edges: Array.dedupe(links.filter(Struct.get('renamed')).map(Struct.get('target'))).map((target) => ({ source: root, target, type: DependencyType.implicit }) as const),
+                        versioned: Array.dedupe([...links, ...linked(manifest.peerDependencies)].map(Struct.get('target'))),
+                    },
+                ] as const;
             }),
         );
         const codegen = targetName('codegen');
         const generates = (root: string) => Option.isSome(context.generatorAt(root)) || codegen in context.readDeclaredTargets(root);
         const generatesAlone = (root: string) => manifests.get(root)?.os !== undefined;
         const catalogFiles = catalogs?.getCatalogDefinitionFilePaths() ?? [];
-        const expand = (root: string) =>
-            UndefinedOr.map(members.get(root), ({ manifest, names, links }) => ({
-                manifest,
-                names,
-                platforms: NxWorkspace.platforms(manifest.os ?? []),
-                publishable: manifest.version !== undefined && manifest.private !== true,
-                sources: catalogFiles,
-                edges: Array.dedupe(links.filter(Struct.get('renamed')).map(Struct.get('target'))).map((target) => ({ source: root, target, type: DependencyType.implicit }) as const),
-            }));
-        const summaries = new Map<string, ReturnType<typeof expand>>();
-        const memberOf = (root: string) => summaries.getOrInsertComputed(root, expand);
         const rootMissed = missed.includes(NxWorkspace.MANIFESTS[0]);
         const checked = missed.map(posix.dirname).filter((root) => sourcesOf.has(root));
-        yield* checked.length === 0 || NxWorkspace.findManifest(context.options.compiler, base) !== undefined ? Effect.void : Effect.fail(new Cause.UnknownError(undefined, `${context.options.compiler} does not resolve in ${workspaceRoot}`));
         const oxlintManifest = checked.length > 0 || rootMissed ? Option.fromUndefinedOr(NxWorkspace.findManifest('oxlint', base)) : Option.none();
         const stylelintConfig = Option.filter(Option.fromUndefinedOr(context.options.stylelintConfig), (config) => existsSync(join(workspaceRoot, config)));
         const stylelintManifest = Option.all({ manifest: Option.fromUndefinedOr(NxWorkspace.findManifest('stylelint', base)), config: stylelintConfig });
@@ -233,7 +222,7 @@ const plugin = Plugin({
                     const nested = (descendants.get(root) ?? []).map(({ child }) => posix.relative(root, child));
                     const themeConfig = posix.join(root, 'theme.config.ts');
                     const hasThemeConfig = existsSync(join(workspaceRoot, themeConfig));
-                    const member = memberOf(root);
+                    const member = members.get(root);
                     const matched = dynamic.filter(({ name }) => member?.manifest.name === name || member?.names.has(name) === true);
                     const extra = hasThemeConfig ? Plugin.imports({ workspaceRoot, file: themeConfig }) : { workspace: matched.flatMap(Struct.get('workspace')), packages: matched.flatMap(Struct.get('packages')), installed: matched.flatMap(Struct.get('installed')) };
                     const extraRoots = Array.dedupe(extra.workspace.map(Struct.get('root')));
@@ -310,8 +299,11 @@ const plugin = Plugin({
                     },
                 );
         });
+        const publishes = (at: string) => at !== '.' && members.get(at)?.publishable === true && sourcesOf.get(at)?.some((file) => file !== posix.join(at, Generator.file)) === true;
         const typedRows = (root: string) => {
-            const publishes = (at: string) => at !== '.' && memberOf(at)?.publishable === true && sourcesOf.get(at)?.some((file) => file !== posix.join(at, Generator.file)) === true;
+            const active = runtimes.filter(({ projects }) => projects.has(root));
+            const reads = new Set(active.flatMap(Struct.get('configs')).map(relativize));
+            const ambient = Array.dedupe(active.flatMap(Struct.get('types')));
             const upstream = Record.collect(
                 Array.groupBy(
                     Array.difference(Array.dedupe((members.get(root)?.links ?? []).map(Struct.get('target'))), [root]).flatMap((at) => [
@@ -330,14 +322,14 @@ const plugin = Plugin({
                     ...[SCRIPTS, '**/*.json'].map((files) => posix.join('{projectRoot}', files)),
                     `^${posix.join('{projectRoot}', '**/*.d.{ts,mts,cts}')}`,
                     `^${'manifest' in (context.nxJsonConfiguration.namedInputs ?? {}) ? 'manifest' : posix.join('{projectRoot}', NxWorkspace.MANIFESTS[0])}`,
-                    ...configs.map((at) => ({ json: NxWorkspace.fileset(at), excludeFields: ['compilerOptions.plugins'] })),
+                    ...configs.map((at) => ({ json: NxWorkspace.fileset(at), excludeFields: [reads.has(at) ? 'compilerOptions.plugins' : 'compilerOptions'] })),
                     { dependentTasksOutputFiles: GENERATED_SOURCES },
                     { dependentTasksOutputFiles: '**/*.d.{ts,mts,cts}', transitive: true },
                     ...compilerInputs,
                     {
                         externalDependencies: ambient.flatMap((type) =>
                             Array.take(
-                                [`@types/${type}`, ...Array.fromNullishOr(/^(?:@[^\/]+\/)?[^\/]+/v.exec(type)?.[0])].filter((name) => memberOf('.')?.names.has(name) === true),
+                                [`@types/${type}`, ...Array.fromNullishOr(/^(?:@[^\/]+\/)?[^\/]+/v.exec(type)?.[0])].filter((name) => members.get('.')?.names.has(name) === true),
                                 1,
                             ),
                         ),
@@ -361,7 +353,7 @@ const plugin = Plugin({
                       ] satisfies readonly Plugin['TargetRow'][])
                     : [{ verb: 'check', merge: true, technology: 'typescript', target: compiled(posix.join(context.cacheRoot, 'tsc', '{projectName}'), { emitDeclarationOnly: true }, 'Checks the TypeScript files of the project under every runtime listing them') } satisfies Plugin['TargetRow']]),
                 ...Option.toArray(lint).flatMap((data): readonly Plugin['TargetRow'][] => {
-                    const linting = { executor: '@nx/oxlint:lint', dependsOn: target.dependsOn, inputs: Plugin.joinInputs([...target.inputs, ...configs.map((at) => NxWorkspace.fileset(at)), ...data.inputs]) };
+                    const linting = { executor: '@nx/oxlint:lint', dependsOn: target.dependsOn, inputs: Plugin.joinInputs([...target.inputs, ...data.inputs]) };
                     return [
                         { verb: 'check', merge: true, technology: 'oxlint', target: { ...linting, options: data.options, cache: true, metadata: { description: 'Checks Oxlint rules', help: data.help } } },
                         {
@@ -407,7 +399,7 @@ const plugin = Plugin({
                     .toArray();
                 const generating = workspaces.filter((root) => !generatesAlone(root) && generates(root)).map(NxWorkspace.projectAt);
                 const declaring = workspaces.flatMap((root) =>
-                    sourcesOf.has(root) && memberOf(root)?.publishable === true && Record.keys({ ...manifests.get(root)?.dependencies, ...manifests.get(root)?.devDependencies }).some((name) => !Record.has(manifests.get(root)?.peerDependencies ?? {}, name)) ? [NxWorkspace.projectAt(root)] : [],
+                    sourcesOf.has(root) && members.get(root)?.publishable === true && Record.keys({ ...manifests.get(root)?.dependencies, ...manifests.get(root)?.devDependencies }).some((name) => !Record.has(manifests.get(root)?.peerDependencies ?? {}, name)) ? [NxWorkspace.projectAt(root)] : [],
                 );
                 const rootManifest = manifests.get('.');
                 const allWorkspaceDeps = new Set(members.values().flatMap(Struct.get('names')));
@@ -461,7 +453,7 @@ const plugin = Plugin({
                 });
                 const own = sourcesOf.has('.') ? typedRows('.') : { rows: [], sources: [], installed: [] };
                 const replacements = yield* Effect.forEach(Array.fromNullishOr(context.options.supported), (source) =>
-                    Effect.map(Supported.replaced(source, [...(memberOf('.')?.names ?? [])], base), ({ version, files }) =>
+                    Effect.map(Supported.replaced(source, [...(members.get('.')?.names ?? [])], base), ({ version, files }) =>
                         Record.collect(Array.groupBy(files, Struct.get('dependency')), (tool, entries) => {
                             const packageName = posix.join(source.package, 'replacements', tool);
                             const name = `npm:${packageName}` as const;
@@ -527,7 +519,7 @@ const plugin = Plugin({
                 };
             }),
             project: Effect.fnUntraced(function* (file: string, root: string) {
-                const member = memberOf(root);
+                const member = members.get(root);
                 const manifest = member?.manifest;
                 const publishable = member?.publishable === true;
                 const buildFiles = decodeExecutableFiles(manifest?.publishConfig?.['executableFiles'])
@@ -623,7 +615,7 @@ const plugin = Plugin({
                     edges: member?.edges ?? [],
                     sources: Array.dedupe([
                         escapeGlob(file),
-                        ...(member?.sources ?? []),
+                        ...(member === undefined ? [] : catalogFiles),
                         ...Option.toArray(typedProject).flatMap(Struct.get('sources')),
                         escapeGlob(cloudflare),
                         ...stylelint.sources,
@@ -638,7 +630,7 @@ const plugin = Plugin({
         };
         return (file: string) => {
             const root = posix.dirname(file);
-            return Match.value({ registered: owners.has(root), name: posix.basename(file), root, manifested: memberOf(root) !== undefined }).pipe(
+            return Match.value({ registered: owners.has(root), name: posix.basename(file), root, manifested: members.get(root) !== undefined }).pipe(
                 Match.when({ registered: false }, () => handleNode.unregistered),
                 Match.when({ name: 'project.json', manifested: true }, () => handleNode.manifestedProject),
                 Match.when({ root: '.', name: NxWorkspace.MANIFESTS[0] }, () => handleNode.rootManifest),

@@ -1,18 +1,17 @@
-import { createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
-import { basename, dirname, join, relative, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, join, relative, resolve } from 'node:path';
 import { normalizePath, type Task, type TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createProjectRootMappings, findProjectForPath } from '@nx/devkit/internal';
 import { install } from '@rasm/nx/delivery/install';
 import { executor } from '@rasm/nx/executor';
 import { Generator } from '@rasm/nx/generator';
 import { Reach } from '@rasm/nx/reach';
-import type { API, Diagnostic, formatDiagnostics, sortAndDeduplicateDiagnostics } from '@typescript/native/async';
 import { Array, Cause, Clock, Deferred, Effect, FileSystem, Formatter, Function, Option, Order, Record, Result, Schema, Semaphore, Stream, Struct } from 'effect';
 import { InProcessTaskHasher } from 'nx/src/hasher/task-hasher';
 import { DbCache } from 'nx/src/tasks-runner/cache';
 import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
+
+import { openSolution } from '#/programs';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -23,27 +22,6 @@ const SCRIPT = /\.[cm]?[jt]sx?$/v;
 
 const decodeEmit = Schema.decodeUnknownOption(Schema.Struct({ outDir: Schema.String }));
 const ask = <A>(subject: string, request: () => Promise<A>) => Effect.tryPromise({ try: request, catch: (cause) => new Cause.UnknownError(cause, `the compiler refused ${subject}`) });
-
-const readPrograms = Effect.fnUntraced(function* (api: API, solution: string) {
-    const waves = Stream.paginate({ paths: [solution], seen: new Set([solution]) }, ({ paths, seen }) =>
-        Effect.map(
-            Effect.forEach(
-                paths,
-                (path) =>
-                    Effect.map(
-                        ask(path, () => api.parseConfigFile(path)),
-                        ({ fileNames, options, projectReferences = [] }) => ({ path, files: new Set<string>(fileNames), options, references: projectReferences.map(Struct.get('path')) }),
-                    ),
-                { concurrency: 'unbounded' },
-            ),
-            (programs) => {
-                const next = Array.dedupe(programs.flatMap(Struct.get('references'))).filter((path) => !seen.has(path));
-                return [programs, Option.liftPredicate({ paths: next, seen: seen.union(new Set(next)) }, () => Array.isReadonlyArrayNonEmpty(next))] as const;
-            },
-        ),
-    );
-    return yield* Stream.runCollect(waves);
-});
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -59,19 +37,15 @@ const build = executor.batch(
             const fs = yield* FileSystem.FileSystem;
             const first = yield* Effect.fromOption(Array.head(tasks));
             const { compiler, solution } = first.options;
-            const library = yield* Effect.tryPromise({
-                try: (): Promise<{ readonly API: typeof API; readonly formatDiagnostics: typeof formatDiagnostics; readonly sortAndDeduplicateDiagnostics: typeof sortAndDeduplicateDiagnostics }> => import(pathToFileURL(createRequire(join(root, 'package.json')).resolve(`${compiler}/async`)).href),
-                catch: (cause) => new Cause.UnknownError(cause, `${compiler}/async does not load from ${root}`),
-            });
-            const api = yield* Effect.acquireDisposable(Effect.sync(() => new library.API({ cwd: root })));
-            const programs = yield* readPrograms(api, resolve(root, solution));
+            const { api, library, programs } = yield* openSolution(root, compiler, solution, false);
             const programAt = Record.fromIterableBy(programs, Struct.get('path'));
+            const reached = Record.map(programAt, (_, path) => Reach.from([path], (from) => programAt[from]?.references ?? []));
             const typed = Record.filter(projectGraph.nodes, ({ data }) => data.metadata?.technologies?.includes('typescript') === true);
             const roots = createProjectRootMappings(typed);
             const runtimes = programs.map(({ path, files, options, references }) => ({
-                name: basename(path),
-                depth: Reach.from([path], (from) => programAt[from]?.references ?? []).length,
-                references: references.map((at) => ({ name: basename(at), reached: Reach.from([at], (from) => programAt[from]?.references ?? []).map((from) => basename(from)) })),
+                path,
+                depth: reached[path]?.length ?? 0,
+                references: references.map((at) => ({ path: at, reached: reached[at] ?? [] })),
                 byOwner: Map.groupBy(
                     files.values().filter((file) => SCRIPT.test(file)),
                     (file) => findProjectForPath(normalizePath(relative(root, file)), roots) ?? '',
@@ -81,7 +55,7 @@ const build = executor.batch(
             const packages = Record.map(typed, ({ data }, name) =>
                 runtimes.map(({ byOwner, ...runtime }) => {
                     const [ambient, sources] = Array.partition(byOwner.get(name) ?? [], (file) => (DECLARATION.test(file) ? Result.succeed(file) : Result.fail(file)));
-                    return { ...runtime, sources, ambient, config: join(root, data.root, runtime.name), home: resolve(root, data.root), targets: Record.values(data.targets ?? {}) };
+                    return { ...runtime, sources, ambient, config: join(root, data.root, relative(root, runtime.path)), home: resolve(root, data.root), targets: Record.values(data.targets ?? {}) };
                 }),
             );
             const configs = Record.values(packages)
@@ -104,15 +78,16 @@ const build = executor.batch(
                         Order.Number,
                     );
                     const dependencies = Reach.from([project.name], (name) => (projectGraph.dependencies[name] ?? []).map(Struct.get('target'))).flatMap((name) => (name === project.name ? [] : (packages[name] ?? [])));
-                    const compiled = own.map(({ name, sources, ambient, references, compilerOptions }) => {
-                        const reaches = new Set(references.flatMap((reference) => (own.some((other) => reference.reached.includes(other.name) && other.sources.some((file) => sources.includes(file))) ? [] : [reference.name])));
+                    const compiled = own.map(({ path, sources, ambient, references, compilerOptions }) => {
+                        const referenced = new Set<string>(references.flatMap((reference) => (own.some((other) => reference.reached.includes(other.path) && other.sources.some((file) => sources.includes(file))) ? [] : [reference.path])));
                         return {
+                            path,
                             sources,
                             emitted: sources.filter((file) => relative(join(root, project.data.root), file) !== Generator.file),
                             program: {
-                                rootFiles: [...sources, ...ambient, ...dependencies.flatMap((other) => (other.name === name ? other.ambient : []))],
+                                rootFiles: [...sources, ...ambient, ...dependencies.flatMap((other) => (other.path === path ? other.ambient : []))],
                                 compilerOptions,
-                                options: { projectReferences: [...own.filter((other) => reaches.has(other.name)), ...dependencies.filter((other) => other.sources.length > 0)].map(({ config }) => ({ path: config })) },
+                                options: { projectReferences: [...own.filter((other) => referenced.has(other.path)), ...dependencies.filter((other) => other.sources.length > 0)].map(({ config }) => ({ path: config })) },
                             },
                         };
                     });
@@ -133,7 +108,7 @@ const build = executor.batch(
                 const folder = resolve(root, outDir);
                 const results = yield* Effect.reduce(
                     compiled,
-                    () => ({ diagnostics: Array.empty<Diagnostic>(), written: new Map<string, string>() }),
+                    () => ({ diagnostics: [...new Set([resolve(root, solution), ...compiled.map(Struct.get('path'))])].flatMap((path) => programAt[path]?.errors ?? []), written: new Map<string, string>() }),
                     Effect.fnUntraced(function* ({ diagnostics, written }, program) {
                         const next = yield* compile(program, folder, written, emitDeclarationOnly);
                         return { diagnostics: [...diagnostics, ...next.diagnostics], written: new Map([...written, ...next.outputs.map(([file, { text }]) => [join(folder, relative(resolve(root, project.data.root), file)), text] as const)]) };

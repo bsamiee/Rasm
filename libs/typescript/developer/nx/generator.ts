@@ -16,7 +16,7 @@ const Source = Schema.Union([
 ]);
 const Producer = Schema.Union([Schema.Struct({ source: Source, commands: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) }), Schema.Struct({ sources: Schema.Record(Schema.String, Source).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))), make: Maker })]);
 const Module = Schema.Struct({ module: Schema.NonEmptyString, options: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.optionalKey) });
-const Description = Schema.Struct({ outputs: Schema.Array(Schema.String), sources: Schema.Array(Source), runs: Schema.Boolean });
+const Description = Schema.Struct({ outputs: Schema.Array(Schema.String), sources: Schema.Array(Source), binaries: Schema.Array(Schema.String) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -55,7 +55,11 @@ const Generator = {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const handle = ({ workspaceRoot, generators }: { readonly workspaceRoot: string; readonly generators: readonly (typeof Module.Type)[] }) =>
-    Effect.map(Generator.load(workspaceRoot, generators), (producers): typeof Description.Type => ({ outputs: Record.keys(producers), sources: Generator.sources(producers), runs: Record.values(producers).some((producer) => 'source' in producer && producer.commands.length > 0) }));
+    Effect.map(Generator.load(workspaceRoot, generators), (producers): typeof Description.Type => ({
+        outputs: Record.keys(producers),
+        sources: Generator.sources(producers),
+        binaries: Array.dedupe(Record.values(producers).flatMap((producer) => ('source' in producer ? producer.commands.map(([binary]) => binary) : []))),
+    }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
