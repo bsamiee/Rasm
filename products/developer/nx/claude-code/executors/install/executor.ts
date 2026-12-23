@@ -10,6 +10,7 @@ import { Manifest, Marketplace } from '#/manifest';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Installed = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ pluginId: Schema.String, scope: Schema.Literals(['user', 'project', 'local']) })));
+const Added = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ name: Schema.String }))));
 const Plugins = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ id: Schema.String, scope: Schema.String, projectPath: Schema.optionalKey(Schema.String), installPath: Schema.optionalKey(Schema.String), readFromFolder: Schema.optionalKey(Schema.String) }))));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -24,7 +25,11 @@ const install = executor(
         const [fs, path, files] = yield* Effect.all([FileSystem.FileSystem, Path.Path, sources]);
         const folder = project.data.root;
         const [{ name }, staged] = yield* Effect.all([NxWorkspace.decodeFile(Manifest.Json, posix.join(folder, Manifest.file), { root }), deliver.stage(files.map((file) => [posix.relative(folder, file), path.join(root, file)] as const).filter(([entry]) => NxWorkspace.isContained(entry)))]);
-        const selection = marketplace === undefined ? [name] : [name, '--marketplace', path.resolve(root, Marketplace.origin(marketplace))];
+        const selection = yield* marketplace === undefined
+            ? Effect.succeed([name])
+            : Effect.map(Effect.all([NxWorkspace.decodeFile(Marketplace.Json, marketplace, { root }), Effect.flatMap(claude(root, 'marketplace', 'list'), Added)], { concurrency: 'unbounded' }), ([catalog, added]) =>
+                  added.some((row) => row.name === catalog.name) ? [`${name}@${catalog.name}`] : [name, '--marketplace', path.resolve(root, Marketplace.origin(marketplace))],
+              );
         const { pluginId, scope } = yield* Effect.flatMap(claude(root, 'install', ...selection, ...__unparsed__), (stdout) => Installed(Array.lastNonEmpty(String.split(stdout.trimEnd(), '\n'))));
         const held = (yield* Effect.flatMap(claude(root, 'list'), Plugins)).find((row) => row.id === pluginId && row.scope === scope && (scope === 'user' || (row.projectPath !== undefined && path.resolve(row.projectPath) === path.resolve(root))));
         const target = yield* held?.readFromFolder === undefined

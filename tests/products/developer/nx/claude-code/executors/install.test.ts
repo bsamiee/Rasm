@@ -20,7 +20,7 @@ const test = Workspace.it.extend('installer', ({ workspace }) => {
         installs: async (scope: string, rows: readonly object[], options: Parameters<typeof workspace.graph<{ readonly marketplace?: string }>>[1] = {}) => {
             workspace
                 .write({ 'home/installed.json': Formatter.formatJson({ pluginId: 'delegate@acme', scope }), 'home/list.json': Formatter.formatJson(rows) })
-                .commands({ claude: `case "$2" in install) printf '%s\\n' "$@" > home/arguments; echo 'Installing delegate'; cat home/installed.json ;; list) cat home/list.json ;; esac` });
+                .commands({ claude: `case "$2" in install) printf '%s\\n' "$@" > home/arguments; echo 'Installing delegate'; cat home/installed.json ;; marketplace) echo '[]' ;; list) cat home/list.json ;; esac` });
             const graph = await workspace.graph(plugin, options);
             return workspace.execute(install, { graph, project: 'delegate', target: 'install' });
         },
