@@ -3669,9 +3669,6 @@ importers:
       '@rasm/benchmark':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/benchmark
-      '@rasm/color':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/graphics/color
       '@rasm/iconography':
         specifier: workspace:*
         version: link:../../../../libs/typescript/graphics/iconography
