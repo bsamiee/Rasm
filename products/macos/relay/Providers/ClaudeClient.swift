@@ -46,14 +46,12 @@ private nonisolated struct ClaudeUsageReport: Decodable, Sendable {
     let rateLimits: RateLimits?
 
     func usage(observedAt: Date, signInExpiresAt: Date?) throws(AccountError) -> AccountUsage {
-        switch (rateLimitsAvailable, rateLimits?.limits?.compactMap { limit in limit.rateLimitKind.map { kind in (kind: kind, limit: limit) } }) {
-        case (false?, _): throw AccountError(.weeklyUsageMissing)
-        case (_, nil): throw AccountError(.usageUnavailable(.claude))
-        case (_, let windows?) where windows.isEmpty: throw AccountError(.weeklyUsageMissing)
-        case (_, let windows?):
+        switch rateLimits?.limits?.compactMap({ limit in limit.rateLimitKind.map { kind in (kind: kind, limit: limit) } }) {
+        case let windows? where rateLimitsAvailable != false && !windows.isEmpty:
             return try AccountUsage(windows: windows, ordinaryUsageAllowed: nil, observedAt: observedAt, signInExpiresAt: signInExpiresAt) { entry throws(AccountError) in
                 try RateLimitWindow(kind: entry.kind, percent: entry.limit.percent, resetsAt: entry.limit.resetsAt)
             }
+        default: throw AccountError(.usageUnavailable(.claude))
         }
     }
 }
