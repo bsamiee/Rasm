@@ -245,7 +245,7 @@ index db0740c..196dddb 100644
          if (runTasks !== 'yes') {
              process.exit(1);
 diff --git a/dist/src/tasks-runner/task-orchestrator.js b/dist/src/tasks-runner/task-orchestrator.js
-index 2dcb50e..bc012eb 100644
+index 2dcb50e..b087357 100644
 --- a/dist/src/tasks-runner/task-orchestrator.js
 +++ b/dist/src/tasks-runner/task-orchestrator.js
 @@ -5,6 +5,7 @@ exports.getThreadPoolSize = getThreadPoolSize;
@@ -346,6 +346,24 @@ index 2dcb50e..bc012eb 100644
              const runGraph = (0, utils_1.removeTasksFromTaskGraph)(batch.taskGraph, tasks.filter((t) => !runIds.has(t.id)).map((t) => t.id));
              for (const task of Object.values(runGraph.tasks)) {
                  this.detectTaskInvocationLoop(task);
+@@ -837,7 +839,7 @@ class TaskOrchestrator {
+                 if (status !== 'skipped' && !(0, output_1.shouldGroupBatchOutput)()) {
+                     this.options.lifeCycle.printTaskTerminalOutput?.(task, status, result.terminalOutput ?? '');
+                 }
+-                task.startTime = result.startTime;
++                task.startTime = result.startTime ?? task.startTime;
+                 task.endTime = result.endTime;
+                 if (result.startTime && result.endTime) {
+                     this.options.lifeCycle.setTaskTiming?.(taskId, result.startTime, result.endTime);
+@@ -848,7 +850,7 @@ class TaskOrchestrator {
+             const batchResultEntries = Object.entries(results);
+             const taskResults = batchResultEntries.map(([taskId, result]) => {
+                 const task = this.taskGraph.tasks[taskId];
+-                task.startTime = result.startTime;
++                task.startTime = result.startTime ?? task.startTime;
+                 task.endTime = result.endTime;
+                 const status = resolveBatchTaskStatus(result);
+                 return {
 @@ -1113,24 +1115,48 @@ class TaskOrchestrator {
          return results;
      }
