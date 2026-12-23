@@ -17,8 +17,9 @@ runners=.github/workflows/runners.json
 [[ ! -f $hooks ]] || {
     version=$(nix eval --raw .#hk.version)
     sd -- 'download/v[^/]+/hk@[^#]+' "download/v$version/hk@$version" "$hooks"
+    pkl download-package "package://github.com/jdx/hk/releases/download/v$version/hk@$version"
 }`;
-const RELOCK = { apply: ['gh-actions-lock', '--relock', '--no-narrow', '--no-interactive'], preview: ['gh-actions-lock', '--no-fix', '--no-narrow', '--no-interactive'] } as const;
+const RELOCK = { apply: ['gh-actions-lock', '--no-narrow', '--no-interactive'], preview: ['gh-actions-lock', '--no-fix', '--no-narrow', '--no-interactive'] } as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -36,6 +37,7 @@ const plugin = Plugin({
                       const flake = flakes.length > 0;
                       const moves = [
                           ...Array.map(flakes, () => ({ apply: ['nix', 'flake', 'update'], preview: ['nix', 'flake', 'update', '--output-lock-file', '/dev/null'] }) as const),
+                          ...Array.map(locks, (lock) => ({ apply: ['rm', lock] }) as const),
                           ...(actions.length > 0 ? [{ apply: ['jactionlint', 'update', '--apply'], preview: ['jactionlint', 'update', '--diff'] } as const] : []),
                           ...Array.map(flakes, () => ({ apply: ['bash', '-c', FOLLOW_LOCK, 'follow-lock', hooks, ...actions] }) as const),
                           ...Array.map(locks, () => RELOCK),

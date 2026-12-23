@@ -68,7 +68,7 @@ const upgrade = executor(
         prune: executor.defaulted(Schema.String.pipe(Schema.NonEmptyArray, Schema.Array), [], 'Commands run in order from the workspace root once every other command succeeds after a pin moves, removing what the moved versions left stale'),
     }).annotate({
         description:
-            'Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since with every exactly pinned dependency published, stable before prerelease, carrying each move into caret floors of other catalogs, versioned override parents, patched dependency keys and their patch files, and exact pins of tracked npm lockfile projects outside the workspace, installs without scripts once the package holding supported versions moves, moves supported-limited names and the aligned groups holding them against the installed package, then runs the lock commands, refreshes the outside npm lockfiles, runs the commands building what the unscripted install skipped, and removes what the moved versions left stale',
+            'Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since with every exactly pinned dependency published, stable before prerelease, carrying each move into caret floors of other catalogs, versioned override parents, patched dependency keys and their patch files, those of packages a moved one pins included, and exact pins of tracked npm lockfile projects outside the workspace, installs without scripts once the package holding supported versions moves, moves supported-limited names and the aligned groups holding them against the installed package, then runs the lock commands, refreshes the outside npm lockfiles, runs the commands building what the unscripted install skipped, and removes what the moved versions left stale',
     }),
     function* ({ dryRun, lock, supported, unscripted, pending, aligned, prune }, { root, projectsConfigurations }) {
         const fs = yield* FileSystem.FileSystem;
@@ -186,10 +186,13 @@ const upgrade = executor(
             );
             const moves = moved.flat();
             const direct = new Map(moves.map(([pin, head]) => [pin.token, `${pin.spelled}${SemVer.format(head.version)}`] as const));
+            const manifested = yield* Effect.forEach(moves, ([{ registry }, { version }]) => Cache.get(manifests, [registry, SemVer.format(version)] as const), { concurrency: 'unbounded' });
+            const required = manifested.flatMap(({ dependencies = {} }) => Record.toEntries(dependencies).flatMap(([name, spec]) => Option.toArray(exact(name, spec))));
+            const patched = rows.flatMap(({ kind, name }) => (kind === 'patch' ? required.filter(({ registry }) => registry === name.slice(0, name.lastIndexOf('@'))).map((next) => [name, next] as const) : []));
             const selectors = new Map(
-                moves.map(([{ registry, version: before }, { version }]) => {
+                [...patched, ...moves.map(([{ registry, version: before }, { version }]) => [`${registry}@${SemVer.format(before)}`, { registry, version }] as const)].map(([before, { registry, version }]) => {
                     const formatted = SemVer.format(version);
-                    return [`${registry}@${SemVer.format(before)}`, { version: formatted, selector: `${registry}@${formatted}` }] satisfies readonly [string, object];
+                    return [before, { version: formatted, selector: `${registry}@${formatted}` }] as const;
                 }),
             );
             const catalogs = Map.groupBy(
