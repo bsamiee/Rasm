@@ -54,15 +54,6 @@ tags           = { forbid-removed-types = true, forbid-unsafe-tags = true }
 
 # --- [READERS]
 
+schema                  = { directives = true }
 schema-dependent-values = { forbid-single-letter-booleans = false } # ast-grep uses metavariable keys like `Y`
 truthy                  = { check-keys = false }                    # GitHub Actions uses the `on` key
-
-# --- [SCHEMA] ---------------------------------------------------------------------------
-
-[[lint.rules.schema.schemas]]
-files = [".github/ISSUE_TEMPLATE/config.yaml", ".github/ISSUE_TEMPLATE/config.yml"]
-url   = "https://www.schemastore.org/github-issue-config.json"
-
-[[lint.rules.schema.schemas]]
-files = [".github/ISSUE_TEMPLATE/*.yaml", ".github/ISSUE_TEMPLATE/*.yml"] # First match keeps the chooser on its own schema
-url   = "https://www.schemastore.org/github-issue-forms.json"
